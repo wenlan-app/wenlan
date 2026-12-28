@@ -63,7 +63,8 @@ pub enum FolderSyncProblem {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FolderSyncState {
-    /// Not looked at yet since Wenlan started.
+    /// Not looked at yet since Wenlan started, or, for the library, something
+    /// is still on its way in or out.
     NotYet,
     /// Both sides were the same at `synced_at`.
     Synced,

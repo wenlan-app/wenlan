@@ -21,16 +21,16 @@ use wenlan_core::github_folder::library::{self, Which};
 use wenlan_core::github_folder::Pass;
 use wenlan_core::shared_space::{
     leave_at, library_before_at, set_library_before_at, settings_path, share_settings_at,
-    LibraryBefore, Scope,
+    share_status_at, LibraryBefore, Scope,
 };
 use wenlan_types::github_folder::{
     ConnectLibraryRequest, FolderSyncProblem, FolderSyncState, FolderSyncStatus, LibraryOnGithub,
     MayDelete, SyncLibraryRequest,
 };
-use wenlan_types::shared_space::SharedSyncRequest;
+use wenlan_types::shared_space::{SharedSyncRequest, SharedSyncRun};
 
 use crate::error::ServerError;
-use crate::github_folder_routes::{look_in_turn, only_the_person, status_at, turn};
+use crate::github_folder_routes::{look_in_turn, only_the_person, received_at, status_at, turn};
 use crate::route_registry::{get, post, TrackedRouter};
 use crate::state::SharedState;
 
@@ -48,6 +48,10 @@ const ALLOW: &str = "https://github.com/apps/wenlan-app/installations/new";
 /// The refusal while the library already syncs some other way.
 pub(crate) const LIBRARY_SYNCS_ELSEWHERE: &str =
     "Your library already syncs another way. Stop that first.";
+
+/// Milliseconds without a finished pass after which the library is not called the
+/// same.
+const LONG_AGO: i64 = 90_000;
 
 /// How often the person stopped it. Bringing both sides together takes
 /// minutes, and must not turn on again what was stopped meanwhile.
@@ -174,7 +178,52 @@ pub(crate) fn connected() -> Option<(PathBuf, String)> {
 /// How the library stands with its repository, for anyone on this computer:
 /// an AI tool can tell the person what is wrong. It cannot change it.
 pub(crate) fn stands() -> Option<FolderSyncStatus> {
-    connected().map(|(folder, repository)| status_at(&folder, repository))
+    let (folder, repository) = connected()?;
+    let mut now = status_at(&folder, repository);
+    if now.state == FolderSyncState::Synced {
+        let last = share_status_at(&settings_path(), &Scope::Library)
+            .ok()
+            .flatten()
+            .and_then(|share| share.last);
+        now.state = with_the_copy(
+            last.as_ref(),
+            received_at(&folder),
+            chrono::Utc::now().timestamp_millis(),
+        );
+        if now.state == FolderSyncState::Synced && library::has_something_to_send(&folder) {
+            now.state = FolderSyncState::NotYet;
+        }
+    }
+    Some(now)
+}
+
+/// The copy of the repository is the same as GitHub. Has the library taken
+/// all of the copy? `last` is its last pass over the copy.
+fn with_the_copy(
+    last: Option<&SharedSyncRun>,
+    received_at: Option<i64>,
+    now: i64,
+) -> FolderSyncState {
+    let moment = |at: &str| {
+        chrono::DateTime::parse_from_rfc3339(at)
+            .ok()
+            .map(|at| at.timestamp_millis())
+    };
+    let Some((last, began)) = last.and_then(|last| Some((last, moment(&last.began)?))) else {
+        return FolderSyncState::NotYet;
+    };
+    let counts = &last.counts;
+    let left = counts.skipped + counts.held_back + counts.memories_held_back;
+    if last.paused.is_some() || last.error.is_some() || left > 0 {
+        return FolderSyncState::Later;
+    }
+    let came_later = received_at.is_some_and(|came| came >= began);
+    // A pass comes every 30 seconds, so a long one is still at work.
+    let long_ago = moment(&last.at).is_none_or(|ended| now - ended > LONG_AGO);
+    if counts.waiting > 0 || came_later || long_ago {
+        return FolderSyncState::NotYet;
+    }
+    FolderSyncState::Synced
 }
 
 /// Only the person starts it, and only here, where the repository is looked
@@ -292,7 +341,7 @@ async fn answer(
     tokio::task::spawn_blocking(move || {
         let login = sign_in.and_then(|sign_in| sign_in.status().login);
         let before = login.as_deref().and_then(repository_before);
-        let library = connected().map(|(folder, repository)| status_at(&folder, repository));
+        let library = stands();
         let other_folder = library_folder().filter(|_| library.is_none());
         let nowhere = library.is_none() && other_folder.is_none();
         // The one the person's other computers have, then the one it was in

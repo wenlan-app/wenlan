@@ -630,6 +630,14 @@ fn directory_sync_scope(
     .then_some(DirectorySyncScope::FirstSyncOnly)
 }
 
+/// Whether a poll keeps the library and the shared Spaces the same with the
+/// person's other computers. On a computer that is warm or short of memory
+/// (`has_room` is false) it still does, or that computer would fall behind for
+/// hours while Settings says Synced; only the quick polls of an import skip it.
+fn sharing_pass_due(has_room: bool, since_last: Option<Duration>) -> bool {
+    has_room || since_last.is_none_or(|since| since >= POLL_INTERVAL)
+}
+
 fn automatic_heavy_turn_allowed(
     system_resources_idle: bool,
     ambient_turn_owed: bool,
@@ -1624,6 +1632,7 @@ pub fn spawn_scheduler(
             POLL_INTERVAL.as_secs()
         );
 
+        let mut last_sharing_pass: Option<Instant> = None;
         loop {
             let wait_interval = if write_signal.import_priority_active() {
                 IMPORT_PRIORITY_TICK
@@ -1864,11 +1873,15 @@ pub fn spawn_scheduler(
             if let Some(note_limit) = obsidian_note_limit {
                 sync_obsidian_sources(&shared, &db, note_limit).await;
             }
-            // Shared Spaces and pages: one pass of each with its shared folder, under
-            // the same gate as the vaults above (the pages it takes are
-            // embedded as they are written). A Space whose pass the route is
-            // running is skipped; a folder that is not there pauses it.
-            if directory_scope.is_some() {
+            wenlan_core::shared_space::go_easy(directory_scope.is_none());
+            // The library, shared Spaces and pages: one pass of each with its shared
+            // folder. Heat and low memory only slow it down (see `go_easy` and
+            // `sharing_pass_due`). A Space whose pass the route is running is
+            // skipped; a folder that is not there pauses it.
+            if sharing_pass_due(
+                directory_scope.is_some(),
+                last_sharing_pass.map(|at| at.elapsed()),
+            ) {
                 let person_name = wenlan_core::shared_space::person_name(&db)
                     .await
                     .unwrap_or_default();
@@ -1895,7 +1908,9 @@ pub fn spawn_scheduler(
                                 &run.refused_proposals,
                             )
                         {
-                            tracing::warn!("[rulesync] could not keep the refused shared edit waiting: {error:#}");
+                            tracing::warn!(
+                                "[rulesync] could not keep the refused shared edit waiting: {error:#}"
+                            );
                         }
                     }
                 }
@@ -1913,6 +1928,7 @@ pub fn spawn_scheduler(
                     )
                     .await;
                 }
+                last_sharing_pass = Some(Instant::now());
             }
             if crate::lifecycle::shutdown_requested(&shutdown) {
                 break;

@@ -278,6 +278,28 @@ async fn ux_sign_9_the_library_is_there_on_the_second_computer() {
 }
 
 #[tokio::test]
+async fn ux_sign_9_the_copy_says_whether_something_is_still_to_be_sent() {
+    let world = World::new().await;
+    let laptop = world.computer("laptop").await;
+    laptop.prepare().await.unwrap();
+    laptop.sync().await;
+    assert!(!has_something_to_send(&laptop.folder()));
+    // The Finder's own file never goes to GitHub, so it holds nothing up.
+    std::fs::write(laptop.folder().join(".DS_Store"), "x").unwrap();
+    git(
+        &laptop.folder(),
+        &["config", "status.showUntrackedFiles", "no"],
+    );
+    assert!(!has_something_to_send(&laptop.folder()));
+
+    laptop.write("Japan", "Tokyo first.").await;
+    laptop.library().await;
+    assert!(has_something_to_send(&laptop.folder()));
+    laptop.pass().await;
+    assert!(!has_something_to_send(&laptop.folder()));
+}
+
+#[tokio::test]
 async fn ux_sign_9_edits_on_both_computers_come_together() {
     let world = World::new().await;
     let laptop = world.computer("laptop").await;

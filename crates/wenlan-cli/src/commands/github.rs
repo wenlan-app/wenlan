@@ -279,7 +279,7 @@ fn in_one_line(github: &FolderSyncStatus, now: i64) -> String {
         (None, FolderSyncState::Synced) => {
             format!("The same on both sides, {}.", ago(github.synced_at, now))
         }
-        (None, FolderSyncState::NotYet) => "Not looked at yet. Wenlan looks every minute.".into(),
+        (None, FolderSyncState::NotYet) => "Checking. Wenlan looks every minute.".into(),
         (None, _) => "Offline, or a note is being written. Wenlan tries again by itself.".into(),
     }
 }

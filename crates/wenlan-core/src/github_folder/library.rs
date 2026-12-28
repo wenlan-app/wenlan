@@ -54,6 +54,13 @@ pub fn repository_of(folder: &Path) -> Option<String> {
     (dir.file_name()? == DIR).then(|| Some(format!("{}/{name}", owner.file_name()?.to_str()?)))?
 }
 
+/// Whether the library put something into its copy that is not on its way to
+/// GitHub yet. Also when Git cannot say.
+pub fn has_something_to_send(folder: &Path) -> bool {
+    let ask = [&["--no-optional-locks"][..], &super::CHANGED, &super::NOTES].concat();
+    super::said(folder, &ask).is_none_or(|changes| !changes.is_empty())
+}
+
 /// Which copy of the repository a pass works on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Which {
