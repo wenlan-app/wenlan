@@ -155,6 +155,11 @@ mod tests {
             .resolve_write_space(&WriteSpaceTarget::Named("zeewinds".into()), None)
             .await
             .is_err());
+        db.create_space("Uncategorized", None, false).await.unwrap();
+        assert!(db
+            .resolve_write_space(&WriteSpaceTarget::Named("uncategorized".into()), None)
+            .await
+            .is_err());
     }
 
     #[tokio::test]
