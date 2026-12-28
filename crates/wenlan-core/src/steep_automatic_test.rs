@@ -156,6 +156,19 @@ async fn markers_on_a_note_with_no_sources_are_dropped_not_refused() {
 }
 
 #[tokio::test]
+async fn a_rewrite_cut_off_mid_sentence_is_not_saved() {
+    let (db, _dir) = test_db().await;
+    let repo = Repo::new();
+    stale_note(&db, &repo, "page_a").await;
+    let model = Scripted::new(&format!("{FIXED} The daemon then reads the"));
+
+    assert_eq!(run(&db, &model).await, Some(CodeRewriteOutcome::Failed));
+    assert_eq!(body_of(&db, "page_a").await, BODY);
+    assert_eq!(run(&db, &model).await, None);
+    assert_eq!(model.calls(), 1);
+}
+
+#[tokio::test]
 async fn a_rewrite_that_drops_most_of_the_note_is_not_saved() {
     let (db, _dir) = test_db().await;
     let repo = Repo::new();

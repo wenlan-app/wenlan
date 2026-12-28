@@ -234,6 +234,14 @@ async fn land(
             );
             return Ok(CodeRewriteOutcome::Failed);
         }
+        // The commit takes this for an AI tool's own write, which may end
+        // where it likes; a background model that stops there was cut off.
+        if let Some(why) =
+            crate::retrieval::integrity::rewrite_damage(&claimed.current_content, reply, true)
+        {
+            log::info!("[steep-code] '{}' rewrite not saved: {why}", claimed.title);
+            return Ok(CodeRewriteOutcome::Failed);
+        }
         (STEEP_ACTION_REWRITE, Some(reply))
     };
     // With no sources there is no number a marker could name, so any the
