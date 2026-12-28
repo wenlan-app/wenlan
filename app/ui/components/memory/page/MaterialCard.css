@@ -1,0 +1,162 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+.material-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
+  align-items: start;
+  gap: 16px;
+  margin: 1em 0;
+}
+
+.material-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--mem-border);
+  border-radius: var(--mem-r-12);
+  background: var(--mem-surface);
+  --content-para-gap: 0;
+}
+
+.material-card[data-state="changed"] { border-color: var(--mem-accent-amber); }
+.material-card[data-state="missing"] { border-color: var(--mem-signal-red); }
+
+/* Drawn over the page's own picture styles, which size to the text column. */
+.material-card__cover :is(img, video).page-attachment,
+.material-card__cover > :is(img, video),
+.material-card__cover p :is(img, video) {
+  display: block;
+  width: 100%;
+  max-width: none;
+  height: 150px;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  object-fit: cover;
+}
+
+.material-card__cover > audio {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 16px 12px 0;
+}
+
+.material-card[data-state="missing"] .material-card__cover { filter: grayscale(1) opacity(0.45); }
+
+.material-card__body {
+  display: grid;
+  gap: 3px;
+  padding: 12px 14px 14px;
+  overflow-wrap: anywhere;
+}
+
+.material-card__body > p {
+  margin: 0 !important;
+  color: var(--mem-text-secondary) !important;
+  font-size: 13px !important;
+  line-height: 1.45 !important;
+}
+
+.material-card__body > p.material-card__title {
+  color: var(--mem-text) !important;
+  font-size: 15px !important;
+  font-weight: 600;
+}
+
+.material-card__state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 8px;
+  min-height: 30px;
+  padding: 0 14px 12px;
+  color: var(--mem-text-tertiary);
+  font: 13px/1.4 var(--mem-font-body);
+}
+
+.material-card:is([data-state="changed"], [data-state="missing"]) .material-card__state-text {
+  color: var(--mem-text);
+  font-weight: 600;
+}
+
+.material-card:is([data-state="changed"], [data-state="missing"]) .material-card__state-text::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: var(--mem-accent-amber);
+  vertical-align: 1px;
+}
+
+.material-card[data-state="missing"] .material-card__state-text::before { background: var(--mem-signal-red); }
+
+.page-files-dialog__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.page-files-dialog__head > h2 { flex: 1; min-width: 0; }
+
+.page-files-dialog__step {
+  color: var(--mem-text-secondary);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.page-files-dialog__sides {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  gap: 12px;
+}
+
+.page-files-dialog__sides figure { margin: 0; }
+
+.page-files-dialog__sides :is(img, video) {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: none;
+  height: 180px;
+  margin: 0;
+  border-radius: var(--mem-r-10);
+  object-fit: contain;
+  background: var(--mem-hover);
+}
+
+.page-files-dialog__sides audio { width: 100%; }
+
+.page-files-dialog__sides figcaption {
+  margin-top: 6px;
+  color: var(--mem-text-secondary);
+  font-size: 13px;
+}
+
+/* A side with nothing to show says nothing. */
+.page-files-dialog__sides figure:not(:has(img, video, audio, .page-attachment-pending)) { display: none; }
+
+.page-files-dialog__path {
+  max-height: 30dvh;
+  margin: 0;
+  overflow-y: auto;
+  font: 12px/1.6 var(--mem-font-mono);
+  overflow-wrap: anywhere;
+}
+
+.page-files-dialog__input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--mem-border);
+  border-radius: var(--mem-r-6);
+  background: var(--mem-bg);
+  color: var(--mem-text);
+  font: 13px/1.5 var(--mem-font-mono);
+}
+
+/* The browser draws the player itself; without this it is a white bar on a dark page. */
+html[data-theme="dark"] :is(.material-card, .page-files-dialog__sides) audio { color-scheme: dark; }

@@ -952,6 +952,7 @@ Options:
 - `--title <TITLE>`: Title for a new page.
 - `--file <PATH>`: Read the text from this file instead of stdin.
 - `--summary <SUMMARY>`: One-sentence summary.
+- `--source <ID>`: Add a saved source an existing page relies on, by its id (a saved link's id is its address). Repeat for more.
 
 #### `wenlan pages rename`
 
@@ -1060,6 +1061,24 @@ wenlan pages links [OPTIONS] <PAGE>
 Arguments:
 
 - `<PAGE>`: The page's title, part of it, or its id.
+
+#### `wenlan pages files`
+
+Check the original files a page's material cards name (the page_files tool).
+
+```text
+wenlan pages files [OPTIONS] <PAGE>
+```
+
+Arguments:
+
+- `<PAGE>`: The page's title, part of it, or its id.
+
+Options:
+
+- `--fine <FILE>`: The card is still right for this changed file: its path or the card's title.
+- `--stop <FILE>`: Do not follow this file any more.
+- `--find <FILE>`: Look for this missing file near where it was.
 
 **Start**
 

@@ -2305,12 +2305,20 @@ def since_release(runs, expected, before, nights):
     return lines_of(worse), lines_of(not_run)
 
 
-def release_mark(worse, not_run, since):
+def screens_seen(runs):
+    """Whether any setup's web screens gave a result."""
+    return any(c.startswith("web_") and j["status"] != UNCHECKED for r in runs for c, j in r["journeys"].items())
+
+
+def release_mark(worse, not_run, since, screens=True):
     """The `product-check/release` mark: (green, text). GitHub keeps 140 characters, so ids
-    that do not fit go by a fingerprint: a signature must cover all of them."""
+    that do not fit go by a fingerprint: a signature must cover all of them. No promise rests
+    on the screens, so not looking at them stops nothing, but the mark says it."""
     parts = ["%d %s: %s" % (len(ids), word, ", ".join(ids))
              for word, ids in (("worse", worse), ("not checked", not_run)) if ids]
     text, tail = "; ".join(parts) or "nothing worse", " since " + since
+    if not screens:
+        text += " (no screen looked at)"
     if len(text + tail) > 140:
         tail = "... %s%s" % (hashlib.sha256(text.encode()).hexdigest()[:12], tail)
         text = text[:140 - len(tail)]
@@ -2425,7 +2433,8 @@ def page(args):
     release = None
     if args.since:
         green, text = release_mark(*since_release(runs, expected, runs_in(args.before),
-                                                  past_nights(args.out, args.since_time)[0]), args.since)
+                                                  past_nights(args.out, args.since_time)[0]), args.since,
+                                   screens_seen(runs))
         release = {"green": green, "text": text}
         md += ["", "Next release: %s." % text]
     with open(os.path.join(args.out, "scorecard.md"), "w") as f:

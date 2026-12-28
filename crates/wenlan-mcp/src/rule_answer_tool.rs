@@ -20,7 +20,6 @@ use rmcp::{ErrorData as McpError, Peer};
 use serde::Deserialize;
 use wenlan_types::personal_rules::{
     AiToolAnswerReply, AiToolAnswerRequest, AiToolAnswerSource, AiToolPlanKind, AiToolWaitingPlan,
-    ShownRuleLine,
 };
 use wenlan_types::rulesync::{
     AiToolRuleReview, AiToolRuleReviewAnswer, AiToolRuleReviews, PullbackAction, RulesSyncReport,
@@ -35,11 +34,15 @@ use crate::plan_answer::{
 };
 use crate::updated::{display_client_name, WaitingPlanQuestion};
 
+#[path = "rule_change_question.rs"]
+mod rule_change_question;
+pub(crate) use rule_change_question::{change_question, ChangeQuestion};
+
 /// `with_skipped` asks for the tools a change leaves alone, `with_changes`
 /// for changes an AI tool proposed, `with_also` for changes with steps under
-/// "Also does". We can show unchanged blank lines between paragraphs too.
-/// A daemon from before these options ignores them.
-const WAITING_PATH: &str = "/api/rules/personal/ai-tool/waiting?with_skipped=true&with_changes=true&with_also=true&with_kept_blanks=true";
+/// "Also does". We can show unchanged blank lines between paragraphs too,
+/// and `with_proposer` who proposed a change. A daemon from before these options ignores them.
+const WAITING_PATH: &str = "/api/rules/personal/ai-tool/waiting?with_skipped=true&with_changes=true&with_also=true&with_kept_blanks=true&with_proposer=true";
 const ANSWER_PATH: &str = "/api/rules/personal/ai-tool/answer";
 /// How long the host's prompt may wait for the person.
 const HOST_PROMPT_TIMEOUT: Duration = Duration::from_secs(300);
@@ -201,63 +204,6 @@ fn join_names(names: &[String]) -> String {
     }
 }
 
-/// "Change your rules?" with every line the change takes out or puts in, in
-/// place under its headings and parent item, for each rules it changes. The person sees all
-/// of it before answering; the daemon lists only changes it can show whole.
-pub(crate) fn change_question(plan: &AiToolWaitingPlan) -> Option<(String, String)> {
-    if plan.changes.is_empty() {
-        return None;
-    }
-    let mut lines = vec!["Change your rules?".to_string()];
-    let (mut removed, mut added) = (0, 0);
-    for change in &plan.changes {
-        lines.push(String::new());
-        lines.push(crate::updated::personal_rule_layer_title(&change.layer));
-        let shown = change.shown_lines()?;
-        if !shown.iter().any(ShownRuleLine::is_change) {
-            return None;
-        }
-        for line in shown {
-            match line {
-                ShownRuleLine::Removed(_) => removed += 1,
-                ShownRuleLine::Added(_) => added += 1,
-                _ => {}
-            }
-            lines.push(line.asked());
-        }
-    }
-    let mut skipped: Vec<String> = Vec::new();
-    for tool in &plan.skipped_tools {
-        let name = display_client_name(tool, None);
-        if !skipped.contains(&name) {
-            skipped.push(name);
-        }
-    }
-    match skipped.as_slice() {
-        [] => {}
-        [one] => lines.push(format!(
-            "{one} is not changed by this: it has something to review. {OTHERS_GET_IT}"
-        )),
-        _ => lines.push(format!(
-            "{} are not changed by this: they have something to review. {OTHERS_GET_IT}",
-            join_names(&skipped)
-        )),
-    }
-    push_also_does(&mut lines, plan);
-    // Count only the changes, even when the first visible line is a long
-    // placement anchor. Every host still receives the entire review.
-    let count = |n| format!("{n} line{}", if n == 1 { "" } else { "s" });
-    let summary = match (removed, added) {
-        (0, n) => format!("{} to add", count(n)),
-        (n, 0) => format!("{} to remove", count(n)),
-        (r, a) => format!("{} to remove, {a} to add", count(r)),
-    };
-    Some((
-        lines.join("\n"),
-        format!("{summary}. Review without editing."),
-    ))
-}
-
 /// "Add the skill run-tests to Claude Code and Codex?" with every line of
 /// each file it adds or changes, in place. `None` when any file cannot be
 /// shown whole: the person answers it in Wenlan.
@@ -381,36 +327,47 @@ fn refusal(message: &str) -> CallToolResult {
 
 /// Ask through the host's own prompt. `None` when no answer came.
 pub(super) async fn ask_host(peer: &Peer<RoleServer>, question: &str) -> Option<HostAnswer> {
-    ask_form(peer, question, None).await
+    ask_form(peer, format!("{question}\n{ONLY_YOU}"), None).await
 }
 
+/// Ask about a proposed rule change. Codex puts the message above its
+/// scrolling form, so there the rules go inside the form and its native
+/// Accept/Deny is the only decision.
+async fn ask_change(
+    peer: &Peer<RoleServer>,
+    question: ChangeQuestion,
+    codex: bool,
+) -> Option<HostAnswer> {
+    if codex {
+        let message = question.without_review();
+        ask_form(peer, message, Some((question.label, question.review))).await
+    } else {
+        ask_form(peer, question.whole(), None).await
+    }
+}
+
+/// `review` is a label and the text shown in a form field.
 async fn ask_form(
     peer: &Peer<RoleServer>,
-    question: &str,
-    codex_review: Option<String>,
+    message: String,
+    review: Option<(String, String)>,
 ) -> Option<HostAnswer> {
     use rmcp::model::{PrimitiveSchemaDefinition, StringSchema};
     let mut schema = ElicitationSchema::new(BTreeMap::new());
-    // Codex puts the message above its scrolling form. Keep the whole diff
-    // inside the form and use the native Accept/Deny as the only decision.
-    let review = if let Some(label) = codex_review {
-        let diff = question.strip_prefix("Change your rules?\n\n")?;
+    if let Some((label, shown)) = &review {
         schema.properties.insert(
             "changes".into(),
-            PrimitiveSchemaDefinition::String(StringSchema::new().title(label).with_default(diff)),
+            PrimitiveSchemaDefinition::String(
+                StringSchema::new()
+                    .title(label.clone())
+                    .with_default(shown.clone()),
+            ),
         );
         schema.required = Some(vec!["changes".into()]);
-        Some(diff)
-    } else {
-        None
-    };
+    }
     let params = ElicitRequestParams::FormElicitationParams {
         meta: None,
-        message: if review.is_some() {
-            format!("Change your rules? {ONLY_YOU}")
-        } else {
-            format!("{question}\n{ONLY_YOU}")
-        },
+        message,
         requested_schema: schema,
     };
     match peer
@@ -421,8 +378,9 @@ async fn ask_form(
             // The native field is editable. Never approve a missing or edited
             // preview, and never use form content as the source of the change.
             ElicitationAction::Accept
-                if review.is_some_and(|diff| {
-                    result.content.as_ref().and_then(|v| v["changes"].as_str()) != Some(diff)
+                if review.is_some_and(|(_, shown)| {
+                    result.content.as_ref().and_then(|v| v["changes"].as_str())
+                        != Some(shown.as_str())
                 }) =>
             {
                 Some(HostAnswer::Decline)
@@ -518,8 +476,7 @@ impl WenlanMcpServer {
                 "codex" | "codex-mcp-client" | "codexcli"
             )
         });
-        let (question, label) = change_question(&plan)?;
-        let answer = ask_form(peer, &question, codex.then_some(label)).await;
+        let answer = ask_change(peer, change_question(&plan)?, codex).await;
         let Some(answer) = answer else {
             return Some(Ok(NO_ANSWER));
         };

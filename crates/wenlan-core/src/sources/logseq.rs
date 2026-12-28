@@ -141,7 +141,7 @@ pub fn title_from_path(path: &Path) -> String {
 
 /// Decode `%XX` escapes. An escape that is not valid hex, or bytes that are
 /// not UTF-8, are kept as written.
-fn percent_decode(text: &str) -> String {
+pub(crate) fn percent_decode(text: &str) -> String {
     fn hex(byte: u8) -> Option<u8> {
         (byte as char).to_digit(16).map(|d| d as u8)
     }
