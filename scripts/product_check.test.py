@@ -10,6 +10,7 @@ import glob
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -678,6 +679,16 @@ class WebTest(unittest.TestCase):
         del s.web_seen
         s.web_from = None
         self.assertEqual(pc.web_back_once(s)[0], pc.UNCHECKED)
+
+
+class ScreenLinesTest(unittest.TestCase):
+    def test_a_screen_still_checking_or_showing_an_error_is_not_taken_as_opened(self):
+        # Both passed as "opened" on the night of 2026-12-28.
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "product_check_web.cjs")
+        lines = ["Checking what this changes…", "Loading skills…", "Couldn’t open this skill.",
+                 "Couldn't load your pages.", "Checks each change before it lands.", "Couldn’t be simpler."]
+        out = subprocess.run(["node", script, "--says", json.dumps(lines)], stdout=subprocess.PIPE, check=True)
+        self.assertEqual(json.loads(out.stdout.decode()), ["waiting", "waiting", "failed", "failed", None, None])
 
 
 class Waiting(object):

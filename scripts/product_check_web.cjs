@@ -18,6 +18,20 @@ function arg(name) {
   return i > 0 ? process.argv[i + 1] : undefined;
 }
 
+// What a line on a screen says about it: "waiting" while it is still loading, "failed" when
+// the screen could not be shown, null for anything else.
+function says(text, status) {
+  if (/^(Loading|Laying out|Opening|Checking|Reading)\b[^\n]{0,60}(…|\.\.\.)$/.test(text)) return "waiting";
+  if (/^Wenlan is (still )?busy\. /.test(text)) return "waiting";
+  if (status && /^Loading\b[^\n]{0,60}$/.test(text)) return "waiting";
+  return /^Couldn['’]t (load|open|read)\b/.test(text) ? "failed" : null;
+}
+// For product_check.test.py: one JSON list of lines in, what each says out.
+if (process.argv.includes("--says")) {
+  process.stdout.write(JSON.stringify(JSON.parse(arg("--says")).map((line) => says(line, false))) + "\n");
+  process.exit(0);
+}
+
 let chromium;
 try {
   // Playwright lives in the checkout's node_modules (the working folder), not
@@ -55,7 +69,7 @@ async function look(page) {
 }
 
 // Waits until the main area is no longer loading or busy for a moment, and throws if that
-// never comes: a screen still loading was not looked at. Skills can load with no line that
+// never comes, or if it then says something couldn't be shown: that screen was not looked at. Skills can load with no line that
 // says so, so it also needs a tile or a line in their place. All waits share ten minutes, and
 // a screen that ran out once gets a short wait, so a slow library cannot use up the night.
 const stuck = new Set();
@@ -63,6 +77,7 @@ let patience = 600000;
 async function settled(page, what) {
   const start = Date.now();
   const most = stuck.has(what) || patience <= 0 ? 3000 : 60000;
+  let failed;
   for (let calm = 0; calm < 3;) {
     if (Date.now() - start > most) {
       stuck.add(what);
@@ -70,21 +85,23 @@ async function settled(page, what) {
       throw new Error("still loading");
     }
     await page.waitForTimeout(200);
-    const waiting = await page.evaluate((skills) => {
+    const seen = await page.evaluate((skills) => {
       const main = document.querySelector("main") || document.body;
-      if (main.querySelector(".section-list[aria-busy=true]")) return true;
-      if (skills && !main.querySelector("li.skills-list-tile, button[aria-label^='Open '], .bundled-skill, .section-list-state")
-        && !/No skills yet/.test(main.innerText || "")) return true;
-      return [...main.querySelectorAll("[role=status], p, span, .spaces-state, .atlas-laying-out")].some((e) => {
-        if (!e.getClientRects().length || e.closest("button, h1, h2, h3, .content-renderer")) return false;
-        const text = (e.innerText || "").trim();
-        return /^(Loading|Laying out|Opening)\b[^\n]{0,60}(…|\.\.\.)$/.test(text) || /^Wenlan is (still )?busy\. /.test(text)
-          || (e.matches("[role=status], .spaces-state") && /^Loading\b[^\n]{0,60}$/.test(text));
-      });
+      const busy = !!main.querySelector(".section-list[aria-busy=true]")
+        || (skills && !main.querySelector("li.skills-list-tile, button[aria-label^='Open '], .bundled-skill, .section-list-state")
+          && !/No skills yet/.test(main.innerText || ""));
+      const lines = [...main.querySelectorAll("[role=status], [role=alert], p, span, .spaces-state, .atlas-laying-out")]
+        .filter((e) => e.getClientRects().length && !e.closest("button, h1, h2, h3, .content-renderer"))
+        .map((e) => ({ text: (e.innerText || "").trim(), status: e.matches("[role=status], .spaces-state") }));
+      return { busy, lines };
     }, what === "Skills");
+    const waiting = seen.busy || seen.lines.some((l) => says(l.text, l.status) === "waiting");
+    failed = seen.lines.find((l) => says(l.text, l.status) === "failed");
     calm = waiting ? 0 : calm + 1;
   }
   patience -= Date.now() - start;
+  // Only Wenlan's own words, not what may follow them (a path, a message).
+  if (failed) throw new Error("the screen says: " + failed.text.match(/^[^.:\n]*/)[0]);
 }
 
 // Opens a screen from the sidebar and waits until it is really there: its row is
