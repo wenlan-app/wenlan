@@ -1767,7 +1767,8 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   nothing. No file is ever moved, copied or changed.
 - **UX-MATERIAL-4** `shipped` The same works from an AI tool and the terminal on
   this computer (`page_files`, `wenlan pages files`). A tool connected from
-  elsewhere hears nothing about files on this computer.
+  elsewhere hears nothing about files on this computer: in a page it reads, the
+  files have names and no folders, and a page it writes back keeps their paths.
 
 ## A page's look
 
