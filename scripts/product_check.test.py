@@ -283,8 +283,8 @@ class PageTest(unittest.TestCase):
                 out.append({"setup": setup, "journeys": mine})
             return out
 
-        def stops(now, then, nights=None):
-            return pc.since_release(now, ["fresh", "your-setup"], then, nights or {})
+        def stops(now, then, nights=None, same=None):
+            return pc.since_release(now, ["fresh", "your-setup"], then, nights or {}, same)
 
         partly, unchecked = {"status": pc.PARTLY}, {"status": pc.UNCHECKED}
         # Lines without a check stop nothing, and a flaw the last release had is not new.
@@ -304,6 +304,22 @@ class PageTest(unittest.TestCase):
         self.assertEqual(stops(runs(your_setup={"keys": partly}), runs()[:1], {"your-setup": {"keys": partly}}), ([], []))
         self.assertEqual(stops(runs(your_setup={"keys": partly}), runs()[:1],
                                {"your-setup": {"keys": {"status": pc.TRUE}}}), (["keys"], []))
+        # On one older library both builds have the same flaw: today's library has it, not the build.
+        nights = {"your-setup": {c: {"status": pc.TRUE} for c in checks}}
+        now, flawed = runs(your_setup={"asks": partly}), runs(your_setup={"asks": partly})[1:]
+        self.assertEqual(stops(now, runs()[:1], nights), (["asks-rarely"], []))
+        self.assertEqual(stops(now, runs()[:1], nights, (flawed, flawed)), ([], []))
+        # There, too, a worse build and a check without a result stop it, whatever today's library says.
+        self.assertEqual(stops(runs(), runs()[:1], nights, (runs()[1:], flawed)), (["asks-rarely"], []))
+        gone = runs(your_setup={"asks": unchecked})[1:]
+        self.assertEqual(stops(runs(), runs()[:1], nights, (runs()[1:], gone)), ([], ["asks-rarely"]))
+        # No result on today's library is never a pass, and something private getting out there always stops it.
+        self.assertEqual(stops(runs()[:1] + gone, runs()[:1], nights, (flawed, flawed)), ([], ["asks-rarely"]))
+        leak = runs(your_setup={"keys": partly})
+        self.assertEqual(stops(leak, runs()[:1], nights, (leak[1:], leak[1:])), (["keys"], []))
+        # A build that could not try that library either is no comparison, and one that opens today's needs none.
+        self.assertEqual(stops(now, runs()[:1], nights, ([], flawed)), (["asks-rarely"], []))
+        self.assertEqual(stops(now, runs(), nights, (flawed, flawed)), (["asks-rarely"], []))
         # The background waits while the computer is in use: no result stops nothing, a lost page does.
         busy = dict(unchecked, summary="Not tried: the background waits while the computer is in use")
         self.assertEqual(stops(runs(fresh={"background_page": busy}), runs()), ([], []))

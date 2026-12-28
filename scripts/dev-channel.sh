@@ -1419,10 +1419,54 @@ last_release() {
   made=$(git -C "$SRC" log -1 --date=format-local:%Y%m%d-%H%M%S --format=%cd "$last")
 }
 
+# The newest backup whose library has an older format than today's; nothing when none has.
+older_library() {
+  python3 - "$DATA_ROOT" "$BACKUPS" <<'PY'
+import glob, os, re, sys
+
+
+def version(data):
+    # PRAGMA user_version from the file's header, so that no library is opened. A change
+    # still in the log is missed: then there is no comparison, never a wrong one.
+    db = os.path.join(data, "memorydb", "origin_memory.db")
+    with open(db, "rb") as f:
+        return int.from_bytes(f.read(64)[60:64], "big")
+
+
+now = version(sys.argv[1])
+for folder in sorted(glob.glob(os.path.join(sys.argv[2], "*")), reverse=True):
+    if re.fullmatch(r"\d{8}-\d{6}-\d+", os.path.basename(folder)):
+        try:
+            if version(os.path.join(folder, "data")) < now:
+                print(os.path.join(folder, "data"))
+                break
+        except OSError:
+            continue
+PY
+}
+
+# When the last release's build ($1/last) could not open today's library (its results: $2),
+# both it and main's build ($3) are tried on the newest library it can open: a change in the
+# library is then not taken for a worse build. Sets `same` for the check of main.
+same_library() {
+  local out=$1 before=$2 bin=$3 check="$1/check/scripts/product-check.sh" data which found=()
+  same=()
+  [[ -d $before && ! -f $before/your-setup.json ]] || return 0
+  data=$(older_library 2>/dev/null) || data=""
+  [[ -n $data ]] || { say "no backup from before the library's new format; comparing with earlier nights"; return 0; }
+  for which in "$out/last" "$bin"; do
+    # As long as cmd_nightly_check gives the last release.
+    limited 5400 /bin/bash "$check" --your-setup --data "$data" --bin "$which" >"$out/same-${#found[@]}.log" 2>&1 || return 0
+    found+=("$(sed -n 's/^results: //p' "$out/same-${#found[@]}.log")")
+    [[ -f ${found[${#found[@]} - 1]}/your-setup.json ]] || return 0
+  done
+  same=(--same-library "${found[@]}")
+}
+
 # The release stop's check (docs/RELEASING.md): the same check, today, on the last
 # release's published build and then on main's build, which gets the result.
 cmd_release_check() {
-  local bin sha last out before embed made missing
+  local bin sha last out before embed made missing same=()
   # The build itself, not the link: main may be updated during the hour.
   bin="$BUILDS/$(link_name current)"
   sha=$(git -C "$SRC" rev-parse --verify --quiet "$(link_name current)^{commit}" 2>/dev/null) \
@@ -1439,8 +1483,9 @@ cmd_release_check() {
     | tee "$out/last.log"
   before=$(sed -n 's/^results: //p' "$out/last.log")
   [[ -d $before ]] || die "the check of $last did not run; see $out/last.log"
+  same_library "$out" "$before" "$bin"
   /bin/bash "$out/check/scripts/product-check.sh" --fresh --your-setup --bin "$bin" --embed-cache "$embed" \
-    --web-from "$SRC" --publish --sha "$sha" --since "$last" "$before" "$made" 2>&1 | tee "$out/main.log"
+    --web-from "$SRC" --publish --sha "$sha" --since "$last" "$before" "$made" ${same[@]+"${same[@]}"} 2>&1 | tee "$out/main.log"
   before=$(sed -n 's/^results: //p' "$out/main.log")
   [[ -f $before/release ]] || die "the result was not posted; see $out/main.log"
   say "release check: $(cat "$before/release")"
@@ -1452,7 +1497,7 @@ cmd_release_check() {
 # docs/RELEASING.md) and a release of this commit needs no check of its own. When that
 # comparison can't be made, main's build is checked without it.
 cmd_nightly_check() {
-  local out=$1 bin=$2 sha=$3 check embed last="" made="" before="" web=() since=()
+  local out=$1 bin=$2 sha=$3 check embed last="" made="" before="" web=() since=() same=()
   check="$out/check/scripts/product-check.sh"
   embed="$DATA_ROOT/memorydb/fastembed_cache"
   [[ ! -f $out/check/scripts/product_check_web.cjs ]] || web=(--web-from "$SRC")
@@ -1467,12 +1512,13 @@ cmd_nightly_check() {
       before=$(sed -n 's/^results: //p' "$out/last.log")
     fi
   fi
-  rm -rf "$out/last"
   if [[ -n $before && -d $before ]]; then
-    since=(--since "$last" "$before" "$made")
+    same_library "$out" "$before" "$bin"
+    since=(--since "$last" "$before" "$made" ${same[@]+"${same[@]}"})
   else
     say "nightly: no result for the last release; not comparing tonight"
   fi
+  rm -rf "$out/last"
   /bin/bash "$check" --fresh --your-setup --bin "$bin" --embed-cache "$embed" --publish --sha "$sha" \
     ${web[@]+"${web[@]}"} ${since[@]+"${since[@]}"}
 }

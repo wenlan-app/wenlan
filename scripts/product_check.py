@@ -971,7 +971,7 @@ def web_tiles_once(s):
 def web_refresh_same(s):
     seen = web_walk(s)
     tried = seen.get("refresh") or []
-    if seen.get("error") or not tried:
+    if seen.get("error") or not elsewhere:
         return UNCHECKED, "Refresh not tried: %s." % (seen.get("error") or "nothing was opened"), []
     ok = [r["what"] for r in tried if r.get("same")]
     lost = [r["what"] for r in tried if "error" not in r and not r.get("same")]
@@ -2272,18 +2272,33 @@ def got_worse(runs, out):
     return lines_of(worse)
 
 
-def since_release(runs, expected, before, nights):
+def tried(runs, setup):
+    """One setup's results, or None when nothing could be tried there."""
+    for r in runs:
+        if r["setup"] == setup and any(j["status"] != UNCHECKED for j in r["journeys"].values()):
+            return r["journeys"]
+    return None
+
+
+def since_release(runs, expected, before, nights, same=None):
     """What stops a release (docs/RELEASING.md, "The release stop"): the lines of a promise
     that got worse than the last release, and those whose check has no result now or nothing
     to compare a flawed one with. `before` holds the last release's own runs of these same
-    checks; a setup it could not run (an old build cannot open a newer library) goes by the
-    posted `nights` before it. A line with no check never stops one."""
+    checks. A setup it could not run (an old build cannot open a newer library) goes by `same`
+    (its runs, this build's runs) on one older library that both open, so that a change in the
+    library is not taken for a worse build; without them, by the posted `nights` before it.
+    A line with no check never stops one."""
     now = {r["setup"]: r["journeys"] for r in runs}
     then = {r["setup"]: r["journeys"] for r in before
             if any(j["status"] != UNCHECKED for j in r["journeys"].values())}
+    private = {c for x in LINES if x["id"] in PRIVATE for c in x["checks"]}
     worse, not_run = set(), set()
     for setup in expected:
-        old = then.get(setup) or nights.get(setup, {})
+        old, new = then.get(setup), now.get(setup, {})
+        older = not old and same and all(tried(x, setup) for x in same)
+        if older:
+            old, new = (tried(x, setup) for x in same)
+        old = old or nights.get(setup, {})
         for c in {c for x in LINES for c in x["checks"]}:
             if ONE_SETUP.get(c, setup) != setup or (c in TEAM_ONLY and setup != "fresh"):
                 continue
@@ -2294,12 +2309,17 @@ def since_release(runs, expected, before, nights):
             if not j or j["status"] == UNCHECKED:
                 # A setup may lack what a check needs (two AI tools, say): then the last
                 # release has no result there either, and the other setup's one counts.
-                tried = any(x.get(c, {}).get("status", UNCHECKED) != UNCHECKED for x in now.values())
-                if (b and b["status"] != UNCHECKED) or not tried:
+                elsewhere = any(x.get(c, {}).get("status", UNCHECKED) != UNCHECKED for x in now.values())
+                if (b and b["status"] != UNCHECKED) or not elsewhere:
                     not_run.add(c)
             elif b and b["status"] != UNCHECKED:
-                if fell(b, j):
+                n = new.get(c)
+                if not n or n["status"] == UNCHECKED:
+                    not_run.add(c)
+                elif fell(b, n):
                     worse.add(c)
+                elif older and c in private and fell(nights.get(setup, {}).get(c, b), j):
+                    worse.add(c)  # whatever library it takes, something private got out
             elif j["status"] != TRUE:
                 not_run.add(c)
     return lines_of(worse), lines_of(not_run)
@@ -2433,7 +2453,9 @@ def page(args):
     release = None
     if args.since:
         green, text = release_mark(*since_release(runs, expected, runs_in(args.before),
-                                                  past_nights(args.out, args.since_time)[0]), args.since,
+                                                  past_nights(args.out, args.since_time)[0],
+                                                  [runs_in(x) for x in args.same_library] if args.same_library else None),
+                                   args.since,
                                    screens_seen(runs))
         release = {"green": green, "text": text}
         md += ["", "Next release: %s." % text]
@@ -2552,6 +2574,8 @@ def main(argv=None):
     p.add_argument("--date")
     p.add_argument("--since", help="the last release, e.g. v0.0.0: also says whether the next one may go out")
     p.add_argument("--before", help="with --since: the results of this check on that release's own build")
+    p.add_argument("--same-library", nargs=2, metavar=("OLD", "NEW"),
+                   help="with --since: both builds' results on one older library, when that release cannot open today's")
     p.add_argument("--since-time", help="with --since: when it was made, as results folders are named")
     j = sub.add_parser("judge")
     j.add_argument("--out", required=True)
