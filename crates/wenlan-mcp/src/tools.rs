@@ -4698,6 +4698,19 @@ impl WenlanMcpServer {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// Whether a loose save is still as it was saved and nothing replaced it.
+    async fn still_stands(client: &WenlanClient, id: &str) -> bool {
+        let detail: Result<wenlan_types::responses::MemoryDetailResponse, _> =
+            client.get(&format!("/api/memory/{id}/detail")).await;
+        let versions: Result<wenlan_types::responses::VersionChainResponse, _> =
+            client.get(&format!("/api/memory/{id}/versions")).await;
+        let unchanged = detail
+            .ok()
+            .and_then(|detail| detail.memory)
+            .is_some_and(|memory| crate::loose_saves::still_loose(&memory));
+        unchanged && versions.is_ok_and(|chain| chain.versions.len() == 1)
+    }
+
     /// A capture that repeats, for the Space a handoff of this connection just
     /// made, a text the connection saved in no Space: that memory moves there
     /// (UX-CHAT-23). `None` when it is anything else, or the move failed, and
@@ -4713,17 +4726,21 @@ impl WenlanMcpServer {
         let body = wenlan_types::requests::SetDocumentSpaceRequest {
             space_name: space.clone(),
         };
-        // What it replaced goes first: left behind, it would read as current
-        // wherever the newer one is out of sight.
-        for id in save.replaced.iter().chain([&save.id]) {
-            let moved: Result<wenlan_types::responses::SuccessResponse, _> = self
-                .client
-                .post(&format!("/api/documents/{id}/space"), &body)
-                .await;
-            if let Err(error) = moved {
-                tracing::warn!("moving {id} to its Space failed: {error}");
-                return None;
-            }
+        let client = self.session_client(None).await;
+        if !Self::still_stands(&client, &save.id).await {
+            // Saving it now would bring back what was forgotten or corrected.
+            return Some(CallToolResult::error(vec![ContentBlock::text(format!(
+                "Nothing was saved. {}, the same text in no Space, was changed, replaced or \
+                 forgotten since. recall shows what holds now; if this still does, capture it again.",
+                save.id
+            ))]));
+        }
+        let moved: Result<wenlan_types::responses::SuccessResponse, _> = client
+            .post_save(&format!("/api/documents/{}/space", save.id), &body)
+            .await;
+        if let Err(error) = moved {
+            tracing::warn!("moving {} to its Space failed: {error}", save.id);
+            return None;
         }
         Some(CallToolResult::success(vec![ContentBlock::text(format!(
             "Moved {} to Space {space}. No second copy was made, and the rest of it is as it was saved.",
@@ -8449,6 +8466,13 @@ impl WenlanMcpServer {
         } else {
             try_call!(client.patch(endpoint, &request), verb)
         };
+        let mut gone = Vec::new();
+        for id in self.loose_saves().made_space(&receipt) {
+            if !Self::still_stands(&client, &id).await {
+                gone.push(id);
+            }
+        }
+        self.loose_saves().drop_ids(&gone);
         let loose = self.loose_saves().offer(&receipt);
         let mut value = serde_json::to_value(receipt)
             .map_err(|error| McpError::internal_error(error.to_string(), None))?;

@@ -6,19 +6,22 @@
 //! handoff names the facts, and saving one again with the same text for that
 //! Space moves it. Only this connection's own saves are ever offered or moved.
 
+use std::time::{Duration, Instant};
 use wenlan_types::brief::{HandoffReceipt, MADE_NEW_SPACE};
+use wenlan_types::memory::MemoryItem;
 use wenlan_types::requests::StoreMemoryRequest;
 use wenlan_types::responses::StoreMemoryResponse;
 
 /// How many saves are remembered; the oldest drop out first.
 const KEPT: usize = 20;
+/// How long. A connection can stay open for days and serve many chats.
+const KEPT_FOR: Duration = Duration::from_secs(6 * 60 * 60);
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LooseSave {
     pub id: String,
     pub text: String,
-    /// The connection's own loose saves this one replaced, oldest first.
-    pub replaced: Vec<String>,
+    at: Instant,
 }
 
 #[derive(Debug, Default)]
@@ -30,31 +33,19 @@ pub(crate) struct LooseSaves {
 
 impl LooseSaves {
     pub fn note(&mut self, saved: &StoreMemoryResponse, req: &StoreMemoryRequest) {
-        let mut replaced = Vec::new();
         if let Some(old) = req.supersedes.as_deref() {
-            if saved.gated {
-                // The one it would replace still stands until the person says.
-                return;
-            }
-            let Some(at) = self.saves.iter().position(|save| save.id == old) else {
-                return;
-            };
-            let old = self.saves.remove(at);
-            replaced = old.replaced;
-            replaced.push(old.id);
+            // Neither moves: apart from the one that replaced it, an old fact
+            // reads as current.
+            self.drop_ids(&[old]);
+            return;
         }
-        // What the person likes or is belongs to every Space.
-        let about_the_person = [&saved.memory_type]
-            .into_iter()
-            .chain(req.memory_type.as_ref())
-            .any(|kind| matches!(kind.as_str(), "preference" | "identity" | "profile"));
-        if saved.space.is_some() || saved.gated || about_the_person {
+        if saved.space.is_some() || saved.gated || about_the_person(req.memory_type.as_deref()) {
             return;
         }
         self.saves.push(LooseSave {
             id: saved.source_id.clone(),
             text: req.content.trim().to_string(),
-            replaced,
+            at: Instant::now(),
         });
         let extra = self.saves.len().saturating_sub(KEPT);
         self.saves.drain(..extra);
@@ -67,18 +58,25 @@ impl LooseSaves {
             .retain(|save| !ids.iter().any(|id| id.as_ref() == save.id));
     }
 
-    /// What the handoff's reply says about the saves, when it made its Space.
-    /// Nothing for a Space that was there: other people may read it.
-    pub fn offer(&mut self, receipt: &HandoffReceipt) -> Option<serde_json::Value> {
+    /// Remembers the Space when this handoff made it, and returns the ids of
+    /// the saves to look at again before they are offered. None for a Space
+    /// that was there: other people may read it.
+    pub fn made_space(&mut self, receipt: &HandoffReceipt) -> Vec<String> {
         if !receipt
             .warnings
             .iter()
             .any(|warning| warning.starts_with(MADE_NEW_SPACE))
         {
-            return None;
+            return Vec::new();
         }
         self.made = Some(receipt.space.clone());
-        if self.saves.is_empty() {
+        self.saves.retain(|save| save.at.elapsed() < KEPT_FOR);
+        self.saves.iter().map(|save| save.id.clone()).collect()
+    }
+
+    /// What the reply to the handoff that made the Space says about the saves.
+    pub fn offer(&self, receipt: &HandoffReceipt) -> Option<serde_json::Value> {
+        if self.made.as_deref() != Some(receipt.space.as_str()) || self.saves.is_empty() {
             return None;
         }
         let memories: Vec<serde_json::Value> = self
@@ -103,12 +101,31 @@ impl LooseSaves {
         if self.made.as_deref() != Some(space) {
             return None;
         }
+        self.saves.retain(|save| save.at.elapsed() < KEPT_FOR);
         let at = self
             .saves
             .iter()
             .position(|save| save.text == text.trim())?;
         Some(self.saves.remove(at))
     }
+}
+
+/// What the person likes or is belongs to every Space.
+fn about_the_person(memory_type: Option<&str>) -> bool {
+    matches!(memory_type, Some("preference" | "identity" | "profile"))
+}
+
+/// Whether the saved memory is still as this connection left it. The person,
+/// or Wenlan, may have filed, replaced, confirmed or retyped it since.
+pub(crate) fn still_loose(memory: &MemoryItem) -> bool {
+    memory.space.is_none()
+        && !memory.is_archived
+        && memory.supersede_mode != "evicted"
+        && !memory.pending_revision
+        && !memory.confirmed
+        && !memory.pinned
+        && memory.on_hold.is_none()
+        && !about_the_person(memory.memory_type.as_deref())
 }
 
 #[cfg(test)]
@@ -164,27 +181,57 @@ mod tests {
         );
         save(
             &mut saves,
-            "mem_far",
-            "Replaces another chat's",
+            "mem_stays",
+            "Joost makes the posters",
             "fact",
-            Some("mem_x"),
+            None,
         );
         saves.drop_ids(&["mem_gone"]);
         saves.drop_ids(&["mem_cited".to_string()]);
 
-        assert_eq!(saves.take("Zeewind", "Concert on 6 May"), None);
+        assert_eq!(saves.take("Zeewind", "Joost makes the posters"), None);
+        assert!(saves.made_space(&receipt(&[])).is_empty());
         assert!(saves.offer(&receipt(&[])).is_none());
-        let offer = saves
-            .offer(&receipt(&["Made a new Space \"Zeewind\", because …"]))
-            .unwrap();
+        let made = receipt(&["Made a new Space \"Zeewind\", because …"]);
+        assert_eq!(saves.made_space(&made), ["mem_stays"]);
+        let offer = saves.offer(&made).unwrap();
         assert_eq!(
             offer["memories"],
-            serde_json::json!([{ "id": "mem_new", "content": "Concert on 6 May" }])
+            serde_json::json!([{ "id": "mem_stays", "content": "Joost makes the posters" }])
         );
-        assert_eq!(saves.take("Work", "Concert on 6 May"), None);
-        let moved = saves.take("Zeewind", " Concert on 6 May ").unwrap();
-        assert_eq!(moved.id, "mem_new");
-        assert_eq!(moved.replaced, ["mem_old"]);
-        assert_eq!(saves.take("Zeewind", "Concert on 6 May"), None);
+        assert_eq!(saves.take("Work", "Joost makes the posters"), None);
+        let moved = saves.take("Zeewind", " Joost makes the posters ").unwrap();
+        assert_eq!(moved.id, "mem_stays");
+        assert_eq!(saves.take("Zeewind", "Joost makes the posters"), None);
+    }
+
+    #[test]
+    fn a_memory_that_changed_since_is_not_moved() {
+        let as_saved = serde_json::json!({
+            "source_id": "mem_1", "title": "Posters", "content": "Joost makes the posters",
+            "summary": null, "memory_type": "fact", "space": null, "source_agent": "codex",
+            "confidence": 0.7, "confirmed": false, "stability": "new", "pinned": false,
+            "supersedes": null, "last_modified": 1, "chunk_count": 1, "entity_id": null,
+            "quality": null, "is_recap": false, "enrichment_status": "raw",
+            "supersede_mode": "hide", "structured_fields": null, "retrieval_cue": null,
+            "access_count": 0, "source_text": null, "version": 1, "changelog": null,
+            "pending_revision": false
+        });
+        let with = |key: &str, value: serde_json::Value| {
+            let mut memory = as_saved.clone();
+            memory[key] = value;
+            still_loose(&serde_json::from_value(memory).unwrap())
+        };
+        assert!(with("title", "Posters".into()));
+        for (key, value) in [
+            ("space", serde_json::json!("Work")),
+            ("supersede_mode", "evicted".into()),
+            ("is_archived", true.into()),
+            ("confirmed", true.into()),
+            ("memory_type", "preference".into()),
+            ("on_hold", "it may be private".into()),
+        ] {
+            assert!(!with(key, value), "{key}");
+        }
     }
 }
