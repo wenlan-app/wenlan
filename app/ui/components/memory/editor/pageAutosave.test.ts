@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Page, UpdatePageInput, UpdatePageOutcome } from "../../../lib/tauri";
+import { mergeEdits } from "./mergeDraft";
 import { PageAutosave } from "./pageAutosave";
 import { applyTextEdits, clearRenamedLinks, recordRenamedLinks, renameRewriteExplaining } from "../pages/renameLinkRewrite";
 
@@ -443,6 +444,69 @@ describe("PageAutosave", () => {
     expect(saver.observeCanonical(rewritten)).toBeUndefined();
     expect(saver.snapshot().state.phase).toBe("conflict");
     saver.dispose();
+  });
+
+  describe("another paragraph changed elsewhere", () => {
+    const start = "One.\n\nTwo.\n\nThree.";
+    const theirs = start.replace("Three", "Theirs");
+    const both = "Mine.\n\nTwo.\n\nTheirs.";
+    function editor() {
+      const held = { text: start, composing: false };
+      let canonical = page(start, 3);
+      const write = vi.fn(async (input: UpdatePageInput): Promise<UpdatePageOutcome> => {
+        canonical = page(input.content, input.expectedVersion + 1);
+        return { outcome: "saved" };
+      });
+      const read = vi.fn(async (): Promise<Page | null> => canonical);
+      const saver = new PageAutosave({
+        write, read, operationId: () => "operation", onChange: () => {}, onCanonical: () => {},
+        merge: (from, newer) => {
+          const edits = held.composing ? null : mergeEdits(from, newer.content, held.text);
+          if (!edits) return null;
+          held.text = applyTextEdits(held.text, edits);
+          return held.text;
+        },
+      });
+      saver.reset(canonical);
+      const type = (text: string) => { held.text = text; saver.setSource(text); };
+      return { saver, write, read, held, type };
+    }
+
+    it("waits for a word being composed, then keeps both", async () => {
+      const { saver, write, held, type } = editor();
+      type(start.replace("One", "Mine"));
+      held.composing = true;
+      saver.setComposing(true);
+      expect(saver.mergeOnto(page(theirs, 4))).toBe(false);
+      saver.observeCanonical(page(theirs, 4));
+      expect(held.text).toBe(start.replace("One", "Mine"));
+      held.composing = false;
+      saver.setComposing(false);
+      expect(held.text).toBe(both);
+      expect(await saver.flush()).toBe(true);
+      expect(write).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ content: both, expectedVersion: 4 }));
+      saver.dispose();
+    });
+
+    it("keeps both when the change lands between a save and reading it back", async () => {
+      const { saver, read, held, type } = editor();
+      type(start.replace("One", "Mine"));
+      read.mockResolvedValueOnce(page(both, 5));
+      expect(await saver.flush()).toBe(true);
+      expect(held.text).toBe(both);
+      expect(saver.snapshot()).toMatchObject({ dirty: false, state: { phase: "idle" }, baseline: { content: both, version: 5 } });
+      saver.dispose();
+    });
+
+    it("still asks when both changed the same paragraph", async () => {
+      const { saver, held, type } = editor();
+      type(start.replace("Three", "Mine"));
+      expect(saver.mergeOnto(page(theirs, 4))).toBe(false);
+      saver.observeCanonical(page(theirs, 4));
+      expect(saver.snapshot().state.phase).toBe("conflict");
+      expect(held.text).toBe(start.replace("Three", "Mine"));
+      saver.dispose();
+    });
   });
 
   it("advances conflict observations monotonically without changing the draft operation", async () => {

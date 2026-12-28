@@ -23,6 +23,21 @@ describe("mergeEdits", () => {
     expect(merge(theirs, base)).toBe(theirs);
   });
 
+  it("never mixes one paragraph, quote or code block from both, however many lines it has", () => {
+    const trip = "The trip is on Monday,\nwith the whole team,\nand we leave at nine.";
+    expect(merge(trip.replace("on Monday", "off"), trip.replace("nine", "ten"), trip)).toBeNull();
+    const code = "Intro.\n\n```\na = 1\n\nb = 2\n\nc = 3\n```\n\nEnd.";
+    expect(merge(code.replace("a = 1", "a = 9"), code.replace("c = 3", "c = 9"), code)).toBeNull();
+    expect(merge(code.replace("a = 1", "a = 9"), code.replace("End.", "The end."), code))
+      .toBe(code.replace("a = 1", "a = 9").replace("End.", "The end."));
+  });
+
+  it("keeps both in separate items of one list", () => {
+    const list = "- a\n- b\n  more b\n- c\n- d";
+    expect(merge(list.replace("- a", "- a, theirs"), list.replace("- d", "- d, mine"), list)).toBe("- a, theirs\n- b\n  more b\n- c\n- d, mine");
+    expect(merge(list.replace("- b", "- b, theirs"), list.replace("more b", "more b, mine"), list)).toBeNull();
+  });
+
   it("leaves the choice to the person when both touched one paragraph or its neighbour line", () => {
     expect(merge("One.\n\nTwo, theirs.\n\nThree.\n\nFour.", "One.\n\nTwo, mine.\n\nThree.\n\nFour.")).toBeNull();
     expect(merge("- a\n- b theirs\n- c", "- a mine\n- b\n- c", "- a\n- b\n- c")).toBeNull();

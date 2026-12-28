@@ -118,7 +118,15 @@ export class PageAutosave {
   setComposing(composing: boolean): void {
     this.composing = composing;
     if (composing) this.cancelTimer();
-    else this.schedule();
+    else {
+      // Nothing may move under a word being composed, so a change that arrived
+      // meanwhile is taken in now.
+      if (this.state.phase === "conflict" && this.running === null && this.latest && this.mergePage(this.latest)) {
+        this.state = { phase: "idle" };
+        this.emit();
+      }
+      this.schedule();
+    }
   }
 
   /**
@@ -239,7 +247,8 @@ export class PageAutosave {
   mergeOnto(page: Page): boolean {
     if (
       page.version < this.observedVersion || this.state.phase !== "idle" ||
-      this.running !== null || this.awaitingCanonical !== null || !this.mergePage(page)
+      this.running !== null || this.awaitingCanonical !== null ||
+      this.source === this.baseline?.content || !this.mergePage(page)
     ) return false;
     this.emit();
     this.schedule();
@@ -250,7 +259,7 @@ export class PageAutosave {
     const baseline = this.baseline;
     if (
       !baseline || this.readOnly || this.composing || page.id !== baseline.pageId || page.status !== "active" ||
-      page.version <= baseline.version || this.source === baseline.content
+      page.version <= baseline.version
     ) return false;
     const source = this.options.merge?.(baseline.content, page) ?? null;
     if (source === null) return false;
@@ -480,6 +489,15 @@ export class PageAutosave {
     }
     this.awaitingCanonical = null;
     if (canonical.content !== pending.content || canonical.version <= pending.expectedVersion) {
+      // Saved, and then changed elsewhere before it was read back.
+      this.baseline = { pageId: baseline.pageId, content: pending.content, version: pending.expectedVersion + 1 };
+      if (this.mergePage(canonical)) {
+        this.state = { phase: "idle" };
+        this.emit();
+        this.options.onCanonical(canonical);
+        return true;
+      }
+      this.baseline = baseline;
       this.latest = canonical;
       this.state = { phase: "conflict", pending, message: "The canonical source does not match the saved snapshot." };
       this.emit();

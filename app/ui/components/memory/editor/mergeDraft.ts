@@ -45,8 +45,34 @@ function hunks(before: readonly string[], after: readonly string[]): Hunk[] | nu
 }
 
 /**
+ * Whether a paragraph, list item or heading ends before each line, so a change
+ * to one side of it leaves the other side's sentence whole. A code block is one
+ * piece, blank lines and all.
+ */
+function boundaries(lines: readonly string[]): boolean[] {
+  const blank = (line: string | undefined) => line === undefined || line.trim() === "";
+  const between = [true];
+  let fence: string | null = null;
+  lines.forEach((line, index) => {
+    const mark = /^\s*(`{3,}|~{3,})/.exec(line)?.[1] ?? null;
+    if (fence !== null) {
+      if (mark?.startsWith(fence)) fence = null;
+      else { between.push(false); return; }
+    } else if (mark !== null) {
+      fence = mark;
+      between.push(false);
+      return;
+    }
+    const next = lines[index + 1];
+    between.push(blank(line) || blank(next) || /^\s*([-*+]|\d+[.)]|#{1,6})\s/.test(next) || /^#{1,6}\s/.test(line));
+  });
+  between[lines.length] = true;
+  return between;
+}
+
+/**
  * The edits that carry the change from `base` to `theirs` into `mine`, or null
- * when both changed the same or neighbouring lines, so that no paragraph is
+ * when both changed the same or neighbouring pieces, so that no paragraph is
  * ever put together from two people's words.
  */
 export function mergeEdits(base: string, theirs: string, mine: string): TextEdit[] | null {
@@ -56,15 +82,21 @@ export function mergeEdits(base: string, theirs: string, mine: string): TextEdit
   const their = hunks(baseLines, linesOf(theirs));
   const own = hunks(baseLines, mineLines);
   if (!their || !own) return null;
+  const between = boundaries(baseLines);
+  const whole = ({ from, to }: Hunk) => {
+    while (!between[from]) from -= 1;
+    while (!between[to]) to += 1;
+    return { from, to };
+  };
+  const ownWhole = own.map(whole);
   const offsets = [0];
   for (const line of mineLines) offsets.push(offsets[offsets.length - 1] + line.length);
   const edits: TextEdit[] = [];
   for (const hunk of their) {
-    let shift = 0;
-    for (const other of own) {
-      if (other.from <= hunk.to && hunk.from <= other.to) return null;
-      if (other.to < hunk.from) shift += other.lines.length - (other.to - other.from);
-    }
+    const piece = whole(hunk);
+    if (ownWhole.some((other) => other.from <= piece.to && piece.from <= other.to)) return null;
+    const shift = own.reduce((sum, other) =>
+      other.to < hunk.from ? sum + other.lines.length - (other.to - other.from) : sum, 0);
     edits.push({ from: offsets[hunk.from + shift], to: offsets[hunk.to + shift], insert: hunk.lines.join("") });
   }
   return edits;
