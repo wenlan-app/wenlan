@@ -877,6 +877,8 @@ pub struct WenlanMcpServer {
     card_links: crate::card_click::CardLinks,
     /// Set where one message gets one card; see [`message_card`].
     message_changes: Option<message_card::MessageChanges>,
+    /// Set where the AI tool runs in a terminal, which draws no card.
+    in_terminal: bool,
 }
 
 // ===== Parameter Structs =====
@@ -3616,6 +3618,14 @@ fn refusal_next_step(status: u16, reason: Option<&str>) -> Option<&'static str> 
 }
 
 fn tool_error(e: WenlanError, verb: &str) -> CallToolResult {
+    let refused = match &e {
+        WenlanError::Api { status, .. } => (400..500).contains(status) && *status != 408,
+        WenlanError::Unreachable(_) | WenlanError::SourceScopeNotConfirmed => true,
+        _ => false,
+    };
+    if !refused {
+        crate::updated::note_change(crate::updated::CardNote::Unsure);
+    }
     let msg = match &e {
         WenlanError::Unreachable(address) => daemon_not_running_message(address, verb),
         WenlanError::Api { status, reason } => {
@@ -5754,7 +5764,8 @@ impl WenlanMcpServer {
             (false, _) => "Memory not found",
         }
         .to_string();
-        if resp.deleted {
+        // Forgotten before this call is nothing this call changed.
+        if resp.deleted && (resp.forgotten_version.is_some() || !resp.restorable) {
             crate::updated::note_change(crate::updated::CardNote::Forgotten {
                 version: resp.forgotten_version,
             });
@@ -7086,6 +7097,8 @@ impl WenlanMcpServer {
         let resp: wenlan_types::responses::RenamePageResponse =
             try_call!(client.post(&path, &req), "rename_page");
         crate::updated::note_change(crate::updated::CardNote::Renamed {
+            title: resp.title.clone(),
+            version: resp.version,
             links_waiting: resp.links_pending_review,
         });
         let mut text = format!(
@@ -7162,6 +7175,11 @@ impl WenlanMcpServer {
                 Err(e) => return Ok(tool_error(e, "restore_page_version")),
             };
         let restored_from = resp.restored_from;
+        crate::updated::note_change(crate::updated::CardNote::PutBack {
+            version: resp.write.version,
+            waits: resp.write.gated,
+            held: held_changes(&resp.write),
+        });
         let text = format_update_page_response(&page_id, resp.write);
         let text = match text.strip_prefix("Refreshed page ") {
             Some(rest) => format!("Restored version {restored_from} of page {rest}"),
@@ -8020,6 +8038,9 @@ impl WenlanMcpServer {
             }
             Err(error) => return Ok(tool_error(error, "delete_folder")),
         };
+        crate::updated::note_change(crate::updated::CardNote::FolderDeleted {
+            archived: response.archived_pages,
+        });
         let value = serde_json::to_value(response)
             .map_err(|error| McpError::internal_error(error.to_string(), None))?;
         Ok(CallToolResult::structured(value))
@@ -8048,9 +8069,10 @@ impl WenlanMcpServer {
                 None,
             ));
         }
+        let (was_at, folder) = (params.expected_storage_path, params.folder_path);
         let request = wenlan_types::requests::MovePageRequest {
-            expected_storage_path: params.expected_storage_path,
-            folder_path: params.folder_path,
+            expected_storage_path: was_at.clone(),
+            folder_path: folder.clone(),
             operation_id: params.operation_id,
         };
         let path = format!("/api/pages/{}/move", params.page_id);
@@ -8071,6 +8093,9 @@ impl WenlanMcpServer {
             }
             Err(error) => return Ok(tool_error(error, "move_page")),
         };
+        if response.storage_path != was_at {
+            crate::updated::note_change(crate::updated::CardNote::MovedToFolder { folder });
+        }
         let value = serde_json::to_value(response)
             .map_err(|error| McpError::internal_error(error.to_string(), None))?;
         Ok(CallToolResult::structured(value))
@@ -8143,6 +8168,10 @@ impl WenlanMcpServer {
             }
             Err(error) => return Ok(tool_error(error, "set_page_space")),
         };
+        crate::updated::note_change(crate::updated::CardNote::MovedToSpace {
+            space: moved.space.clone(),
+            version: moved.version,
+        });
         let place = match moved.space.as_deref() {
             Some(space) => format!("Space \"{space}\""),
             None => "no Space".to_string(),
@@ -8799,7 +8828,6 @@ pub use read_source_tool::{ReadSourceKind, ReadSourceParams};
 mod change_card;
 #[path = "message_card.rs"]
 pub mod message_card;
-use change_card::PageCall;
 #[path = "page_look_tool.rs"]
 mod page_look_tool;
 pub use page_look_tool::{ReadPageLookParams, SetPageLookParams};
@@ -8846,6 +8874,7 @@ impl WenlanMcpServer {
             startup_rules: None,
             card_links: crate::card_click::CardLinks::default(),
             message_changes: None,
+            in_terminal: false,
         }
     }
 
@@ -8855,10 +8884,14 @@ impl WenlanMcpServer {
         self
     }
 
-    /// Show what a message changed on one card, drawn by `show_changes`.
-    pub fn with_one_card(mut self, on: bool) -> Self {
-        let on = on && self.transport == TransportMode::Stdio && self.draws_cards();
-        self.message_changes = on.then(Default::default);
+    /// Fit the cards to where Claude Code runs, as it tells its MCP servers in
+    /// `CLAUDE_CODE_ENTRYPOINT`. Other AI tools set none.
+    pub fn with_entrypoint(mut self, entrypoint: Option<&str>) -> Self {
+        self.in_terminal = message_card::is_terminal(entrypoint);
+        let one_card = message_card::draws_one_card(entrypoint)
+            && self.transport == TransportMode::Stdio
+            && self.draws_cards();
+        self.message_changes = one_card.then(Default::default);
         self
     }
 
@@ -9218,9 +9251,7 @@ impl WenlanMcpServer {
         let (result, note) =
             crate::updated::with_card_note(self.forget_impl(&params.memory_id)).await;
         let mut result = result?;
-        if let Some(crate::updated::CardNote::Forgotten { version }) = note {
-            self.show_forgotten(&peer, &mut result, params.memory_id, content, version)?;
-        }
+        self.show_forgotten(&peer, &mut result, params.memory_id, content, note)?;
         Ok(result)
     }
 
@@ -9382,8 +9413,14 @@ impl WenlanMcpServer {
             Some(id) => self.page_for_card(id, session.as_deref()).await,
             None => None,
         };
+        let refreshed = params.page_id.clone();
         let (result, note) = crate::updated::with_card_note(self.write_page_impl(params)).await;
         let mut result = result?;
+        if let (Some(true), Some(id)) = (result.is_error, &refreshed) {
+            self.show_page_call(&peer, &mut result, id, "updated", before, note)
+                .await?;
+            return Ok(result);
+        }
         if let Some(crate::updated::CardNote::Page {
             page_id,
             title,
@@ -9423,8 +9460,14 @@ impl WenlanMcpServer {
                 );
             }
             if change == wenlan_types::SavedPageChange::Updated {
-                self.describe_page_change(&mut item, before, session.as_deref(), !persons_text)
-                    .await;
+                self.describe_page_change(
+                    &mut item,
+                    before,
+                    session.as_deref(),
+                    version,
+                    !persons_text,
+                )
+                .await;
                 item.left_out = change_card::left_out(held.0, held.1);
             }
             item.page
@@ -9537,15 +9580,11 @@ impl WenlanMcpServer {
         peer: Peer<RoleServer>,
         Parameters(params): Parameters<RenamePageParams>,
     ) -> Result<CallToolResult, McpError> {
-        let before = self.page_for_card(&params.page_id, None).await;
+        let id = params.page_id.clone();
+        let before = self.page_for_card(&id, None).await;
         let (result, note) = crate::updated::with_card_note(self.rename_page_impl(params)).await;
         let mut result = result?;
-        let links_waiting = match note {
-            Some(crate::updated::CardNote::Renamed { links_waiting }) => links_waiting,
-            _ => 0,
-        };
-        let call = PageCall::Rename { links_waiting };
-        self.show_page_call(&peer, &mut result, call, before, None)
+        self.show_page_call(&peer, &mut result, &id, "renamed", before, note)
             .await?;
         Ok(result)
     }
@@ -9565,9 +9604,12 @@ impl WenlanMcpServer {
         peer: Peer<RoleServer>,
         Parameters(params): Parameters<RestorePageVersionParams>,
     ) -> Result<CallToolResult, McpError> {
-        let before = self.page_for_card(&params.page_id, None).await;
-        let mut result = self.restore_page_version_impl(params).await?;
-        self.show_page_call(&peer, &mut result, PageCall::PutBack, before, None)
+        let id = params.page_id.clone();
+        let before = self.page_for_card(&id, None).await;
+        let (result, note) =
+            crate::updated::with_card_note(self.restore_page_version_impl(params)).await;
+        let mut result = result?;
+        self.show_page_call(&peer, &mut result, &id, "put back", before, note)
             .await?;
         Ok(result)
     }
@@ -9604,11 +9646,12 @@ impl WenlanMcpServer {
         peer: Peer<RoleServer>,
         Parameters(params): Parameters<DeletePageParams>,
     ) -> Result<CallToolResult, McpError> {
-        let page = self.page_for_card(&params.page_id, None).await;
-        let (result, note) =
-            crate::updated::with_card_note(self.delete_page_impl(&params.page_id)).await;
+        let id = params.page_id;
+        let before = self.page_for_card(&id, None).await;
+        let (result, note) = crate::updated::with_card_note(self.delete_page_impl(&id)).await;
         let mut result = result?;
-        self.show_archive(&peer, &mut result, page, note)?;
+        self.show_page_call(&peer, &mut result, &id, "archived", before, note)
+            .await?;
         Ok(result)
     }
 
@@ -10057,8 +10100,9 @@ impl WenlanMcpServer {
     ) -> Result<CallToolResult, McpError> {
         let name = params.name.clone();
         let said = None;
-        let mut result = self.create_folder_impl(params).await?;
-        self.show_folder(&peer, &mut result, &name, "created", said)?;
+        let (result, note) = crate::updated::with_card_note(self.create_folder_impl(params)).await;
+        let mut result = result?;
+        self.show_folder(&peer, &mut result, &name, "created", said, note)?;
         Ok(result)
     }
 
@@ -10079,8 +10123,9 @@ impl WenlanMcpServer {
     ) -> Result<CallToolResult, McpError> {
         let name = params.name.clone();
         let said = Some(format!("Renamed from {}", folder_name(&params.path)));
-        let mut result = self.rename_folder_impl(params).await?;
-        self.show_folder(&peer, &mut result, &name, "renamed", said)?;
+        let (result, note) = crate::updated::with_card_note(self.rename_folder_impl(params)).await;
+        let mut result = result?;
+        self.show_folder(&peer, &mut result, &name, "renamed", said, note)?;
         Ok(result)
     }
 
@@ -10101,8 +10146,9 @@ impl WenlanMcpServer {
     ) -> Result<CallToolResult, McpError> {
         let name = folder_name(&params.path).to_owned();
         let said = None;
-        let mut result = self.delete_folder_impl(params).await?;
-        self.show_folder(&peer, &mut result, &name, "removed", said)?;
+        let (result, note) = crate::updated::with_card_note(self.delete_folder_impl(params)).await;
+        let mut result = result?;
+        self.show_folder(&peer, &mut result, &name, "removed", said, note)?;
         Ok(result)
     }
 
@@ -10121,17 +10167,12 @@ impl WenlanMcpServer {
         peer: Peer<RoleServer>,
         Parameters(params): Parameters<MovePageParams>,
     ) -> Result<CallToolResult, McpError> {
-        let before = self.page_for_card(&params.page_id, None).await;
-        let folder = params.folder_path.clone();
-        let mut result = self.move_page_impl(params).await?;
-        self.show_page_call(
-            &peer,
-            &mut result,
-            PageCall::Folder,
-            before,
-            Some(folder.as_str()),
-        )
-        .await?;
+        let id = params.page_id.clone();
+        let before = self.page_for_card(&id, None).await;
+        let (result, note) = crate::updated::with_card_note(self.move_page_impl(params)).await;
+        let mut result = result?;
+        self.show_page_call(&peer, &mut result, &id, "moved", before, note)
+            .await?;
         Ok(result)
     }
 
@@ -10150,9 +10191,11 @@ impl WenlanMcpServer {
         peer: Peer<RoleServer>,
         Parameters(params): Parameters<SetPageSpaceParams>,
     ) -> Result<CallToolResult, McpError> {
-        let before = self.page_for_card(&params.page_id, None).await;
-        let mut result = self.set_page_space_impl(params).await?;
-        self.show_page_call(&peer, &mut result, PageCall::Space, before, None)
+        let id = params.page_id.clone();
+        let before = self.page_for_card(&id, None).await;
+        let (result, note) = crate::updated::with_card_note(self.set_page_space_impl(params)).await;
+        let mut result = result?;
+        self.show_page_call(&peer, &mut result, &id, "moved", before, note)
             .await?;
         Ok(result)
     }

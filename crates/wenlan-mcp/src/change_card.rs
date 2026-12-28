@@ -10,21 +10,9 @@ use wenlan_types::receipt::{OpenItem, UpdatedItem, UpdatedKind};
 use wenlan_types::text_change::text_changes;
 use wenlan_types::undo::{ChangedPage, UndoStep};
 
-use super::{
-    held_changes, message_card, url_encode_simple, TransportMode, WenlanMcpServer,
-    OPTIONAL_LINE_DEADLINE,
-};
+use super::{held_changes, message_card, url_encode_simple, TransportMode, WenlanMcpServer};
 use crate::client::WenlanError;
 use crate::updated::{attach_card, CardNote, UpdatedCard};
-
-/// How a call left one page, for the word on the card.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum PageCall {
-    Rename { links_waiting: u32 },
-    Space,
-    Folder,
-    PutBack,
-}
 
 /// What a write kept back from the person's own sentences, as the card says it.
 pub(super) fn left_out(waiting: usize, dropped: usize) -> Option<String> {
@@ -60,14 +48,31 @@ fn only_the_persons(page: &Page) -> &'static str {
     }
 }
 
+/// Mark `item` as not done, as sure as Wenlan's answer was.
+fn not_done(item: &mut UpdatedItem, note: Option<&CardNote>) {
+    if matches!(note, Some(CardNote::Unsure)) {
+        item.said = Some("No clear answer".into());
+        item.not_done = Some("It may or may not have happened".into());
+    } else {
+        item.said = None;
+        item.not_done = Some("Nothing changed".into());
+    }
+}
+
+/// The card's extra words are worth this much waiting before a save.
+const CARD_READ_DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
+
 impl WenlanMcpServer {
-    /// Team connections write through their own paths and return no card.
+    /// Team connections write through their own paths and return no card, and
+    /// a terminal draws none.
     pub(super) fn draws_cards(&self) -> bool {
-        self.team_library.is_none() && self.agent_identity.team_member().is_none()
+        !self.in_terminal
+            && self.team_library.is_none()
+            && self.agent_identity.team_member().is_none()
     }
 
     /// A page as it stands, for the card alone: a slow or refused read leaves
-    /// the card without its old and new words and never holds up the change.
+    /// the card without its old and new words.
     pub(super) async fn page_for_card(&self, id: &str, session: Option<&str>) -> Option<Page> {
         if !self.draws_cards() || id.trim().is_empty() {
             return None;
@@ -75,7 +80,7 @@ impl WenlanMcpServer {
         let client = self.session_client(session).await;
         let path = format!("/api/pages/{}", url_encode_simple(id));
         tokio::time::timeout(
-            OPTIONAL_LINE_DEADLINE,
+            CARD_READ_DEADLINE,
             client.get::<wenlan_types::responses::PageReadResponse>(&path),
         )
         .await
@@ -92,7 +97,7 @@ impl WenlanMcpServer {
         let client = self.session_client(None).await;
         let path = format!("/api/memory/{}/whole", url_encode_simple(id));
         let read = tokio::time::timeout(
-            OPTIONAL_LINE_DEADLINE,
+            CARD_READ_DEADLINE,
             client.get::<wenlan_types::responses::MemoryWholeResponse>(&path),
         )
         .await
@@ -116,7 +121,7 @@ impl WenlanMcpServer {
                 "/api/rules/personal/skills/read",
                 &request,
             );
-        let read = tokio::time::timeout(OPTIONAL_LINE_DEADLINE, read).await;
+        let read = tokio::time::timeout(CARD_READ_DEADLINE, read).await;
         Some(read.ok()?.ok()?.text)
     }
 
@@ -177,175 +182,137 @@ impl WenlanMcpServer {
         self.card_links.add_undo(result, steps);
     }
 
-    /// The old and new sentences of a page an AI tool wrote, and its undo. The
-    /// person's own words, once asked for, are taken back on the page itself.
+    /// The old and new sentences of the page change that wrote `version`, and
+    /// its undo. Somebody else may write between our reads: what they changed
+    /// is never shown, or undone, as this change.
     pub(super) async fn describe_page_change(
         &self,
         item: &mut UpdatedItem,
         before: Option<Page>,
         session: Option<&str>,
+        version: Option<i64>,
         undoable: bool,
     ) {
-        let Some(before) = before else { return };
-        let Some(after) = self.page_for_card(&before.id, session).await else {
+        let (Some(before), Some(version)) = (before, version) else {
+            return;
+        };
+        if before.version + 1 != version {
+            return;
+        }
+        if undoable {
+            item.undo = Some(UndoStep::PageText {
+                id: before.id.clone(),
+                version,
+                back_to: before.version,
+            });
+        }
+        let after = self.page_for_card(&before.id, session).await;
+        let Some(after) = after.filter(|after| after.version == version) else {
             return;
         };
         item.text = text_changes(&before.content, &after.content);
         item.page = Some(ChangedPage {
-            id: before.id.clone(),
+            id: before.id,
             texts: Some((before.content, after.content)),
         });
-        if undoable && after.version > before.version {
-            item.undo = Some(UndoStep::PageText {
-                id: before.id,
-                version: after.version,
-                back_to: before.version,
-            });
-        }
     }
 
-    /// The card for a call that moved, renamed or put back a page. Nothing
-    /// that stayed the same is called a change.
+    /// The card for a call on page `id` that moved, renamed, archived or put
+    /// it back, or tried to. `note` is what Wenlan answered; without one the
+    /// call changed nothing. `before` only adds words.
     pub(super) async fn show_page_call(
         &self,
         peer: &Peer<RoleServer>,
         result: &mut CallToolResult,
-        call: PageCall,
+        id: &str,
+        action: &str,
         before: Option<Page>,
-        folder: Option<&str>,
+        note: Option<CardNote>,
     ) -> Result<(), McpError> {
-        let Some(before) = before else { return Ok(()) };
-        if result.is_error == Some(true) {
-            let action = match call {
-                PageCall::Rename { .. } => "renamed",
-                PageCall::PutBack => "put back",
-                PageCall::Space | PageCall::Folder => "moved",
-            };
-            let item = self.page_not_done(peer, before, action, "Nothing changed");
-            return self.show_on_card(result, vec![item]);
-        }
-        let Some(after) = self.page_for_card(&before.id, None).await else {
-            return Ok(());
-        };
-        let mut item = UpdatedItem::new(
-            UpdatedKind::Page,
-            after.title.clone(),
-            self.updated_from(peer),
-        );
-        let id = before.id.clone();
+        let title = before
+            .as_ref()
+            .map_or_else(|| "A page".into(), |page| page.title.clone());
+        let mut item = UpdatedItem::new(UpdatedKind::Page, title, self.updated_from(peer));
+        item.action = Some(action.into());
         item.page = Some(ChangedPage {
-            id: id.clone(),
+            id: id.to_owned(),
             texts: None,
         });
-        match call {
-            PageCall::Rename { links_waiting } => {
-                if after.title == before.title {
-                    return Ok(());
+        (item.open_url, item.open_line) = self.client.open_parts(&OpenItem::Page(id));
+        if result.is_error == Some(true) {
+            not_done(&mut item, note.as_ref());
+            if matches!(note, Some(CardNote::NotArchived)) {
+                item.not_done = before.as_ref().map(|page| only_the_persons(page).into());
+            }
+            return self.show_on_card(result, vec![item]);
+        }
+        // An undo goes back to what this very call found.
+        let found = |version: i64| before.as_ref().filter(|page| page.version + 1 == version);
+        let id = id.to_owned();
+        match note {
+            Some(CardNote::Renamed {
+                title,
+                version,
+                links_waiting,
+            }) => {
+                if let Some(before) = &before {
+                    if before.title == title {
+                        return Ok(());
+                    }
+                    item.said = Some(format!("Renamed from {}", before.title));
                 }
-                item.action = Some("renamed".into());
-                item.said = Some(format!("Renamed from {}", before.title));
+                item.undo = found(version).map(|page| UndoStep::PageTitle {
+                    id,
+                    version,
+                    title: page.title.clone(),
+                });
+                item.title = title;
                 item.left_out = match links_waiting {
                     0 => None,
                     1 => Some("1 page that links here waits for your OK".into()),
                     n => Some(format!("{n} pages that link here wait for your OK")),
                 };
-                item.undo = Some(UndoStep::PageTitle {
-                    id,
-                    version: after.version,
-                    title: before.title,
-                });
             }
-            PageCall::Space => {
-                if after.space == before.space {
+            Some(CardNote::MovedToSpace { space, version }) => {
+                if before.as_ref().is_some_and(|page| page.space == space) {
                     return Ok(());
                 }
-                item.action = Some("moved".into());
-                item.said = Some(match &after.space {
+                item.said = Some(match &space {
                     Some(space) => format!("Moved to {space}"),
                     None => "Moved out of its Space".into(),
                 });
-                item.undo = Some(UndoStep::PageSpace {
+                item.undo = found(version).map(|page| UndoStep::PageSpace {
                     id,
-                    version: after.version,
-                    space: before.space,
-                });
-            }
-            PageCall::Folder => {
-                item.action = Some("moved".into());
-                item.said = Some(match folder.map(str::trim).filter(|f| !f.is_empty()) {
-                    Some(folder) => format!("Moved to {folder}"),
-                    None => "Moved out of its folder".into(),
-                });
-            }
-            PageCall::PutBack => {
-                if after.version <= before.version {
-                    return Ok(());
-                }
-                item.action = Some("put back".into());
-                item.said = Some("Earlier version put back".into());
-                item.text = text_changes(&before.content, &after.content);
-                item.page = Some(ChangedPage {
-                    id: id.clone(),
-                    texts: Some((before.content, after.content.clone())),
-                });
-                item.undo = Some(UndoStep::PageText {
-                    id,
-                    version: after.version,
-                    back_to: before.version,
-                });
-            }
-        }
-        (item.open_url, item.open_line) = self.client.open_parts(&OpenItem::Page(&after.id));
-        self.show_on_card(result, vec![item])
-    }
-
-    fn page_not_done(
-        &self,
-        peer: &Peer<RoleServer>,
-        page: Page,
-        action: &str,
-        why: &str,
-    ) -> UpdatedItem {
-        let mut item = UpdatedItem::new(UpdatedKind::Page, page.title, self.updated_from(peer));
-        item.page = Some(ChangedPage {
-            id: page.id.clone(),
-            texts: None,
-        });
-        item.action = Some(action.into());
-        item.not_done = Some(why.into());
-        (item.open_url, item.open_line) = self.client.open_parts(&OpenItem::Page(&page.id));
-        item
-    }
-
-    pub(super) fn show_archive(
-        &self,
-        peer: &Peer<RoleServer>,
-        result: &mut CallToolResult,
-        page: Option<Page>,
-        note: Option<CardNote>,
-    ) -> Result<(), McpError> {
-        let Some(page) = page else { return Ok(()) };
-        let item = match note {
-            Some(CardNote::Archived { version }) => {
-                let mut item =
-                    UpdatedItem::new(UpdatedKind::Page, page.title, self.updated_from(peer));
-                item.action = Some("archived".into());
-                item.page = Some(ChangedPage {
-                    id: page.id.clone(),
-                    texts: None,
-                });
-                item.undo = Some(UndoStep::ArchivedPage {
-                    id: page.id,
                     version,
+                    space: page.space.clone(),
                 });
-                item
             }
-            Some(CardNote::NotArchived) => {
-                let why = only_the_persons(&page);
-                self.page_not_done(peer, page, "archived", why)
+            Some(CardNote::MovedToFolder { folder }) => {
+                item.said = Some(match folder.trim() {
+                    "" => "Moved out of its folder".into(),
+                    folder => format!("Moved to {folder}"),
+                });
+            }
+            Some(CardNote::PutBack {
+                version,
+                waits,
+                held,
+            }) => {
+                if waits {
+                    item.waiting = true;
+                } else {
+                    item.said = Some("Earlier version put back".into());
+                    item.left_out = left_out(held.0, held.1);
+                    self.describe_page_change(&mut item, before, None, version, true)
+                        .await;
+                }
+            }
+            Some(CardNote::Archived { version }) => {
+                (item.open_url, item.open_line) = (None, None);
+                item.undo = Some(UndoStep::ArchivedPage { id, version });
             }
             _ => return Ok(()),
-        };
+        }
         self.show_on_card(result, vec![item])
     }
 
@@ -355,14 +322,20 @@ impl WenlanMcpServer {
         result: &mut CallToolResult,
         id: String,
         content: Option<String>,
-        forgotten: Option<i64>,
+        note: Option<CardNote>,
     ) -> Result<(), McpError> {
         let title = content
             .as_deref()
             .map_or_else(|| "A memory".into(), wenlan_types::receipt::memory_title);
         let mut item = UpdatedItem::new(UpdatedKind::Memory, title, self.updated_from(peer));
         item.action = Some("forgotten".into());
-        item.undo = forgotten.map(|version| UndoStep::ForgottenMemory { id, version });
+        match note {
+            Some(CardNote::Forgotten { version }) => {
+                item.undo = version.map(|version| UndoStep::ForgottenMemory { id, version });
+            }
+            note if result.is_error == Some(true) => not_done(&mut item, note.as_ref()),
+            _ => return Ok(()),
+        }
         self.show_on_card(result, vec![item])
     }
 
@@ -373,12 +346,19 @@ impl WenlanMcpServer {
         name: &str,
         action: &str,
         said: Option<String>,
+        note: Option<CardNote>,
     ) -> Result<(), McpError> {
         let mut item = UpdatedItem::new(UpdatedKind::Folder, name, self.updated_from(peer));
         item.action = Some(action.into());
         item.said = said;
         if result.is_error == Some(true) {
-            item.not_done = Some("Nothing changed".into());
+            not_done(&mut item, note.as_ref());
+        } else if let Some(CardNote::FolderDeleted { archived }) = note {
+            item.said = match archived {
+                0 => None,
+                1 => Some("Folder removed, 1 page archived".into()),
+                n => Some(format!("Folder removed, {n} pages archived")),
+            };
         }
         self.show_on_card(result, vec![item])
     }
@@ -398,6 +378,7 @@ impl WenlanMcpServer {
         // an earlier change of the same card then starts from.
         let mut moved = std::collections::HashMap::<String, (i64, i64)>::new();
         for (title, step) in steps.into_iter().rev() {
+            let before = step.version_before();
             let step = match step.page().and_then(|(id, version)| {
                 let (was, now) = moved.get(id)?;
                 (*was == version).then_some(*now)
@@ -405,20 +386,19 @@ impl WenlanMcpServer {
                 Some(now) => step.at_version(now),
                 None => step,
             };
-            let before = step.version_before();
             match self.undo_step(&step).await {
                 Ok(now) => {
                     if let (Some((id, _)), Some(before), Some(now)) = (step.page(), before, now) {
                         moved.insert(id.to_owned(), (before, now));
                     }
                 }
-                Err(why) => left.push(((title, step), why)),
+                Err(why) => left.push((title, why)),
             }
         }
         if left.is_empty() {
             return CallToolResult::success(vec![ContentBlock::text("Undone.")]);
         }
-        let ((title, _), why) = &left[0];
+        let (title, why) = &left[0];
         let title = wenlan_types::receipt::short_first_line(title, 40);
         let mut said = format!("“{title}” {why}");
         if left.len() > 1 {
@@ -427,10 +407,6 @@ impl WenlanMcpServer {
         if left.len() < all {
             said = format!("Undid {} of {all}. {said}", all - left.len());
         }
-        // A press again tries only what is left.
-        left.reverse();
-        self.card_links
-            .keep_undo(key, left.into_iter().map(|(step, _)| step).collect());
         CallToolResult::error(vec![ContentBlock::text(said)])
     }
 
@@ -510,6 +486,12 @@ impl WenlanMcpServer {
                 reason: Some(reason),
                 ..
             }) if reason.contains("title_taken") => Err("stayed: its old name is taken now."),
+            Err(WenlanError::Api {
+                reason: Some(reason),
+                ..
+            }) if reason.contains("needs_person_asked") => {
+                Err("holds your own words, so it stayed. Put the earlier version back on the page.")
+            }
             Err(WenlanError::Api { status: 409, .. }) => Err("changed again since, so it stayed."),
             Err(WenlanError::Api { status: 404, .. }) => Err("is not there any more."),
             Err(WenlanError::Api { .. }) => Err("could not be undone here. Undo it in Wenlan."),

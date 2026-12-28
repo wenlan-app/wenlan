@@ -1357,7 +1357,7 @@ async fn ux_chat_29_an_undo_after_a_later_change_touches_nothing_and_says_so() {
             json!({"title": "Budget", "expected_version": 5}),
         ))
         .respond_with(ResponseTemplate::new(409).set_body_json(json!({"error": "moved on"})))
-        .expect(2)
+        .expect(1)
         .mount(&mock)
         .await;
     let (mut client, task) = claude_code(&mock).await;
@@ -1375,14 +1375,12 @@ async fn ux_chat_29_an_undo_after_a_later_change_touches_nothing_and_says_so() {
         Some("2 pages that link here wait for your OK")
     );
     let key = undo_key(&renamed);
-    for _ in 0..2 {
-        let refused = client.call_tool("card_undo", json!({"key": key})).await;
-        assert_eq!(refused["result"]["isError"], true);
-        assert_eq!(
-            said(&refused),
-            "“Budget 2027” changed again since, so it stayed."
-        );
-    }
+    let refused = client.call_tool("card_undo", json!({"key": key})).await;
+    assert_eq!(refused["result"]["isError"], true);
+    assert_eq!(
+        said(&refused),
+        "“Budget 2027” changed again since, so it stayed."
+    );
     task.abort();
 }
 
@@ -1574,7 +1572,7 @@ async fn ux_chat_30_one_card_tells_all_of_a_message_and_no_other_chat() {
 
     let chat = || async {
         McpTestClient::connect(
-            server(mock.uri()).with_one_card(true),
+            server(mock.uri()).with_entrypoint(Some("claude-desktop")),
             json!({"name": "claude-code", "version": "1.0"}),
         )
         .await
@@ -1630,4 +1628,178 @@ async fn ux_chat_30_one_card_tells_all_of_a_message_and_no_other_chat() {
     assert_eq!(theirs.items[0].said.as_deref(), Some("Memory forgotten"));
     task.abort();
     other_task.abort();
+}
+
+/// An edit by somebody else between Wenlan's reads is neither shown nor undone
+/// as this change, and an answer that never came is not called "nothing changed".
+#[tokio::test]
+async fn ux_chat_29_somebody_elses_edit_is_never_shown_or_undone_as_this_change() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    for (before, wrote, after, text, undo) in [
+        (4, 5, 5, true, true),
+        // Theirs landed after the write: undo still names this write alone,
+        // and Wenlan refuses it because the page has moved on.
+        (4, 5, 6, false, true),
+        // Theirs landed before it: going back to 4 would take theirs too.
+        (4, 6, 6, false, false),
+    ] {
+        let mock = MockServer::start().await;
+        page_before_and_after(
+            &mock,
+            page_body(before, json!({})),
+            page_body(after, json!({"content": "We launch on April 14."})),
+        )
+        .await;
+        Mock::given(method("PUT"))
+            .and(path("/api/pages/page_1"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"ok": true, "write_outcome": "wrote", "version": wrote})),
+            )
+            .mount(&mock)
+            .await;
+        let (mut client, task) = claude_code(&mock).await;
+        let write = json!({"page_id": "page_1", "content": "We launch on April 14."});
+        let saved = client.call_tool("write_page", write).await;
+        assert_eq!(card_of(&saved).items[0].text.is_some(), text, "{saved}");
+        let offered = saved["result"]["_meta"].get("wenlan/card-undo").is_some();
+        assert_eq!(offered, undo, "{before} {wrote} {after}");
+        task.abort();
+    }
+
+    let mock = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/pages/page_1/rename"))
+        .respond_with(ResponseTemplate::new(500).set_body_json(json!({"error": "disk"})))
+        .mount(&mock)
+        .await;
+    let (mut client, task) = claude_code(&mock).await;
+    let renamed = client
+        .call_tool(
+            "rename_page",
+            json!({"page_id": "page_1", "title": "Plan", "expected_version": 4}),
+        )
+        .await;
+    let card = card_of(&renamed);
+    assert_eq!(card.items[0].said.as_deref(), Some("No clear answer"));
+    task.abort();
+}
+
+/// Three changes to one page go back in turn, each from where the last left it.
+#[tokio::test]
+async fn ux_chat_29_a_card_undoes_three_changes_to_one_page() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let mock = MockServer::start().await;
+    // The page as it stands, whoever reads it and however often.
+    let now = std::sync::Arc::new(std::sync::atomic::AtomicI64::new(1));
+    let standing = now.clone();
+    Mock::given(method("GET"))
+        .and(path("/api/pages/page_1"))
+        .respond_with(move |_: &wiremock::Request| {
+            let version = standing.load(std::sync::atomic::Ordering::SeqCst);
+            let changed = match version {
+                1 => json!({}),
+                2 => json!({"content": "We launch on April 14."}),
+                _ => json!({"content": "We launch on April 14.", "title": "Plan"}),
+            };
+            ResponseTemplate::new(200).set_body_json(page_body(version, changed))
+        })
+        .mount(&mock)
+        .await;
+    let renamed = |title: &str, version: i64| {
+        ResponseTemplate::new(200)
+            .set_body_json(json!({"id": "page_1", "title": title, "version": version}))
+    };
+    let moved = |space: &str, version: i64| {
+        ResponseTemplate::new(200).set_body_json(json!({
+            "page_id": "page_1", "space": space, "version": version,
+            "projection_status": "synced"
+        }))
+    };
+    let wrote = json!({"ok": true, "write_outcome": "wrote", "version": 2});
+    for (verb, at, body, reply) in [
+        (
+            "PUT",
+            "",
+            None,
+            ResponseTemplate::new(200).set_body_json(wrote),
+        ),
+        (
+            "POST",
+            "/rename",
+            Some(json!({"title": "Plan", "expected_version": 2})),
+            renamed("Plan", 3),
+        ),
+        (
+            "POST",
+            "/space",
+            Some(json!({"space": "Work", "expected_version": 3})),
+            moved("Work", 4),
+        ),
+        (
+            "POST",
+            "/space",
+            Some(json!({"space": "Clinic", "expected_version": 4})),
+            moved("Clinic", 5),
+        ),
+        (
+            "POST",
+            "/rename",
+            Some(json!({"title": "Budget", "expected_version": 5})),
+            renamed("Budget", 6),
+        ),
+        (
+            "POST",
+            "/restore-version",
+            Some(json!({"version": 1, "expected_version": 6})),
+            ResponseTemplate::new(200).set_body_json(json!({
+                "restored_from": 1, "write": {"ok": true, "write_outcome": "wrote", "version": 7}
+            })),
+        ),
+    ] {
+        let mut mounted = Mock::given(method(verb)).and(path(format!("/api/pages/page_1{at}")));
+        if let Some(body) = body {
+            mounted = mounted.and(wiremock::matchers::body_json(body));
+        }
+        let now = now.clone();
+        mounted
+            .respond_with(move |_: &wiremock::Request| {
+                now.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                reply.clone()
+            })
+            .expect(1)
+            .mount(&mock)
+            .await;
+    }
+    let (mut client, _, task) = McpTestClient::connect(
+        server(mock.uri()).with_entrypoint(Some("claude-desktop")),
+        json!({"name": "claude-code", "version": "1.0"}),
+    )
+    .await;
+    for (tool, arguments) in [
+        (
+            "write_page",
+            json!({"page_id": "page_1", "content": "We launch on April 14."}),
+        ),
+        (
+            "rename_page",
+            json!({"page_id": "page_1", "title": "Plan", "expected_version": 2}),
+        ),
+        (
+            "set_page_space",
+            json!({"page_id": "page_1", "space": "Work", "expected_version": 3}),
+        ),
+    ] {
+        let reply = client.call_tool(tool, arguments).await;
+        assert_ne!(reply["result"]["isError"], true, "{reply}");
+    }
+    let shown = client.call_tool("show_changes", json!({})).await;
+    assert_eq!(
+        shown["result"]["_meta"]["wenlan/card-undo"]["count"], 3,
+        "{shown}"
+    );
+    let key = undo_key(&shown);
+    let undone = client.call_tool("card_undo", json!({"key": key})).await;
+    assert_eq!(said(&undone), "Undone.", "{undone}");
+    task.abort();
 }

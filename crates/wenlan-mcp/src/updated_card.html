@@ -608,7 +608,9 @@
           if (failed(reply)) {
             foot.appendChild(paragraph("note", words || "Nothing was undone."));
           } else {
-            foot.textContent = "Undone.";
+            foot.textContent = n < done
+              ? n + " undone, " + (done - n) + (done - n === 1 ? " stays." : " stay.")
+              : "Undone.";
           }
           reportSize();
         });

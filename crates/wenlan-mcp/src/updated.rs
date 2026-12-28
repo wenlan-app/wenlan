@@ -67,7 +67,11 @@ pub enum CardNote {
         /// Changes to the person's own sentences: waiting for them, dropped.
         held: (usize, usize),
     },
+    /// An error that leaves open whether the change was made.
+    Unsure,
     Renamed {
+        title: String,
+        version: i64,
         /// Locked pages whose link to this one waits for the person.
         links_waiting: u32,
     },
@@ -76,6 +80,22 @@ pub enum CardNote {
         source_id: String,
         space: Option<String>,
         updated: bool,
+    },
+    MovedToSpace {
+        space: Option<String>,
+        version: i64,
+    },
+    MovedToFolder {
+        folder: String,
+    },
+    PutBack {
+        version: Option<i64>,
+        /// The whole change waits for the person.
+        waits: bool,
+        held: (usize, usize),
+    },
+    FolderDeleted {
+        archived: usize,
     },
     Archived {
         version: i64,

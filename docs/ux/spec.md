@@ -1455,6 +1455,7 @@ and wait for evidence that people need them.
   The card has Undo for page text, a page's name and Space, an archived page and a
   forgotten memory. Your press on it is what counts: the key is on the card alone,
   for that one change, and the AI never sees it, so no AI tool can undo (UX-CLI-19).
+  An edit somebody else made in between is never shown, or undone, as this change.
   When the item changed again since, or was forgotten again, nothing is touched and
   the card says so. Undo of a rule or a skill stays a command on the card or
   in Wenlan, since it needs you to prove it is you.
@@ -1467,12 +1468,14 @@ and wait for evidence that people need them.
   Tests `ux_chat_29_an_updated_page_shows_its_old_and_new_sentences_and_undoes_that_version`,
   `ux_chat_29_an_undo_after_a_later_change_touches_nothing_and_says_so`,
   `ux_chat_29_archive_and_forget_are_told_and_undone`,
+  `ux_chat_29_somebody_elses_edit_is_never_shown_or_undone_as_this_change`,
+  `ux_chat_29_a_card_undoes_three_changes_to_one_page`,
   `ux_chat_29_undo_takes_back_one_forgetting_and_not_a_later_one`,
   `ux_chat_29_one_change_is_shown_as_the_old_and_the_new_sentence` and
   `app/e2e/updated-card-link.spec.ts` (`ux_chat_29 …`).
 - **UX-CHAT-30** `shipped` In the Claude app's Code tab everything one message
   changed comes on one card, after the last change, however many tools were called;
-  a page changed twice in it is one line and one Undo. The AI asks for that card once
+  a page whose text changed twice in a row is one line and one Undo. The AI asks for that card once
   (`show_changes`), and Wenlan fills it from its own record, for that chat alone.
   If the AI is stopped before it asks, those changes come on the chat's next card,
   so none goes untold. Every other app that draws cards keeps a card per call,
@@ -1482,7 +1485,8 @@ and wait for evidence that people need them.
   one long change. It says what happened to all of them once ("30 pages updated", "4
   changes"), gives each item one line with its name and its change ("March →
   April"), shows four lines, and the rest on "Show 26 more", scrolling
-  inside the card. Undo names how many it takes back: "Undo all 30", "Undo 3 of 4".
+  inside the card. Undo names how many it takes back: "Undo all 30", "Undo 3 of 4", and
+  then says "3 undone, 1 stays."
   What waits for your OK stands on the same card, marked so, and is not counted as
   made ("1 of 2 changes made").
   Proposed by the agents, not yet confirmed by Qi-Xuan: the number four.
@@ -1500,7 +1504,9 @@ and wait for evidence that people need them.
 - **UX-CHAT-31** `shipped` What did not happen comes first on the card, with its true
   reason ("Not archived: you edited it", "it is locked"), and the title counts it as not done ("2 of 3 pages
   archived"). When Wenlan can't tell why a page is yours, it says only you can,
-  never a guess. A call that changed nothing says "No change to show", so the
+  never a guess; when Wenlan gave no clear answer, the card says that and not "nothing
+  changed". It holds for pages, folders and forgetting; when a new memory, source, rule or skill
+  is refused, the AI says so in words. A call that changed nothing says "No change to show", so the
   place the AI app keeps for the card is never an empty box.
   原文：the "Pricing, not archived" line of the drawing they approved with "Yes, build
   it" (2026-12-28).

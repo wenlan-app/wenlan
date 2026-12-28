@@ -30,6 +30,11 @@ pub fn draws_one_card(entrypoint: Option<&str>) -> bool {
     entrypoint == Some("claude-desktop")
 }
 
+/// Claude Code in a terminal, or run by a script.
+pub fn is_terminal(entrypoint: Option<&str>) -> bool {
+    matches!(entrypoint, Some("cli" | "sdk-cli"))
+}
+
 /// What this chat changed since its last card.
 #[derive(Clone, Default)]
 pub(super) struct MessageChanges(Arc<Mutex<Vec<UpdatedItem>>>);
@@ -59,6 +64,13 @@ fn fold(noted: &mut Vec<UpdatedItem>, mut next: UpdatedItem) {
         return;
     };
     let last = &noted[at];
+    // What still waits from the earlier change waits no less now.
+    let still_out = last.left_out.clone();
+    let carry = |item: &mut UpdatedItem| match (&mut item.left_out, still_out) {
+        (Some(now), Some(then)) if *now != then => *now = format!("{now}, {then}"),
+        (now @ None, then) => *now = then,
+        _ => {}
+    };
     // Tried again after a refusal, or proposed again: the newer one counts.
     if (last.not_done.is_some() && last.action == next.action) || (last.waiting && next.waiting) {
         noted.remove(at);
@@ -75,6 +87,7 @@ fn fold(noted: &mut Vec<UpdatedItem>, mut next: UpdatedItem) {
             next.said = None;
             next.text = None;
             next.undo = None;
+            carry(&mut next);
         }
         noted[at] = next;
         return;
@@ -84,7 +97,8 @@ fn fold(noted: &mut Vec<UpdatedItem>, mut next: UpdatedItem) {
         noted.push(next);
         return;
     };
-    if before == after {
+    carry(&mut next);
+    if before == after && next.left_out.is_none() {
         noted.remove(at);
         return;
     }
@@ -207,6 +221,16 @@ mod tests {
             "We launch on Friday.",
         )]);
         assert_eq!(changes.take()[0].undo, None);
+
+        // What waits from the first write is still told after the second.
+        let mut half = page("updated", (1, 2), "Monday.", "Tuesday.");
+        half.left_out = Some("1 change waits for your OK".into());
+        changes.add(vec![half]);
+        changes.add(vec![page("updated", (2, 3), "Tuesday.", "Friday.")]);
+        assert_eq!(
+            changes.take()[0].left_out.as_deref(),
+            Some("1 change waits for your OK")
+        );
 
         // Changed there and back is no change.
         changes.add(vec![page(

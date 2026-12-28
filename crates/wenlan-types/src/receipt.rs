@@ -209,9 +209,11 @@ impl UpdatedCard {
         for item in &mut items {
             if item.waiting {
                 item.said = Some("Waits for your OK".into());
+            } else if item.said.is_some() {
+                continue;
             } else if item.not_done.is_some() {
                 item.said = Some(format!("Not {}", item.verb()));
-            } else if item.said.is_none() {
+            } else {
                 item.said = Some(format!("{} {}", item.kind.label(), item.verb()));
             }
         }

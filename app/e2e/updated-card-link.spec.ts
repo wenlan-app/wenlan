@@ -148,6 +148,11 @@ test("ux_chat_29 Undo works only from the person's press, and says when it did n
   await late.getByRole("button", { name: "Undo" }).click();
   await expect(late.getByText(why)).toBeVisible();
   await expect(late.getByText("Undone.")).toHaveCount(0);
+
+  const items = ["Budget", "Hiring", "Use Stripe"].map((title) => pageItem(title));
+  const part = await show(page, { ...APP, undo: 2, items });
+  await part.getByRole("button", { name: "Undo 2 of 3" }).click();
+  await expect(part.getByText("2 undone, 1 stays.")).toBeVisible();
 });
 
 test("ux_chat_30 many pages make one short card, and the rest come on a press", async ({ page }) => {
