@@ -138,6 +138,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_save_finds_the_space_whatever_its_capitals() {
+        let (db, _dir) = test_db().await;
+        db.run_migrations(&NoopEmitter).await.unwrap();
+        let choir = db.create_space("Zeewind", None, false).await.unwrap();
+
+        for (target, header) in [
+            (WriteSpaceTarget::Named("zeewind".into()), None),
+            (WriteSpaceTarget::Inherit, Some("ZEEWIND")),
+        ] {
+            let resolved = db.resolve_write_space(&target, header).await.unwrap();
+            assert_eq!(resolved.space_id.as_deref(), Some(choir.id.as_str()));
+            assert_eq!(resolved.space_name.as_deref(), Some("Zeewind"));
+        }
+        assert!(db
+            .resolve_write_space(&WriteSpaceTarget::Named("zeewinds".into()), None)
+            .await
+            .is_err());
+    }
+
+    #[tokio::test]
     async fn write_space_resolution_carries_stable_id_through_rename() {
         let (db, _dir) = test_db().await;
         db.run_migrations(&NoopEmitter).await.unwrap();
