@@ -288,6 +288,7 @@ async fn restore_version_puts_back_an_ai_only_change_and_refuses_what_it_should(
         Some(json!({
             "content": ai_change,
             "source_memory_ids": SOURCES,
+            "summary": "Tokio spreads tasks across worker threads.",
             "expected_version": mine.version,
         })),
         Caller::Agent,
@@ -344,6 +345,15 @@ async fn restore_version_puts_back_an_ai_only_change_and_refuses_what_it_should(
     assert_eq!(restored.restored_from, mine.version);
     let after = db.get_page(&id).await.unwrap().unwrap();
     assert_eq!(after.content, version_content(&db, &id, mine.version).await);
+    // The summary of the undone rewrite stays, so the reply says so.
+    assert!(
+        restored
+            .write
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("Tokio spreads tasks across worker threads.")),
+        "{restored:?}"
+    );
     assert_eq!(after.version, changed.version + 1);
     let mut sources = after.source_memory_ids.clone();
     sources.sort();
