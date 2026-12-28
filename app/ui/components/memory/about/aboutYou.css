@@ -1,0 +1,39 @@
+.about-you-only {
+  align-items: center;
+  color: var(--mem-text-secondary);
+  display: flex;
+  font: 14px/1.5 var(--mem-font-body);
+  gap: 8px;
+  margin: 10px 0 0;
+}
+
+.about-you-only svg { flex: 0 0 auto; }
+
+/* As tall as its text: the notes stand right under the last fact. */
+.about-you .about-you-text {
+  flex: 0 0 auto;
+  margin-top: 22px;
+  min-height: 120px;
+}
+
+.about-you-note {
+  color: var(--mem-text-secondary);
+  font: 14px/1.6 var(--mem-font-body);
+  margin: 14px 0 0;
+}
+
+.about-you-note button {
+  background: none;
+  border: 0;
+  color: var(--mem-text);
+  cursor: pointer;
+  font: inherit;
+  padding: 0;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.about-you-note button:focus-visible {
+  outline: 2px solid var(--mem-accent-page);
+  outline-offset: 2px;
+}

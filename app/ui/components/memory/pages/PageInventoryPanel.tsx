@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { hostPlatform } from "../../../lib/windowChrome";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Archive, CaretRight, DotsThree, Folder, FolderPlus, MagnifyingGlass, Plus, Stack } from "@phosphor-icons/react";
+import { Archive, CaretRight, DotsThree, Folder, FolderPlus, MagnifyingGlass, Plus, Stack, User } from "@phosphor-icons/react";
 import { PageIcon } from "../assets/PageIcon";
 import { PeopleIcon } from "../sharing/SharedWithLine";
 import { others, pageShare, spaceShare, useShares } from "../sharing/sharing";
@@ -91,6 +91,9 @@ export type SidebarList = {
   readonly onOpenSpace: (id: string, name: string) => void;
   readonly onOpenAllSpaces: () => void;
   readonly onOpenArchived?: () => void;
+  /** The person's page about themself: first in their own list, absent on a team's side. */
+  readonly onOpenAboutYou?: () => void;
+  readonly aboutYouOpen?: boolean;
   readonly onOpenTeamPage?: (teamId: string, pageId: string) => void;
   readonly onPageRenamed?: (id: string, title: string) => void;
 };
@@ -691,6 +694,7 @@ function PageInventoryPanelBody({ place, side, sidebar, currentPageId = null, cu
     const hidden = !treeFilter ? list.hidden : list.all.filter(row => matchesQuery(treeQuery, row.name) || holdsMatch(row));
     const loose = looseInMore || treeFilter ? loosePages(shownPages) : [];
     return <>
+      {sidebar?.onOpenAboutYou && <ul className="notes-page-list notes-inventory-root-pages"><li><button type="button" className="notes-page-button notes-inventory-page" data-active={sidebar.aboutYouOpen ? "true" : undefined} aria-current={sidebar.aboutYouOpen ? "page" : undefined} onClick={sidebar.onOpenAboutYou}><User aria-hidden="true" size={16}/><span className="notes-page-title">{t("aboutYou.title")}</span></button></li></ul>}
       {folderFormParentPath === "" && folderCreateForm}
       <ul className="notes-inventory-collections">{!treeFilter && list.shown.map(row => renderRow(row))}</ul>
       {list.looseShown && !treeFilter && <ul className="notes-page-list notes-inventory-root-pages" data-top-level data-drop={rootDrop}>{loosePages(pages).map(renderPage)}</ul>}

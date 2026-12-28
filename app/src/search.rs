@@ -5521,6 +5521,41 @@ pub async fn reorder_space(
 }
 
 #[tauri::command]
+pub async fn get_about_you(
+    state: tauri::State<'_, State>,
+) -> Result<wenlan_types::about_you::AboutYou, String> {
+    daemon_client(&state)
+        .await
+        .get_json_as_person("/api/about-you")
+        .await
+}
+
+#[tauri::command]
+pub async fn save_about_you(
+    state: tauri::State<'_, State>,
+    text: String,
+    version: String,
+) -> Result<wenlan_types::about_you::AboutYouChanged, String> {
+    let request = wenlan_types::about_you::AboutYouSaveRequest { text, version };
+    daemon_client(&state)
+        .await
+        .put_json_as_person("/api/about-you", &request)
+        .await
+}
+
+#[tauri::command]
+pub async fn undo_about_you(
+    state: tauri::State<'_, State>,
+    id: String,
+) -> Result<wenlan_types::about_you::AboutYouChanged, String> {
+    let request = wenlan_types::about_you::AboutYouUndoRequest { id: Some(id) };
+    daemon_client(&state)
+        .await
+        .post_json_as_person("/api/about-you/undo", &request)
+        .await
+}
+
+#[tauri::command]
 pub async fn get_sidebar_order(
     state: tauri::State<'_, State>,
 ) -> Result<wenlan_types::sidebar_order::SidebarOrder, String> {

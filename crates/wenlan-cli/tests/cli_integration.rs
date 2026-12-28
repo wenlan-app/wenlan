@@ -1278,6 +1278,7 @@ fn each_subcommand_has_help() {
         "brief",
         "capture",
         "memories",
+        "about-you",
         "agents",
         "setup",
         "tool",
