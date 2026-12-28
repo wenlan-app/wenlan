@@ -22,7 +22,7 @@ use crate::WenlanError;
 const MAX_IMAGE_BYTES: u64 = 50 * 1024 * 1024;
 const MAX_VIDEO_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_STEM_CHARS: usize = 60;
-const HASH_PREFIX_CHARS: usize = 10;
+pub(crate) const HASH_PREFIX_CHARS: usize = 10;
 
 fn max_bytes(kind: AttachmentKind) -> u64 {
     match kind {
@@ -148,6 +148,12 @@ fn content_matches(extension: &str, head: &[u8]) -> bool {
         }
         _ => false,
     }
+}
+
+/// Whether `holds` is an image or video of the kind `name` says.
+pub(crate) fn is_media(name: &str, holds: &[u8]) -> bool {
+    lowercase_extension(Path::new(name))
+        .is_some_and(|extension| content_matches(&extension, &holds[..holds.len().min(512)]))
 }
 
 /// Copy `source` into `<pages_root>/_attachments/`, reusing an identical file

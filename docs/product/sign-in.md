@@ -65,6 +65,7 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
 | 29 | Alex signs in and never set a name | People they share with see the name from GitHub | test `ux_sign_10_signing_in_to_github_signs_in_to_wenlan_and_removal_ends_both` |
 | 30 | Alex saves a skill for all tools on the laptop | The desktop's AI tools have it too, with Undo; one that can run something asks on the desktop first | test `ux_sign_13_a_skill_from_another_computer_goes_on_when_plain_and_asks_when_it_can_run_something` |
 | 33 | The power goes out while the library is being saved | Syncing goes on by itself afterwards, and nothing damaged is sent to GitHub | test `ux_sign_9_a_damaged_file_is_not_sent_and_the_page_still_syncs` |
+| 34 | Alex puts a picture in a page on the laptop | The page shows it on the desktop too | test `ux_sign_9_a_page_brings_its_pictures` |
 
 ## Where it falls short today
 
@@ -82,6 +83,10 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
 - With the library, pages, memories, rules and skills come along, but not those of
   a Space or page you share on its own, nor a linked notes folder's. Settings
   stay on each computer, and so do the files you imported.
+- A picture or video placed in a page comes along up to 20 MB each and 500 MB
+  in all. The rest stay on their computer, as do files put in the folder by
+  hand and `![[name]]`, and Wenlan does not say so yet. A picture stays on
+  GitHub after its page is deleted.
 - A skill stays on its computer when it is only for some tools, was installed
   from elsewhere, holds a file that is not text, looks like it holds a key, or
   holds something an AI tool's save could not hold, such as an invisible
