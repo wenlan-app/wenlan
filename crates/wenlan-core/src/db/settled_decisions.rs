@@ -279,20 +279,6 @@ impl MemoryDB {
             .map_err(|e| WenlanError::VectorDb(format!("checked unnamed decision: {e}")))
     }
 
-    async fn was_replaced(&self, id: &str) -> Result<bool, WenlanError> {
-        let err = |e: libsql::Error| WenlanError::VectorDb(format!("was replaced: {e}"));
-        let conn = self.conn.lock().await;
-        let mut rows = conn
-            .query(
-                "SELECT 1 FROM memories
-                  WHERE supersedes = ?1 AND source = 'memory' AND pending_revision = 0 LIMIT 1",
-                libsql::params![id],
-            )
-            .await
-            .map_err(err)?;
-        Ok(rows.next().await.map_err(err)?.is_some())
-    }
-
     /// What of `space` may still give the answer of `replaced`, now that
     /// `saved` took its place. Only its own Space: another may say so for
     /// itself.
@@ -308,8 +294,8 @@ impl MemoryDB {
         ) else {
             return Ok(Default::default());
         };
-        // Undone since, or replaced in turn: its answer is not the newest.
-        if now.supersedes.as_deref() != Some(replaced) || self.was_replaced(saved).await? {
+        // Undone, forgotten or replaced since: its answer does not hold.
+        if now.supersedes.as_deref() != Some(replaced) || !self.memory_stands(saved).await? {
             return Ok(Default::default());
         }
         let scope = crate::read_scope::ReadScope::Space(space.to_string());

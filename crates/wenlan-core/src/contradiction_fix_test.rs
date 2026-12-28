@@ -1523,6 +1523,11 @@ async fn ux_who_15_a_decision_nobody_named_is_asked_about_once() {
     assert_eq!(shown().await, 0);
     db.set_created_at_for_test("copy", 1).await;
     assert_eq!(shown().await, 1);
+    // Nor anything once the new one was forgotten.
+    db.forget_memory("new", "person", "test").await.unwrap();
+    assert_eq!(shown().await, 0);
+    db.restore_forgotten_memory("new", "person").await.unwrap();
+    assert_eq!(shown().await, 1);
     // Nor one the person said yes to: that is theirs to forget.
     db.confirm_memory("copy").await.unwrap();
     assert_eq!(shown().await, 0);
