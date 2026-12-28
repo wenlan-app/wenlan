@@ -26673,6 +26673,11 @@ async fn replace_source_page_advances_source_revision_with_exact_provenance() {
     .await
     .unwrap();
 
+    // Its file was gone for a while; now it is back.
+    db.set_page_stale("page-source-replace", "source_removed")
+        .await
+        .unwrap();
+
     let replaced = db
         .replace_source_page(
             "page-source-replace",
@@ -26690,9 +26695,10 @@ async fn replace_source_page_advances_source_revision_with_exact_provenance() {
         db.get_page_source_revision("page-source-replace")
             .await
             .unwrap(),
-        1
+        2
     );
     let page = db.get_page("page-source-replace").await.unwrap().unwrap();
+    assert_eq!(page.stale_reason, None);
     assert_eq!(page.content, replacement);
     assert_eq!(
         page.source_memory_ids,

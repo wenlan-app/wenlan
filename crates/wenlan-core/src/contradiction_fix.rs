@@ -89,6 +89,13 @@ type Changed = BTreeMap<String, Vec<(String, String)>>;
 /// Why a page an ordinary refresh must leave alone is still outdated.
 pub(crate) const HELD: &str = "some sentences are not checked yet";
 
+/// The same when only a model that may not change it is set up
+/// ([`LlmProvider::corrects_sentences`]).
+pub const WAITS_FOR_AI_TOOL: &str = "waits_for_ai_tool";
+
+/// The mark of a page that still says what a deleted source said.
+pub const SOURCE_REMOVED: &str = "source_removed";
+
 /// What is still to be done on a page.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 struct Unfinished {
@@ -463,21 +470,24 @@ async fn leave_for_an_ai_tool(
     if !waits_for_an_ai_tool(db, &page, model).await? {
         return Ok(None);
     }
-    db.set_page_refresh_blocked_reason(page_id, HELD).await?;
+    db.set_page_refresh_blocked_reason(page_id, WAITS_FOR_AI_TOOL)
+        .await?;
     Ok(Some(FixReport::default()))
 }
 
 /// Whether this model has to leave the page as it is, because only sentences a
 /// replaced memory contradicts are outdated and it may not correct those.
-pub(crate) async fn waits_for_an_ai_tool(
+async fn waits_for_an_ai_tool(
     db: &MemoryDB,
     page: &Page,
     model: &dyn LlmProvider,
 ) -> Result<bool, WenlanError> {
     Ok(!model.corrects_sentences()
         && page.stale_reason.as_deref() == Some("source_updated")
-        && (page.refresh_blocked_reason.as_deref() == Some(HELD)
-            || only_replaced(db, page).await?))
+        && (matches!(
+            page.refresh_blocked_reason.as_deref(),
+            Some(HELD | WAITS_FOR_AI_TOOL)
+        ) || only_replaced(db, page).await?))
 }
 
 /// Whether the page waits for the sentence check because this memory took the

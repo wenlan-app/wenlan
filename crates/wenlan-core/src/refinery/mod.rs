@@ -20,6 +20,7 @@ pub use crate::kg::reweave::reweave_entity_links;
 
 // Internal re-imports for refinery code that still calls into the moved
 // distillation helpers (distill_one_cluster + refine_clusters_with_llm).
+use crate::contradiction_fix::SOURCE_REMOVED;
 use crate::synthesis::detect::detect_page_candidates;
 use crate::synthesis::distill::{
     automatic_refresh_exceeds_source_cap, distill_pages_scoped_gated,
@@ -1076,12 +1077,23 @@ async fn run_periodic_steep_with_api_scope(
         phases.push(phase);
     }
 
+    // Background synthesis requires an explicit source pin; unavailable pins
+    // stay paused.
+    let compile_llm =
+        resolve_synthesis(synthesis_pin, synthesis_llm, api_llm, external_llm, llm).llm;
+
     // Phase 5c: DETECT — embedding/cosine-only page candidate pass. It runs
     // before compile/emergence so cheap attach-to-existing-page opportunities
     // are consumed through PageWrite before any LLM synthesis lane is touched.
+    // Closeness alone does not say what belongs on a page, so nothing
+    // is attached unless a model that may judge that writes.
     if runs_phase(Phase::Detect) {
         let phase = run_phase_checked(db_ref, Phase::Detect, || async {
-            let report = detect_page_candidates(db_ref, distillation).await?;
+            let report = if compile_llm.is_some_and(|model| model.corrects_sentences()) {
+                detect_page_candidates(db_ref, distillation).await?
+            } else {
+                Default::default()
+            };
             if report.candidates_processed > 0
                 || report.attached > 0
                 || report.skipped_unchanged > 0
@@ -1104,10 +1116,7 @@ async fn run_periodic_steep_with_api_scope(
         phases.push(phase);
     }
 
-    // Phase 6: Normal distill — create new concepts from clusters. Background
-    // synthesis requires an explicit source pin; unavailable pins stay paused.
-    let compile_llm =
-        resolve_synthesis(synthesis_pin, synthesis_llm, api_llm, external_llm, llm).llm;
+    // Phase 6: Normal distill — create new concepts from clusters.
     let kp_ref = knowledge_path;
     if runs_phase(Phase::Emergence) {
         let phase = run_phase_checked(db_ref, Phase::Emergence, || async {
@@ -1472,7 +1481,7 @@ pub(crate) async fn enqueue_changed_pages(db: &MemoryDB) -> Result<usize, Wenlan
 
     for page in &all_active {
         let changed = db.has_page_sources_changed(page).await.unwrap_or(false);
-        if !changed {
+        if !changed || page.stale_reason.as_deref() == Some(SOURCE_REMOVED) {
             continue;
         }
         db.set_page_stale(&page.id, "source_updated").await?;
@@ -1886,8 +1895,10 @@ pub async fn run_redistill_page_slice(
         return Ok(over_cap_redistill_report());
     }
     // One held back is brought up to date by sentence, above, never rewritten.
-    let changed =
-        page.refresh_blocked_reason.is_none() && db.has_page_sources_changed(page).await?;
+    // One that still says what a deleted source said waits for an AI tool.
+    let changed = page.refresh_blocked_reason.is_none()
+        && page.stale_reason.as_deref() != Some(SOURCE_REMOVED)
+        && db.has_page_sources_changed(page).await?;
     if !changed {
         persist_background_cursor(db, REDISTILL_SCAN_CURSOR_KEY, cursor.wrapping_add(1)).await?;
         return Ok(RedistillSliceReport {
@@ -2203,7 +2214,7 @@ pub struct SteepResult {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -3750,7 +3761,8 @@ mod tests {
         );
     }
 
-    static COMPILE_ROUTING_ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    pub(crate) static COMPILE_ROUTING_ENV_LOCK: tokio::sync::Mutex<()> =
+        tokio::sync::Mutex::const_new(());
 
     async fn seed_emergence_routing_fixture(db: &MemoryDB, prefix: &str) {
         for (i, content) in [

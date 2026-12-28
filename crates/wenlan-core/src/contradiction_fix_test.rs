@@ -432,33 +432,31 @@ async fn ux_hand_7_an_edited_source_changes_only_the_sentence_it_contradicts() {
 /// old sentence and without two of its sources.
 #[tokio::test]
 async fn ux_hand_12_memories_put_on_a_page_only_add_to_it() {
-    for corrects in [true, false] {
-        let (db, _dir) = test_db().await;
-        page(&db).await;
-        db.age_memories(7200).await;
-        let more = [
-            "The new banner is blue and wide.",
-            "The new banner is blue at night.",
-        ];
-        for (id, text) in ["one", "two"].into_iter().zip(more) {
-            save(&db, id, text, "fact", None).await;
-            db.link_page_source("page_a", id, "steep_attach")
-                .await
-                .unwrap();
-        }
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    put_two_on_the_page(&db).await;
 
-        refresh_as(&db, NOTHING, |model| match corrects {
-            true => model,
-            false => Arc::new(Untried(model)),
-        })
-        .await;
+    refresh(&db, NOTHING).await;
 
-        let after = db.get_page("page_a").await.unwrap().unwrap();
-        let added = "\n\nThe new banner is blue [2].";
-        assert_eq!(after.content.replacen(added, "", 1), BODY);
-        assert_ne!(after.content, BODY);
-        assert_eq!(after.source_memory_ids, ["old", "one", "two"]);
-        assert_eq!(after.stale_reason, None, "corrects: {corrects}");
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    let added = "\n\nThe new banner is blue [2].";
+    assert_eq!(after.content.replacen(added, "", 1), BODY);
+    assert_ne!(after.content, BODY);
+    assert_eq!(after.source_memory_ids, ["old", "one", "two"]);
+    assert_eq!(after.stale_reason, None);
+}
+
+async fn put_two_on_the_page(db: &MemoryDB) {
+    db.age_memories(7200).await;
+    let more = [
+        "The new banner is blue and wide.",
+        "The new banner is blue at night.",
+    ];
+    for (id, text) in ["one", "two"].into_iter().zip(more) {
+        save(db, id, text, "fact", None).await;
+        db.link_page_source("page_a", id, "steep_attach")
+            .await
+            .unwrap();
     }
 }
 
@@ -526,6 +524,232 @@ async fn a_memory_that_was_not_read_against_the_page_leaves_it_marked() {
     let after = db.get_page("page_a").await.unwrap().unwrap();
     assert_eq!(after.content, BODY);
     assert_eq!(after.stale_reason.as_deref(), Some("source_updated"));
+}
+
+/// A model that cannot tell what belongs on a page writes nothing on one that
+/// exists. The page says why it waits, and one that can tell goes on from there.
+#[tokio::test]
+async fn ux_hand_12_a_model_that_may_not_judge_a_page_leaves_it_as_it_is() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    put_two_on_the_page(&db).await;
+
+    for _ in 0..2 {
+        refresh_as(&db, NOTHING, |model| Arc::new(Untried(model))).await;
+        let after = db.get_page("page_a").await.unwrap().unwrap();
+        assert_eq!(after.content, BODY);
+        assert_eq!(after.source_memory_ids, ["old", "one", "two"]);
+        assert_eq!(after.stale_reason.as_deref(), Some("source_updated"));
+        assert_eq!(
+            after.refresh_blocked_reason.as_deref(),
+            Some(super::WAITS_FOR_AI_TOOL)
+        );
+    }
+
+    refresh(&db, NOTHING).await;
+    refresh(&db, NOTHING).await;
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert!(after.content.contains("The new banner is blue [2]."));
+    assert_eq!(after.source_memory_ids, ["old", "one", "two"]);
+    assert_eq!(after.stale_reason, None);
+}
+
+/// "Update from sources", pressed by a person: the same model may do the same.
+#[tokio::test]
+async fn ux_hand_12_update_from_sources_keeps_every_sentence() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    put_two_on_the_page(&db).await;
+    let press = |llm: Arc<dyn LlmProvider>| {
+        let db = &db;
+        async move {
+            let prompts = PromptRegistry::default();
+            crate::synthesis::distill::force_redistill_single(
+                db,
+                Some(&llm),
+                &prompts,
+                "page_a",
+                None,
+            )
+            .await
+            .unwrap()
+        }
+    };
+    let model = || {
+        Arc::new(Model {
+            calls: Default::default(),
+            reply: NOTHING,
+            checks: Mutex::default(),
+        })
+    };
+
+    let outcome = press(Arc::new(Untried(model()))).await;
+    assert!(!outcome.wrote);
+    assert_eq!(
+        outcome.discard_reason.as_deref(),
+        Some(super::WAITS_FOR_AI_TOOL)
+    );
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(after.content, BODY);
+
+    // One press does all of it.
+    assert!(press(model()).await.wrote);
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    let added = "\n\nThe new banner is blue [2].";
+    assert_eq!(after.content.replacen(added, "", 1), BODY);
+    assert_ne!(after.content, BODY);
+    assert_eq!(after.source_memory_ids, ["old", "one", "two"]);
+    assert_eq!(after.stale_reason, None);
+
+    // Nothing is left to do, whichever model asks.
+    for llm in [model() as Arc<dyn LlmProvider>, Arc::new(Untried(model()))] {
+        let outcome = press(llm).await;
+        assert!(!outcome.wrote && outcome.acknowledged, "{outcome:?}");
+    }
+
+    // What a deleted memory said is still on the page: the mark stays, also
+    // when another source changes or joins later.
+    db.set_page_stale("page_a", "source_removed").await.unwrap();
+    db.update_memory("old", "The banner says one brain, in white.")
+        .await
+        .unwrap();
+    save(
+        &db,
+        "three",
+        "The new banner is blue in print.",
+        "fact",
+        None,
+    )
+    .await;
+    db.link_page_source("page_a", "three", "steep_attach")
+        .await
+        .unwrap();
+    refresh(&db, NOTHING).await;
+    let outcome = press(model()).await;
+    assert!(!outcome.wrote && !outcome.acknowledged, "{outcome:?}");
+    assert!(outcome.discard_reason.is_some());
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(after.stale_reason.as_deref(), Some("source_removed"));
+
+    // While an AI tool or the background is at it, the press says so.
+    db.clear_page_staleness("page_a").await.unwrap();
+    db.set_page_stale("page_a", "source_updated").await.unwrap();
+    let _hold = crate::steep::hold_for_automatic(&db, "page_a").unwrap();
+    let llm: Arc<dyn LlmProvider> = model();
+    let prompts = PromptRegistry::default();
+    let held = crate::synthesis::distill::force_redistill_single(
+        &db,
+        Some(&llm),
+        &prompts,
+        "page_a",
+        None,
+    )
+    .await;
+    assert!(
+        matches!(held, Err(crate::error::WenlanError::Conflict(_))),
+        "{held:?}"
+    );
+}
+
+/// Answers `calls` times, then goes away.
+struct GoesAway {
+    calls: std::sync::atomic::AtomicUsize,
+    model: Model,
+}
+
+#[async_trait]
+impl LlmProvider for GoesAway {
+    async fn generate(&self, request: LlmRequest) -> Result<String, LlmError> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let left = self
+            .calls
+            .fetch_update(SeqCst, SeqCst, |n| n.checked_sub(1));
+        if left.is_err() {
+            return Err(LlmError::InferenceFailed("rate limited".into()));
+        }
+        self.model.generate(request).await
+    }
+    fn is_available(&self) -> bool {
+        true
+    }
+    fn name(&self) -> &str {
+        "goes away"
+    }
+    fn backend(&self) -> LlmBackend {
+        LlmBackend::OnDevice
+    }
+    fn corrects_sentences(&self) -> bool {
+        true
+    }
+}
+
+/// The source changed and nothing marked the page yet. The model goes away
+/// after the first passage: it stays, and so does the mark.
+#[tokio::test]
+async fn update_from_sources_keeps_what_landed_when_the_model_goes_away() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    put_two_on_the_page(&db).await;
+    db.test_primary_session()
+        .await
+        .execute("UPDATE pages SET stale_reason = NULL", ())
+        .await
+        .unwrap();
+    let llm: Arc<dyn LlmProvider> = Arc::new(GoesAway {
+        // Whether it belongs, then the passage.
+        calls: 2.into(),
+        model: Model {
+            calls: Default::default(),
+            reply: NOTHING,
+            checks: Mutex::default(),
+        },
+    });
+    let outcome = crate::synthesis::distill::force_redistill_single(
+        &db,
+        Some(&llm),
+        &PromptRegistry::default(),
+        "page_a",
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(
+        outcome.wrote && outcome.discard_reason.is_some(),
+        "{outcome:?}"
+    );
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert!(after.content.contains("The new banner is blue [2]."));
+    assert_eq!(after.stale_reason.as_deref(), Some("source_updated"));
+}
+
+/// The only sentence a newer decision contradicts is the person's own: they
+/// get a suggestion, and are not told the page was updated.
+#[tokio::test]
+async fn update_from_sources_says_when_it_only_made_a_suggestion() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    let by_hand = BODY.replacen("Our banner", "So our banner", 1);
+    db.update_page_content("page_a", &by_hand, &["old"], "manual_edit")
+        .await
+        .unwrap();
+    let text = "The banner says one brain for you.";
+    save(&db, "new", text, "decision", Some("old")).await;
+    let llm: Arc<dyn LlmProvider> = Arc::new(Model {
+        calls: Default::default(),
+        reply: ANSWER,
+        checks: Mutex::default(),
+    });
+    let outcome = crate::synthesis::distill::force_redistill_single(
+        &db,
+        Some(&llm),
+        &PromptRegistry::default(),
+        "page_a",
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(!outcome.wrote && !outcome.acknowledged, "{outcome:?}");
+    assert_eq!(outcome.suggested, 1);
 }
 
 /// A source is gone: what the page says from it may be wrong now, and nothing
@@ -703,7 +927,7 @@ async fn ux_hand_12_a_decision_put_on_a_page_that_never_had_the_old_one_is_added
 }
 
 /// Fails for every page but the one that says "Good".
-struct FailsBut(Arc<dyn LlmProvider>, bool);
+struct FailsBut(Arc<dyn LlmProvider>);
 
 #[async_trait]
 impl LlmProvider for FailsBut {
@@ -723,46 +947,66 @@ impl LlmProvider for FailsBut {
         self.0.backend()
     }
     fn corrects_sentences(&self) -> bool {
-        self.1
+        true
     }
+}
+
+/// The same for a new memory that is close to a page that is up to date.
+#[tokio::test]
+async fn ux_hand_12_a_model_that_may_not_judge_a_page_does_not_grow_it() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    save(&db, "near", "The banner is blue.", "fact", None).await;
+    db.record_enrichment_step_at_version("near", "entity_extract", "ok", None, 1)
+        .await
+        .unwrap();
+    let model: Arc<dyn LlmProvider> = Arc::new(Untried(Arc::new(Model {
+        calls: Default::default(),
+        reply: NOTHING,
+        checks: Mutex::default(),
+    })));
+    let prompts = PromptRegistry::default();
+    let report = crate::post_ingest::run_page_growth_slice(&db, &model, &prompts, -1.0, None)
+        .await
+        .unwrap();
+    assert!(report.selected && report.committed);
+    assert_eq!(report.llm_calls, 0);
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(after.content, BODY);
+    assert_eq!(after.source_memory_ids, ["old"]);
+    assert_eq!(after.stale_reason, None);
 }
 
 /// Pages whose turn keeps failing do not hold up the next one.
 #[tokio::test]
 async fn a_page_that_keeps_failing_does_not_hold_up_the_next() {
-    for corrects in [true, false] {
-        let (db, _dir) = test_db().await;
-        page(&db).await;
-        let then = (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339();
-        let said = format!("{BODY}\nGood.\n");
-        for (id, body) in [("page_b", BODY), ("page_c", said.as_str())] {
-            let sources = ["old"];
-            db.insert_page(id, id, None, body, None, Some("wenlan"), &sources, &then)
-                .await
-                .unwrap();
-        }
-        save(&db, "one", "The new banner is blue.", "fact", None).await;
-        for id in ["page_a", "page_b", "page_c"] {
-            db.link_page_source(id, "one", "steep_attach")
-                .await
-                .unwrap();
-        }
-
-        refresh_as(&db, NOTHING, |model| Arc::new(FailsBut(model, corrects))).await;
-
-        let good = db.get_page("page_c").await.unwrap().unwrap();
-        let added = "\n\nThe new banner is blue [2].";
-        assert_eq!(
-            good.content.replacen(added, "", 1),
-            said,
-            "corrects: {corrects}"
-        );
-        assert_ne!(good.content, said);
-        assert_eq!(good.stale_reason, None);
-        let bad = db.get_page("page_b").await.unwrap().unwrap();
-        assert_eq!(bad.content, BODY);
-        assert_eq!(bad.stale_reason.as_deref(), Some("source_updated"));
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    let then = (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339();
+    let said = format!("{BODY}\nGood.\n");
+    for (id, body) in [("page_b", BODY), ("page_c", said.as_str())] {
+        let sources = ["old"];
+        db.insert_page(id, id, None, body, None, Some("wenlan"), &sources, &then)
+            .await
+            .unwrap();
     }
+    save(&db, "one", "The new banner is blue.", "fact", None).await;
+    for id in ["page_a", "page_b", "page_c"] {
+        db.link_page_source(id, "one", "steep_attach")
+            .await
+            .unwrap();
+    }
+
+    refresh_as(&db, NOTHING, |model| Arc::new(FailsBut(model))).await;
+
+    let good = db.get_page("page_c").await.unwrap().unwrap();
+    let added = "\n\nThe new banner is blue [2].";
+    assert_eq!(good.content.replacen(added, "", 1), said);
+    assert_ne!(good.content, said);
+    assert_eq!(good.stale_reason, None);
+    let bad = db.get_page("page_b").await.unwrap().unwrap();
+    assert_eq!(bad.content, BODY);
+    assert_eq!(bad.stale_reason.as_deref(), Some("source_updated"));
 }
 
 /// A chat that checks sentences finds a held page a memory was put on since:
@@ -791,7 +1035,7 @@ async fn a_memory_put_on_a_held_page_still_reaches_it() {
     assert_eq!(waiting.content, held.content);
     assert_eq!(waiting.stale_reason.as_deref(), Some("source_updated"));
 
-    refresh_as(&db, NOTHING, |model| Arc::new(Untried(model))).await;
+    refresh(&db, NOTHING).await;
     while super::check_next(&db, &chat, None).await.unwrap().is_some() {}
 
     let after = db.get_page("page_a").await.unwrap().unwrap();
@@ -831,8 +1075,7 @@ async fn ux_hand_7_an_edited_source_leaves_the_page_to_an_ai_tool_when_the_model
 
     refresh_as(&db, ANSWER, |model| Arc::new(Untried(model))).await;
     let after = db.get_page("page_a").await.unwrap().unwrap();
-    assert_eq!(after.content.replacen(ADDED, "", 1), BODY);
-    assert_ne!(after.content, BODY);
+    assert_eq!(after.content, BODY);
     assert_eq!(after.stale_reason.as_deref(), Some("source_updated"));
 
     refresh(&db, ANSWER).await;
