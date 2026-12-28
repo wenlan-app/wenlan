@@ -9142,7 +9142,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Trigger Wenlan's distillation pass. With no `target`, runs a full pass that clusters new memories into pages and refreshes the pages. With a `target`, scopes the pass: a page id (`page_*` or `concept_*`) re-distills that single page, an entity name scopes clustering to that entity, a space value (e.g. `work`) scopes to that space. With `force=true` on a page target, adds or corrects only what its sources changed; changes to the person's sentences become proposals. May send page and source material to the daemon's configured external LLM provider. Use when the user explicitly asks to synthesize, distill, or rebuild a page. With a model source chosen the daemon also distills in the background, so don't trigger redundantly; without one, nothing distills in the background.",
+        description = "Trigger Wenlan's distillation pass. With no `target`, runs a full pass that clusters new memories into pages and refreshes the pages. With a `target`, scopes the pass: a page id (`page_*` or `concept_*`) re-distills that single page, an entity name scopes clustering to that entity, a space value (e.g. `work`) scopes to that space. With `force=true` on a page target, adds or corrects only what its sources changed (a page made only from files is rewritten); changes to the person's sentences become proposals. May send page and source material to the daemon's configured external LLM provider. Use when the user explicitly asks to distill or rebuild a page. With a model source chosen the daemon also distills in the background, so don't trigger redundantly; without one it doesn't.",
         annotations(
             title = "Distill",
             read_only_hint = false,
