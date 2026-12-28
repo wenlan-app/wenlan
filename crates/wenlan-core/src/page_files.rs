@@ -672,7 +672,6 @@ fn look(path: &str, before: Option<&Seen>) -> Look {
                 is.iter()
                     .map(|(name, _)| name)
                     .filter(|name| !known.contains(name))
-                    .take(FOLDER_ENTRIES)
                     .cloned()
                     .collect()
             } else {
@@ -862,11 +861,13 @@ pub async fn settle_page_file(
     };
     let asked = path.to_owned();
     let look = off_thread(LOOK_TIMEOUT, move || look(&asked, None)).await;
+    let not_checked = look.as_ref().map_or(0, |look| look.not_checked);
     match look.and_then(|look| look.remember) {
         Some(now) => {
             db.settle_page_file_as(page_id, path, &now).await?;
             Ok(PageFile {
                 new_files,
+                not_checked,
                 ..answer(kind_of(path, Some(&now)), PageFileState::Ok)
             })
         }
