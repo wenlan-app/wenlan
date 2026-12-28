@@ -74,16 +74,13 @@ function PageSound({ url, name, onError }: { url: string; name: string; onError?
   </span>;
 }
 
-function UnshownFile({ name }: { name: string }) {
-  return <span className="page-attachment-unshown">{useTranslation().t("pageAttachments.unshown", { name })}</span>;
-}
-
 function AttachmentMedia({ src, name, alt }: { src: string; name: string; alt: string }) {
+  const { t } = useTranslation();
   const url = attachmentUrl(src, useAttachmentsDir());
   const [failed, setFailed] = useState<string | null>(null);
   if (!url) return <span className="page-attachment-pending">{alt}</span>;
   if (failed === url) {
-    return <UnshownFile name={soundName(alt, name)} />;
+    return <span className="page-attachment-unshown">{t("pageAttachments.unshown", { name: soundName(alt, name) })}</span>;
   }
   const kind = attachmentKind(name);
   const onError = () => setFailed(url);
@@ -105,9 +102,8 @@ function EmbedMedia({ inner, alt, width }: { inner: string; alt: string; width?:
   const pageId = useContext(EmbedPageContext);
   const [failed, setFailed] = useState(false);
   const embed = parseMediaEmbed(inner);
-  const url = embed ? mediaEmbedUrl(embed, pageId) : null;
+  const url = embed && !failed ? mediaEmbedUrl(embed, pageId) : null;
   if (!embed || !url) return <span className="page-attachment-pending">{`![[${inner}]]`}</span>;
-  if (failed) return <UnshownFile name={soundName(embed.alt, embed.name)} />;
   const style = width ? { width: `${width}px` } : undefined;
   if (embed.kind === "audio") {
     return <PageSound url={url} name={soundName(embed.alt, embed.name)} onError={() => setFailed(true)} />;
