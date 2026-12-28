@@ -253,6 +253,59 @@ fn open_with_autostart_off_and_no_daemon_prints_one_hint_and_opens_nothing() {
     );
 }
 
+#[test]
+fn ux_cli_4_a_command_wenlan_does_not_have_names_the_one_that_does_it() {
+    let tip = |args: &[&str]| {
+        let output = cli().args(args).output().unwrap();
+        assert!(!output.status.success());
+        String::from_utf8(output.stderr).unwrap()
+    };
+    assert!(tip(&["update"]).contains("tip: to update Wenlan, run `npx -y wenlan setup`"));
+    assert!(tip(&["--quiet", "remember", "x"]).contains("`wenlan capture"));
+    // A close spelling is still named, the closest first.
+    let typo = tip(&["capure"]);
+    assert!(typo.contains("'capture', 'curate'"), "{typo}");
+    assert!(tip(&["memories", "list"]).contains("`wenlan memories` lists them."));
+    assert!(tip(&["backup", "now"]).contains("makes them by itself"));
+    // Only the command itself: `pages update` is not an update of Wenlan.
+    assert!(!tip(&["pages", "write", "--nothing", "update"]).contains("npx"));
+}
+
+#[cfg(unix)]
+#[test]
+fn ux_cli_4_a_reader_that_stops_early_is_not_a_crash() {
+    let runtime = IsolatedRuntime::new();
+    let script = runtime.root.path().join("piped.sh");
+    fs::write(&script, "\"$1\" doctor | true\n").unwrap();
+    in_isolated_runtime(Command::new("sh"), &runtime)
+        .arg(&script)
+        .arg(assert_cmd::cargo::cargo_bin("wenlan"))
+        .assert()
+        .success()
+        .stderr("");
+}
+
+#[test]
+fn ux_cli_4_a_damaged_settings_file_is_named() {
+    let runtime = IsolatedRuntime::new();
+    let config = runtime.data.path().join("config.json");
+    fs::write(&config, "{ not json").unwrap();
+    let damaged = format!("Wenlan's settings file {} is damaged", config.display());
+    for command in ["status", "doctor"] {
+        cli_with_isolated_runtime(&runtime)
+            .args(["--format", "table", command])
+            .assert()
+            .success()
+            .stdout(predicate::str::contains(&damaged));
+    }
+    cli_with_isolated_runtime(&runtime)
+        .args(["setup", "--basic", "--config-only"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(&damaged));
+    assert_eq!(fs::read_to_string(&config).unwrap(), "{ not json");
+}
+
 /// Another program on Wenlan's port: every connection gets `answer`.
 fn another_program(answer: &'static str) -> String {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
