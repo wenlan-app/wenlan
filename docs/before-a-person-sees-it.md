@@ -60,7 +60,9 @@ in `docs/ux/spec.md` says otherwise, the spec wins.
 - Help (don't force): can someone who works another way still use this? Try it with one
   step skipped, in another order, and with the person's own layout or folders. Can they
   change or undo the result by hand where they see it, are their own words and layout
-  left as they made them, and does anything rearrange those by itself unasked?
+  left as they made them, and does anything rearrange those by itself unasked? Apart
+  from the person's own confirms, can their agent read the same data and show or do this
+  another way, with the tools it has today?
 - Remove: can a person remove, undo or hide each item they or an AI tool added, from
   where it is shown? An outdated tile, card or row that cannot be removed is a bug.
 - Duplicates: is each thing shown and asked once? Check on the real-setup copy

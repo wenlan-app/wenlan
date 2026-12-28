@@ -165,7 +165,8 @@ fn has_hidden_character(text: &str) -> bool {
             _ => false,
         };
         before = c;
-        crate::skill_registry::is_invisible(c) && !shapes
+        let control = c.is_control() && !matches!(c, '\n' | '\r' | '\t');
+        control || (crate::skill_registry::is_invisible(c) && !shapes)
     })
 }
 
