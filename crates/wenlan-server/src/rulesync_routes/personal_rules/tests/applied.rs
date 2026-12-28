@@ -1741,7 +1741,7 @@ fn ux_chat_19_a_local_proposal_goes_on_by_itself_and_undo_puts_it_back() {
     // A text that holds a hidden character waits for the person, and a
     // newer one from the same tool replaces it instead of piling up.
     for line in ["First\u{200b}.", "Second\u{200b}."] {
-        let plan = super::propose(
+        let mut plan = super::propose(
             &f,
             vec![wenlan_types::personal_rules::PersonalRuleEdit {
                 layer: wenlan_types::personal_rules::PersonalRuleLayer::Shared,
@@ -1762,7 +1762,14 @@ fn ux_chat_19_a_local_proposal_goes_on_by_itself_and_undo_puts_it_back() {
             matches!(outcome, applied::AiPlanOutcome::Waits(_)),
             "{outcome:?}"
         );
-        assert!(outcome.told().starts_with("This waits for the person: "));
+        super::super::settle_ai(&f.setup, &mut plan, &outcome).unwrap();
+        let told = plan.told.unwrap();
+        assert!(told.starts_with("This waits for the person: "), "{told}");
+        assert_eq!(
+            told.contains("replaced your earlier suggestion"),
+            line.starts_with("Second"),
+            "{told}"
+        );
     }
     assert_eq!(shared(&f), before);
     assert_eq!(super::super::waiting_plan_ids(&f.setup).unwrap().len(), 1);
@@ -1798,6 +1805,69 @@ fn ux_chat_19_an_odd_line_never_breaks_the_saved_rules() {
     saved.auto_undone.insert("two\nlines".into());
     assert!(f.setup.save(&saved).is_err());
     assert_eq!(shared(&f), before);
+}
+
+/// UX-CHAT-19: a change that goes on by itself leaves the same tool's
+/// waiting one on the person's list.
+#[test]
+fn ux_chat_19_a_change_that_goes_on_by_itself_keeps_the_one_that_waits() {
+    let f = adopted_fixture();
+    let before = shared(&f);
+    let mut waiting = ai_edit(&f, format!("{before}Hidden\u{200b}.\n"));
+    let outcome = ai_apply(&f, &waiting);
+    super::super::settle_ai(&f.setup, &mut waiting, &outcome).unwrap();
+    assert!(!waiting.applied);
+
+    let mut plain = ai_edit(&f, format!("{before}Say what you changed.\n"));
+    let outcome = ai_apply(&f, &plain);
+    super::super::settle_ai(&f.setup, &mut plain, &outcome).unwrap();
+    assert!(plain.applied, "{outcome:?}");
+    assert!(!plain.told.unwrap().contains("replaced"));
+    assert_eq!(
+        super::super::waiting_plan_ids(&f.setup).unwrap(),
+        std::collections::BTreeSet::from([waiting.id])
+    );
+}
+
+/// UX-CHAT-19: a change the person undid or declined asks every time it comes
+/// back, also after another rule changed and when it comes with more lines.
+#[test]
+fn ux_chat_19_an_undone_or_declined_change_asks_again_after_other_rules_changed() {
+    let f = adopted_fixture();
+    let before = shared(&f);
+    let first = before.lines().find(|line| !line.trim().is_empty()).unwrap();
+    let reworded = format!("{first} (reworded)");
+    let undone = ai_apply(&f, &ai_edit(&f, before.replacen(first, &reworded, 1)));
+    let applied::AiPlanOutcome::Applied { id, .. } = &undone else {
+        panic!("not applied: {undone:?}");
+    };
+    f.setup
+        .undo_applied_blocking(id, &crate::skill_grow::tfl(&[]), &fixture_rule_renderer)
+        .unwrap();
+    let declined = ai_edit(&f, format!("{before}Never this.\n"));
+    super::super::decline_and_settle(&f.setup, &declined.id).unwrap();
+
+    // Another rule changes: the whole text no longer reads as it did.
+    let other = format!("{before}Another rule.\n");
+    super::apply(&f, &ai_edit(&f, other.clone())).unwrap();
+    for text in [
+        other.replacen(first, &reworded, 1),
+        format!("{other}Never this.\n"),
+        format!("{other}Never this.\nAnd a new one.\n"),
+    ] {
+        let outcome = ai_apply(&f, &ai_edit(&f, text));
+        assert!(
+            matches!(outcome, applied::AiPlanOutcome::Declined),
+            "{outcome:?}"
+        );
+        assert_eq!(shared(&f), other);
+    }
+    // What the person never turned down still goes on.
+    let outcome = ai_apply(&f, &ai_edit(&f, format!("{other}And a new one.\n")));
+    assert!(
+        matches!(outcome, applied::AiPlanOutcome::Applied { .. }),
+        "{outcome:?}"
+    );
 }
 
 fn ai_edit(f: &Fixture, text: String) -> wenlan_types::personal_rules::PersonalRulePlan {
