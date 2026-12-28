@@ -504,7 +504,7 @@ fn files_as_text(files: &[PageFile]) -> String {
     for file in files {
         if !file.new_files.is_empty() {
             out.push_str(&format!(
-                "{}: new since the page was written: {}\n",
+                "{}: new since it was last fine: {}\n",
                 file.card,
                 few_names(&file.new_files).join(", ")
             ));
@@ -1899,7 +1899,7 @@ pub(crate) mod tests {
         folder.new_files = (0..102).map(|at| format!("{at}.png")).collect();
         let text = files_as_text(&[folder]);
         assert!(
-            text.starts_with("Paintings: new since the page was written: 0.png, "),
+            text.starts_with("Paintings: new since it was last fine: 0.png, "),
             "{text}"
         );
         assert!(text.ends_with("99.png, and 2 more\n"), "{text}");

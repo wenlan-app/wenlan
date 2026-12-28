@@ -1723,9 +1723,10 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   the page that says them, so a clip dropped from one film is free for another.
   Only a card's own `Dropped` line (UX-MATERIAL-6) speaks for every page.
 - **UX-MATERIAL-11** `shipped` When a page has a card for a folder, an AI tool or
-  the terminal can ask what came into it since the card was last said to be fine,
-  except what the page names already. The page itself says nothing: new files
-  are only looked at when someone asks.
+  the terminal can ask what came right into it since it was first seen or last
+  said to be fine, except what the page already follows. Saying "fine" accepts
+  those files and names them. The page itself says nothing about them. A folder
+  of 5,000 files or more is not told apart this way.
 
 ## A page's look
 

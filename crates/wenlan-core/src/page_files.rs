@@ -806,12 +806,25 @@ pub async fn settle_page_file(
         db.stop_page_file(page_id, path).await?;
         return Ok(answer(kind_of(path, None), PageFileState::Stopped));
     }
+    // What came into a folder is accepted with it, so the answer names it.
+    let rows = db.page_file_rows(page_id).await?;
+    let seen = rows.get(path).and_then(|row| row.seen.as_ref());
+    let new_files = if matches!(seen, Some(Seen::Folder { .. })) {
+        let files = look_at_page_files(db, page_id, content).await?;
+        let mine = files.into_iter().find(|file| file.path == path);
+        mine.map(|file| file.new_files).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     let asked = path.to_owned();
     let look = off_thread(LOOK_TIMEOUT, move || look(&asked, None)).await;
     match look.and_then(|look| look.remember) {
         Some(now) => {
             db.settle_page_file_as(page_id, path, &now).await?;
-            Ok(answer(kind_of(path, Some(&now)), PageFileState::Ok))
+            Ok(PageFile {
+                new_files,
+                ..answer(kind_of(path, Some(&now)), PageFileState::Ok)
+            })
         }
         // A stopped file that is still gone is followed again, and says it is gone.
         None if db.follow_page_file(page_id, path).await? => {

@@ -6849,7 +6849,10 @@ impl WenlanMcpServer {
                 .client
                 .post::<_, PageFile>(&route, &SettlePageFileRequest { path, action })
                 .await
-                .map(serde_json::to_value),
+                .map(|mut file| {
+                    file.new_files = few_names(&file.new_files);
+                    serde_json::to_value(&file)
+                }),
             None => self
                 .client
                 .post::<_, FindPageFileResponse>(
@@ -6906,6 +6909,11 @@ impl WenlanMcpServer {
             .filter(|file| {
                 !matches!(file.state, PageFileState::Ok | PageFileState::Stopped)
                     || file.dropped_elsewhere().is_some()
+            })
+            // Only told to who asks for it with `page_files`.
+            .map(|file| wenlan_types::page_files::PageFile {
+                new_files: Vec::new(),
+                ..file
             })
             .collect()
     }
@@ -9390,7 +9398,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Original files a page names. `list`: ok, changed, missing or not_here; new_files: since `fine`. Look at a changed file, fix the page, then `fine`. `find` a missing one nearby. `stop` only if the user says so. also_in: other pages using it; `said`: picked or dropped there. Tell the user before using a missing, changed or dropped file. Local stdio only.",
+        description = "Original files a page names. `list`: ok, changed, missing or not_here; new_files: just arrived. Look at a changed file, fix the page, then `fine`. `find` a missing one nearby. `stop` only if the user says so. also_in: other pages using it; `said`: picked or dropped there. Tell the user before using a missing, changed or dropped file. Local stdio only.",
         annotations(
             title = "Page files",
             read_only_hint = false,

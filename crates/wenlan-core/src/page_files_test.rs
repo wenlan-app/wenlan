@@ -297,9 +297,10 @@ async fn a_folder_names_the_files_that_changed_or_left_and_the_new_ones() {
     );
     assert!(look(named).await.new_files.is_empty());
     let path = folder.path().to_str().unwrap();
-    settle_page_file(&db, "page_1", &page, path, PageFileAction::Fine)
+    let settled = settle_page_file(&db, "page_1", &page, path, PageFileAction::Fine)
         .await
         .unwrap();
+    assert_eq!(settled.new_files, ["4.png"], "what was accepted is told");
     assert!(look(page.clone()).await.new_files.is_empty());
     std::fs::write(folder.path().join("1.png"), "painted over").unwrap();
     std::fs::remove_file(folder.path().join("3.png")).unwrap();
