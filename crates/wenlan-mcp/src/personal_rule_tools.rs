@@ -2,7 +2,7 @@
 //! Read and propose edits to the one personal-rules store. Applying a plan is
 //! deliberately left to the person in the terminal.
 
-use super::{query_success, WenlanMcpServer};
+use super::{last_reads::SHARED_RULES, query_success, WenlanMcpServer};
 use crate::client::WenlanError;
 use rmcp::{
     model::{CallToolResult, Extensions},
@@ -169,16 +169,14 @@ pub struct ProposePersonalRulesParams {
     /// with or without its begin and end marker lines.
     #[serde(default)]
     pub rules_block: Option<String>,
-    /// Web only, and then required: the `version` from your last
-    /// read_personal_rules of the shared layer.
+    /// The `version` from the read_personal_rules of the shared layer this
+    /// edit was made on. Required on the web.
     #[serde(default)]
     pub base_version: Option<String>,
 }
 
-/// The shared rules as this AI tool last read them, or sent them in a change
-/// that went on. It sends the whole text back, so Wenlan needs to know which
-/// lines it never saw: without that they would leave with its edit.
-pub(super) type SharedRulesKnown = std::sync::Arc<std::sync::Mutex<Option<String>>>;
+/// Said when an edit names a version this connection never read.
+const BASE_NOT_READ: &str = "Nothing changed. base_version is not a version read here. Call read_personal_rules, put your edit on that text, and send its `version`.";
 
 /// The whole shared text a proposal sends, if it changes that layer.
 pub(super) fn shared_text(params: &ProposePersonalRulesParams) -> Option<String> {
@@ -328,13 +326,10 @@ fn safe_daemon_error(error: WenlanError, fallback: &str) -> String {
 }
 
 impl WenlanMcpServer {
-    /// The tool now knows the shared rules as `text`.
-    pub(super) fn knows_shared_rules(&self, text: Option<String>) {
-        if let Some(text) = text {
-            *self
-                .shared_rules_known
-                .lock()
-                .unwrap_or_else(|error| error.into_inner()) = Some(text);
+    /// The change went on, so the tool now knows the shared rules as it sent them.
+    pub(super) fn knows_shared_rules(&self, sent: Option<String>) {
+        if let Some(text) = sent {
+            self.last_reads.saw(SHARED_RULES, "", &text);
         }
     }
 
@@ -385,7 +380,8 @@ impl WenlanMcpServer {
         {
             Ok(value) => {
                 let mut result = if matches!(request.layer, PersonalRuleLayer::Shared) {
-                    self.knows_shared_rules(Some(value.text.clone()));
+                    self.last_reads
+                        .saw(SHARED_RULES, &value.version, &value.text);
                     query_success(self.start_read(value).await)?
                 } else {
                     query_success(value)?
@@ -472,9 +468,9 @@ impl WenlanMcpServer {
                 )
                 .await;
         }
-        if params.rules_block.is_some() || params.base_version.is_some() {
+        if params.rules_block.is_some() {
             return Err(McpError::invalid_params(
-                "rules_block and base_version are only for web connections; send edits.",
+                "rules_block is only for web connections; send edits.",
                 None,
             ));
         }
@@ -538,12 +534,26 @@ impl WenlanMcpServer {
                 None,
             ));
         }
-        let shared_read = sent.as_ref().and(
-            self.shared_rules_known
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .clone(),
-        );
+        let shared_read = match &sent {
+            Some(sent) => {
+                let named = params.base_version.as_deref();
+                match self.last_reads.base(SHARED_RULES, named, sent) {
+                    Ok(None) if named.is_some_and(|version| !version.is_empty()) => {
+                        Err(BASE_NOT_READ)
+                    }
+                    base => base,
+                }
+            }
+            None => Ok(None),
+        };
+        let shared_read = match shared_read {
+            Ok(read) => read.map(|read| read.text),
+            Err(told) => {
+                return Ok(CallToolResult::error(vec![
+                    rmcp::model::ContentBlock::text(told),
+                ]))
+            }
+        };
         let mut request = PersonalRuleProposeRequest { edits, shared_read };
         let mut answer = self.post_proposal(&request).await;
         // A daemon from before `shared_read` refuses the whole request.

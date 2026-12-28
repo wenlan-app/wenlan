@@ -931,10 +931,8 @@ pub struct WenlanMcpServer {
     message_changes: Option<message_card::MessageChanges>,
     /// Set where the AI tool runs in a terminal, which draws no card.
     in_terminal: bool,
-    /// The shared working rules as this AI tool knows them (local stdio).
-    shared_rules_known: personal_rule_tools::SharedRulesKnown,
-    /// Each skill's version as this AI tool last saw it (local stdio).
-    skills_known: std::sync::Arc<std::sync::Mutex<std::collections::BTreeMap<String, String>>>,
+    /// What this AI tool read of the shared rules and of each skill (local stdio).
+    last_reads: last_reads::LastReads,
 }
 
 // ===== Parameter Structs =====
@@ -2351,7 +2349,7 @@ pub struct SaveSkillParams {
     pub skill_md: Option<String>,
     #[serde(default)]
     #[schemars(
-        description = "Web only: the version from your last read_skill of this skill; leave it out for a new skill."
+        description = "The version from your last read_skill of this skill; leave it out for a new skill."
     )]
     pub base_version: Option<String>,
     #[serde(default)]
@@ -4331,16 +4329,11 @@ impl WenlanMcpServer {
                 )
                 .await;
         }
-        for (field, given) in [
-            ("skill_md", params.skill_md.is_some()),
-            ("base_version", params.base_version.is_some()),
-        ] {
-            if given {
-                return Err(McpError::invalid_params(
-                    format!("unknown field `{field}`: it is only for web connections"),
-                    None,
-                ));
-            }
+        if params.skill_md.is_some() {
+            return Err(McpError::invalid_params(
+                "unknown field `skill_md`: it is only for web connections",
+                None,
+            ));
         }
         let (Some(description), Some(body), Some(scope)) =
             (params.description, params.body, params.scope)
@@ -4379,11 +4372,11 @@ impl WenlanMcpServer {
                 .collect(),
             scope,
         };
-        let result: SaveSkillResult = try_call!(
-            self.client
-                .post(&self.save_skill_path(&request.name), &request),
-            "save_skill"
-        );
+        let path = match self.save_skill_path(&request, params.base_version.as_deref()) {
+            Ok(path) => path,
+            Err(told) => return Ok(CallToolResult::error(vec![ContentBlock::text(told)])),
+        };
+        let result: SaveSkillResult = try_call!(self.client.post(&path, &request), "save_skill");
         if matches!(result, SaveSkillResult::Saved { .. }) {
             self.knows_saved_skill(&request.name).await;
         }
@@ -9265,6 +9258,8 @@ mod team_skill_offer_tool;
 pub use team_skill_offer_tool::OfferTeamSkillChangeParams;
 #[path = "held_skill_tool.rs"]
 mod held_skill_tool;
+#[path = "last_reads.rs"]
+mod last_reads;
 pub use held_skill_tool::ReadSkillParams;
 #[path = "research_tools.rs"]
 mod research_tools;
@@ -9327,8 +9322,7 @@ impl WenlanMcpServer {
             card_links: crate::card_click::CardLinks::default(),
             message_changes: None,
             in_terminal: false,
-            shared_rules_known: Default::default(),
-            skills_known: Default::default(),
+            last_reads: Default::default(),
         }
     }
 
