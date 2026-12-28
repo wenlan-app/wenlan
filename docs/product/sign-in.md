@@ -66,6 +66,7 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
 | 30 | Alex saves a skill for all tools on the laptop | The desktop's AI tools have it too, with Undo; one that can run something asks on the desktop first | test `ux_sign_13_a_skill_from_another_computer_goes_on_when_plain_and_asks_when_it_can_run_something` |
 | 31 | Alex signs out, and later signs in again as alex | The library comes back by itself, in the same repository as before | test `ux_sign_9_the_library_comes_back_when_the_same_person_signs_in_again` |
 | 32 | Someone else signs in, or Alex had pressed Stop | The library stays off GitHub until the person connects it | test `ux_sign_9_the_library_comes_back_when_the_same_person_signs_in_again` |
+| 33 | The power goes out while the library is being saved | Syncing goes on by itself afterwards, and nothing damaged is sent to GitHub | test `ux_sign_9_a_damaged_file_is_not_sent_and_the_page_still_syncs` |
 
 ## Where it falls short today
 

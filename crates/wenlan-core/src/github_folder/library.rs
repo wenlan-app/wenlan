@@ -15,7 +15,7 @@
 //! person uses Wenlan in.
 
 use super::*;
-use crate::shared_space::SPACE_FILE;
+use crate::shared_space::{version, SPACE_FILE};
 
 /// The folder in the data folder that holds the copies.
 pub const DIR: &str = "github-library";
@@ -93,7 +93,69 @@ pub(super) async fn sync_from(
         repository: repository.to_owned(),
         may_delete,
     };
-    sync_once(&folder, sign_in, url).await
+    let end = match sync_once(&folder, sign_in, url.clone()).await {
+        Err(end) => end,
+        done => return done,
+    };
+    let (path, end) = blocking(move || {
+        let broken = is_broken(&folder.path, &end);
+        Ok((broken.then_some(folder), end))
+    })
+    .await?;
+    let Some(folder) = path else {
+        return Err(end);
+    };
+    log::warn!("[github] the copy of {repository} is broken and is made anew: {end:?}");
+    prepare_from(root, repository, Which::New, sign_in, url.clone()).await?;
+    match sync_once(&folder, sign_in, url).await {
+        // It was no damage after all. A failure is tried again less and less
+        // often, so all of it is not brought here every minute.
+        Err(End::Stopped(problem)) if only_in_pieces(&problem) => Err(End::Failed(format!(
+            "the new copy is no better: {problem:?}"
+        ))),
+        ended => ended,
+    }
+}
+
+/// Nobody but Wenlan uses its copy, so what the person would have to settle
+/// in a folder of their own is damage there.
+fn only_in_pieces(problem: &FolderSyncProblem) -> bool {
+    use FolderSyncProblem as Problem;
+    matches!(
+        problem,
+        Problem::NotARepository
+            | Problem::NothingSavedYet
+            | Problem::PointsElsewhere
+            | Problem::MergeOpen
+            | Problem::NoBranch
+            | Problem::StagedChanges
+    )
+}
+
+/// Whether the pass ended because Wenlan's own copy is in pieces, as after a
+/// power cut.
+fn is_broken(folder: &Path, end: &End) -> bool {
+    match end {
+        // An older commit that is damaged makes GitHub's newer ones look as if
+        // they did not come after it. Only the commits decide that, so only
+        // they are read.
+        End::Stopped(FolderSyncProblem::TakenBackOnGithub) => {
+            finds_damage(folder, &["rev-list", "--count", "--all"])
+        }
+        End::Stopped(problem) => only_in_pieces(problem),
+        // GitHub did not answer, before anything here was read.
+        End::Failed(said) if said.starts_with("git ls-remote") => false,
+        // Git reads all it has here, which takes a moment.
+        End::Failed(_) => finds_damage(folder, &["fsck", "--no-dangling", "--no-progress"]),
+        End::Later(_) | End::Busy(_) => false,
+    }
+}
+
+/// Whether Git ends this look with an error. A full disk is no damage, nor is
+/// a look that was cut off itself.
+fn finds_damage(folder: &Path, look: &[&str]) -> bool {
+    plain_git_output(folder, look)
+        .is_ok_and(|output| output.status.code().is_some_and(|code| code != 0))
 }
 
 /// Sends nothing.
@@ -230,6 +292,53 @@ fn make(folder: &Path, origin: &str, github: &GitHub) -> Result<(), End> {
     }
     std::fs::rename(temp.keep(), folder)?;
     Ok(())
+}
+
+impl Here {
+    /// A power cut can leave a file of [`SYNC_DATA`] empty that was whole
+    /// before. It is never sent: it gets what the last commit has, or goes,
+    /// and the library writes it again.
+    pub(super) fn mend(&self, changed: &BTreeSet<&str>, head: &str) -> Result<(), End> {
+        for path in changed.iter().filter(|path| is_damaged(&self.dir, path)) {
+            log::warn!("[github] {path} is damaged here and is not sent");
+            let file = self.dir.join(path);
+            let sent = self.run(&["ls-tree", "--name-only", head, "--", path])?;
+            if sent.is_empty() {
+                std::fs::remove_file(&file)?;
+                continue;
+            }
+            // Without it, the pass ends here and the copy is made anew.
+            let kept = self
+                .git(&["cat-file", "blob", &format!("{head}:{path}")])
+                .output()?;
+            if !kept.status.success() {
+                return Err(End::Failed(format!("git cat-file: {path} is damaged")));
+            }
+            let temp = self.git_dir.join("wenlan-file");
+            std::fs::write(&temp, &kept.stdout)?;
+            std::fs::rename(&temp, &file)?;
+        }
+        Ok(())
+    }
+}
+
+/// Whether this file is there and holds something else than its name says.
+fn is_damaged(dir: &Path, path: &str) -> bool {
+    let Some(name) = path
+        .strip_prefix(SYNC_DATA)
+        .and_then(|p| p.strip_prefix('/'))
+    else {
+        return false;
+    };
+    let Ok(holds) = std::fs::read(dir.join(path)) else {
+        return false;
+    };
+    if name.ends_with(".json") {
+        return serde_json::from_slice::<serde_json::Value>(&holds).is_err();
+    }
+    // A version is named by the hash of what it holds.
+    let file = name.rsplit('/').next().unwrap_or(name);
+    version::version_sha(file).is_some_and(|sha| sha != version::sha256_hex(&holds))
 }
 
 /// What GitHub's page for a new repository can put in it.
