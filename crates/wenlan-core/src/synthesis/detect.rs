@@ -308,7 +308,12 @@ mod tests {
 
     #[tokio::test]
     async fn ux_hand_12_closeness_puts_nothing_on_a_page_unless_the_model_may_judge() {
+        let _serial = crate::refinery::tests::COMPILE_ROUTING_ENV_LOCK
+            .lock()
+            .await;
         let (db, _db_dir) = crate::db::tests::test_db().await;
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().to_string_lossy().to_string();
         let embedding = unit_vec(7);
         insert_page(
             &db,
@@ -334,22 +339,30 @@ mod tests {
             (MockProvider::new("unused").that_corrects(), 3),
         ] {
             let llm: Arc<dyn LlmProvider> = Arc::new(llm);
-            crate::refinery::run_periodic_steep_phase_with_api(
-                &db,
-                None,
-                None,
-                Some(&llm),
-                None,
-                &crate::prompts::PromptRegistry::default(),
-                &crate::tuning::RefineryConfig::default(),
-                &crate::tuning::ConfidenceConfig::default(),
-                &tuning_with_bound(5),
-                None,
-                crate::refinery::TriggerKind::Backstop,
-                crate::refinery::Phase::Detect,
-            )
-            .await
-            .unwrap();
+            temp_env::async_with_vars([("WENLAN_DATA_DIR", Some(data_dir.as_str()))], async {
+                crate::config::save_config(&crate::config::Config {
+                    synthesis_source: Some("on_device".to_string()),
+                    ..Default::default()
+                })
+                .unwrap();
+                crate::refinery::run_periodic_steep_phase_with_api(
+                    &db,
+                    Some(&llm),
+                    None,
+                    None,
+                    None,
+                    &crate::prompts::PromptRegistry::default(),
+                    &crate::tuning::RefineryConfig::default(),
+                    &crate::tuning::ConfidenceConfig::default(),
+                    &tuning_with_bound(5),
+                    None,
+                    crate::refinery::TriggerKind::Backstop,
+                    crate::refinery::Phase::Detect,
+                )
+                .await
+                .unwrap();
+            })
+            .await;
             assert_eq!(detect_link_count(&db).await, links);
         }
     }

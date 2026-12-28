@@ -2211,7 +2211,7 @@ pub struct SteepResult {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -3758,7 +3758,8 @@ mod tests {
         );
     }
 
-    static COMPILE_ROUTING_ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    pub(crate) static COMPILE_ROUTING_ENV_LOCK: tokio::sync::Mutex<()> =
+        tokio::sync::Mutex::const_new(());
 
     async fn seed_emergence_routing_fixture(db: &MemoryDB, prefix: &str) {
         for (i, content) in [
