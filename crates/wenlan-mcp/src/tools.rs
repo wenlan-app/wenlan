@@ -438,9 +438,6 @@ pub const PLUGIN_EXTRA_TOOL_NAMES: &[&str] = &[
 pub fn plugin_profile_lists(name: &str) -> bool {
     DAILY_TOOL_NAMES.contains(&name) || PLUGIN_EXTRA_TOOL_NAMES.contains(&name)
 }
-/// Where a session on this computer starts (UX-HAND-14).
-const START_READ_NOTE: &str = "\n\nread_personal_rules (shared) starts a session: the person's rules, and by name their other rules, skills and open work.";
-
 /// Added to the standard instructions under the `plugin` profile.
 const PLUGIN_INSTRUCTIONS_NOTE: &str = "\n\nThis connection lists the tools the Wenlan plugin \
      uses. A person accepts a proposed refinement or revision in the Wenlan app (these tools \
@@ -11352,12 +11349,6 @@ impl ServerHandler for WenlanMcpServer {
         };
         if let (Some(note), Some(instructions)) = (note, info.instructions.as_mut()) {
             instructions.push_str(note);
-        }
-        // Only a connection that lists the tool is sent to it.
-        if self.transport == TransportMode::Stdio {
-            if let Some(instructions) = info.instructions.as_mut() {
-                instructions.push_str(START_READ_NOTE);
-            }
         }
         // The rules go first: a client may keep only the start of long
         // instructions.
