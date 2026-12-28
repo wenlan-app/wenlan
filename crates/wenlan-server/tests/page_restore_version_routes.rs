@@ -1145,8 +1145,6 @@ async fn accepting_a_card_whose_source_was_deleted_clears_it() {
     assert_ne!(status, StatusCode::CONFLICT, "{body}");
 }
 
-/// The text was on the page before, so a source that does not back it marks
-/// its citation and does not keep the page from going back.
 /// The rewrite being undone followed a newer fact. The old words come back, as
 /// asked, and the reply names the fact that replaced them; without one it says
 /// nothing about facts.
@@ -1157,17 +1155,6 @@ async fn restoring_a_version_names_the_newer_fact_its_text_misses() {
     let (router, _tmp, db) = common::test_app_no_gate().await;
     let id = page_with_my_line(&router, &db).await;
     let mine = db.get_page(&id).await.unwrap().unwrap();
-    common::insert_memory(
-        &db,
-        "mem-restore-newer",
-        "The runtime uses a single-threaded scheduler.",
-        "memory",
-        Some("test"),
-        Some(SOURCES[0]),
-        false,
-        chrono::Utc::now().timestamp(),
-    )
-    .await;
     let rewrite = mine.content.replace("work-stealing", "single-threaded");
     let undo = |version, sources| {
         let (router, db, id, rewrite) = (&router, &db, &id, &rewrite);
@@ -1196,20 +1183,53 @@ async fn restoring_a_version_names_the_newer_fact_its_text_misses() {
             .await;
             assert_eq!(status, StatusCode::OK, "{body}");
             let restored: RestorePageVersionResponse = serde_json::from_value(body).unwrap();
-            restored.write.warnings.join("\n")
+            (restored.write.warnings.join("\n"), restored.write.next_step)
         }
     };
-    let quiet = undo(mine.version, vec![SOURCES[0], SOURCES[1]]).await;
+    let (quiet, next) = undo(mine.version, SOURCES.to_vec()).await;
     assert!(!quiet.contains("mem-restore"), "{quiet}");
-    let told = undo(mine.version, vec!["mem-restore-newer", SOURCES[1]]).await;
-    assert!(
-        told.contains("mem-restore-newer (\"The runtime uses a single-threaded scheduler.\")"),
-        "{told}"
-    );
+    assert!(!next.contains("newer facts"), "{next}");
+    // Replaced twice: the last one is what holds now.
+    for (id, content, old) in [
+        (
+            "mem-restore-newer",
+            "The runtime uses one thread.",
+            SOURCES[0],
+        ),
+        (
+            "mem-restore-newest",
+            "The runtime uses a single-threaded scheduler.",
+            "mem-restore-newer",
+        ),
+    ] {
+        common::insert_memory(
+            &db,
+            id,
+            content,
+            "memory",
+            Some("test"),
+            Some(old),
+            false,
+            chrono::Utc::now().timestamp(),
+        )
+        .await;
+    }
+    // The second time the page no longer stands on the newer fact itself.
+    for _ in 0..2 {
+        let (told, next) = undo(mine.version, vec!["mem-restore-newest", SOURCES[1]]).await;
+        assert!(
+            told.contains("mem-restore-newest (\"The runtime uses a single-threaded scheduler.\")"),
+            "{told}"
+        );
+        assert!(!told.contains("uses one thread"), "{told}");
+        assert!(next.contains("newer facts"), "{next}");
+    }
     let after = db.get_page(&id).await.unwrap().unwrap();
     assert_eq!(after.content, version_content(&db, &id, mine.version).await);
 }
 
+/// The text was on the page before, so a source that does not back it marks
+/// its citation and does not keep the page from going back.
 #[tokio::test]
 async fn restore_version_puts_back_text_its_sources_no_longer_back() {
     let _guard = data_dir_lock().lock().await;
