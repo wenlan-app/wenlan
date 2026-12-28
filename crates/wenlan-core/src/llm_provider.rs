@@ -147,11 +147,14 @@ pub trait LlmProvider: Send + Sync {
     fn is_available(&self) -> bool;
     fn name(&self) -> &str;
     fn backend(&self) -> LlmBackend;
-    /// Whether this model may change single sentences of the person's pages
-    /// that a decision contradicts ([`crate::contradiction_fix`]). Only one
-    /// that was seen to tell those apart from the rest: on real pages the
-    /// on-device model named mostly sentences nothing contradicted. So no,
-    /// unless a provider says otherwise.
+    /// Whether this model may change the person's pages by itself: correct the
+    /// sentences a decision contradicts ([`crate::contradiction_fix`]), and
+    /// put a memory on a page or add what it says ([`crate::page_catch_up`]).
+    /// Only one that was seen to judge that. On real pages the on-device model
+    /// named mostly sentences nothing contradicted, and it could not tell the
+    /// memories that belong on a page from the rest. So no, unless a provider
+    /// says otherwise: such a model writes new pages, and one that is outdated
+    /// waits for the person's AI tool.
     fn corrects_sentences(&self) -> bool {
         false
     }

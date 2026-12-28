@@ -9,7 +9,7 @@ use crate::citations::{SourcesOutside, OTHERS_READ_THE_PAGE};
 use crate::db::MemoryDB;
 use crate::error::WenlanError;
 use crate::llm_provider::{LlmBackend, LlmError, LlmProvider, LlmRequest};
-use crate::post_write::{page_write, PageWrite};
+use crate::post_write::{page_write, page_write_new_only, PageWrite};
 use crate::prompts::PromptRegistry;
 use crate::refinery::helpers::{
     is_all_generic_tokens, looks_like_code, looks_like_commit_message, looks_like_markup_styled,
@@ -674,6 +674,10 @@ async fn distill_one_cluster_with_tuning(
             );
             return Ok(None);
         }
+        if m.intersection > 0 && !llm.corrects_sentences() {
+            // This model may not judge what belongs on a page.
+            return Ok(None);
+        }
         if m.intersection > 0 {
             // Partial overlap: attach the cluster's explicit evidence before
             // queueing refresh. PageWrite::Attach is idempotent for already
@@ -718,6 +722,9 @@ async fn distill_one_cluster_with_tuning(
             )
             .await?
         {
+            if !llm.corrects_sentences() {
+                return Ok(None);
+            }
             page_write(
                 db,
                 PageWrite::Attach {
@@ -935,33 +942,34 @@ async fn distill_one_cluster_with_tuning(
             let citations_json = serde_json::to_string(&cites).unwrap_or_else(|_| "[]".into());
 
             let projection = knowledge_writer.map(|writer| writer.begin_projection_write());
-            let write_result = page_write(
-                db,
-                PageWrite::Create {
-                    page_id: None,
-                    req: CreateConceptRequest {
-                        title: title.clone(),
-                        content: content.clone(),
-                        summary: summary.clone(),
-                        entity_id: cluster.entity_id.clone(),
-                        space: (cluster.space.clone()).into(),
-                        source_memory_ids: cluster.source_ids.clone(),
-                        creation_kind: Some("distilled".to_string()),
-                        workspace: cluster.space.clone(),
-                    },
-                    agent: "system",
-                    knowledge_path: None,
-                    page_min_cluster_size: tuning.page_min_cluster_size,
-                    page_match_threshold: tuning.page_match_threshold,
-                    citations_json: Some(citations_json),
-                    basis_marks: Vec::new(),
-                    basis_space_guard: None,
-                    skip_protected_title_match: true,
-                    member_write: false,
-                    research_write: None,
+            let write = PageWrite::Create {
+                page_id: None,
+                req: CreateConceptRequest {
+                    title: title.clone(),
+                    content: content.clone(),
+                    summary: summary.clone(),
+                    entity_id: cluster.entity_id.clone(),
+                    space: (cluster.space.clone()).into(),
+                    source_memory_ids: cluster.source_ids.clone(),
+                    creation_kind: Some("distilled".to_string()),
+                    workspace: cluster.space.clone(),
                 },
-            )
-            .await?;
+                agent: "system",
+                knowledge_path: None,
+                page_min_cluster_size: tuning.page_min_cluster_size,
+                page_match_threshold: tuning.page_match_threshold,
+                citations_json: Some(citations_json),
+                basis_marks: Vec::new(),
+                basis_space_guard: None,
+                skip_protected_title_match: true,
+                member_write: false,
+                research_write: None,
+            };
+            let write_result = if llm.corrects_sentences() {
+                page_write(db, write).await?
+            } else {
+                page_write_new_only(db, write, &[]).await?
+            };
             let page_id = write_result.id;
             if !write_result.wrote && write_result.attached_to.is_none() {
                 return Ok(None);

@@ -1076,12 +1076,23 @@ async fn run_periodic_steep_with_api_scope(
         phases.push(phase);
     }
 
+    // Background synthesis requires an explicit source pin; unavailable pins
+    // stay paused.
+    let compile_llm =
+        resolve_synthesis(synthesis_pin, synthesis_llm, api_llm, external_llm, llm).llm;
+
     // Phase 5c: DETECT — embedding/cosine-only page candidate pass. It runs
     // before compile/emergence so cheap attach-to-existing-page opportunities
     // are consumed through PageWrite before any LLM synthesis lane is touched.
+    // Closeness alone does not say what belongs on a page, so nothing
+    // is attached unless a model that may judge that writes.
     if runs_phase(Phase::Detect) {
         let phase = run_phase_checked(db_ref, Phase::Detect, || async {
-            let report = detect_page_candidates(db_ref, distillation).await?;
+            let report = if compile_llm.is_some_and(|model| model.corrects_sentences()) {
+                detect_page_candidates(db_ref, distillation).await?
+            } else {
+                Default::default()
+            };
             if report.candidates_processed > 0
                 || report.attached > 0
                 || report.skipped_unchanged > 0
@@ -1104,10 +1115,7 @@ async fn run_periodic_steep_with_api_scope(
         phases.push(phase);
     }
 
-    // Phase 6: Normal distill — create new concepts from clusters. Background
-    // synthesis requires an explicit source pin; unavailable pins stay paused.
-    let compile_llm =
-        resolve_synthesis(synthesis_pin, synthesis_llm, api_llm, external_llm, llm).llm;
+    // Phase 6: Normal distill — create new concepts from clusters.
     let kp_ref = knowledge_path;
     if runs_phase(Phase::Emergence) {
         let phase = run_phase_checked(db_ref, Phase::Emergence, || async {

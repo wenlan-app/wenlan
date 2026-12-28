@@ -16,7 +16,9 @@
 
 use std::sync::Arc;
 
-use crate::contradiction_fix::{changed_sources, check_again, settle_changed_page, HELD};
+use crate::contradiction_fix::{
+    changed_sources, check_again, settle_changed_page, HELD, WAITS_FOR_AI_TOOL,
+};
 use crate::db::MemoryDB;
 use crate::error::WenlanError;
 use crate::llm_provider::{LlmProvider, LlmRequest};
@@ -131,7 +133,8 @@ pub(crate) async fn catch_up(
 
     let changed = changed_sources(db, &page).await?;
     let news = news(db, page_id, &changed.to_add).await?;
-    if let Some(source) = news.next {
+    let corrects = llm.corrects_sentences();
+    if let Some(source) = news.next.filter(|_| corrects) {
         let added = add_next(
             db,
             llm.as_ref(),
@@ -148,7 +151,6 @@ pub(crate) async fn catch_up(
             ..nothing()
         });
     }
-    let corrects = llm.corrects_sentences();
     if corrects {
         let settle = settle_changed_page(db, page_id, llm.as_ref(), knowledge_path);
         if let Some(report) = Box::pin(settle).await? {
@@ -159,7 +161,8 @@ pub(crate) async fn catch_up(
             });
         }
     }
-    let settled = !news.refused
+    let settled = news.next.is_none()
+        && !news.refused
         && !changed.incomplete()
         && !db.page_has_basis(page_id).await?
         && (corrects || !changed.edited);
@@ -174,11 +177,12 @@ pub(crate) async fn catch_up(
             ..nothing()
         });
     }
-    db.set_page_refresh_blocked_reason_at_fence(page_id, HELD, &fence)
+    let why = if corrects { HELD } else { WAITS_FOR_AI_TOOL };
+    db.set_page_refresh_blocked_reason_at_fence(page_id, why, &fence)
         .await?;
     check_again(db, page_id).await?;
     Ok(RefreshOutcome {
-        discard_reason: Some(HELD.to_string()),
+        discard_reason: Some(why.to_string()),
         ..nothing()
     })
 }

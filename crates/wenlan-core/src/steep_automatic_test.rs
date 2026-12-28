@@ -54,6 +54,9 @@ impl LlmProvider for Scripted {
     fn backend(&self) -> LlmBackend {
         LlmBackend::OnDevice
     }
+    fn corrects_sentences(&self) -> bool {
+        true
+    }
 }
 
 async fn body_of(db: &MemoryDB, id: &str) -> String {
