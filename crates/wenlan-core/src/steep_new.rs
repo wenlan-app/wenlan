@@ -22,6 +22,7 @@
 //! Holds live in memory, like steep's: a restart ends them, and a caller whose
 //! token is gone claims again.
 
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::{LazyLock, Mutex};
@@ -104,6 +105,8 @@ struct NewClaim {
     topic: Option<String>,
     /// The writer may not add to pages that exist ([`only_a_new_page`]).
     new_page_only: bool,
+    /// Too little for a page of its own: it can only join one that exists.
+    joins_only: bool,
 }
 
 #[derive(Default)]
@@ -383,6 +386,83 @@ pub async fn new_material_count(db: &MemoryDB, scope: &ReadScope) -> Result<usiz
     Ok(new_material(db, scope).await?.len())
 }
 
+/// Items a claim refused as too little, as they were.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct Refused {
+    /// The scope and the pages there were ([`pages_mark`]).
+    mark: String,
+    /// `(item id, last change)`.
+    items: Vec<(String, i64)>,
+}
+
+const REFUSED_KEY: &str = "steep_new_refused_v1";
+
+/// Changes when a page comes, goes or is renamed: a refused item may then
+/// have a page to join.
+async fn pages_mark(db: &MemoryDB, scope: &ReadScope) -> Result<String, WenlanError> {
+    let mut pages: Vec<(String, String)> = db
+        .recent_notes(TITLE_MATCH_NOTES)
+        .await?
+        .into_iter()
+        .map(|(id, title, _)| (id, title))
+        .collect();
+    pages.sort();
+    let text = format!("{scope:?} {pages:?}");
+    Ok(format!("{:x}", Sha256::digest(text.as_bytes())))
+}
+
+async fn refused(db: &MemoryDB, scope: &ReadScope) -> Result<Refused, WenlanError> {
+    let mark = pages_mark(db, scope).await?;
+    let stored: Refused = db
+        .get_app_metadata(REFUSED_KEY)
+        .await?
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    Ok(if stored.mark == mark {
+        stored
+    } else {
+        Refused {
+            mark,
+            items: Vec::new(),
+        }
+    })
+}
+
+async fn remember_refused(
+    db: &MemoryDB,
+    scope: &ReadScope,
+    items: Vec<(String, i64)>,
+) -> Result<(), WenlanError> {
+    let mut record = refused(db, scope).await?;
+    for item in items {
+        if !record.items.contains(&item) {
+            record.items.push(item);
+        }
+    }
+    db.set_app_metadata(REFUSED_KEY, &serde_json::to_string(&record)?)
+        .await
+}
+
+/// The new material an AI tool is offered: [`new_material`], or nothing when
+/// every item in it was already refused as too little and neither an item nor
+/// a page has come since. Another run would only be refused again.
+pub async fn offered_material(
+    db: &MemoryDB,
+    scope: &ReadScope,
+) -> Result<Vec<NewMaterial>, WenlanError> {
+    let all = new_material(db, scope).await?;
+    if all.is_empty() {
+        return Ok(all);
+    }
+    let refused = refused(db, scope).await?.items;
+    let nothing_new = all.iter().all(|m| {
+        refused
+            .iter()
+            .any(|(id, changed)| *id == m.item.item_id && *changed == m.item.last_modified)
+    });
+    Ok(if nothing_new { Vec::new() } else { all })
+}
+
 /// A library with this many notes is established and no longer gets the
 /// getting-started next step. The app's checklist uses the same line.
 pub const ESTABLISHED_LIBRARY_NOTES: i64 = 10;
@@ -426,7 +506,7 @@ pub async fn getting_started(
     }))
 }
 
-/// A page of [`new_material`]: `(items, total, next cursor)`. The cursor is
+/// A page of [`offered_material`]: `(items, total, next cursor)`. The cursor is
 /// the offset of the next page.
 pub async fn list_new(
     db: &MemoryDB,
@@ -434,7 +514,7 @@ pub async fn list_new(
     limit: usize,
     cursor: Option<&str>,
 ) -> Result<NewList, WenlanError> {
-    let all = new_material(db, scope).await?;
+    let all = offered_material(db, scope).await?;
     let total = all.len();
     let start = cursor
         .and_then(|c| c.parse::<usize>().ok())
@@ -504,6 +584,9 @@ pub struct NewPageClaim {
     /// The group is small even though enough unclaimed material remains to
     /// reconsider it. Advisory only.
     pub thin_group: bool,
+    /// Too little for a page of its own, handed out because `existing_page`
+    /// is there: it can only go into that page.
+    pub joins_only: bool,
 }
 
 // Both manual and automatic scoped claims must still refer to the same
@@ -565,6 +648,29 @@ pub async fn claim_new_on(
     item_ids: &[String],
     organize: Option<&OrganizeOptions>,
     topic: Option<&str>,
+) -> Result<NewPageClaim, SteepError> {
+    claim_items(db, scope, item_ids, organize, topic, true).await
+}
+
+/// [`claim_new_on`] for Automatic. Whether one short item belongs on the page
+/// it matches is for an AI tool that reads both to say, so it is refused here,
+/// and still offered to the person's AI tool.
+pub(crate) async fn claim_unattended(
+    db: &MemoryDB,
+    scope: &ReadScope,
+    item_ids: &[String],
+    topic: Option<&str>,
+) -> Result<NewPageClaim, SteepError> {
+    claim_items(db, scope, item_ids, None, topic, false).await
+}
+
+async fn claim_items(
+    db: &MemoryDB,
+    scope: &ReadScope,
+    item_ids: &[String],
+    organize: Option<&OrganizeOptions>,
+    topic: Option<&str>,
+    attended: bool,
 ) -> Result<NewPageClaim, SteepError> {
     let topic = topic
         .map(str::trim)
@@ -689,11 +795,7 @@ pub async fn claim_new_on(
     let texts: Vec<&str> = sources.iter().map(|(_, text)| text.as_str()).collect();
     let distinct = crate::page_check::distinct_sources(&texts);
     let distinct_chars: usize = distinct.iter().map(|text| text.chars().count()).sum();
-    if distinct.len() < MIN_SOURCES && distinct_chars < MIN_SINGLE_SOURCE_CHARS {
-        return Err(SteepError::Invalid(format!(
-            "too little to make a note from ({distinct_chars} characters from one source; copies count once). Group it with related items, or leave it for later"
-        )));
-    }
+    let too_little = distinct.len() < MIN_SOURCES && distinct_chars < MIN_SINGLE_SOURCE_CHARS;
 
     let snapshots = scoped_source_snapshots(db, &sources, scope).await?;
     // The note goes to the items' Space when they share one, else unfiled.
@@ -707,11 +809,35 @@ pub async fn claim_new_on(
     } else {
         None
     };
+    // Too little for a page of its own can still belong on one that exists.
+    if too_little {
+        let ids: Vec<String> = sources.iter().map(|(id, _)| id.clone()).collect();
+        let joins = attended
+            && existing_page(db, scope, space.as_deref(), &ids, topic.as_deref())
+                .await
+                .is_some();
+        if !joins {
+            let refused = taken
+                .iter()
+                .filter(|m| claimed_items.contains(&m.item.item_id))
+                .map(|m| (m.item.item_id.clone(), m.item.last_modified))
+                .collect();
+            if attended {
+                if let Err(error) = remember_refused(db, scope, refused).await {
+                    log::warn!("[steep-new] could not remember a refused item: {error}");
+                }
+            }
+            return Err(SteepError::Invalid(format!(
+                "too little to make a note from ({distinct_chars} characters from one source; copies count once). Group it with related items, claim it with the exact title of the page it belongs to as the topic, or leave it for later"
+            )));
+        }
+    }
     let waiting_after_claim = new_material_count(db, scope)
         .await?
         .saturating_sub(claimed_items.len());
-    let thin_group =
-        sources.len() < THIN_GROUP_SOURCES && waiting_after_claim >= PLENTY_WAITING_ITEMS;
+    let thin_group = !too_little
+        && sources.len() < THIN_GROUP_SOURCES
+        && waiting_after_claim >= PLENTY_WAITING_ITEMS;
 
     let token = uuid::Uuid::new_v4().to_string();
     let until = now + NEW_PAGE_HOLD;
@@ -741,6 +867,7 @@ pub async fn claim_new_on(
                 organize: Vec::new(),
                 topic: topic.clone(),
                 new_page_only: false,
+                joins_only: too_little,
             },
         );
     }
@@ -821,6 +948,7 @@ pub async fn claim_new_on(
         link_targets,
         existing_page,
         thin_group,
+        joins_only: too_little,
     })
 }
 
@@ -1894,6 +2022,13 @@ pub async fn commit_new(
             agent,
         )
         .await;
+    }
+
+    if claim.joins_only {
+        return Err(SteepError::Invalid(
+            "too little for a page of its own. Commit with action \"attach\" and the same token to add it to the page that exists, or release it"
+                .into(),
+        ));
     }
 
     let kinds = db.resolve_source_kinds(&ids).await.unwrap_or_default();

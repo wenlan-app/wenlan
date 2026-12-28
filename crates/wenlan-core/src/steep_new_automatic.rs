@@ -30,8 +30,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::{
-    attach_new, claim_new_on, commit_new, new_material, only_a_new_page, release_new, NewMaterial,
-    NewPageClaim, MAX_CLAIM_ITEMS, MAX_PAGE_TITLES, MAX_TITLE_CHARS, MIN_SINGLE_SOURCE_CHARS,
+    attach_new, claim_unattended, commit_new, new_material, only_a_new_page, release_new,
+    NewMaterial, NewPageClaim, MAX_CLAIM_ITEMS, MAX_PAGE_TITLES, MAX_TITLE_CHARS,
+    MIN_SINGLE_SOURCE_CHARS,
 };
 use crate::db::MemoryDB;
 use crate::error::WenlanError;
@@ -676,7 +677,7 @@ pub async fn write_one_new_page(
             .any(|m| !taken.iter().any(|t| std::ptr::eq(*t, *m)))
     };
     let ids: Vec<String> = group.iter().map(|m| m.item.item_id.clone()).collect();
-    let claim = match claim_new_on(db, &scope, &ids, None, Some(&topic)).await {
+    let claim = match claim_unattended(db, &scope, &ids, Some(&topic)).await {
         Ok(claim) => claim,
         Err(SteepError::Db(error)) => return Err(error),
         Err(error) => {
@@ -808,7 +809,7 @@ async fn keep_on_subject<'a>(
         return Err((error, group.to_vec()));
     }
     let ids: Vec<String> = belongs.iter().map(|m| m.item.item_id.clone()).collect();
-    match claim_new_on(db, scope, &ids, None, Some(topic)).await {
+    match claim_unattended(db, scope, &ids, Some(topic)).await {
         Ok(claim) => Ok((claim, belongs)),
         Err(error) => Err((error, belongs)),
     }

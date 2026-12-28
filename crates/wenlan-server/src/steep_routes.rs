@@ -143,9 +143,9 @@ pub async fn handle_steep_worklist(
     )
     .await?;
     // Best effort: a failed count leaves the list as it was.
-    let new_total = wenlan_core::steep_new::new_material_count(&db, &scope)
+    let new_total = wenlan_core::steep_new::offered_material(&db, &scope)
         .await
-        .map(|n| u32::try_from(n).unwrap_or(u32::MAX))
+        .map(|items| u32::try_from(items.len()).unwrap_or(u32::MAX))
         .unwrap_or(0);
     Ok(Json(SteepWorklistResponse {
         items: list.items,

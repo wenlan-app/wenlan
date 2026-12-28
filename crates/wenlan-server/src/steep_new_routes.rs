@@ -63,6 +63,11 @@ pub const EXISTING_PAGE_NOTE: &str = "A page on this subject already exists: exi
 Do not write a second page. Commit with action \"attach\" and the token: the sources go \
 into that page, which then waits to be rewritten with all its sources.";
 
+/// The whole note for a claim too short for a page of its own.
+pub const JOINS_ONLY_NOTE: &str = "This is too little for a page of its own, but it may belong \
+on existing_page. If it does, commit with action \"attach\" and the token; otherwise commit with \
+action \"release\".";
+
 const NEXT_LIST: &str =
     "Call steep with action \"claim_new\" for one coherent group of related item_ids.";
 const NEXT_ORGANIZE_TASKS: &str = "Call steep with action \"organize_tasks\" and this token; answer the returned tasks, then call action \"organize\".";
@@ -211,6 +216,9 @@ pub async fn handle_steep_new_claim(
     }
     if claim.existing_page.is_some() {
         note = format!("{EXISTING_PAGE_NOTE} {note}");
+    }
+    if claim.joins_only {
+        note = JOINS_ONLY_NOTE.to_string();
     }
     let warnings = claim.thin_group.then(|| {
         format!(

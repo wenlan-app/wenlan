@@ -13,7 +13,9 @@ exclusions: leave unrelated groups alone even in the same Space.
    IDs, titles, snippets and existing `page_titles` to group material by a
    real topic. Do not fetch another page of results. Leave items out when
    there is not enough support for a coherent page; one long source can stand
-   alone. A group may use an existing page's title when it belongs there.
+   alone. A group may use an existing page's title when it belongs there, and
+   one short item may be claimed alone only that way: with the exact title of
+   the page it belongs to as its topic.
 2. Claim at most eight useful groups with `claim_new`, each using its exact
    source IDs and topic title. Make all claims together. Skip a refused claim.
    Claims reserve their source items; only use tokens returned by your own

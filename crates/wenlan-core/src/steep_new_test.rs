@@ -427,6 +427,57 @@ async fn one_short_item_is_too_little_for_a_note_but_one_long_one_is_enough() {
         .is_ok());
 }
 
+async fn page(db: &MemoryDB, id: &str, title: &str) {
+    let now = chrono::Utc::now().to_rfc3339();
+    db.insert_page(id, title, None, "A page.", None, None, &[], &now)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn ux_hand_15_one_short_item_joins_its_page_but_makes_none() {
+    let (db, _dir) = test_db().await;
+    page(&db, "p_bread", "Sourdough starter").await;
+    capture(&db, "j_a", BREAD_1).await;
+    let item = ["j_a".to_string()];
+    let claim = claim_new_on(
+        &db,
+        &ReadScope::Global,
+        &item,
+        None,
+        Some("Sourdough starter"),
+    )
+    .await
+    .unwrap();
+    assert!(claim.joins_only);
+    let own = commit_new(&db, &claim.token, "Feeding times", BODY, "test", None).await;
+    assert!(matches!(own, Err(SteepError::Invalid(_))));
+    attach_new(&db, &claim.token, "test").await.unwrap();
+    let saved = db.get_page("p_bread").await.unwrap().unwrap();
+    assert!(saved.source_memory_ids.contains(&item[0]));
+}
+
+#[tokio::test]
+async fn ux_hand_15_a_refused_item_is_offered_again_only_with_something_new() {
+    let (db, _dir) = test_db().await;
+    let scope = ReadScope::Global;
+    let refuse = || async {
+        let claim = claim_new(&db, &scope, &["r_a".to_string()], None).await;
+        assert!(matches!(claim, Err(SteepError::Invalid(_))));
+    };
+    let offered = || async { list_new(&db, &scope, 50, None).await.unwrap().total };
+    capture(&db, "r_a", BREAD_1).await;
+    assert_eq!(offered().await, 1);
+    refuse().await;
+    assert_eq!(offered().await, 0);
+    page(&db, "p_tax", "Tax return").await;
+    assert_eq!(offered().await, 1, "a new page may be where it belongs");
+    refuse().await;
+    assert_eq!(offered().await, 0);
+    capture(&db, "r_b", BREAD_2).await;
+    assert_eq!(offered().await, 2, "a new item may go with it");
+}
+
 #[tokio::test]
 async fn a_space_locked_claim_cannot_take_material_from_another_space() {
     let (db, _dir) = test_db().await;

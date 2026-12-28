@@ -685,7 +685,7 @@ async fn automatic_checks_the_source_again_before_attaching_by_title() {
     .unwrap();
     let scope = ReadScope::Space("test".into());
     let ids = ["moved_a".into(), "moved_b".into()];
-    let claim = super::claim_new_on(&db, &scope, &ids, None, Some("Starter"))
+    let claim = crate::steep_new::claim_new_on(&db, &scope, &ids, None, Some("Starter"))
         .await
         .unwrap();
     assert!(claim.existing_page.is_some());
@@ -749,7 +749,7 @@ async fn ux_hand_12_a_model_that_may_not_judge_a_page_puts_nothing_on_it() {
     // The same when only the commit finds the page.
     let scope = ReadScope::Space("test".into());
     let ids = ["op_1".into(), "op_2".into()];
-    let claim = super::claim_new_on(&db, &scope, &ids, None, None)
+    let claim = crate::steep_new::claim_new_on(&db, &scope, &ids, None, None)
         .await
         .unwrap();
     super::only_a_new_page(&claim.token);
