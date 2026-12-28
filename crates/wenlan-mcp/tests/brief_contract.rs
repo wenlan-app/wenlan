@@ -227,6 +227,11 @@ async fn the_handoff_that_makes_a_space_names_what_was_saved_outside_it() {
                 .as_str()
                 .unwrap()
                 .contains("space \"Zeewind\""));
+            let moved = capture(Some("Zeewind")).await.expect("capture succeeds");
+            assert!(
+                text_of(&moved).starts_with("Moved mem_loose to Space Zeewind."),
+                "{moved:?}"
+            );
         } else {
             assert!(loose.is_null(), "{result}");
         }
@@ -642,4 +647,21 @@ async fn brief_without_a_space_names_the_spaces_to_ask_for() {
     let text = text_of(&result);
     assert!(text.contains("The user's Spaces: Home, Klei."), "{text}");
     assert!(text.contains("call brief again with `space`"), "{text}");
+
+    // An empty Space name alone looked like a Space with no rules.
+    Mock::given(method("GET"))
+        .and(path("/api/skills/rules"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "space_id": "", "space_name": "", "lines": []
+        })))
+        .mount(&mock)
+        .await;
+    let rules = make_server(&mock)
+        .read_space_rules_impl(serde_json::from_value(serde_json::json!({})).unwrap())
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    let next = rules["next_step"].as_str().unwrap_or_default();
+    assert!(next.contains("The user's Spaces: Home, Klei."), "{rules}");
 }

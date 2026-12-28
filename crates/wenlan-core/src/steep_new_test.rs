@@ -66,7 +66,7 @@ async fn a_decision_another_replaced_is_no_new_material() {
     capture(&db, "dec_new", "At most 20 people per slot.").await;
     let conn = db.test_primary_session().await;
     conn.execute(
-        "UPDATE memories SET supersedes = 'dec_old', supersede_mode = 'archive' \
+        "UPDATE memories SET memory_type = 'decision', supersedes = 'dec_old', supersede_mode = 'archive' \
          WHERE source_id = 'dec_new'",
         (),
     )
