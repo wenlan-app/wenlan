@@ -777,12 +777,16 @@ pub fn strip_markers(body: &str) -> String {
 pub struct CitationStats {
     pub verified: usize,
     pub unverified: usize,
+    /// Of the unverified, those in the words of their source with another
+    /// value. The page shows which; its other sentences are not refused for it.
+    pub other_value: usize,
     pub stripped: usize,
 }
 
 impl CitationStats {
     pub(crate) fn insufficient_support(&self) -> bool {
-        self.verified == 0 || self.unverified > self.verified
+        let close = self.verified + self.other_value;
+        close == 0 || self.unverified - self.other_value > close
     }
 
     /// Whether the body cited anything at all.
@@ -1129,6 +1133,7 @@ fn process_with_chunks(
     let mut occurrence = 0u32;
     let mut verified = 0usize;
     let mut unverified = 0usize;
+    let mut other_value = 0usize;
 
     let mut i = 0;
     while i < marker_positions.len() {
@@ -1153,22 +1158,22 @@ fn process_with_chunks(
         // enclosing paragraph — see the para_spans comment above.
         let marker_pos = group[0].1;
         let sentence_verified = bounded_support(sentence, &claim_sources, chunks) >= 0.5;
-        let (claim_verified, scope, claim_text) =
-            if gives_another_value(sentence, &claim_sources, chunks) {
-                (false, "sentence", sentence)
-            } else if sentence_verified {
-                (true, "sentence", sentence)
-            } else {
-                let (p_start, p_end) = para_spans
-                    .iter()
-                    .rev()
-                    .find(|p| p.0 <= marker_pos)
-                    .copied()
-                    .unwrap_or((0, bare_body.len()));
-                let paragraph = bare_body[p_start..p_end].trim();
-                let para_verified = bounded_support(paragraph, &claim_sources, chunks) >= 0.5;
-                (para_verified, "paragraph", paragraph)
-            };
+        let otherwise = gives_another_value(sentence, &claim_sources, chunks);
+        let (claim_verified, scope, claim_text) = if otherwise {
+            (false, "sentence", sentence)
+        } else if sentence_verified {
+            (true, "sentence", sentence)
+        } else {
+            let (p_start, p_end) = para_spans
+                .iter()
+                .rev()
+                .find(|p| p.0 <= marker_pos)
+                .copied()
+                .unwrap_or((0, bare_body.len()));
+            let paragraph = bare_body[p_start..p_end].trim();
+            let para_verified = bounded_support(paragraph, &claim_sources, chunks) >= 0.5;
+            (para_verified, "paragraph", paragraph)
+        };
         let records = record_support(claim_text, &claim_sources, claim_verified, chunks);
         let mut record = records.iter();
 
@@ -1183,6 +1188,7 @@ fn process_with_chunks(
                     verified += 1;
                 } else {
                     unverified += 1;
+                    other_value += usize::from(otherwise && sentence_verified);
                 }
                 citations.push(PageCitation {
                     occurrence,
@@ -1221,6 +1227,7 @@ fn process_with_chunks(
         CitationStats {
             verified,
             unverified,
+            other_value,
             stripped,
         },
     )
@@ -3229,6 +3236,9 @@ mod tests {
         let body = "The daemon binds to port 8787 by default. [1] The daemon binds by default.";
         let (_, cites, _) = process_citation_output(body, &srcs());
         assert_eq!(cites[0].status, "unverified");
+        // The page shows it; the write is not refused for it.
+        let (.., stats) = process_citation_output(body, &srcs());
+        assert_eq!((stats.unverified, stats.insufficient_support()), (1, false));
         let right = body.replace("8787", "7878");
         let (_, cites, _) = process_citation_output(&right, &srcs());
         assert_eq!(cites[0].status, "verified");
