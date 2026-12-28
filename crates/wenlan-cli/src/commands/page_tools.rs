@@ -516,7 +516,7 @@ fn files_as_text(files: &[PageFile]) -> String {
             .also_in
             .iter()
             .map(|page| match &page.said {
-                Some(said) => format!("{} ({said})", page.title),
+                Some(said) => format!("{} ({}: {said})", page.title, page.card),
                 None => page.title.clone(),
             })
             .collect();
@@ -1890,7 +1890,7 @@ pub(crate) mod tests {
         assert_eq!(
             files_as_text(&[hall]),
             "Hall: dropped on \"Material library\" for \"Hall\": the tail is cut off\n  /f/hall.png\n\
-             Hall is also in: Material library (Dropped for Hall: the tail is cut off)\n"
+             Hall is also in: Material library (Hall, first try: Dropped for Hall: the tail is cut off)\n"
         );
     }
 

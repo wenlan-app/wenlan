@@ -138,7 +138,8 @@ fn dropped_line(line: &str) -> Option<DroppedLine> {
 const SAID_CHARS: usize = 300;
 
 /// What a page says came of a file, when `text` starts with it: `Picked` or
-/// `Dropped`, alone, with `for ...`, or with a reason after a colon.
+/// `Dropped`, alone, with `for ...`, or with a reason after a colon. With nothing
+/// after its colon it is a label for what comes next.
 fn decision(text: &str) -> Option<String> {
     const ENDS: &[char] = &['.', '。', ',', '，', ';', ' '];
     let start = text.trim_start_matches(|c: char| !c.is_alphanumeric());
@@ -146,6 +147,9 @@ fn decision(text: &str) -> Option<String> {
     let mut line = start.trim().trim_end_matches(ENDS);
     if before.contains(['(', '（']) {
         line = line.trim_end_matches([')', '）']).trim_end_matches(ENDS);
+    }
+    if line.ends_with(COLONS) {
+        return None;
     }
     let picked = || {
         let rest = ["Picked", "选用", "選用", "选了", "選了"]
@@ -172,6 +176,8 @@ struct Said {
     words: String,
     /// The line of the last path has ended.
     ended: bool,
+    /// What the list items around this one are about.
+    around: Vec<Vec<usize>>,
 }
 
 impl Said {
@@ -197,12 +203,27 @@ impl Said {
 
     fn names(&mut self, at: usize, files: &mut [NamedFile]) {
         let apart = self.ended || self.words.chars().any(char::is_alphanumeric);
+        // "Kept `a`, dropped `b`": these words lead to this file, not from the last.
+        if self.words.trim_end().ends_with(char::is_alphanumeric) {
+            self.words.clear();
+        }
         self.line_ends(files);
         if apart {
             self.about.clear();
         }
         self.about.push(at);
         self.ended = false;
+    }
+
+    fn item_starts(&mut self, files: &mut [NamedFile]) {
+        self.line_ends(files);
+        self.around.push(self.about.clone());
+    }
+
+    /// The items under a file's own go on about that file.
+    fn item_ends(&mut self, files: &mut [NamedFile]) {
+        self.line_ends(files);
+        self.about = self.around.pop().unwrap_or_default();
     }
 
     fn block_ends(&mut self, files: &mut [NamedFile]) {
@@ -249,7 +270,7 @@ pub fn named_files(content: &str) -> Vec<NamedFile> {
     let mut files: Vec<NamedFile> = Vec::new();
     let mut in_text: Vec<NamedFile> = Vec::new();
     let mut said = Said::default();
-    let mut items = 0usize;
+    let mut in_code = false;
     let mut quotes = 0usize;
     // The title of the card being read; empty until its first line is known.
     let mut card: Option<String> = None;
@@ -263,16 +284,15 @@ pub fn named_files(content: &str) -> Vec<NamedFile> {
     for event in TextMergeStream::new(Parser::new_ext(content, Options::ENABLE_TABLES)) {
         if card.is_none() {
             match &event {
-                Event::Text(text) => said.words.push_str(text),
-                Event::Start(Tag::Item) => {
-                    items += 1;
-                    said.line_ends(&mut in_text);
-                }
-                Event::End(TagEnd::Item) => {
-                    items = items.saturating_sub(1);
+                Event::Start(Tag::CodeBlock(_)) => in_code = true,
+                Event::End(TagEnd::CodeBlock) => in_code = false,
+                Event::Text(text) if !in_code => said.words.push_str(text),
+                Event::InlineHtml(tag) if tag.starts_with("<br") => said.line_ends(&mut in_text),
+                Event::Start(Tag::Item) => said.item_starts(&mut in_text),
+                Event::End(TagEnd::Item) => said.item_ends(&mut in_text),
+                Event::End(TagEnd::Paragraph) if said.around.is_empty() => {
                     said.block_ends(&mut in_text);
                 }
-                Event::End(TagEnd::Paragraph) if items == 0 => said.block_ends(&mut in_text),
                 Event::End(TagEnd::TableRow | TagEnd::TableHead | TagEnd::Heading(_)) => {
                     said.block_ends(&mut in_text);
                 }

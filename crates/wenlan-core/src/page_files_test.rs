@@ -103,6 +103,23 @@ fn a_page_says_what_came_of_a_file_in_any_layout() {
             None
         ]
     );
+    // Words that lead to the next file are not about the last one.
+    for led in [
+        "Picked: `/f/a.mp4`. Dropped: `/f/b.mp4`",
+        "Picked:\n`/f/a.mp4`\nDropped:\n`/f/b.mp4`",
+        "Kept `/f/a.mp4`, dropped `/f/b.mp4`.",
+    ] {
+        assert_eq!(said(led), [None, None], "{led}");
+    }
+    // Any item under a file's own, a new line in a cell, never a code block.
+    assert_eq!(
+        said("- Boat `/f/c.mp4`\n  - 4 s\n  - Dropped: dull\n- Mist `/f/d.mp4`\n\n  ```\n  Dropped: x\n  ```\n"),
+        [words("Dropped: dull"), None]
+    );
+    assert_eq!(
+        said("| File |\n| --- |\n| `/f/a.mp4` 4 s<br>Dropped: dull |"),
+        [words("Dropped: dull")]
+    );
     // Said of the next file, or of something else.
     assert_eq!(
         said("See `/f/a.mp4` and `/f/b.mp4` (dropped).\n\nDropped: the plan."),

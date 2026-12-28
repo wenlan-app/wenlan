@@ -1721,6 +1721,7 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   after the file's name in any layout: `Picked: calmer`, `Dropped for Hall: too
   dark`. An AI tool writes and reads them, and a person can too. They belong to
   the page that says them, so a clip dropped from one film is free for another.
+  Only a card's own `Dropped` line (UX-MATERIAL-6) speaks for every page.
 
 ## A page's look
 
