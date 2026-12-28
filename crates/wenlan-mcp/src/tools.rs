@@ -3987,10 +3987,21 @@ impl WenlanMcpServer {
             None => try_call!(self.client.get("/api/skills/rules"), "read_space_rules"),
         };
         if self.tool_profile.projects_query_output() {
-            query_success(query_output::project_space_rules(&response))
-        } else {
-            query_success(response)
+            return query_success(query_output::project_space_rules(&response));
         }
+        let mut output = serde_json::to_value(response)
+            .map_err(|error| McpError::internal_error(error.to_string(), None))?;
+        // An empty `space_name` alone reads as a Space without a name.
+        if effective_space(&params.space).is_none() {
+            let names = self.names_of_spaces().await;
+            if !names.is_empty() {
+                output["next_step"] = serde_json::json!(format!(
+                    "No Space was given, so these are only the rules for every Space. The user's Spaces: {}. If this chat is about one of them, call this again with `space` set to it.",
+                    names.join(", ")
+                ));
+            }
+        }
+        query_success(output)
     }
 
     pub async fn report_space_rule_use_impl(
