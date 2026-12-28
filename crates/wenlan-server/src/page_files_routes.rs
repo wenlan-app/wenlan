@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Routes for the original files a page's material cards name. The rules live
-//! in `wenlan_core::page_files`; only what the page's own cards name is looked at
+//! Routes for the original files a page names. The rules live
+//! in `wenlan_core::page_files`; only what the page itself names is looked at
 //! or shown, and only for the person's own library. Beyond that, `find` with `at`
 //! says whether a file is at the place the person typed.
 
@@ -59,7 +59,7 @@ async fn page_text(
 
 /// GET /api/pages/{id}/files
 ///
-/// Every original the page's material cards name, looked at now, with the other
+/// Every original the page names, looked at now, with the other
 /// pages the caller may read that name it too.
 pub async fn handle_page_files(
     State(state): State<SharedState>,
@@ -71,7 +71,7 @@ pub async fn handle_page_files(
     let (db, content) = page_text(&state, space, &headers, &id).await?;
     let mut files = page_files::look_at_page_files(&db, &id, &content).await?;
     if !files.is_empty() {
-        let mut others = db.other_card_pages(&id).await?;
+        let mut others = db.other_card_pages(&id, &files).await?;
         let ids: Vec<String> = others.iter().map(|page| page.id.clone()).collect();
         let scope = crate::read_scope::effective_read_scope(&db, None, held_to.as_deref()).await?;
         let visible = visible_ids(&db, &MUTATION_GRANT, &scope, &ids).await?;
@@ -83,8 +83,8 @@ pub async fn handle_page_files(
 
 /// POST /api/pages/{id}/files
 ///
-/// The card still holds for the file as it is now, or it is not followed any
-/// more. 404 when no card names the path; 409 when there is no file to follow.
+/// The page still holds for the file as it is now, or it is not followed any
+/// more. 404 when the page does not name the path; 409 when there is no file to follow.
 pub async fn handle_settle_page_file(
     State(state): State<SharedState>,
     space: crate::space_header::SpaceHeader,
@@ -117,7 +117,7 @@ pub async fn handle_find_page_file(
 
 #[derive(Debug, serde::Deserialize)]
 pub struct ShowPageFileQuery {
-    /// The path as the card writes it.
+    /// The path as the page writes it.
     pub path: String,
     /// One file of a folder.
     #[serde(default)]

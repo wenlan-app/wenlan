@@ -143,6 +143,11 @@ finding; changing them is a product decision for the maintainer.
   address the clipboard names. Wenlan does not check where that address points;
   it keeps the reply only if it is an image
   (`app/src/page_attachments.rs`). Accepted by the maintainer on 2026-12-25.
+- Opening or reading a page makes the daemon look at the files it names by full
+  path: anything on a material card, pictures, videos and sounds anywhere in the
+  text. It keeps a size, a date and a fingerprint of what is there, never on a
+  network share, and never sends a file's content to an AI tool
+  (`crates/wenlan-core/src/page_files.rs`).
 
 ## Which changes wait for the maintainer
 

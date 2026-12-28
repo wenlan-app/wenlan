@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { GFM, parser } from "@lezer/markdown";
 
 /**
  * Material cards: `> [!material] Title`, then a line of detail, a preview
@@ -17,6 +18,23 @@ interface CardNode {
 export function isFullPath(text: string): boolean {
   return /^(?:~?\/[^\\/]|[A-Za-z]:[\\/].)/.test(text);
 }
+
+/** The extensions `media_type` in wenlan-types knows. */
+const MEDIA = {
+  image: ["png", "jpg", "jpeg", "gif", "webp", "avif", "heic"],
+  video: ["mp4", "m4v", "mov", "webm"],
+  audio: ["mp3", "m4a", "wav", "flac", "ogg", "aac"],
+} as const;
+
+export function mediaKind(name: string): keyof typeof MEDIA | null {
+  const extension = /\.([a-z0-9]+)$/i.exec(name)?.[1].toLowerCase() ?? "";
+  return (Object.keys(MEDIA) as (keyof typeof MEDIA)[]).find((kind) => (MEDIA[kind] as readonly string[]).includes(extension)) ?? null;
+}
+
+/** Whether Wenlan follows this path wherever a page names it, not only on a card. */
+export const isFollowedAnywhere = (path: string) => isFullPath(path) && mediaKind(path) !== null;
+
+const markdown = parser.configure(GFM);
 
 const EMBED_LINE = /^!\[\[[^\]\n]+\]\]$/;
 const isPath = (node: CardNode) => node.type === "inlineCode" && isFullPath((node.value ?? "").trim());
@@ -207,8 +225,12 @@ export function cardSectionOf(line: string): string | null {
   return title === undefined ? null : cardSection(title);
 }
 
-/** Whether a page has any card, so its files are worth asking about. */
-export function hasMaterialCards(content: string): boolean {
+/** Whether a page may name an original file, so its files are worth asking about. */
+export function namesFiles(content: string): boolean {
+  return hasMaterialCards(content) || content.split("`").some((piece) => isFollowedAnywhere(piece.trim()));
+}
+
+function hasMaterialCards(content: string): boolean {
   return /\[!material\]/i.test(content);
 }
 
@@ -250,9 +272,25 @@ export function typedPath(text: string): string {
   return text.trim().replace(/^(["'])(.*)\1$/, "$2").trim();
 }
 
-/** The page with an original's new place on its cards, or null when none names the old one. */
+/** The page with an original's new place wherever it names it, or null when it does not name the old one. */
 export function withNewPath(content: string, from: string, to: string): string | null {
   if (!isFullPath(to) || /[`\n]/.test(to)) return null;
-  const moved = eachCard(content, (card) => card.split(`\`${from}\``).join(`\`${to}\``));
-  return moved === content ? null : moved;
+  let moved = "";
+  let done = 0;
+  let table = false;
+  // What a code block holds is an example, not a file the page names.
+  markdown.parse(content).iterate({
+    enter: ({ name, node }) => {
+      if (name === "Table") table = true;
+      if (name !== "InlineCode") return;
+      const [start, end] = [node.firstChild!.to, node.lastChild!.from];
+      const written = content.slice(start, end);
+      // A `|` in a table cell is written `\|`.
+      if ((table ? written.replace(/\\\|/g, "|") : written).trim() !== from) return;
+      moved += content.slice(done, start) + (table ? to.replace(/\|/g, "\\|") : to);
+      done = end;
+    },
+    leave: ({ name }) => { if (name === "Table") table = false; },
+  });
+  return done ? moved + content.slice(done) : null;
 }
