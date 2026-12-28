@@ -64,7 +64,7 @@ describe("MarkdownEditor queued focus", () => {
             requestCancel: () => false,
             applyExternalEdits: () => false,
             selectText: () => false,
-            revealHeading: () => false,
+            revealHeading: () => false, exportState: () => null,
           }));
           return <div role="textbox" aria-label="Source" />;
         }),
