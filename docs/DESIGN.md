@@ -37,16 +37,17 @@ does it.
 6. **Give the data and the places to show it, not one way to work.** Wenlan keeps the
    data, gives agents tools to read and change it, and has places to show it: the AI tool
    and Wenlan's own pages, as Markdown, HTML or whatever fits. How a task looks and works
-   there is for the person and their agent. A pattern, such as picking side by side, can
-   be supported, but is used when the person asks for it or it suits the task, and is
-   never the only way. The person's own confirms (`permission`) stay Wenlan's.
+   there is for the person and their agent; where the UX spec sets a screen, it wins. A
+   pattern, such as picking side by side, can be supported. It is used when the person
+   asks for it or it suits the task, never as the only way. Steps that need the person's
+   own yes (`permission`) stay as they are, wherever they are shown.
 
 | Step | The person | The agent, or Wenlan |
 |---|---|---|
 | Collect | Names a place once, if at all | Takes in what is there, and what arrives later |
 | Describe | Nothing | Reads the thing and fills in the facts |
 | Find | Says what they want | Brings the few that fit, with where each was used |
-| Choose | Picks | Shows the choices in a way that suits them |
+| Choose | Picks | Shows the choices in whatever way fits |
 | Remember why | Says it once, in passing | Saves it with the thing |
 | Keep it right | OKs what deletes for good | Notices what moved, changed or went out of date |
 
