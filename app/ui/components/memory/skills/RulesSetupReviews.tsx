@@ -651,9 +651,10 @@ export function removesFile(card: Pick<PullbackCard, "files" | "removed">): bool
 
 /** A setting taken out of a tool's file: only its old lines show. Not a hook:
  *  one with another matcher reads as gone too, though it still runs. */
-export function removesSetting(card: Pick<PullbackCard, "files" | "diff">): boolean {
+export function removesSetting(card: Pick<PullbackCard, "files" | "diff" | "setting">): boolean {
+  if (card.setting) return card.setting.change === "removed" && card.setting.kind !== "hook";
   return card.files.length > 0 && card.files.every((file) => isSettings(file))
-    && /^-(?!--)/mu.test(card.diff) && !/^\+(?!\+\+)|^-\s*Hook /mu.test(card.diff);
+    && /^-(?!--)/mu.test(card.diff) && !/^\+(?!\+\+)|^-\s*hook /imu.test(card.diff);
 }
 
 /** A deletion of a command or subagent no other tool had: Wenlan only
@@ -733,6 +734,7 @@ export function skillProposalTitle(t: TFunction, proposal: RulesSkillProposal, t
     }
     return t("rulesSetup.need.skillToolChange", { name, tool: toolName(proposal.origin.tool) });
   }
+  if (proposal.origin.kind === "delivery") return t("rulesSetup.need.skillDelivery", { name, tool: toolName(proposal.origin.tool) });
   return t(proposal.origin.kind === "agent" && proposal.changes ? "rulesSetup.need.skillChange" : "rulesSetup.need.skillProposal", { name });
 }
 
@@ -787,6 +789,13 @@ export function reviewItemTitle(t: TFunction, item: RulesReviewItem, review: Rul
   if (names.length > 1 && sameInSeveral(card)) return t("rulesSetup.toolChanged", { tool: toolList(i18next.resolvedLanguage, names) });
   if (names.length !== 1) return t("rulesSetup.reviewTitle");
   if (card.kind === "scope") return t("rulesSetup.ruleChanged", { tool: names[0] });
+  // "Claude Code changed the MCP server docs": the setting by its kind and name.
+  // A hook that reads as removed may only match something else now, so it only "changed".
+  const { setting } = card;
+  if (setting?.name) {
+    const change = setting.kind === "hook" && setting.change === "removed" ? "changed" : setting.change;
+    return t(`rulesSetup.need.setting_${setting.kind}_${change}` as "rulesSetup.need.setting_mcp_changed", { tool: names[0], item: setting.name });
+  }
   // "Claude Code changed harness-retro": the skill, command or agent by its name.
   const prefix = `${names[0]} · `;
   const itemName = fileLabel?.startsWith(prefix) ? fileLabel.slice(prefix.length) : "";
@@ -857,7 +866,7 @@ function ReviewCard({ card, answers, tools, toolIds, busy, onChoice, labelledBy 
       {rule && <p className="rules-setup-files">{readWhenNeededScope(t, i18n.resolvedLanguage, rule.only)}</p>}
       {scope && <p>{t("rulesSetup.alreadyApplies", { tool })}</p>}
       {leaving && <p>{t("rulesSetup.leavesShared")}</p>}
-      {(!scope || card.reason_code !== "scope_edit") && !same &&
+      {(!scope || card.reason_code !== "scope_edit") && !same && !card.setting &&
         <p className="rules-setup-reason">{onlyHere ? t("rulesSetup.deletedOnlyReason", { tool }) : deleted ? t("rulesSetup.deletedReason", { tool }) : rulesSetupMessage(t, card.reason_code)}</p>}
       {edited ? null : choosing ? (
         <label className="rules-setup-source">

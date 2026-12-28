@@ -4377,6 +4377,7 @@ fn ux_skill_37_a_0_22_10_keep_with_its_card_still_waiting_carries_over() {
         changes_own_lines: Vec::new(),
         only_in_its_tool: Vec::new(),
         cannot_put_back: false,
+        setting: None,
         removed: Vec::new(),
     };
     manifest

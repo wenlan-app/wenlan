@@ -1293,6 +1293,8 @@ export interface PullbackCard {
   /** Files whose command or subagent no other tool holds or would get: the
    *  card offers only keeping the deletion or putting it back. */
   only_in_its_tool?: string[];
+  /** The one setting this card is about, and the tools "Use in all tools" also writes it to. */
+  setting?: { kind: "mcp" | "hook" | "permission"; name: string; change: "added" | "changed" | "removed"; also_to?: string[] };
 }
 
 export interface PullbackDecision {

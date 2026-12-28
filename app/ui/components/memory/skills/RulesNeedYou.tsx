@@ -575,17 +575,22 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
   const agent = proposal.origin.kind === "agent";
   const update = agent && !!proposal.changes;
   const othersWait = !!(proposal.other_versions?.length || proposal.also_saved_by?.length);
-  const yes = t(update ? "rulesSetup.updateAllTools" : "rulesSetup.allTools");
+  // A skill the other tools already have, offered to a tool added later: the
+  // question is only whether that tool gets it too (UX-SKILL-16).
+  const delivery = proposal.origin.kind === "delivery";
   const origin = proposal.origin.kind === "agent" ? (proposal.scope.kind === "tool" ? proposal.scope.tool : undefined) : proposal.origin.tool;
   const ownTool = rulesSetupName(review.review_tools[item.id]?.name) || (origin ? toolDisplayName(origin) : t("rulesSetup.thisTool"));
   // The same change in several tools is one card: its answers name them all (UX-SKILL-53).
   const sameIn = (proposal.same_in ?? []).map(toolDisplayName);
   const tool = sameIn.length ? toolList(i18n.resolvedLanguage, [ownTool, ...sameIn]) : ownTool;
   const name = humanName(proposal.name);
-  const offersAll = item.answers.includes("all_tools");
+  const yes = delivery ? t("rulesSetup.need.skillUseIn", { tool }) : t(update ? "rulesSetup.updateAllTools" : "rulesSetup.allTools");
+  const toolScope = { kind: "tool" as const, tool: origin ?? "" };
+  const mainScope = delivery ? toolScope : { kind: "shared" as const };
+  const offersAll = delivery || item.answers.includes("all_tools");
   const shared = useQuery({
-    queryKey: [...SKILL_PREVIEW_KEY, proposal.id, "shared"],
-    queryFn: () => reviewRulesSkill({ id: proposal.id, action: "preview", scope: { kind: "shared" } }),
+    queryKey: [...SKILL_PREVIEW_KEY, proposal.id, mainScope.kind],
+    queryFn: () => reviewRulesSkill({ id: proposal.id, action: "preview", scope: mainScope }),
     enabled: offersAll, staleTime: 15_000, ...BUSY_RETRY,
   });
   const sharedFailed = readHealth(shared) === "failed";
@@ -593,7 +598,7 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
   // A refetch keeps the last preview: an outdated answer still turns the yes off.
   const outdated = agent && isSkillOutdated(shared.error);
   const loaded = isSkillPreview(data) && !sharedFailed && !outdated ? data : undefined;
-  const blocked = loaded?.delivery.blocked.length ? skillBlockedLines(t, i18n.resolvedLanguage, loaded.delivery.blocked, loaded.delivery.blocked_own_copy, name, item.answers.includes("tool_only") && !!origin, yes) : undefined;
+  const blocked = loaded?.delivery.blocked.length ? skillBlockedLines(t, i18n.resolvedLanguage, loaded.delivery.blocked, loaded.delivery.blocked_own_copy, name, !delivery && item.answers.includes("tool_only") && !!origin, yes) : undefined;
   const preview: SkillPreview | undefined = loaded && !blocked ? loaded : undefined;
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
@@ -603,7 +608,6 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
   const consequences = preview ? skillConsequences(t, i18n.resolvedLanguage, name, preview, update ? "rulesSetup.need.updates" : undefined) : undefined;
   // "Update in all tools" already says each listed tool's copy is replaced, unless a tool's own version goes too.
   const each = update && !loaded?.delivery.cleared_overrides?.length ? [t("rulesSetup.need.skillReplacesEach")] : [];
-  const toolScope = { kind: "tool" as const, tool: origin ?? "" };
   async function answer(action: PullbackAction | "keep_confirmed") {
     setBusy(true);
     setFailed(null);
@@ -615,7 +619,7 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
       if (action === "dismiss") await reviewRulesSkill({ id: proposal.id, action: "dismiss" });
       else if (action === "all_tools") {
         if (!preview) return;
-        result = await reviewRulesSkill({ id: proposal.id, action: "accept", scope: { kind: "shared" }, token: preview.delivery.token });
+        result = await reviewRulesSkill({ id: proposal.id, action: "accept", scope: mainScope, token: preview.delivery.token });
       } else if (action === "keep_confirmed") {
         if (!keep) return;
         result = await reviewRulesSkill({ id: proposal.id, action: "accept", scope: toolScope, token: keep.delivery.token });
@@ -641,7 +645,7 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
       await client.cancelQueries({ queryKey: [...SKILL_PREVIEW_KEY, proposal.id] });
       client.removeQueries({ queryKey: [...SKILL_PREVIEW_KEY, proposal.id] });
       await dropAnswered(client, (other) => other.id === item.id);
-      if (!(agent && (action === "dismiss" || action === "all_tools"))) onNote({ failed: false, message: action === "dismiss" ? t(agent ? (othersWait ? "rulesSetup.need.skillLeftOutNext" : "rulesSetup.need.skillLeftOutAgent") : sameIn.length ? "rulesSetup.need.skillLeftOutSame" : "rulesSetup.need.skillLeftOut", { name, tool }) : t(update ? "rulesSetup.need.skillUpdated" : "rulesSetup.need.skillSaved", { name }) });
+      if (!(agent && (action === "dismiss" || action === "all_tools"))) onNote({ failed: false, message: action === "dismiss" ? t(agent ? (othersWait ? "rulesSetup.need.skillLeftOutNext" : "rulesSetup.need.skillLeftOutAgent") : delivery ? "rulesSetup.need.skillNotSent" : sameIn.length ? "rulesSetup.need.skillLeftOutSame" : "rulesSetup.need.skillLeftOut", { name, tool }) : delivery ? t("rulesSetup.need.skillSent", { name, tool }) : t(update ? "rulesSetup.need.skillUpdated" : "rulesSetup.need.skillSaved", { name }) });
     } catch (error) {
       setKeep(null);
       setFailed(t(isRulesBusy(error) ? "rulesSetup.busyNothingChanged" : isSkillReviewStale(error) ? "rulesSetup.need.skillChanged" : "rulesSetup.changeFailed"));
@@ -665,9 +669,9 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
   // "Claude Code only" read "All tools" and "This tool only".
   const answers = (allTools: string, toolOnly: string) => <>
     {offersAll && !outdated && <Button type="button" size="sm" variant="primary" disabled={busy || !preview} onClick={() => void answer("all_tools")}>{allTools}</Button>}
-    {item.answers.includes("tool_only") && origin && !outdated && <Button type="button" size="sm" disabled={busy || loading} onClick={() => void answer("tool_only")}>{toolOnly}</Button>}
+    {!delivery && item.answers.includes("tool_only") && origin && !outdated && <Button type="button" size="sm" disabled={busy || loading} onClick={() => void answer("tool_only")}>{toolOnly}</Button>}
     {agent && <Button type="button" size="sm" aria-expanded={open} onClick={onToggle}>{t(open ? "rulesSetup.need.hideChanges" : "rulesSetup.need.seeChanges")}</Button>}
-    {item.answers.includes("dismiss") && <Button type="button" size="sm" variant="ghost" disabled={busy || (loading && !agent)} onClick={() => void answer("dismiss")}>{t("rulesSetup.need.leaveOut")}</Button>}
+    {item.answers.includes("dismiss") && <Button type="button" size="sm" variant="ghost" disabled={busy || (loading && !agent)} onClick={() => void answer("dismiss")}>{t(delivery ? "rulesSetup.need.skillNotIn" : "rulesSetup.need.leaveOut", { tool })}</Button>}
   </>;
   return (
     <Row rowKey={rowKey} titleId={titleId} title={skillProposalTitle(t, proposal)} open={open}
@@ -676,16 +680,17 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
         {summary && !agent && <p className="rules-need-sub rules-need-summary">{summary}</p>}
         {/* The changed-copy title names its source. Keep the list when it names additional tools. */}
         {(!proposal.changes || proposal.origin.kind !== "tool" || sameIn.length > 1) &&
-          <FitText className="rules-need-sub rules-need-why" texts={[proposal.origin.kind === "agent" ? skillSavedLines(t, proposal).filter((line) => !outdated || line !== t("rulesSetup.need.hold.skill_changed")).join(t("rulesSetup.need.sentenceGap")) : t("rulesSetup.need.whySkillFrom", { tool })]} />}
+          <FitText className="rules-need-sub rules-need-why" texts={[proposal.origin.kind === "agent" ? skillSavedLines(t, proposal).filter((line) => !outdated || line !== t("rulesSetup.need.hold.skill_changed")).join(t("rulesSetup.need.sentenceGap")) : t(delivery ? "rulesSetup.need.whySkillDelivery" : "rulesSetup.need.whySkillFrom", { tool })]} />}
         {agent && proposal.base_conflict && <p className="rules-need-sub">{t("rulesSetup.need.skillConflict")}</p>}
-        {consequences?.reaches.length ? <FitText className="rules-need-sub rules-need-effect" texts={agent ? consequences.reaches.slice(0, 1) : consequences.reaches} /> : null}
+        {/* A delivery's title already names its one tool. */}
+        {!delivery && consequences?.reaches.length ? <FitText className="rules-need-sub rules-need-effect" texts={agent ? consequences.reaches.slice(0, 1) : consequences.reaches} /> : null}
         {consequences?.lines.filter((line) => !agent || !each.includes(line)).map((line) => <p key={line} className="rules-need-sub rules-need-effect">{line}</p>)}
         {blocked && <FitText className="rules-need-sub rules-need-effect" texts={blocked} />}
         {offersAll && !loaded && (loading ? <p className="rules-need-sub" role="status">{t("rulesSetup.need.skillChecking")}</p>
           : outdated ? <p className="rules-need-sub">{t("rulesSetup.need.skillOutdated")}</p>
           : <RulesReadState health={health === "stillBusy" ? health : "failed"} retry={() => void shared.refetch()}
             failed={t("rulesSetup.need.skillCheckFailed", { button: yes })} className="rules-need-sub" />)}
-        {!agent && <button type="button" className="rules-need-link" aria-expanded={open} onClick={onToggle}>
+        {!agent && proposal.files.length > 0 && <button type="button" className="rules-need-link" aria-expanded={open} onClick={onToggle}>
           {t(open ? "rulesSetup.need.hideChanges" : "rulesSetup.need.seeChanges")}</button>}
         {keep && <div className="rules-need-keep" role="group" aria-label={only}>
           <p className="rules-need-sub">{t("rulesSetup.need.skillKeepAlso")}</p>
@@ -697,7 +702,7 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
         <Button type="button" size="sm" variant="primary" disabled={busy} onClick={() => void answer("keep_confirmed")}>{only}</Button>
         <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setKeep(null)}>{t("rulesSetup.cancel")}</Button>
       </> : answers(yes, only)}
-      narrowActions={keep ? undefined : answers(agent ? yes : t("rulesSetup.need.allToolsShort"), t(sameIn.length ? "rulesSetup.need.skillOnlyThese" : "rulesSetup.need.skillOnlyThis"))}>
+      narrowActions={keep ? undefined : answers(agent || delivery ? yes : t("rulesSetup.need.allToolsShort"), t(sameIn.length ? "rulesSetup.need.skillOnlyThese" : "rulesSetup.need.skillOnlyThis"))}>
       {/* The skill as it reads, not as a diff: the lines above already say
           what each tool gets, so they are not listed again. */}
       {agent ? <article className="rules-setup-review is-embedded" aria-labelledby={titleId}>
@@ -730,10 +735,13 @@ function ItemRow({ rowKey, item, review, open, onToggle, onNote, skipped }: {
   if (!review) return null;
   // One line says what each answer does, or where it came from.
   const why = reviewItemWhy(t, item, review);
+  // Where "Use in all tools" puts a changed setting, said before it is pressed.
+  const reaches = item.kind === "tool_edit" && item.answers.includes("all_tools") ? item.card.setting?.also_to ?? [] : [];
   return (
     <Row rowKey={rowKey} titleId={titleId} title={reviewItemTitles(t, item, review, overview.data)} open={open}
       extra={<>
-        {why.length > 0 && <FitText className="rules-need-sub rules-need-why" texts={why} />}
+        {why.length > 0 && !reaches.length && <FitText className="rules-need-sub rules-need-why" texts={why} />}
+        {reaches.length > 0 && <FitText className="rules-need-sub rules-need-effect" texts={toolsLine(t, i18n.resolvedLanguage, "rulesSetup.need.skillReaches", reaches)} />}
         {skipped.length > 0 && <p className="rules-need-sub rules-need-skip">{t("rulesSetup.need.skipsUntilThis", {
           tool: toolList(i18n.resolvedLanguage, skipped.map((id) => toolDisplayName(id))) })}</p>}
       </>}

@@ -10744,6 +10744,7 @@ fn inspect(home: &Path, data: &Path, root: &FileRoot, manifest: &Manifest) -> Re
                 changes_own_lines: Vec::new(),
                 only_in_its_tool: Vec::new(),
                 cannot_put_back: false,
+                setting: None,
                 // A file the tool deleted: gone, not emptied or cut.
                 removed: entries
                     .iter()
@@ -11224,6 +11225,7 @@ fn record_scope_review(manifest: &mut Manifest, draft: &Draft) -> Result<()> {
                 changes_own_lines: Vec::new(),
                 only_in_its_tool: Vec::new(),
                 cannot_put_back: false,
+                setting: None,
                 removed: Vec::new(),
             },
         });

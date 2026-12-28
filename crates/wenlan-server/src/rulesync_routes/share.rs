@@ -5572,6 +5572,47 @@ mod tests {
     }
 
     #[test]
+    fn ux_skill_17_a_setting_card_names_the_setting_and_where_all_tools_goes() {
+        use wenlan_types::rulesync::{RulesReviewContent, SettingChange, SettingKind};
+
+        const CLAUDE: &str = ".claude.json";
+        let docs = |package: &str| {
+            format!(r#"{{"mcpServers":{{"docs":{{"command":"npx","args":["-y","{package}"]}}}}}}"#)
+        };
+        let asked = |f: &Fixture| {
+            f.sync_with("");
+            let items = super::super::review_list::local_queue(&f.setup)
+                .unwrap()
+                .items;
+            let [item] = <[_; 1]>::try_from(items).unwrap();
+            item
+        };
+        for (edited, change, answers_all) in [
+            (docs("docs-b"), SettingChange::Changed, true),
+            (r#"{"mcpServers":{}}"#.into(), SettingChange::Removed, false),
+        ] {
+            let f = Fixture::new();
+            write(&f, &[(CLAUDE, &docs("docs-a"))]);
+            adopt(&f);
+            write(&f, &[(CLAUDE, &edited)]);
+            let item = asked(&f);
+            assert_eq!(
+                item.answers.contains(&PullbackAction::AllTools),
+                answers_all
+            );
+            let RulesReviewContent::ToolEdit { card } = item.content else {
+                panic!("not a settings card");
+            };
+            let setting = card.setting.unwrap();
+            assert_eq!(
+                (setting.kind, setting.name.as_str(), setting.change),
+                (SettingKind::Mcp, "docs", change)
+            );
+            assert_eq!(setting.also_to.contains(&"Codex".to_owned()), answers_all);
+        }
+    }
+
+    #[test]
     fn rulesync_share_backs_up_no_codex_file_with_a_literal_password() {
         const SECRET: &str = "hunter2codexpw";
         let f = Fixture::new();

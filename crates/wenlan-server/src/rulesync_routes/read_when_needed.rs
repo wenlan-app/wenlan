@@ -380,6 +380,7 @@ pub(super) fn edit_card(
             changes_own_lines: Vec::new(),
             only_in_its_tool: Vec::new(),
             cannot_put_back: false,
+            setting: None,
             removed: Vec::new(),
         },
         paths: BTreeSet::from([path.to_path_buf()]),

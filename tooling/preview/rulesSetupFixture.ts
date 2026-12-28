@@ -37,6 +37,8 @@ export const rulesSetupStates = [
   { id: "adopt", label: "Bring in" },
   { id: "adoptpointed", label: "Bring in · pointed files" },
   { id: "restore", label: "Restore" },
+  { id: "setting", label: "A tool changed one setting" },
+  { id: "skilldelivery", label: "A saved skill for a tool added later" },
   { id: "off", label: "Setup off" },
 ] as const;
 export type RulesSetupState = typeof rulesSetupStates[number]["id"];
@@ -294,6 +296,21 @@ export function createRulesSetupFixture() {
         id: "preview-heading", proposer: null, blocked_tools: [], removes_heading: true, changes: [{ diff:
           "--- shared\n+++ shared\n@@ -2,0 +3,1 @@\n+- Run the tests before calling a change done.\n@@ -5,2 +6,0 @@\n-## How I work\n-- Run the tests before calling a change done.\n" }],
       } });
+    }
+    if (state === "setting" && !resolved.has("preview-setting")) {
+      const path = "~/.claude.json";
+      const server = (version: string) => `MCP server docs = {"command":"npx","args":["-y","@acme/docs@${version}"]}`;
+      reviewTools[path] = { id: "claude-code", name: "Claude Code" };
+      items.push({ id: "preview-setting", kind: "tool_edit", answers: ["tool_only", "all_tools"], card: {
+        id: "preview-setting", kind: "conflict", files: [path], reason: "A managed personal setting changed.", reason_code: "personal_file_edit",
+        setting: { kind: "mcp", name: "docs", change: "changed", also_to: ["Codex", "Cursor"] },
+        diff: `--- ${path}\n+++ ${path}\n@@ -2,1 +2,1 @@\n-${server("1.2.0")}\n+${server("1.3.0")}\nAll-tools delivery\n  ~/.codex/config.toml\n+${server("1.3.0")}\n  ~/.cursor/mcp.json\n+${server("1.3.0")}\n`,
+      } });
+    }
+    if (state === "skilldelivery" && !resolved.has("preview-delivery")) {
+      reviewTools["preview-delivery"] = cursor;
+      items.push({ id: "preview-delivery", kind: "skill_proposal", answers: ["tool_only", "dismiss"], proposal: {
+        id: "preview-delivery", name: "release-notes", origin: { kind: "delivery", tool: "cursor" }, scope: { kind: "tool", tool: "cursor" }, files: [] } });
     }
     if (state === "removed") {
       const removed: PullbackCard = { id: "preview-removed", kind: "conflict", files: [".codex/AGENTS.md"],

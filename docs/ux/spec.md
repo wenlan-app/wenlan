@@ -3533,7 +3533,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   changes:") and asks once more. An answer refused because the skill or what
   it writes changed since the row showed it says "This changed. Check it
   again." and checks again; any other answer on the page also checks again.
+  A saved skill offered to a tool enrolled later asks only about that tool:
+  "Use Ship in Cursor too?", with "Use in Cursor" and "Not in Cursor".
   Tests `rulesync_skill_agent_proposal_survives_reopen_and_requires_review`,
+  `UX-SKILL-16: a saved skill offered to a tool added later asks only about that tool`,
   `ux_skill_16_review_needs_one_scope_and_has_no_confirmation_flag` and
   `UX-SKILL-16, UX-SKILL-25: a new skill says what Use in all tools changes before its buttons, then answers in one tap`.
 
@@ -3662,7 +3665,11 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Existing entries are kept. Conflicts, credentials in the source, symlinks and
   changed destinations stop the apply. Team and project settings stay outside
   personal sync.
+  A changed setting's card names it ("Claude Code changed the MCP server
+  docs") and says which tools Use in all tools reaches, before it is pressed.
   Tests `personal_rules_dry_run_previews_safe_settings_only_with_the_flag`,
+  `ux_skill_17_a_setting_card_names_the_setting_and_where_all_tools_goes`,
+  `UX-SKILL-17: a settings card names the setting and where Use in all tools puts it, before it is pressed`,
   `personal_rules_setup_requires_interactive_confirmation`,
   `rulesync_personal_settings_use_home_paths_on_macos_linux_windows`,
   `rulesync_personal_settings_keep_jsonc_and_toml_siblings_byte_stable`,

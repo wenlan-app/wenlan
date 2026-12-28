@@ -1377,6 +1377,33 @@ describe("setup settings", () => {
     expect(screen.getAllByRole("menuitem").map((item) => item.getAttribute("aria-label"))).toEqual(["Bring in", "Restore"]);
   });
 
+  it("UX-SKILL-17: a settings card names the setting and where Use in all tools puts it, before it is pressed", async () => {
+    const fixture = createRulesSetupFixture();
+    mock.mockImplementation(async (command, args) => fixture(command, args as Record<string, unknown> | undefined, "setting"));
+    mount(<RulesSetupSettings />);
+    const list = await screen.findByRole("region", { name: "To review" });
+    expect(await within(list).findByText("Claude Code changed the MCP server docs")).toBeInTheDocument();
+    expect(within(list).getByText("Use in all tools reaches Codex and Cursor")).toBeInTheDocument();
+    await userEvent.click(within(list).getByRole("button", { name: "Review" }));
+    expect(screen.getByRole("article")).not.toHaveTextContent("A managed personal setting changed");
+  });
+
+  it("UX-SKILL-16: a saved skill offered to a tool added later asks only about that tool", async () => {
+    const fixture = createRulesSetupFixture();
+    mock.mockImplementation(async (command, args) => fixture(command, args as Record<string, unknown> | undefined, "skilldelivery"));
+    mount(<RulesSetupSettings onSkills />);
+    const list = await screen.findByRole("region", { name: "To review" });
+    expect(await within(list).findByText("Use Release notes in Cursor too?")).toBeInTheDocument();
+    expect(within(list).getByText("It is one of the skills saved in Wenlan.")).toBeInTheDocument();
+    for (const name of ["Use in all tools", "Cursor only", "Leave it out", "See changes"]) expect(within(list).queryByRole("button", { name })).toBeNull();
+    expect(within(list).getByRole("button", { name: "Not in Cursor" })).toBeInTheDocument();
+    const yes = within(list).getByRole("button", { name: "Use in Cursor" });
+    await waitFor(() => expect(yes).toBeEnabled());
+    await userEvent.click(yes);
+    await waitFor(() => expect(mock).toHaveBeenCalledWith("rules_setup_skill_review",
+      { request: expect.objectContaining({ id: "preview-delivery", action: "accept", scope: { kind: "tool", tool: "cursor" } }) }));
+  });
+
   it.each([
     ["en", "To review", "2 need you", "3 need you"],
     ["zh-Hant", "待確認", "2 項等你決定", "3 項等你決定"],

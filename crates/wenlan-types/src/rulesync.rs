@@ -617,6 +617,37 @@ pub struct PullbackCard {
     /// not offered.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cannot_put_back: bool,
+    /// The one setting this card is about, so its title can name it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setting: Option<ChangedSetting>,
+}
+
+/// A setting a tool changed: what kind, its name, and which tools "Use in all
+/// tools" would also write it to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangedSetting {
+    pub kind: SettingKind,
+    pub name: String,
+    pub change: SettingChange,
+    /// Tool names as a person reads them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also_to: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SettingKind {
+    Mcp,
+    Hook,
+    Permission,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SettingChange {
+    Added,
+    Changed,
+    Removed,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

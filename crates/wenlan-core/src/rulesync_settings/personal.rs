@@ -433,6 +433,12 @@ impl Entry {
         format!("{} {}", self.key.feature.label(), printable(&name))
     }
 
+    /// The setting's own name, such as a server's name or a hook's event,
+    /// without the section of the file it sits in.
+    pub fn name(&self) -> String {
+        printable(self.key.name.last().map_or("", String::as_str))
+    }
+
     pub fn preview(&self) -> Result<String> {
         let mut shown = self.value.clone();
         mask_keys(&mut shown);

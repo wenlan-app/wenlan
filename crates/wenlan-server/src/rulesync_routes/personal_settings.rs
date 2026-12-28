@@ -16,9 +16,9 @@ use wenlan_core::rulesync_settings::personal::{
     Refusal,
 };
 use wenlan_types::rulesync::{
-    KeptInPlace, OwnPermissionChange, OwnPermissionsLine, PullbackAction, PullbackCard,
-    PullbackDecision, PullbackKind, RulesSetupCode as Code, RulesSyncReport, SharingStay,
-    UNDO_KEPT_SECS,
+    ChangedSetting, KeptInPlace, OwnPermissionChange, OwnPermissionsLine, PullbackAction,
+    PullbackCard, PullbackDecision, PullbackKind, RulesSetupCode as Code, RulesSyncReport,
+    SettingChange, SettingKind, SharingStay, UNDO_KEPT_SECS,
 };
 
 use super::{with_bytes, Kind, Manifest, Pending, Setup};
@@ -396,6 +396,9 @@ impl View {
 
 #[derive(Clone, Serialize)]
 struct Destination {
+    // Said on the card only. Not part of the proposal's id.
+    #[serde(skip)]
+    tool: &'static str,
     path: PathBuf,
     before: Option<Entry>,
     wanted: Entry,
@@ -446,6 +449,35 @@ pub(super) fn reserved(manifest: &Manifest, path: &Path) -> bool {
             .delivered
             .get(path)
             .is_some_and(|delivery| !matches!(delivery.kind, Kind::PersonalSettings { .. }))
+}
+
+/// What a card's title says changed, and where "Use in all tools" puts it.
+fn changed_setting(
+    state: &Managed,
+    observed: Option<&Entry>,
+    destinations: &[Destination],
+) -> Option<ChangedSetting> {
+    let entry = observed
+        .or(state.wanted.as_ref())
+        .or(state.before.as_ref())?;
+    let also_to: BTreeSet<&str> = destinations.iter().map(|to| to.tool).collect();
+    Some(ChangedSetting {
+        kind: match entry.key.feature {
+            Feature::Mcp => SettingKind::Mcp,
+            Feature::Hook => SettingKind::Hook,
+            Feature::Permission => SettingKind::Permission,
+        },
+        name: entry.name(),
+        change: match (&state.wanted, observed) {
+            (None, _) => SettingChange::Added,
+            (Some(_), None) => SettingChange::Removed,
+            _ => SettingChange::Changed,
+        },
+        also_to: also_to
+            .into_iter()
+            .map(|tool| tool_name(tool).to_owned())
+            .collect(),
+    })
 }
 
 fn proposal(
@@ -558,6 +590,7 @@ fn proposal(
                 }
             }
             destinations.push(Destination {
+                tool: to.tool,
                 path: to.path.clone(),
                 before: current.cloned(),
                 wanted: wanted.clone(),
@@ -623,6 +656,7 @@ fn proposal(
             },
             removed: Vec::new(),
             cannot_put_back: !can_put_back(state),
+            setting: changed_setting(state, observed, &destinations),
         },
         observed: observed.cloned(),
         destinations,
@@ -828,6 +862,7 @@ pub(super) fn enroll_shares(
             before,
             wanted,
             worktree,
+            tool: _,
         } = addition.destination;
         let entries = manifest.personal_settings.entry(path.clone()).or_default();
         let key = wanted.key.clone();
