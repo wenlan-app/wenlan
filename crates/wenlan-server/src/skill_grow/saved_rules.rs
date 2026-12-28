@@ -331,7 +331,10 @@ pub(super) async fn save_rule_in(
         .join(" ");
     if !quote_holds(&normalized_quote, &text) {
         return Err(ServerError::ValidationError(refused(
-            "the rule must be included exactly in the person's quoted words (capital letters aside); otherwise propose it and have the person confirm the exact rule before saving",
+            "the rule must be one whole sentence of the person's quoted words (capital letters \
+             aside), so no condition or \"never\" is lost. If that sentence says only the rule, \
+             send all of it. If it says anything else too, such as asking you to save it, \
+             ask them to say the rule as a sentence of its own and quote that",
         )));
     }
     let (db, page_root) = db_and_page_root(state).await?;

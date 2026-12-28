@@ -2209,7 +2209,7 @@ pub enum SavedRuleKind {
 #[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
 pub struct AddRuleParams {
     #[schemars(
-        description = "The rule, as one sentence of at most 300 characters. One rule per call."
+        description = "The rule: one whole sentence of person_asked that says only the rule. 300 characters at most."
     )]
     pub text: String,
     #[schemars(
