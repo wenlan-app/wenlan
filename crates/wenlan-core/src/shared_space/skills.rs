@@ -386,8 +386,7 @@ fn join(name: &str, versions: &[RuleVersion], edits: &[&RuleVersion]) -> Option<
     for other in others {
         let bases = common_bases(versions, newest, other).into_iter();
         let bases: Vec<SkillTexts> = bases.map(files).collect::<Option<_>>()?;
-        let other = files(other)?;
-        all = joined(&files_before(&bases, &all, &other), &all, &other);
+        all = joined(&files_before(bases), &all, &files(other)?);
     }
     let text = serde_json::to_string(&all).ok()?;
     let files = all
@@ -399,18 +398,12 @@ fn join(name: &str, versions: &[RuleVersion], edits: &[&RuleVersion]) -> Option<
 
 /// The files both sides started from. With several versions to start from,
 /// only what all of them held is known to be the file before: nobody took out
-/// one that only some had. A text both sides changed may still be told from one.
-fn files_before(bases: &[SkillTexts], newest: &SkillTexts, other: &SkillTexts) -> SkillTexts {
-    let mut before = SkillTexts::new();
-    for (path, text) in bases.iter().flatten() {
-        let all = bases.iter().all(|base| base.get(path) == Some(text));
-        let from_this = || {
-            let (new, old) = (newest.get(path)?, other.get(path)?);
-            (new != text && old != text).then(|| merge3(text, new, old))?
-        };
-        if all || from_this().is_some() {
-            before.entry(path.clone()).or_insert_with(|| text.clone());
-        }
+/// a file, or a line, that only some had.
+fn files_before(bases: Vec<SkillTexts>) -> SkillTexts {
+    let mut bases = bases.into_iter();
+    let mut before = bases.next().unwrap_or_default();
+    for also in bases {
+        before.retain(|path, text| also.get(path) == Some(text));
     }
     before
 }
