@@ -916,10 +916,19 @@ impl MemPass<'_> {
             winner.meta.deleted && self.deleted_for_good.contains(id) && !winner.is_delete_marker();
         // It went missing with the library's copy of the repository before it
         // was sent: it is written again, or the memory came back.
-        let marker_lost = self.unread == 0
-            && self.deleted_for_good.contains(id)
+        let mut marker_lost = self.deleted_for_good.contains(id)
             && !winner.is_delete_marker()
             && held.is_some_and(|held| held.deleted && version::is_lost(versions, &held.sha));
+        if marker_lost && self.unread > 0 {
+            // It may be the file that cannot be read: wait until the folder
+            // is whole.
+            counts.skipped += 1;
+            return Ok(None);
+        }
+        if marker_lost {
+            let deleted_at = self.db.permanently_deleted_at("memory", id).await?;
+            marker_lost = !version::is_edited_after(winner, deleted_at);
+        }
         match held {
             // The person deleted it here for good. It is not made again: the
             // others get a version that forgets it.

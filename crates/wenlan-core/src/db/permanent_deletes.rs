@@ -166,6 +166,27 @@ impl MemoryDB {
         .await
     }
 
+    /// When the person deleted this `page` or `memory` for good.
+    pub async fn permanently_deleted_at(
+        &self,
+        kind: &str,
+        id: &str,
+    ) -> Result<Option<i64>, WenlanError> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT deleted_at FROM permanent_deletes WHERE kind = ?1 AND id = ?2",
+                [kind, id],
+            )
+            .await
+            .map_err(db_err("permanent delete time"))?;
+        rows.next()
+            .await
+            .map_err(db_err("permanent delete time"))?
+            .map(|row| row.get(0).map_err(db_err("permanent delete time")))
+            .transpose()
+    }
+
     async fn permanently_deleted(
         &self,
         kind: &str,

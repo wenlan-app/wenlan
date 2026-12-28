@@ -3689,14 +3689,23 @@ impl Pass<'_> {
         );
         // The marker went missing with the library's copy of the repository
         // before it was sent: it is written again, or the page came back.
-        let marker_lost = self.library
-            && self.unread == 0
+        let mut marker_lost = self.library
             && self.deleted_for_good.contains(id)
             && !winner.is_delete_marker()
             && matches!(
                 held,
                 Some(Held { sha, version: None, .. }) if version::is_lost(versions, sha)
             );
+        if marker_lost && self.unread > 0 {
+            // It may be the file that cannot be read: wait until the folder
+            // is whole.
+            counts.skipped += 1;
+            return Ok(None);
+        }
+        if marker_lost {
+            let deleted_at = self.db.permanently_deleted_at("page", id).await?;
+            marker_lost = !version::is_edited_after(winner, deleted_at);
+        }
         match held {
             // The person deleted it here. It is not made again: the others
             // get a version that archives it, which a restore undoes.
