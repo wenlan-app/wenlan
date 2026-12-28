@@ -941,6 +941,7 @@ export default function Main({
     if (sameDestination(viewRef.current, next)) {
       // Already on Activity, a link that promises the background work still opens it.
       if (next.kind === "activity" && next.openBackground) showView(next);
+      if (next.kind === "pages" && next.openChange) showView(next);
       if (onAccepted || query || pendingDraftSearchQuery || mobileSearchOpen) {
         afterNavigationGuards(() => { onAccepted?.(); dismissSearch(); }, onRefused);
       }
@@ -956,7 +957,8 @@ export default function Main({
       // A skill or rule tab that was closed (it is gone) is not a place to come back to.
       const sourceGone = isTileView(sourceView) && !noteTabsRef.current.some(tab => tab.key === tileTabKey(sourceView));
       // The "no longer here" line answers one address: Back shows the list without it.
-      const source = "gone" in sourceView ? { ...sourceView, gone: undefined } : sourceView;
+      const unanswered = "gone" in sourceView ? { ...sourceView, gone: undefined } : sourceView;
+      const source = unanswered.kind === "pages" ? { ...unanswered, openChange: undefined } : unanswered;
       updateHistory(sourceGone ? viewHistoryRef.current : [...viewHistoryRef.current, source], []);
       // Allocate only after the current editor's save guard succeeds.
       showView(existingTab?.view ?? (next.kind === "page-draft" && next.sessionKey == null
@@ -1097,9 +1099,6 @@ export default function Main({
   // these. Stable, so the cards under it do not re-render with the shell.
   const addressRef = useRef<string | null>(null);
   const [addressVisit, setAddressVisit] = useState(0);
-  // The waiting rule change a link opened, until the Rules page has shown it.
-  const [openChange, setOpenChange] = useState<string | null>(null);
-  const changeOpened = useCallback(() => setOpenChange(null), []);
   const navigateToRef = useRef(navigateTo);
   navigateToRef.current = navigateTo;
   const organizeActions = useMemo<OrganizeActions>(() => ({
@@ -1609,6 +1608,19 @@ export default function Main({
   openBackgroundWorkRef.current = openBackgroundWork;
   const openReviewListRef = useRef(openReviewList);
   openReviewListRef.current = openReviewList;
+  // And the waiting rule changes, looked for in a list read anew: an older one
+  // may not hold this one yet.
+  const openRuleChange = (planId: string) => {
+    void queryClient.resetQueries({ queryKey: RULES_REVIEW_QUERY_KEY, exact: true });
+    openOnPrivate({ kind: "pages", section: "rules", openChange: planId });
+  };
+  const openRuleChangeRef = useRef(openRuleChange);
+  openRuleChangeRef.current = openRuleChange;
+  // Opened once: neither Back nor a refresh opens it again.
+  const changeOpened = () => {
+    const shown = viewRef.current;
+    if (shown.kind === "pages" && shown.openChange) showView({ ...shown, openChange: undefined }, false);
+  };
   // The side can also change by itself: a team joined, left or no longer
   // shared. The tabs then follow it. When a save holds them back, the window
   // goes back to the side they belong to; if that side is gone, they stay open.
@@ -1618,9 +1630,9 @@ export default function Main({
       // After a refresh this window shows its own side again, with its tabs,
       // also when another window chose another side since (UX-HOME-8).
       const shown = startSides.shown;
-      // The review list, or the background work, showing when the sides become
+      // The review list, the background work, or a waiting rule change showing when the sides become
       // known opens on Private.
-      if ((view.kind === "distill-review" || (view.kind === "activity" && view.openBackground)) && (shown ?? side) !== SCOPE_PRIVATE) {
+      if ((view.kind === "distill-review" || (view.kind === "activity" && view.openBackground) || (view.kind === "pages" && view.openChange)) && (shown ?? side) !== SCOPE_PRIVATE) {
         workspaceSide.current = shown ?? side;
         keepParkedSides();
         switchSide(SCOPE_PRIVATE, undefined, view);
@@ -1897,21 +1909,18 @@ export default function Main({
       const target = parseOpenTarget(window.location.hash);
       if (!target) return;
       window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
-      const open = (destination: View, address: string | null = null, keys: readonly (readonly unknown[])[] = [], change: string | null = null) => {
+      const open = (destination: View, address: string | null = null, keys: readonly (readonly unknown[])[] = []) => {
         navigateToRef.current(destination, undefined, undefined, () => {
           addressRef.current = address;
           setAddressVisit(visit => visit + 1);
-          setOpenChange(null);
-          const read = Promise.all(keys.map((queryKey) => queryClient.resetQueries({ queryKey, exact: true })));
-          // Looked for in the fresh list only: an older one may not hold it yet.
-          if (change) void read.then(() => setOpenChange(change));
+          for (const queryKey of keys) void queryClient.resetQueries({ queryKey, exact: true });
         });
       };
       if (target.kind === "page") open({ kind: "page", pageId: target.pageId });
       else if (target.kind === "review") openReviewListRef.current();
       else if (target.kind === "search") focusSearch();
       else if (target.kind === "skills") open({ kind: "pages", section: "skills" });
-      else if (target.kind === "rule-change") open({ kind: "pages", section: "rules" }, null, [RULES_REVIEW_QUERY_KEY], target.planId);
+      else if (target.kind === "rule-change") openRuleChangeRef.current(target.planId);
       else if (target.kind === "activity") openBackgroundWorkRef.current();
       else if (target.kind === "memories") open({ kind: "settings", section: "memories" });
       else if (target.kind === "memory") {
@@ -2382,7 +2391,7 @@ export default function Main({
                 onArchiveOpenPage={archiveOpenPage}
                 onFindSkills={() => navigateTo({ kind: "skills" })}
                 onOpenSkills={() => navigateSection("skills")}
-                openChange={openChange}
+                openChange={view.openChange}
                 onChangeOpened={changeOpened}
                 onOpenSkill={openSkillTile}
                 onOpenRule={openRuleTile}

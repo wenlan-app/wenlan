@@ -300,6 +300,7 @@ export function RulesNeedYou({ rows, review, focusTool, onFocused, openChange, o
     const row = rows.find((candidate) => candidate.kind === "plan" ? candidate.plan.id === openChange || candidate.same?.includes(openChange)
       : candidate.kind === "move" && candidate.item.plan.id === openChange);
     if (row) {
+      setNote(null);
       setOpen(row.key);
       const element = listRef.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(row.key)}"]`);
       element?.scrollIntoView?.({ block: "start" });

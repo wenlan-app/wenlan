@@ -1451,9 +1451,11 @@ and wait for evidence that people need them.
   proposed."）。
 - **UX-CHAT-25** `shipped` A rule change that waits and can't be answered in
   the chat comes with a link that opens it. The AI tool gets one line per
-  change: what it does and how many rules it touches, who asked, and
+  change: what it does and how many rules it touches, who asked (only "A rule
+  change" for one whose text Wenlan keeps from the AI tool), and
   `http://127.0.0.1:7878/#/rule-change/<id>`; a skill gets the Skills page
-  (UX-SKILL-57). The link opens the Rules page with that change open, so the
+  (UX-SKILL-57). The link opens the Rules page with that change open, on Private
+  also when the window is on a team's side, so the
   person sees all of it, and answers nothing: the person still presses Apply or
   No there. A change answered since says "The change you opened is no longer waiting."
   The Rules page and `wenlan rules review` still list it, so the link is never

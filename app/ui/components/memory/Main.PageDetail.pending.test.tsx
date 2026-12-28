@@ -19,6 +19,12 @@ import { listPages, listShares, teamMemberships, teamStatus } from "../../lib/ta
 const archiveHarness = vi.hoisted(() => ({ enabled: true, action: vi.fn<(id:string)=>Promise<boolean>>(), handled: vi.fn() }));
 // These walk the Home row of a library that keeps its home (UX-HOME-8), unless a test retires it.
 const homeHarness = vi.hoisted(() => ({ retired: false }));
+const webTest = vi.hoisted(() => ({ web: false, openChanges: [] as (string | null | undefined)[] }));
+vi.mock("../../web/runtime", async (original) => ({ ...await original<typeof import("../../web/runtime")>(), isWebBuild: () => webTest.web }));
+vi.mock("./pages/SectionListPage", async (original) => {
+  const { SectionListPage } = await original<typeof import("./pages/SectionListPage")>();
+  return { SectionListPage: (props: Parameters<typeof SectionListPage>[0]) => { webTest.openChanges.push(props.openChange); return <SectionListPage {...props} />; } };
+});
 vi.mock("./pages/homeRetired", async original => ({ ...await original<typeof import("./pages/homeRetired")>(), useHomeRetired: () => homeHarness.retired }));
 vi.mock("sonner", async original => {
   const actual = await original<typeof import("sonner")>();
@@ -929,6 +935,28 @@ describe("Main published PageDetail navigation guards", () => {
     act(() => eventListeners.get("tray-panel-navigate")?.({ payload: { kind: "activity" } }));
     await teamsArrive();
     await waitFor(() => expect(screen.getByTestId("activity-feed").dataset).toMatchObject({ private: "true", openBackground: "true" }));
+  }));
+
+  it.each(["already there", "arrives later"])("UX-CHAT-25 a link to a waiting rule change opens it on Private when the team's side %s", (when) => sideTest(async () => {
+    webTest.web = true;
+    webTest.openChanges = [];
+    localStorage.setItem("wenlan-scope", "team:t1");
+    try {
+      const follow = () => { window.history.replaceState(null, "", "#/rule-change/ab12"); window.dispatchEvent(new HashChangeEvent("hashchange")); };
+      if (when === "already there") {
+        renderMain({});
+        await waitFor(() => expect(document.querySelector<HTMLElement>(".memory-shell")!.dataset.side).toBe("team"));
+        act(follow);
+      } else {
+        const teamsArrive = teamsLater();
+        follow();
+        renderMain({});
+        await teamsArrive();
+      }
+      await screen.findByRole("button", { name: /^Showing Private/ });
+      expect(await screen.findByRole("heading", { name: "Rules" })).toBeInTheDocument();
+      expect(webTest.openChanges).toContain("ab12");
+    } finally { webTest.web = false; }
   }));
 
   it("the panel's See why opens the background work on Private", () => sideTest(async () => {

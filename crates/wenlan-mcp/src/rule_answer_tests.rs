@@ -970,7 +970,7 @@ async fn ux_chat_23_closing_the_box_asks_nothing_more() {
     daemon.verify().await;
 }
 
-/// What the box can't show is counted, never left out.
+/// The link opens the change; only the person's own click there answers it.
 #[tokio::test]
 async fn ux_chat_25_a_change_too_long_for_the_box_comes_with_its_link() {
     let before = "- One.\n- Two.\n- Three.\n- Four.\n- Five.\n- Six.\n- Seven.\n";
@@ -1001,6 +1001,7 @@ async fn ux_chat_25_a_change_too_long_for_the_box_comes_with_its_link() {
     assert!(said.contains(&link), "{said}");
 }
 
+/// What the box can't show is counted, never left out.
 #[tokio::test]
 async fn ux_chat_23_a_change_the_box_cannot_show_is_told_as_waiting() {
     let daemon = MockServer::start().await;
@@ -1021,6 +1022,12 @@ async fn ux_chat_23_a_change_the_box_cannot_show_is_told_as_waiting() {
         said.starts_with("1 change still waits that can't be shown whole here."),
         "{said}"
     );
+    // Its text was kept back, so the line says no more than that; the link is there.
+    let line = format!(
+        "- A rule change. Open {}/#/rule-change/{CHANGE_ID}",
+        daemon.uri()
+    );
+    assert!(said.contains(&line), "{said}");
 }
 
 /// A yes to a change that no longer fits today's rules says so; "ask again"
