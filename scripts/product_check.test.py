@@ -317,6 +317,11 @@ class PageTest(unittest.TestCase):
         self.assertEqual(stops(runs()[:1] + gone, runs()[:1], nights, (flawed, flawed)), ([], ["asks-rarely"]))
         leak = runs(your_setup={"keys": partly})
         self.assertEqual(stops(leak, runs()[:1], nights, (leak[1:], leak[1:])), (["keys"], []))
+        fixed = runs()[1:]
+        self.assertEqual(stops(leak, runs()[:1], {"your-setup": {"keys": partly}}, (fixed, fixed)), (["keys"], []))
+        # A flaw that only today's library shows is still new, and a check that ran on earlier nights still counts.
+        self.assertEqual(stops(now, runs()[:1], nights, (fixed, fixed)), (["asks-rarely"], []))
+        self.assertEqual(stops(runs()[:1] + gone, runs()[:1], nights, (gone, gone)), ([], ["asks-rarely"]))
         # A build that could not try that library either is no comparison, and one that opens today's needs none.
         self.assertEqual(stops(now, runs()[:1], nights, ([], flawed)), (["asks-rarely"], []))
         self.assertEqual(stops(now, runs(), nights, (flawed, flawed)), (["asks-rarely"], []))
@@ -328,6 +333,10 @@ class PageTest(unittest.TestCase):
         self.assertEqual(stops(runs(fresh={"background_page": {"status": pc.NOT_YET}}), runs()), (["background-page"], []))
         # A web-only past problem belongs to no promise.
         self.assertEqual(stops(runs(fresh={"web_back_once": partly}), runs()), ([], []))
+
+    def test_a_refresh_that_was_tried_gives_a_result(self):
+        with mock.patch.object(pc, "web_walk", return_value={"refresh": [{"what": "Pages", "same": True}]}):
+            self.assertEqual(pc.web_refresh_same(None)[0], pc.TRUE)
 
     def test_the_release_mark_fits_and_tells_long_lists_apart(self):
         self.assertEqual(pc.release_mark([], [], "v1.0.0"), (True, "nothing worse since v1.0.0"))

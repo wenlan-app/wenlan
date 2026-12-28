@@ -1152,9 +1152,11 @@ limited() {
   /usr/bin/perl -e '
     my $most = shift; my $pid = fork; defined $pid or exit 125;
     if (!$pid) { setpgrp; exec @ARGV; exit 127 }
+    my $stop; $SIG{$_} = sub { $stop = shift; kill "TERM", $pid } for "INT", "TERM";
     $SIG{ALRM} = sub { kill "TERM", $pid; $SIG{ALRM} = sub { kill "KILL", -$pid }; alarm 60 };
     alarm $most;
     1 while waitpid($pid, 0) != $pid;
+    if ($stop) { $SIG{$stop} = "DEFAULT"; kill $stop, $$; sleep 1 }
     exit($? & 127 ? 124 : $? >> 8)' "$@"
 }
 
@@ -1446,7 +1448,7 @@ PY
 }
 
 # When the last release's build ($1/last) could not open today's library (its results: $2),
-# both it and main's build ($3) are tried on the newest library it can open: a change in the
+# both it and main's build ($3) are tried on the newest backup in an older format: a change in the
 # library is then not taken for a worse build. Sets `same` for the check of main.
 same_library() {
   local out=$1 before=$2 bin=$3 check="$1/check/scripts/product-check.sh" data which found=()
@@ -1456,9 +1458,11 @@ same_library() {
   [[ -n $data ]] || { say "no backup from before the library's new format; comparing with earlier nights"; return 0; }
   for which in "$out/last" "$bin"; do
     # As long as cmd_nightly_check gives the last release.
-    limited 5400 /bin/bash "$check" --your-setup --data "$data" --bin "$which" >"$out/same-${#found[@]}.log" 2>&1 || return 0
+    limited 5400 /bin/bash "$check" --your-setup --data "$data" --bin "$which" >"$out/same-${#found[@]}.log" 2>&1 \
+      || { say "the older library could not be checked ($out/same-${#found[@]}.log); comparing with earlier nights"; return 0; }
     found+=("$(sed -n 's/^results: //p' "$out/same-${#found[@]}.log")")
-    [[ -f ${found[${#found[@]} - 1]}/your-setup.json ]] || return 0
+    [[ -f ${found[${#found[@]} - 1]}/your-setup.json ]] \
+      || { say "the older library did not open; comparing with earlier nights"; return 0; }
   done
   same=(--same-library "${found[@]}")
 }

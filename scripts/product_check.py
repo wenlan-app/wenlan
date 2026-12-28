@@ -971,7 +971,7 @@ def web_tiles_once(s):
 def web_refresh_same(s):
     seen = web_walk(s)
     tried = seen.get("refresh") or []
-    if seen.get("error") or not elsewhere:
+    if seen.get("error") or not tried:
         return UNCHECKED, "Refresh not tried: %s." % (seen.get("error") or "nothing was opened"), []
     ok = [r["what"] for r in tried if r.get("same")]
     lost = [r["what"] for r in tried if "error" not in r and not r.get("same")]
@@ -2305,12 +2305,12 @@ def since_release(runs, expected, before, nights, same=None):
             j = now.get(setup, {}).get(c)
             if j and was_busy(c, j):
                 continue
-            b = old.get(c)
+            b, night = old.get(c), nights.get(setup, {}).get(c)
             if not j or j["status"] == UNCHECKED:
                 # A setup may lack what a check needs (two AI tools, say): then the last
                 # release has no result there either, and the other setup's one counts.
                 elsewhere = any(x.get(c, {}).get("status", UNCHECKED) != UNCHECKED for x in now.values())
-                if (b and b["status"] != UNCHECKED) or not elsewhere:
+                if (b and b["status"] != UNCHECKED) or (older and night) or not elsewhere:
                     not_run.add(c)
             elif b and b["status"] != UNCHECKED:
                 n = new.get(c)
@@ -2318,8 +2318,11 @@ def since_release(runs, expected, before, nights, same=None):
                     not_run.add(c)
                 elif fell(b, n):
                     worse.add(c)
-                elif older and c in private and fell(nights.get(setup, {}).get(c, b), j):
-                    worse.add(c)  # whatever library it takes, something private got out
+                # Today's library is excused only for a flaw this build shows on the older one
+                # too, and never when something private got out.
+                elif older and (fell(b, j) or night and fell(night, j) if c in private
+                                else fell(n, j) and fell(night or b, j)):
+                    worse.add(c)
             elif j["status"] != TRUE:
                 not_run.add(c)
     return lines_of(worse), lines_of(not_run)

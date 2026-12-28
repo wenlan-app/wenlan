@@ -281,7 +281,12 @@ if ((YOURS)); then
     cat "$OUT/copy.out" >>"$LOGF"
     # Its last line is the copy it just made: never the folder's "last" one.
     dir="$(tail -n 1 "$OUT/copy.out")"
-    run_step check_setup your-setup "$dir" 17982 || true
+    # A backup can be removed while it is copied: an empty library is no result.
+    if [[ -n ${COPY_FROM[*]-} && ! -s $dir/data/memorydb/origin_memory.db ]]; then
+      log "your-setup: no library in the copy of ${COPY_FROM[1]}"
+    else
+      run_step check_setup your-setup "$dir" 17982 || true
+    fi
   else
     log "your-setup: the copy could not be made; see $LOGF"
   fi
