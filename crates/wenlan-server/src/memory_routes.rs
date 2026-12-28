@@ -1265,10 +1265,17 @@ async fn handle_store_memory_inner(
             short.push('…');
         }
         let newer = &newer.source_id;
+        let advice = if pending_revision {
+            "Tell the person, whose answer this one waits for.".to_string()
+        } else {
+            format!(
+                "Both now stand. If they disagree, ask the person which is right, and forget this \
+                 one; if this one was right, save it again with supersedes={newer}. If both are \
+                 true, leave them."
+            )
+        };
         warnings.push(format!(
-            "{} had already been replaced by {newer} (\"{short}\"), so that one and this one both \
-             stand. If they disagree, ask the person which is right, and forget this one; if this \
-             one was right, save it again with supersedes={newer}. If both are true, leave them.",
+            "{} had already been replaced by {newer} (\"{short}\"). {advice}",
             final_supersedes_for_warning.as_deref().unwrap_or_default(),
         ));
     }
