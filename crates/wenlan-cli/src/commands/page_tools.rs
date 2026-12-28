@@ -13,7 +13,9 @@ use anyhow::{anyhow, bail, Context, Result};
 use clap::Subcommand;
 use serde_json::{json, Value};
 
-use wenlan_types::page_files::{FindPageFileResponse, PageFile, PageFileState, PageFilesResponse};
+use wenlan_types::page_files::{
+    few_names, FindPageFileResponse, PageFile, PageFileState, PageFilesResponse,
+};
 
 use super::tool::{Caller, Session};
 use crate::output::ResolvedFormat;
@@ -477,7 +479,9 @@ fn files_as_text(files: &[PageFile]) -> String {
     for file in files {
         let word = match file.state {
             PageFileState::Ok => {
-                fine += usize::from(file.dropped.is_none());
+                let told =
+                    file.dropped.is_some() || file.said.is_some() || !file.new_files.is_empty();
+                fine += usize::from(!told);
                 continue;
             }
             PageFileState::Changed => "Changed",
@@ -498,6 +502,13 @@ fn files_as_text(files: &[PageFile]) -> String {
         }
     }
     for file in files {
+        if !file.new_files.is_empty() {
+            out.push_str(&format!(
+                "{}: new since the page was written: {}\n",
+                file.card,
+                few_names(&file.new_files).join(", ")
+            ));
+        }
         // The page's own words, unless a card already said the same.
         let said = file.said.clone().filter(|_| file.dropped.is_none());
         if let Some(why) = file.dropped_text().or(said) {
@@ -1828,6 +1839,7 @@ pub(crate) mod tests {
             kind: wenlan_types::page_files::PageFileKind::Video,
             state,
             changed_files: Vec::new(),
+            new_files: Vec::new(),
             also_in: Vec::new(),
             dropped: None,
             said: None,
@@ -1883,6 +1895,14 @@ pub(crate) mod tests {
             picked: None,
             on: None,
         });
+        let mut folder = original("Paintings", "/f/paintings/", PageFileState::Ok);
+        folder.new_files = (0..102).map(|at| format!("{at}.png")).collect();
+        let text = files_as_text(&[folder]);
+        assert!(
+            text.starts_with("Paintings: new since the page was written: 0.png, "),
+            "{text}"
+        );
+        assert!(text.ends_with("99.png, and 2 more\n"), "{text}");
         assert_eq!(
             files_as_text(&[first_try]),
             "First try: dropped\n  /f/old.png\n"

@@ -1722,6 +1722,10 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   dark`. An AI tool writes and reads them, and a person can too. They belong to
   the page that says them, so a clip dropped from one film is free for another.
   Only a card's own `Dropped` line (UX-MATERIAL-6) speaks for every page.
+- **UX-MATERIAL-11** `shipped` When a page has a card for a folder, an AI tool or
+  the terminal can ask what came into it since the card was last said to be fine,
+  except what the page names already. The page itself says nothing: new files
+  are only looked at when someone asks.
 
 ## A page's look
 

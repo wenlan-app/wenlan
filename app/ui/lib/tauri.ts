@@ -4822,6 +4822,8 @@ export interface PageFile {
   state: PageFileState;
   /** Files of a changed folder that changed or are gone, by name. */
   changed_files?: string[];
+  /** Files that came into a folder since then and that the page does not name. */
+  new_files?: string[];
   /** Other pages with a card for it. */
   also_in?: PageFileUse[];
   /** Why the version was dropped; `on` is absent when this page's own card says so. */

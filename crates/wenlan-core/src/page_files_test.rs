@@ -265,7 +265,7 @@ async fn a_file_that_was_here_goes_missing_and_one_never_seen_is_only_not_here()
 }
 
 #[tokio::test]
-async fn a_folder_names_the_files_that_changed_or_left_and_ignores_new_ones() {
+async fn a_folder_names_the_files_that_changed_or_left_and_the_new_ones() {
     let (db, _dir) = test_db().await;
     let folder = tempfile::tempdir().unwrap();
     for name in ["1.png", "2.png", "3.png"] {
@@ -276,7 +276,31 @@ async fn a_folder_names_the_files_that_changed_or_left_and_ignores_new_ones() {
     assert_eq!(first[0].kind, PageFileKind::Folder);
     std::fs::write(folder.path().join("4.png"), "new").unwrap();
     std::fs::write(folder.path().join(".DS_Store"), "x").unwrap();
-    assert_eq!(states(&db, &page).await[0].0, PageFileState::Ok);
+    let look = |page: String| {
+        let db = &db;
+        async move {
+            look_at_page_files(db, "page_1", &page)
+                .await
+                .unwrap()
+                .remove(0)
+        }
+    };
+    let now = look(page.clone()).await;
+    assert_eq!(
+        (now.state, now.new_files),
+        (PageFileState::Ok, vec!["4.png".to_owned()])
+    );
+    // One the page names already is not news.
+    let named = format!(
+        "{page}\n\nAlso `{}`.",
+        folder.path().join("4.png").display()
+    );
+    assert!(look(named).await.new_files.is_empty());
+    let path = folder.path().to_str().unwrap();
+    settle_page_file(&db, "page_1", &page, path, PageFileAction::Fine)
+        .await
+        .unwrap();
+    assert!(look(page.clone()).await.new_files.is_empty());
     std::fs::write(folder.path().join("1.png"), "painted over").unwrap();
     std::fs::remove_file(folder.path().join("3.png")).unwrap();
     assert_eq!(

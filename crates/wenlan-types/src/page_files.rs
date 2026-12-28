@@ -138,6 +138,10 @@ pub struct PageFile {
     /// Files of a changed folder that changed or are gone, by name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changed_files: Vec<String>,
+    /// Files that came into a folder since it was first seen or last said to be
+    /// fine and that the page does not name, by name. Not a change to the page.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub new_files: Vec<String>,
     /// Other pages that name it. Filled in when a page's files are listed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub also_in: Vec<PageFileUse>,
@@ -170,6 +174,18 @@ impl PageFile {
         self.dropped.as_ref()?.on.as_ref()?;
         self.dropped_text()
     }
+}
+
+/// Names in a long list that are worth reading.
+const FEW: usize = 100;
+
+/// The first names, then how many more there are.
+pub fn few_names(names: &[String]) -> Vec<String> {
+    let mut few: Vec<String> = names.iter().take(FEW).cloned().collect();
+    if names.len() > FEW {
+        few.push(format!("and {} more", names.len() - FEW));
+    }
+    few
 }
 
 /// Reply of `GET /api/pages/{id}/files`: every original, in page order.

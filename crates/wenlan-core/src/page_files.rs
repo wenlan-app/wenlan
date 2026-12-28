@@ -572,6 +572,7 @@ impl Seen {
 struct Look {
     state: PageFileState,
     changed_files: Vec<String>,
+    new_files: Vec<String>,
     /// What to remember instead of what was remembered.
     remember: Option<Seen>,
 }
@@ -581,6 +582,7 @@ impl Look {
         Self {
             state,
             changed_files: Vec::new(),
+            new_files: Vec::new(),
             remember: None,
         }
     }
@@ -635,6 +637,18 @@ fn look(path: &str, before: Option<&Seen>) -> Look {
             }
         }
         (Some(Seen::Folder { entries: then }), Seen::Folder { entries: is }) => {
+            let known: HashSet<&String> = then.iter().map(|(name, _)| name).collect();
+            // Of a very big folder only the first files were remembered.
+            let new_files = if then.len() < FOLDER_ENTRIES {
+                is.iter()
+                    .map(|(name, _)| name)
+                    .filter(|name| !known.contains(name))
+                    .take(FOLDER_ENTRIES)
+                    .cloned()
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let is: HashSet<&(String, u64)> = is.iter().collect();
             let changed: Vec<String> = then
                 .iter()
@@ -648,6 +662,7 @@ fn look(path: &str, before: Option<&Seen>) -> Look {
                     PageFileState::Changed
                 },
                 changed_files: changed,
+                new_files,
                 remember: None,
             }
         }
@@ -724,6 +739,7 @@ pub async fn look_at_page_files(
             PageFileState::Unreadable
         }));
     }
+    let places: HashSet<Vec<String>> = named.iter().map(|file| steps(&file.path)).collect();
     let mut files = Vec::with_capacity(named.len());
     for ((file, (_, seen, _)), look) in named.into_iter().zip(asked).zip(looks) {
         let kind = kind_of(&file.path, look.remember.as_ref().or(seen.as_ref()));
@@ -739,11 +755,17 @@ pub async fn look_at_page_files(
         if file.in_text && never_seen {
             continue;
         }
+        let new_files = look
+            .new_files
+            .into_iter()
+            .filter(|name| !places.contains(&steps(&format!("{}/{name}", file.path))))
+            .collect();
         files.push(PageFile {
             card: file.card,
             path: file.path,
             kind,
             state: look.state,
+            new_files,
             changed_files: look.changed_files,
             also_in: Vec::new(),
             dropped: file.dropped,
@@ -775,6 +797,7 @@ pub async fn settle_page_file(
         kind,
         state,
         changed_files: Vec::new(),
+        new_files: Vec::new(),
         also_in: Vec::new(),
         dropped: file.dropped.clone(),
         said: file.said.clone(),

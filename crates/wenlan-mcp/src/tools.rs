@@ -6807,8 +6807,8 @@ impl WenlanMcpServer {
         params: PageFilesParams,
     ) -> Result<CallToolResult, McpError> {
         use wenlan_types::page_files::{
-            FindPageFileRequest, FindPageFileResponse, PageFile, PageFileAction, PageFilesResponse,
-            SettlePageFileRequest,
+            few_names, FindPageFileRequest, FindPageFileResponse, PageFile, PageFileAction,
+            PageFilesResponse, SettlePageFileRequest,
         };
         let refuse = |text: &str| Ok(CallToolResult::error(vec![ContentBlock::text(text)]));
         if !is_opaque_page_id(&params.page_id) {
@@ -6829,7 +6829,10 @@ impl WenlanMcpServer {
         };
         let action = match params.action {
             PageFilesAction::List => {
-                let files: PageFilesResponse = try_call!(self.client.get(&route), "page_files");
+                let mut files: PageFilesResponse = try_call!(self.client.get(&route), "page_files");
+                for file in &mut files.files {
+                    file.new_files = few_names(&file.new_files);
+                }
                 return Ok(CallToolResult::structured(
                     serde_json::to_value(&files).map_err(encode)?,
                 ));
@@ -9387,7 +9390,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "The original files a page names: `list`: ok, changed, missing or not_here. Look at a changed file, fix the page if needed, then `fine`. `find` looks for a missing one nearby. `stop` only when the user says so. also_in: other pages using it; `said`: picked or dropped there. Tell the user before using a missing, changed or dropped file. Local stdio only.",
+        description = "Original files a page names. `list`: ok, changed, missing or not_here; new_files: since `fine`. Look at a changed file, fix the page, then `fine`. `find` a missing one nearby. `stop` only if the user says so. also_in: other pages using it; `said`: picked or dropped there. Tell the user before using a missing, changed or dropped file. Local stdio only.",
         annotations(
             title = "Page files",
             read_only_hint = false,
