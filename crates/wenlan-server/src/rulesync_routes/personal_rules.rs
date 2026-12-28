@@ -1343,9 +1343,7 @@ pub(super) fn web_rule_plan(
     prepared.plan.base_changed = base.changed;
     prepared.plan.base_conflict = base.conflict;
     prepared.plan.expires_at = NEVER_EXPIRES;
-    let plan = remember_plan(setup, prepared, edits, None, None, false)?;
-    drop_older(setup, &plan.id)?;
-    Ok(plan)
+    remember_plan(setup, prepared, edits, None, None, false)
 }
 
 pub(super) async fn overview(
@@ -2603,8 +2601,8 @@ fn remember_plan(
 }
 
 /// Said to the AI tool, so it can tell the person what left their list.
-const REPLACED_OLDER: &str =
-    "It replaced your earlier suggestion that still waited; tell the person.";
+pub(super) const REPLACED_OLDER: &str =
+    "It replaced an earlier suggestion that still waited; tell the person.";
 
 /// Whether `held`, still waiting, is an older change from the same AI tool to
 /// the same rules as this newer one.
@@ -2626,7 +2624,7 @@ fn replaced_by(held: &HeldPlan, newer: &PersonalRulePlan, edits: &[PersonalRuleE
 /// A newer change from the same AI tool to the same rules replaces its older
 /// one once it waits too: a card never blocks the next one. One that went on
 /// by itself replaces nothing. Says whether any left.
-fn drop_older(setup: &Setup, id: &str) -> Result<bool> {
+pub(super) fn drop_older(setup: &Setup, id: &str) -> Result<bool> {
     let _guard = PLANS_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let (mut plans, seen) = load_plans(setup)?;
     let Some(newer) = plans.get(id).cloned() else {

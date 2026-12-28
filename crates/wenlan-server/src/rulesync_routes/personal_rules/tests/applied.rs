@@ -1766,7 +1766,7 @@ fn ux_chat_19_a_local_proposal_goes_on_by_itself_and_undo_puts_it_back() {
         let told = plan.told.unwrap();
         assert!(told.starts_with("This waits for the person: "), "{told}");
         assert_eq!(
-            told.contains("replaced your earlier suggestion"),
+            told.contains("replaced an earlier suggestion"),
             line.starts_with("Second"),
             "{told}"
         );
@@ -1857,7 +1857,10 @@ fn ux_chat_19_an_undone_or_declined_change_asks_again_after_other_rules_changed(
     ] {
         let outcome = ai_apply(&f, &ai_edit(&f, text));
         assert!(
-            matches!(outcome, applied::AiPlanOutcome::Declined),
+            matches!(
+                outcome,
+                applied::AiPlanOutcome::Declined { same_text: false }
+            ),
             "{outcome:?}"
         );
         assert_eq!(shared(&f), other);
@@ -1868,6 +1871,50 @@ fn ux_chat_19_an_undone_or_declined_change_asks_again_after_other_rules_changed(
         matches!(outcome, applied::AiPlanOutcome::Applied { .. }),
         "{outcome:?}"
     );
+}
+
+/// UX-CHAT-19: which old line a reworded one is paired with depends on the
+/// lines around it, so a declined line still asks when it comes in place of
+/// another line.
+#[test]
+fn ux_chat_19_a_declined_line_asks_again_in_place_of_another_line() {
+    let f = adopted_fixture();
+    let before = shared(&f);
+    let rule = before
+        .lines()
+        .rfind(|line| !line.trim().is_empty())
+        .unwrap();
+    assert!(!rule.starts_with('#'), "{rule}");
+    let declined = ai_edit(&f, format!("{before}Never this.\n"));
+    super::super::decline_and_settle(&f.setup, &declined.id).unwrap();
+    let outcome = ai_apply(&f, &ai_edit(&f, before.replacen(rule, "Never this.", 1)));
+    assert!(
+        matches!(
+            outcome,
+            applied::AiPlanOutcome::Declined { same_text: false }
+        ),
+        "{outcome:?}"
+    );
+    assert_eq!(shared(&f), before);
+}
+
+/// What the person turned down never grows past what saved rules may hold,
+/// and only what AI tools' changes left there makes room.
+#[test]
+fn a_full_list_of_turned_down_changes_drops_only_old_ai_ones() {
+    let mut undone: std::collections::BTreeSet<String> = (0..14_999)
+        .map(|n| format!("ai-rules:{n:05}"))
+        .chain(["a line the person undid".to_owned()])
+        .collect();
+    applied::remember_undone(
+        &mut undone,
+        ["ai-rules:00000".into(), "ai-rules:new".into()],
+    );
+    assert_eq!(undone.len(), 15_000);
+    for kept in ["a line the person undid", "ai-rules:00000", "ai-rules:new"] {
+        assert!(undone.contains(kept), "{kept}");
+    }
+    assert!(!undone.contains("ai-rules:00001"));
 }
 
 fn ai_edit(f: &Fixture, text: String) -> wenlan_types::personal_rules::PersonalRulePlan {
@@ -1898,7 +1945,9 @@ fn ai_apply(
 fn waits_because(outcome: &applied::AiPlanOutcome) -> &str {
     match outcome {
         applied::AiPlanOutcome::Waits(why) => why,
-        applied::AiPlanOutcome::Declined => "the person undid or declined this same change before.",
+        applied::AiPlanOutcome::Declined { .. } => {
+            "the person undid or declined this same change before."
+        }
         other => panic!("went on: {other:?}"),
     }
 }

@@ -75,8 +75,7 @@ impl AutoUpdate {
                 // again". Putting back what was taken out remembers
                 // nothing: the lines are the person's now.
                 if change.op == AutoOp::Add {
-                    manifest.auto_undone.extend(texts);
-                    manifest.auto_undone.extend(memories);
+                    remember_undone(&mut manifest.auto_undone, texts.into_iter().chain(memories));
                 }
             }
         }
@@ -972,9 +971,10 @@ pub(crate) enum AiPlanOutcome {
     },
     /// It waits for the person, for this reason (one plain sentence).
     Waits(String),
-    /// The person undid or declined this same change before. It is not put on
-    /// again; the web path refuses it, the local path files it as a card.
-    Declined,
+    /// The person undid or declined this same change (`same_text`) or a line
+    /// of it before. It is not put on again: it waits as a card, except that
+    /// the web path refuses the very same text.
+    Declined { same_text: bool },
 }
 
 impl AiPlanOutcome {
@@ -1003,7 +1003,7 @@ impl AiPlanOutcome {
             Self::Waits(why) => format!(
                 "This waits for the person: {why} They can answer it on the Rules page or with `{command}`."
             ),
-            Self::Declined => format!(
+            Self::Declined { .. } => format!(
                 "This waits for the person: the person undid or declined this same change before. They can answer it on the Rules page or with `{command}`."
             ),
         }
@@ -1032,27 +1032,32 @@ pub(super) fn ai_change_hash(plan: &PersonalRulePlan) -> String {
     hex::encode(digest.finalize())[..16].to_owned()
 }
 
-/// What a plan does to each line it changes, one hash each, so a line the
+/// The most changed lines remembered one by one. A bigger change is
+/// remembered as a whole, so what the person turned down stays a short list.
+const MOST_LINES_REMEMBERED: usize = 100;
+
+/// Each line a plan puts in or takes out, one hash each, so a line the
 /// person undid or declined asks again whatever else changed in the rules
 /// since, or comes with it (the whole text no longer reads the same then).
-fn ai_line_hashes(plan: &PersonalRulePlan) -> Vec<String> {
+/// A reworded line counts as one out and one in: which old line a new one is
+/// paired with depends on the lines around them.
+fn ai_line_hashes(plan: &PersonalRulePlan) -> BTreeSet<String> {
     let mut hashes = BTreeSet::new();
     for change in &plan.changes {
         let diff = line_diff(&change.before, &change.after);
-        let added = diff.added.iter().map(|new| (None, Some(new)));
-        let removed = diff.removed.iter().map(|old| (Some(old), None));
-        let replaced = diff
-            .replaced
-            .iter()
-            .map(|(old, new)| (Some(old), Some(new)));
-        for (old, new) in added.chain(removed).chain(replaced) {
-            let trimmed = |line: Option<&String>| line.map(|line| line.trim().to_owned());
+        let (was, now): (Vec<_>, Vec<_>) = diff.replaced.iter().cloned().unzip();
+        let put_in = diff.added.iter().chain(&now).map(|line| ('+', line));
+        let taken_out = diff.removed.iter().chain(&was).map(|line| ('-', line));
+        for (way, line) in put_in.chain(taken_out) {
             let mut digest = Sha256::new();
-            digest.update(format!("{:?}", (&change.layer, trimmed(old), trimmed(new))));
+            digest.update(format!("{:?}", (&change.layer, way, line.trim())));
             hashes.insert(hex::encode(digest.finalize())[..16].to_owned());
         }
     }
-    hashes.into_iter().collect()
+    if hashes.len() > MOST_LINES_REMEMBERED {
+        hashes.clear();
+    }
+    hashes
 }
 
 /// What is remembered of an AI tool's change the person undid or declined.
@@ -1061,6 +1066,27 @@ fn ai_memories(plan: &PersonalRulePlan) -> Vec<String> {
         .chain(ai_line_hashes(plan))
         .map(|hash| format!("{}{hash}", rule_auto::AI_RULES_MEMORY))
         .collect()
+}
+
+/// How many of the person's "no"s are kept; saved rules holding far more
+/// (`validate_personal_metadata`) could not be read at all.
+const MOST_REMEMBERED: usize = 15_000;
+
+/// Remember what the person undid or declined. When the list is full, what
+/// is remembered of AI tools' changes makes room, never the rest.
+pub(super) fn remember_undone(
+    undone: &mut BTreeSet<String>,
+    new: impl IntoIterator<Item = String>,
+) {
+    let new: BTreeSet<String> = new.into_iter().collect();
+    let mut over = undone.union(&new).count().saturating_sub(MOST_REMEMBERED);
+    undone.retain(|entry| {
+        let goes =
+            over > 0 && entry.starts_with(rule_auto::AI_RULES_MEMORY) && !new.contains(entry);
+        over -= usize::from(goes);
+        !goes
+    });
+    undone.extend(new);
 }
 
 /// The lines a plan put in: new lines and the new side of reworded ones,
@@ -1195,9 +1221,9 @@ impl Setup {
     pub(super) fn remember_declined_ai_plan(&self, plan: &PersonalRulePlan) -> Result<()> {
         let _lock = self.lock()?;
         let mut manifest = self.load_if_present()?.unwrap_or_else(empty_manifest);
-        let known = manifest.auto_undone.len();
-        manifest.auto_undone.extend(ai_memories(plan));
-        if manifest.auto_undone.len() != known {
+        let known = manifest.auto_undone.clone();
+        remember_undone(&mut manifest.auto_undone, ai_memories(plan));
+        if manifest.auto_undone != known {
             self.save(&manifest)?;
         }
         Ok(())
@@ -1281,7 +1307,10 @@ impl Setup {
             .iter()
             .any(|memory| manifest.auto_undone.contains(memory))
         {
-            return Ok(AiPlanOutcome::Declined);
+            // The first memory is the whole text (`ai_memories`).
+            return Ok(AiPlanOutcome::Declined {
+                same_text: manifest.auto_undone.contains(&memories[0]),
+            });
         }
         let mut held = find_plan(self, &plan.id, false)?;
         let mut lines: Vec<AutoLine> = changed_lines(plan).into_iter().map(auto_line_of).collect();
