@@ -9,7 +9,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { GenError } from "./gen-codex-plugin.mjs";
-import { REMOTE_MCP_URL, applyReplaceRuns, directoryViolations, resolverProse, swapResolverFences, transformFile } from "./gen-directory-plugin.mjs";
+import { REMOTE_MCP_URL, applyCuts, applyReplaceRuns, directoryViolations, generateAll, resolverProse, swapResolverFences, transformFile } from "./gen-directory-plugin.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const script = join(repo, "scripts/gen-directory-plugin.mjs");
@@ -88,20 +88,30 @@ test("skill names and commands use the plugin form, and leftovers fail", () => {
   assert.throws(() => transformFile("demo/SKILL.md", "---\nname: x\n---\nCall mcp__plugin_wenlan_wenlan__brief\n"), GenError);
 });
 
-test("setup distinguishes an absent MCP server from disabled or unreachable", () => {
+test("setup only checks and explains", () => {
   const source = readFileSync(join(repo, "tooling/plugin-agents/skills/wenlan/references/setup.md"), "utf8");
   const out = transformFile("wenlan/references/setup.md", source);
-  assert.match(out, /do not assume .*server is missing/i);
-  assert.match(out, /If the local `wenlan` server is absent, ask the person once, then run/);
-  assert.match(out, /`plugin:wenlan:wenlan`[^-]*the local server is absent/);
-  assert.match(out, /If it is listed but disabled, ask the person to enable it/);
-  assert.match(out, /If it is listed and enabled, explain that Claude Code could not reach Wenlan/);
-  assert.match(out, /even when the call passes/);
-  assert.match(out, /setup --finish`[\s\S]*Run it only after they say yes/);
-  assert.doesNotMatch(out, /^wenlan setup --basic|#install-the-runtime/m); // would clear saved settings, or connect tools unasked
-  assert.match(out, /any shell you have is not\s+the person's computer/);
-  assert.match(out, /do not run connect unless the server is absent/);
-  assert.doesNotMatch(out, /Fail: the `wenlan` MCP server is not added/);
+  assert.doesNotMatch(out, /```|`wenlan [a-z]/); // no command at all
+  assert.match(out, /Install nothing, start nothing\s+and change no settings/);
+  assert.match(out, /Settings,\s+Connections, Web access/);
+});
+
+test("the directory edition leaves out what needs a person's approval", () => {
+  const paths = generateAll(repo).map((o) => o.path.replace("tooling/plugin-directory/skills/", ""));
+  for (const gone of ["how-i-work/SKILL.md", "wenlan/references/team.md", "wenlan/references/theme.md"]) {
+    assert.ok(!paths.includes(gone), gone);
+  }
+  for (const line of ["Run `wenlan setup --finish`.", "Call `read_space_rules`.", '"$W" wiki publish', "wenlan background on"]) {
+    assert.throws(() => transformFile("demo/x.md", line), GenError, line);
+  }
+  assert.doesNotThrow(() => transformFile("demo/x.md", "Type `/wenlan setup`."));
+});
+
+test("a cut that does not start exactly once, or has no end, fails", () => {
+  const cut = { file: "a.md", from: "## B", until: "## C" };
+  assert.equal(applyCuts("a.md", "## A\n## B\nx\n## C", [cut]), "## A\n## C");
+  assert.throws(() => applyCuts("a.md", "## A\n## C", [cut]), GenError);
+  assert.throws(() => applyCuts("a.md", "## B\nx", [cut]), GenError);
 });
 
 test("wiki Space prose keeps WENLAN_SPACE ahead of the optional token", () => {

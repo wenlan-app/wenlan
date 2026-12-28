@@ -23,8 +23,8 @@ the three checks in order; only a failed connection check stops early.
    is running and this AI tool reaches it.
    - In Claude Code on the person's computer, when only this plugin's own
      server (`plugin:wenlan:wenlan`) is there, the call went through
-     `relay.wenlan.app`. Say so, and follow step 5 of the **setup** workflow
-     to add the local server.
+     `relay.wenlan.app`. Say so, and that the Wenlan app can connect Claude
+     Code on this computer directly, under Settings, Connections.
    - It says the Space is not resolved: the connection works, and this folder
      is not linked to a project yet. Do not guess one.
    - Any other answer from Wenlan, including an error about the Space or the
@@ -32,8 +32,8 @@ the three checks in order; only a failed connection check stops early.
      not find this folder's project, and do not run setup.
    - Only when Wenlan cannot be reached at all (the call fails to connect or
      the tool is missing): say Wenlan is not running or this AI tool cannot
-     reach it, and run the **setup** workflow (step 3). Setup asks before it
-     installs anything; do not skip its consent.
+     reach it, and follow the **setup** workflow (step 3). It only checks, and
+     tells the person what to do in the Wenlan app.
 3. Waiting items: call `list_pending_revisions(limit=10)`. If exactly 10 come
    back, say "at least 10". Also run
    `"$(command -v wenlan || echo "$HOME/.wenlan/bin/wenlan")" --format json status`.

@@ -17,13 +17,14 @@
 //   2. frontmatter     : name: wenlan-<skill> -> name: <skill>
 //   3. resolver fence  : the ```bash block that calls resolve-space.sh becomes
 //                        prose with the same resolution order, so no script ships
-//   4. REPLACE         : exact contiguous line runs (below) -> final text
+//   4. OMIT, CUT, OVERRIDE, REPLACE : parts the directory refuses are left out,
+//                        and exact contiguous line runs (below) -> final text
 //   5. commands        : /wenlan-<skill> -> /wenlan:<skill>
 //   6. guard           : leftover tokens, and the directory file rules on the
 //                        whole tooling/plugin-directory/ tree
 //
 // The resolver script itself is dropped. The local MCP server is not bundled:
-// the Wenlan app (or `wenlan connect claude-code`) adds it to Claude Code. The
+// the person adds it to Claude Code from the Wenlan app. The
 // edition's .mcp.json names Wenlan's Web access address instead, which is what
 // Claude on the web and phone connects to. The setup workflow covers both.
 //
@@ -51,8 +52,68 @@ export const REMOTE_MCP_URL = "https://relay.wenlan.app/mcp";
 export const ALLOWED_EXTENSIONS = [".md", ".txt", ".json", ".yaml", ".yml", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico"];
 export const ALLOWED_TOOLS = ["Read", "Grep", "Glob", "LS"];
 
-// Exact line runs in the Agent Skills text and their directory-edition form.
-// `to` is final text (already /wenlan:<skill>).
+// The directory refuses behavior that needs a person's approval (review of
+// 2026-12-28): changing the person's computer for good, installing or connecting
+// other tools, sending work elsewhere, or taking instructions from a server. The
+// regular plugin does these with the person's yes; here the Wenlan app does them.
+const OMIT = ["how-i-work/SKILL.md", "wenlan/references/team.md", "wenlan/references/theme.md"];
+
+// Whole line ranges left out: from the line starting with `from` up to, not
+// including, the next line starting with `until`.
+export const CUT = [
+  { file: "wenlan/SKILL.md", from: "| Sync my rules:", until: "| Walk pending captures" },
+  { file: "wenlan/SKILL.md", from: "| Change how the Wenlan app looks", until: "| Save one memory" },
+  { file: "wenlan/SKILL.md", from: "| Start a team on this computer", until: "| Hand off, only" },
+  { file: "wenlan/SKILL.md", from: "- When a phrase could mean pending captures", until: "- **Legacy `distill`**" },
+  { file: "wenlan/SKILL.md", from: "For the three rules workflows", until: "For setup, steep" },
+  { file: "wenlan/references/wiki.md", from: "## 7. Check the repository's own docs", until: "## Safety" },
+];
+
+// Replaces the regular setup workflow, which starts Wenlan, connects tools and
+// turns sync on. This one only looks, and tells the person what to do.
+const SETUP = `# Setup
+
+Reached through \`/wenlan\` when Wenlan is not ready, or when the person asks to
+set it up or check it. Only check and explain. Install nothing, start nothing
+and change no settings: the person does that in the Wenlan app.
+
+## 1. Check the connection
+
+Call the Wenlan \`brief\` tool once. If it answers, Wenlan is connected: say so,
+give one example of what to type next, such as \`/wenlan:recall <topic>\`, and stop.
+
+If the tool is missing or the call fails, tell the person the steps below that
+fit where they are, in their language, and stop.
+
+## 2. Claude Code on the computer that holds the library
+
+1. Install the free Wenlan app from <https://wenlan.app>, if it is not there, and
+   open it.
+2. In the app, open Settings, Connections, and turn on Claude Code.
+   This connection stays on the computer and does not use \`relay.wenlan.app\`.
+3. Restart Claude Code, then type \`/wenlan\` again.
+
+## 3. Claude on the web, on the phone or in a cloud session
+
+1. In the Wenlan app on the computer that holds the library, open Settings,
+   Connections, Web access, and turn it on. Keep that computer on.
+2. In Claude, open this plugin's Connectors tab and connect Wenlan.
+3. Approve it in the Wenlan window that names the app asking. Choose Search
+   and write if Claude should also save. If the page shows a code instead,
+   type it in the Wenlan app under Settings, Connections, Web access, Have a
+   code?
+
+Tell them first that what Claude looks up or saves this way passes through
+\`relay.wenlan.app\`.
+
+The library is stored on that computer, and there is no key to enter. What an
+AI tool reads from it can go to that tool's provider.
+`;
+
+const OVERRIDE = { "wenlan/references/setup.md": SETUP };
+
+// Exact line runs in the Agent Skills text (after CUT) and their directory-edition
+// form. `to` is final text (already /wenlan:<skill>).
 export const REPLACE = [
   {
     file: "capture/SKILL.md",
@@ -135,32 +196,6 @@ export const REPLACE = [
     to: ["If the user passed a Space name (`/wenlan:handoff <space>`), that name is", "step 2 of the order above."],
   },
   {
-    file: "wenlan/references/setup.md",
-    from: ["## Check the skill list"],
-    to: [
-      "## Claude on the web or phone",
-      "",
-      "On claude.ai, on the phone or in a cloud session, any shell you have is not",
-      "the person's computer. Skip the steps below and run no command. Call `brief`",
-      "once. If it answers, Wenlan is connected: say so and stop. If the tool is",
-      "missing or the call fails, tell the person how to connect:",
-      "",
-      "1. In the Wenlan app on the computer that holds the library, open Settings,",
-      "   Connections, Web access, and turn it on. Keep that computer on.",
-      "2. In Claude, open this plugin's Connectors tab and connect Wenlan.",
-      "3. Approve it in the Wenlan window that names the app asking. Choose Search",
-      "   and write if Claude should also save. If the page shows a code instead,",
-      "   type it in the Wenlan app under Settings, Connections, Web access, Have a",
-      "   code?",
-      "",
-      "Tell them first that what Claude looks up or saves this way passes through",
-      "`relay.wenlan.app`. Without the Wenlan app, they install it from",
-      "<https://wenlan.app>.",
-      "",
-      "## Check the skill list",
-    ],
-  },
-  {
     // This edition has no hooks, so no reminder ever arrives.
     file: "handoff/SKILL.md",
     from: [
@@ -188,53 +223,6 @@ export const REPLACE = [
     ],
   },
   {
-    file: "wenlan/references/setup.md",
-    from: ["### 1. Health probe", ""],
-    to: ["### 1. Health probe", "", "If the person runs Wenlan at another address, skip to Doctor", "and report that address at the end.", ""],
-  },
-  // The directory's validator warned about a credential from the person's machine.
-  // Nothing here reads one; an environment variable next to curl is the likely cause.
-  {
-    file: "wenlan/references/setup.md",
-    from: ['  curl -fsS -m 3 "${WENLAN_HOST:-http://127.0.0.1:7878}/api/health" && break'],
-    to: ["  curl -fsS -m 3 http://127.0.0.1:7878/api/health && break"],
-  },
-  {
-    file: "wenlan/references/setup.md",
-    from: ['  if curl -fsS -m 3 "${WENLAN_HOST:-http://127.0.0.1:7878}/api/health" >/dev/null 2>&1; then'],
-    to: ["  if curl -fsS -m 3 http://127.0.0.1:7878/api/health >/dev/null 2>&1; then"],
-  },
-  {
-    file: "wenlan/references/setup.md",
-    from: ["Default backend is local memory: no local model, no API key, no prompts."],
-    to: [
-      "The library is stored on this computer, and there is no key to enter or AI model",
-      "to choose. What an AI tool reads from it can go to that tool's provider.",
-    ],
-  },
-  {
-    file: "wenlan/references/setup.md",
-    from: [
-      "This starts Wenlan in the background and keeps its settings as they are. Do not",
-      "run `wenlan setup --basic` here: older versions erase a saved API key, local",
-      "model and Steep choice.",
-    ],
-    to: [
-      "This starts Wenlan in the background and keeps its settings as they are. Do not",
-      "run `wenlan setup --basic` here: older versions reset those settings.",
-    ],
-  },
-  {
-    // That guide's first command connects every AI tool without asking.
-    file: "wenlan/references/setup.md",
-    from: [
-      "yourself. Stop and tell the user to install the runtime by following",
-      "<https://github.com/wenlan-app/wenlan/blob/main/docs/setup-with-ai.md#install-the-runtime>,",
-      "then run `/wenlan` again.",
-    ],
-    to: ["yourself. Stop and ask the person to install the free Wenlan app from", "<https://wenlan.app>, then run `/wenlan` again."],
-  },
-  {
     file: "wenlan/references/status.md",
     from: [
       "2. Connection: call `brief` with `space` when non-empty. Success means Wenlan",
@@ -245,46 +233,102 @@ export const REPLACE = [
       "   is running and this AI tool reaches it.",
       "   - In Claude Code on the person's computer, when only this plugin's own",
       "     server (`plugin:wenlan:wenlan`) is there, the call went through",
-      "     `relay.wenlan.app`. Say so, and follow step 5 of the **setup** workflow",
-      "     to add the local server.",
+      "     `relay.wenlan.app`. Say so, and that the Wenlan app can connect Claude",
+      "     Code on this computer directly, under Settings, Connections.",
     ],
   },
   {
-    file: "wenlan/references/setup.md",
+    file: "wenlan/references/status.md",
+    from: ["     reach it, and run the **setup** workflow (step 3). Setup asks before it", "     installs anything; do not skip its consent."],
+    to: ["     reach it, and follow the **setup** workflow (step 3). It only checks, and", "     tells the person what to do in the Wenlan app."],
+  },
+  {
+    file: "wenlan/references/lint.md",
+    from: ["| `choose_model_source` | Run `wenlan setup` and choose a model source so Wenlan can build this in the background. |"],
+    to: ["| `choose_model_source` | Choose a model in the Wenlan app's settings so Wenlan can build this in the background. |"],
+  },
+  {
+    file: "wenlan/SKILL.md",
     from: [
-      "Once the daemon answers, run `wenlan setup --finish`: it also turns tool",
-      "sync on and brings the person's AI-tool setup in, then prints a short report.",
+      "description: \"The one front door to Wenlan. Takes plain words after `/wenlan` and runs the right Wenlan workflow; bare `/wenlan` shows status or starts setup. Use for: setting up or fixing Wenlan, investigating missing skills (\\\"set up wenlan\\\", \\\"is wenlan working\\\", \\\"裝好了嗎\\\"), turning what was imported or saved into pages and bringing out of date pages up to date (\\\"steep\\\", \\\"沉澱\\\", \\\"整理成頁面\\\"), getting to know a code repository (\\\"write the docs for this repo\\\", \\\"幫這個 repo 寫文件\\\", \\\"認識這個倉庫\\\"), opening or listing pages (\\\"open my page on X\\\", \\\"打開頁面\\\"), organizing existing pages and folders (\\\"organize my pages\\\", \\\"整理我的資料\\\"), checking memory quality or cleaning up (\\\"lint\\\", \\\"檢查重複\\\", \\\"清一清\\\"), reviewing pending items (\\\"review what's waiting\\\", \\\"看待確認的\\\"), deleting one memory (\\\"forget <id>\\\", \\\"刪掉這筆\\\"), starting, inviting to, joining or leaving a team (\\\"invite Amy\\\", \\\"加入團隊\\\"), and changing how the app looks (\\\"make Wenlan purple\\\", \\\"換個主題\\\"). Say what to prepare, update, or rearrange; these all use steep. Invoked as `/wenlan [what you want]`.\"",
     ],
     to: [
-      "Once the daemon answers, tell the person that `wenlan setup --finish` connects",
-      "the AI tools found on this computer to Wenlan, turns tool sync on and brings",
-      "their AI-tool setup in. Run it only after they say yes. It prints a short report.",
+      "description: \"The one front door to Wenlan. Takes plain words after `/wenlan` and runs the right Wenlan workflow; bare `/wenlan` shows status or starts setup. Use for: checking that Wenlan is connected (\\\"set up wenlan\\\", \\\"is wenlan working\\\", \\\"裝好了嗎\\\"), turning what was imported or saved into pages and bringing out of date pages up to date (\\\"steep\\\", \\\"沉澱\\\", \\\"整理成頁面\\\"), getting to know a code repository (\\\"write the docs for this repo\\\", \\\"幫這個 repo 寫文件\\\", \\\"認識這個倉庫\\\"), opening or listing pages (\\\"open my page on X\\\", \\\"打開頁面\\\"), organizing existing pages and folders (\\\"organize my pages\\\", \\\"整理我的資料\\\"), checking memory quality or cleaning up (\\\"lint\\\", \\\"檢查重複\\\", \\\"清一清\\\"), reviewing pending items (\\\"review what's waiting\\\", \\\"看待確認的\\\"), and deleting one memory (\\\"forget <id>\\\", \\\"刪掉這筆\\\"). Say what to prepare, update, or rearrange; these all use steep. Invoked as `/wenlan [what you want]`.\"",
     ],
   },
   {
-    file: "wenlan/references/setup.md",
+    file: "wenlan/SKILL.md",
+    from: ["| Set up, repair, upgrade, check it works or investigate missing skills | setup | `/wenlan setup`, `/wenlan 好像壞了` |"],
+    to: ["| Set up, or check it works | setup | `/wenlan setup`, `/wenlan 好像壞了` |"],
+  },
+  {
+    file: "wenlan/SKILL.md",
+    from: ["For setup, steep, pages, lint, curate, forget, wiki and theme, read"],
+    to: ["For setup, steep, pages, lint, curate, forget and wiki, read"],
+  },
+  {
+    file: "wenlan/SKILL.md",
+    from: ["- For setup, pass the skill names, reported counts and any limits on changes as written."],
+    to: [],
+  },
+  {
+    file: "wenlan/SKILL.md",
     from: [
-      "If the call fails, stop and tell the person:",
-      "\"The Wenlan MCP server did not respond. Check that the `wenlan` server is listed",
-      "and enabled in this tool's MCP settings (the Wenlan app's Set up button adds it),",
-      "then restart this tool so it starts the server.\"",
+      "  default. `wenlan steep status` shows it,",
+      "  `wenlan steep configure --everyday <source> --synthesis <source>` turns it",
+      "  on after the CLI shows what goes where and asks once, and",
+      "  `wenlan steep disable` turns it off.",
     ],
+    to: ["  default. The person turns it on or off in the Wenlan app's settings."],
+  },
+  {
+    file: "wenlan/SKILL.md",
+    from: ["- **Nothing matches**: say what Wenlan can do in one line and give two examples."],
     to: [
-      "Then check Claude Code's MCP settings, even when the call passes. Use the local",
-      "server, which keeps the connection on this computer. If it is listed and the",
-      "call passed, continue. If the call fails, do not assume the MCP server is missing:",
-      "- If the only `wenlan` entry is this plugin's (`plugin:wenlan:wenlan`, at",
-      "  `relay.wenlan.app`), the local server is absent. That entry asking for a",
-      "  sign-in is expected; the local server does not need it.",
-      "- If the local `wenlan` server is absent, ask the person once, then run",
-      "  `wenlan connect claude-code`.",
-      "- If it is listed but disabled, ask the person to enable it; do not run connect.",
-      "- If it is listed and enabled, explain that Claude Code could not reach Wenlan.",
-      "  Ask them to check that Wenlan is running and the server entry is configured",
-      "  correctly; do not run connect unless the server is absent.",
-      "After the person adds or enables the server, ask them to restart Claude Code,",
-      "then run `/wenlan` again.",
+      "- **Done in the app**: rules, teams, themes, connecting AI tools and putting docs",
+      "  into a repository are not part of this plugin. Say the person can do that in",
+      "  the Wenlan app, and run no command for it.",
+      "- **Nothing matches**: say what Wenlan can do in one line and give two examples.",
     ],
+  },
+  {
+    file: "wenlan/references/wiki.md",
+    from: ["`\"$W\" spaces add \"$space\"` (`W` as in step 8), then plan from the repository as"],
+    to: ["`wenlan spaces add \"$space\"` (`~/.wenlan/bin/wenlan` when it is not on the", "PATH), then plan from the repository as"],
+  },
+  {
+    file: "wenlan/references/wiki.md",
+    from: [
+      "steps below still say \"wiki\" for the set of pages, and the `wenlan wiki ...`",
+      "terminal commands they run are the spelling every installed Wenlan",
+      "understands (newer ones also answer to `wenlan repo ...`).",
+    ],
+    to: ["steps below still say \"wiki\" for the set of pages. The pages stay in Wenlan."],
+  },
+  {
+    file: "wenlan/references/wiki.md",
+    from: [
+      "and `/wenlan steep` brings them up to date. When step 7 ran, one more line:",
+      "how many docs were read and how many fixes go into the pull request, each as",
+      "the file name and what changes.",
+    ],
+    to: ["and `/wenlan steep` brings them up to date."],
+  },
+  {
+    file: "wenlan/references/wiki.md",
+    from: [
+      "- Wiki never deletes a page and never edits the repository's files itself.",
+      "  A doc fix of step 7 is only recorded; it reaches the repository through the",
+      "  pull request of step 8, for the user to review. Step 8 asks Wenlan to write the wiki folder on its own `wenlan/wiki` branch,",
+      "  apart from the working copy, and open a pull request; only with the user's",
+      "  clear yes to the repository named in the question, or an existing binding.",
+    ],
+    to: ["- Wiki never deletes a page, never edits the repository's files, and never", "  pushes or opens a pull request."],
+  },
+  {
+    file: "wenlan/references/wiki.md",
+    from: ["  has no pages yet and the `wenlan wiki` commands of step 8; nothing that", "  builds, installs, or changes a file."],
+    to: ["  has no pages yet; nothing that builds, installs, or changes a file."],
   },
 ];
 
@@ -307,6 +351,23 @@ const LEFTOVER_TOKENS = [
   "/wenlan-recall",
   "/wenlan-handoff",
   "`wenlan-<workflow>`",
+  // Behavior the directory refuses; see OMIT.
+  "read_space_rules",
+  "read_personal_rules",
+  "list_skills",
+  "read_skill",
+  "doc_fix",
+  "wenlan background",
+  "`wenlan setup",
+  "\nwenlan setup",
+  "wenlan connect",
+  "wenlan rules",
+  "wenlan team",
+  "wiki bind",
+  "wiki publish",
+  "steep configure",
+  "theme(",
+  "references/team",
 ];
 
 const skillOf = (path) => path.split("/")[0];
@@ -424,8 +485,21 @@ function renameFrontmatter(path, text) {
   return text.replace(/^name: .*$/m, `name: ${skill}`);
 }
 
+export function applyCuts(path, text, cuts) {
+  let lines = text.split("\n");
+  for (const cut of cuts.filter((c) => c.file === path)) {
+    const starts = lines.flatMap((l, i) => (l.startsWith(cut.from) ? [i] : []));
+    if (starts.length !== 1) throw new GenError(`${path}: cut must start exactly once, matched ${starts.length}: ${cut.from}`);
+    const end = lines.findIndex((l, i) => i > starts[0] && l.startsWith(cut.until));
+    if (end < 0) throw new GenError(`${path}: cut has no end: ${cut.until}`);
+    lines = [...lines.slice(0, starts[0]), ...lines.slice(end)];
+  }
+  return lines.join("\n");
+}
+
 export function transformFile(path, agentText) {
-  let text = renameFrontmatter(path, agentText);
+  let text = OVERRIDE[path] ?? renameFrontmatter(path, agentText);
+  text = applyCuts(path, text, CUT);
   text = swapResolverFences(path, text);
   text = applyReplaceRuns(path, text, REPLACE);
   text = text.replace(/\/wenlan-(brief|capture|recall|handoff)\b/g, "/wenlan:$1");
@@ -438,9 +512,10 @@ export function transformFile(path, agentText) {
 // --- manifest, readme --------------------------------------------------------
 
 // The listing's own words: the README's opening, so the two say the same thing.
+// Only what this edition does; rules and skills sync is the app's.
 const DESCRIPTION =
-  "Tell one agent, and the others know it. Wenlan remembers your decisions, keeps docs current with sources, and syncs rules and skills to your agents. Needs the free Wenlan app on your computer.";
-const KEYWORDS = ["ai-memory", "second-brain", "knowledge-base", "llm-wiki", "rules", "skills", "mcp", "local-first"];
+  "Tell one agent, and the others know it. Wenlan remembers your decisions and keeps docs current with sources. Needs the free Wenlan app on your computer.";
+const KEYWORDS = ["ai-memory", "second-brain", "knowledge-base", "llm-wiki", "mcp", "local-first"];
 
 function manifest(root) {
   const claude = JSON.parse(readFileSync(resolve(root, CLAUDE_MANIFEST), "utf8"));
@@ -460,8 +535,8 @@ function manifest(root) {
 
 const README = `# Wenlan
 
-**Tell one agent, and the others know it.** Wenlan remembers your decisions,
-keeps docs current with sources, and syncs rules and skills to your agents.
+**Tell one agent, and the others know it.** Wenlan remembers your decisions
+and keeps docs current with sources.
 
 It is a shared brain for you, your team and your AI agents. It is a free,
 open-source alternative to Notion and Obsidian, with the best of both: pages you
@@ -472,7 +547,7 @@ keeping, and keep those pages current.
 
 ## What you can type
 
-- \`/wenlan\`: check the connection, set up, or say in plain words what you want
+- \`/wenlan\`: check the connection, or say in plain words what you want
 - \`/wenlan:brief\`: catch up on a project
 - \`/wenlan:recall\`: find something you saved or decided
 - \`/wenlan:capture\`: save something
@@ -482,8 +557,8 @@ keeping, and keep those pages current.
 
 1. Install the free Wenlan app on your computer from
    [wenlan.app](https://wenlan.app).
-2. In Claude Code on that computer, type \`/wenlan\`. It connects Claude Code to
-   Wenlan on the same computer after you agree.
+2. For Claude Code on that computer, open Settings, Connections in the Wenlan app
+   and turn on Claude Code. Restart Claude Code, then type \`/wenlan\` in Claude Code.
 3. For Claude on the web or phone, open Settings, Connections, Web access in the
    Wenlan app and turn it on. Then connect Wenlan on this plugin's Connectors tab and
    approve it in the Wenlan window. Choose Search and write if Claude should also
@@ -492,29 +567,30 @@ keeping, and keep those pages current.
 ## What runs and where your data goes
 
 - The plugin contains instructions, one icon and one connector address. It has
-  no hooks and no scripts of its own. The instructions ask Claude to run the
-  \`wenlan\` command, to check Wenlan at \`127.0.0.1\`, and to run \`git\` to see
-  which project you are in.
-- Setup starts Wenlan in the background. The first start downloads a search model
-  of about 210 MB. If you agree, setup also connects the AI tools it finds on your
-  computer, brings in their rules and skills, and keeps them in sync.
+  no hooks and no scripts, installs nothing, starts nothing in the background and
+  does not change your settings. Connecting AI tools, syncing rules and skills,
+  and teams are done by you in the Wenlan app.
+- The instructions ask Claude to use Wenlan's own tools, to run the \`wenlan\`
+  command to look up, save and open things in your library, and to run \`git\` to
+  see which project you are in.
 - Claude can save a decision or preference you state without being asked. Ask it
   to forget one at any time.
-- Wenlan also reads the notes Claude Code and Codex keep on your computer, never
-  changes them, and saves what is worth keeping as private memories. The AI that
-  reads them sends them to its provider, so notes Codex wrote can reach Anthropic,
-  and notes Claude Code wrote can reach OpenAI. \`wenlan sources ai-memory stop\`
-  turns this off.
-- If you ask for docs about a code repository, Claude reads its files. It pushes a
-  branch and opens a GitHub pull request only after you say yes.
-- In Claude Code, Wenlan's local connection stays on your computer. Claude reads
-  what it looks up, as with anything in a conversation.
-- The connector address is \`${REMOTE_MCP_URL}\`. Claude may contact it to
-  see whether you are signed in. It reaches your library only after you turn on
-  Web access and click Allow. Then what Claude looks up or saves passes through
-  that service to your computer and back.
+- If you ask for docs about a code repository, Claude reads its files and saves
+  the pages in Wenlan. It does not change the repository.
+- In Claude Code, the connection the Wenlan app sets up stays on your computer.
+  Claude reads what it looks up, as with anything in a conversation.
+- The connector address is \`${REMOTE_MCP_URL}\`, Wenlan's own service. Claude
+  may contact it to see whether you are signed in. It reaches your library only
+  after you turn on Web access and click Allow. Then what Claude looks up or
+  saves passes through that service to your computer and back.
 - Web access is off by default, and you can turn it off or remove an app at any
-  time. Details: [privacy](${PRIVACY_URL}).
+  time.
+- The Wenlan app is a separate program with its own settings. By default it
+  reads the notes Claude Code and Codex keep on your computer and saves what is
+  worth keeping as private memories. The AI that reads them sends them to its provider, so notes
+  Codex wrote can reach Anthropic, and notes Claude Code wrote can reach OpenAI.
+  \`wenlan sources ai-memory stop\` turns this off. Details:
+  [privacy](${PRIVACY_URL}).
 `;
 
 const MCP_CONFIG = `${JSON.stringify({ mcpServers: { wenlan: { type: "http", url: REMOTE_MCP_URL } } }, null, 2)}\n`;
@@ -528,6 +604,7 @@ export function generateAll(root) {
     const rel = o.path.slice(AGENT_SKILLS_PREFIX.length);
     if (rel.endsWith(".sh")) continue;
     const path = dirPath(rel);
+    if (OMIT.includes(path)) continue;
     files.push({ path: `${OUT_ROOT}/skills/${path}`, text: transformFile(path, o.text) });
   }
   files.push({ path: `${OUT_ROOT}/.claude-plugin/plugin.json`, text: manifest(root) });

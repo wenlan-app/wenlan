@@ -116,7 +116,7 @@ never send it:
 
 | code | say |
 |---|---|
-| `choose_model_source` | Run `wenlan setup` and choose a model source so Wenlan can build this in the background. |
+| `choose_model_source` | Choose a model in the Wenlan app's settings so Wenlan can build this in the background. |
 
 A passing check that carries an `action_code` is waiting on the owner, not
 broken. Report it separately from findings: it does not count toward actionable
