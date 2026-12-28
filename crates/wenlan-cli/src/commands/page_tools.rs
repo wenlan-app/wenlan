@@ -13,9 +13,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use clap::Subcommand;
 use serde_json::{json, Value};
 
-use wenlan_types::page_files::{
-    few_names, FindPageFileResponse, PageFile, PageFileState, PageFilesResponse,
-};
+use wenlan_types::page_files::{FindPageFileResponse, PageFile, PageFileState, PageFilesResponse};
 
 use super::tool::{Caller, Session};
 use crate::output::ResolvedFormat;
@@ -510,7 +508,7 @@ fn files_as_text(files: &[PageFile]) -> String {
             out.push_str(&format!(
                 "{}: new since it was last fine: {}\n",
                 file.card,
-                few_names(&file.new_files).join(", ")
+                file.new_files.join(", ")
             ));
         }
         // The page's own words, unless a card already said the same.
@@ -1937,7 +1935,7 @@ pub(crate) mod tests {
 
     #[test]
     fn page_files_name_the_other_pages_and_what_one_of_them_dropped() {
-        use wenlan_types::page_files::{PageFileDropped, PageFileUse};
+        use wenlan_types::page_files::{few_names, PageFileDropped, PageFileUse};
         let library = PageFileUse {
             page_id: "page_l".into(),
             title: "Material library".into(),
@@ -1958,13 +1956,15 @@ pub(crate) mod tests {
             on: None,
         });
         let mut folder = original("Paintings", "/f/paintings/", PageFileState::Ok);
-        folder.new_files = (0..102).map(|at| format!("{at}.png")).collect();
+        // The daemon's tool has already shortened the list.
+        let names: Vec<String> = (0..5010).map(|at| format!("{at}.png")).collect();
+        folder.new_files = few_names(&names);
         let text = files_as_text(&[folder]);
         assert!(
             text.starts_with("Paintings: new since it was last fine: 0.png, "),
             "{text}"
         );
-        assert!(text.ends_with("99.png, and 2 more\n"), "{text}");
+        assert!(text.ends_with("99.png, and 4910 more\n"), "{text}");
         assert_eq!(
             files_as_text(&[first_try]),
             "First try: dropped\n  /f/old.png\n"
