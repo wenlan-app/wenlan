@@ -864,6 +864,9 @@ pub struct WenlanMcpServer {
     /// page yet (`STEEP_NEW_LINE_EVERY`).
     steep_new_said: std::sync::Arc<std::sync::Mutex<Option<std::time::Instant>>>,
     loose_saves: std::sync::Arc<std::sync::Mutex<crate::loose_saves::LooseSaves>>,
+    /// Stdio only: when this connection last heard how many pages wait, in
+    /// which Space, and how many (`STEEP_WAITING_LINE_EVERY`).
+    steep_waiting_said: std::sync::Arc<std::sync::Mutex<Option<SteepWaitingSaid>>>,
     user_id: Option<String>,
     /// This connection's own strict Space pin (a team server's member
     /// connection), applied around every call (`lock_state::with_session_pin`).
@@ -3323,6 +3326,13 @@ const STEEP_NEW_LINE_MIN: u32 = 3;
 /// only costs the conversation room, and no AI tool acts on it mid-task.
 const STEEP_NEW_LINE_EVERY: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
+/// The line about waiting pages is said again this long after the last time
+/// when nothing about it changed: once per burst of saves is enough.
+const STEEP_WAITING_LINE_EVERY: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+
+/// When, for which Space and with what count that line was last said.
+type SteepWaitingSaid = (std::time::Instant, Option<String>, u32);
+
 /// The line an ordinary tool reply carries when material no page uses yet is
 /// waiting, so a new user's imports become pages without them knowing a
 /// command.
@@ -4497,14 +4507,36 @@ impl WenlanMcpServer {
             .get::<wenlan_types::SteepWorklistResponse>(&path)
             .await
             .ok()?;
+        // Asked at zero too: a page that starts to wait later is news.
+        let waiting_is_due = self.steep_waiting_is_due(space, list.total);
         let lines: Vec<String> = [
             steep_new_text(list.new_total, &self.transport).filter(|_| self.steep_new_is_due()),
-            steep_waiting_text(list.total, &self.transport),
+            steep_waiting_text(list.total, &self.transport).filter(|_| waiting_is_due),
         ]
         .into_iter()
         .flatten()
         .collect();
         (!lines.is_empty()).then(|| lines.join("\n"))
+    }
+
+    /// Whether the line about `total` waiting pages in `space` may be said now:
+    /// always when the count or the Space is new. Three saves in a row carried
+    /// the same reminder. As with material, a web connection is not held back.
+    fn steep_waiting_is_due(&self, space: Option<&str>, total: u32) -> bool {
+        if self.transport == TransportMode::Http {
+            return true;
+        }
+        let mut said = self
+            .steep_waiting_said
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let same = said.as_ref().is_some_and(|(at, place, count)| {
+            place.as_deref() == space && *count == total && at.elapsed() < STEEP_WAITING_LINE_EVERY
+        });
+        if !same {
+            *said = Some((std::time::Instant::now(), space.map(str::to_string), total));
+        }
+        !same
     }
 
     /// Whether the line about material in no page may be said now; saying yes
@@ -9029,6 +9061,7 @@ impl WenlanMcpServer {
             )),
             steep_new_said: std::sync::Arc::default(),
             loose_saves: std::sync::Arc::default(),
+            steep_waiting_said: std::sync::Arc::default(),
             user_id,
             space_pin: None,
             folder_space: None,
@@ -19522,7 +19555,15 @@ mod tests {
         *local.steep_new_said.lock().unwrap() =
             std::time::Instant::now().checked_sub(STEEP_NEW_LINE_EVERY);
         assert!(local.steep_new_is_due());
+        // The same count in the same Space is said once per burst of saves.
+        assert!(local.steep_waiting_is_due(Some("work"), 1));
+        assert!(!local.steep_waiting_is_due(Some("work"), 1));
+        assert!(local.steep_waiting_is_due(Some("work"), 2));
+        assert!(local.steep_waiting_is_due(None, 2));
+        assert!(local.steep_waiting_is_due(None, 0));
+        assert!(local.steep_waiting_is_due(None, 2));
         let web = server(TransportMode::Http);
+        assert!(web.steep_waiting_is_due(None, 2) && web.steep_waiting_is_due(None, 2));
         assert!(web.steep_new_is_due() && web.steep_new_is_due());
     }
 
