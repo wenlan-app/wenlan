@@ -112,9 +112,12 @@ export default function SourcesSection({ onQuickChats }: { onQuickChats?: () => 
           offers to add the first source. */}
       {!sourcesQuery.data ? (
         sourcesQuery.isError ? (
-          <div role="alert" className="flex items-center gap-3 text-sm text-[var(--mem-text-secondary)]">
-            <span>{t("settings.sources.loadFailed")}</span>
-            <Button onClick={() => void sourcesQuery.refetch()}>{t("pageDetail.retry")}</Button>
+          <div className="space-y-2">
+            <div role="alert" className="flex items-center gap-3 text-sm text-[var(--mem-text-secondary)]">
+              <span>{t("settings.sources.loadFailed")}</span>
+              <Button onClick={() => void sourcesQuery.refetch()}>{t("pageDetail.retry")}</Button>
+            </div>
+            <AiMemoryRow onPaste={onQuickChats} />
           </div>
         ) : null
       ) : sources.length === 0 && !aiOn ? (

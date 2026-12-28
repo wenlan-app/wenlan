@@ -17,20 +17,30 @@ export function recoverFromRestart(client: QueryClient, probe: () => Promise<unk
   let stopped = false;
   const answers = () => probe().then(() => true, () => false);
 
-  const watch = async () => {
-    if (await answers()) return;
-    do await wait(PROBE_EVERY_MS); while (!stopped && !await answers());
-    for (const ms of READ_AGAIN_AFTER_MS) {
-      if (ms) await wait(ms);
-      if (stopped) return;
-      await client.invalidateQueries({ predicate: (query) => query.state.status === "error" });
-    }
+  const watch = async (error: unknown) => {
+    let up = await answers();
+    // `fetch` throws a TypeError when nothing answered: Wenlan was away, even
+    // if it is back by now.
+    if (up && !(error instanceof TypeError)) return;
+    do {
+      while (!up) {
+        await wait(PROBE_EVERY_MS);
+        if (stopped) return;
+        up = await answers();
+      }
+      for (const ms of READ_AGAIN_AFTER_MS) {
+        if (ms) await wait(ms);
+        if (stopped) return;
+        await client.invalidateQueries({ predicate: (query) => query.state.status === "error" });
+      }
+      up = await answers();
+    } while (!up);
   };
 
   const unsubscribe = client.getQueryCache().subscribe((event) => {
     if (watching || stopped || event.type !== "updated" || event.action.type !== "error") return;
     watching = true;
-    void watch().finally(() => { watching = false; });
+    void watch(event.action.error).finally(() => { watching = false; });
   });
   return () => { stopped = true; unsubscribe(); };
 }
