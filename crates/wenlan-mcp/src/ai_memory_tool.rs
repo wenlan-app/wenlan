@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Person-only controls for memories read from AI tools.
+use super::rule_answer_tool::SAID_YES;
 use super::{TransportMode, WenlanMcpServer};
 use crate::client::WenlanClient;
 use crate::plan_answer::{plan_answer_source, HostAnswer, AI_TOOL_MARKER};
@@ -300,7 +301,7 @@ impl WenlanMcpServer {
                 .await
             {
                 Ok(undo) => format!(
-                    "Took back {} {} from {} and stopped reading its notes.",
+                    "{SAID_YES} Took back {} {} from {} and stopped reading its notes.",
                     undo.taken_back,
                     if undo.taken_back == 1 {
                         "memory"
@@ -325,9 +326,9 @@ impl WenlanMcpServer {
                 )
                 .await
             {
-                Ok(_) => {
-                    "Turned off. Wenlan took back what it brought in and you did not edit.".into()
-                }
+                Ok(_) => format!(
+                    "{SAID_YES} Turned off. Wenlan took back what it brought in and you did not edit."
+                ),
                 Err(_) => "Could not turn it off. Run `wenlan sources ai-memory` to check.".into(),
             }
         };
