@@ -3933,7 +3933,8 @@ pub async fn handle_restore_page_version(
     }
     // A version keeps the text and sources, not the summary, so the one from
     // the undone rewrite stays and may say what the text no longer does.
-    let summary = page.summary.as_deref().map(str::trim).unwrap_or_default();
+    let summary = page.summary.as_deref().unwrap_or_default();
+    let summary = summary.split_whitespace().collect::<Vec<_>>().join(" ");
     if outcome == wenlan_core::post_write::WriteOutcome::Wrote && !summary.is_empty() {
         write.warnings.push(format!(
             "The page's summary did not go back with the text; it still says \"{summary}\". If \
