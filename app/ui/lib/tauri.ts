@@ -4808,6 +4808,8 @@ export interface PageFileUse {
   title: string;
   /** That card's title. */
   card: string;
+  /** What that page says came of it, such as `Picked: calmer`. */
+  said?: string;
 }
 
 /** One original file a page's material card names, as it is on this computer now. */
@@ -4824,6 +4826,8 @@ export interface PageFile {
   also_in?: PageFileUse[];
   /** Why the version was dropped; `on` is absent when this page's own card says so. */
   dropped?: { reason: string; picked?: string; on?: PageFileUse };
+  /** What this page says came of it. */
+  said?: string;
 }
 
 export async function listPageFiles(pageId: string): Promise<PageFile[]> {

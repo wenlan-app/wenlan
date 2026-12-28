@@ -48,7 +48,10 @@ pub struct NamedFile {
     pub card: String,
     pub in_text: bool,
     pub path: String,
+    /// Only a card's line drops the material for every page; the text's own
+    /// words stay in `said`.
     pub dropped: Option<PageFileDropped>,
+    pub said: Option<String>,
 }
 
 /// Another page that names originals, to compare another page's originals with.
@@ -131,6 +134,83 @@ fn dropped_line(line: &str) -> Option<DroppedLine> {
     })
 }
 
+/// Longest thing a page can say about a file that is passed on.
+const SAID_CHARS: usize = 300;
+
+/// What a page says came of a file, when `text` starts with it: `Picked` or
+/// `Dropped`, alone, with `for ...`, or with a reason after a colon.
+fn decision(text: &str) -> Option<String> {
+    const ENDS: &[char] = &['.', '。', ',', '，', ';', ' '];
+    let start = text.trim_start_matches(|c: char| !c.is_alphanumeric());
+    let before = &text[..text.len() - start.len()];
+    let mut line = start.trim().trim_end_matches(ENDS);
+    if before.contains(['(', '（']) {
+        line = line.trim_end_matches([')', '）']).trim_end_matches(ENDS);
+    }
+    let picked = || {
+        let rest = ["Picked", "选用", "選用", "选了", "選了"]
+            .iter()
+            .find_map(|word| {
+                line.get(..word.len())
+                    .filter(|start| start.eq_ignore_ascii_case(word))
+                    .map(|_| &line[word.len()..])
+            })?;
+        let head = rest.split_once(COLONS).map_or(rest, |(head, _)| head);
+        (head.trim().is_empty() || head.starts_with(" for ")).then_some(())
+    };
+    (dropped_line(line).is_some() || picked().is_some())
+        .then(|| line.chars().take(SAID_CHARS).collect())
+}
+
+/// Reads what the text says about the files it names: the words after a path, up
+/// to the end of its list item, table row or paragraph. `a`, `b` side by side
+/// share them.
+#[derive(Default)]
+struct Said {
+    /// The files the words are about, by their place in the list.
+    about: Vec<usize>,
+    words: String,
+    /// The line of the last path has ended.
+    ended: bool,
+}
+
+impl Said {
+    fn line_ends(&mut self, files: &mut [NamedFile]) {
+        if let Some(said) = decision(&self.words) {
+            for at in &self.about {
+                files[*at].said.get_or_insert_with(|| said.clone());
+            }
+        }
+        self.words.clear();
+        self.ended = true;
+    }
+
+    /// `Dropped for` waits for the name of what was picked instead.
+    fn wants_a_name(&self) -> bool {
+        let words = self
+            .words
+            .trim_start_matches(|c: char| !c.is_alphanumeric());
+        !self.about.is_empty()
+            && words.trim_end().ends_with(" for")
+            && decision(&format!("{words} it")).is_some()
+    }
+
+    fn names(&mut self, at: usize, files: &mut [NamedFile]) {
+        let apart = self.ended || self.words.chars().any(char::is_alphanumeric);
+        self.line_ends(files);
+        if apart {
+            self.about.clear();
+        }
+        self.about.push(at);
+        self.ended = false;
+    }
+
+    fn block_ends(&mut self, files: &mut [NamedFile]) {
+        self.line_ends(files);
+        self.about.clear();
+    }
+}
+
 impl DroppedLine {
     /// The card picked instead goes by the name it has on its page, which may
     /// hold a colon of its own.
@@ -168,6 +248,8 @@ pub fn named_files(content: &str) -> Vec<NamedFile> {
     }
     let mut files: Vec<NamedFile> = Vec::new();
     let mut in_text: Vec<NamedFile> = Vec::new();
+    let mut said = Said::default();
+    let mut items = 0usize;
     let mut quotes = 0usize;
     // The title of the card being read; empty until its first line is known.
     let mut card: Option<String> = None;
@@ -175,9 +257,33 @@ pub fn named_files(content: &str) -> Vec<NamedFile> {
     // The card's current line, its `Dropped` line, and that of every file.
     let mut line = String::new();
     let mut dropped: Option<DroppedLine> = None;
-    let mut lines: Vec<Option<DroppedLine>> = Vec::new();
+    let mut card_said: Option<String> = None;
+    let mut lines: Vec<(Option<DroppedLine>, Option<String>)> = Vec::new();
     let mut titles: Vec<String> = Vec::new();
     for event in TextMergeStream::new(Parser::new_ext(content, Options::ENABLE_TABLES)) {
+        if card.is_none() {
+            match &event {
+                Event::Text(text) => said.words.push_str(text),
+                Event::Start(Tag::Item) => {
+                    items += 1;
+                    said.line_ends(&mut in_text);
+                }
+                Event::End(TagEnd::Item) => {
+                    items = items.saturating_sub(1);
+                    said.block_ends(&mut in_text);
+                }
+                Event::End(TagEnd::Paragraph) if items == 0 => said.block_ends(&mut in_text),
+                Event::End(TagEnd::TableRow | TagEnd::TableHead | TagEnd::Heading(_)) => {
+                    said.block_ends(&mut in_text);
+                }
+                Event::SoftBreak
+                | Event::HardBreak
+                | Event::End(TagEnd::Paragraph | TagEnd::TableCell) => {
+                    said.line_ends(&mut in_text);
+                }
+                _ => {}
+            }
+        }
         match event {
             Event::Start(Tag::BlockQuote(_)) => {
                 quotes += 1;
@@ -187,7 +293,7 @@ pub fn named_files(content: &str) -> Vec<NamedFile> {
                 quotes = quotes.saturating_sub(1);
                 if quotes == 0 {
                     titles.extend(card.take().map(|title| title.trim().to_owned()));
-                    lines.resize(files.len(), dropped.take());
+                    lines.resize(files.len(), (dropped.take(), card_said.take()));
                 }
             }
             Event::Text(text) if first_line => {
@@ -208,6 +314,7 @@ pub fn named_files(content: &str) -> Vec<NamedFile> {
             Event::SoftBreak | Event::HardBreak | Event::End(TagEnd::Paragraph | TagEnd::Item) => {
                 first_line = false;
                 dropped = dropped.or_else(|| dropped_line(&line));
+                card_said = card_said.or_else(|| decision(&line));
                 line.clear();
             }
             // A cell is no line of its own: "Dropped" may be a column's name.
@@ -224,18 +331,27 @@ pub fn named_files(content: &str) -> Vec<NamedFile> {
                             in_text: false,
                             path: path.to_owned(),
                             dropped: None,
+                            said: None,
                         });
                     }
                 } else {
                     first_line = false;
                     let path = code.trim();
+                    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+                    let instead = said.wants_a_name();
+                    if instead || !is_followed_anywhere(path) {
+                        said.words.push_str(name);
+                    }
                     if is_followed_anywhere(path) {
-                        let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+                        if !instead {
+                            said.names(in_text.len(), &mut in_text);
+                        }
                         in_text.push(NamedFile {
                             card: name.to_owned(),
                             in_text: true,
                             path: path.to_owned(),
                             dropped: None,
+                            said: None,
                         });
                     }
                 }
@@ -243,12 +359,14 @@ pub fn named_files(content: &str) -> Vec<NamedFile> {
             _ => {}
         }
     }
-    for (file, line) in files.iter_mut().zip(lines) {
+    for (file, (line, words)) in files.iter_mut().zip(lines) {
         file.dropped = line.map(|line| line.among(&titles));
+        file.said = words;
     }
     for file in in_text {
-        if !files.iter().any(|named| named.path == file.path) {
-            files.push(file);
+        match files.iter_mut().find(|named| named.path == file.path) {
+            Some(named) => named.said = named.said.take().or(file.said),
+            None => files.push(file),
         }
     }
     files
@@ -300,6 +418,7 @@ pub fn compare_with_pages(files: &mut [PageFile], others: &[CardPage]) {
             page_id: page.id.clone(),
             title: page.title.clone(),
             card: theirs.card.clone(),
+            said: theirs.said.clone(),
         };
         for (file, mine) in files.iter_mut().zip(&own) {
             // Their card for this very file, else for the nearest folder it is in.
@@ -608,6 +727,7 @@ pub async fn look_at_page_files(
             changed_files: look.changed_files,
             also_in: Vec::new(),
             dropped: file.dropped,
+            said: file.said,
         });
     }
     Ok(files)
@@ -637,6 +757,7 @@ pub async fn settle_page_file(
         changed_files: Vec::new(),
         also_in: Vec::new(),
         dropped: file.dropped.clone(),
+        said: file.said.clone(),
     };
     if action == PageFileAction::Stop {
         db.stop_page_file(page_id, path).await?;

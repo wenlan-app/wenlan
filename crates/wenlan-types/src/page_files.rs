@@ -107,6 +107,10 @@ pub struct PageFileUse {
     pub title: String,
     /// The title of its card, or the file's name when only the text names it.
     pub card: String,
+    /// What that page says came of it, in its own words: `Picked: calmer`,
+    /// `Dropped for Hall: too dark`. A pick for one film says nothing of another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<String>,
 }
 
 /// A card's `Dropped: reason` line, or `Dropped for <other card>: reason`.
@@ -139,6 +143,9 @@ pub struct PageFile {
     pub also_in: Vec<PageFileUse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dropped: Option<PageFileDropped>,
+    /// What this page says came of it, as in [`PageFileUse::said`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<String>,
 }
 
 impl PageFile {

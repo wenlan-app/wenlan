@@ -498,7 +498,9 @@ fn files_as_text(files: &[PageFile]) -> String {
         }
     }
     for file in files {
-        if let Some(why) = file.dropped_text() {
+        // The page's own words, unless a card already said the same.
+        let said = file.said.clone().filter(|_| file.dropped.is_none());
+        if let Some(why) = file.dropped_text().or(said) {
             out.push_str(&format!("{}: {why}\n  {}\n", file.card, file.path));
         }
     }
@@ -510,10 +512,13 @@ fn files_as_text(files: &[PageFile]) -> String {
         (rest, false) => format!("{rest} others are fine.\n"),
     });
     for file in files.iter().filter(|file| !file.also_in.is_empty()) {
-        let pages: Vec<&str> = file
+        let pages: Vec<String> = file
             .also_in
             .iter()
-            .map(|page| page.title.as_str())
+            .map(|page| match &page.said {
+                Some(said) => format!("{} ({said})", page.title),
+                None => page.title.clone(),
+            })
             .collect();
         out.push_str(&format!("{} is also in: {}\n", file.card, pages.join(", ")));
     }
@@ -1825,6 +1830,7 @@ pub(crate) mod tests {
             changed_files: Vec::new(),
             also_in: Vec::new(),
             dropped: None,
+            said: None,
         }
     }
 
@@ -1862,6 +1868,7 @@ pub(crate) mod tests {
             page_id: "page_l".into(),
             title: "Material library".into(),
             card: "Hall, first try".into(),
+            said: Some("Dropped for Hall: the tail is cut off".into()),
         };
         let mut hall = original("Hall", "/f/hall.png", PageFileState::Ok);
         hall.also_in = vec![library.clone()];
@@ -1883,7 +1890,7 @@ pub(crate) mod tests {
         assert_eq!(
             files_as_text(&[hall]),
             "Hall: dropped on \"Material library\" for \"Hall\": the tail is cut off\n  /f/hall.png\n\
-             Hall is also in: Material library\n"
+             Hall is also in: Material library (Dropped for Hall: the tail is cut off)\n"
         );
     }
 

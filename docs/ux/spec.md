@@ -1717,6 +1717,10 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   When it changed or is gone, a few words and one button stand right after its
   name; a fine one, or one never seen on this computer, says nothing. Any other
   file or folder is followed only on a card, because code changes all the time.
+- **UX-MATERIAL-10** `shipped` What was picked or dropped, and why, is plain words
+  after the file's name in any layout: `Picked: calmer`, `Dropped for Hall: too
+  dark`. An AI tool writes and reads them, and a person can too. They belong to
+  the page that says them, so a clip dropped from one film is free for another.
 
 ## A page's look
 

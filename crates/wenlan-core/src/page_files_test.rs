@@ -71,6 +71,53 @@ fn a_list_a_table_and_a_sentence_name_media_and_code_stays_code() {
     assert!(both[0].dropped.is_some());
 }
 
+#[test]
+fn a_page_says_what_came_of_a_file_in_any_layout() {
+    let said = |content: &str| -> Vec<Option<String>> {
+        named_files(content).into_iter().map(|f| f.said).collect()
+    };
+    let words = |text: &str| Some(text.to_owned());
+    // On the same line, on the next, in a list under it, in the next cells.
+    assert_eq!(
+        said(
+            "- Glints `/f/a.mp4`, picked: calmer\n- Mist `/f/b.mp4`\n  Dropped for Glints: too dark\n\
+             - Boat `/f/c.mp4`\n  - Dropped\n- Rain `/f/d.wav`\n"
+        ),
+        [
+            words("picked: calmer"),
+            words("Dropped for Glints: too dark"),
+            words("Dropped"),
+            None
+        ]
+    );
+    assert_eq!(
+        said("| File | Notes | What |\n| --- | --- | --- |\n| `/f/a.mp4` | 4 s | Picked: calm |\n| `/f/b.mp4` | 2 s | |"),
+        [words("Picked: calm"), None]
+    );
+    // Two side by side share the words; the one picked instead does not.
+    assert_eq!(
+        said("Tried `/f/a.mp4`, `/f/b.mp4`: dropped for `/f/c.mp4`: flat."),
+        [
+            words("dropped for c.mp4: flat"),
+            words("dropped for c.mp4: flat"),
+            None
+        ]
+    );
+    // Said of the next file, or of something else.
+    assert_eq!(
+        said("See `/f/a.mp4` and `/f/b.mp4` (dropped).\n\nDropped: the plan."),
+        [None, words("dropped")]
+    );
+    assert_eq!(
+        said("`/f/a.mp4` dropped frames: none\n\n`/f/b.mp4` picked up on set"),
+        [None, None]
+    );
+    assert_eq!(
+        said("> [!material] A\n> Picked: calm\n> `/f/a.mp4`"),
+        [words("Picked: calm")]
+    );
+}
+
 #[tokio::test]
 async fn a_file_only_the_text_names_is_followed_once_it_was_here() {
     let (db, _tmp) = test_db().await;
@@ -113,7 +160,7 @@ async fn a_page_that_names_the_file_in_its_text_uses_it_too() {
             .await;
         }
     };
-    add("film", "Opens on `/f/clips/a.mp4`.").await;
+    add("film", "Tried `/f/clips/a.mp4`. Dropped: too dark").await;
     add("code", "Run `/usr/bin/env`.").await;
     let mut files = look_at_page_files(&db, "lib", "> [!material] Clips\n> `/f/clips/`")
         .await
@@ -124,6 +171,12 @@ async fn a_page_that_names_the_file_in_its_text_uses_it_too() {
     compare_with_pages(&mut files, &others);
     assert_eq!(files[0].also_in[0].title, "film");
     assert_eq!(files[0].also_in[0].card, "a.mp4");
+    // One film's words are that film's; they drop nothing for the library.
+    assert_eq!(
+        files[0].also_in[0].said.as_deref(),
+        Some("Dropped: too dark")
+    );
+    assert_eq!(files[0].dropped, None);
 }
 
 #[tokio::test]
