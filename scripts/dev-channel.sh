@@ -75,12 +75,14 @@
 # rebuilt when the PR gets a new commit and started again after a restart.
 # A PR that changes only scripts, tests, docs or CI gets none: it would look like main
 # (it still counts as one of the newest $MAX_PREVIEWS). A PR tried by hand comes
-# before the newest ones until it closes, and is rebuilt on its new commits too.
+# before the newest ones and keeps its copy until it closes or `try-stop`. It is
+# rebuilt on new commits like the others: a draft, a fork's PR or one left alone
+# for $PREVIEW_DAYS days keeps the copy it has.
 # One PR is built per round, so main's own update never waits long; the
 # newest $MAX_PREVIEWS PRs get one. `status` lists them without building. A
 # PR that merged or closed, or that no longer gets a preview, has its server
 # stopped and its copy, worktree and build removed. When GitHub cannot be
-# asked, nothing is started or removed.
+# asked, nothing is built or removed.
 # All tried PRs share one person key of their own (never the real one), so a
 # browser connected to one preview with `try-open` stays connected to the
 # others. `touch ~/.wenlan-dev/previews.off` turns previews off.
@@ -1095,6 +1097,7 @@ cmd_try() {
   # while the PR stays open.
   rm -f "$DEV_ROOT/pr/$n/auto"
   disk_ok "PR #$n" || die "not enough free disk to build PR #$n; see $LOG"
+  if pr_src_is_ours "$n"; then mkdir -p "$DEV_ROOT/pr/$n"; touch "$DEV_ROOT/pr/$n/by-hand"; fi
   try_run "$n"
   try_open "$n"
 }
@@ -1140,7 +1143,8 @@ try_stop() {
 cmd_try_stop() {
   local n=${1:?usage: try-stop <PR number>}
   try_stop "$n"
-  say "PR #$n stopped (its copy stays in $DEV_ROOT/pr/$n until the next try)"
+  rm -f "$DEV_ROOT/pr/$n/by-hand"
+  say "PR #$n stopped (its copy is in $DEV_ROOT/pr/$n; it may go to make room for newer PRs)"
 }
 
 # Runs a command for at most SECONDS: then TERM, and a minute later KILL for its
@@ -1176,12 +1180,12 @@ pr_shows_nothing() {
   ! grep -qvE '^(scripts|docs|\.github|\.githooks|\.claude|\.agents)/|^[^/]+\.md$|(^|/)(AGENTS|CLAUDE|REFERENCE)\.md$|\.test\.[a-z]+$' <<<"$files"
 }
 
-# Whether PR $1 has a copy started by hand with `try`: it stays while the PR is
-# open, ahead of the newest ones, and follows the PR's new commits.
-is_pinned() { [[ -f $DEV_ROOT/pr/$1/live-sha && ! -e $DEV_ROOT/pr/$1/auto ]]; }
+# Whether PR $1's copy was started by hand with `try`: it stays while the PR is
+# open, and gets its place before the newest ones.
+is_pinned() { [[ -f $DEV_ROOT/pr/$1/by-hand ]]; }
 
 # Asks GitHub for the open PRs. Prints `open <N>` for each, `want <N> <sha>`
-# for each one to preview (newest change first, at most $MAX_PREVIEWS, no two
+# for each one to preview (tried by hand first, then newest change first, at most $MAX_PREVIEWS, no two
 # on the same port), and `complete` when the answer held every open PR.
 open_prs() {
   local slug json
@@ -1312,7 +1316,8 @@ cmd_previews() {
     # A preview that stopped (a restart of the Mac) still comes back.
     for dir in "$DEV_ROOT"/pr/*/; do
       n=$(basename "$dir")
-      [[ $n =~ ^[0-9]+$ && -f $dir/live-sha && -f $dir/auto ]] || continue
+      [[ $n =~ ^[0-9]+$ && -f $dir/live-sha ]] || continue
+      [[ -f $dir/auto ]] || is_pinned "$n" || continue
       if preview_alive "$n"; then continue; fi
       set +e; ( set -e; try_start "$n" ) </dev/null; rc=$?; set -e
       [[ $rc -ne 0 ]] || say "PR #$n preview started again"
@@ -1326,7 +1331,7 @@ cmd_previews() {
       [[ $n =~ ^[0-9]+$ ]] || continue
       if ! printf '%s\n' "$list" | grep -qx "open $n"; then
         preview_remove "$n" "is closed"
-      elif [[ -f $dir/auto ]] && ! printf '%s\n' "$list" | grep -q "^want $n "; then
+      elif [[ -f $dir/auto ]] && ! is_pinned "$n" && ! printf '%s\n' "$list" | grep -q "^want $n "; then
         # Still open but no longer previewed (a draft now, untouched for
         # weeks, or past the newest ones): its server and build folder
         # must not pile up. A hand-run `try` is left alone.
@@ -1334,7 +1339,7 @@ cmd_previews() {
       fi
     done
   fi
-  local built=0 pinned
+  local built=0
   while read -r kind n sha; do
     [[ $kind == want && $n =~ ^[0-9]+$ ]] || continue
     base="$DEV_ROOT/pr/$n"
@@ -1365,19 +1370,18 @@ cmd_previews() {
     # The build slot stays free for the next PR.
     if pr_shows_nothing "$n" "$sha" </dev/null; then
       # One built from an earlier commit would show something else.
-      [[ ! -f $base/auto ]] || preview_remove "$n" "changes nothing to see"
+      is_pinned "$n" || [[ ! -f $base/auto ]] || preview_remove "$n" "changes nothing to see"
       continue
     fi
     # Not counted as a failure: the PR is built once space is back. Later
     # PRs still get their stopped previews started again.
     if ! disk_ok "the preview build of PR #$n"; then built=1; continue; fi
     built=1
-    pinned=0; if is_pinned "$n"; then pinned=1; fi
     set +e; ( set -e; try_run "$n" ) </dev/null; rc=$?; set -e
     if [[ $rc -eq 0 ]]; then
       rm -f "$base/failed-sha"
       # Marks a copy this command made, as opposed to a hand-run `try`.
-      [[ $pinned -eq 1 ]] || touch "$base/auto"
+      touch "$base/auto"
       notify "PR #$n preview is ready on port $(pr_port "$n")"
     else
       say "PR #$n has no preview for ${sha:0:8}; trying again in an hour or on its next commit"
