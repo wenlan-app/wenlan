@@ -1476,6 +1476,8 @@ and wait for evidence that people need them.
   `ux_chat_29_a_card_undoes_three_changes_to_one_page`,
   `ux_chat_29_undo_of_own_words_and_rules_is_asked_the_way_wenlan_takes_it`,
   `ux_chat_29_undo_archives_a_page_an_ai_added_only_as_it_left_it`,
+  `ux_chat_29_undo_never_takes_what_was_there_before`,
+  `ux_chat_29_a_page_id_never_reaches_the_undo_of_an_added_page`,
   `ux_chat_29_the_card_undoes_a_rule_change_only_while_the_rules_read_as_it_left_them`,
   `ux_chat_29_the_card_undoes_the_skill_save_it_shows`,
   `ux_chat_29_undo_takes_back_one_forgetting_and_not_a_later_one`,
@@ -1504,6 +1506,7 @@ and wait for evidence that people need them.
   the card exactly once, after its last change (2026-12-28).
   Tests `ux_chat_30_several_changes_share_one_headline`,
   `ux_chat_30_one_card_tells_all_of_a_message_and_no_other_chat`,
+  `ux_chat_30_the_same_change_made_twice_is_undone_twice`,
   `ux_chat_30_a_page_changed_twice_reads_and_undoes_as_one_change`,
   `ux_chat_30_a_new_page_written_on_stays_added_and_a_retry_replaces_its_refusal`,
   `ux_chat_30_one_card_for_a_message_counts_what_waits_as_not_made`,

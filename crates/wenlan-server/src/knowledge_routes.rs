@@ -736,14 +736,14 @@ pub async fn handle_create_knowledge_folder(
     let root = root
         .ok_or_else(|| ServerError::ValidationError("Wiki projection is not configured".into()))?;
     let projection_write = db.begin_page_projection_write();
-    let path = tokio::task::spawn_blocking(move || {
+    let (path, existed) = tokio::task::spawn_blocking(move || {
         let _projection_write = projection_write;
-        wenlan_core::export::knowledge::create_knowledge_folder(&root, &req.parent_path, &req.name)
+        wenlan_core::export::knowledge::add_knowledge_folder(&root, &req.parent_path, &req.name)
     })
     .await
     .map_err(|e| ServerError::Internal(e.to_string()))??;
     Ok(crate::member_view::PageResponse::Local(
-        wenlan_types::responses::CreateKnowledgeFolderResponse { path },
+        wenlan_types::responses::CreateKnowledgeFolderResponse { path, existed },
     ))
 }
 

@@ -3426,6 +3426,9 @@ pub struct KnowledgeFoldersResponse {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct CreateKnowledgeFolderResponse {
     pub path: String,
+    /// The folder was there before this call.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub existed: bool,
 }
 /// Where the renamed folder is now.
 #[derive(Debug, Serialize, Deserialize)]

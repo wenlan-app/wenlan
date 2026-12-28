@@ -4647,6 +4647,10 @@ impl WenlanMcpServer {
             source_id: resp.source_id.clone(),
             space: resp.space.clone(),
             updated: req.supersedes.is_some(),
+            existed: matches!(
+                resp.write_outcome,
+                Some(wenlan_types::WriteOutcome::ResolvedExisting)
+            ),
         });
 
         // A capture that replaces a memory can leave notes waiting for steep.
@@ -5751,7 +5755,7 @@ impl WenlanMcpServer {
             }
             format!("/api/memory/delete/{encoded}")
         } else {
-            format!("/api/memory/delete/{}", memory_id)
+            format!("/api/memory/delete/{}", url_encode_simple(memory_id))
         };
 
         // Through the session client, as every other write, so the daemon
@@ -7393,7 +7397,9 @@ impl WenlanMcpServer {
             || "The page".to_string(),
             |title| format!("Page \"{title}\""),
         );
-        let path = format!("/api/pages/{}", page_id);
+        // The id is one path part: a `?` in it must never reach the daemon as
+        // the query the card's Undo uses.
+        let path = format!("/api/pages/{}", url_encode_simple(page_id));
         let client = self.session_client(None).await;
         let resp: PageRemovalResponse = match client.delete(&path).await {
             Ok(resp) => resp,
@@ -7980,9 +7986,11 @@ impl WenlanMcpServer {
             client.post("/api/knowledge/folders", &request),
             "create_folder"
         );
-        crate::updated::note_change(crate::updated::CardNote::FolderCreated {
-            path: response.path.clone(),
-        });
+        if !response.existed {
+            crate::updated::note_change(crate::updated::CardNote::FolderCreated {
+                path: response.path.clone(),
+            });
+        }
         let value = serde_json::to_value(response)
             .map_err(|error| McpError::internal_error(error.to_string(), None))?;
         Ok(CallToolResult::structured(value))
@@ -9011,6 +9019,7 @@ impl WenlanMcpServer {
             source_id,
             space,
             updated,
+            existed,
         }) = note
         {
             let mut item = wenlan_types::receipt::memory_stored(
@@ -9025,7 +9034,9 @@ impl WenlanMcpServer {
             if !gated {
                 item.text = replaced
                     .and_then(|old| wenlan_types::text_change::text_changes(&old, &content));
-                item.undo = Some(wenlan_types::undo::UndoStep::SavedMemory {
+                // An older memory took the replaced one's place: forgetting it
+                // would take back more than this change.
+                item.undo = (!existed).then_some(wenlan_types::undo::UndoStep::SavedMemory {
                     id: source_id,
                     content,
                 });
@@ -10171,7 +10182,10 @@ impl WenlanMcpServer {
         let name = params.name.clone();
         let (result, note) = crate::updated::with_card_note(self.create_folder_impl(params)).await;
         let mut result = result?;
-        self.show_folder(&peer, &mut result, &name, "created", None, note)?;
+        // A folder that was already there is no change, and never undone.
+        if note.is_some() || result.is_error == Some(true) {
+            self.show_folder(&peer, &mut result, &name, "created", None, note)?;
+        }
         Ok(result)
     }
 

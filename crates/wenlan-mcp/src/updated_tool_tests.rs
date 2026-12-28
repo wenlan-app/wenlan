@@ -1756,6 +1756,146 @@ async fn ux_chat_29_undo_of_own_words_and_rules_is_asked_the_way_wenlan_takes_it
     task.abort();
 }
 
+/// Undo of a saved memory forgets it only while it reads as saved, and is not
+/// offered where an older memory took the replaced one's place. A folder that
+/// was already there is no change, so nothing can take it away.
+#[tokio::test]
+async fn ux_chat_29_undo_never_takes_what_was_there_before() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    for (now, outcome, forgets) in [
+        ("Launch Friday.", "created", 1),
+        ("Launch Sunday.", "created", 0),
+        ("Launch Friday.", "resolved_existing", 0),
+    ] {
+        let mock = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/memory/store"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "source_id": "mem_1", "chunks_created": 1, "memory_type": "fact",
+                "entity_id": null, "quality": null, "warnings": [], "write_outcome": outcome
+            })))
+            .mount(&mock)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/memory/mem_1/whole"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "memory": {
+                    "source_id": "mem_1", "title": "Launch", "content": now, "summary": null,
+                    "memory_type": "fact", "source_agent": null, "confidence": null,
+                    "confirmed": false, "pinned": false, "supersedes": null, "last_modified": 1,
+                    "chunk_count": 1, "enrichment_status": "enriched",
+                    "supersede_mode": "archive", "access_count": 0
+                },
+                "note": null
+            })))
+            .mount(&mock)
+            .await;
+        Mock::given(method("DELETE"))
+            .and(path("/api/memory/delete/mem_1"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"deleted": true, "restorable": true})),
+            )
+            .expect(forgets)
+            .mount(&mock)
+            .await;
+        let (mut client, task) = claude_code(&mock).await;
+        let saved = client
+            .call_tool("capture", json!({"content": "Launch Friday."}))
+            .await;
+        if outcome == "created" {
+            let key = undo_key(&saved);
+            let undone = client.call_tool("card_undo", json!({"key": key})).await;
+            assert_eq!(said(&undone) == "Undone.", forgets == 1, "{undone}");
+        } else {
+            assert!(saved["result"]["_meta"]["wenlan/card-undo"]["key"].is_null());
+        }
+        task.abort();
+    }
+
+    for existed in [false, true] {
+        let mock = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/knowledge/folders"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"path": "Clients", "existed": existed})),
+            )
+            .mount(&mock)
+            .await;
+        let (mut client, task) = claude_code(&mock).await;
+        let made = client
+            .call_tool(
+                "create_folder",
+                json!({"parent_path": "", "name": "Clients"}),
+            )
+            .await;
+        let undo = &made["result"]["_meta"]["wenlan/card-undo"]["key"];
+        assert_eq!(undo.is_string(), !existed, "{made}");
+        task.abort();
+    }
+}
+
+/// A folder renamed there, back and there again in one message goes all the
+/// way back, though its first and last renames are the same step.
+#[tokio::test]
+async fn ux_chat_30_the_same_change_made_twice_is_undone_twice() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let mock = MockServer::start().await;
+    for (was, now) in [("Crew", "Team"), ("Team", "Crew")] {
+        Mock::given(method("POST"))
+            .and(path("/api/knowledge/folders/rename"))
+            .and(wiremock::matchers::body_json(
+                json!({"path": was, "name": now}),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"path": now})))
+            .expect(3)
+            .mount(&mock)
+            .await;
+    }
+    let (mut client, _, task) = McpTestClient::connect(
+        server(mock.uri()).with_entrypoint(Some("claude-desktop")),
+        json!({"name": "claude-code", "version": "1.0"}),
+    )
+    .await;
+    for (was, now) in [("Team", "Crew"), ("Crew", "Team"), ("Team", "Crew")] {
+        client
+            .call_tool("rename_folder", json!({"path": was, "name": now}))
+            .await;
+    }
+    let shown = client.call_tool("show_changes", json!({})).await;
+    let key = undo_key(&shown);
+    let undone = client.call_tool("card_undo", json!({"key": key})).await;
+    assert_eq!(said(&undone), "Undone.", "{undone}");
+    task.abort();
+}
+
+/// An id is one name: it can't carry the query that only the card's Undo sends.
+#[tokio::test]
+async fn ux_chat_29_a_page_id_never_reaches_the_undo_of_an_added_page() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let mock = MockServer::start().await;
+    let (mut client, task) = claude_code(&mock).await;
+    client
+        .call_tool("delete_page", json!({"page_id": "page_1?added_version=1"}))
+        .await;
+    let elsewhere = "../../pages/page_1?added_version=1";
+    client
+        .call_tool("forget", json!({"memory_id": elsewhere}))
+        .await;
+    let asked = mock.received_requests().await.unwrap();
+    let removals: Vec<_> = asked
+        .iter()
+        .filter(|request| request.method.as_str() == "DELETE")
+        .collect();
+    assert_eq!(removals.len(), 2);
+    for removal in &removals {
+        assert_eq!(removal.url.query(), None, "{}", removal.url);
+    }
+    assert!(removals[1].url.path().starts_with("/api/memory/delete/"));
+    task.abort();
+}
+
 /// Three changes to one page go back in turn, each from where the last left it.
 #[tokio::test]
 async fn ux_chat_29_a_card_undoes_three_changes_to_one_page() {

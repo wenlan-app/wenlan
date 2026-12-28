@@ -1817,7 +1817,10 @@ fn ux_chat_29_the_card_undoes_a_rule_change_only_while_the_rules_read_as_it_left
         let second = make("Name the file.");
         let both = shared(&f);
         let refused = undo(&first).unwrap_err();
-        assert!(matches!(refused, ServerError::Conflict(_)), "{refused}");
+        assert!(
+            matches!(refused, crate::error::ServerError::Conflict(_)),
+            "{refused}"
+        );
         assert_eq!(shared(&f), both);
         undo(&second).unwrap();
         undo(&first).unwrap();

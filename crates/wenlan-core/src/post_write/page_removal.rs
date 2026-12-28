@@ -348,7 +348,7 @@ mod tests {
     #[tokio::test]
     async fn ux_chat_29_undo_archives_a_page_an_ai_added_only_as_it_left_it() {
         let (db, _dir) = test_db().await;
-        let added = |title: &str| crate::post_write::CreateConceptRequest {
+        let added = |title: &str| wenlan_types::requests::CreateConceptRequest {
             title: title.into(),
             content: "Kestrels hover before they stoop.".into(),
             summary: None,

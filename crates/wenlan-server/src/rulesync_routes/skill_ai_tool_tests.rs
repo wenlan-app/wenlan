@@ -193,7 +193,13 @@ fn ux_chat_29_the_card_undoes_the_skill_save_it_shows() {
     let undo = |code: &str| undo_saved_skill(&fixture.setup, code, fixture_skill_renderer).unwrap();
     assert_eq!(undo(&answered.code), Some(()));
     let after = super::tests::tree(&fixture.setup.home);
-    assert!(before.keys().eq(after.keys()), "{after:?}");
+    // Only the empty folders the tools keep skills in may stay behind.
+    assert!(
+        after
+            .iter()
+            .all(|(path, (bytes, _))| before.contains_key(path) || bytes.is_none()),
+        "{after:?}"
+    );
     assert_eq!(undo(&answered.code), None, "once");
 
     let save = |body: &str| {

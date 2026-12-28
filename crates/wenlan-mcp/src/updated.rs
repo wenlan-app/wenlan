@@ -80,6 +80,8 @@ pub enum CardNote {
         source_id: String,
         space: Option<String>,
         updated: bool,
+        /// The same text was saved before, and that copy was kept.
+        existed: bool,
     },
     MovedToSpace {
         space: Option<String>,

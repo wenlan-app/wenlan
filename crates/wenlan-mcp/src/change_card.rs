@@ -444,11 +444,15 @@ impl WenlanMcpServer {
         // Taking back a later change to a page gives it a new version, which
         // an earlier change of the same card then starts from.
         let mut moved = std::collections::HashMap::<String, (i64, i64)>::new();
-        // One undo can take back several lines, as for one rule change that
-        // reached two places.
+        // One rule change that reached two places is two lines and one undo.
+        // Other equal steps are changes made twice, such as a page moved back
+        // and forth, and each is undone.
         let mut tried = Vec::<(UndoStep, Result<(), &'static str>)>::new();
         for (title, step) in steps.into_iter().rev() {
-            if let Some((_, went)) = tried.iter().find(|(known, _)| *known == step) {
+            if let Some((_, went)) = tried
+                .iter()
+                .find(|(known, _)| matches!(step, UndoStep::Rules(_)) && *known == step)
+            {
                 if let Err(why) = went {
                     left.push((title, *why));
                 }

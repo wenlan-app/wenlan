@@ -6406,22 +6406,17 @@ async fn ux_chat_17_router_refuses_ai_tool_answers_without_the_local_mcp_server(
     })
     .to_string();
     let peer = ConnectInfo::<std::net::SocketAddr>("127.0.0.1:50000".parse().unwrap());
-    let cases: [(&str, &str, Option<&str>, bool); 3] = [
-        ("POST", MCP_CALLER_VALUE, None, false),
-        ("GET", MCP_CALLER_VALUE, None, false),
-        (
-            "POST",
-            PERSON_CALLER_VALUE,
-            Some(crate::person_key::test_key()),
-            true,
-        ),
+    let undo = serde_json::json!({"kind": "rule_change", "code": "he3sjn"}).to_string();
+    let person = Some(crate::person_key::test_key());
+    let cases: [(&str, &str, &str, Option<&str>, bool); 5] = [
+        ("POST", "answer", MCP_CALLER_VALUE, None, false),
+        ("GET", "waiting", MCP_CALLER_VALUE, None, false),
+        ("POST", "answer", PERSON_CALLER_VALUE, person, true),
+        ("POST", "undo", MCP_CALLER_VALUE, None, false),
+        ("POST", "undo", PERSON_CALLER_VALUE, person, true),
     ];
-    for (method, caller, key, with_peer) in cases {
-        let uri = if method == "GET" {
-            "/api/rules/personal/ai-tool/waiting"
-        } else {
-            "/api/rules/personal/ai-tool/answer"
-        };
+    for (method, route, caller, key, with_peer) in cases {
+        let uri = format!("/api/rules/personal/ai-tool/{route}");
         let mut request = HttpRequest::builder()
             .method(method)
             .uri(uri)
@@ -6431,10 +6426,10 @@ async fn ux_chat_17_router_refuses_ai_tool_answers_without_the_local_mcp_server(
             request = request.header(PERSON_KEY_HEADER, key);
         }
         let mut request = request
-            .body(Body::from(if method == "GET" {
-                String::new()
-            } else {
-                body.clone()
+            .body(Body::from(match route {
+                "waiting" => String::new(),
+                "undo" => undo.clone(),
+                _ => body.clone(),
             }))
             .unwrap();
         if with_peer {
@@ -6457,7 +6452,7 @@ async fn ux_chat_17_router_refuses_ai_tool_answers_without_the_local_mcp_server(
                 .as_str()
                 .unwrap_or_default()
                 .contains("Only the person's AI tool"),
-            "{method} {caller}: {answer}"
+            "{method} {route} {caller}: {answer}"
         );
     }
 }
