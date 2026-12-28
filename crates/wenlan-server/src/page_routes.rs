@@ -3900,6 +3900,7 @@ pub async fn handle_restore_page_version(
         crate::agent_presence::calling_tool(&headers, None).as_deref(),
     )
     .await?;
+    let newer_facts = facts_newer_than(&db, &page, &earlier.source_memory_ids, &scope).await?;
     let refresh = wenlan_types::requests::RefreshPageRequest {
         organize_space: None,
         organize_run_id: None,
@@ -3943,10 +3944,56 @@ pub async fn handle_restore_page_version(
              that no longer fits, write the page again with this text and a summary that does."
         ));
     }
+    if outcome == wenlan_core::post_write::WriteOutcome::Wrote && !newer_facts.is_empty() {
+        write.warnings.push(format!(
+            "This version was written before {} replaced what it says, so it may state the old \
+             fact again. If the person did not mean that, tell them and correct only that sentence.",
+            newer_facts.join(" and ")
+        ));
+    }
     Ok(Json(wenlan_types::responses::RestorePageVersionResponse {
         restored_from: req.version,
         write,
     }))
+}
+
+/// The facts `page` stands on that replaced one the earlier version stood on,
+/// each as its id and its first words: putting that version back brings the
+/// replaced words back with it, and nothing marks the page as outdated.
+async fn facts_newer_than(
+    db: &wenlan_core::db::MemoryDB,
+    page: &wenlan_types::pages::Page,
+    earlier_sources: &[String],
+    scope: &wenlan_core::read_scope::ReadScope,
+) -> Result<Vec<String>, ServerError> {
+    let gained: Vec<String> = page
+        .source_memory_ids
+        .iter()
+        .filter(|id| !earlier_sources.contains(id))
+        .cloned()
+        .collect();
+    let newer = db.get_memories_by_source_ids_scoped(&gained, scope).await?;
+    Ok(newer
+        .into_iter()
+        .filter(|fact| !fact.pending_revision && fact.on_hold.is_none())
+        .filter(|fact| {
+            fact.supersedes
+                .as_ref()
+                .is_some_and(|old| earlier_sources.contains(old))
+        })
+        .map(|fact| {
+            let words = fact
+                .content
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            let mut short: String = words.chars().take(200).collect();
+            if short.len() < words.len() {
+                short.push('…');
+            }
+            format!("{} (\"{short}\")", fact.source_id)
+        })
+        .collect())
 }
 
 fn restore_version_error(
