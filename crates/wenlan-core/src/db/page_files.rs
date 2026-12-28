@@ -64,19 +64,16 @@ impl MemoryDB {
         let names: Vec<String> = files
             .iter()
             .filter_map(|file| file.path.split(['/', '\\']).rfind(|step| !step.is_empty()))
-            .map(str::to_ascii_lowercase)
+            .map(str::to_lowercase)
             .collect();
-        let names = serde_json::to_string(&names)?;
         let conn = self.conn.lock().await;
         let mut rows = conn
             .query(
                 "SELECT id, title, content FROM pages
                  WHERE status = 'active' AND id <> ?1 AND (content LIKE '%[!material]%'
-                   OR ((content LIKE '%`/%' OR content LIKE '%`~/%' OR content LIKE '%`_:%')
-                     AND EXISTS (SELECT 1 FROM json_each(?2)
-                                 WHERE instr(lower(content), value) > 0)))
+                   OR content LIKE '%`/%' OR content LIKE '%`~/%' OR content LIKE '%`_:%')
                  ORDER BY last_modified DESC, id",
-                libsql::params![page_id, names],
+                libsql::params![page_id],
             )
             .await
             .map_err(sql)?;
@@ -88,6 +85,14 @@ impl MemoryDB {
                 content: row.get(2).map_err(sql)?,
             });
         }
+        drop(rows);
+        // Reading that much text must not keep others from the library.
+        drop(conn);
+        out.retain(|page| {
+            // A table writes a `|` in a name as `\|`.
+            let text = page.content.to_lowercase().replace("\\|", "|");
+            text.contains("[!material]") || names.iter().any(|name| text.contains(name))
+        });
         Ok(out)
     }
 

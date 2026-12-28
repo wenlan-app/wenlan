@@ -35,6 +35,7 @@ describe("materialCards", () => {
     for (const block of ["- ```sh\n  `/f/a`\n  ```", "```x``` and more", "````md\n```js\n`/f/a`\n````", "    `/f/a`"]) {
       expect(withNewPath(`${block}\n\nSee \`/f/a\`.`, "/f/a", "/g/a")).toBe(`${block}\n\nSee \`/g/a\`.`);
     }
+    expect(withNewPath("See `/f/a\nb`.", "/f/a b", "/g/a")).toBe("See `/g/a`.");
     const table = "| A |\n| --- |\n| `/f/a\\|b` |\n\nIn `/f/a|b`.";
     expect(withNewPath(table, "/f/a|b", "/g/c|d")).toBe("| A |\n| --- |\n| `/g/c\\|d` |\n\nIn `/g/c|d`.");
   });

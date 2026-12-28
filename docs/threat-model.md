@@ -145,8 +145,10 @@ finding; changing them is a product decision for the maintainer.
   (`app/src/page_attachments.rs`). Accepted by the maintainer on 2026-12-25.
 - Opening or reading a page makes the daemon look at the files it names by full
   path: anything on a material card, pictures, videos and sounds anywhere in the
-  text. It keeps a size, a date and a fingerprint of what is there, never on a
-  network share, and never sends a file's content to an AI tool
+  text. It keeps a file's size, date and fingerprint, and the names and sizes of
+  what is in a folder. It never sends a file's content to an AI tool, only its
+  state and the names that changed. A path that itself starts at a server
+  (`\\server`, `//server`) is refused; a share that is already mounted is not
   (`crates/wenlan-core/src/page_files.rs`).
 
 ## Which changes wait for the maintainer

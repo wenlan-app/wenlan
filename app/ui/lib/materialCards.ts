@@ -284,7 +284,8 @@ export function withNewPath(content: string, from: string, to: string): string |
       if (name === "Table") table = true;
       if (name !== "InlineCode") return;
       const [start, end] = [node.firstChild!.to, node.lastChild!.from];
-      const written = content.slice(start, end);
+      // One that wraps over two lines reads as if it had a space there.
+      const written = content.slice(start, end).replace(/\r?\n/g, " ");
       // A `|` in a table cell is written `\|`.
       if ((table ? written.replace(/\\\|/g, "|") : written).trim() !== from) return;
       moved += content.slice(done, start) + (table ? to.replace(/\|/g, "\\|") : to);
