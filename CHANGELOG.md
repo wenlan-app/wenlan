@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.24.6](https://github.com/wenlan-app/wenlan/compare/v0.24.5...v0.24.6) (2026-12-28)
+
+
+### Features
+
+* **pages:** material cards that notice when their file changed or is gone ([#2103](https://github.com/wenlan-app/wenlan/issues/2103)) ([755c23a](https://github.com/wenlan-app/wenlan/commit/755c23a0c44955af40293f64fc4c6c65460b5008))
+* **pages:** name saved links a page leaves out of its sources ([008af6b](https://github.com/wenlan-app/wenlan/commit/008af6bededcaae1759586b38835daf72c11f383))
+* **pages:** say when a saved page leaves out sources it links to ([#2098](https://github.com/wenlan-app/wenlan/issues/2098)) ([008af6b](https://github.com/wenlan-app/wenlan/commit/008af6bededcaae1759586b38835daf72c11f383))
+* **pages:** sound files can go in a page ([#2109](https://github.com/wenlan-app/wenlan/issues/2109)) ([5d810dd](https://github.com/wenlan-app/wenlan/commit/5d810ddd83d7f90e72ff918e58d606fa3229c7d9))
+* **rules:** a clearer question for rule changes, and up to 5 lines out without asking ([#2106](https://github.com/wenlan-app/wenlan/issues/2106)) ([ecb2fb3](https://github.com/wenlan-app/wenlan/commit/ecb2fb3504442e9448d19f47c6954f436da2f42e))
+* **rules:** approving one waiting rule change no longer breaks the next ([#2116](https://github.com/wenlan-app/wenlan/issues/2116)) ([6b3ed8c](https://github.com/wenlan-app/wenlan/commit/6b3ed8c1ba639510bc27d16e92ee408150cd4577))
+
+
+### Bug Fixes
+
+* **core:** the library opens again when something was saved before the search model loaded ([#2144](https://github.com/wenlan-app/wenlan/issues/2144)) ([2ee1fb2](https://github.com/wenlan-app/wenlan/commit/2ee1fb2f5f33c88d821c18411ab3f453cbd6d691))
+* **dev-channel:** remove main's old build folder instead of moving it ([#2123](https://github.com/wenlan-app/wenlan/issues/2123)) ([cb37504](https://github.com/wenlan-app/wenlan/commit/cb375048ec50c983cb53b046f3be6f62c2d1fa9a))
+* **growth:** a memory with nothing new, or off the subject, leaves the page alone ([#2124](https://github.com/wenlan-app/wenlan/issues/2124)) ([1ee6f05](https://github.com/wenlan-app/wenlan/commit/1ee6f05c2aabd399573911a74069e5c45ddebdf9))
+* **mcp:** a hand edit of one rule in a tool's file is asked about in the box ([#2142](https://github.com/wenlan-app/wenlan/issues/2142)) ([f25818d](https://github.com/wenlan-app/wenlan/commit/f25818dabb49369b64e5c82b2ea0a04a1a468b70))
+* **mcp:** after a yes in the question box the AI tool is told the person said yes ([#2133](https://github.com/wenlan-app/wenlan/issues/2133)) ([670bcbb](https://github.com/wenlan-app/wenlan/commit/670bcbb92bbe22f416fa12548d712bf8b7680dbb))
+* **mcp:** after an answer in the question box the AI tool is told one thing ([#2135](https://github.com/wenlan-app/wenlan/issues/2135)) ([312dcd3](https://github.com/wenlan-app/wenlan/commit/312dcd3387f00ee2925bafa82e47890a08263932))
+* **mcp:** AI tools keep a page's own layout, a card is one option ([#2132](https://github.com/wenlan-app/wenlan/issues/2132)) ([ada431b](https://github.com/wenlan-app/wenlan/commit/ada431bd82793b7ca7e81922614e9d1607f875fa))
+* **mcp:** listing read-when-needed rules no longer sends every full text ([#2118](https://github.com/wenlan-app/wenlan/issues/2118)) ([bc8cffb](https://github.com/wenlan-app/wenlan/commit/bc8cffb2853bc25cc1fc14751ac5080a2d1af55a))
+* **product-check:** bring back a missing test browser before the web walk ([#2100](https://github.com/wenlan-app/wenlan/issues/2100)) ([d75a2e9](https://github.com/wenlan-app/wenlan/commit/d75a2e93aa0db35f0dc060e86aa62faf61b12e05))
+* **rules:** a rule line with a tab no longer leaves all saved rules unreadable ([#2140](https://github.com/wenlan-app/wenlan/issues/2140)) ([2c11aba](https://github.com/wenlan-app/wenlan/commit/2c11abae2d9a07c2850faca414b6e34b0d18f7bb))
+* **rules:** Enter alone never approves a rule change, and hidden text is never asked about ([#2125](https://github.com/wenlan-app/wenlan/issues/2125)) ([372c4f2](https://github.com/wenlan-app/wenlan/commit/372c4f2d71e0999442c2e8c7029dc297769628c6))
+* say which vault notes a Git conflict holds, and where chat-checked pages go ([#2108](https://github.com/wenlan-app/wenlan/issues/2108)) ([880f933](https://github.com/wenlan-app/wenlan/commit/880f933b7c2ebe4a5a88d6841b37f0e984c6b88a))
+* **skills:** a removed skill can be shared again under the same name ([#2111](https://github.com/wenlan-app/wenlan/issues/2111)) ([ab8eb33](https://github.com/wenlan-app/wenlan/commit/ab8eb334aa323db8630728f4ce4c39da833043c8))
+* **skills:** removing a saved skill leaves your own copy in its tool ([#2093](https://github.com/wenlan-app/wenlan/issues/2093)) ([913e44a](https://github.com/wenlan-app/wenlan/commit/913e44a67c1ea309e2b540ba7c8388cd8132c089))
+* **steep:** a new memory only adds text to a page, never rewrites it ([#2101](https://github.com/wenlan-app/wenlan/issues/2101)) ([88efdaa](https://github.com/wenlan-app/wenlan/commit/88efdaa8e4d35f8ad02d627db7a5cadb04aea89c))
+* **steep:** an open question no longer replaces a settled decision ([#2104](https://github.com/wenlan-app/wenlan/issues/2104)) ([9e8cf7c](https://github.com/wenlan-app/wenlan/commit/9e8cf7c6ec932a9b211ed08fdd016c9495199e83))
+
 ## [0.24.5](https://github.com/wenlan-app/wenlan/compare/v0.24.4...v0.24.5) (2026-12-27)
 
 
