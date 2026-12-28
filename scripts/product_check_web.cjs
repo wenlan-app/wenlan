@@ -87,26 +87,43 @@ async function settled(page, what) {
   patience -= Date.now() - start;
 }
 
+// The one list of Spaces, folders and pages stands in the sidebar; its last row, More, opens
+// in place and holds the filter, the pages in no row and All Spaces (UX-FIND-4). It is there
+// only once the pages are read, not while loading or after an error.
+async function openMore(page) {
+  const more = page.locator("nav .notes-inventory-more");
+  await more.waitFor({ timeout: 20000 });
+  if (await more.getAttribute("aria-expanded") !== "true") await more.click({ timeout: 20000 });
+  return page.locator("nav [data-sidebar-more]");
+}
+
+// Opens a page from the sidebar by its title, wherever it lies, through the filter.
+async function openPage(page, title) {
+  const more = await openMore(page);
+  const filter = more.locator("input");
+  await filter.fill(title, { timeout: 20000 });
+  await more.getByText(title, { exact: true }).first().click({ timeout: 20000 });
+  await page.getByRole("heading", { name: title, exact: true }).first().waitFor({ timeout: 20000 });
+  await filter.fill("");
+}
+
 // Opens a screen from the sidebar and waits until it is really there: its row is
 // the current one, the network is quiet and the main area shows text. Throws if
-// not. Plugins and Connectors are tabs beside Skills, Spaces is the last row
-// under the Spaces, and Graph opens from the top of the folder tree (UX-FIND-4).
+// not. Plugins and Connectors are tabs beside Skills, All Spaces is the last row
+// under More, and Graph opens from the heading Pages, which is no screen of its own.
 async function nav(page, label) {
   const tab = ["Plugins", "Skills", "Connectors"].includes(label);
-  const row = label === "Spaces" ? page.locator("nav .notes-new-sidebar-space-list button").last()
-    : page.locator("nav").getByRole("button", { name: tab ? "Skills" : label === "Graph" ? "Pages" : label, exact: true }).first();
-  await row.click({ timeout: 20000 });
-  if (label === "Pages" || label === "Graph") {
-    // Pages opens the page read last, whose own Recent row is then the current one: look for the folder tree.
-    // Its list is there only once the pages are read, not while loading or after an error.
-    await page.locator(".wiki-workspace-directory ul").first().waitFor({ state: "attached", timeout: 20000 });
-  } else {
-    await row.and(page.locator("[aria-current=page]")).waitFor({ timeout: 20000 });
-  }
-  if (label === "Graph") {
-    await page.locator("main").getByRole("button", { name: "Graph", exact: true }).first().click({ timeout: 20000 });
+  if (label === "Pages") {
+    await openMore(page);
+  } else if (label === "Graph") {
+    await page.locator("nav").getByRole("button", { name: "Graph", exact: true }).click({ timeout: 20000 });
     // The drawn map: loading, empty and error screens carry the same test id without this class.
     await page.locator(".atlas-canvas[data-testid=atlas-view]").waitFor({ timeout: 20000 });
+  } else {
+    const row = label === "Spaces" ? (await openMore(page)).getByRole("button", { name: "All Spaces", exact: true })
+      : page.locator("nav").getByRole("button", { name: tab ? "Skills" : label, exact: true }).first();
+    await row.click({ timeout: 20000 });
+    await row.and(page.locator("[aria-current=page]")).waitFor({ timeout: 20000 });
   }
   if (tab) await page.getByRole("tab", { name: label, exact: true }).click({ timeout: 20000 });
   await page.waitForLoadState("networkidle", { timeout: 20000 }).catch(() => {});
@@ -214,22 +231,24 @@ function anotherBrowser() {
     } catch (e) {
       out.skills = { error: clean(e) };
     }
-    // Recent holds the last three pages opened (UX-FIND-4).
+    // Recent holds the last three pages opened (UX-FIND-4), without those still open in a tab.
     if (pages.length) {
       try {
         for (const t of pages) {
-          await nav(page, "Pages");
-          await page.getByText(t, { exact: true }).first().click({ timeout: 20000 });
-          await page.getByRole("heading", { name: t, exact: true }).first().waitFor({ timeout: 20000 });
+          await openPage(page, t);
           await settled(page, "a page");
         }
         await shot("recent");
         const listed = await page.evaluate(() => {
           const g = document.querySelector("[role=group].notes-recent-pages");
-          return g ? [...g.querySelectorAll("button")].map((b) => b.getAttribute("aria-label") || "") : null;
+          return g ? [...g.querySelectorAll(".notes-recent-page")].map((b) => b.getAttribute("aria-label") || "") : null;
         });
+        const closed = [];
+        for (const t of pages) {
+          if (!await page.getByRole("button", { name: "Close " + t, exact: true }).count()) closed.push(t);
+        }
         out.recent = listed === null ? { found: false } :
-          { found: true, opened: pages.length, rows: listed.length, shown: pages.slice(-3).filter((t) => listed.includes(t)).length };
+          { found: true, opened: closed.length, rows: listed.length, shown: closed.slice(-3).filter((t) => listed.includes(t)).length };
       } catch (e) {
         out.recent = { error: clean(e) };
       }
@@ -308,10 +327,7 @@ function anotherBrowser() {
       }
     };
     if (pages.length) {
-      await reopened("a doc", async () => {
-        await nav(page, "Pages");
-        await page.getByText(pages[0], { exact: true }).first().click({ timeout: 20000 });
-      }, pages[0]);
+      await reopened("a doc", () => openPage(page, pages[0]), pages[0]);
     }
     // A registered Space (named by the CLI), so a suggested one is never opened.
     const spaces = (arg("--spaces") || "").split("\n").filter(Boolean);
@@ -375,7 +391,7 @@ function anotherBrowser() {
         icons.push({ name, size });
       }
       await page.evaluate(() => { document.documentElement.style.zoom = ""; });
-      const rows = await page.evaluate(() => [...document.querySelectorAll("[role=group].notes-recent-pages button")].map((b) => {
+      const rows = await page.evaluate(() => [...document.querySelectorAll(".notes-recent-pages .notes-recent-page")].map((b) => {
         const title = b.getAttribute("aria-label") || "";
         const text = b.innerText.trim();
         return { title, extra: text !== title ? text.replace(title, "").trim() : "" };
