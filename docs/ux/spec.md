@@ -974,6 +974,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   version undoes it. A restore is never refused because sources no longer back
   the old text; those citations are marked as weak. The Lock still holds: a
   locked page still waits as a card.
+  You can delete a page you wrote from its menu in Wenlan or by typing
+  `wenlan pages delete` in your own terminal and answering yes; it goes to
+  Archived pages and can be undone. An AI tool, a pipe or `--yes` cannot. Test
+  `ux_who_2_in_the_persons_terminal_their_own_page_can_be_deleted`.
   A page you set to follow another page is the same standing ask: when that
   page changes, the AI tool brings yours in line, your sentences included,
   and restoring an earlier version undoes it; a locked page waits as a card.
