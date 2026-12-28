@@ -271,14 +271,13 @@ export const CodeMirrorMarkdownEditor = forwardRef<
       exportState() {
         const view = viewRef.current;
         if (!view) return null;
-        if (
-          actionsBlocked(view) || searchPanelOpen(view.state) || openCellEditor(view) ||
-          view.dom.querySelector("[aria-expanded=true]") || document.querySelector(".cm-link-menu")
-        ) return "busy";
-        const { anchor, head, empty } = view.state.selection.main;
-        // Selected text has its own small menu.
-        if (!empty) return "busy";
+        const { anchor, head } = view.state.selection.main;
         return { selection: { anchor, head }, history: view.state.toJSON({ history: historyField }).history };
+      },
+      isBusy(): boolean {
+        const view = viewRef.current;
+        return !view || actionsBlocked(view) || !view.state.selection.main.empty || searchPanelOpen(view.state)
+          || !!openCellEditor(view) || !!view.dom.querySelector("[aria-expanded=true]") || !!document.querySelector(".cm-link-menu");
       },
       selectText(text): boolean {
         const view = viewRef.current;
