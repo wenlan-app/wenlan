@@ -24950,6 +24950,16 @@ impl MemoryDB {
             .iter()
             .filter(|c| !new_keys.contains(&(c.source_kind.as_str(), c.locator.as_str())))
         {
+            // Still cited, only not one this page's readers can open: a memory
+            // of another Space. It stays one of the page's sources, or the next
+            // write would leave it out for good.
+            if citations.iter().any(|kept| kept.locator == dropped.locator)
+                && Self::resolve_memory_space(conn, &dropped.locator)
+                    .await?
+                    .is_some_and(|other| other != space)
+            {
+                continue;
+            }
             let dst_kind = if dropped.source_kind == "memory" {
                 "memory"
             } else {
