@@ -1427,10 +1427,12 @@ and wait for evidence that people need them.
   The rule text was written by AI. Owner words: 「Sounds good, let's go build, you as the lead」(2026-12-16).
   Tests `ux_chat_22_open_item_addresses_match_core` and `ux_chat_16_updated_plain_text_describes_only_the_change`.
 - **UX-CHAT-23** `shipped` Facts a chat saves before the work has a Space do
-  not stay behind. The handoff that makes the Space names what that chat saved
-  in no Space, and saving one of them again for the Space moves it instead of
-  making a second copy. A fact that a page cites, one that waits for you, and
-  one meant for a Space other people read are never moved this way.
+  not stay behind. The handoff that makes the Space names what the AI tool saved
+  in no Space since it started, and saving one of them again for that Space moves
+  it instead of making a second copy. Preferences, facts that wait for you, and
+  facts the tool put on a page stay where they are. Tests
+  `only_what_still_stands_is_offered_and_moved`,
+  `the_handoff_that_makes_a_space_names_what_was_saved_outside_it`.
 
 ## The big map
 
