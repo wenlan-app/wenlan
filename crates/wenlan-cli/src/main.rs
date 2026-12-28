@@ -512,7 +512,26 @@ fn instead_of(name: &str) -> Option<&'static str> {
 
 /// The tip for a name in [`instead_of`], typed as the command itself.
 fn with_tip_instead(mut error: clap::Error, commands: &clap::Command) -> clap::Error {
-    use clap::error::{ContextKind, ContextValue};
+    use clap::error::{ContextKind, ContextValue, ErrorKind};
+    // `wenlan pages show Trip`, or a title of several words with no quotes.
+    let after_a_title = matches!(
+        error.get(ContextKind::PriorArg),
+        Some(ContextValue::String(prior)) if prior == "[QUERY]"
+    );
+    if error.kind() == ErrorKind::ArgumentConflict
+        && after_a_title
+        && error.get(ContextKind::InvalidSubcommand).is_some()
+        && error.to_string().contains("Usage: wenlan pages")
+    {
+        error.insert(
+            ContextKind::Suggested,
+            ContextValue::StyledStrs(vec![
+                "`wenlan pages <TITLE>` opens a page; put quotes around a title of several words."
+                    .into(),
+            ]),
+        );
+        return error;
+    }
     let Some(ContextValue::String(name)) = error.get(ContextKind::InvalidSubcommand) else {
         return error;
     };

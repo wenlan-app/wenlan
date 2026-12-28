@@ -21,6 +21,8 @@ pub async fn run(
     effective_space: Option<String>,
     agent_name: Option<&str>,
 ) -> Result<()> {
+    // `-` is what a script writes for "read what is piped in".
+    let text = text.filter(|text| text != "-");
     let content = match (text, file) {
         (Some(t), None) => t,
         (None, Some(p)) => {

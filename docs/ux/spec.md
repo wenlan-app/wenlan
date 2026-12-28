@@ -6020,7 +6020,6 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
   `ux_cli_4_connect_failure_line_for_each_chain_send_builds`,
   `ux_cli_4_a_bare_or_only_named_transport_error_gets_the_generic_line`,
   `ux_cli_4_an_error_that_is_not_a_connect_failure_keeps_its_chain`,
-  `ux_cli_4_a_proxy_does_not_hide_a_wenlan_that_runs`,
   `ux_cli_4_only_the_daemons_own_failure_on_a_full_disk_is_about_the_disk`,
   `ux_cli_4_a_file_that_does_not_fit_names_the_full_disk`,
   `ux_cli_4_a_pages_folder_that_takes_no_file_is_noticed`,
@@ -6028,6 +6027,8 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
   `ux_cli_4_a_wenlan_that_stops_midway_is_not_a_transport_error`,
   `ux_cli_4_a_command_wenlan_does_not_have_names_the_one_that_does_it`,
   `ux_cli_4_a_damaged_settings_file_is_named`,
+  `ux_cli_4_a_dash_captures_what_is_piped_in`,
+  `ux_cli_4_a_proxy_does_not_hide_a_wenlan_that_runs`,
   `ux_cli_4_status_says_when_search_has_no_model`,
   `ux_cli_4_connected_folders_are_listed_with_what_is_wrong`,
   `ux_cli_4_another_program_on_the_port_is_named_and_a_capture_is_kept` and
