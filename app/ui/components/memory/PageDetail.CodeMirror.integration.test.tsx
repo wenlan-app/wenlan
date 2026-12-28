@@ -424,6 +424,31 @@ describe("PageDetail with the real MarkdownEditor and CodeMirror", () => {
     await waitFor(() => expect(screen.queryByText("Another page already has this title. Choose a different title.")).toBeNull());
   });
 
+  it.each([
+    ["saved", "{Enter}"],
+    ["cancelled", "{Escape}"],
+  ])("opens the page for writing again after a rename is %s, so a click puts the caret where it lands", async (_how, key) => {
+    tauriMocks.renamePage.mockImplementation(async (id: string, title: string, expectedVersion: number) => {
+      tauriMocks.getPage.mockResolvedValue({ ...PAGE, title, version: expectedVersion + 1 });
+      return { id, title, version: expectedVersion + 1, links_updated: 0, links_pending_review: 0, links_not_updated: 0 };
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={client}>
+        <PageDetail pageId={PAGE.id} initialMode="edit" onBack={vi.fn()} onMemoryClick={vi.fn()} onPageClick={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("textbox", { name: "Page editor" });
+
+    await user.click(screen.getByRole("button", { name: "Rename page" }));
+    await user.type(await screen.findByRole("textbox", { name: "Page title" }), ` two${key}`);
+
+    expect(await screen.findByRole("textbox", { name: "Page editor" })).not.toHaveFocus();
+    expect(screen.getByRole("button", { name: "Rename page" })).toHaveFocus();
+    expect(tauriMocks.updatePage).not.toHaveBeenCalled();
+  });
+
   it("keeps the page line when the title is the document's own first heading", async () => {
     // Earlier tests here open the same page: start with no recorded visit.
     localStorage.clear();

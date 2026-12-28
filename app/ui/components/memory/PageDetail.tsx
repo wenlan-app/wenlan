@@ -1728,15 +1728,6 @@ export default function PageDetail({
     },
   });
 
-  const wasRenamingRef = useRef(false);
-  useLayoutEffect(() => {
-    if (renaming) wasRenamingRef.current = true;
-    if (renaming || renameMutation.isPending || !wasRenamingRef.current) return;
-    wasRenamingRef.current = false;
-    // The title field had the focus and is gone: the title takes it back.
-    if (document.activeElement === document.body) titleButtonRef.current?.focus({ preventScroll: true });
-  }, [renaming, renameMutation.isPending]);
-
   const redistillMutation = useMutation({
     mutationFn: (id: string) => redistillPage(id),
     onSuccess: (result, id) => {
@@ -2139,6 +2130,21 @@ export default function PageDetail({
     if (storedActionRef.current) return;
     await flushEditor();
   };
+
+  // The page whose title is being typed in a field of its own, and whether its
+  // text was open for writing before that.
+  const renameFormRef = useRef<{ pageId: string; returnToEditor: boolean } | null>(null);
+  useLayoutEffect(() => {
+    if (renaming || titleRenamePending || renameMutation.isPending) return;
+    const form = renameFormRef.current;
+    renameFormRef.current = null;
+    if (form?.pageId !== pageId) return;
+    if (form.returnToEditor && !editing) void beginEditing(true);
+    // The field had the focus and is gone: the title takes it back.
+    if (document.activeElement === document.body) titleButtonRef.current?.focus({ preventScroll: true });
+    // Runs when the field closes; beginEditing reads the page of that moment.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [renaming, titleRenamePending, renameMutation.isPending]);
 
   const requestToggleCanvas = async () => {
     if (canvasSwitchPendingRef.current || titleRenamePendingRef.current) return;
@@ -2936,6 +2942,7 @@ export default function PageDetail({
 
   const startRename = () => {
     if (!canRenamePage || renaming || renameDisabled) return;
+    renameFormRef.current = { pageId: page.id, returnToEditor: false };
     renameAttemptRef.current += 1;
     setRenameTitle(page.title);
     setRenameExpectedVersion(page.version);
@@ -2959,6 +2966,7 @@ export default function PageDetail({
     const attempt = ++renameAttemptRef.current;
     titleRenamePendingRef.current = true;
     setTitleRenamePending(true);
+    renameFormRef.current = { pageId: originPageId, returnToEditor: true };
     const ownsEditorAttempt = () => mountedRef.current &&
       activePageIdRef.current === originPageId &&
       activeEditorSessionRef.current === originSession &&
