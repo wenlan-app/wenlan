@@ -5224,6 +5224,12 @@ fn pick<'a>(base: &str, ours: &'a str, theirs: &'a str) -> Option<&'a str> {
 /// The nearest version both `a` and `b` come from (one of the two when the
 /// other comes from it): no other such version comes after it.
 fn common_base<'a, T: version::Versioned>(versions: &'a [T], a: &'a T, b: &'a T) -> Option<&'a T> {
+    common_bases(versions, a, b).into_iter().next()
+}
+
+/// Every such version: more than one when both sides already put the same
+/// versions together.
+fn common_bases<'a, T: version::Versioned>(versions: &'a [T], a: &'a T, b: &'a T) -> Vec<&'a T> {
     let by_sha: HashMap<&str, &T> = versions
         .iter()
         .map(|version| (version.sha(), version))
@@ -5253,8 +5259,9 @@ fn common_base<'a, T: version::Versioned>(versions: &'a [T], a: &'a T, b: &'a T)
         .collect();
     common
         .into_iter()
-        .find(|sha| !earlier.contains(sha))
-        .and_then(|sha| by_sha.get(sha).copied())
+        .filter(|sha| !earlier.contains(sha))
+        .filter_map(|sha| by_sha.get(sha).copied())
+        .collect()
 }
 
 fn base_of<'a>(

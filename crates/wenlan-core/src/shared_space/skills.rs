@@ -31,7 +31,7 @@ use super::rules::{
     MAX_BYTES,
 };
 use super::version::{head_of, is_lost, sha256_hex, write_version_under, SKILLS_DIR};
-use super::{common_base, share_settings_at, Scope, ShareSettings, LIBRARY_KEY};
+use super::{common_base, common_bases, share_settings_at, Scope, ShareSettings, LIBRARY_KEY};
 use crate::db::MemoryDB;
 use crate::error::WenlanError;
 use crate::rulesync_skill::{preview, skill_name};
@@ -321,8 +321,10 @@ fn join(name: &str, versions: &[RuleVersion], edits: &[&RuleVersion]) -> Option<
     let (newest, others) = edits.split_first()?;
     let mut all = files(newest)?;
     for other in others {
-        let base = common_base(versions, newest, other)?;
-        all = joined(&files(base)?, &all, &files(other)?);
+        let bases = common_bases(versions, newest, other).into_iter();
+        let bases: Vec<SkillTexts> = bases.map(files).collect::<Option<_>>()?;
+        let other = files(other)?;
+        all = joined(&files_before(&bases, &all, &other), &all, &other);
     }
     let text = serde_json::to_string(&all).ok()?;
     let files = all
@@ -330,6 +332,24 @@ fn join(name: &str, versions: &[RuleVersion], edits: &[&RuleVersion]) -> Option<
         .map(|(path, text)| (path.into(), text.into_bytes()));
     preview(name, &files.collect()).ok()?;
     (text.len() <= MAX_BYTES).then(|| that_joins(edits, text))
+}
+
+/// The files both sides started from. With several versions to start from,
+/// only what all of them held is known to be the file before: nobody took out
+/// one that only some had. A text both sides changed may still be told from one.
+fn files_before(bases: &[SkillTexts], newest: &SkillTexts, other: &SkillTexts) -> SkillTexts {
+    let mut before = SkillTexts::new();
+    for (path, text) in bases.iter().flatten() {
+        let all = bases.iter().all(|base| base.get(path) == Some(text));
+        let from_this = || {
+            let (new, old) = (newest.get(path)?, other.get(path)?);
+            (new != text && old != text).then(|| merge3(text, new, old))?
+        };
+        if all || from_this().is_some() {
+            before.entry(path.clone()).or_insert_with(|| text.clone());
+        }
+    }
+    before
 }
 
 /// `newest` and `other`, both edits of `base`, as one skill.
@@ -359,8 +379,8 @@ fn joined(base: &SkillTexts, newest: &SkillTexts, other: &SkillTexts) -> SkillTe
         }
         if let Some(text) = beside {
             let taken = |name: &String| {
-                let held = newest.get(name).or(other.get(name));
-                held.is_some_and(|held| held != text)
+                let held = [newest.get(name), other.get(name)];
+                held.into_iter().flatten().any(|held| held != text)
             };
             all.insert(beside_name(path, text, taken), text.clone());
         }

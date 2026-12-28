@@ -403,6 +403,54 @@ fn a_kept_text_never_takes_the_place_of_another() {
     let all = joined(&base, &newest, &other);
     assert_eq!((all.len(), all[&beside].as_str()), (3, "edited since"));
     assert!(all.values().any(|text| text == "mine"));
+    // Nor when the other side holds one, whichever is the newest.
+    let newest = SkillTexts::from([own("SKILL.md", "theirs")]);
+    let other = SkillTexts::from([own("SKILL.md", "mine"), own(&beside, "edited since")]);
+    for (newest, other) in [(&newest, &other), (&other, &newest)] {
+        let base = SkillTexts::from([own("SKILL.md", "s"), own(&beside, "theirs")]);
+        let all = joined(&base, newest, other);
+        for text in ["theirs", "mine", "edited since"] {
+            assert!(all.values().any(|held| held == text), "{text}: {all:?}");
+        }
+    }
+}
+
+#[test]
+fn a_file_only_one_of_two_same_named_skills_had_is_no_file_taken_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let late = tempfile::tempdir().unwrap();
+    let mut mac = Computer::new(dir.path(), "mac");
+    let mut pc = Computer::new(late.path(), "pc");
+    let own = |path: &str, text: &str| (path.to_owned(), text.to_owned());
+    let mut write = |it: &mut Computer, files: SkillTexts| {
+        it.skills.travel.insert("notes".into(), files);
+        it.look();
+    };
+    write(
+        &mut mac,
+        SkillTexts::from([own("SKILL.md", "m"), own("a.md", "a")]),
+    );
+    write(
+        &mut pc,
+        SkillTexts::from([own("SKILL.md", "p"), own("b.md", "b")]),
+    );
+    // Each sees the other's skill, and is edited before the edits meet.
+    copy(dir.path(), late.path());
+    copy(late.path(), dir.path());
+    write(
+        &mut mac,
+        SkillTexts::from([own("SKILL.md", "m2"), own("a.md", "a")]),
+    );
+    write(
+        &mut pc,
+        SkillTexts::from([own("SKILL.md", "p2"), own("b.md", "b")]),
+    );
+    copy(late.path(), dir.path());
+    mac.sync(true);
+    let all = &mac.skills.travel["notes"];
+    for text in ["m2", "p2", "a", "b"] {
+        assert!(all.values().any(|held| held == text), "{text}: {all:?}");
+    }
 }
 
 #[test]
