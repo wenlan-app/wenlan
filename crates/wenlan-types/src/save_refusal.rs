@@ -42,8 +42,9 @@ pub fn link_saved_elsewhere(space: Option<&str>) -> String {
 
 const LINK_ELSEWHERE_FOR_TOOLS: &str = "This link is already saved somewhere else in Wenlan, which keeps one copy of a link, so nothing was changed. Ask the person which Space it is in, then save it again with that Space.";
 
-/// No MCP tool makes a Space, so an AI tool is told the two ways there are.
-const SPACE_UNKNOWN_FOR_TOOLS: &str = "No Space has that name, so nothing was saved. If you meant an existing one, use its exact name. If the user wants a new one, run `wenlan spaces add \"NAME\"` in a terminal, or ask them to make it in Wenlan, then send this again. Leave space out only if the user agrees to save it outside any Space.";
+/// Only a handoff makes a Space from an AI tool, so the tool is told that and
+/// the person's ways.
+const SPACE_UNKNOWN_FOR_TOOLS: &str = "No Space has that name, so nothing was saved. If you meant an existing one, use its exact name. If the user wants a new one, a handoff with that `space` makes it, and so does `wenlan spaces add \"NAME\"` in a terminal; then send this again. Leave space out only if the user agrees to save it outside any Space.";
 
 /// The fixed words an AI tool is told when `reason` is one of the refusals here.
 pub fn for_tools(reason: &str) -> Option<String> {

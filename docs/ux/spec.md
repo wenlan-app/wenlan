@@ -1435,6 +1435,10 @@ and wait for evidence that people need them.
   `only_what_still_stands_is_offered_and_moved`,
   `a_memory_that_changed_since_is_not_moved`,
   `the_handoff_that_makes_a_space_names_what_was_saved_outside_it`.
+- **UX-CHAT-24** `shipped` Asked where the work stands, an AI tool also gets
+  what was saved in that Space after the last handoff, newest first and at most
+  five, and is told that the handoff is the older of the two. Test
+  `a_brief_names_what_was_saved_after_it`.
 
 ## The big map
 

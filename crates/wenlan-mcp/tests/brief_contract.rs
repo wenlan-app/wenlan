@@ -267,6 +267,64 @@ async fn no_topic_reads_only_the_complete_brief_and_preserves_versions() {
     assert!(!text.contains("Related Context"));
 }
 
+/// The Brief says 19 June; a later chat saved 26 June and handed off nothing.
+#[tokio::test]
+async fn a_brief_names_what_was_saved_after_it() {
+    let mock = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/brief"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(ready_response(None)))
+        .mount(&mock)
+        .await;
+    let saved = |id: &str, content: &str, created_at: i64, is_archived: bool| {
+        serde_json::json!({
+            "source_id": id, "title": content, "source": "memory", "url": null,
+            "chunk_count": 1, "last_modified": created_at, "summary": null,
+            "memory_type": "decision", "space": "wenlan", "source_agent": "codex",
+            "confidence": 0.7, "confirmed": false, "stability": null, "pinned": false,
+            "created_at": created_at, "content": content, "is_archived": is_archived
+        })
+    };
+    let written = 1_785_196_800;
+    Mock::given(method("POST"))
+        .and(path("/api/memory/list"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "memories": [
+                saved("mem_new", "The concert is on\n26 June", written + 60, false),
+                saved("mem_replaced", "The concert is on 25 June", written + 30, true),
+                saved("mem_before", "The concert is on 19 June", written - 60, false),
+            ]
+        })))
+        .mount(&mock)
+        .await;
+    let read = |item: Option<&str>| {
+        let server = make_server(&mock);
+        let item = item.map(str::to_string);
+        async move {
+            let result = server
+                .brief_impl(BriefParams {
+                    offset: None,
+                    session: None,
+                    topic: None,
+                    item,
+                    space: Some("wenlan".into()),
+                })
+                .await
+                .expect("brief reads");
+            text_of(&result).to_string()
+        }
+    };
+    let text = read(None).await;
+    let newer = text
+        .find("The concert is on 26 June (mem_new)")
+        .expect(&text);
+    assert!(newer < text.find("Active (1)").expect(&text), "{text}");
+    assert!(text.contains("the Brief is old"), "{text}");
+    assert!(!text.contains("mem_replaced"), "{text}");
+    assert!(!text.contains("mem_before"), "{text}");
+    assert!(!read(Some("item-1")).await.contains("mem_new"));
+}
+
 #[tokio::test]
 async fn topic_appends_separately_labeled_same_space_context() {
     let mock = MockServer::start().await;
