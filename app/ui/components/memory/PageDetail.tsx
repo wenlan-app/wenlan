@@ -591,6 +591,7 @@ export default function PageDetail({
   const beginEditAttemptRef = useRef(0);
   const renameAttemptRef = useRef(0);
   const titleRenamePendingRef = useRef(false);
+  const titleButtonRef = useRef<HTMLButtonElement>(null);
   const autoEditIntentRef = useRef<{ pageId: string; mode: "read" | "edit" } | null>(null);
   const editorSessionEpochRef = useRef(0);
   const activeEditorSessionRef = useRef<{
@@ -1726,6 +1727,15 @@ export default function PageDetail({
       setRenameError(!refused);
     },
   });
+
+  const wasRenamingRef = useRef(false);
+  useLayoutEffect(() => {
+    if (renaming) wasRenamingRef.current = true;
+    if (renaming || renameMutation.isPending || !wasRenamingRef.current) return;
+    wasRenamingRef.current = false;
+    // The title field had the focus and is gone: the title takes it back.
+    if (document.activeElement === document.body) titleButtonRef.current?.focus({ preventScroll: true });
+  }, [renaming, renameMutation.isPending]);
 
   const redistillMutation = useMutation({
     mutationFn: (id: string) => redistillPage(id),
@@ -3330,7 +3340,8 @@ export default function PageDetail({
                       cancelRename();
                     }
                   }}
-                  disabled={renameMutation.isPending}
+                  // Not disabled: that drops the caret, and a refused title is fixed right here.
+                  readOnly={renameMutation.isPending}
                 />
                 <button type="submit" disabled={!renameTitle.trim() || renameTitle.trim() === page.title || renameExpectedVersion === null || renameMutation.isPending}>
                   {renameMutation.isPending ? t("pageDetail.renaming") : t("pageDetail.saveTitle")}
@@ -3354,6 +3365,7 @@ export default function PageDetail({
                 {canRenamePage ? (
                   <button
                     aria-label={t("pageDetail.renamePage")}
+                    ref={titleButtonRef}
                     className="page-detail-title-edit"
                     disabled={titleRenameDisabled || renaming}
                     onClick={() => void renameFromTitle()}
