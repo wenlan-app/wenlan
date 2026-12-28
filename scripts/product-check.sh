@@ -11,7 +11,8 @@
 #   --fresh        a new setup: two AI tools with the same two rules and one
 #                  skill in one tool, then `wenlan setup --basic --yes`; plus a
 #                  scratch teammate (port 17983) that the memory check joins to
-#                  a loopback scratch team on port 18281
+#                  a loopback scratch team on port 18281,
+#                  and an install without a search model (port 17985)
 #   --your-setup   a private copy of this person's database, pages, AI tools'
 #                  rules, skills and Codex agents, and rules sync
 #                  (scripts/real-data-copy.sh); never writes the real folders
@@ -71,7 +72,7 @@ while (($#)); do
     --web-from) WEB_FROM="$2"; shift 2 ;;
     --judge) JUDGE=1; shift ;;
     --since) SINCE=(--since "$2" --before "$3" --since-time "$4"); shift 4 ;;
-    -h|--help) sed -n '4,53p' "$0"; exit 0 ;;
+    -h|--help) sed -n '4,58p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done

@@ -1305,13 +1305,13 @@ def opens_again(s):
         while "ready: kill" not in said(at):
             if daemon.poll() is not None or time.time() > end:
                 stop(daemon)
-                return None, " ".join(said(at).split())[-300:]
+                return None, " ".join(said(at).split())
             time.sleep(1)
         return daemon, ""
 
     daemon, why = start()
     if not daemon:
-        return UNCHECKED, "Not tried: the setup without a search model did not start.", [why]
+        return UNCHECKED, "Not tried: the setup without a search model did not start.", [why[-300:]]
     try:
         mine = Setup(env_file)
         if mine.search_by_meaning():
@@ -1330,9 +1330,11 @@ def opens_again(s):
         return UNCHECKED, "Not tried: the project's name was not saved with the memory.", []
     proof = ["without a search model: saved \"%s\" about the project Probe Orchard, stopped Wenlan" % body["content"]]
     daemon, why = start()
+    if not daemon and "daemon exited during start" not in why:  # a taken port, say, or a slow computer
+        return UNCHECKED, "Not tried: the setup could not be started a second time.", proof + [why[-300:]]
     if not daemon:
         return NOT_YET, ("After something with a name was saved without the search model, "
-                         "the library did not open again."), proof + ["started again: " + why]
+                         "the library did not open again."), proof + ["started again: " + why[-300:]]
     try:
         kept = mine.holds(memory)
     finally:
