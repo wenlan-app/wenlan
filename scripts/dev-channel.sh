@@ -74,12 +74,15 @@
 # $PREVIEW_DAYS days gets a tried copy at http://127.0.0.1:<7900 + N % 90>/,
 # rebuilt when the PR gets a new commit and started again after a restart.
 # A PR that changes only scripts, tests, docs or CI gets none: it would look like main
-# (it still counts as one of the newest $MAX_PREVIEWS).
+# (it still counts as one of the newest $MAX_PREVIEWS). A PR tried by hand comes
+# before the newest ones and keeps its copy until it closes or `try-stop`. It is
+# rebuilt on new commits like the others: a draft, a fork's PR or one left alone
+# for $PREVIEW_DAYS days keeps the copy it has.
 # One PR is built per round, so main's own update never waits long; the
 # newest $MAX_PREVIEWS PRs get one. `status` lists them without building. A
 # PR that merged or closed, or that no longer gets a preview, has its server
 # stopped and its copy, worktree and build removed. When GitHub cannot be
-# asked, nothing is started or removed.
+# asked, nothing is built or removed.
 # All tried PRs share one person key of their own (never the real one), so a
 # browser connected to one preview with `try-open` stays connected to the
 # others. `touch ~/.wenlan-dev/previews.off` turns previews off.
@@ -1092,8 +1095,8 @@ cmd_try() {
   lock
   # A copy tried by hand is yours to keep: `previews` no longer removes it
   # while the PR stays open.
-  rm -f "$DEV_ROOT/pr/$n/auto"
   disk_ok "PR #$n" || die "not enough free disk to build PR #$n; see $LOG"
+  if pr_src_is_ours "$n"; then mkdir -p "$DEV_ROOT/pr/$n"; touch "$DEV_ROOT/pr/$n/by-hand"; fi
   try_run "$n"
   try_open "$n"
 }
@@ -1139,7 +1142,10 @@ try_stop() {
 cmd_try_stop() {
   local n=${1:?usage: try-stop <PR number>}
   try_stop "$n"
-  say "PR #$n stopped (its copy stays in $DEV_ROOT/pr/$n until the next try)"
+  # From here on it is an ordinary preview, which may go to make room.
+  rm -f "$DEV_ROOT/pr/$n/by-hand"
+  [[ ! -d $DEV_ROOT/pr/$n ]] || touch "$DEV_ROOT/pr/$n/auto"
+  say "PR #$n stopped (while the PR is among the newest, the next round starts it again)"
 }
 
 # Runs a command for at most SECONDS: then TERM, and a minute later KILL for its
@@ -1175,8 +1181,12 @@ pr_shows_nothing() {
   ! grep -qvE '^(scripts|docs|\.github|\.githooks|\.claude|\.agents)/|^[^/]+\.md$|(^|/)(AGENTS|CLAUDE|REFERENCE)\.md$|\.test\.[a-z]+$' <<<"$files"
 }
 
+# Whether PR $1's copy was started by hand with `try`: it stays while the PR is
+# open, and gets its place before the newest ones.
+is_pinned() { [[ -f $DEV_ROOT/pr/$1/by-hand ]]; }
+
 # Asks GitHub for the open PRs. Prints `open <N>` for each, `want <N> <sha>`
-# for each one to preview (newest change first, at most $MAX_PREVIEWS, no two
+# for each one to preview (tried by hand first, then newest change first, at most $MAX_PREVIEWS, no two
 # on the same port), and `complete` when the answer held every open PR.
 open_prs() {
   local slug json
@@ -1195,14 +1205,21 @@ open_prs() {
     json=$(curl -fsS -m 20 -H 'Accept: application/vnd.github+json' \
       "https://api.github.com/$query") || return 1
   fi
+  local dir pinned=""
+  for dir in "$DEV_ROOT"/pr/*/; do
+    dir=$(basename "$dir")
+    if is_pinned "$dir"; then pinned="$pinned $dir"; fi
+  done
   printf '%s' "$json" | /usr/bin/python3 -c '
 import json, sys, datetime
 slug, most, days = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+pinned = sys.argv[4].split()
 prs = json.load(sys.stdin)
 if not isinstance(prs, list):
     sys.exit(1)
 now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
 ports = set()
+prs.sort(key=lambda pr: str(pr["number"]) not in pinned)
 for pr in prs:
     n, head = int(pr["number"]), pr["head"]
     print("open", n)
@@ -1223,7 +1240,7 @@ for pr in prs:
     print("want", n, sha)
 if len(prs) < 100:
     print("complete")
-' "$slug" "$MAX_PREVIEWS" "$PREVIEW_DAYS"
+' "$slug" "$MAX_PREVIEWS" "$PREVIEW_DAYS" "$pinned"
 }
 
 # Stops PR $1's server and removes its copy, worktree and build.
@@ -1300,7 +1317,8 @@ cmd_previews() {
     # A preview that stopped (a restart of the Mac) still comes back.
     for dir in "$DEV_ROOT"/pr/*/; do
       n=$(basename "$dir")
-      [[ $n =~ ^[0-9]+$ && -f $dir/live-sha && -f $dir/auto ]] || continue
+      [[ $n =~ ^[0-9]+$ && -f $dir/live-sha ]] || continue
+      [[ -f $dir/auto ]] || is_pinned "$n" || continue
       if preview_alive "$n"; then continue; fi
       set +e; ( set -e; try_start "$n" ) </dev/null; rc=$?; set -e
       [[ $rc -ne 0 ]] || say "PR #$n preview started again"
@@ -1314,7 +1332,7 @@ cmd_previews() {
       [[ $n =~ ^[0-9]+$ ]] || continue
       if ! printf '%s\n' "$list" | grep -qx "open $n"; then
         preview_remove "$n" "is closed"
-      elif [[ -f $dir/auto ]] && ! printf '%s\n' "$list" | grep -q "^want $n "; then
+      elif [[ -f $dir/auto ]] && ! is_pinned "$n" && ! printf '%s\n' "$list" | grep -q "^want $n "; then
         # Still open but no longer previewed (a draft now, untouched for
         # weeks, or past the newest ones): its server and build folder
         # must not pile up. A hand-run `try` is left alone.
@@ -1353,7 +1371,7 @@ cmd_previews() {
     # The build slot stays free for the next PR.
     if pr_shows_nothing "$n" "$sha" </dev/null; then
       # One built from an earlier commit would show something else.
-      [[ ! -f $base/auto ]] || preview_remove "$n" "changes nothing to see"
+      is_pinned "$n" || [[ ! -f $base/auto ]] || preview_remove "$n" "changes nothing to see"
       continue
     fi
     # Not counted as a failure: the PR is built once space is back. Later

@@ -223,6 +223,7 @@ run() {
     WENLAN_DEV_GH_DIRS= WENLAN_DEV_OSASCRIPT="$root/fake-bin/osascript" \
     ${WENLAN_DEV_CARGO_TARGET:+WENLAN_DEV_CARGO_TARGET="$WENLAN_DEV_CARGO_TARGET"} \
     ${CARGO_TARGET_DIR:+CARGO_TARGET_DIR="$CARGO_TARGET_DIR"} \
+    ${WENLAN_DEV_MAX_PREVIEWS:+WENLAN_DEV_MAX_PREVIEWS="$WENLAN_DEV_MAX_PREVIEWS"} \
     WENLAN_DEV_NIGHTLY_HOUR="${NIGHTLY_HOUR:-12}" \
     ${PRODUCT_CHECK_KEEP:+PRODUCT_CHECK_KEEP="$PRODUCT_CHECK_KEEP"} \
     bash "$REPO_ROOT/scripts/dev-channel.sh" "$@"
@@ -581,6 +582,50 @@ seq 1 5000 | sed 's|.*|app/ui/components/some/long/folder/File&.tsx|' >"$root/st
 printf '[%s]\n' "$(pr_json 60 abcdabcd66 wenlan-app/wenlan feat/u false)" >"$root/state/prs.json"
 run "$root" previews >/dev/null 2>&1 || true
 check "a PR that changes thousands of files is built" '[ -s "$root/state/7960" ]'
+
+# 14c. A PR tried by hand comes before newer ones, follows its new commits, and
+# keeps its place after a rebuild or a start that failed.
+root=$(make_fixture previews_tried)
+pr="$(dev "$root")/pr"
+echo abcdabcd62 >"$root/state/pr_sha"
+run "$root" try 62 >/dev/null 2>&1 || true
+tried_prs() { # sha
+  echo "$1" >"$root/state/pr_sha"
+  printf '[%s,%s]\n' "$(pr_json 63 "$1" wenlan-app/wenlan feat/n false)" \
+    "$(pr_json 62 "$1" wenlan-app/wenlan feat/o "${2:-false}")" >"$root/state/prs.json"
+}
+tried_prs eeeeeeee62
+PATH="$root/fake-bin:$PATH" serve 7962
+WENLAN_DEV_MAX_PREVIEWS=1 run "$root" previews >/dev/null 2>&1 || true
+WENLAN_DEV_MAX_PREVIEWS=1 run "$root" previews >/dev/null 2>&1 || true
+check "a PR tried by hand is rebuilt and takes the last place before a newer PR" \
+  '[ "$(cat "$pr/62/live-sha")" = eeeeeeee62 ] && [ ! -e "$pr/63" ]'
+rm -f "$pr/62/live-sha"
+PATH="$root/fake-bin:$PATH" serve 7962
+tried_prs ffffffff62
+WENLAN_DEV_MAX_PREVIEWS=1 run "$root" previews >/dev/null 2>&1 || true
+check "a PR tried by hand keeps its place after a start that failed" \
+  '[ "$(cat "$pr/62/live-sha")" = ffffffff62 ] && [ ! -e "$pr/63" ]'
+tried_prs ffffffff62 true
+PATH="$root/fake-bin:$PATH" serve 7962
+WENLAN_DEV_MAX_PREVIEWS=1 run "$root" previews >/dev/null 2>&1 || true
+check "a PR tried by hand keeps its copy as a draft, and the place goes to another" \
+  '[ -s "$pr/62/live-sha" ] && [ -s "$pr/63/live-sha" ]'
+run "$root" try-stop 62 >/dev/null 2>&1 || true
+WENLAN_DEV_MAX_PREVIEWS=1 run "$root" previews >/dev/null 2>&1 || true
+check "try-stop gives the place back" '[ ! -e "$pr/62" ] && [ -d "$pr/63" ]'
+run "$root" try 64 >/dev/null 2>&1 || true
+PATH="$root/fake-bin:$PATH" serve 7964
+run "$root" try-stop 64 >/dev/null 2>&1 || true
+printf '[%s,%s]\n' "$(pr_json 63 ffffffff62 wenlan-app/wenlan feat/n false)" \
+  "$(pr_json 64 ffffffff62 wenlan-app/wenlan feat/p false)" >"$root/state/prs.json"
+WENLAN_DEV_MAX_PREVIEWS=1 run "$root" previews >/dev/null 2>&1 || true
+check "try-stop gives the place back before any rebuild too" '[ ! -e "$pr/64" ]'
+run "$root" try 65 >/dev/null 2>&1 || true
+rm "$root/state/prs.json"
+PATH="$root/fake-bin:$PATH" serve 7965
+run "$root" previews >/dev/null 2>&1 || true
+check "a stopped PR tried by hand starts again when GitHub cannot be asked" '[ -s "$root/state/7965" ]'
 
 # 15. A PR that does not build is not built again until it gets a new commit.
 root=$(make_fixture previews_fail)
