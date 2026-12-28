@@ -3019,7 +3019,8 @@ fn format_capture_success(resp: &StoreMemoryResponse) -> String {
                 Some(id) => format!("item_id {id}"),
                 None => "summary".to_string(),
             };
-            let text = line.text.split_whitespace().collect::<Vec<_>>().join(" ");
+            // As it is written: an edit replaces all of it.
+            let text = line.text.trim().replace('\n', "\n    ");
             msg.push_str(&format!("\n  - {name}, version {}: {text}", line.version));
             if line.has_details {
                 msg.push_str(" (has details: read them with `brief` and this item)");
@@ -3029,7 +3030,7 @@ fn format_capture_success(resp: &StoreMemoryResponse) -> String {
             "\nThe next chat starts from these lines. If one still gives the answer just \
              replaced, correct it now with `handoff`: an edit with its item_id, or the summary, \
              each with its version as expected_version. Change only that answer and keep every \
-             other word. If none does, do nothing.",
+             other word and line. If none does, do nothing.",
         );
     }
     if !resp.warnings.is_empty() {
@@ -15463,14 +15464,14 @@ mod tests {
         let resp: StoreMemoryResponse = serde_json::from_value(serde_json::json!({
             "source_id": "mem_new", "chunks_created": 1, "memory_type": "decision",
             "earlier_brief_lines": [
-                {"version": 4, "text": "The fair opens in March."},
+                {"version": 4, "text": "The fair opens in March.\nInes runs it."},
                 {"item_id": "item_1", "version": 2, "text": "Book the band", "has_details": true},
             ],
         }))
         .unwrap();
         let msg = format_capture_success(&resp);
         assert!(
-            msg.contains("- summary, version 4: The fair opens in March.\n"),
+            msg.contains("- summary, version 4: The fair opens in March.\n    Ines runs it.\n"),
             "{msg}"
         );
         assert!(

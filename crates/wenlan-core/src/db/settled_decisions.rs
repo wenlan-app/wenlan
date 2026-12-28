@@ -23,6 +23,10 @@ pub struct DecisionCursor {
 /// closest pages.
 const CONFIRMED_KEY: &str = "contradiction_fix_confirmed_v1:";
 
+/// Before the id of each decision saved without a word on whether it replaces
+/// an earlier one that it reads like.
+const UNNAMED_KEY: &str = "contradiction_fix_unnamed_v1:";
+
 /// Remember a decision that is about to be confirmed; no-op for any other
 /// memory and for one that already was.
 pub(super) async fn note_confirmation(
@@ -38,6 +42,26 @@ pub(super) async fn note_confirmation(
     )
     .await
     .map_err(|e| WenlanError::VectorDb(format!("note confirmation: {e}")))?;
+    Ok(())
+}
+
+async fn is_forgotten(conn: &libsql::Connection, id: &str) -> Result<bool, libsql::Error> {
+    let mut rows = conn
+        .query(
+            "SELECT 1 FROM memories WHERE source_id = ?1 AND source = 'memory'
+                AND supersede_mode = 'evicted' LIMIT 1",
+            libsql::params![id],
+        )
+        .await?;
+    Ok(rows.next().await?.is_some())
+}
+
+async fn forget_unnamed(conn: &libsql::Connection, saved: &str) -> Result<(), libsql::Error> {
+    conn.execute(
+        "DELETE FROM app_metadata WHERE key = ?1 || ?2",
+        libsql::params![UNNAMED_KEY, saved],
+    )
+    .await?;
     Ok(())
 }
 
@@ -118,7 +142,7 @@ impl MemoryDB {
         let mut conditions = vec![format!(
             "m.source = 'memory' AND m.chunk_index = 0 AND m.memory_type IN {kinds}
              AND m.pending_revision = 0 AND m.embedding IS NOT NULL
-             AND COALESCE(m.is_recap, 0) = 0
+             AND COALESCE(m.is_recap, 0) = 0 AND m.is_open_question = 0
              AND {} AND {} AND {} AND NOT {} AND m.source_id <> ?",
             super::not_self_archived("m"),
             super::not_held("m"),
@@ -149,6 +173,78 @@ impl MemoryDB {
             });
         }
         Ok(found)
+    }
+
+    /// Of `earlier`, the ones that share at least half their words with
+    /// `content`: a decision about the same thing.
+    pub fn reads_like(
+        content: &str,
+        earlier: Vec<wenlan_types::responses::EarlierDecision>,
+    ) -> Vec<wenlan_types::responses::EarlierDecision> {
+        use crate::faithfulness::{content_tokens, overlap_fraction};
+        let alike = |of: &str, with: &str| {
+            content_tokens(of).len() >= 2 && overlap_fraction(of, with) >= 0.5
+        };
+        earlier
+            .into_iter()
+            .filter(|e| alike(content, &e.content) || alike(&e.content, content))
+            .collect()
+    }
+
+    /// Remember that `saved` reads like an earlier decision and the tool that
+    /// saved it has not said that it replaces one.
+    pub async fn note_unnamed_decision(&self, saved: &str) -> Result<(), WenlanError> {
+        self.set_app_metadata(&format!("{UNNAMED_KEY}{saved}"), "")
+            .await
+    }
+
+    /// The decisions [`Self::note_unnamed_decision`] kept.
+    pub(crate) async fn unnamed_decisions(&self) -> Result<Vec<String>, WenlanError> {
+        let err = |e: libsql::Error| WenlanError::VectorDb(format!("unnamed decisions: {e}"));
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT substr(key, length(?1) + 1) FROM app_metadata
+                  WHERE substr(key, 1, length(?1)) = ?1 ORDER BY key",
+                libsql::params![UNNAMED_KEY],
+            )
+            .await
+            .map_err(err)?;
+        let mut found = Vec::new();
+        while let Some(row) = rows.next().await.map_err(err)? {
+            found.push(row.get(0).map_err(err)?);
+        }
+        Ok(found)
+    }
+
+    /// Whether `earlier` was saved before `saved` and the person never said yes
+    /// to it: only then may a model decide that it is replaced.
+    pub(crate) async fn may_replace_unasked(
+        &self,
+        saved: &str,
+        earlier: &str,
+    ) -> Result<bool, WenlanError> {
+        let err = |e: libsql::Error| WenlanError::VectorDb(format!("may replace unasked: {e}"));
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT 1 FROM memories new, memories old
+                  WHERE new.source_id = ?1 AND new.source = 'memory' AND new.chunk_index = 0
+                    AND old.source_id = ?2 AND old.source = 'memory' AND old.chunk_index = 0
+                    AND old.created_at < new.created_at
+                    AND COALESCE(old.stability, 'new') <> 'confirmed'",
+                libsql::params![saved, earlier],
+            )
+            .await
+            .map_err(err)?;
+        Ok(rows.next().await.map_err(err)?.is_some())
+    }
+
+    pub(crate) async fn checked_unnamed_decision(&self, saved: &str) -> Result<(), WenlanError> {
+        let conn = self.conn.lock().await;
+        forget_unnamed(&conn, saved)
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("checked unnamed decision: {e}")))
     }
 
     /// The lines of the Space's Brief that share the most words with the text of
@@ -206,8 +302,10 @@ impl MemoryDB {
     /// when it was replaced. `false` when either does not stand on its own, or
     /// `saved` is itself one that `replaced` came after. Asked twice, it is
     /// done once. When `saved` already replaced one, `replaced` said the same
-    /// as that one and goes behind it: a memory names one that it replaced.
-    /// A replaced one stays readable, whatever kind replaced it.
+    /// as that one: it is forgotten, and can be restored. A memory names only
+    /// one that it replaced, and a second one kept standing or linked behind it
+    /// would come back when the other is forgotten. `false` when `replaced`
+    /// replaced one itself, which would then come back.
     pub async fn replace_with_saved(
         &self,
         saved: &str,
@@ -230,14 +328,18 @@ impl MemoryDB {
                 )
                 .await
                 .map_err(err)?;
-            let mut last = saved.to_string();
+            let mut chain: Vec<String> = Vec::new();
             while let Some(row) = rows.next().await.map_err(err)? {
-                last = row.get(0).map_err(err)?;
-                if last == replaced {
-                    return Ok(true);
-                }
+                chain.push(row.get(0).map_err(err)?);
             }
+            if chain.iter().skip(1).any(|id| id == replaced) {
+                return Ok(true);
+            }
+            let behind = chain.get(1).cloned();
             drop(rows);
+            if behind.is_some() && is_forgotten(&conn, replaced).await.map_err(err)? {
+                return Ok(true);
+            }
             let stands = format!(
                 "m.source = 'memory' AND m.pending_revision = 0 AND {} AND {} AND {} AND NOT {}",
                 super::not_self_archived("m"),
@@ -253,17 +355,17 @@ impl MemoryDB {
                              SELECT ?2 UNION
                              SELECT o.supersedes FROM memories o JOIN earlier e
                                  ON o.source_id = e.id WHERE o.supersedes IS NOT NULL)
-                         UPDATE memories SET supersedes = ?2, supersede_mode = 'archive'
-                          WHERE source_id = ?3 AND source = 'memory' AND supersedes IS NULL
+                         UPDATE memories SET supersedes = COALESCE(?3, ?2)
+                          WHERE source_id = ?1 AND source = 'memory' AND supersedes IS ?3
                             AND ?1 NOT IN (SELECT id FROM earlier)
-                            AND ?3 NOT IN (SELECT id FROM earlier)
+                            AND (?3 IS NULL OR (SELECT COUNT(*) FROM earlier) = 1)
                             AND EXISTS (SELECT 1 FROM memories m
                                          WHERE m.source_id = ?1 AND m.chunk_index = 0
                                            AND m.memory_type = 'decision' AND {stands})
                             AND EXISTS (SELECT 1 FROM memories m
                                          WHERE m.source_id = ?2 AND m.chunk_index = 0 AND {stands})"
                     ),
-                    libsql::params![saved, replaced, last],
+                    libsql::params![saved, replaced, behind.clone()],
                 )
                 .await
                 .map_err(err)?;
@@ -296,6 +398,11 @@ impl MemoryDB {
                 > 0
             {
                 Self::replace_memory_page_dependency_in_transaction(&conn, replaced, saved).await?;
+            }
+            forget_unnamed(&conn, saved).await.map_err(err)?;
+            if behind.is_some() {
+                let why = "Said what a replaced decision said";
+                Self::forget_in_transaction(&conn, replaced, "wenlan", why, false).await?;
             }
             Ok::<bool, WenlanError>(true)
         }

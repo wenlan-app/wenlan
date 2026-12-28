@@ -1338,6 +1338,15 @@ async fn handle_store_memory_inner(
                 ..said
             },
         };
+        // The tool may link one now; what it leaves is asked once later on.
+        if supersedes_for_activity.is_none()
+            && !wenlan_core::db::MemoryDB::reads_like(&req.content, said.memories.clone())
+                .is_empty()
+        {
+            if let Err(error) = origin_db.note_unnamed_decision(&source_id).await {
+                tracing::warn!("[memory] unnamed decision not kept: {error}");
+            }
+        }
     }
 
     // Log agent activity
@@ -5423,11 +5432,24 @@ mod gated_store_tests {
         assert_eq!(found, [new.source_id.as_str()]);
         // Neither old one can come back in front of the new one.
         for earlier in [&old.source_id, &copy.source_id] {
-            assert!(!db
-                .replace_with_saved(earlier, &new.source_id)
-                .await
-                .unwrap());
+            let done = db.replace_with_saved(earlier, &new.source_id).await;
+            assert!(!done.unwrap());
         }
+        // Neither forgetting nor restoring the old one brings back the copy.
+        let forget = |id: String| {
+            let db = db.clone();
+            async move { db.forget_memory(&id, "person", "test").await.unwrap() }
+        };
+        forget(old.source_id.clone()).await;
+        let found = search_source_ids(app.clone(), "when does the harvest fair open").await;
+        assert_eq!(found, [new.source_id.as_str()]);
+        db.restore_forgotten_memory(&old.source_id, "person")
+            .await
+            .unwrap();
+        // The new one forgotten: the earlier one counts again.
+        forget(new.source_id.clone()).await;
+        let found = search_source_ids(app.clone(), "when does the harvest fair open").await;
+        assert_eq!(found, [old.source_id.as_str()]);
     }
 
     /// A changed decision seldom repeats the words of the one it replaces, so

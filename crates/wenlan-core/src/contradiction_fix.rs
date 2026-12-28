@@ -14,6 +14,8 @@
 //!   rewrite.
 //! - [`settle_next_unfinished_page`]: a page whose whole rewrite the citation
 //!   check refused, or that an earlier check could not finish.
+//! - `link_next_unnamed_decision`: a decision that may replace an earlier one
+//!   without anybody having said so.
 //! - [`fix_pages_for_next_decision`]: the pages closest to a decision that
 //!   was just settled, whether or not they cite it.
 //!
@@ -192,7 +194,7 @@ pub async fn waiting(db: &MemoryDB) -> Result<Waiting, WenlanError> {
     }
     pages.extend(unfinished_pages(db).await?);
     Ok(Waiting {
-        decisions,
+        decisions: decisions + db.unnamed_decisions().await?.len(),
         pages: pages.len(),
     })
 }
@@ -218,14 +220,21 @@ pub async fn check_next_telling(
     .await
 }
 
-/// Check the next thing that waits: a settled decision against the pages
-/// closest to it, then a page whose sources were replaced, then one that is
+/// Check the next thing that waits: whether a decision replaces an earlier one
+/// that it reads like, then a settled decision against the pages closest to
+/// it, then a page whose sources were replaced, then one that is
 /// not finished. `None` when nothing is left.
 pub async fn check_next(
     db: &MemoryDB,
     model: &dyn LlmProvider,
     knowledge_path: Option<&std::path::Path>,
 ) -> Result<Option<FixReport>, WenlanError> {
+    // First: one that replaces another is settled, and its pages follow. The
+    // pass over settled ones starts before it, or would miss it.
+    decision_cursor(db).await?;
+    if let Some(report) = Box::pin(link_next_unnamed_decision(db, model)).await? {
+        return Ok(Some(report));
+    }
     if let Some(report) = Box::pin(fix_pages_for_next_decision(db, model, knowledge_path)).await? {
         return Ok(Some(report));
     }
@@ -233,6 +242,133 @@ pub async fn check_next(
         return Ok(Some(report));
     }
     Box::pin(settle_next_unfinished_page(db, model, knowledge_path)).await
+}
+
+/// A decision an AI tool saved beside earlier ones that it reads like, without
+/// saying that it replaces one: ask whether it does, and link it when the
+/// answer quotes what changed. Asked once for each decision.
+async fn link_next_unnamed_decision(
+    db: &MemoryDB,
+    model: &dyn LlmProvider,
+) -> Result<Option<FixReport>, WenlanError> {
+    // Without the search model nobody knows which earlier ones are close.
+    if !model.corrects_sentences() || !db.embedder_ready() {
+        return Ok(None);
+    }
+    let Some(id) = db.unnamed_decisions().await?.into_iter().next() else {
+        return Ok(None);
+    };
+    let facts = space_facts().await?;
+    let mut earlier = Vec::new();
+    let mut text = String::new();
+    if let Some(saved) = db.get_memory_detail(&id).await? {
+        if let (None, Some(space)) = (&saved.supersedes, own_space(&facts, saved.space.clone())) {
+            let scope = ReadScope::Space(space);
+            let near = db
+                .earlier_decisions(&id, &saved.content, None, &scope, CLOSEST_DECISIONS)
+                .await?;
+            for e in MemoryDB::reads_like(&saved.content, near) {
+                if db.may_replace_unasked(&id, &e.source_id).await? {
+                    earlier.push(e);
+                }
+            }
+            text = saved.content;
+        }
+    }
+    if !earlier.is_empty() {
+        for replaced in ask_replaced(&text, &earlier, model).await? {
+            let old = &earlier[replaced].source_id;
+            if db.replace_with_saved(&id, old).await? {
+                let ids = [id.clone(), old.clone()];
+                let what = "updated with new reasoning";
+                if let Err(error) = db
+                    .log_agent_activity(NIGHT_AGENT, "refine", &ids, None, what)
+                    .await
+                {
+                    log::warn!("[contradiction-fix] activity not logged: {error}");
+                }
+            }
+        }
+    }
+    db.checked_unnamed_decision(&id).await?;
+    Ok(Some(FixReport::default()))
+}
+
+/// Which of `earlier` the decision takes the place of, by index.
+async fn ask_replaced(
+    decision: &str,
+    earlier: &[wenlan_types::responses::EarlierDecision],
+    model: &dyn LlmProvider,
+) -> Result<Vec<usize>, WenlanError> {
+    let mut question = String::from(
+        "A new decision was saved. Which of the earlier decisions below does it take the \
+         place of: it settles the same question with another answer, so nobody should \
+         follow the earlier one any more? Do not list one it adds to, repeats or only \
+         shares a subject with. When unsure, list nothing.\n\nFor each, give the number, \
+         `was`: the words of the earlier decision that no longer hold, copied exactly, and \
+         `now`: the words of the new decision that say otherwise, copied exactly.\n\n\
+         Answer with JSON only: {\"replaced\": [{\"decision\": 0, \"was\": \"...\", \
+         \"now\": \"...\"}]}. Answer {\"replaced\": []} when it replaces none.\n\n",
+    );
+    question.push_str(&format!("New decision: {decision}\n\nEarlier decisions:\n"));
+    for (i, earlier) in earlier.iter().enumerate() {
+        question.push_str(&format!("D{i}: {}\n", earlier.content));
+    }
+    for _ in 0..2 {
+        let answer = model
+            .generate(LlmRequest {
+                system_prompt: Some(
+                    "You check whether a new decision replaces earlier ones. Answer with JSON only."
+                        .into(),
+                ),
+                user_prompt: question.clone(),
+                max_tokens: 1_000,
+                temperature: 0.0,
+                label: Some("things_read_page".into()),
+                timeout_secs: Some(300),
+            })
+            .await
+            .map_err(|e| WenlanError::Llm(e.to_string()))?;
+        if let Some(found) = parse_replaced(&answer, decision, earlier) {
+            return Ok(found);
+        }
+    }
+    // Asked again and again it would keep every other check from its turn.
+    log::warn!("[contradiction-fix] the answer about replaced decisions could not be read");
+    Ok(Vec::new())
+}
+
+/// `None` when the answer cannot be read. One that was not shown, or does not
+/// quote what changed, is dropped.
+fn parse_replaced(
+    answer: &str,
+    decision: &str,
+    earlier: &[wenlan_types::responses::EarlierDecision],
+) -> Option<Vec<usize>> {
+    #[derive(serde::Deserialize)]
+    struct Item {
+        decision: serde_json::Value,
+        #[serde(default)]
+        was: String,
+        #[serde(default)]
+        now: String,
+    }
+    #[derive(serde::Deserialize)]
+    struct Answer {
+        replaced: Vec<Item>,
+    }
+    let parsed: Answer = serde_json::from_str(crate::engine::extract_json(answer)?).ok()?;
+    let mut found = Vec::new();
+    for item in parsed.replaced {
+        let Some((at, old)) = numbered(&item.decision).and_then(|at| Some((at, earlier.get(at)?)))
+        else {
+            continue;
+        };
+        if quotes(&old.content, &item.was) && quotes(decision, &item.now) && !found.contains(&at) {
+            found.push(at);
+        }
+    }
+    Some(found)
 }
 
 /// Bring a page up to date sentence by sentence instead of rewriting it
@@ -1437,6 +1573,18 @@ fn quotes(text: &str, words: &str) -> bool {
     !words.is_empty() && plain(text).contains(&words)
 }
 
+/// Accept 3, "3", "S3", "P1" and "D2" alike; the prompts name them so.
+fn numbered(value: &serde_json::Value) -> Option<usize> {
+    match value {
+        serde_json::Value::Number(n) => n.as_u64().map(|n| n as usize),
+        serde_json::Value::String(s) => {
+            let number = s.trim().trim_start_matches(['S', 'P', 'D']);
+            number.parse().ok()
+        }
+        _ => None,
+    }
+}
+
 /// The contradictions the answer names that hold up. One with no replacement
 /// is kept without a text, unless another gives that sentence one. Dropped: a
 /// heading, one that does not quote what it
@@ -1464,21 +1612,13 @@ fn parse<'a>(
     }
     let json = crate::engine::extract_json(answer)?;
     let parsed = serde_json::from_str::<Answer>(json).ok()?;
-    // Accept 3, "3", "S3" and "P1" alike; the prompt names them so.
-    let number = |value: &serde_json::Value| -> Option<usize> {
-        match value {
-            serde_json::Value::Number(n) => n.as_u64().map(|n| n as usize),
-            serde_json::Value::String(s) => s.trim().trim_start_matches(['S', 'P']).parse().ok(),
-            _ => None,
-        }
-    };
     let mut taken = HashSet::new();
     let mut out = Vec::new();
     let mut unanswered = Vec::new();
     for item in parsed.contradicted {
-        let point = *points.get(number(&item.point)?)?;
+        let point = *points.get(numbered(&item.point)?)?;
         // The number is the sentence's own `idx`, as the prompt printed it.
-        let wanted = number(&item.sentence)?;
+        let wanted = numbered(&item.sentence)?;
         let sentence = *shown.iter().find(|s| s.idx as usize == wanted)?;
         let text = crate::citations::strip_markers(&item.text.unwrap_or_default());
         if !quotes(&sentence.text, &item.was.unwrap_or_default())
