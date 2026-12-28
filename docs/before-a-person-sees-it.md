@@ -1,7 +1,7 @@
 # Before a person sees it
 
 Read this before you finish or report any change a person sees (a screen, wording, a
-flow, a terminal or AI-tool reply), before you show a sketch of one, and before testing
+flow, a CLI or AI-tool reply), before you show a sketch of one, and before testing
 rules, skills, sync, keys or lists. The root `AGENTS.md` holds the short version. Each
 big rule about a screen is in [`ux/spec.md`](ux/spec.md).
 
@@ -46,7 +46,7 @@ big rule about a screen is in [`ux/spec.md`](ux/spec.md).
 ## Answer each question
 
 During the walk above, the lead answers each question for every changed screen, and
-the independent reviewer answers them again. A change seen only in the terminal or an
+the independent reviewer answers them again. A change seen only in the CLI or an
 AI tool (MCP) gets the same questions, answered on the real command output or tool
 reply. A sketch gets Person and agent, Help (don't force), Duplicates, Look and Words,
 judged on the drawing itself, before the maintainer sees it. A "no" is fixed first, or
@@ -75,7 +75,7 @@ in `docs/ux/spec.md` says otherwise, the spec wins.
   Is there one way back, and no two controls on one screen that do the same thing?
 - Cause: does each message name what actually happened and the right actor? A tool
   is not "deleted" when one file is missing.
-- Next step: does every error, refusal and empty result, in the terminal and in an
+- Next step: does every error, refusal and empty result, in the CLI and in an
   AI tool too, say what to do next without needing the app?
 - Reviews: where the spec does not require the person's own yes, does the change go
   ahead, tell the person after and offer Undo, rather than ask them to review items

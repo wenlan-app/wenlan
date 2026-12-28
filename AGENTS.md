@@ -64,10 +64,18 @@ A change to what a person sees is not done on green tests. Walk the changed scre
 your own browser on a copy of real data, screenshot them, answer the questions in
 `docs/before-a-person-sees-it.md`, and have an independent agent answer them again. A
 report leads with the preview link, checked to be running the PR's latest commit. Rules,
-skills, sync, delivery and keys work also runs the checks named there. A terminal or AI-tool
+skills, sync, delivery and keys work also runs the checks named there. A CLI or AI-tool
 change answers the same questions on its real output. Changes nobody sees need no
 screen. Live testing is in the browser; use the desktop app only for native changes, and
 say why.
+
+What a check covers:
+
+- AI tool: every surface we support, at least its CLI and its desktop app. Claude Code:
+  the CLI and the Claude desktop app. Codex: the CLI and the ChatGPT desktop app.
+- Wenlan UI: Wenlan's own desktop app and web UI. The maintainer may say "app UI" or
+  "web". This is a separate check.
+- A report names each surface that was tried and each one that wasn't.
 
 ## Real data, logins and worktrees
 
