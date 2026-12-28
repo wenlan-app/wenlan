@@ -23,7 +23,7 @@ pub struct SaveSkillQuery {
 
 /// Said to an AI tool whose save would drop what changed since it read the skill.
 pub const SKILL_CHANGED_SINCE_READ: &str =
-    "This skill changed since you read it, and saving your text would drop that change. Call read_skill, put your edit onto the text there, and save again.";
+    "This skill changed since you read it, and saving your text would drop that change. Call read_skill, put your edit onto the text there, and save again with its `version` as base_version.";
 
 /// What a save says when the skill already held exactly that text.
 pub const SKILL_UNCHANGED: &str = "Already the same as the saved skill; nothing changed.";

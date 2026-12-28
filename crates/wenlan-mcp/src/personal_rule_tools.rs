@@ -175,9 +175,6 @@ pub struct ProposePersonalRulesParams {
     pub base_version: Option<String>,
 }
 
-/// Said when an edit names a version this connection never read.
-const BASE_NOT_READ: &str = "Nothing changed. base_version is not a version read here. Call read_personal_rules, put your edit on that text, and send its `version`.";
-
 /// The whole shared text a proposal sends, if it changes that layer.
 pub(super) fn shared_text(params: &ProposePersonalRulesParams) -> Option<String> {
     params
@@ -535,15 +532,9 @@ impl WenlanMcpServer {
             ));
         }
         let shared_read = match &sent {
-            Some(sent) => {
-                let named = params.base_version.as_deref();
-                match self.last_reads.base(SHARED_RULES, named, sent) {
-                    Ok(None) if named.is_some_and(|version| !version.is_empty()) => {
-                        Err(BASE_NOT_READ)
-                    }
-                    base => base,
-                }
-            }
+            Some(_) => self
+                .last_reads
+                .base(SHARED_RULES, params.base_version.as_deref()),
             None => Ok(None),
         };
         let shared_read = match shared_read {
@@ -1066,6 +1057,56 @@ mod tests {
             known,
             [serde_json::Value::Null, "- a\n".into(), "- a\n- b\n".into()]
         );
+    }
+
+    /// UX-CHAT-19: chats sharing one connection read different rules. An edit
+    /// reaches Wenlan only with the text it says it was made on.
+    #[tokio::test]
+    async fn ux_chat_19_an_edit_names_its_text_once_two_were_read() {
+        let mock = MockServer::start().await;
+        let server = server(&mock.uri(), TransportMode::Stdio);
+        for (version, text) in [("v1", "- a\n"), ("v2", "- a\n- b\n")] {
+            let _read = Mock::given(method("POST"))
+                .and(path("/api/rules/personal/show"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "layer": {"kind": "shared"}, "text": text, "version": version,
+                    "origins": [], "affected_tools": []
+                })))
+                .mount_as_scoped(&mock)
+                .await;
+            let layer = PersonalRuleLayerParam::Shared;
+            let params = ReadPersonalRulesParams { layer };
+            server.read_personal_rules_impl(params).await.unwrap();
+        }
+        Mock::given(method("POST"))
+            .and(path("/api/rules/personal/propose"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "p", "expires_at": 1, "proposer": "codex", "changes": [],
+                "blocked_tools": [], "warnings": []
+            })))
+            .mount(&mock)
+            .await;
+        for (version, told) in [
+            (None, Some(super::super::last_reads::WHICH_READ)),
+            (Some("v9"), Some(super::super::last_reads::BASE_NOT_READ)),
+            (Some("v1"), None),
+        ] {
+            let params = serde_json::from_value(serde_json::json!({
+                "edits": [{"layer": "shared", "text": "- a\n- c\n"}], "base_version": version,
+            }))
+            .unwrap();
+            let answer = server.propose_personal_rules_impl(params).await.unwrap();
+            let shown = format!("{:?}", answer.content);
+            assert_eq!(told.is_some(), answer.is_error == Some(true), "{shown}");
+            assert!(told.is_none_or(|told| shown.contains(told)), "{shown}");
+        }
+        let requests = mock.received_requests().await.unwrap();
+        let sent: Vec<_> = requests
+            .iter()
+            .filter(|request| request.url.path().ends_with("/propose"))
+            .map(|request| request.body_json::<serde_json::Value>().unwrap()["shared_read"].clone())
+            .collect();
+        assert_eq!(sent, ["- a\n"]);
     }
 
     #[tokio::test]

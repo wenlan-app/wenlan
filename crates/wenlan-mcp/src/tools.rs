@@ -2318,7 +2318,7 @@ pub struct SearchSkillsParams {
 }
 
 /// `description`, `body` and `scope` are required over local stdio, as
-/// before; a web connection sends `skill_md` (and `base_version`) instead.
+/// before; a web connection sends `skill_md` instead.
 #[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SaveSkillParams {
@@ -4372,7 +4372,7 @@ impl WenlanMcpServer {
                 .collect(),
             scope,
         };
-        let path = match self.save_skill_path(&request, params.base_version.as_deref()) {
+        let path = match self.save_skill_path(&request.name, params.base_version.as_deref()) {
             Ok(path) => path,
             Err(told) => return Ok(CallToolResult::error(vec![ContentBlock::text(told)])),
         };
