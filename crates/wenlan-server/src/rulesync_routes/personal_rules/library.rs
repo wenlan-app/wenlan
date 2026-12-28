@@ -22,14 +22,11 @@ use wenlan_types::shared_space::{NotSynced, NotSyncedKind, NotSyncedWhy};
 use super::applied::AutoUpdate;
 use super::*;
 
-/// The person has not answered an edit in a tool's rule file here.
-#[derive(Debug, thiserror::Error)]
-#[error("a tool's rule file needs a review first")]
-struct NeedsReview;
-
 /// A change that could not be written is tried again after this long.
 const TRY_AGAIN: Duration = Duration::from_secs(10 * 60);
-static COULD_NOT: Mutex<Option<(Texts, Instant)>> = Mutex::new(None);
+/// One that waits for the person's answer goes on soon after they gave it.
+const ANSWERED: Duration = Duration::from_secs(60);
+static COULD_NOT: Mutex<Option<(Texts, Instant, NotSyncedWhy)>> = Mutex::new(None);
 
 /// One pass with the library's folder. The caller has seen that Wenlan
 /// writes the tools' rules on this computer.
@@ -67,22 +64,37 @@ async fn pass(state: &SharedState, db: &wenlan_core::db::MemoryDB) -> Result<()>
         })
     })
     .await?;
+    let why = result.as_ref().err().map(why_not);
     *COULD_NOT.lock().unwrap_or_else(|error| error.into_inner()) =
-        result.is_err().then(|| (take, Instant::now()));
-    let why = result.as_ref().err().map(|error| NotSynced {
+        why.map(|why| (take, Instant::now(), why));
+    let stays = why.map(|why| NotSynced {
         kind: NotSyncedKind::Rules,
         name: String::new(),
-        why: if error.is::<NeedsReview>() {
-            NotSyncedWhy::NeedsAnswer
-        } else {
-            NotSyncedWhy::NotWritten
-        },
+        why,
     });
-    to_come("rules to come", why.into_iter().collect());
+    to_come("rules to come", stays.into_iter().collect());
     result?;
     // Remember what arrived at once: a line the person deletes next is
     // deleted, not still to come.
     exchange(db).await.map(|_| ())
+}
+
+/// Why what arrived could not be written: the person has not answered an edit
+/// in a tool's rule file here, or something else.
+pub(super) fn why_not(error: &anyhow::Error) -> NotSyncedWhy {
+    if error.is::<NeedsReviewFirst>() {
+        NotSyncedWhy::NeedsAnswer
+    } else {
+        NotSyncedWhy::NotWritten
+    }
+}
+
+/// Wenlan does not write the tools' rules here, so none are looked at and
+/// nothing is said about them.
+pub(crate) fn library_rules_off() {
+    for by in ["rules", "skills", "rules to come", "skills to come"] {
+        to_come(by, Vec::new());
+    }
 }
 
 async fn skills_pass(db: &wenlan_core::db::MemoryDB) -> Result<()> {
@@ -145,7 +157,7 @@ async fn skills_pass(db: &wenlan_core::db::MemoryDB) -> Result<()> {
     Ok(())
 }
 
-/// Say in the library's status what is not here yet.
+/// Say in the library's status what does not come along.
 fn to_come(by: &'static str, what: Vec<NotSynced>) {
     let settings = wenlan_core::shared_space::settings_path();
     wenlan_core::shared_space::say_not_synced(&settings, by, what);
@@ -167,7 +179,14 @@ fn waited_too_little(take: &Texts) -> bool {
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .as_ref()
-        .is_some_and(|(same, at)| same == take && at.elapsed() < TRY_AGAIN)
+        .is_some_and(|(same, at, why)| {
+            let waits = if *why == NotSyncedWhy::NeedsAnswer {
+                ANSWERED
+            } else {
+                TRY_AGAIN
+            };
+            same == take && at.elapsed() < waits
+        })
 }
 
 /// The person's rules here, and the parts that stay as they are.
@@ -274,7 +293,7 @@ impl Setup {
             render,
         )?;
         if !prepared.plan.blocked_tools.is_empty() {
-            return Err(NeedsReview.into());
+            bail!("{}", prepared.plan.blocked_tools.join(" "));
         }
         let plan = remember_plan(self, prepared, edits, None, None, true)?;
         let mut held = find_plan(self, &plan.id, false)?;

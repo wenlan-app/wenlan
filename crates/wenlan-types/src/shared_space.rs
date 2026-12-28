@@ -250,12 +250,18 @@ pub enum NotSyncedWhy {
     /// It came from another computer and could not be written here. Wenlan
     /// tries again.
     NotWritten,
+    /// The other computer's edit of the same skill does not fit in one skill
+    /// with this one.
+    DoesNotFit,
 }
 
 impl NotSyncedWhy {
     /// It is on another computer and not here yet; the others are only here.
     pub fn to_come(self) -> bool {
-        matches!(self, Self::NeedsAnswer | Self::NotWritten)
+        matches!(
+            self,
+            Self::NeedsAnswer | Self::NotWritten | Self::DoesNotFit
+        )
     }
 }
 

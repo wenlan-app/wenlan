@@ -29,12 +29,13 @@ const LARGEST: u64 = 20 * 1024 * 1024;
 const ROOM: u64 = 200 * 1024 * 1024;
 
 /// Gives the folder the pictures called `names` that it lacks, and takes the
-/// ones that are missing here. Answers with the ones that stay here.
+/// ones that are missing here. Answers with the ones that stay here,
+/// each with its name in `names`.
 pub(super) fn exchange(
     folder: &Path,
     pages_root: &Path,
     names: &BTreeSet<String>,
-) -> Vec<NotSynced> {
+) -> Vec<(String, NotSynced)> {
     let mut stay = Vec::new();
     if !names.iter().any(|name| kind_for_name(name).is_some()) {
         return stay;
@@ -46,11 +47,12 @@ pub(super) fn exchange(
     for name in names.iter().filter(|name| kind_for_name(name).is_some()) {
         let file = here.join(name);
         let mut stays = |shown: &str, why| {
-            stay.push(NotSynced {
+            let stays = NotSynced {
                 kind: NotSyncedKind::Picture,
                 name: shown.to_owned(),
                 why,
-            });
+            };
+            stay.push((name.clone(), stays));
         };
         let Some(hash) = hash_in(name) else {
             if file.is_file() {
@@ -227,10 +229,10 @@ mod tests {
             .cloned()
             .collect();
         let stay = exchange(&folder, &pages, &names);
-        let why: Vec<_> = stay.iter().map(|one| one.why).collect();
+        let why: Vec<_> = stay.iter().map(|(_, one)| one.why).collect();
         assert_eq!(why.len(), 3);
         assert!(why.contains(&TooLarge) && why.contains(&NotFromWenlan));
-        assert!(stay.iter().all(|one| one.name == "boat.png"));
+        assert!(stay.iter().all(|(_, one)| one.name == "boat.png"));
         let there = in_folder(&folder.join(PICTURES_DIR));
         assert_eq!(there.keys().collect::<Vec<_>>(), [hash_in(&sent).unwrap()]);
 

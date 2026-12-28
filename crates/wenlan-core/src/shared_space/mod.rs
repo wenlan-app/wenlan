@@ -3100,16 +3100,31 @@ async fn pass(
         save_held(db, &key, &held).await?;
     }
     if let (true, Some(root)) = (ctx.library && !settings.read_only, knowledge_path) {
-        let texts = local.values().map(|page| page.content.as_str());
+        let texts = local
+            .values()
+            .map(|page| (page.content.as_str(), page.status == "archived"));
         let arrived = read.pages.values().filter_map(|held| version::head(held));
-        let texts = texts.chain(arrived.map(|head| head.winner.page.body.as_str()));
-        let names = texts
-            .flat_map(crate::attachments::referenced_attachments)
-            .collect();
+        let texts = texts.chain(arrived.map(|head| {
+            let version = head.winner;
+            (version.page.body.as_str(), version.meta.archived)
+        }));
+        // Every picture, and those on a page the person still has.
+        let (mut names, mut shown) = (BTreeSet::new(), BTreeSet::new());
+        for (text, archived) in texts {
+            let found = crate::attachments::referenced_attachments(text);
+            if !archived {
+                shown.extend(found.clone());
+            }
+            names.extend(found);
+        }
         let (folder, root) = (ctx.folder.clone(), root.to_path_buf());
-        let stay = tokio::task::spawn_blocking(move || pictures::exchange(&folder, &root, &names))
-            .await
-            .map_err(|error| WenlanError::Generic(format!("shared folder task: {error}")))?;
+        let stay = tokio::task::spawn_blocking(move || {
+            let mut stay = pictures::exchange(&folder, &root, &names);
+            stay.retain(|(name, _)| shown.contains(name));
+            stay.into_iter().map(|(_, stays)| stays).collect()
+        })
+        .await
+        .map_err(|error| WenlanError::Generic(format!("shared folder task: {error}")))?;
         say_not_synced(settings_path, "pictures", stay);
     }
     let heads: HashMap<String, String> = held
@@ -5334,6 +5349,12 @@ fn pick<'a>(base: &str, ours: &'a str, theirs: &'a str) -> Option<&'a str> {
 /// The nearest version both `a` and `b` come from (one of the two when the
 /// other comes from it): no other such version comes after it.
 fn common_base<'a, T: version::Versioned>(versions: &'a [T], a: &'a T, b: &'a T) -> Option<&'a T> {
+    common_bases(versions, a, b).into_iter().next()
+}
+
+/// Every such version: more than one when both sides already put the same
+/// versions together.
+fn common_bases<'a, T: version::Versioned>(versions: &'a [T], a: &'a T, b: &'a T) -> Vec<&'a T> {
     let by_sha: HashMap<&str, &T> = versions
         .iter()
         .map(|version| (version.sha(), version))
@@ -5363,8 +5384,9 @@ fn common_base<'a, T: version::Versioned>(versions: &'a [T], a: &'a T, b: &'a T)
         .collect();
     common
         .into_iter()
-        .find(|sha| !earlier.contains(sha))
-        .and_then(|sha| by_sha.get(sha).copied())
+        .filter(|sha| !earlier.contains(sha))
+        .filter_map(|sha| by_sha.get(sha).copied())
+        .collect()
 }
 
 fn base_of<'a>(

@@ -31,11 +31,11 @@ use super::rules::{
     RuleVersion, Written, MAX_BYTES,
 };
 use super::version::{head_of, is_lost, sha256_hex, write_version_under, SKILLS_DIR};
-use super::{common_base, share_settings_at, Scope, ShareSettings, LIBRARY_KEY};
+use super::{common_base, common_bases, share_settings_at, Scope, ShareSettings, LIBRARY_KEY};
 use wenlan_types::rulesync_skill::{
     MAX_SAVED_SKILL_BYTES, MAX_SAVED_SKILL_FILES, MAX_SAVED_SKILL_FILE_BYTES,
 };
-use wenlan_types::shared_space::{NotSynced, NotSyncedWhy};
+use wenlan_types::shared_space::{NotSynced, NotSyncedKind, NotSyncedWhy};
 
 use crate::db::MemoryDB;
 use crate::error::WenlanError;
@@ -170,6 +170,9 @@ pub struct Found {
     /// Skills whose newest version is again the one here, so an earlier offer
     /// that still waits is out of date.
     pub settled: Vec<String>,
+    /// Skills whose edits on two computers do not fit in one: the newest is
+    /// used, and the other waits in the folder until they do.
+    apart: Vec<String>,
 }
 
 /// Put the skills here into the library folder where they changed, and answer
@@ -186,10 +189,10 @@ pub async fn exchange(
     if settings.read_only || !matches!(super::read_space_file(&folder), Ok(Some(_))) {
         return Ok(Found::default());
     }
-    super::say_not_synced(settings_path, "skills", mine.not_synced.clone());
     super::forget_held_of_other_folder(db, &seen_key(), &folder).await?;
     let mut seen = load(db).await?;
     let before = seen.clone();
+    let mut not_synced = mine.not_synced.clone();
     let mine = mine.clone();
     let (seen, found) = tokio::task::spawn_blocking(move || {
         let found = pass(&settings, &folder, &mine, &mut seen);
@@ -201,7 +204,14 @@ pub async fn exchange(
         db.set_app_metadata(&seen_key(), &serde_json::to_string(&seen)?)
             .await?;
     }
-    found
+    let found = found?;
+    not_synced.extend(found.apart.iter().map(|name| NotSynced {
+        kind: NotSyncedKind::Skill,
+        name: name.clone(),
+        why: NotSyncedWhy::DoesNotFit,
+    }));
+    super::say_not_synced(settings_path, "skills", not_synced);
+    Ok(found)
 }
 
 /// The person's list has this offer now, or the tools do. Look once more with
@@ -234,6 +244,8 @@ fn pass(
             let (sha, _) =
                 write_version_under(folder, SKILLS_DIR, &settings.member_id, name, &file)?;
             versions.push(RuleVersion { sha, file: version });
+        } else if edits_apart(&versions) {
+            found.apart.push(name.clone());
         }
         let versions = versions.as_slice();
         let head: Option<(&RuleVersion, SkillTexts)> = match head_of(versions) {
@@ -354,6 +366,17 @@ fn joining(name: &str, versions: &[RuleVersion]) -> Option<Written> {
     })
 }
 
+/// Whether edits made at the same time are still two.
+fn edits_apart(versions: &[RuleVersion]) -> bool {
+    let leaves = head_of(versions).map(|head| head.leaves);
+    let leaves = leaves.unwrap_or_default();
+    leaves.iter().any(|one| {
+        leaves.iter().any(|other| {
+            one.file.text != other.file.text && common_base(versions, one, other).is_some()
+        })
+    })
+}
+
 fn join(name: &str, versions: &[RuleVersion], edits: &[&RuleVersion]) -> Option<Written> {
     let files = |version: &RuleVersion| -> Option<SkillTexts> {
         serde_json::from_str(&version.file.text).ok()
@@ -361,8 +384,10 @@ fn join(name: &str, versions: &[RuleVersion], edits: &[&RuleVersion]) -> Option<
     let (newest, others) = edits.split_first()?;
     let mut all = files(newest)?;
     for other in others {
-        let base = common_base(versions, newest, other)?;
-        all = joined(&files(base)?, &all, &files(other)?);
+        let bases = common_bases(versions, newest, other).into_iter();
+        let bases: Vec<SkillTexts> = bases.map(files).collect::<Option<_>>()?;
+        let other = files(other)?;
+        all = joined(&files_before(&bases, &all, &other), &all, &other);
     }
     let text = serde_json::to_string(&all).ok()?;
     let files = all
@@ -370,6 +395,24 @@ fn join(name: &str, versions: &[RuleVersion], edits: &[&RuleVersion]) -> Option<
         .map(|(path, text)| (path.into(), text.into_bytes()));
     preview(name, &files.collect()).ok()?;
     (text.len() <= MAX_BYTES).then(|| that_joins(edits, text))
+}
+
+/// The files both sides started from. With several versions to start from,
+/// only what all of them held is known to be the file before: nobody took out
+/// one that only some had. A text both sides changed may still be told from one.
+fn files_before(bases: &[SkillTexts], newest: &SkillTexts, other: &SkillTexts) -> SkillTexts {
+    let mut before = SkillTexts::new();
+    for (path, text) in bases.iter().flatten() {
+        let all = bases.iter().all(|base| base.get(path) == Some(text));
+        let from_this = || {
+            let (new, old) = (newest.get(path)?, other.get(path)?);
+            (new != text && old != text).then(|| merge3(text, new, old))?
+        };
+        if all || from_this().is_some() {
+            before.entry(path.clone()).or_insert_with(|| text.clone());
+        }
+    }
+    before
 }
 
 /// `newest` and `other`, both edits of `base`, as one skill.
@@ -399,8 +442,8 @@ fn joined(base: &SkillTexts, newest: &SkillTexts, other: &SkillTexts) -> SkillTe
         }
         if let Some(text) = beside {
             let taken = |name: &String| {
-                let held = newest.get(name).or(other.get(name));
-                held.is_some_and(|held| held != text)
+                let held = [newest.get(name), other.get(name)];
+                held.into_iter().flatten().any(|held| held != text)
             };
             all.insert(beside_name(path, text, taken), text.clone());
         }

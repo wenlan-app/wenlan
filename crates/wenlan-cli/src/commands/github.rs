@@ -313,6 +313,7 @@ fn named(item: &NotSynced) -> String {
         Unsupported => "something Wenlan can't sync",
         NeedsAnswer => "an edit in an AI tool's rules waits for you: `wenlan rules review`",
         NotWritten => "couldn't be saved here; Wenlan tries again",
+        DoesNotFit => "your other computer's edit doesn't fit with this one",
     };
     format!("{what} ({why})")
 }

@@ -2,11 +2,12 @@
 //! The person's rules from their other computers reach the tools here.
 
 use super::super::super::tests::{fixture_rule_renderer, Fixture, CLAUDE, CODEX};
-use super::super::library::{rules_here, RulesHere};
+use super::super::library::{rules_here, why_not, RulesHere};
 use super::{adopted_fixture, origin_lines};
 use std::collections::BTreeSet;
 use wenlan_core::shared_space::rules::{Part, Texts};
 use wenlan_types::personal_rules::PersonalRuleLayer;
+use wenlan_types::shared_space::NotSyncedWhy;
 
 const SHARED: Part = Part::Layer(PersonalRuleLayer::Shared);
 
@@ -102,6 +103,21 @@ fn a_line_only_one_tool_has_does_not_hold_back_what_arrives() {
     take(&f, &[(SHARED, &shared)]).unwrap();
     assert_eq!(here(&f)[&SHARED], shared);
     assert!(f.text(CODEX).contains("Only in Codex."));
+}
+
+#[test]
+fn ux_sign_14_what_arrives_waits_for_an_unanswered_edit_and_says_so() {
+    let f = adopted_fixture();
+    let before = here(&f);
+    for path in [CLAUDE, CODEX] {
+        f.write(path, &format!("{}- Written in the tool.\n", f.text(path)));
+    }
+    let shared = format!("- From the other computer.\n{}", before[&SHARED]);
+    let refused = take(&f, &[(SHARED, &shared)]).unwrap_err();
+    assert_eq!(why_not(&refused), NotSyncedWhy::NeedsAnswer, "{refused:#}");
+    assert_eq!(here(&f), before);
+    let other = anyhow::anyhow!("the disk is full");
+    assert_eq!(why_not(&other), NotSyncedWhy::NotWritten);
 }
 
 #[test]
