@@ -1199,6 +1199,10 @@ async fn check_page(
                 suggested: report.proposed + report.staged,
                 before: sentences.version,
                 version,
+                summary: page
+                    .summary
+                    .clone()
+                    .filter(|summary| !summary.trim().is_empty()),
             })
         });
     }

@@ -502,7 +502,9 @@ and wait for evidence that people need them.
   stops halfway leaves the rest for the next; while one is at it no other is
   asked, and only the first answer to a question counts. The conversation is asked when it starts by the Wenlan plugin or hooks,
   or with the Brief when the tool is connected without them. Each reply names
-  the pages changed so far, and one page has one way back. One held to one
+  the pages changed so far, and one page has one way back. The check changes the
+  text alone, so the reply also gives the summary, and has the conversation offer to
+  correct a title or summary that still says what changed. One held to one
   Space checks none. A switch of its own, on by default, turns this off
   (`wenlan steep in-chat off`, or Settings under the On demand choice); `wenlan steep status` says how much waits. With
   automatic Steep on, UX-HAND-10 decides. Tests
