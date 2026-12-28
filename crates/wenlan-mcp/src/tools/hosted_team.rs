@@ -358,6 +358,8 @@ enum MemberOutput {
     Rename(MemberRenamePageResponse),
     Archive(MemberRemovalReceipt),
     Error(&'static str),
+    /// A refusal that quotes the caller's own words back.
+    Refused(String),
 }
 
 impl MemberOutput {
@@ -387,6 +389,7 @@ impl MemberOutput {
             Self::Rename(receipt) => Ok(member_success(render_rename(&receipt))),
             Self::Archive(receipt) => Ok(member_success(render_archive(&receipt))),
             Self::Error(message) => Ok(member_error(message)),
+            Self::Refused(message) => Ok(member_error_owned(message)),
         }
     }
 }
@@ -739,8 +742,11 @@ async fn member_list_pages(
 
 async fn member_write_page(
     server: &WenlanMcpServer,
-    params: WritePageParams,
+    mut params: WritePageParams,
 ) -> Result<MemberOutput, McpError> {
+    if let Some(problem) = page_text_problem(&params) {
+        return Ok(MemberOutput::Error(problem));
+    }
     if !params.code_basis.is_empty() {
         return Ok(MemberOutput::Error(
             "code_basis is not available over remote connections. Use local MCP on the machine running Wenlan.",
@@ -752,7 +758,7 @@ async fn member_write_page(
         ));
     }
     let client = server.session_client(params.session.as_deref()).await;
-    match params.page_id {
+    match params.page_id.clone() {
         Some(page_id) => {
             if !is_opaque_page_id(&page_id) {
                 return Ok(MemberOutput::Error(WEB_WRITE_BAD_ID_MESSAGE));
@@ -765,6 +771,26 @@ async fn member_write_page(
                     "expected_version must be at least 1",
                     None,
                 ));
+            }
+            if !params.changes.is_empty() {
+                let path = format!("/api/pages/{page_id}");
+                let now = match client
+                    .get::<wenlan_types::member_view::MemberPageRead>(&path)
+                    .await
+                {
+                    Ok(read) => read.page.page,
+                    Err(error) => return Ok(MemberOutput::Error(closed_error(&error, server))),
+                };
+                if now.version != expected_version {
+                    return Ok(MemberOutput::WriteConflict {
+                        page_id,
+                        expected_version,
+                    });
+                }
+                match text_with_changes(&now.content, &params.changes) {
+                    Ok(text) => params.content = text,
+                    Err(problem) => return Ok(MemberOutput::Refused(problem)),
+                }
             }
             let request = wenlan_types::requests::RefreshPageRequest {
                 organize_space: params

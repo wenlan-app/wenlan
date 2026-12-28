@@ -25,9 +25,9 @@ pub enum PageToolAction {
         /// The page's title, part of it, or its id.
         page: String,
     },
-    /// Create a page, or replace the text of an existing one (the write_page tool). Text comes from --file or stdin.
+    /// Create a page, or change an existing one (the write_page tool). Text comes from --file or stdin, unless --replace changes only some words.
     Write {
-        /// An existing page to replace: its title, part of it, or its id. Leave out to create a page.
+        /// An existing page to change: its title, part of it, or its id. Leave out to create a page.
         page: Option<String>,
         /// Title for a new page.
         #[arg(long)]
@@ -38,9 +38,23 @@ pub enum PageToolAction {
         /// One-sentence summary.
         #[arg(long)]
         summary: Option<String>,
-        /// Add a saved source an existing page relies on, by its id (a saved link's id is its address). Repeat for more.
+        /// Add a saved source an existing page relies on, by its id (a saved link's id is its address). Not with --replace. Repeat for more.
         #[arg(long = "source", value_name = "ID", requires = "page")]
         sources: Vec<String>,
+        /// The version of the page your text was made from, as `wenlan pages read` shows it. Needed to replace the whole text; nothing is written if the page changed since.
+        #[arg(long, value_name = "N", requires = "page")]
+        version: Option<i64>,
+        /// Change only these words of the page, copied exactly; they must be there once. Needs --with.
+        #[arg(long, value_name = "WORDS", requires_all = ["page", "with"], conflicts_with_all = ["file", "sources"], allow_hyphen_values = true)]
+        replace: Option<String>,
+        /// What the --replace words become. Empty takes them out.
+        #[arg(
+            long,
+            value_name = "WORDS",
+            requires = "replace",
+            allow_hyphen_values = true
+        )]
+        with: Option<String>,
     },
     /// Change a page's title; links to it follow (the rename_page tool).
     Rename {
@@ -385,6 +399,24 @@ fn with_sources(current: Option<&Vec<Value>>, added: Vec<String>) -> Value {
     Value::Array(sources)
 }
 
+/// Why `--replace` can't be done on `text`, in this command's own words.
+fn replace_problem(text: &str, old: &str) -> Option<&'static str> {
+    if old.trim().is_empty() {
+        return Some(
+            "--replace is empty. To add text, name the words before it and repeat them in --with.",
+        );
+    }
+    let Some(first) = text.find(old) else {
+        return Some(
+            "The page doesn't say these words. Copy them exactly, as `wenlan pages read` shows them.",
+        );
+    };
+    let next = first + old.chars().next().map_or(0, char::len_utf8);
+    text[next..].contains(old).then_some(
+        "The page says these words more than once. Add more of the words around them to --replace.",
+    )
+}
+
 /// One line for a person from the write_page tool's reply, which is written
 /// for an AI tool (an id and `key: value` lines). A reply in any other shape
 /// is shown as it is.
@@ -612,7 +644,7 @@ fn write_receipt(text: &str, card: Option<wenlan_types::receipt::UpdatedCard>) -
                     } else {
                         "To add one"
                     };
-                    format!("{links} {when}, write this page again with --source and its id.")
+                    format!("{links} {when}, write the whole page again with --version, --file and --source.")
                 }
                 None => warning.to_owned(),
             };
@@ -658,7 +690,14 @@ pub fn run_pages(
             }
             match format {
                 ResolvedFormat::Json => show(format, quiet, &text)?,
-                ResolvedFormat::Table => print!("{}", page_as_text(&super::tool::json_in(&text)?)),
+                ResolvedFormat::Table => {
+                    let answer = super::tool::json_in(&text)?;
+                    print!("{}", page_as_text(&answer));
+                    // Beside the text, so a saved copy of it stays the page's text.
+                    if let Some(version) = answer["page"]["version"].as_i64() {
+                        eprintln!("Version {version}. To replace the whole text, add --version {version} to: wenlan pages write");
+                    }
+                }
             }
         }
         PageToolAction::Write {
@@ -667,9 +706,23 @@ pub fn run_pages(
             file,
             summary,
             sources,
+            version,
+            replace,
+            with,
         } => {
-            let content = text_input(file.as_ref())?;
-            let mut arguments = json!({ "content": content });
+            // Before the text is read, so nobody types a page to be refused.
+            if let (Some(page), None, None) = (&page, version, &replace) {
+                bail!(
+                    "Which version of the page is your text made from? Someone may have changed it \
+                     since. See it with: wenlan pages read \"{page}\". Then add --version. To \
+                     change only some words, use --replace \"old words\" --with \"new words\". \
+                     Nothing was written."
+                );
+            }
+            let mut arguments = match &replace {
+                Some(old) => json!({ "changes": [{ "old": old, "new": with }] }),
+                None => json!({ "content": text_input(file.as_ref())? }),
+            };
             if let Some(summary) = summary {
                 arguments["summary"] = json!(summary);
             }
@@ -680,13 +733,38 @@ pub fn run_pages(
                     }
                     let id = resolve_page(&mut session, caller, &page)?;
                     let current = read_page(&mut session, &id)?;
+                    let now = version_of(&current)?;
+                    if let Some(read) = version.filter(|read| *read != now) {
+                        bail!(
+                            "The page is no longer at version {read}, so your text may miss what \
+                             changed. Read it again with: wenlan pages read \"{page}\". Nothing \
+                             was written."
+                        );
+                    }
+                    if let Some(old) = &replace {
+                        let text = current["content"].as_str().unwrap_or("");
+                        if let Some(problem) = replace_problem(text, old) {
+                            bail!("{problem} Nothing was written.");
+                        }
+                        if matches!(
+                            current["stale_reason"].as_str(),
+                            Some("source_updated" | "source_removed")
+                        ) {
+                            bail!(
+                                "A source of this page changed, and the page waits to be brought \
+                                 up to date from it. Ask an AI tool to do that first, or wait for \
+                                 Wenlan to. Nothing was written."
+                            );
+                        }
+                    } else {
+                        // A page built from sources refuses a write that drops them.
+                        arguments["source_memory_ids"] = with_sources(
+                            current.get("source_memory_ids").and_then(Value::as_array),
+                            sources,
+                        );
+                    }
                     arguments["page_id"] = json!(id);
-                    arguments["expected_version"] = json!(version_of(&current)?);
-                    // A page built from sources refuses a write that drops them.
-                    arguments["source_memory_ids"] = with_sources(
-                        current.get("source_memory_ids").and_then(Value::as_array),
-                        sources,
-                    );
+                    arguments["expected_version"] = json!(now);
                 }
                 None => {
                     let title = title.ok_or_else(|| anyhow!("A new page needs --title."))?;
@@ -1874,7 +1952,7 @@ pub(crate) mod tests {
         let text = "Created page page_1\nspace: Films\nwarning: this page links to 1 saved source(s) that are not listed as its sources: \"CC0\" (https://a.example/cc0). If the page relies on them, write it again with those ids in source_memory_ids. A [n] in the text then means the n-th id.";
         assert_eq!(
             write_receipt(text, None),
-            "Created the page in Films.\nWarning: this page links to 1 saved source(s) that are not listed as its sources: \"CC0\" (https://a.example/cc0). To add one, write this page again with --source and its id."
+            "Created the page in Films.\nWarning: this page links to 1 saved source(s) that are not listed as its sources: \"CC0\" (https://a.example/cc0). To add one, write the whole page again with --version, --file and --source."
         );
         assert_eq!(
             with_sources(

@@ -1550,7 +1550,13 @@ pub struct WritePageParams {
     #[schemars(
         description = "Markdown body — prose with [[wikilinks]], as long as the material and no longer: a few facts make a few sentences. Open with one plain paragraph that states the page's point; a person reads it first. Detail only an AI needs (commands, paths, edge cases) may go last under the heading '## Details for AI' (or '## 給 AI 的細節' on a Chinese page). Never write source ids inline. To cite, end a sentence with [n], where n is the position of its source in source_memory_ids (1 = first); the daemon checks each cited sentence against that source and refuses the write, saving nothing, when too few match. Citing is optional."
     )]
+    #[serde(default)]
     pub content: String,
+    #[schemars(
+        description = "Change some words of an existing page (page_id) instead of sending `content`: each entry puts `new` where the page now says `old`. Needs expected_version. Wenlan keeps the rest of the text and the page's sources; source_memory_ids given here are added after them, so the first new one is cited as [n+1] on a page with n sources; the reply says each number. Refused, saving nothing, when an `old` is not on the page exactly once."
+    )]
+    #[serde(default)]
+    pub changes: Vec<PageChangeParam>,
     #[schemars(
         description = "Optional one-sentence summary — the durable claim. On refresh: omit to keep the existing summary; pass empty string to clear it."
     )]
@@ -1866,6 +1872,17 @@ pub struct PageFilesParams {
     #[schemars(description = "The path exactly as the card writes it. Leave out for list.")]
     #[serde(default)]
     pub path: Option<String>,
+}
+
+/// Some words of a page and what they become.
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
+pub struct PageChangeParam {
+    #[schemars(
+        description = "Words copied exactly from page.content, enough of them to be there only once."
+    )]
+    pub old: String,
+    #[schemars(description = "What they become. Empty takes them out.")]
+    pub new: String,
 }
 
 /// Schema mirror of `wenlan_types::BasisInput`, so the advertised tool schema
@@ -3108,6 +3125,138 @@ fn forget_the_versions(receipt: &mut serde_json::Value) {
     if let Some(receipt) = receipt.as_object_mut().filter(|_| summary_refused) {
         receipt.remove("brief_version");
     }
+}
+
+/// Why these `write_page` arguments can't be sent, when `content` and
+/// `changes` don't fit together.
+fn page_text_problem(params: &WritePageParams) -> Option<&'static str> {
+    let has_content = !params.content.trim().is_empty();
+    match (params.changes.is_empty(), has_content) {
+        (true, false) => Some(
+            "write_page needs `content`, the page's whole text, or `changes` with page_id to \
+             change some words of a page. Nothing was written.",
+        ),
+        (false, true) => Some(
+            "Send `content` for the whole text or `changes` for some words, not both. Nothing \
+             was written.",
+        ),
+        (false, false) if params.page_id.is_none() || params.expected_version.is_none() => Some(
+            "`changes` needs page_id and expected_version: read_page first and pass its \
+             page.version. Nothing was written.",
+        ),
+        _ => None,
+    }
+}
+
+/// `text` with each change made in it. Every `old` is looked for in the text
+/// as it stands, so one change never lands on the words of another. An `old`
+/// that is missing, there twice or shared with another change refuses them all.
+fn text_with_changes(text: &str, changes: &[PageChangeParam]) -> Result<String, String> {
+    let quoted = |old: &str| {
+        let short: String = old.chars().take(80).collect();
+        let more = if short.len() < old.len() { "…" } else { "" };
+        format!("\"{short}{more}\"")
+    };
+    let mut spots = Vec::new();
+    for change in changes {
+        if change.old.trim().is_empty() {
+            return Err(
+                "Nothing was written: `old` is empty. To add text, put the words before \
+                        it in `old`, and those words plus the new text in `new`."
+                    .into(),
+            );
+        }
+        let first = text.find(&change.old);
+        // From the next character on, so two that overlap count as two.
+        let again = first.filter(|start| {
+            let next = start + change.old.chars().next().map_or(0, char::len_utf8);
+            text[next..].contains(&change.old)
+        });
+        match (first, again) {
+            (Some(start), None) => spots.push((start, change)),
+            (None, _) => {
+                return Err(format!(
+                    "Nothing was written: the page does not say {} now. Call read_page and copy \
+                     the words from page.content exactly.",
+                    quoted(&change.old)
+                ))
+            }
+            _ => {
+                return Err(format!(
+                    "Nothing was written: the page says {} more than once. Put more of the words \
+                     around it in `old`.",
+                    quoted(&change.old)
+                ))
+            }
+        }
+    }
+    spots.sort_by_key(|(start, _)| *start);
+    let mut changed = String::with_capacity(text.len());
+    let mut at = 0;
+    for (start, change) in spots {
+        if start < at {
+            return Err(format!(
+                "Nothing was written: two changes touch the same words, {}. Make them one change.",
+                quoted(&change.old)
+            ));
+        }
+        changed.push_str(&text[at..start]);
+        changed.push_str(&change.new);
+        at = start + change.old.len();
+    }
+    changed.push_str(&text[at..]);
+    if changed.trim().is_empty() {
+        return Err("Nothing was written: these changes would leave the page empty.".into());
+    }
+    Ok(changed)
+}
+
+/// The page's own sources with the ones a write adds after them. Refused when
+/// the page lists its sources in another order than its text numbers them:
+/// the daemon puts that right only for the page's own list.
+fn sources_with_added(page: &wenlan_types::Page, added: &[String]) -> Result<Vec<String>, String> {
+    let mut sources = page.source_memory_ids.clone();
+    for id in added {
+        if !sources.contains(id) {
+            sources.push(id.clone());
+        }
+    }
+    let in_order = page.citations.iter().all(|citation| {
+        let at = (citation.marker as usize).wrapping_sub(1);
+        page.source_memory_ids.get(at) == Some(&citation.locator)
+    });
+    if sources.len() > page.source_memory_ids.len() && !in_order {
+        return Err(
+            "Nothing was written: `changes` can't add a source to this page, because its text \
+             numbers the sources in another order than page.source_memory_ids lists them. Leave \
+             the new source out, or send the whole text as `content` with every [n] and \
+             source_memory_ids in one order."
+                .into(),
+        );
+    }
+    Ok(sources)
+}
+
+/// How the text cites each source that `changes` added after the page's `own`:
+/// the caller can't count them where the page has sources it can't read.
+fn source_numbers(sources: &[String], own: usize) -> String {
+    let numbered: Vec<String> = (1..)
+        .zip(sources)
+        .skip(own)
+        .map(|(n, id)| format!("{id} is cited as [{n}]"))
+        .collect();
+    match numbered.is_empty() {
+        true => String::new(),
+        false => format!("\nsource_numbers: {}", numbered.join(", ")),
+    }
+}
+
+/// `result` with `line` after its text.
+fn with_line(mut result: CallToolResult, line: &str) -> CallToolResult {
+    if let Some(ContentBlock::Text(text)) = result.content.first_mut() {
+        text.text.push_str(line);
+    }
+    result
 }
 
 /// A refresh refused with 409 although the page is still at the version the
@@ -6098,8 +6247,11 @@ impl WenlanMcpServer {
 
     pub async fn write_page_impl(
         &self,
-        params: WritePageParams,
+        mut params: WritePageParams,
     ) -> Result<CallToolResult, McpError> {
+        if let Some(problem) = page_text_problem(&params) {
+            return Ok(CallToolResult::error(vec![ContentBlock::text(problem)]));
+        }
         let client = self.session_client(params.session.as_deref()).await;
         // The daemon reads the named files from the machine it runs on, so a
         // remote connection may not ask it to.
@@ -6132,7 +6284,7 @@ impl WenlanMcpServer {
                 )]));
             }
         }
-        match params.page_id {
+        match params.page_id.clone() {
             Some(page_id) => {
                 if self.remote_write_blocked() {
                     return Ok(CallToolResult::error(vec![ContentBlock::text(
@@ -6161,6 +6313,48 @@ impl WenlanMcpServer {
                         return Ok(refusal);
                     }
                 }
+                // `changes` goes out as the whole text it makes of the page,
+                // tied to the version the caller read.
+                let mut own_sources = Vec::new();
+                let mut numbers = String::new();
+                if !params.changes.is_empty() {
+                    // Not the session's client: this is no read by the caller.
+                    let now: wenlan_types::responses::PageReadResponse = try_call!(
+                        self.client.get(&format!("/api/pages/{page_id}")),
+                        "write_page"
+                    );
+                    let now = now.page.page;
+                    if params.expected_version != Some(now.version) {
+                        return Ok(page_write_conflict_result(&page_id, true));
+                    }
+                    // Any write counts as the page's update from its sources,
+                    // and a few words are not that.
+                    if let Some(hint) =
+                        steep_page_hint(now.stale_reason.as_deref(), &self.transport)
+                    {
+                        return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
+                            "Nothing was written. {hint}"
+                        ))]));
+                    }
+                    let made = text_with_changes(&now.content, &params.changes).and_then(|text| {
+                        Ok((text, sources_with_added(&now, &params.source_memory_ids)?))
+                    });
+                    match made {
+                        Ok((text, sources)) => {
+                            params.content = text;
+                            let sent = std::mem::replace(&mut params.source_memory_ids, sources);
+                            numbers = source_numbers(
+                                &params.source_memory_ids,
+                                now.source_memory_ids.len(),
+                            );
+                            own_sources = now.source_memory_ids;
+                            own_sources.retain(|id| !sent.contains(id));
+                        }
+                        Err(problem) => {
+                            return Ok(CallToolResult::error(vec![ContentBlock::text(problem)]))
+                        }
+                    }
+                }
                 let sent_version = params.expected_version.is_some();
                 let params_expected = params.expected_version;
                 let sent_basis = !params.basis.is_empty();
@@ -6186,6 +6380,16 @@ impl WenlanMcpServer {
                     summary: params.summary,
                     expected_version: params.expected_version,
                 };
+                // What a refusal may name: the page's own sources that the caller
+                // did not send may be ones it can't read.
+                let nameable: Vec<String> = req
+                    .source_memory_ids
+                    .iter()
+                    .map(|id| match own_sources.contains(id) {
+                        true => "a source already on the page".into(),
+                        false => id.clone(),
+                    })
+                    .collect();
                 let path = format!("/api/pages/{page_id}");
                 // Typed end-to-end: a wire-shape drift on the daemon side fails at
                 // deserialize instead of silently returning the no-op "Refreshed"
@@ -6202,10 +6406,9 @@ impl WenlanMcpServer {
                     // version here to tell which of those it was.
                     Err(e) if matches!(&e, WenlanError::Api { reason: Some(reason), .. } if is_source_read_refusal(reason)) =>
                     {
-                        return Ok(
-                            page_write_citations_refused_result(&e, &req.source_memory_ids)
-                                .unwrap_or_else(|| tool_error(e, "write_page")),
-                        );
+                        return Ok(page_write_citations_refused_result(&e, &nameable)
+                            .map(|refused| with_line(refused, &numbers))
+                            .unwrap_or_else(|| tool_error(e, "write_page")));
                     }
                     Err(WenlanError::Api { status: 409, .. }) => {
                         let current = client
@@ -6230,10 +6433,9 @@ impl WenlanMcpServer {
                         return Ok(page_write_code_basis_refused_result(&e));
                     }
                     Err(e) => {
-                        return Ok(
-                            page_write_citations_refused_result(&e, &req.source_memory_ids)
-                                .unwrap_or_else(|| tool_error(e, "write_page")),
-                        );
+                        return Ok(page_write_citations_refused_result(&e, &nameable)
+                            .map(|refused| with_line(refused, &numbers))
+                            .unwrap_or_else(|| tool_error(e, "write_page")));
                     }
                 };
                 // Ownership gate (spec §5.2): a human-owned page is never overwritten
@@ -6271,6 +6473,7 @@ impl WenlanMcpServer {
                 let held_back = !resp.gated
                     && (!resp.edits_not_applied.is_empty() || !resp.sentence_proposals.is_empty());
                 let mut msg = format_update_page_response(&page_id, resp);
+                msg.push_str(&numbers);
                 if held_back && !sent_person_asked && self.transport == TransportMode::Stdio {
                     msg.push('\n');
                     msg.push_str(PERSON_ASKED_RETRY_HINT);
@@ -9309,7 +9512,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Create or refresh a page. To save conversation content, provide title and content; source_memory_ids are optional. Without page_id, create a new page: distilled with enough cited sources, otherwise authored. DB and Markdown projection commit atomically. With page_id, replace content, sources and optional summary; preserve id, title and created_at, and increment version so wikilinks remain stable. Never delete and recreate to refresh. Use rename_page only on explicit user request. Use steep, not write_page, for pages awaiting updates after sources changed or disappeared. Before refresh, read_page and pass page.version as expected_version; a stale version refuses the write unchanged, so reread. Without expected_version, refreshing human-written or edited pages is refused. review_required stages a revision card. basis [{page_id, version}] records relied-on pages; changed bases stage review (see page_basis). minor:true marks small edits. code_basis records relied-on code lines (see page_code_basis). Keep the page's own layout. Footage, pictures or sound can be a card: `> [!material] Title`, then `> ` lines with a detail, a preview image and the original's full path in backticks; Wenlan then tells when that file changes or goes missing. Refresh is local stdio only, never remote HTTP.",
+        description = "Create or refresh a page. To save conversation content, provide title and content; source_memory_ids are optional. Without page_id, create a new page: distilled with enough cited sources, otherwise authored. With page_id, `changes` alters some words and keeps the rest: prefer it for a small edit. `content` replaces the text, sources and optional summary. Either keeps id, title and wikilinks. Never delete and recreate to refresh. Use rename_page only on explicit user request. Use steep, not write_page, for pages awaiting updates after sources changed or disappeared. Before refresh, read_page and pass page.version as expected_version; a stale version refuses the write unchanged, so reread. Without expected_version, refreshing human-written or edited pages is refused. review_required stages a revision card. basis [{page_id, version}] records relied-on pages; changed bases stage review (see page_basis). minor:true marks small edits. code_basis records relied-on code lines (see page_code_basis). Keep the page's own layout. Footage, pictures or sound can be a card: `> [!material] Title`, then `> ` lines with a detail, a preview image and the original's full path in backticks; Wenlan then tells when that file changes or goes missing. Refresh is local stdio only, never remote HTTP.",
         annotations(
             title = "Write page",
             read_only_hint = false,
@@ -10685,7 +10888,7 @@ fn web_write_description(name: &str) -> Option<&'static str> {
         "forget" => "Delete a memory by ID, only when the user explicitly asks ('forget this', 'delete that', 'that's wrong and should be removed'). Requires the source_id: get it from recall first. It leaves recall and pages but the user can restore it; a memory from the user's own note is refused. For corrections, prefer capture with the supersedes param pointing to the old memory: this preserves history. If your agent's trust level is below full, that supersedes write may stage for human review instead of taking effect immediately.",
         "ask_to_sync_rules" => "Ask the person, in this app, whether to send the rules from their pages to their AI tools and keep them in sync. Only the person answers; you cannot answer for them. answer_rule_plan is the card's button, never yours to call.",
         "update_brief" => "Update the connected Space Brief only when the user asks to record current project status. Read brief first, then replace its summary or add, edit, move, gate, or complete items using the returned brief_version and item versions. Conflicts are reported without overwriting newer changes. Reuse operation_id when retrying the same update. Writes only reach the Space this connection is limited to.",
-        "write_page" => "Create or refresh a page. When the user asks to turn something from this conversation into a page, call write_page with a title and the content; source_memory_ids are optional. This write can replace an existing page: omit page_id to create a new page (title required), or pass page_id to refresh that page in place, which keeps its id and version history. Never delete_page and recreate a page to refresh it. Before a refresh, read_page and pass its page.version as expected_version: if the page moved on, the write is refused with nothing changed, so re-read and retry. Without expected_version, a refresh of a page the user wrote or edited is refused the same way. A page with review_required set stages every refresh as a revision card for the user to accept. To change a page's title at the user's explicit request, use rename_page; a refresh keeps the existing title. `minor: true` marks a small edit. Writes only reach the Space this connection is limited to.",
+        "write_page" => "Create or refresh a page. When the user asks to turn something from this conversation into a page, call write_page with a title and the content; source_memory_ids are optional. This write can replace an existing page: omit page_id to create a new page (title required), or pass page_id to refresh that page in place, which keeps its id and version history. To change some words, pass `changes` instead of content. Never delete_page and recreate a page to refresh it. Before a refresh, read_page and pass its page.version as expected_version: if the page moved on, the write is refused with nothing changed, so re-read and retry. Without expected_version, a refresh of a page the user wrote or edited is refused the same way. A page with review_required set stages every refresh as a revision card for the user to accept. To change a page's title at the user's explicit request, use rename_page; a refresh keeps the existing title. `minor: true` marks a small edit. Writes only reach the Space this connection is limited to.",
         "rename_page" => "Rename an existing page only when the user explicitly asks to change its title. Pass the page_id and expected_version from the latest read_page result; the version prevents renaming a page that changed since it was read. This keeps the page id and content and updates [[links]] to it. Do not call this to refresh content; write_page keeps an existing title when refreshing.",
         "delete_page" => "Remove a page by id only when the user explicitly asks to remove it. The page is archived, not destroyed: its history is kept and the user can restore it from the archive. A page the user wrote or edited, or locked for review, is refused. To refresh a page while preserving its id and version history, use write_page.",
         _ => return None,
@@ -10860,7 +11063,7 @@ impl WenlanMcpServer {
                 let description: String = match tool.name.as_ref() {
                     "recall" => format!("Search this shared Space for relevant pages. Matching pages are returned in supplemental_pages with their page IDs, titles, and text. General knowledge unrelated to the library does not require this tool. recall records the query and access activity in the connected library. {TEAM_CITING_RULES}"),
                     "get_page_sources" => format!("Read the available source list for a shared page. An empty list means there are no published sources in this Space. {TEAM_CITING_RULES}"),
-                    "write_page" => "Create or refresh a page in this shared Space. Before refreshing, read the page and pass its current version as expected_version. A refresh keeps existing source links and follows the page's review settings. Use shared pages as bases.".to_string(),
+                    "write_page" => "Create or refresh a page in this shared Space. Before refreshing, read the page and pass its current version as expected_version. To change some words, pass `changes` instead of content. A refresh keeps existing source links and follows the page's review settings. Use shared pages as bases.".to_string(),
                     _ => continue,
                 };
                 tool.description = Some(description.into());
@@ -15968,6 +16171,7 @@ mod tests {
     async fn test_write_page_refresh_blocked_on_http_transport() {
         let server = make_server(TransportMode::Http, "agent", None);
         let params = WritePageParams {
+            changes: vec![],
             person_asked: None,
             citation_targets: vec![],
             organize_run_id: None,
@@ -15998,6 +16202,7 @@ mod tests {
     async fn test_write_page_refresh_allowed_on_stdio_transport() {
         let server = make_server(TransportMode::Stdio, "agent", None);
         let params = WritePageParams {
+            changes: vec![],
             person_asked: None,
             citation_targets: vec![],
             organize_run_id: None,
@@ -16107,6 +16312,7 @@ mod tests {
         );
         let result = server
             .write_page_impl(WritePageParams {
+                changes: vec![],
                 person_asked: None,
                 citation_targets: vec![],
                 organize_run_id: None,
@@ -16126,6 +16332,212 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(result.is_error, Some(false), "{result:?}");
+    }
+
+    fn change(old: &str, new: &str) -> PageChangeParam {
+        PageChangeParam {
+            old: old.into(),
+            new: new.into(),
+        }
+    }
+
+    #[test]
+    fn changes_touch_only_their_own_words() {
+        let page = "開會在五月。[1]\n\n- Doors at 7 pm.\n- Free entry.\n";
+        assert_eq!(
+            text_with_changes(page, &[change("7 pm", "8 pm"), change("五月", "8 pm 六月")])
+                .unwrap(),
+            "開會在8 pm 六月。[1]\n\n- Doors at 8 pm.\n- Free entry.\n"
+        );
+        assert_eq!(
+            text_with_changes(page, &[change("- Free entry.\n", "")]).unwrap(),
+            "開會在五月。[1]\n\n- Doors at 7 pm.\n"
+        );
+        assert!(text_with_changes("哈哈哈", &[change("哈哈", "嗨")]).is_err());
+        for (changes, why) in [
+            (vec![change("6 pm", "8 pm")], "does not say \"6 pm\" now"),
+            (vec![change("- ", "* ")], "more than once"),
+            (vec![change(" ", "x")], "`old` is empty"),
+            (vec![change(page, "")], "leave the page empty"),
+            (
+                vec![change("Doors at 7", "Open at 7"), change("7 pm", "8 pm")],
+                "touch the same words",
+            ),
+        ] {
+            let refused = text_with_changes(page, &changes).unwrap_err();
+            assert!(refused.starts_with("Nothing was written"), "{refused}");
+            assert!(refused.contains(why), "{refused}");
+        }
+    }
+
+    /// A page whose list is in another order than its numbers takes no new
+    /// source this way: every number would move to another source.
+    #[test]
+    fn changes_add_a_source_only_where_the_numbers_stay_right() {
+        let mut page = page_wire_json("page_x", 5, false);
+        let cites = |marker: u32, locator: &str| {
+            serde_json::json!({
+                "occurrence": marker, "marker": marker, "source_kind": "memory",
+                "locator": locator, "score": 1.0, "status": "verified", "scope": "sentence"
+            })
+        };
+        page["citations"] = serde_json::json!([cites(1, "mem_a"), cites(2, "mem_b")]);
+        let added = ["mem_b".to_string(), "mem_c".to_string()];
+        let read = |page: &serde_json::Value| -> wenlan_types::Page {
+            serde_json::from_value(page.clone()).unwrap()
+        };
+        assert_eq!(
+            sources_with_added(&read(&page), &added).unwrap(),
+            ["mem_a", "mem_b", "mem_c"]
+        );
+        page["citations"] = serde_json::json!([cites(1, "mem_b"), cites(2, "mem_a")]);
+        assert!(sources_with_added(&read(&page), &added).is_err());
+        assert_eq!(
+            sources_with_added(&read(&page), &[]).unwrap(),
+            ["mem_a", "mem_b"]
+        );
+    }
+
+    /// A refusal names only the sources the caller sent: one the page already
+    /// had may be saved where this caller can't read.
+    #[tokio::test]
+    async fn write_page_with_changes_never_names_a_source_the_caller_did_not_send() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let mock = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/pages/page_x"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "page": page_wire_json("page_x", 5, false)
+            })))
+            .mount(&mock)
+            .await;
+        Mock::given(method("PUT"))
+            .and(path("/api/pages/page_x"))
+            .respond_with(ResponseTemplate::new(400).set_body_json(serde_json::json!({
+                "error": "source_read_refused: positions=1,3 target=space"
+            })))
+            .mount(&mock)
+            .await;
+        let server = WenlanMcpServer::new(
+            WenlanClient::new(mock.uri()),
+            TransportMode::Stdio,
+            "agent".into(),
+            None,
+        );
+        let params = serde_json::json!({
+            "page_id": "page_x",
+            "changes": [{ "old": "body", "new": "text" }],
+            "source_memory_ids": ["mem_c"],
+            "expected_version": 5,
+        });
+        let result = server
+            .write_page_impl(serde_json::from_value(params).unwrap())
+            .await
+            .unwrap();
+        let text = text_of(&result);
+        assert!(text.contains("nothing was written"), "{text}");
+        assert!(!text.contains("mem_a"), "{text}");
+        assert!(
+            text.contains("[1] a source already on the page, [3] mem_c"),
+            "{text}"
+        );
+        assert!(text.contains("mem_c is cited as [3]"), "{text}");
+    }
+
+    /// `changes` on a page that waits for its update would pass for that
+    /// update, so it is refused.
+    #[tokio::test]
+    async fn write_page_with_changes_leaves_a_page_that_waits_for_steep() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let mock = MockServer::start().await;
+        let mut page = page_wire_json("page_x", 5, false);
+        page["stale_reason"] = "source_updated".into();
+        Mock::given(method("GET"))
+            .and(path("/api/pages/page_x"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({ "page": page })),
+            )
+            .mount(&mock)
+            .await;
+        let server = WenlanMcpServer::new(
+            WenlanClient::new(mock.uri()),
+            TransportMode::Stdio,
+            "agent".into(),
+            None,
+        );
+        let params = serde_json::json!({
+            "page_id": "page_x",
+            "changes": [{ "old": "body", "new": "text" }],
+            "expected_version": 5,
+        });
+        let result = server
+            .write_page_impl(serde_json::from_value(params).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(result.is_error, Some(true));
+        let text = text_of(&result);
+        assert!(text.starts_with("Nothing was written."), "{text}");
+        assert!(text.contains("waiting for steep"), "{text}");
+    }
+
+    /// `changes` goes out as the page's whole text, its own sources first, on
+    /// the version it was made from.
+    #[tokio::test]
+    async fn write_page_with_changes_sends_the_page_as_it_is_now_with_them_made() {
+        use wiremock::matchers::{body_json, method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let mock = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/pages/page_x"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "page": page_wire_json("page_x", 5, false)
+            })))
+            .mount(&mock)
+            .await;
+        Mock::given(method("PUT"))
+            .and(path("/api/pages/page_x"))
+            .and(body_json(serde_json::json!({
+                "content": "text",
+                "source_memory_ids": ["mem_a", "mem_b", "mem_c"],
+                "summary": null,
+                "expected_version": 5
+            })))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({ "id": "page_x" })),
+            )
+            .expect(1)
+            .mount(&mock)
+            .await;
+        let server = WenlanMcpServer::new(
+            WenlanClient::new(mock.uri()),
+            TransportMode::Stdio,
+            "agent".into(),
+            None,
+        );
+        let write = |version: Option<i64>, content: &str| {
+            let params = serde_json::json!({
+                "page_id": "page_x",
+                "content": content,
+                "changes": [{ "old": "body", "new": "text" }],
+                "source_memory_ids": ["mem_b", "mem_c"],
+                "expected_version": version,
+            });
+            server.write_page_impl(serde_json::from_value(params).unwrap())
+        };
+        let result = write(Some(5), "").await.unwrap();
+        assert_eq!(result.is_error, Some(false), "{result:?}");
+        let result = write(None, "").await.unwrap();
+        assert!(text_of(&result).contains("needs page_id and expected_version"));
+        // Read before someone else's change: refused, whatever the words say.
+        let result = write(Some(4), "").await.unwrap();
+        assert!(text_of(&result).contains("changed after you read it"));
+        let result = write(None, "the whole text").await.unwrap();
+        assert!(text_of(&result).contains("not both"));
     }
 
     /// A 409 from the refresh route means the page moved past
@@ -16160,6 +16572,7 @@ mod tests {
         );
         let write = |expected_version| {
             server.write_page_impl(WritePageParams {
+                changes: vec![],
                 person_asked: None,
                 citation_targets: vec![],
                 organize_run_id: None,
@@ -17297,6 +17710,7 @@ mod tests {
 
     fn write_params(page_id: Option<&str>) -> WritePageParams {
         WritePageParams {
+            changes: vec![],
             person_asked: None,
             citation_targets: vec![],
             organize_run_id: None,
@@ -18825,6 +19239,7 @@ mod tests {
         expected_version: Option<i64>,
     ) -> WritePageParams {
         WritePageParams {
+            changes: vec![],
             person_asked: person_asked.map(String::from),
             citation_targets: vec![],
             organize_run_id: None,

@@ -262,7 +262,7 @@ fn pages_write_on_an_existing_page_keeps_its_sources_and_version() {
         ],
     );
     cli(&mcp)
-        .args(["--format", "table", "pages", "write", "page_a"])
+        .args(["--format", "table", "pages", "write", "page_a", "--version", "3"])
         .write_stdin("New text.\n")
         .assert()
         .success()
@@ -279,6 +279,92 @@ fn pages_write_on_an_existing_page_keeps_its_sources_and_version() {
             "source_memory_ids": ["mem_1", "mem_2"],
         })
     );
+}
+
+#[test]
+fn pages_write_replaces_the_whole_text_only_with_the_version_it_was_made_from() {
+    let dir = tempfile::tempdir().unwrap();
+    let mcp = stand_in(dir.path(), &[]);
+    cli(&mcp)
+        .args(["pages", "write", "page_a"])
+        .write_stdin("Old text with a change.\n")
+        .assert()
+        .failure()
+        .stderr(
+            predicate::str::contains("wenlan pages read \"page_a\"")
+                .and(predicate::str::contains("--version"))
+                .and(predicate::str::contains("Nothing was written")),
+        );
+    assert!(calls(dir.path()).is_empty());
+}
+
+#[test]
+fn pages_write_changes_some_words_without_the_rest_of_the_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let page = text(
+        &json!({ "page": {
+            "id": "page_a", "title": "Trip", "version": 4,
+            "content": "Two weeks:\n- in May\n- by train, by train\n",
+        }, "sources": [] })
+        .to_string(),
+    );
+    let mcp = stand_in(dir.path(), &[page, text("Refreshed page page_a")]);
+    for (args, why) in [
+        (
+            ["--replace", "by train", "--with", "by bus"],
+            "more than once",
+        ),
+        (["--replace", "in July", "--with", "in June"], "doesn't say"),
+    ] {
+        cli(&mcp)
+            .args(["pages", "write", "page_a"])
+            .args(args)
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains(why));
+    }
+    cli(&mcp)
+        .args(["--format", "table", "pages", "write", "page_a"])
+        .args(["--replace", "- in May", "--with", "- in June"])
+        .assert()
+        .success();
+    let sent = calls(dir.path());
+    let written: Vec<_> = sent.iter().filter(|c| c["name"] == "write_page").collect();
+    assert_eq!(written.len(), 1);
+    assert_eq!(
+        written[0]["arguments"],
+        json!({
+            "changes": [{ "old": "- in May", "new": "- in June" }],
+            "page_id": "page_a",
+            "expected_version": 4,
+        })
+    );
+}
+
+#[test]
+fn pages_write_leaves_a_page_that_waits_for_its_update() {
+    let dir = tempfile::tempdir().unwrap();
+    let page = json!({ "page": {
+        "id": "page_a", "title": "Trip", "version": 4, "content": "In May.",
+        "stale_reason": "source_updated",
+    }, "sources": [] });
+    let mcp = stand_in(dir.path(), &[text(&page.to_string())]);
+    cli(&mcp)
+        .args([
+            "pages",
+            "write",
+            "page_a",
+            "--replace",
+            "May",
+            "--with",
+            "June",
+        ])
+        .assert()
+        .failure()
+        .stderr(
+            predicate::str::contains("waits to be brought up to date")
+                .and(predicate::str::contains("steep").not()),
+        );
 }
 
 #[test]

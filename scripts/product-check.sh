@@ -299,10 +299,11 @@ if ((PUBLISH)); then
     log "the Wenlan page was not written: looking it up failed ($(head -c 200 "$lookup_err"))"
   elif [[ -z $page_id ]] && grep -q "no page matches" "$lookup_err"; then
     set -- --title "Nightly product check"
-  elif (cd "$HOME" && "$BIN/wenlan" pages read "$page_id" 2>/dev/null) | python3 -c 'import json,sys
+  elif page_version="$( (cd "$HOME" && "$BIN/wenlan" pages read "$page_id" --format json 2>/dev/null) | python3 -c 'import json,sys
 p=json.load(sys.stdin).get("page") or {}
-sys.exit(0 if p.get("title") == "Nightly product check" and p.get("space") == "wenlan-app" else 1)'; then
-    set -- "$page_id"
+if p.get("title") != "Nightly product check" or p.get("space") != "wenlan-app": sys.exit(1)
+print(p["version"])')"; then
+    set -- "$page_id" --version "$page_version"
   else
     # Several pages match, or the one match is another page: write nothing rather
     # than add a second page or replace the wrong one.
