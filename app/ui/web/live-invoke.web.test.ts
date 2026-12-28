@@ -52,6 +52,12 @@ describe("production browser adapter", () => {
     await save("字".repeat(30_000));
     expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/memory/p/update-page", "/api/memory/p/update-page"]);
     expect(fetch.mock.calls.map(([, init]) => init?.keepalive)).toEqual([true, undefined]);
+
+    // The browser counts every request still on its way, so a second one waits its turn.
+    fetch.mockClear();
+    await Promise.all([save("a".repeat(40_000)), save("b".repeat(40_000))]);
+    await save("c".repeat(40_000));
+    expect(fetch.mock.calls.map(([, init]) => init?.keepalive)).toEqual([true, undefined, true]);
   });
 
   it("calls the daemon at the same origin", async () => {

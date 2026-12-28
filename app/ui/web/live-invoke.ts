@@ -99,6 +99,9 @@ async function http(
   const base = team ? TEAM_GATE_PREFIX : isWebBuild() ? "" : "/daemon";
   const noStore = team || path === "/api/team/joined/library" || path.startsWith("/api/team/joined/");
   const text = body !== undefined ? JSON.stringify(body) : undefined;
+  const bytes = finishAfterLeaving && text !== undefined ? new TextEncoder().encode(text).length : 0;
+  const keptAlive = bytes > 0 && keptAliveBytes + bytes <= KEPT_ALIVE_BYTES;
+  if (keptAlive) keptAliveBytes += bytes;
   const res = await fetch(`${base}${path}`, {
     method,
     headers: {
@@ -110,9 +113,9 @@ async function http(
     },
     ...(team ? { credentials: key ? ("omit" as const) : ("same-origin" as const) } : undefined),
     ...(noStore ? { cache: "no-store" as const } : undefined),
-    ...(finishAfterLeaving && text !== undefined && text.length < KEPT_ALIVE_CHARS ? { keepalive: true } : undefined),
+    ...(keptAlive ? { keepalive: true } : undefined),
     body: text,
-  });
+  }).finally(() => { if (keptAlive) keptAliveBytes -= bytes; });
   const answer = await res.text();
   // A session that ended: who this browser is has to be asked again.
   if (team && res.status === 401) resetTeamMe();
@@ -142,9 +145,10 @@ function withSpacePaths(value: any): any {
   if ("space_path" in value) out.storage_path = value.space_path ?? null;
   return out;
 }
-/** A browser finishes at most 64 KB of requests for a tab that is gone, and
- *  refuses a larger one outright; a character takes up to three bytes. */
-const KEPT_ALIVE_CHARS = 20_000;
+/** A browser finishes at most 64 KB for a tab that is gone, over all requests
+ *  still on their way, and refuses more outright. */
+const KEPT_ALIVE_BYTES = 60_000;
+let keptAliveBytes = 0;
 /** What someone typed: it still arrives when the tab closes right after. */
 const saveTyped = (method: "POST" | "PUT", p: string, b: unknown, headers?: Record<string, string>) =>
   http(method, p, b, headers, true);
