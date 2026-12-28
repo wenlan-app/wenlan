@@ -94,6 +94,8 @@ pub enum CardNote {
         waits: bool,
         held: (usize, usize),
     },
+    /// Refused partway: pages already archived stay so.
+    FolderHalfDeleted,
     FolderDeleted {
         archived: usize,
     },

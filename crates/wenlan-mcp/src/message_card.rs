@@ -16,6 +16,8 @@ use wenlan_types::receipt::{UpdatedCard, UpdatedItem};
 use wenlan_types::text_change::text_changes;
 use wenlan_types::undo::UndoStep;
 
+use super::change_card::UNSURE;
+
 pub const SHOW_CHANGES_TOOL_NAME: &str = "show_changes";
 
 /// After each change. The wording was tried on 12 chats (2026-12-28): Claude
@@ -72,7 +74,11 @@ fn fold(noted: &mut Vec<UpdatedItem>, mut next: UpdatedItem) {
         _ => {}
     };
     // Tried again after a refusal, or proposed again: the newer one counts.
-    if (last.not_done.is_some() && last.action == next.action) || (last.waiting && next.waiting) {
+    // What Wenlan never answered for may have happened, so it stays told.
+    let unsure = |item: &UpdatedItem| item.not_done.as_deref() == Some(UNSURE);
+    let retried =
+        last.not_done.is_some() && last.action == next.action && (!unsure(last) || unsure(&next));
+    if retried || (last.waiting && next.waiting) {
         noted.remove(at);
         noted.push(next);
         return;
@@ -93,10 +99,15 @@ fn fold(noted: &mut Vec<UpdatedItem>, mut next: UpdatedItem) {
         return;
     }
     let texts = |item: &UpdatedItem| item.page.as_ref()?.texts.clone();
-    let (Some((before, _)), Some((_, after))) = (texts(last), texts(&next)) else {
+    let (Some((before, left)), Some((found, after))) = (texts(last), texts(&next)) else {
         noted.push(next);
         return;
     };
+    // Somebody else changed the text in between: that is not this chat's doing.
+    if left != found {
+        noted.push(next);
+        return;
+    }
     carry(&mut next);
     if before == after && next.left_out.is_none() {
         noted.remove(at);
@@ -136,7 +147,7 @@ pub(super) fn told(card: &UpdatedCard) -> String {
         .count();
     let made = card.items.len() - waiting - refused;
     if card.items.is_empty() {
-        return "Nothing changed since the last card, and the card says so.".into();
+        return "There is no change to show since the last card, and the card says so.".into();
     }
     let mut parts = vec![format!("{made} made")];
     if waiting > 0 {
@@ -220,7 +231,12 @@ mod tests {
             "We launch on Tuesday!",
             "We launch on Friday.",
         )]);
-        assert_eq!(changes.take()[0].undo, None);
+        let apart = changes.take();
+        assert_eq!(apart.len(), 2, "their edit is on neither line");
+        assert_eq!(
+            apart[1].text.as_ref().unwrap().shown[0].old.as_deref(),
+            Some("We launch on Tuesday!")
+        );
 
         // What waits from the first write is still told after the second.
         let mut half = page("updated", (1, 2), "Monday.", "Tuesday.");
@@ -268,6 +284,21 @@ mod tests {
         let items = changes.take();
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].not_done, None);
+
+        // The first try got no answer and may have landed, whatever came next.
+        let mut unsure = page("updated", (1, 1), "One.", "One.");
+        unsure.not_done = Some(UNSURE.into());
+        let mut refused = unsure.clone();
+        refused.not_done = Some("Nothing changed".into());
+        changes.add(vec![unsure.clone()]);
+        changes.add(vec![unsure]);
+        changes.add(vec![refused]);
+        let told: Vec<_> = changes
+            .take()
+            .into_iter()
+            .map(|item| item.not_done)
+            .collect();
+        assert_eq!(told, [Some(UNSURE.into()), Some("Nothing changed".into())]);
     }
 
     #[test]

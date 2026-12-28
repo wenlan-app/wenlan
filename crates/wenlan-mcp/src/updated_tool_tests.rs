@@ -1803,3 +1803,58 @@ async fn ux_chat_29_a_card_undoes_three_changes_to_one_page() {
     assert_eq!(said(&undone), "Undone.", "{undone}");
     task.abort();
 }
+
+/// Nothing that did not happen is told as done, even when Wenlan's words about
+/// the page never came.
+#[tokio::test]
+async fn ux_chat_31_what_did_not_happen_is_never_told_as_done() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let mock = MockServer::start().await;
+    let refused = json!({"error": "page_is_the_persons: this page is theirs",
+        "code": "page_is_the_persons"});
+    let half = json!({"error": "“Old” is still there. Pages already archived stay in Archived pages.",
+        "code": "folder_busy"});
+    let same = json!({"restored_from": 2, "write": {"ok": true, "write_outcome": "unchanged"}});
+    for (verb, at, status, body) in [
+        ("DELETE", "/api/pages/page_1", 403, refused),
+        ("POST", "/api/knowledge/folders/delete", 409, half),
+        ("POST", "/api/pages/page_1/restore-version", 200, same),
+        ("POST", "/api/pages", 500, json!({"error": "disk"})),
+    ] {
+        Mock::given(method(verb))
+            .and(path(at))
+            .respond_with(ResponseTemplate::new(status).set_body_json(body))
+            .mount(&mock)
+            .await;
+    }
+    let (mut client, task) = claude_code(&mock).await;
+    for (tool, arguments, why) in [
+        (
+            "delete_page",
+            json!({"page_id": "page_1"}),
+            Some("Only you can"),
+        ),
+        (
+            "delete_folder",
+            json!({"path": "Old", "archive_pages": true}),
+            Some("The folder is still there, some of its pages may be archived"),
+        ),
+        (
+            "write_page",
+            json!({"title": "Plan", "content": "We launch."}),
+            Some("It may or may not have happened"),
+        ),
+        (
+            "restore_page_version",
+            json!({"page_id": "page_1", "version": 2, "expected_version": 3}),
+            None,
+        ),
+    ] {
+        let reply = client.call_tool(tool, arguments).await;
+        let card = card_of(&reply);
+        let told = card.items.first().and_then(|item| item.not_done.as_deref());
+        assert_eq!(told, why, "{tool}: {reply}");
+        assert_eq!(card.items.len(), usize::from(why.is_some()), "{tool}");
+    }
+    task.abort();
+}

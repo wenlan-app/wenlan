@@ -48,11 +48,17 @@ fn only_the_persons(page: &Page) -> &'static str {
     }
 }
 
+/// Why a change is on the card that Wenlan never answered for.
+pub(super) const UNSURE: &str = "It may or may not have happened";
+
 /// Mark `item` as not done, as sure as Wenlan's answer was.
 fn not_done(item: &mut UpdatedItem, note: Option<&CardNote>) {
     if matches!(note, Some(CardNote::Unsure)) {
         item.said = Some("No clear answer".into());
-        item.not_done = Some("It may or may not have happened".into());
+        item.not_done = Some(UNSURE.into());
+    } else if matches!(note, Some(CardNote::FolderHalfDeleted)) {
+        item.said = None;
+        item.not_done = Some("The folder is still there, some of its pages may be archived".into());
     } else {
         item.said = None;
         item.not_done = Some("Nothing changed".into());
@@ -60,7 +66,7 @@ fn not_done(item: &mut UpdatedItem, note: Option<&CardNote>) {
 }
 
 /// The card's extra words are worth this much waiting before a save.
-const CARD_READ_DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
+pub(super) const CARD_READ_DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl WenlanMcpServer {
     /// Team connections write through their own paths and return no card, and
@@ -242,7 +248,12 @@ impl WenlanMcpServer {
         if result.is_error == Some(true) {
             not_done(&mut item, note.as_ref());
             if matches!(note, Some(CardNote::NotArchived)) {
-                item.not_done = before.as_ref().map(|page| only_the_persons(page).into());
+                item.not_done = Some(
+                    before
+                        .as_ref()
+                        .map_or("Only you can", only_the_persons)
+                        .into(),
+                );
             }
             return self.show_on_card(result, vec![item]);
         }
@@ -313,6 +324,19 @@ impl WenlanMcpServer {
             }
             _ => return Ok(()),
         }
+        self.show_on_card(result, vec![item])
+    }
+
+    /// A new page whose save Wenlan never answered for: it may exist.
+    pub(super) fn show_unsure_page(
+        &self,
+        peer: &Peer<RoleServer>,
+        result: &mut CallToolResult,
+        title: &str,
+    ) -> Result<(), McpError> {
+        let mut item = UpdatedItem::new(UpdatedKind::Page, title, self.updated_from(peer));
+        item.action = Some("created".into());
+        not_done(&mut item, Some(&CardNote::Unsure));
         self.show_on_card(result, vec![item])
     }
 
@@ -494,7 +518,10 @@ impl WenlanMcpServer {
             }
             Err(WenlanError::Api { status: 409, .. }) => Err("changed again since, so it stayed."),
             Err(WenlanError::Api { status: 404, .. }) => Err("is not there any more."),
-            Err(WenlanError::Api { .. }) => Err("could not be undone here. Undo it in Wenlan."),
+            Err(WenlanError::Api {
+                status: 400..=407 | 410..=499,
+                ..
+            }) => Err("could not be undone here. Undo it in Wenlan."),
             Err(_) => Err("may not be undone: Wenlan gave no clear answer."),
         }
     }

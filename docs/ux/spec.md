@@ -1506,7 +1506,8 @@ and wait for evidence that people need them.
   archived"). When Wenlan can't tell why a page is yours, it says only you can,
   never a guess; when Wenlan gave no clear answer, the card says that and not "nothing
   changed". It holds for pages, folders and forgetting; when a new memory, source, rule or skill
-  is refused, the AI says so in words. A call that changed nothing says "No change to show", so the
+  is refused, the AI says so in words.
+  A change Wenlan never answered for stays on the card, whatever a later try says. A call that changed nothing says "No change to show", so the
   place the AI app keeps for the card is never an empty box.
   原文：the "Pricing, not archived" line of the drawing they approved with "Yes, build
   it" (2026-12-28).

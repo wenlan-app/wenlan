@@ -7175,11 +7175,18 @@ impl WenlanMcpServer {
                 Err(e) => return Ok(tool_error(e, "restore_page_version")),
             };
         let restored_from = resp.restored_from;
-        crate::updated::note_change(crate::updated::CardNote::PutBack {
-            version: resp.write.version,
-            waits: resp.write.gated,
-            held: held_changes(&resp.write),
-        });
+        // The page may already read like that version: nothing was put back.
+        use wenlan_types::responses::PageWriteOutcome as Outcome;
+        if !matches!(
+            resp.write.write_outcome,
+            Some(Outcome::Unchanged | Outcome::Refused | Outcome::Contended)
+        ) {
+            crate::updated::note_change(crate::updated::CardNote::PutBack {
+                version: resp.write.version,
+                waits: resp.write.gated,
+                held: held_changes(&resp.write),
+            });
+        }
         let text = format_update_page_response(&page_id, resp.write);
         let text = match text.strip_prefix("Refreshed page ") {
             Some(rest) => format!("Restored version {restored_from} of page {rest}"),
@@ -8032,9 +8039,12 @@ impl WenlanMcpServer {
                 status: 404 | 409 | 422,
                 reason: Some(reason),
             }) => {
+                if reason.contains("Pages already archived stay") {
+                    crate::updated::note_change(crate::updated::CardNote::FolderHalfDeleted);
+                }
                 return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
                     "The folder was not deleted. {reason}"
-                ))]))
+                ))]));
             }
             Err(error) => return Ok(tool_error(error, "delete_folder")),
         };
@@ -9414,11 +9424,17 @@ impl WenlanMcpServer {
             None => None,
         };
         let refreshed = params.page_id.clone();
+        let named = params.title.clone();
         let (result, note) = crate::updated::with_card_note(self.write_page_impl(params)).await;
         let mut result = result?;
         if let (Some(true), Some(id)) = (result.is_error, &refreshed) {
             self.show_page_call(&peer, &mut result, id, "updated", before, note)
                 .await?;
+            return Ok(result);
+        }
+        if result.is_error == Some(true) && matches!(note, Some(crate::updated::CardNote::Unsure)) {
+            let named = named.as_deref().unwrap_or("A page");
+            self.show_unsure_page(&peer, &mut result, named)?;
             return Ok(result);
         }
         if let Some(crate::updated::CardNote::Page {
@@ -9432,6 +9448,9 @@ impl WenlanMcpServer {
         {
             let title = match title.filter(|title| !title.trim().is_empty()) {
                 Some(title) => title.trim().to_string(),
+                None if before.is_some() => before
+                    .as_ref()
+                    .map_or_else(String::new, |page| page.title.clone()),
                 None => self
                     .page_title_for_card(&page_id, session.as_deref())
                     .await
@@ -10195,7 +10214,7 @@ impl WenlanMcpServer {
         let before = self.page_for_card(&id, None).await;
         let (result, note) = crate::updated::with_card_note(self.set_page_space_impl(params)).await;
         let mut result = result?;
-        self.show_page_call(&peer, &mut result, &id, "moved", before, note)
+        self.show_page_call(&peer, &mut result, &id, "moved to a Space", before, note)
             .await?;
         Ok(result)
     }
@@ -11211,7 +11230,7 @@ impl WenlanMcpServer {
     async fn page_title_for_card(&self, page_id: &str, session: Option<&str>) -> Option<String> {
         let client = self.session_client(session).await;
         let fetched = tokio::time::timeout(
-            OPTIONAL_LINE_DEADLINE,
+            change_card::CARD_READ_DEADLINE,
             client
                 .get::<wenlan_types::responses::PageReadResponse>(&format!("/api/pages/{page_id}")),
         )
