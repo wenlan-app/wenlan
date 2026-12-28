@@ -6,18 +6,23 @@
 
 use super::held_skill_tool::{builtin_skill, BUILTIN_SKILL_NAME, HELD_SKILLS_PATH};
 use super::{effective_space, TransportMode, WenlanMcpServer};
+use crate::client::WenlanError;
 use crate::query_output::{clip_chars, estimate_tokens, newest_first};
 use serde::{Deserialize, Serialize};
+use std::future::Future;
 use wenlan_types::held_skills::{HeldSkillScope, HeldSkillsList};
 use wenlan_types::personal_rules::{PersonalRuleShow, PersonalRulesOverview};
-use wenlan_types::{BriefReadRequest, BriefReadResponse};
+use wenlan_types::{brief::Brief, BriefItem, BriefReadRequest, BriefReadResponse, BriefReadState};
 
-/// The rules are what this read is for, so the rest never holds them up long.
+/// The rules are what this read is for, so the rest never holds them up
+/// longer than this in all.
 const PART_DEADLINE: std::time::Duration = std::time::Duration::from_secs(4);
-/// The most the skills list may weigh. Every skill is named; what each is for
-/// gets shorter when there are many.
+/// What each list aims to stay within. Every rule and skill is named; what each is
+/// for gets shorter when there are many.
+const RULES_BUDGET_TOKENS: usize = 1_500;
 const SKILLS_BUDGET_TOKENS: usize = 2_500;
 const PURPOSE_CHARS: [usize; 4] = [200, 120, 60, 0];
+const SPACE_NAMES: usize = 50;
 const WORK_ITEMS: usize = 10;
 const WORK_CHARS: usize = 200;
 
@@ -35,13 +40,14 @@ pub(super) struct SharedRulesRead {
     pub skills: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_work: Option<CurrentWork>,
+    /// Parts Wenlan could not read now, each with the call that reads it, so
+    /// a failure is never taken for an empty list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_read: Vec<String>,
     pub next: String,
-    /// Skills shared or left out during this read, which the person is told.
-    #[serde(skip)]
-    pub notices: Vec<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub(super) struct CurrentWork {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space: Option<String>,
@@ -70,20 +76,27 @@ fn named(name: &str, purpose: &str, max: usize) -> String {
     }
 }
 
-/// Every skill by name, with as much of its purpose as fits.
-fn skill_lines(list: &HeldSkillsList) -> Vec<String> {
+/// Every line `make` gives, with as much of each purpose as fits `budget`.
+fn within(budget: usize, make: impl Fn(usize) -> Vec<String>) -> Vec<String> {
     let mut lines = Vec::new();
     for max in PURPOSE_CHARS {
-        lines = list
-            .skills
+        lines = make(max);
+        let weight: usize = lines.iter().map(|line| estimate_tokens(line) + 1).sum();
+        if weight <= budget {
+            break;
+        }
+    }
+    lines
+}
+
+fn skill_lines(list: &HeldSkillsList) -> Vec<String> {
+    within(SKILLS_BUDGET_TOKENS, |max| {
+        list.skills
             .iter()
             .filter(|skill| !skill.withheld)
             .map(|skill| {
-                let line = named(
-                    &skill.name,
-                    skill.description.as_deref().unwrap_or_default(),
-                    max,
-                );
+                let purpose = skill.description.as_deref().unwrap_or_default();
+                let line = named(&skill.name, purpose, max);
                 match &skill.scope {
                     HeldSkillScope::Every => line,
                     HeldSkillScope::Tools { tools } => {
@@ -92,18 +105,29 @@ fn skill_lines(list: &HeldSkillsList) -> Vec<String> {
                     HeldSkillScope::Space { name } => format!("{line} (only in {name})"),
                 }
             })
-            .collect();
-        let weight: usize = lines.iter().map(|line| estimate_tokens(line) + 1).sum();
-        if weight <= SKILLS_BUDGET_TOKENS {
-            break;
-        }
-    }
-    lines
+            .collect()
+    })
 }
 
-fn work_from(response: BriefReadResponse) -> Option<CurrentWork> {
-    let brief = response.brief?;
-    let line = |item: &wenlan_types::BriefItem| {
+fn rule_lines(overview: &PersonalRulesOverview) -> Vec<String> {
+    within(RULES_BUDGET_TOKENS, |max| {
+        overview
+            .read_when_needed
+            .iter()
+            .map(|rule| {
+                let line = named(&rule.name, &rule.when, max);
+                if rule.only.is_empty() {
+                    line
+                } else {
+                    format!("{line} (only for {})", rule.only.join(", "))
+                }
+            })
+            .collect()
+    })
+}
+
+fn work_from(brief: Brief) -> CurrentWork {
+    let line = |item: &BriefItem| {
         let (mut text, _) = clip_chars(&item.text, WORK_CHARS);
         if let Some(gate) = item.gate.as_deref() {
             text.push_str(&format!(" [gate: {}]", clip_chars(gate, WORK_CHARS).0));
@@ -118,56 +142,44 @@ fn work_from(response: BriefReadResponse) -> Option<CurrentWork> {
         .take(WORK_ITEMS)
         .map(line)
         .collect();
-    Some(CurrentWork {
-        space: response.space,
+    CurrentWork {
         last_session: clip_chars(&brief.last_session_summary, 3 * WORK_CHARS).0,
         more_open: brief.active.len() - open.len(),
+        space: Some(brief.space),
         open,
         spaces: Vec::new(),
-    })
+    }
+}
+
+/// `part`, or `None` when it fails or takes too long.
+async fn in_time<T, E>(part: impl Future<Output = Result<T, E>>) -> Option<T> {
+    tokio::time::timeout(PART_DEADLINE, part).await.ok()?.ok()
 }
 
 impl WenlanMcpServer {
     /// The shared rules with everything else a session starts from. A part
-    /// that cannot be read is left out; the rules still come.
+    /// that cannot be read is named in `not_read`; the rules still come.
     pub(super) async fn start_read(&self, rules: PersonalRuleShow) -> SharedRulesRead {
-        let request = BriefReadRequest {
-            space: effective_space(&None),
-            ..BriefReadRequest::default()
-        };
-        let client = self.session_client(None).await;
-        let (overview, held, brief) = tokio::join!(
-            tokio::time::timeout(
-                PART_DEADLINE,
+        let (overview, held, work) = tokio::join!(
+            in_time(
                 self.client
                     .get::<PersonalRulesOverview>("/api/rules/personal/overview")
             ),
-            tokio::time::timeout(
-                PART_DEADLINE,
-                self.client.get::<HeldSkillsList>(HELD_SKILLS_PATH)
-            ),
-            tokio::time::timeout(
-                PART_DEADLINE,
-                client.post::<_, BriefReadResponse>("/api/brief", &request)
-            ),
+            in_time(self.client.get::<HeldSkillsList>(HELD_SKILLS_PATH)),
+            in_time(self.current_work()),
         );
+        let mut not_read = Vec::new();
         let other_rules = match overview {
-            Ok(Ok(overview)) => overview
-                .read_when_needed
-                .iter()
-                .map(|rule| {
-                    let line = named(&rule.name, &rule.when, PURPOSE_CHARS[0]);
-                    if rule.only.is_empty() {
-                        line
-                    } else {
-                        format!("{line} (only for {})", rule.only.join(", "))
-                    }
-                })
-                .collect(),
-            _ => Vec::new(),
+            Some(overview) => rule_lines(&overview),
+            None => {
+                not_read.push(
+                    "other rules: call read_personal_rules with layer read_when_needed".to_owned(),
+                );
+                Vec::new()
+            }
         };
-        let (skills, notices) = match held {
-            Ok(Ok(mut list)) => {
+        let skills = match held {
+            Some(mut list) => {
                 // The same skills read_skill lists for this connection.
                 if self.transport == TransportMode::Http
                     && !list
@@ -177,46 +189,61 @@ impl WenlanMcpServer {
                 {
                     list.skills.push(builtin_skill());
                 }
-                let notices = list
-                    .auto_shared
-                    .iter()
-                    .map(super::held_skill_tool::share_receipt_notice)
-                    .collect();
-                (skill_lines(&list), notices)
+                skill_lines(&list)
             }
-            _ => (Vec::new(), Vec::new()),
-        };
-        let mut current_work = match brief {
-            Ok(Ok(response)) => work_from(response),
-            _ => None,
-        };
-        if current_work.is_none() && request.space.is_none() {
-            let mut spaces: Vec<String> = self
-                .client
-                .space_names()
-                .await
-                .unwrap_or_default()
-                .into_iter()
-                .collect();
-            spaces.sort();
-            if !spaces.is_empty() {
-                current_work = Some(CurrentWork {
-                    space: None,
-                    last_session: String::new(),
-                    open: Vec::new(),
-                    more_open: 0,
-                    spaces,
-                });
+            None => {
+                not_read.push("skills: call read_skill with no name".to_owned());
+                Vec::new()
             }
+        };
+        if work.is_none() {
+            not_read.push("current work: call brief".to_owned());
         }
         SharedRulesRead {
             rules,
             other_rules,
             skills,
-            current_work,
+            current_work: work.flatten(),
+            not_read,
             next: NEXT.to_owned(),
-            notices,
         }
+    }
+
+    /// This Space's last session and open items. With no Space set here, the
+    /// Space names instead, and nothing at all in a library without Spaces.
+    async fn current_work(&self) -> Result<Option<CurrentWork>, WenlanError> {
+        let request = BriefReadRequest {
+            space: effective_space(&None),
+            ..BriefReadRequest::default()
+        };
+        let response: BriefReadResponse = self
+            .session_client(None)
+            .await
+            .post("/api/brief", &request)
+            .await?;
+        Ok(match (response.brief, response.state) {
+            (Some(brief), _) => Some(work_from(brief)),
+            (None, BriefReadState::SpaceNotResolved) => {
+                let mut spaces: Vec<String> = self
+                    .client
+                    .space_names()
+                    .await
+                    .unwrap_or_default()
+                    .into_iter()
+                    .collect();
+                spaces.sort();
+                spaces.truncate(SPACE_NAMES);
+                (!spaces.is_empty()).then(|| CurrentWork {
+                    spaces,
+                    ..CurrentWork::default()
+                })
+            }
+            // The Space is set; it only has no Brief yet.
+            (None, _) => Some(CurrentWork {
+                space: response.space,
+                ..CurrentWork::default()
+            }),
+        })
     }
 }
 

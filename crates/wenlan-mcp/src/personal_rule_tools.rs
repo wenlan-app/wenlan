@@ -360,18 +360,12 @@ impl WenlanMcpServer {
             .await
         {
             Ok(value) => {
-                if !matches!(request.layer, PersonalRuleLayer::Shared) {
-                    let mut result = query_success(value)?;
-                    self.add_applied_changes(&mut result).await;
-                    return Ok(result);
-                }
-                let mut read = self.start_read(value).await;
-                let notices = std::mem::take(&mut read.notices);
-                let mut result = query_success(read)?;
+                let mut result = if matches!(request.layer, PersonalRuleLayer::Shared) {
+                    query_success(self.start_read(value).await)?
+                } else {
+                    query_success(value)?
+                };
                 self.add_applied_changes(&mut result).await;
-                for notice in notices {
-                    result.content.push(rmcp::model::ContentBlock::text(notice));
-                }
                 Ok(result)
             }
             // Avoid relaying daemon response text, which could contain rule

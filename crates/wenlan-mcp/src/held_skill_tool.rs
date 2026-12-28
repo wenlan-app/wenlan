@@ -123,9 +123,7 @@ fn put_back_step(skill: &mut HeldSkillSummary) {
     });
 }
 
-pub(super) fn share_receipt_notice(
-    receipt: &wenlan_types::held_skills::HeldSkillsAutoShare,
-) -> String {
+fn share_receipt_notice(receipt: &wenlan_types::held_skills::HeldSkillsAutoShare) -> String {
     if receipt.complete {
         format!(
             "Now in every tool: {}. To undo, the person runs `wenlan skills undo-share {}` in their own terminal.",

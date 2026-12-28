@@ -36,7 +36,11 @@ async fn daemon() -> MockServer {
 }
 
 async fn read(mock: &MockServer) -> SharedRulesRead {
-    let result = server(mock)
+    read_with(&server(mock)).await
+}
+
+async fn read_with(server: &WenlanMcpServer) -> SharedRulesRead {
+    let result = server
         .read_personal_rules_impl(ReadPersonalRulesParams {
             layer: PersonalRuleLayerParam::Shared,
         })
@@ -65,16 +69,20 @@ async fn ux_hand_14_one_read_brings_rules_skills_and_current_work() {
         serde_json::json!({"skills": [skill("deliver", "Finish what was asked.")]}),
     )
     .await;
-    let item = serde_json::json!({"id": "brief_item_1", "text": "Ship the sidebar.",
-        "details": "The long story.", "state": "active", "added_at": 1,
-        "gate": "the review", "version": 1});
+    let item = |n: i64, text: &str| {
+        serde_json::json!({"id": format!("brief_item_{n}"), "text": text,
+            "details": "The long story.", "state": "active", "added_at": n,
+            "gate": "the review", "version": 1})
+    };
+    let mut active: Vec<_> = (1..=11).map(|n| item(n, "Older work.")).collect();
+    active.push(item(12, "Ship the sidebar."));
     answer(
         &mock,
         "POST",
         "/api/brief",
         serde_json::json!({"state": "ready", "space": "work", "brief": {
             "space_id": "s1", "space": "work", "version": 1, "last_session_summary": "Drew the sidebar.",
-            "active": [item], "backlog": []}}),
+            "active": active, "backlog": []}}),
     )
     .await;
 
@@ -88,7 +96,9 @@ async fn ux_hand_14_one_read_brings_rules_skills_and_current_work() {
     let work = got.current_work.as_ref().unwrap();
     assert_eq!(work.space.as_deref(), Some("work"));
     assert_eq!(work.last_session, "Drew the sidebar.");
-    assert_eq!(work.open, ["Ship the sidebar. [gate: the review]"]);
+    assert_eq!(work.open[0], "Ship the sidebar. [gate: the review]");
+    assert_eq!((work.open.len(), work.more_open), (WORK_ITEMS, 2));
+    assert!(got.not_read.is_empty());
     // Whole texts and places on disk stay one named read away.
     let sent = serde_json::to_string(&got).unwrap();
     for left_out in ["Show the evidence.", "The long story.", "/secret/"] {
@@ -96,25 +106,99 @@ async fn ux_hand_14_one_read_brings_rules_skills_and_current_work() {
     }
 }
 
+/// A part that fails is named with the call that reads it, and one that never
+/// answers holds the rules up for one deadline only.
 #[tokio::test]
 async fn ux_hand_14_the_rules_come_even_when_nothing_else_does() {
-    let got = read(&daemon().await).await;
+    let mock = daemon().await;
+    Mock::given(method("GET"))
+        .and(path(HELD_SKILLS_PATH))
+        .respond_with(ResponseTemplate::new(200).set_delay(PART_DEADLINE * 10))
+        .mount(&mock)
+        .await;
+    let started = std::time::Instant::now();
+    let got = read(&mock).await;
+    assert!(started.elapsed() < PART_DEADLINE * 3);
     assert_eq!(got.rules.text, "Keep answers short.");
     assert!(got.other_rules.is_empty() && got.skills.is_empty());
     assert!(got.current_work.is_none());
+    assert_eq!(
+        got.not_read,
+        [
+            "other rules: call read_personal_rules with layer read_when_needed",
+            "skills: call read_skill with no name",
+            "current work: call brief",
+        ]
+    );
 }
 
-/// Two hundred skills with long descriptions: every name still comes, and the
-/// list stays small enough for an AI tool to show whole.
+#[tokio::test]
+async fn ux_hand_14_with_no_brief_the_space_or_the_space_names_come() {
+    let mock = daemon().await;
+    let state = serde_json::json!({"state": "brief_not_created", "space": "work"});
+    answer(&mock, "POST", "/api/brief", state).await;
+    let work = read(&mock).await.current_work.unwrap();
+    assert_eq!(work.space.as_deref(), Some("work"));
+    assert!(work.spaces.is_empty() && work.open.is_empty());
+
+    let mock = daemon().await;
+    let state = serde_json::json!({"state": "space_not_resolved"});
+    answer(&mock, "POST", "/api/brief", state).await;
+    let space = |name: &str| {
+        serde_json::json!({"id": name, "name": name, "description": null,
+            "suggested": false, "starred": false, "sort_order": 0, "memory_count": 0,
+            "entity_count": 0, "created_at": 0.0, "updated_at": 0.0})
+    };
+    let both = serde_json::json!([space("work"), space("home")]);
+    answer(&mock, "GET", "/api/spaces", both).await;
+    let work = read(&mock).await.current_work.unwrap();
+    assert_eq!(work.space, None);
+    assert_eq!(work.spaces, ["home", "work"]);
+}
+
+/// The owner's web AI app gets the same start, with Wenlan's own skill.
+#[tokio::test]
+async fn ux_hand_14_the_owners_web_app_gets_the_built_in_skill_too() {
+    let mock = daemon().await;
+    let held = serde_json::json!({"skills": [skill("deliver", "Finish what was asked.")]});
+    answer(&mock, "GET", HELD_SKILLS_PATH, held).await;
+    let web = WenlanMcpServer::new(
+        WenlanClient::new(mock.uri()),
+        TransportMode::Http,
+        "web-ai".into(),
+        None,
+    )
+    .with_tool_profile(crate::tools::ToolProfile::WebWrite);
+    let got = read_with(&web).await;
+    assert_eq!(got.skills[0], "deliver: Finish what was asked.");
+    assert!(got.skills[1].starts_with(BUILTIN_SKILL_NAME));
+}
+
+/// Two hundred skills and rules with long lines: every name still comes, a
+/// withheld skill does not, and each list stays small enough to show whole.
 #[test]
 fn ux_hand_14_every_skill_is_named_within_the_budget() {
-    let skills: Vec<_> = (0..200)
-        .map(|n| skill(&format!("skill-{n}"), &"what it is for ".repeat(40)))
+    let long = "what it is for ".repeat(40);
+    let mut skills: Vec<_> = (0..200)
+        .map(|n| skill(&format!("skill-{n}"), &long))
         .collect();
-    let list: HeldSkillsList =
-        serde_json::from_value(serde_json::json!({"skills": skills})).unwrap();
-    let lines = skill_lines(&list);
-    assert_eq!(lines.len(), 200);
-    let weight: usize = lines.iter().map(|line| estimate_tokens(line)).sum();
-    assert!(weight <= SKILLS_BUDGET_TOKENS, "{weight}");
+    let mut withheld = skill("unsafe", &long);
+    withheld["withheld"] = true.into();
+    skills.push(withheld);
+    let list = serde_json::from_value(serde_json::json!({"skills": skills})).unwrap();
+    let rules: Vec<_> = (0..200)
+        .map(|n| serde_json::json!({"name": format!("rule-{n}"), "when": long, "path": ""}))
+        .collect();
+    let overview = serde_json::from_value(
+        serde_json::json!({"shared": "", "tools": [], "read_when_needed": rules}),
+    )
+    .unwrap();
+    for (lines, budget) in [
+        (skill_lines(&list), SKILLS_BUDGET_TOKENS),
+        (rule_lines(&overview), RULES_BUDGET_TOKENS),
+    ] {
+        assert_eq!(lines.len(), 200);
+        let weight: usize = lines.iter().map(|line| estimate_tokens(line)).sum();
+        assert!(weight <= budget, "{weight}");
+    }
 }
