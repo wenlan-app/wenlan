@@ -64,6 +64,55 @@ pub(super) fn rehydrate_staged_body(raw: &str, observed_at: i64) -> String {
 }
 
 impl MemoryDB {
+    /// The newest saved facts that replaced any of `ids`, also over several
+    /// steps, each in the caller's scope. One already among `ids`, still
+    /// waiting for a yes, or on hold is left out.
+    pub async fn facts_that_replaced(
+        &self,
+        ids: &[String],
+        scope: &crate::read_scope::ReadScope,
+    ) -> Result<Vec<wenlan_types::MemoryItem>, WenlanError> {
+        let newest: Vec<String> = {
+            let conn = self.conn.lock().await;
+            // UNION, not UNION ALL: a loop in the data ends the walk.
+            let mut rows = conn
+                .query(
+                    "WITH RECURSIVE newer(id) AS (
+                         SELECT value FROM json_each(?1)
+                         UNION
+                         SELECT m.source_id FROM memories m JOIN newer ON m.supersedes = newer.id
+                         WHERE m.source = 'memory' AND m.pending_revision = 0
+                     )
+                     SELECT id FROM newer
+                     WHERE id NOT IN (SELECT value FROM json_each(?1))
+                       AND NOT EXISTS (SELECT 1 FROM memories later
+                           WHERE later.supersedes = newer.id AND later.source = 'memory'
+                             AND later.pending_revision = 0)
+                     ORDER BY id",
+                    libsql::params![serde_json::to_string(ids)?],
+                )
+                .await
+                .map_err(|e| WenlanError::VectorDb(format!("facts_that_replaced: {e}")))?;
+            let mut newest = Vec::new();
+            while let Some(row) = rows
+                .next()
+                .await
+                .map_err(|e| WenlanError::VectorDb(format!("facts_that_replaced: {e}")))?
+            {
+                newest.push(
+                    row.get(0)
+                        .map_err(|e| WenlanError::VectorDb(format!("facts_that_replaced: {e}")))?,
+                );
+            }
+            newest
+        };
+        let mut facts = self
+            .get_memories_by_source_ids_scoped(&newest, scope)
+            .await?;
+        facts.retain(|fact| fact.on_hold.is_none());
+        Ok(facts)
+    }
+
     /// Checks an active, non-episode row by its physical `memories.id`.
     ///
     /// Error prefixes intentionally retain their former caller context so this
