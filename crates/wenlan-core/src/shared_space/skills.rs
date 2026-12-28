@@ -13,19 +13,25 @@
 //! the tools with Undo, and one that can run something waits for the person,
 //! on each computer.
 //!
-//! A skill is one text to the person, so two edits are never put together:
-//! the one that reached the folder last wins. Two that already differed when
-//! the computers met both stay, until one of them changes. Taking a skill out here leaves it on the other computers,
-//! and it does not come back until it changes there.
+//! Edits made on two computers are put together ([`joined`]) where they are
+//! in different places. Where both changed the same lines of a file, the
+//! newest stays the file and the other goes beside it, so nothing is dropped.
+//! Two skills that already differed when the computers met both stay, until
+//! one of them changes. Taking a skill out here leaves it on the other
+//! computers, and it does not come back until it changes there.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use super::rules::{and_replaced, read_versions, still_there, write_text, RuleVersion};
-use super::version::{head_of, is_lost, sha256_hex, SKILLS_DIR};
-use super::{share_settings_at, Scope, ShareSettings, LIBRARY_KEY};
+use super::merge::merge3;
+use super::rules::{
+    and_replaced, read_versions, still_there, that_joins, write_text, RuleVersion, Written,
+    MAX_BYTES,
+};
+use super::version::{head_of, is_lost, sha256_hex, write_version_under, SKILLS_DIR};
+use super::{common_base, share_settings_at, Scope, ShareSettings, LIBRARY_KEY};
 use crate::db::MemoryDB;
 use crate::error::WenlanError;
 use crate::rulesync_skill::skill_name;
@@ -149,14 +155,21 @@ fn pass(
     seen: &mut AllSeen,
 ) -> Result<Found, WenlanError> {
     let name = |id: &str| skill_name(id).then(|| id.to_owned());
-    let read = read_versions(folder, SKILLS_DIR, name)?;
+    let mut read = read_versions(folder, SKILLS_DIR, name)?;
     let mut found = Found::default();
-    let names: BTreeSet<&String> = mine.travel.keys().chain(read.parts.keys()).collect();
-    for name in names {
+    let names = mine.travel.keys().chain(read.parts.keys()).cloned();
+    for name in &names.collect::<BTreeSet<String>>() {
         if read.unread.contains(name) || mine.stay.contains(name) {
             continue;
         }
-        let versions = read.parts.get(name).map(Vec::as_slice).unwrap_or_default();
+        let mut versions = read.parts.remove(name).unwrap_or_default();
+        if let Some(version) = joining(&versions) {
+            let file = serde_json::to_string(&version)?;
+            let (sha, _) =
+                write_version_under(folder, SKILLS_DIR, &settings.member_id, name, &file)?;
+            versions.push(RuleVersion { sha, file: version });
+        }
+        let versions = versions.as_slice();
         let head: Option<(&RuleVersion, SkillTexts)> = match head_of(versions) {
             Some(head) => match serde_json::from_str(&head.winner.file.text) {
                 Ok(files) => Some((head.winner, files)),
@@ -193,7 +206,8 @@ fn pass(
             // Taken out here: that is all the person said.
             (None, None) => continue,
             (Some(here), head) if head.is_none() || changed_here => {
-                let parents = versions_replaced(versions);
+                let last = before.as_ref().map(|before| before.there.as_str());
+                let parents = versions_replaced(versions, last);
                 replaced = and_replaced(versions, &parents);
                 let text = serde_json::to_string(here)?;
                 match write_text(settings, folder, SKILLS_DIR, name, parents, text)? {
@@ -236,11 +250,80 @@ fn pass(
     Ok(found)
 }
 
-/// Every version nothing replaced yet: the one written now replaces them.
-fn versions_replaced(versions: &[RuleVersion]) -> Vec<String> {
-    head_of(versions)
-        .map(|head| head.leaves.iter().map(|leaf| leaf.sha.clone()).collect())
-        .unwrap_or_default()
+/// What a version written now replaces: every one that nothing replaced yet,
+/// but not an edit of `last`, the version seen here, that was made elsewhere
+/// at the same time. [`joining`] puts that one and this together.
+fn versions_replaced(versions: &[RuleVersion], last: Option<&str>) -> Vec<String> {
+    let leaves = head_of(versions).map(|head| head.leaves);
+    let mut leaves = leaves.unwrap_or_default();
+    if let Some(last) = versions.iter().find(|one| Some(one.sha.as_str()) == last) {
+        leaves.retain(|leaf| leaf.sha == last.sha || common_base(versions, last, leaf).is_none());
+        if leaves.is_empty() {
+            leaves.push(last);
+        }
+    }
+    leaves.iter().map(|leaf| leaf.sha.clone()).collect()
+}
+
+/// The version that puts edits made at the same time together, when there are
+/// any. `None` too for skills that never were the same one, and for a result
+/// that is no skill: then the newest wins.
+fn joining(versions: &[RuleVersion]) -> Option<Written> {
+    let leaves = head_of(versions)?.leaves;
+    let files = |version: &RuleVersion| serde_json::from_str(&version.file.text).ok();
+    let first = *leaves.first()?;
+    if leaves.iter().all(|leaf| leaf.file.text == first.file.text) {
+        return None;
+    }
+    let mut all: SkillTexts = files(first)?;
+    for other in &leaves[1..] {
+        let base = common_base(versions, first, other)?;
+        all = joined(&files(base)?, &all, &files(other)?);
+    }
+    let text = serde_json::to_string(&all).ok()?;
+    (text.len() <= MAX_BYTES).then(|| that_joins(&leaves, text))
+}
+
+/// `newest` and `other`, both edits of `base`, as one skill.
+fn joined(base: &SkillTexts, newest: &SkillTexts, other: &SkillTexts) -> SkillTexts {
+    let mut all = SkillTexts::new();
+    let paths: BTreeSet<&String> = newest.keys().chain(other.keys()).collect();
+    for path in paths {
+        let was = base.get(path);
+        let (new, old) = (newest.get(path), other.get(path));
+        let (stays, beside) = match (new, old) {
+            _ if new == old || old == was => (new, None),
+            _ if new == was => (old, None),
+            // A file one side took out and the other changed stays.
+            (Some(new), Some(old)) => {
+                match merge3(was.map_or("", String::as_str), new, old).filter(|_| was.is_some()) {
+                    Some(both) => {
+                        all.insert(path.clone(), both);
+                        continue;
+                    }
+                    None => (Some(new), Some(old)),
+                }
+            }
+            _ => (new.or(old), None),
+        };
+        if let Some(text) = stays {
+            all.insert(path.clone(), text.clone());
+        }
+        if let Some(text) = beside {
+            all.insert(beside_name(path, text), text.clone());
+        }
+    }
+    all
+}
+
+/// `SKILL.md` to `SKILL-other-version-1a2b3c.md`: the end says which text it
+/// holds, so it never takes the place of another.
+fn beside_name(path: &str, text: &str) -> String {
+    let sha = sha256_hex(text.as_bytes());
+    let name = path.rfind('/').map_or(0, |at| at + 1);
+    let dot = path[name..].rfind('.').filter(|at| *at > 0);
+    let (stem, ending) = path.split_at(dot.map_or(path.len(), |at| name + at));
+    format!("{stem}-other-version-{}{ending}", &sha[..6])
 }
 
 #[cfg(test)]

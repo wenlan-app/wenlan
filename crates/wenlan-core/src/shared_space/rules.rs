@@ -41,7 +41,7 @@ use crate::rulesync_personal::{
 };
 
 /// A version larger than this is not read or written.
-const MAX_BYTES: usize = 512 * 1024;
+pub(super) const MAX_BYTES: usize = 512 * 1024;
 /// More parts than this in the folder are not a person's rules.
 const MAX_PARTS: usize = 500;
 /// A person may take out this many lines and have none left.
@@ -306,6 +306,21 @@ pub(super) fn write_text(
         from: settings.device_id.clone(),
     })?;
     write_version_under(folder, kind, &settings.member_id, id, &file).map(|(sha, _)| Some(sha))
+}
+
+/// A version that only puts `leaves` together. Two computers that do this at
+/// once write the same file.
+pub(super) fn that_joins(leaves: &[&RuleVersion], text: String) -> Written {
+    Written {
+        parents: leaves.iter().map(|leaf| leaf.sha.clone()).collect(),
+        text,
+        at: leaves
+            .iter()
+            .map(|leaf| leaf.file.at.clone())
+            .max()
+            .unwrap_or_else(now_ts),
+        from: String::new(),
+    }
 }
 
 // ===== Putting two texts together =====
