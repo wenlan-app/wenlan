@@ -453,6 +453,7 @@ async fn ux_find_12_a_chinese_word_inside_a_sentence_is_found() {
         ("公寓 電梯 一樓", "flat"),
         ("媽媽的公寓在哪裡？", "flat"),
         ("星期二練習", "choir"),
+        ("what is 公寓", "flat"),
     ] {
         let found = db
             .search_memory(query, 5, None, &ReadScope::Global, None, None, None, None)
@@ -469,6 +470,15 @@ async fn ux_find_12_a_chinese_word_inside_a_sentence_is_found() {
             assert_eq!(ids, [format!("page_{wanted}")], "{query} {scope:?}");
         }
     }
+    // Only a page with every word may pass for a good match by words alone.
+    let conn = db.conn.lock().await;
+    for (query, every) in [("公寓 電梯", true), ("公寓 飛機", false)] {
+        let rows = crate::retrieval::ranking::unspaced_page_rows(&conn, query)
+            .await
+            .unwrap();
+        assert_eq!((rows[0] != "[]", rows[1] != "[]"), (every, true), "{query}");
+    }
+    drop(conn);
     let nothing = db
         .search_memory(
             "飛機票",
