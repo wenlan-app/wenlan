@@ -42,25 +42,29 @@ person with several AI tools comes first, then their team.
 **Not now:** new page and editing features before those hold (work already
 started still lands), and a personal cloud.
 
-**How we judge it** (written by the agents, approved by Qi-Xuan 2026-12-28:
-"Approve the goal and intent"). Think of a helper who keeps your notebook. You
-would ask, in this order:
+**How we judge it** (written by the agents; Qi-Xuan approved the questions and their
+order 2026-12-28, "Approve the goal and intent", and the same day named three wins,
+below). Think of a helper who keeps your notebook. You would ask, in this order:
 
-| # | The question | Against a shared notes folder | What measures it |
+| # | The question | The bar | What measures it |
 |---|---|---|---|
-| 1 | Did it write it down? If not, nothing else matters | A tie is enough | Benchmark: of the facts settled in the chats, how many are in the saved notes |
-| 2 | Is it still right after I change my mind, everywhere and not on one page? Can I see where it came from? | **We must win** | Nightly `page-catches-up` (one page, updated or flagged), `memory-private` (a correction reaches both tools), `weak-source`. Everywhere, weeks later: no measure yet |
-| 3 | Do I get it when I need it, in any AI tool? | A tie is enough | Nightly `real-answers`, `memory-private`; benchmark: questions answered right |
-| 4 | How much work is it for me: approving, fixing, repeating myself? | **We must win** | Nightly `asks-rarely` (rule and skill questions). Approving, fixing and repeating in all: no measure yet |
-| 5 | What does it cost, in money and waiting? | Close is enough | Benchmark: the price of the same chats. Waiting: no measure yet |
+| 1 | Did it write it down? If not, nothing else matters | At least a tie with a shared notes folder | Benchmark: of the facts settled in the chats, how many are in the saved notes |
+| 2 | Is it still right after I change my mind, everywhere and not on one page? Can I see where it came from? | **We must win** against the folder | Nightly `page-catches-up` (one page, updated or flagged), `memory-private` (a correction reaches both tools), `weak-source`. Answers right after a change, across memories and pages, weeks later: no measure yet |
+| 3 | Do I get it when I need it, in any AI tool? | At least a tie with the folder | Nightly `real-answers`, `memory-private`; benchmark: questions answered right |
+| 4 | How much work is it for me, across my AI tools: seeing what changed, approving, syncing, fixing, repeating myself? | **We must win** against the AI tools without Wenlan | Nightly `asks-rarely` (rule and skill questions). The steps a person takes for the same job, with and without Wenlan: no measure yet |
+| 5 | What does it cost, in money and waiting, for an answer that is right? | **We must win**: lower cost and better answers | Benchmark: the price of the same chats. Price per right answer, repairs counted, and waiting: no measure yet |
 
-A folder has no built-in way to notice an old fact, so you or your AI must. That is
-why 2 and 4 are the ones to win. The work goes in this order: 1, then 5, then
-prove 2 and 4. It serves point 2 of "What matters now": a fact nobody wrote down
-can't stay right. A question with no measure is not proven. The benchmark gives the
-same made-up chats to Wenlan and to a folder of notes that both AI tools read and
-write; it is run by hand, and [each paid run waits for the maintainer's
-yes](../how-we-check.md#before-a-release).
+The three wins in Qi-Xuan's words, 2026-12-28: "we got the answers right under changing
+decisions across memories and pages"; "we use way less cost to reach higher quality of
+the answers"; "the overall experiences across the surfaces is much better than the AI
+tool themselves […] approval, the sync".
+
+A folder has no built-in way to notice an old fact, so you or your AI must. The work
+goes in this order: 1, then 5, then prove all three wins. It serves point 2 of "What
+matters now": a fact nobody wrote down can't stay right. A question with no measure is
+not proven. The benchmark gives the same made-up chats to Wenlan and to a folder of
+notes that both AI tools read and write; it is run by hand, and [each paid run waits for
+the maintainer's yes](../how-we-check.md#before-a-release).
 
 **What we promise**, and when it counts as kept. These are the goals; "Our
 promises in detail" says where today's product falls short.
