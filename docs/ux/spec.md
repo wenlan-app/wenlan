@@ -530,11 +530,29 @@ and wait for evidence that people need them.
 - **UX-HAND-12** `shipped` When a new memory joins a page Wenlan wrote, Wenlan
   only adds text: a short passage that cites that memory, after the paragraph it
   fits best. Every sentence, heading and source mark the page had stays as it
-  was, whichever AI writes. The passage is in the memory's language. A memory the page already covers changes nothing,
-  and an answer the memory does not back is not used. A newer decision that
-  contradicts a sentence is UX-HAND-7's work. Tests
-  `ux_hand_12_a_new_memory_only_adds_text_and_every_citation_keeps_its_source` and
+  was, whichever AI writes. The passage is in the memory's language. A
+  memory the page already covers, or one that is about something else, should
+  change nothing (a small model still lets one in now and then, with its
+  source), and an answer the memory does not back is not used. A newer
+  decision that contradicts a sentence is UX-HAND-7's work. Tests
+  `ux_hand_12_a_new_memory_only_adds_text_and_every_citation_keeps_its_source`,
+  `ux_hand_12_a_memory_with_nothing_new_or_off_the_subject_leaves_the_page` and
   `grow_page_keeps_every_byte_the_page_had`.
+- **UX-HAND-14** `shipped` One read is enough for an AI tool to begin. Reading
+  the person's shared rules also gives the names of the rules read only when
+  they fit, the names of the skills, and the current work: the last session and
+  the newest open items of this Space, or the Space names when none is set.
+  Each comes with a line on when to use it, shorter or left out when there are
+  very many; the text stays one read away by
+  name, and the lists stay short enough to show. When a part cannot be read,
+  the rules still come and say how to read that part. The rule text was written
+  by AI. Owner words: "Yes, all
+  three" (2026-12-27, on the sketch "one read for agents").
+  Tests `ux_hand_14_one_read_brings_rules_skills_and_current_work`,
+  `ux_hand_14_the_rules_come_even_when_nothing_else_does`,
+  `ux_hand_14_with_no_brief_the_space_or_the_space_names_come`,
+  `ux_hand_14_the_owners_web_app_gets_the_built_in_skill_too` and
+  `ux_hand_14_every_skill_is_named_within_the_budget`.
 
 ## Home
 
@@ -1276,7 +1294,19 @@ and wait for evidence that people need them.
   plain list of lines, each after the kept line it follows (the only line that
   reads so) or at the very top. It ends with what each answer does ("Yes
   removes both. Decline keeps both for now."); the header and the button names
-  are the AI tool's own. A text sent
+  are the AI tool's own. The box never hides what it asks about (2026-12-27:
+  Claude Code showed three lines and folded the rest, and one Enter took out
+  six rules nobody saw): a change of one rule is asked in a few lines ("Change
+  1 shared rule? Claude Code asked for this.", then "Was:" and "Now:"), and a
+  question longer than four rows of an 80-column window is not asked in the box
+  but waits in Wenlan. So today only a change of one rule comes up there; the
+  longer form above is for an AI tool whose box shows it whole, and none is
+  known yet. This holds for every box: the sync offer, skills,
+  rule-file reviews and memories on hold. In every box the person picks the
+  answer in the form, and it starts on the one that changes nothing ("Not now",
+  "Leave it waiting" or "Later"), so Enter alone changes nothing. After a yes
+  the AI tool is told it was done and that the person said yes in the box, which it
+  cannot see; nothing else is told that way. A text sent
   without its last line break changes no rule by that. A rule moved elsewhere shows as removed there
   and added here. A yes applies it and shows in history as "answered in the
   AI tool"; no, a closed box or no box leaves it waiting to be answered in
@@ -1292,6 +1322,11 @@ and wait for evidence that people need them.
   spot no single kept line names, or a character the box may not show as
   itself (only letters, digits, plain punctuation and common symbols pass).
   Tests `ux_chat_19_a_proposed_change_is_shown_whole_and_applied_on_the_persons_yes`,
+  `ux_chat_19_only_a_picked_yes_approves`,
+  `ux_chat_19_a_change_the_box_would_cut_is_not_asked`,
+  `ux_chat_19_the_box_shows_four_short_lines_or_one_that_wraps`,
+  `ux_chat_19_a_long_rule_is_asked_in_one_line`,
+  `ux_mem_7_a_memory_too_long_for_the_box_is_not_asked_about`,
   `ux_chat_19_a_local_proposal_goes_on_by_itself_and_undo_puts_it_back`,
   `ux_chat_19_what_needs_the_person_waits_and_says_why`,
   `ux_chat_19_a_few_lines_taken_out_go_on_and_are_told_with_undo`,
@@ -1318,7 +1353,8 @@ and wait for evidence that people need them.
   `ux_chat_19_nested_places_are_shown_whole_or_refused`,
   `ux_chat_19_lists_that_read_alike_are_told_apart_or_refused`,
   `ux_chat_19_each_change_names_the_line_it_follows`,
-  `ux_chat_19_no_two_results_read_as_the_same_question` and
+  `ux_chat_19_no_two_results_read_as_the_same_question`,
+  `ux_chat_19_only_a_picked_yes_is_told_as_the_persons_yes` and
   `ux_chat_19_what_a_question_cannot_show_is_refused`.
   原文：Qi-Xuan 2026-12-01（"what's the blockers to be fixed"; design review
   gap 1: OK each rule inside the AI tool）；Qi-Xuan 2026-12-11（"Isn't that I
@@ -1327,8 +1363,9 @@ and wait for evidence that people need them.
   uiux when reviewing the changes?", then chose "Yes, both, box first"）。
   Test `ux_chat_19_a_local_proposal_goes_on_by_itself_and_undo_puts_it_back`.
 - **UX-CHAT-20** `shipped` When an AI tool on this computer saves a skill for
-  the person (`save_skill`) and that AI tool has its own question box, the box
-  asks "Add the skill run-tests to Claude Code and Codex?" (or "Change the
+  the person (`save_skill`) and that AI tool has its own question box that can
+  show it whole (none is known to: a skill is longer than the box, UX-CHAT-19,
+  so today it waits in Wenlan), the box asks "Add the skill run-tests to Claude Code and Codex?" (or "Change the
   skill … in …?"). A new file is shown whole, as it is: "SKILL.md (new):"
   and then every line after "  |", front matter, headings, blank lines and
   code blocks included. A changed file is shown by name and then every line
@@ -1354,8 +1391,7 @@ and wait for evidence that people need them.
   opened with more than one word; and in a changed file anything UX-CHAT-19
   cannot show safely (a heading, blank line or code fence among others).
   Tests
-  `ux_chat_20_a_proposed_skill_is_shown_whole_and_saved_on_the_persons_yes`,
-  `ux_chat_20_declining_a_proposed_skill_leaves_it_waiting`,
+  `ux_chat_20_a_skill_the_box_would_cut_is_not_asked`,
   `ux_chat_20_without_the_host_box_a_proposed_skill_waits_for_wenlan`,
   `ux_chat_20_a_skill_the_question_cannot_show_is_not_asked`,
   `ux_chat_20_ai_tool_lists_and_accepts_a_new_skill_md`,
@@ -4374,8 +4410,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   is never listed. Only text files of at most 64 KiB that cannot run are
   returned; a script is listed by name only. Reading changes nothing. A
   teammate's AI tool, a web connection limited to one Space and the query-only
-  connection never see or reach them. The web app is told to look at the list
-  before a task and read the skill that fits.
+  connection never see or reach them. The web app is told to read the skill that
+  fits before a task; its first read names them all (UX-HAND-14).
   Tests `ux_skill_35_the_owners_web_ai_app_lists_and_reads_held_skills`,
   `ux_skill_35_other_remote_connections_never_read_held_skills`,
   `read_skill_is_listed_over_local_stdio_in_standard_daily_and_plugin`,

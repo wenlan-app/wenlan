@@ -174,7 +174,7 @@ export function mediaInsertText(state: EditorState, at: number, markdown: string
 }
 
 /**
- * Pasting or dropping an image or video copies it into the pages folder and
+ * Pasting or dropping an image, video or sound copies it into the pages folder and
  * puts its Markdown line where it landed. Other pastes and drops are left to
  * CodeMirror.
  *

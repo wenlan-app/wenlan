@@ -2107,7 +2107,7 @@ pub struct ProposeNoteChangeParams {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct AttachFileParams {
     #[schemars(
-        description = "Absolute path of an image (png, jpg, gif, webp, svg, avif, heic) or video (mp4, m4v, mov, webm) on this computer."
+        description = "Absolute path of an image (png, jpg, gif, webp, svg, avif, heic) video (mp4, m4v, mov, webm) or sound (mp3, m4a, wav, flac, ogg, aac) on this computer."
     )]
     pub path: String,
     #[schemars(
@@ -2764,10 +2764,10 @@ fn format_attach_file_success(resp: &wenlan_types::responses::AttachFileResponse
 
 fn attach_file_refusal(code: &str) -> String {
     let reason = match code {
-        "attachment_type_unsupported" => "only images (png, jpg, gif, webp, svg, avif, heic) and videos (mp4, m4v, mov, webm) can be attached",
-        "attachment_content_mismatch" => "the file's contents are not the image or video its name says",
+        "attachment_type_unsupported" => "only images (png, jpg, gif, webp, svg, avif, heic), videos (mp4, m4v, mov, webm) and sounds (mp3, m4a, wav, flac, ogg, aac) can be attached",
+        "attachment_content_mismatch" => "the file's contents are not the image, video or sound its name says",
         "attachment_not_found" => "no file at that path",
-        "attachment_too_large" => "the file is too large (images up to 50 MB, videos up to 2 GB)",
+        "attachment_too_large" => "the file is too large (images up to 50 MB, videos and sounds up to 2 GB)",
         "attachment_empty" => "the file is empty",
         "attachment_not_a_file" => "the path is not a file",
         "attachment_path_not_absolute" => "the path must be absolute",
@@ -7584,8 +7584,6 @@ impl WenlanMcpServer {
                     })?,
                 );
             }
-            // Images and videos the page shows. A local tool gets each file's
-            // path so it can open the file itself.
             let to_check = self
                 .page_files_to_check(&client, page_id, &page.page.page.content)
                 .await;
@@ -7608,6 +7606,8 @@ impl WenlanMcpServer {
                     }),
                 );
             }
+            // Images, videos and sounds the page shows. A local tool gets each
+            // file's path so it can open the file itself.
             let attachments = self
                 .page_attachments(&client, &page.page.page.content)
                 .await;
@@ -8724,6 +8724,8 @@ mod research_dispute_tools;
 pub use research_dispute_tools::{ProposeResearchDisputeParams, ReadResearchDisputeParams};
 #[path = "personal_rule_tools.rs"]
 mod personal_rule_tools;
+#[path = "start_read.rs"]
+mod start_read;
 pub use personal_rule_tools::{
     PersonalRuleEditParam, PersonalRuleLayerParam, ProposePersonalRulesParams,
     ReadPersonalRulesParams,
@@ -8958,7 +8960,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Copy an image or video on this computer into the pages folder. Returns a line like ![Home](_attachments/home.png) to put in write_page content; set alt to what it shows.",
+        description = "Copy an image, video or sound on this computer into the pages folder. Returns a line like ![Home](_attachments/home.png) for write_page content; set alt to what it is.",
         annotations(
             title = "Attach File",
             read_only_hint = false,
@@ -9277,7 +9279,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Create or refresh a page. To save conversation content, provide title and content; source_memory_ids are optional. Without page_id, create a new page: distilled with enough cited sources, otherwise authored. DB and Markdown projection commit atomically. With page_id, replace content, sources and optional summary; preserve id, title and created_at, and increment version so wikilinks remain stable. Never delete and recreate to refresh. Use rename_page only on explicit user request. Use steep, not write_page, for pages awaiting updates after sources changed or disappeared. Before refresh, read_page and pass page.version as expected_version; a stale version refuses the write unchanged, so reread. Without expected_version, refreshing human-written or edited pages is refused. review_required stages a revision card. basis [{page_id, version}] records relied-on pages; changed bases stage review (see page_basis). minor:true marks small edits. code_basis records relied-on code lines (see page_code_basis). For footage, pictures or sound to reuse, write a card: `> [!material] Title`, then `> ` lines with one line of detail, a preview image and the original's full path in backticks; Wenlan then tells when that file changes or goes missing. Refresh is local stdio only, never remote HTTP.",
+        description = "Create or refresh a page. To save conversation content, provide title and content; source_memory_ids are optional. Without page_id, create a new page: distilled with enough cited sources, otherwise authored. DB and Markdown projection commit atomically. With page_id, replace content, sources and optional summary; preserve id, title and created_at, and increment version so wikilinks remain stable. Never delete and recreate to refresh. Use rename_page only on explicit user request. Use steep, not write_page, for pages awaiting updates after sources changed or disappeared. Before refresh, read_page and pass page.version as expected_version; a stale version refuses the write unchanged, so reread. Without expected_version, refreshing human-written or edited pages is refused. review_required stages a revision card. basis [{page_id, version}] records relied-on pages; changed bases stage review (see page_basis). minor:true marks small edits. code_basis records relied-on code lines (see page_code_basis). Keep the page's own layout. Footage, pictures or sound can be a card: `> [!material] Title`, then `> ` lines with a detail, a preview image and the original's full path in backticks; Wenlan then tells when that file changes or goes missing. Refresh is local stdio only, never remote HTTP.",
         annotations(
             title = "Write page",
             read_only_hint = false,
@@ -9760,7 +9762,7 @@ impl WenlanMcpServer {
                 if let Some(answer) = self.ask_about_proposed_skill(&peer, &proposal.id).await {
                     saved = answer == Ok(rule_answer_tool::SKILL_SAVED);
                     let (Ok(words) | Err(words)) = answer;
-                    result.content.push(ContentBlock::text(words));
+                    tell_the_answer(&mut result, words, saved);
                 } else {
                     result
                         .content
@@ -10133,7 +10135,7 @@ impl WenlanMcpServer {
         self.read_research_dispute_impl(params).await
     }
     #[tool(
-        description = "Read personal rules. Name a shared, tool or read_when_needed layer; ask if unspecified. read_when_needed with no name lists those rules. Local stdio only.",
+        description = "Read personal rules by layer: shared, tool or read_when_needed; ask if unspecified. shared also names other rules, skills and open work. Local stdio only.",
         annotations(
             title = "Read personal rules",
             read_only_hint = true,
@@ -10149,7 +10151,7 @@ impl WenlanMcpServer {
         self.read_personal_rules_impl(params).await
     }
     #[tool(
-        description = "Propose one plan for all edits. Name each shared, tool or read_when_needed layer; ask if unspecified. Put long, situational guidance (\"before X, read Y\") in read_when_needed, not the always-loaded rules: `When:` line, optional `Only:` tool ids, blank line, guidance; remove:true deletes. A plain change applies at once with Undo (see `told`); else the person says yes here or by `wenlan rules shared apply <plan-id>`. merge_pages alone previews the page move.",
+        description = "Propose one plan for all edits. Name each shared, tool or read_when_needed layer; ask if unspecified. Put long, situational guidance (\"before X, read Y\") in read_when_needed, not the always-loaded rules: `When:` line, optional `Only:` tool ids, blank line, guidance; remove:true deletes. A plain change applies at once with Undo (see `told`); else the person answers in a box here, or `told` says where. merge_pages alone previews the page move.",
         annotations(
             title = "Propose personal rules",
             read_only_hint = false,
@@ -10182,10 +10184,15 @@ impl WenlanMcpServer {
                 || matches!(answer, Some(Ok(message)) if message == rule_answer_tool::CHANGE_APPLIED
                     || message == rule_answer_tool::CHANGE_APPLIED_TEAM_LEFT);
             if let Some(answer) = answer {
-                let words = match answer {
-                    Ok(words) | Err(words) => words,
-                };
-                result.content.push(ContentBlock::text(words));
+                let (Ok(words) | Err(words)) = answer;
+                tell_the_answer(&mut result, words, applied);
+            } else if let (false, Some(told)) = (applied, &plan.told) {
+                // Told only that it waits, AI tools say "just say yes here".
+                let told =
+                    format!("{told} Tell them where: a yes typed in this chat approves nothing.");
+                if let Some(serde_json::Value::Object(map)) = &mut result.structured_content {
+                    map.insert("told".into(), told.into());
+                }
             }
             let from = self.updated_from(&peer);
             let kept = crate::updated::kept_tools_sentence(&plan.kept_tools);
@@ -10573,6 +10580,19 @@ fn strip_space_from_tool_schema(mut tool: Tool) -> Tool {
     tool
 }
 
+/// What the person answered in the question box. Claude Code and Codex hand the
+/// model only the structured part, so it is said there too, in place of "this
+/// waits for the person".
+fn tell_the_answer(result: &mut CallToolResult, words: &str, applied: bool) {
+    if let Some(serde_json::Value::Object(map)) = &mut result.structured_content {
+        map.insert("told".into(), words.into());
+        if applied {
+            map.insert("applied".into(), true.into());
+        }
+    }
+    result.content.push(ContentBlock::text(words));
+}
+
 /// A tool's own successful structured output read back as its typed shape.
 fn typed_structured<T: serde::de::DeserializeOwned>(result: &CallToolResult) -> Option<T> {
     if result.is_error == Some(true) {
@@ -10616,7 +10636,7 @@ fn query_surface_description(name: &str, allows_writes: bool) -> String {
 /// basis tools, "local stdio only"). Tools not listed keep their own text.
 fn web_write_description(name: &str) -> Option<&'static str> {
     Some(match name {
-        "read_personal_rules" => "Read the person's own working rules, which they want every AI tool to follow. Pass layer {\"kind\":\"shared\"} (or just \"shared\") for the rules shared by all tools, or {\"kind\":\"tool\",\"tool\":NAME} (or just the tool name, such as \"claude-code\") for one tool's own lines. Read-only; changes are made by the person in Wenlan.",
+        "read_personal_rules" => "Read the person's own working rules, which they want every AI tool to follow. Pass layer {\"kind\":\"shared\"} (or just \"shared\") for the rules shared by all tools; this one read also names the rules read only when they fit, the person's skills and the current work, so read just the fitting ones by name. {\"kind\":\"tool\",\"tool\":NAME} (or just the tool name, such as \"claude-code\") gives one tool's own lines. Read-only; changes are made by the person in Wenlan.",
         "propose_personal_rules" => "Suggest a change to the person's own shared working rules. Send rules_block, the whole edited block from read_personal_rules, and base_version, the version that read returned. A plain change goes on at once, told after with Undo (say reply's `told`). One that takes out over 5 of the person's lines, replaces newer lines or holds hidden characters waits, and the person approves or declines it in the Wenlan app; a newer suggestion replaces a waiting one. A text the person declined or undid is refused.",
         "read_skill" => "Read the person's own skills, the how-to guides they keep for every AI tool. With no name, list them: name, one-line description, where it applies and its files. With a name, return that skill's SKILL.md and its file list; add file to read one of its text files. Read-only.",
         "save_skill" => "Suggest a new version of one of the person's saved skills, or a new skill. Send name and skill_md, the whole SKILL.md with its front matter, plus base_version, the version read_skill returned (leave it out for a new skill). Instructions only: no scripts or other files. The suggestion waits for the person, who approves or declines it in the Wenlan app; nothing changes until then.",
@@ -10955,7 +10975,7 @@ const OWNER_WEB_CAPTURE: &str = "Save one thing Wenlan should keep for the user:
 /// follow yet (the person has no shared rules), and the tool guidance.
 const OWNER_RULES_POINTER: &str =
     " Use read_personal_rules to read the person's own working rules.";
-const OWNER_RULES_TOOLS: &str = " Before a task, call read_skill with no name; read the fitting one. Suggest edits via propose_personal_rules or save_skill; withdraw_skill takes yours back. ask_to_sync_rules asks the person; answer_rule_plan is theirs.";
+const OWNER_RULES_TOOLS: &str = " First, read_personal_rules: it lists skills; read_skill what fits. Suggest edits via propose_personal_rules or save_skill; withdraw_skill undoes yours. ask_to_sync_rules asks the person; answer_rule_plan is theirs.";
 /// First line when the person's rules ride along. Codex CLI 0.172.0 gives the
 /// model only the first line of the instructions, cut near 170 characters
 /// (measured 2026-12-09), so this is one line of at most
