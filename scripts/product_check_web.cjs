@@ -94,7 +94,12 @@ async function openMore(page) {
   const more = page.locator("nav .notes-inventory-more");
   await more.waitFor({ timeout: 20000 });
   if (await more.getAttribute("aria-expanded") !== "true") await more.click({ timeout: 20000 });
-  return page.locator("nav [data-sidebar-more]");
+  const held = page.locator("nav [data-sidebar-more]");
+  const filter = held.locator("input");
+  // A page that failed to open can leave its title in the filter, which hides All Spaces.
+  if (await filter.count()) await filter.fill("", { timeout: 20000 });
+  await held.getByRole("button", { name: "All Spaces", exact: true }).waitFor({ timeout: 20000 });
+  return held;
 }
 
 // Opens a page from the sidebar by its title, wherever it lies, through the filter.
@@ -116,7 +121,7 @@ async function nav(page, label) {
   if (label === "Pages") {
     await openMore(page);
   } else if (label === "Graph") {
-    await page.locator("nav").getByRole("button", { name: "Graph", exact: true }).click({ timeout: 20000 });
+    await page.locator("nav .wiki-workspace-graph").click({ timeout: 20000 });
     // The drawn map: loading, empty and error screens carry the same test id without this class.
     await page.locator(".atlas-canvas[data-testid=atlas-view]").waitFor({ timeout: 20000 });
   } else {
@@ -180,7 +185,8 @@ function anotherBrowser() {
       try {
         await nav(page, screen);
         await shot(screen.toLowerCase());
-        out.screens.push(Object.assign({ name: screen }, await look(page)));
+        // Pages opens in the sidebar and leaves the main area as it was: looked at already.
+        if (screen !== "Pages") out.screens.push(Object.assign({ name: screen }, await look(page)));
       } catch (e) {
         out.screens.push({ name: screen, error: clean(e) });
       }
@@ -247,6 +253,7 @@ function anotherBrowser() {
         for (const t of pages) {
           if (!await page.getByRole("button", { name: "Close " + t, exact: true }).count()) closed.push(t);
         }
+        if (closed.length < 3) throw new Error("fewer than three opened pages were closed again");
         out.recent = listed === null ? { found: false } :
           { found: true, opened: closed.length, rows: listed.length, shown: closed.slice(-3).filter((t) => listed.includes(t)).length };
       } catch (e) {
