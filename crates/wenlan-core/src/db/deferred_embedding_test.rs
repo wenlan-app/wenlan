@@ -478,6 +478,17 @@ async fn ux_find_12_a_chinese_word_inside_a_sentence_is_found() {
             .unwrap();
         assert_eq!((rows[0] != "[]", rows[1] != "[]"), (every, true), "{query}");
     }
+    // A word nobody saved weakens the match, inside a question too.
+    let share = |query: &'static str| {
+        let conn = &conn;
+        async move {
+            let hits = crate::retrieval::ranking::rows_by_word_rarity(conn, query).await;
+            hits.unwrap()[0].share
+        }
+    };
+    assert!(share("公寓 電梯").await > 0.99);
+    assert!(share("公寓 飛機").await < 0.7);
+    assert!(share("公寓飛機晚點").await < 0.7);
     drop(conn);
     let nothing = db
         .search_memory(
