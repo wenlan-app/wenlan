@@ -80,6 +80,7 @@ pub mod page_body;
 mod page_catch_up;
 pub mod page_check;
 pub mod page_files;
+mod page_fit;
 pub mod page_history;
 pub mod page_look;
 pub mod page_map_improve;

@@ -541,7 +541,11 @@ and wait for evidence that people need them.
   was, whichever AI writes. The passage is in the memory's language. A
   memory the page already covers, or one that is about something else, should
   change nothing (a small model still lets one in now and then, with its
-  source), and an answer the memory does not back is not used. A newer
+  source), and an answer the memory does not back is not used. Before the
+  background puts a memory on a page that was found for it, and before it
+  writes anything there from one, it reads the memory against the page and
+  leaves it out unless it clearly belongs; what is left out keeps waiting. A
+  newer
   decision that contradicts a sentence is UX-HAND-7's work. The same holds for
   a memory put on a page later by Wenlan, an AI tool or a person, and for what
   an edited one says that is new, on a page the person edited too; every source
@@ -551,6 +555,8 @@ and wait for evidence that people need them.
   one, where the result is only a card. Tests
   `ux_hand_12_a_new_memory_only_adds_text_and_every_citation_keeps_its_source`,
   `ux_hand_12_a_memory_with_nothing_new_or_off_the_subject_leaves_the_page`,
+  `ux_hand_12_only_what_belongs_on_a_page_of_that_name_is_put_on_it`,
+  `ux_hand_12_a_memory_that_does_not_belong_on_the_page_adds_nothing`,
   `ux_hand_12_memories_put_on_a_page_only_add_to_it`,
   `ux_hand_12_a_page_the_person_edited_gets_what_its_source_adds`,
   `ux_hand_12_a_decision_put_on_a_page_that_never_had_the_old_one_is_added`,

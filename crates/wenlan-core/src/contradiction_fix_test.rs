@@ -33,16 +33,33 @@ const NOTHING: &str = r#"{"contradicted": []}"#;
 struct Model {
     reply: &'static str,
     checks: Mutex<Vec<String>>,
+    /// Calls to add something, this turn.
+    calls: Mutex<usize>,
 }
+
+/// Shares the page's words and is about something else.
+const STRAY: &str = "The banner printer is out of paper.";
+
+const UNREAD: &str = "The banner came up in a long talk.";
 
 #[async_trait]
 impl LlmProvider for Model {
     async fn generate(&self, request: LlmRequest) -> Result<String, LlmError> {
+        if matches!(request.label.as_deref(), Some("page_fit" | "add_to_page")) {
+            *self.calls.lock().unwrap() += 1;
+        }
         if self.reply == DOWN {
             return Err(LlmError::InferenceFailed("rate limited".into()));
         }
         match request.label.as_deref() {
             Some("things_read_page") => {}
+            Some("page_fit") => {
+                if request.user_prompt.contains(UNREAD) {
+                    return Ok("I cannot tell.".into());
+                }
+                let stray = request.user_prompt.contains(STRAY);
+                return Ok(format!("BELONGS: {}", if stray { "NO" } else { "YES" }));
+            }
             Some("add_to_page") => return Ok(format!("NEW\n{ADDS}")),
             _ => return Ok("A page rewritten whole [1].".into()),
         }
@@ -125,6 +142,7 @@ async fn refresh_as(
     let model = Arc::new(Model {
         reply,
         checks: Mutex::default(),
+        calls: Mutex::default(),
     });
     let llm = of(model.clone());
     for _ in 0..8 {
@@ -136,6 +154,9 @@ async fn refresh_as(
         )
         .await
         .unwrap();
+        // The background allows one a turn; a second one is refused.
+        let calls = std::mem::take(&mut *model.calls.lock().unwrap());
+        assert!(calls <= 1, "{calls} calls in one turn");
     }
     let checks = model.checks.lock().unwrap().clone();
     checks
@@ -226,6 +247,7 @@ async fn ux_hand_7_a_page_that_waits_is_not_rewritten_when_its_decision_changes_
     let whole = Arc::new(Model {
         reply: ANSWER,
         checks: Mutex::default(),
+        calls: Mutex::default(),
     });
     crate::maintenance::run_maintenance_stage_slice(
         &db,
@@ -263,6 +285,7 @@ async fn ux_hand_7_a_page_that_waits_does_not_grow_with_a_model_that_may_not_cor
     let able: Arc<dyn LlmProvider> = Arc::new(Model {
         reply: ANSWER,
         checks: Mutex::default(),
+        calls: Mutex::default(),
     });
     let untried: Arc<dyn LlmProvider> = Arc::new(Untried(able.clone()));
     let prompts = PromptRegistry::default();
@@ -305,6 +328,7 @@ async fn ux_hand_12_a_page_that_grew_is_still_corrected_sentence_by_sentence() {
     let writer: Arc<dyn LlmProvider> = Arc::new(Model {
         reply: ANSWER,
         checks: Mutex::default(),
+        calls: Mutex::default(),
     });
     let prompts = PromptRegistry::default();
     let grow = async |id: &str| {
@@ -427,6 +451,47 @@ async fn ux_hand_12_memories_put_on_a_page_only_add_to_it() {
         assert_eq!(after.source_memory_ids, ["old", "one", "two"]);
         assert_eq!(after.stale_reason, None, "corrects: {corrects}");
     }
+}
+
+/// 2026-12-28, on a real library: 17 of 28 added passages were true and about
+/// something else, from memories put on the page for a name they shared.
+#[tokio::test]
+async fn ux_hand_12_a_memory_that_does_not_belong_on_the_page_adds_nothing() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    save(&db, "stray", STRAY, "fact", None).await;
+    db.link_page_source("page_a", "stray", "steep_attach")
+        .await
+        .unwrap();
+    for round in ["put on", "edited later"] {
+        refresh(&db, NOTHING).await;
+
+        let after = db.get_page("page_a").await.unwrap().unwrap();
+        assert_eq!(after.content, BODY, "{round}");
+        assert_eq!(after.source_memory_ids, ["old", "stray"]);
+        assert_eq!(after.stale_reason, None, "{round}");
+        db.age_memories(60).await;
+        let text = format!("{STRAY} The new banner is blue.");
+        db.update_memory("stray", &text).await.unwrap();
+    }
+}
+
+/// Nobody could tell whether it belongs there: the page stays marked, for the
+/// person's AI tool.
+#[tokio::test]
+async fn a_memory_that_was_not_read_against_the_page_leaves_it_marked() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    save(&db, "long", UNREAD, "fact", None).await;
+    db.link_page_source("page_a", "long", "steep_attach")
+        .await
+        .unwrap();
+
+    refresh(&db, NOTHING).await;
+
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(after.content, BODY);
+    assert_eq!(after.stale_reason.as_deref(), Some("source_updated"));
 }
 
 /// A source is gone: what the page says from it may be wrong now, and nothing
@@ -555,6 +620,28 @@ async fn a_page_that_could_not_take_the_news_is_not_called_up_to_date() {
     assert_eq!(*asked.lock().unwrap(), 2);
 }
 
+/// The same for a memory that belongs there and gives no usable passage.
+#[tokio::test]
+async fn a_memory_that_belongs_and_cannot_be_added_is_tried_twice() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    save(&db, "one", "The new banner is blue.", "fact", None).await;
+    db.link_page_source("page_a", "one", "steep_attach")
+        .await
+        .unwrap();
+    let asked = Arc::new(Mutex::new(0));
+
+    refresh_as(&db, NOTHING, |model| {
+        Arc::new(AddsNothingUsable(model, asked.clone()))
+    })
+    .await;
+
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(after.content, BODY);
+    assert_eq!(after.stale_reason.as_deref(), Some("source_updated"));
+    assert_eq!(*asked.lock().unwrap(), 2);
+}
+
 /// A decision that took the place of one this page never had: there is no old
 /// answer on it to correct, so its text has to be added.
 #[tokio::test]
@@ -663,6 +750,7 @@ async fn a_memory_put_on_a_held_page_still_reaches_it() {
     let chat = Model {
         reply: NOTHING,
         checks: Mutex::default(),
+        calls: Mutex::default(),
     };
     while super::check_next(&db, &chat, None).await.unwrap().is_some() {}
     let waiting = db.get_page("page_a").await.unwrap().unwrap();
@@ -869,6 +957,7 @@ async fn a_model_on_this_computer_is_shown_a_long_page_in_parts() {
     let model = Model {
         reply: NOTHING,
         checks: Mutex::default(),
+        calls: Mutex::default(),
     };
     super::settle_page(&db, &stale.id, &[], &model, None)
         .await
@@ -957,6 +1046,7 @@ async fn turns(db: &MemoryDB, count: usize) -> Vec<String> {
     let inner = Arc::new(Model {
         reply: NOTHING,
         checks: Mutex::default(),
+        calls: Mutex::default(),
     });
     for _ in 0..count {
         let llm: Arc<dyn LlmProvider> = Arc::new(OneCall {
@@ -1068,6 +1158,7 @@ async fn ux_hand_7_a_changed_decision_goes_ahead_of_whole_rewrites() {
     let model = Model {
         reply: ANSWER,
         checks: Mutex::default(),
+        calls: Mutex::default(),
     };
     super::settle_next_replaced_page(&db, &model, None)
         .await
@@ -1147,6 +1238,7 @@ async fn a_check_that_gets_nowhere_holds_up_no_edited_source() {
     let model = Model {
         reply: r#"{"contradicted": [{"sentence": 0, "po"#,
         checks: Mutex::default(),
+        calls: Mutex::default(),
     };
     super::settle_next_unfinished_page(&db, &model, None)
         .await
@@ -1178,6 +1270,7 @@ async fn an_edited_replacement_is_not_settled_as_a_replaced_one() {
     let model = Model {
         reply: NOTHING,
         checks: Mutex::default(),
+        calls: Mutex::default(),
     };
     let settled = super::settle_page(&db, &stale.id, &[], &model, None).await;
     assert!(settled.unwrap().is_none());
@@ -1254,6 +1347,7 @@ async fn a_refused_page_is_checked_against_an_edited_source_too() {
     let model = Model {
         reply: NOTHING,
         checks: Mutex::default(),
+        calls: Mutex::default(),
     };
     let also = [super::SettledPoint {
         memory_id: "other".into(),
@@ -1295,6 +1389,7 @@ async fn a_decision_that_waited_does_not_follow_a_page_to_another_space() {
     let model = Model {
         reply: ANSWER,
         checks: Mutex::default(),
+        calls: Mutex::default(),
     };
     let version = db.get_page("page_a").await.unwrap().unwrap().version;
     db.set_page_space(
@@ -1332,6 +1427,7 @@ async fn a_page_that_waited_for_a_forgotten_decision_is_up_to_date_again() {
     let model = Model {
         reply: NOTHING,
         checks: Mutex::default(),
+        calls: Mutex::default(),
     };
     super::settle_next_unfinished_page(&db, &model, None)
         .await
@@ -1360,6 +1456,7 @@ async fn a_sentence_changed_for_another_decision_leaves_an_edited_source_to_chec
     let model = Model {
         reply: ANSWER,
         checks: Mutex::default(),
+        calls: Mutex::default(),
     };
     let report = super::settle_page(&db, "page_a", &also, &model, None)
         .await
@@ -1394,6 +1491,7 @@ async fn a_page_in_no_space_gets_its_suggestion() {
     let model = Model {
         reply: ANSWER,
         checks: Mutex::default(),
+        calls: Mutex::default(),
     };
     let report = super::settle_page(&db, "page_a", &[], &model, None)
         .await
@@ -1629,6 +1727,7 @@ async fn ux_hand_7_a_corrected_sentence_cites_the_decision_and_its_file_is_curre
     let model: Arc<dyn LlmProvider> = Arc::new(Model {
         reply: r#"{"contradicted": [{"sentence": 1, "point": 0, "was": "living library", "now": "one brain", "text": "Our banner says one brain for you."}]}"#,
         checks: Mutex::default(),
+        calls: Mutex::default(),
     });
 
     let prompts = PromptRegistry::default();
