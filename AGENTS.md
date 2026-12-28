@@ -117,6 +117,9 @@ through: `.github/ci-time-budget.txt` waits for the maintainer's yes. The rest i
 
 ## Writing changes
 
+- When the maintainer settles or corrects how the product behaves, whoever hears it writes
+  the rule and its check into `docs/ux/spec.md` in the same turn, before building and
+  unasked (`docs/how-we-check.md`, "Settled decisions"). Done means that check passed.
 - Everything a person or AI does through an AI tool (MCP) or the CLI works fully without
   the app or web UI. The app may offer the same step, but it is never the only way;
   person-only confirms appear inside the AI tool where it can prove the person answered.
