@@ -1054,13 +1054,20 @@ fn ai_line_hashes(plan: &PersonalRulePlan) -> BTreeSet<String> {
             hashes.insert(hex::encode(digest.finalize())[..16].to_owned());
         }
     }
-    if hashes.len() > MOST_LINES_REMEMBERED {
-        hashes.clear();
-    }
     hashes
 }
 
 /// What is remembered of an AI tool's change the person undid or declined.
+fn ai_memories_kept(plan: &PersonalRulePlan) -> Vec<String> {
+    let mut memories = ai_memories(plan);
+    if memories.len() > MOST_LINES_REMEMBERED + 1 {
+        memories.truncate(1);
+    }
+    memories
+}
+
+/// The whole text a change leaves, then each line it touches: what a new
+/// change is checked against, however big it is.
 fn ai_memories(plan: &PersonalRulePlan) -> Vec<String> {
     std::iter::once(ai_change_hash(plan))
         .chain(ai_line_hashes(plan))
@@ -1222,7 +1229,7 @@ impl Setup {
         let _lock = self.lock()?;
         let mut manifest = self.load_if_present()?.unwrap_or_else(empty_manifest);
         let known = manifest.auto_undone.clone();
-        remember_undone(&mut manifest.auto_undone, ai_memories(plan));
+        remember_undone(&mut manifest.auto_undone, ai_memories_kept(plan));
         if manifest.auto_undone != known {
             self.save(&manifest)?;
         }
