@@ -203,6 +203,59 @@ async fn the_background_redistill_turn_takes_a_code_changed_note() {
     assert_eq!(body_of(&db, "page_a").await, FIXED);
 }
 
+/// A page whose rewrite was refused waits, and the note behind it is reached.
+#[tokio::test]
+async fn a_refused_page_holds_up_no_other_work() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    db.test_primary_session()
+        .await
+        .execute(
+            "INSERT INTO memories (id, source_id, title, content, chunk_index, chunk_type, memory_type, space, source_agent, created_at, last_modified, confirmed, stability, source) \
+             VALUES ('mem_cut', 'mem_cut', 'Tokio', 'Tokio is an async runtime for Rust programs', 0, 'text', 'fact', 'test', 'claude-code', ?1, ?1, 1, 'confirmed', 'memory')",
+            libsql::params![now],
+        )
+        .await
+        .unwrap();
+    let body = "Tokio runs async Rust programs.";
+    let at = chrono::Utc::now().to_rfc3339();
+    db.insert_page(
+        "page_cut",
+        "Tokio",
+        None,
+        body,
+        None,
+        Some("test"),
+        &["mem_cut"],
+        &at,
+    )
+    .await
+    .unwrap();
+    db.set_page_stale("page_cut", "source_updated")
+        .await
+        .unwrap();
+    let slice = async |model: &Arc<Scripted>| {
+        let llm: Arc<dyn LlmProvider> = model.clone();
+        crate::refinery::run_redistill_page_slice(&db, Some(&llm), &PromptRegistry::default(), None)
+            .await
+            .unwrap()
+    };
+    let cut = Scripted::new("Tokio is an async runtime for Rust programs [1]. It is a runtime for");
+    slice(&cut).await;
+    assert_eq!(cut.calls(), 1);
+    assert_eq!(body_of(&db, "page_cut").await, body);
+
+    let repo = Repo::new();
+    stale_note(&db, &repo, "page_a").await;
+    let model = Scripted::new(FIXED);
+    assert_eq!(slice(&model).await.items_processed, 1);
+    assert_eq!(body_of(&db, "page_a").await, FIXED);
+    for _ in 0..4 {
+        slice(&model).await;
+    }
+    assert_eq!(model.calls(), 1, "nobody asked for the refused page again");
+}
+
 #[test]
 fn a_reply_that_opens_with_a_diagram_keeps_its_fences() {
     let note = "```mermaid\nflowchart LR\n  a[\"CLI\"] --> b[\"daemon\"]\n```\n\nThe CLI calls the daemon.";

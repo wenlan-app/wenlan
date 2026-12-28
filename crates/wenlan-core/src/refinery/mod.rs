@@ -1766,15 +1766,12 @@ pub async fn run_redistill_page_slice(
 
     let cursor = load_background_stale_cursor(db).await;
     let mut before = cursor.clone();
-    let selected = match db
-        .get_stale_page_after("source_updated", cursor.as_ref())
-        .await?
-    {
+    let selected = match crate::synthesis::distill::next_stale_page(db, cursor.as_ref()).await? {
         Some(page) => Some(page),
         None if cursor.is_some() => {
             before = None;
             persist_background_stale_cursor(db, None).await?;
-            db.get_stale_page_after("source_updated", None).await?
+            crate::synthesis::distill::next_stale_page(db, None).await?
         }
         None => None,
     };
@@ -1904,8 +1901,9 @@ pub async fn run_redistill_page_slice(
         return Ok(over_cap_redistill_report());
     }
     // One held back is brought up to date by sentence, above, never rewritten.
-    let changed =
-        page.refresh_blocked_reason.is_none() && db.has_page_sources_changed(page).await?;
+    let changed = page.refresh_blocked_reason.is_none()
+        && !crate::synthesis::distill::waits_after_refusal(db, page).await?
+        && db.has_page_sources_changed(page).await?;
     if !changed {
         persist_background_cursor(db, REDISTILL_SCAN_CURSOR_KEY, cursor.wrapping_add(1)).await?;
         return Ok(RedistillSliceReport {

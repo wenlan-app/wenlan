@@ -269,7 +269,8 @@ async fn land(
             "still_accurate" => CodeRewriteOutcome::StillAccurate,
             _ => CodeRewriteOutcome::Failed,
         }),
-        Err(SteepError::Db(error)) => Err(error),
+        // A validation error is the page refusing this text, not a fault.
+        Err(SteepError::Db(error)) if !matches!(error, WenlanError::Validation(_)) => Err(error),
         Err(SteepError::Changed(_) | SteepError::TokenGone | SteepError::NotFound) => {
             Ok(CodeRewriteOutcome::Moved)
         }

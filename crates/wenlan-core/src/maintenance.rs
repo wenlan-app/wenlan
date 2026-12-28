@@ -340,15 +340,13 @@ pub async fn run_maintenance_stage_slice(
         MaintenanceStage::StalePage => {
             let cursor = load_maintenance_stale_cursor(db).await?;
             let mut before = cursor.clone();
-            let page = match db
-                .get_stale_page_after("source_updated", cursor.as_ref())
-                .await?
+            let page = match crate::synthesis::distill::next_stale_page(db, cursor.as_ref()).await?
             {
                 Some(page) => Some(page),
                 None if cursor.is_some() => {
                     before = None;
                     persist_maintenance_stale_cursor(db, None).await?;
-                    db.get_stale_page_after("source_updated", None).await?
+                    crate::synthesis::distill::next_stale_page(db, None).await?
                 }
                 None => None,
             };

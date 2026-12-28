@@ -2036,6 +2036,52 @@ async fn record_refresh_discard(
     })
 }
 
+/// What a refused rewrite was made from, among the steep attempts that failed.
+fn refused_rewrite(page: &crate::pages::Page, fence: &crate::db::PageFence) -> String {
+    format!(
+        "{}@{}:v{}s{}",
+        page.id, fence.incarnation, page.version, fence.source_revision
+    )
+}
+
+fn rewrite_was_refused(
+    db: &MemoryDB,
+    page: &crate::pages::Page,
+    fence: &crate::db::PageFence,
+) -> bool {
+    let key = refused_rewrite(page, fence);
+    db.steep_leases().failed().contains(&key)
+}
+
+/// Whether the page refused its last background rewrite and neither it nor
+/// its sources changed since.
+pub(crate) async fn waits_after_refusal(
+    db: &MemoryDB,
+    page: &crate::pages::Page,
+) -> Result<bool, WenlanError> {
+    let fence = db.try_get_page_fence(&page.id).await?;
+    Ok(fence.is_some_and(|fence| rewrite_was_refused(db, page, &fence)))
+}
+
+/// The next stale page a background pass may rewrite, after `cursor`. One that
+/// waits after a refusal is passed over, so it holds up no other work.
+pub(crate) async fn next_stale_page(
+    db: &MemoryDB,
+    cursor: Option<&crate::db::StalePageCursor>,
+) -> Result<Option<crate::pages::Page>, WenlanError> {
+    let mut page = db.get_stale_page_after("source_updated", cursor).await?;
+    while let Some(waiting) = &page {
+        if !waits_after_refusal(db, waiting).await? {
+            break;
+        }
+        let after = crate::db::StalePageCursor::for_page(waiting);
+        page = db
+            .get_stale_page_after("source_updated", Some(&after))
+            .await?;
+    }
+    Ok(page)
+}
+
 /// The body of [`refresh_page`], given its system prompt. Goes through the ONE
 /// re-distill path: citation verification, fail-closed citation gate, atomic
 /// `update_page`, staleness CAS.
@@ -2089,6 +2135,10 @@ async fn refresh_page_with_prompt(
         .get_page(page_id)
         .await?
         .ok_or_else(|| WenlanError::VectorDb(format!("page {page_id} not found")))?;
+    if reason == RefreshReason::SourceChanged && rewrite_was_refused(db, &page, &page_fence) {
+        log::debug!("[refresh] page {page_id} refused this rewrite already; waiting for a change");
+        return Ok(RefreshOutcome::default());
+    }
 
     // A forced rebuild of a draft is refused before any generation runs, with
     // the same error the draft guard gives every other page mutator.
@@ -2313,6 +2363,15 @@ async fn refresh_page_with_prompt(
     let result = match result {
         Err(WenlanError::Validation(reason)) if reason.starts_with("source_read_refused:") => {
             return record_refresh_discard(db, page_id, &page_fence, reason).await;
+        }
+        // Cut off, shrunk or damaged text: remembered, not kept as an error
+        // that has every background pass pay for the same rewrite again.
+        Err(WenlanError::Validation(refusal)) if reason == RefreshReason::SourceChanged => {
+            log::warn!("[refresh] page {page_id} keeps its text: {refusal}");
+            db.steep_leases()
+                .failed()
+                .insert(refused_rewrite(&page, &page_fence));
+            return Ok(RefreshOutcome::default());
         }
         other => other?,
     };
@@ -4521,6 +4580,63 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
             .expect("the staged revision card row exists");
         let supersedes: String = row.get(0).unwrap();
         assert_eq!(supersedes, "page_h", "card supersedes the target page");
+    }
+
+    /// A model that stops mid-sentence (its output limit) is not asked for the
+    /// same page again on every background pass.
+    #[tokio::test]
+    async fn a_rewrite_the_page_refused_waits_for_a_source_change() {
+        let (db, _db_dir) = crate::db::tests::test_db().await;
+        db.upsert_documents(vec![RawDocument {
+            source: "memory".into(),
+            source_id: "mem_seed".into(),
+            title: "mem_seed".into(),
+            content: "Tokio is an async runtime for Rust programs".into(),
+            last_modified: chrono::Utc::now().timestamp(),
+            memory_type: Some("fact".into()),
+            ..Default::default()
+        }])
+        .await
+        .unwrap();
+        let body = "Tokio runs async Rust programs.";
+        let now = chrono::Utc::now().to_rfc3339();
+        db.insert_page(
+            "page_cut",
+            "Tokio",
+            None,
+            body,
+            None,
+            None,
+            &["mem_seed"],
+            &now,
+        )
+        .await
+        .unwrap();
+        db.set_page_stale("page_cut", "source_updated")
+            .await
+            .unwrap();
+        let cut = "Tokio is an async runtime for Rust programs [1]. It is a runtime for";
+        let whole = "Tokio is an async runtime for Rust programs [1].";
+        let refresh = async |answer: &str| {
+            let llm: Arc<dyn LlmProvider> = Arc::new(MockProvider::new(answer));
+            let prompts = PromptRegistry::default();
+            let reason = RefreshReason::SourceChanged;
+            let outcome = refresh_page(&db, &llm, &prompts, "page_cut", reason, None).await;
+            outcome.unwrap().wrote
+        };
+
+        assert!(!refresh(cut).await);
+        let page = db.get_page("page_cut").await.unwrap().unwrap();
+        assert_eq!(page.content, body);
+        assert_eq!(page.stale_reason.as_deref(), Some("source_updated"));
+        assert_eq!(page.refresh_blocked_reason, None, "only this run waits");
+        assert!(!refresh(whole).await, "the model is not asked again");
+        assert!(next_stale_page(&db, None).await.unwrap().is_none());
+
+        db.set_page_stale("page_cut", "source_updated")
+            .await
+            .unwrap();
+        assert!(refresh(whole).await, "a changed source tries again");
     }
 
     #[tokio::test]

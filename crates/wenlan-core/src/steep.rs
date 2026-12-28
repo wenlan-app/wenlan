@@ -187,9 +187,10 @@ struct Lease {
 #[derive(Debug, Default)]
 pub struct SteepLeases {
     by_page: Mutex<HashMap<String, Lease>>,
-    /// Automatic code rewrites that did not land, by what they were made
-    /// from (see `automatic`). The same note and code would fail the same
-    /// way, so the automatic run waits for either to change.
+    /// Automatic rewrites that did not land, by what they were made from (see
+    /// `automatic`, and `refused_rewrite` in `synthesis::distill`). The same
+    /// note and sources would fail the same way, so the automatic run waits
+    /// for either to change.
     failed: Mutex<HashSet<String>>,
 }
 
@@ -247,7 +248,7 @@ impl SteepLeases {
             .cloned()
     }
 
-    fn failed(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
+    pub(crate) fn failed(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
         self.failed.lock().unwrap_or_else(|e| e.into_inner())
     }
 

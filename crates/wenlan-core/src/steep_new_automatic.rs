@@ -703,7 +703,10 @@ pub async fn write_one_new_page(
     let _ = release_new(&claim.token);
     let (outcome, reason) = match outcome {
         Ok(outcome) => (outcome, SteepSetAsideReason::Other),
-        Err(SteepError::Db(error)) => return Err(error),
+        // A validation error is the page refusing this text, not a fault.
+        Err(SteepError::Db(error)) if !matches!(error, WenlanError::Validation(_)) => {
+            return Err(error)
+        }
         Err(error) => {
             log::info!("[steep-new-auto] '{topic}' not saved: {error}");
             let reason = match error {
