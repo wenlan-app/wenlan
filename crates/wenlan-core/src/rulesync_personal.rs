@@ -3289,6 +3289,42 @@ mod tests {
         }
     }
 
+    /// Wenlan removed and installed again finds the pointer it wrote last time.
+    /// Taken for the person's rule, it would be written a second time.
+    #[test]
+    fn ux_cli_8_the_pointer_an_earlier_wenlan_left_is_not_brought_in() {
+        let pointer = crate::skill_grow::memory_pointer_section();
+        for (file, own) in [
+            (pointer.clone(), ""),
+            (format!("{pointer}\n{pointer}"), ""),
+            (
+                format!("Prefer tests.\n\n{pointer}\n## After\n\nMine.\n"),
+                "Prefer tests.\n\n## After\n\nMine.\n",
+            ),
+        ] {
+            let home = tempfile::tempdir().unwrap();
+            fs::create_dir_all(home.path().join(".claude")).unwrap();
+            fs::write(home.path().join(".claude/CLAUDE.md"), &file).unwrap();
+
+            let adoption = discover_adoption(home.path()).unwrap();
+            let brought = format!("{}{}", adoption.shared, adoption.overlays["claudecode"]);
+            assert_eq!(brought, own, "{file}");
+            // The file as it was is still what an undo puts back.
+            let kept = &adoption.files[Path::new(".claude/CLAUDE.md")].before;
+            assert!(matches!(kept, AdoptionEntry::File(bytes) if *bytes == file.as_bytes()));
+        }
+
+        // The same pointer in a file the rules import.
+        let home = tempfile::tempdir().unwrap();
+        fs::create_dir_all(home.path().join(".claude")).unwrap();
+        fs::write(home.path().join(".claude/CLAUDE.md"), "@mine.md\n").unwrap();
+        let mine = format!("Prefer tests.\n\n{pointer}");
+        fs::write(home.path().join(".claude/mine.md"), mine).unwrap();
+        let adoption = discover_adoption(home.path()).unwrap();
+        let brought = format!("{}{}", adoption.shared, adoption.overlays["claudecode"]);
+        assert_eq!(brought, "Prefer tests.\n");
+    }
+
     #[test]
     fn rulesync_adoption_plan_codes_keep_terminal_diagnostics_and_supply_tool_names() {
         let temp = tempfile::tempdir().unwrap();

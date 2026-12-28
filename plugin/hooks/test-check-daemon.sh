@@ -129,6 +129,10 @@ check 'patch drift stays quiet' 'plugin expects' missing "$out"
 out=$(drift_run '0.16.0+gd1c92ea2' '0.17.0')
 check 'source build a minor behind warns' 'plugin expects v0.17.0' contains "$out"
 
+# A proxy that answers nothing must not hide a Wenlan that runs.
+out=$(export http_proxy=http://127.0.0.1:9 no_proxy='' NO_PROXY=''; drift_run '0.17.0' '0.17.0')
+check 'a proxy does not hide a running daemon' 'not running' missing "$out"
+
 # A running daemon is told the plugin connected Claude Code.
 rm -rf "$www/posts"
 drift_run '0.17.0' '0.17.0' >/dev/null

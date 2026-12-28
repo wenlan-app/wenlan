@@ -257,14 +257,6 @@ fn collapse_by_title(pages: &[PageEntry]) -> Vec<(String, usize)> {
         .collect()
 }
 
-fn is_connect_failure(error: &anyhow::Error) -> bool {
-    error.chain().any(|cause| {
-        cause
-            .downcast_ref::<reqwest::Error>()
-            .is_some_and(reqwest::Error::is_connect)
-    })
-}
-
 /// `wenlan pages list` lists pages, as people type it. A page titled "list"
 /// is still reached with `--print` or `--resolve-id`, which name one page.
 fn query_or_list(query: Option<String>, resolve_id: bool, print: bool) -> Option<String> {
@@ -287,7 +279,7 @@ pub async fn run(
         Ok(response) => PathBuf::from(response.path),
         // The default daemon keeps its pages where the local config says, so
         // its pages stay listable while it is stopped, as before.
-        Err(error) if client.is_default_host() && is_connect_failure(&error) => {
+        Err(error) if client.is_default_host() && crate::outbox::is_daemon_unreachable(&error) => {
             wenlan_core::config::load_config().knowledge_path_or_default()
         }
         Err(error) => return Err(error),
@@ -296,6 +288,15 @@ pub async fn run(
         anyhow::bail!(
             "the daemon at {} keeps its pages in {}, which this machine cannot read",
             client.base_url(),
+            dir.display()
+        );
+    }
+    // A folder that was moved or deleted is not an empty library.
+    if client.is_local() && !dir.exists() && client.has_pages().await.unwrap_or(false) {
+        anyhow::bail!(
+            "the pages folder is gone: {}\nWenlan still has your pages. Put the folder back, or run \
+             `wenlan restart` and Wenlan writes the files again. Edits made in the files that \
+             Wenlan had not read yet are only in the old folder.",
             dir.display()
         );
     }
@@ -529,7 +530,7 @@ fn print_list(shown: &[(String, usize)], total_titles: usize) {
     if total_titles == 0 {
         println!("(no pages)");
         println!(
-            "  Ask your AI tool to write pages from what you saved (/wenlan steep in Claude Code, $wenlan steep in Codex), or write one in the Wenlan app."
+            "  Ask your AI tool to write pages from what you saved (/wenlan steep in Claude Code, $wenlan steep in Codex), or write one yourself: wenlan pages write --title \"My page\" --file notes.md"
         );
         return;
     }

@@ -71,11 +71,13 @@ fn json_files(directory: &std::path::Path) -> Result<Vec<PathBuf>> {
 }
 
 pub fn is_daemon_unreachable(error: &anyhow::Error) -> bool {
-    error.chain().any(|cause| {
-        cause
-            .downcast_ref::<reqwest::Error>()
-            .is_some_and(reqwest::Error::is_connect)
-    })
+    // The request went to another program, so Wenlan has not seen it.
+    crate::client::is_another_program(error)
+        || error.chain().any(|cause| {
+            cause
+                .downcast_ref::<reqwest::Error>()
+                .is_some_and(reqwest::Error::is_connect)
+        })
 }
 
 #[cfg(test)]

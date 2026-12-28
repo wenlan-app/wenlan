@@ -215,6 +215,60 @@ async fn a_folder_names_the_files_that_changed_or_left_and_ignores_new_ones() {
     );
 }
 
+/// Give a file another date, as writing it later would.
+fn date(path: &Path, seconds: u64) {
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(seconds))
+        .unwrap();
+}
+
+#[tokio::test]
+async fn ux_material_2_a_file_of_a_folder_replaced_by_one_of_the_same_size_is_told() {
+    let (db, _dir) = test_db().await;
+    let folder = tempfile::tempdir().unwrap();
+    let inner = folder.path().join("inner");
+    std::fs::create_dir(&inner).unwrap();
+    for name in ["1.png", "2.png"] {
+        std::fs::write(folder.path().join(name), "one").unwrap();
+        date(&folder.path().join(name), 1_000);
+    }
+    let page = card("Paintings", &[folder.path()]);
+    assert_eq!(states(&db, &page).await[0].0, PageFileState::Ok);
+    // What is in a folder of the folder is not followed.
+    std::fs::write(inner.join("x"), "x").unwrap();
+    assert_eq!(states(&db, &page).await[0].0, PageFileState::Ok);
+    std::fs::write(folder.path().join("2.png"), "two").unwrap();
+    let changed = (PageFileState::Changed, vec!["2.png".into()]);
+    assert_eq!(states(&db, &page).await[0], changed);
+    let path = folder.path().to_str().unwrap();
+    settle_page_file(&db, "page_1", &page, path, PageFileAction::Fine)
+        .await
+        .unwrap();
+    assert_eq!(states(&db, &page).await[0].0, PageFileState::Ok);
+}
+
+/// 0.24.6 kept no dates: such a folder is not called changed, and follows them
+/// from the next look on.
+#[tokio::test]
+async fn a_folder_remembered_without_dates_gets_them() {
+    let (db, _dir) = test_db().await;
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("1.png");
+    std::fs::write(&file, "one").unwrap();
+    date(&file, 1_000);
+    let page = card("Paintings", &[folder.path()]);
+    let old: Seen = serde_json::from_str(r#"{"folder":{"entries":[["1.png",3]]}}"#).unwrap();
+    db.settle_page_file_as("page_1", folder.path().to_str().unwrap(), &old)
+        .await
+        .unwrap();
+    assert_eq!(states(&db, &page).await[0].0, PageFileState::Ok);
+    date(&file, 2_000);
+    assert_eq!(states(&db, &page).await[0].0, PageFileState::Changed);
+}
+
 #[tokio::test]
 async fn a_moved_or_renamed_file_is_found_nearby_by_its_content() {
     let (db, _dir) = test_db().await;
@@ -311,7 +365,10 @@ async fn a_new_file_in_a_very_big_folder_pushes_no_remembered_one_out() {
     let page = card("Frames", &[folder.path()]);
     assert_eq!(states(&db, &page).await[0].0, PageFileState::Ok);
     std::fs::write(folder.path().join("a-first.png"), "").unwrap();
-    assert_eq!(states(&db, &page).await[0].0, PageFileState::Ok);
+    let over = look_at_page_files(&db, "page_1", &page).await.unwrap();
+    assert_eq!((over[0].state, over[0].not_checked), (PageFileState::Ok, 1));
+    let first_seen = look_at_page_files(&db, "page_2", &page).await.unwrap();
+    assert_eq!(first_seen[0].not_checked, 1);
     std::fs::remove_file(folder.path().join("f04999.png")).unwrap();
     assert_eq!(states(&db, &page).await[0].0, PageFileState::Changed);
 }

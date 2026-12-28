@@ -4824,6 +4824,8 @@ export interface PageFile {
   also_in?: PageFileUse[];
   /** Why the version was dropped; `on` is absent when this page's own card says so. */
   dropped?: { reason: string; picked?: string; on?: PageFileUse };
+  /** How many files of a very big folder are not followed. */
+  not_checked?: number;
 }
 
 export async function listPageFiles(pageId: string): Promise<PageFile[]> {

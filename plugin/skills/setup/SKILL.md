@@ -48,7 +48,8 @@ Otherwise, push through automatically.
 
 ```bash
 for i in 1 2 3; do
-  curl -fsS -m 3 "${WENLAN_HOST:-http://127.0.0.1:7878}/api/health" && break
+  no_proxy="127.0.0.1,localhost,${no_proxy:-${NO_PROXY:-}}" \
+    curl -fsS -m 3 "${WENLAN_HOST:-http://127.0.0.1:7878}/api/health" && break
   sleep 1
 done
 ```
@@ -83,7 +84,7 @@ comparing numerically per component with build metadata (`+g<sha>`) stripped.
   runtime (`result=older`):
 
 ```bash
-npx -y wenlan@0.24.5 setup
+npx -y wenlan@0.24.6 setup
 export PATH="$HOME/.wenlan/bin:$PATH"
 ```
 
@@ -106,7 +107,7 @@ pinned to this plugin's exact version. It installs the runtime into
 prints the status:
 
 ```bash
-npx -y wenlan@0.24.5 setup
+npx -y wenlan@0.24.6 setup
 export PATH="$HOME/.wenlan/bin:$PATH"
 ```
 
@@ -143,7 +144,8 @@ downloads the embedding model (about 210 MB) before it answers:
 healthy=
 deadline=$((SECONDS + 240))
 while [ "$SECONDS" -lt "$deadline" ]; do
-  if curl -fsS -m 3 "${WENLAN_HOST:-http://127.0.0.1:7878}/api/health" >/dev/null 2>&1; then
+  if no_proxy="127.0.0.1,localhost,${no_proxy:-${NO_PROXY:-}}" \
+    curl -fsS -m 3 "${WENLAN_HOST:-http://127.0.0.1:7878}/api/health" >/dev/null 2>&1; then
     healthy=1
     break
   fi

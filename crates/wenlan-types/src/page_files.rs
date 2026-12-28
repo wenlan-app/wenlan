@@ -139,6 +139,9 @@ pub struct PageFile {
     pub also_in: Vec<PageFileUse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dropped: Option<PageFileDropped>,
+    /// How many files of a very big folder are not followed.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub not_checked: usize,
 }
 
 impl PageFile {
@@ -163,6 +166,10 @@ impl PageFile {
         self.dropped.as_ref()?.on.as_ref()?;
         self.dropped_text()
     }
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 /// Reply of `GET /api/pages/{id}/files`: every original, in page order.

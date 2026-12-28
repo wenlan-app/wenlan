@@ -12,6 +12,7 @@ export const SET_ASIDE_QUERY_KEY = ["steep", "setAside"] as const;
 const REASON_KEYS = {
   too_short: "activitySetAside.reason.tooShort",
   sources_did_not_match: "activitySetAside.reason.sourcesDidNotMatch",
+  page_exists: "activitySetAside.reason.pageExists",
 } as const;
 
 function reasonKey(reason: string) {
@@ -86,8 +87,8 @@ function ReasonSection({ reason, groups, legacy, canRetry }: { reason: string; g
  * "Not written yet" (UX-HOME-7): the material Automatic tried to write as a
  * page and set aside, folded by reason with a count. Rows that came from before
  * reasons were kept are one line. Home stays quiet about it; Automatic tries an
- * item again when it changes, and "Try again" gives it back now. Absent when
- * nothing is set aside.
+ * item again when it changes, and "Try again" gives it back now, except what
+ * only an AI tool can add to a page that exists. Absent when nothing is set aside.
  */
 export default function ActivitySetAside() {
   const { t } = useTranslation();
@@ -112,7 +113,8 @@ export default function ActivitySetAside() {
       <h2 id="mem-activity-set-aside-title" className="mem-activity-section-title">{t("activitySetAside.title")}</h2>
       <div className="mem-activity-discoveries-body">
         <p className="mem-activity-discovery-hint">{t("activitySetAside.hint")}</p>
-        {[...reasons].map(([reason, groups]) => <ReasonSection key={reason} reason={reason} groups={groups} legacy={false} canRetry={canRetry} />)}
+        {[...reasons].map(([reason, groups]) => <ReasonSection key={reason} reason={reason} groups={groups} legacy={false}
+          canRetry={canRetry && reason !== "page_exists"} />)}
         {legacy.length > 0 && <ReasonSection reason="other" groups={legacy} legacy canRetry={canRetry} />}
       </div>
     </section>
