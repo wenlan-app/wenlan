@@ -1,4 +1,4 @@
-//! Shared rules for images and videos placed in pages: the folder they live in,
+//! Shared rules for images, videos and sounds placed in pages: the folder they live in,
 //! which extensions count, and how a page's Markdown names them. The daemon,
 //! MCP server and app read pages the same way through these.
 
@@ -10,6 +10,7 @@ pub const ATTACHMENTS_DIR: &str = "_attachments";
 pub enum AttachmentKind {
     Image,
     Video,
+    Audio,
 }
 
 impl AttachmentKind {
@@ -17,6 +18,7 @@ impl AttachmentKind {
         match self {
             AttachmentKind::Image => "image",
             AttachmentKind::Video => "video",
+            AttachmentKind::Audio => "audio",
         }
     }
 }
@@ -28,6 +30,7 @@ pub fn kind_for_extension(extension: &str) -> Option<AttachmentKind> {
             Some(AttachmentKind::Image)
         }
         "mp4" | "m4v" | "mov" | "webm" => Some(AttachmentKind::Video),
+        "mp3" | "m4a" | "wav" | "flac" | "ogg" | "aac" => Some(AttachmentKind::Audio),
         _ => None,
     }
 }
@@ -98,9 +101,10 @@ mod tests {
     }
 
     #[test]
-    fn tells_images_from_videos() {
+    fn tells_images_videos_and_sounds_apart() {
         assert_eq!(kind_for_name("a.PNG"), Some(AttachmentKind::Image));
         assert_eq!(kind_for_name("a.mov"), Some(AttachmentKind::Video));
+        assert_eq!(kind_for_name("a.MP3"), Some(AttachmentKind::Audio));
         assert_eq!(kind_for_name("a.pdf"), None);
         assert_eq!(kind_for_name("noext"), None);
     }

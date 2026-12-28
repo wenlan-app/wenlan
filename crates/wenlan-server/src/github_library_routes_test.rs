@@ -89,6 +89,26 @@ async fn ux_sign_2_only_the_person_keeps_the_library_on_github_and_signing_out_s
     assert_eq!(answer["library"]["problem"]["why"], "sign_in_again");
     assert!(!copy.exists());
 
+    // A notes folder is never kept in the library's repository.
+    let vault = scratch.path().join("journal");
+    wenlan_core::config::update_config(|cfg| {
+        cfg.linked_vaults
+            .push(wenlan_core::linked_vault::LinkedVault {
+                path: vault.clone(),
+                folder: "journal".into(),
+                ai_edits: None,
+                linked_at: None,
+                github: Some("Alex/Wenlan".into()),
+            });
+        Ok(())
+    })
+    .unwrap();
+    let look = "/api/linked-vaults/github/sync";
+    let (status, answer) = send("POST", look, json!({"path": vault}), None).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let problem = &answer["vaults"][0]["github"]["problem"];
+    assert_eq!(problem, &json!({"why": "holds_library"}));
+
     let other = json!({"repository": "alex/other"});
     let (status, _) = send("POST", LIBRARY, other, None).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);

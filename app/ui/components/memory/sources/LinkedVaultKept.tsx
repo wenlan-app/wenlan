@@ -23,17 +23,18 @@ function readHidden(): Hidden {
 /**
  * When many notes go from a linked vault, or many of their pages, at once,
  * Wenlan deletes none of the copies on the other side. This says so, why, and
- * what to do. It goes away by itself once both sides agree again; hidden, it
- * returns only when more notes go later.
+ * what to do. So it does for notes Git left a conflict in, which wait. It goes
+ * away by itself once both sides agree again; hidden, it returns only when more
+ * notes go or wait later.
  */
 export function LinkedVaultKept() {
   const { t } = useTranslation();
   const [hidden, setHidden] = useState(readHidden);
   const vaults = useQuery({ queryKey: LINKED_VAULTS_QUERY_KEY, queryFn: listLinkedVaults, retry: false, refetchInterval: 10_000 });
   const kept = (vaults.data?.vaults ?? [])
-    .flatMap((vault) => (["keptPages", "keptNotes"] as const).map((side) => ({ vault, side })))
+    .flatMap((vault) => (["keptPages", "keptNotes", "gitConflict"] as const).map((side) => ({ vault, side })))
     .flatMap(({ vault, side }) => {
-      const held = side === "keptPages" ? vault.kept_pages : vault.kept_notes;
+      const held = { keptPages: vault.kept_pages, keptNotes: vault.kept_notes, gitConflict: vault.conflicts }[side];
       const key = `${side}:${vault.path}`;
       return held && held.since > (hidden[key] ?? 0) ? [{ vault, side, key, ...held }] : [];
     });

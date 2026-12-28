@@ -36,7 +36,9 @@ use crate::updated::{display_client_name, WaitingPlanQuestion};
 
 #[path = "rule_change_question.rs"]
 mod rule_change_question;
-pub(crate) use rule_change_question::{change_question, ChangeQuestion};
+pub(crate) use rule_change_question::change_question;
+#[cfg(test)]
+pub(crate) use rule_change_question::ChangeQuestion;
 
 /// `with_skipped` asks for the tools a change leaves alone, `with_changes`
 /// for changes an AI tool proposed, `with_also` for changes with steps under
@@ -88,12 +90,23 @@ const NOT_TURNED_ON: &str =
     "Wenlan could not turn it on, so nothing changed. Answer it on the Rules screen in the \
      Wenlan app, or in a terminal with `wenlan rules review`.";
 const NOT_REACHED: &str = "Wenlan could not be reached, so nothing changed.";
-pub(crate) const CHANGE_APPLIED: &str = "Changed. Your AI tools get the new rules.";
+/// Without it an AI tool that never saw the box takes the change for one
+/// nobody approved, and tells the person so.
+pub(crate) const SAID_YES: &str =
+    "The person said yes in the question box, which only they see, not you.";
+pub(crate) const CHANGE_APPLIED: &str =
+    "Changed: the person said yes in the question box, which only they see, not you. Your AI \
+     tools get the new rules. The Rules page has no Undo for a change they said yes to; to take \
+     it back they run `wenlan rules history list`, then `wenlan rules history restore` with the \
+     version just before this change, which also takes back any later rule changes.";
 /// [`CHANGE_APPLIED`] or [`TURNED_ON`] on a team's host when the
 /// change rewrote a rule the team has a copy of: a yes in an AI tool never
 /// changes the team's Rules (UX-RULE-SHARE-1), and the way to change it.
 pub(crate) const CHANGE_APPLIED_TEAM_LEFT: &str =
-    "Changed. Your AI tools get the new rules. The team's copy of that rule was not changed: a \
+    "Changed: the person said yes in the question box, which only they see, not you. Your AI \
+     tools get the new rules. The Rules page has no Undo for a change they said yes to; to take \
+     it back they run `wenlan rules history list`, then `wenlan rules history restore` with the \
+     version just before this change, which also takes back any later rule changes. The team's copy of that rule was not changed: a \
      yes in an AI tool never changes the team's Rules. To change it too, share the rule again \
      in the Wenlan app, or in a terminal with `wenlan team rules share`.";
 pub(crate) const TURNED_ON_TEAM_LEFT: &str =
@@ -112,7 +125,9 @@ const SKILL_WAITING_PATH: &str = "/api/skills/registry/ai-tool/waiting";
 const SKILL_ANSWER_PATH: &str = "/api/skills/registry/ai-tool/answer";
 const REVIEW_WAITING_PATH: &str = "/api/rules/review/ai-tool/waiting";
 const REVIEW_ANSWER_PATH: &str = "/api/rules/review/ai-tool/answer";
-pub(crate) const SKILL_SAVED: &str = "Saved. Your AI tools get the skill.";
+pub(crate) const SKILL_SAVED: &str =
+    "Saved: the person said yes in the question box, which only they see, not you. Your AI \
+     tools get the skill.";
 const SKILL_NOT_SAVED: &str =
     "Wenlan could not save the skill, so nothing changed. Answer it on the Rules screen in the Wenlan app, or in a terminal with `wenlan rules review`.";
 
@@ -250,13 +265,29 @@ fn review_choices(card: &AiToolRuleReview) -> Vec<(String, PullbackAction)> {
         .collect()
 }
 
+/// The words to ask with, or `None` when the box would cut them: the change
+/// line by line, or an edit of one rule in one line, which the box wraps.
 fn review_question(card: &AiToolRuleReview) -> Option<String> {
-    let mut lines = vec![card.reason.clone()];
-    lines.extend(wenlan_types::personal_rules::review_question_lines(
+    let listed = wenlan_types::personal_rules::review_question_lines(
         &card.before,
         &card.after,
         !card.only_changed_lines,
-    )?);
+    )?;
+    let one_line = || {
+        // Of only the changed lines, nothing says where they sit.
+        let said = (!card.only_changed_lines)
+            .then(|| rule_change_question::one_hand_edit(&card.before, &card.after))??;
+        Some(review_said(card, vec![said]).replace('\n', " "))
+    };
+    Some(review_said(card, listed))
+        .filter(|question| shows_whole(question))
+        .or_else(one_line)
+        .filter(|question| shows_whole(question))
+}
+
+fn review_said(card: &AiToolRuleReview, change: Vec<String>) -> String {
+    let mut lines = vec![card.reason.clone()];
+    lines.extend(change);
     if card.leaves_shared {
         lines.push(format!(
             "If you keep it in {} only, Wenlan stops updating that tool's rules file.",
@@ -273,7 +304,7 @@ fn review_question(card: &AiToolRuleReview) -> Option<String> {
         ));
     }
     lines.push(ONLY_YOU.into());
-    Some(lines.join("\n"))
+    lines.join("\n")
 }
 
 fn review_not_asked(waiting: &AiToolRuleReviews) -> String {
@@ -286,15 +317,23 @@ fn review_not_asked(waiting: &AiToolRuleReviews) -> String {
         waiting.count, waiting.first_reason.as_deref().unwrap_or("A rule change needs your review."))
 }
 
+/// Picked beforehand, so Enter alone changes nothing.
+const LEAVE_IT: &str = "Leave it waiting";
+
 async fn ask_review(peer: &Peer<RoleServer>, card: &AiToolRuleReview) -> Option<PullbackAction> {
     use rmcp::model::{EnumSchema, PrimitiveSchemaDefinition};
     let choices = review_choices(card);
     let mut labels: Vec<String> = choices.iter().map(|(label, _)| label.clone()).collect();
-    labels.push("Leave it waiting".into());
+    labels.push(LEAVE_IT.into());
     let mut schema = ElicitationSchema::new(BTreeMap::new());
     schema.properties.insert(
         "choice".into(),
-        PrimitiveSchemaDefinition::Enum(EnumSchema::builder(labels).build()),
+        PrimitiveSchemaDefinition::Enum(
+            EnumSchema::builder(labels)
+                .with_default(LEAVE_IT)
+                .expect("one of the choices")
+                .build(),
+        ),
     );
     schema.required = Some(vec!["choice".into()]);
     let params = ElicitRequestParams::FormElicitationParams {
@@ -327,44 +366,81 @@ fn refusal(message: &str) -> CallToolResult {
 
 /// Ask through the host's own prompt. `None` when no answer came.
 pub(super) async fn ask_host(peer: &Peer<RoleServer>, question: &str) -> Option<HostAnswer> {
-    ask_form(peer, format!("{question}\n{ONLY_YOU}"), None).await
+    ask_form(peer, host_question(question)).await
 }
 
-/// Ask about a proposed rule change. Codex puts the message above its
-/// scrolling form, so there the rules go inside the form and its native
-/// Accept/Deny is the only decision.
-async fn ask_change(
-    peer: &Peer<RoleServer>,
-    question: ChangeQuestion,
-    codex: bool,
-) -> Option<HostAnswer> {
-    if codex {
-        let message = question.without_review();
-        ask_form(peer, message, Some((question.label, question.review))).await
-    } else {
-        ask_form(peer, question.whole(), None).await
+/// What Claude Code shows of a question in an 80-column window, measured in
+/// 2.1.332. It cuts each line of a longer text at the window's edge, wraps a
+/// text of one line, and past four rows folds all but three away with no key
+/// to open them. Codex wraps, and shows more.
+const BOX_ROWS: usize = 4;
+const BOX_COLUMNS: usize = 72;
+
+/// Whether the person sees all of `question` before they answer it. One the
+/// box would cut is never asked there: it waits in Wenlan.
+pub(crate) fn shows_whole(question: &str) -> bool {
+    if question
+        .chars()
+        .any(|c| c != ' ' && c != '\n' && (c.is_control() || c.is_whitespace()))
+    {
+        return false;
+    }
+    let lines: Vec<&str> = question.lines().collect();
+    match lines.as_slice() {
+        // A run of spaces could push the words after it out of sight.
+        [one] => !one.contains("  ") && wrapped_rows(one) <= BOX_ROWS,
+        lines => lines.len() <= BOX_ROWS && lines.iter().all(|line| columns(line) <= BOX_COLUMNS),
     }
 }
 
-/// `review` is a label and the text shown in a form field.
-async fn ask_form(
-    peer: &Peer<RoleServer>,
-    message: String,
-    review: Option<(String, String)>,
-) -> Option<HostAnswer> {
-    use rmcp::model::{PrimitiveSchemaDefinition, StringSchema};
+/// Chinese and other wide letters take two columns.
+fn columns(text: &str) -> usize {
+    text.chars().map(|c| 1 + usize::from(!c.is_ascii())).sum()
+}
+
+/// The rows one line takes when it wraps at words. A word longer than a row
+/// starts on its own row and is broken.
+fn wrapped_rows(line: &str) -> usize {
+    let (mut rows, mut used) = (1, 0);
+    for word in line.split(' ') {
+        let width = columns(word);
+        if used > 0 && used + 1 + width <= BOX_COLUMNS {
+            used += 1 + width;
+            continue;
+        }
+        rows += usize::from(used > 0) + width.saturating_sub(1) / BOX_COLUMNS;
+        used = width - width.saturating_sub(1) / BOX_COLUMNS * BOX_COLUMNS;
+    }
+    rows
+}
+
+/// A question of one line stays one line, which the box wraps, not cuts.
+fn host_question(question: &str) -> String {
+    let gap = if question.contains('\n') { "\n" } else { " " };
+    format!("{question}{gap}{ONLY_YOU}")
+}
+
+const CHOOSE_YES: &str = "Yes";
+const CHOOSE_NO: &str = "Not now";
+
+/// The person must pick "Yes" in the form: a box can come up while they type,
+/// and a stray Enter must not approve it. Codex starts on the first choice
+/// unless told another, so "Not now" is picked beforehand.
+async fn ask_form(peer: &Peer<RoleServer>, message: String) -> Option<HostAnswer> {
+    use rmcp::model::{EnumSchema, PrimitiveSchemaDefinition};
+    let answers = vec![CHOOSE_YES.to_string(), CHOOSE_NO.to_string()];
     let mut schema = ElicitationSchema::new(BTreeMap::new());
-    if let Some((label, shown)) = &review {
-        schema.properties.insert(
-            "changes".into(),
-            PrimitiveSchemaDefinition::String(
-                StringSchema::new()
-                    .title(label.clone())
-                    .with_default(shown.clone()),
-            ),
-        );
-        schema.required = Some(vec!["changes".into()]);
-    }
+    schema.properties.insert(
+        "answer".into(),
+        PrimitiveSchemaDefinition::Enum(
+            EnumSchema::builder(answers)
+                .title("Your answer")
+                .with_default(CHOOSE_NO)
+                .expect("one of the answers")
+                .build(),
+        ),
+    );
+    schema.required = Some(vec!["answer".into()]);
     let params = ElicitRequestParams::FormElicitationParams {
         meta: None,
         message,
@@ -375,18 +451,13 @@ async fn ask_form(
         .await
     {
         Ok(result) => match result.action {
-            // The native field is editable. Never approve a missing or edited
-            // preview, and never use form content as the source of the change.
             ElicitationAction::Accept
-                if review.is_some_and(|(_, shown)| {
-                    result.content.as_ref().and_then(|v| v["changes"].as_str())
-                        != Some(shown.as_str())
-                }) =>
+                if result.content.as_ref().and_then(|v| v["answer"].as_str())
+                    == Some(CHOOSE_YES) =>
             {
-                Some(HostAnswer::Decline)
+                Some(HostAnswer::Accept)
             }
-            ElicitationAction::Accept => Some(HostAnswer::Accept),
-            ElicitationAction::Decline => Some(HostAnswer::Decline),
+            ElicitationAction::Accept | ElicitationAction::Decline => Some(HostAnswer::Decline),
             _ => Some(HostAnswer::Cancel),
         },
         Err(error) => {
@@ -470,13 +541,8 @@ impl WenlanMcpServer {
             .ok()?
             .into_iter()
             .find(|plan| plan.id == plan_id && plan.kind == AiToolPlanKind::Change)?;
-        let codex = peer.peer_info().is_some_and(|info| {
-            matches!(
-                info.client_info.name.as_str(),
-                "codex" | "codex-mcp-client" | "codexcli"
-            )
-        });
-        let answer = ask_change(peer, change_question(&plan)?, codex).await;
+        let question = change_question(&plan)?.for_the_box()?;
+        let answer = ask_form(peer, question).await;
         let Some(answer) = answer else {
             return Some(Ok(NO_ANSWER));
         };
@@ -528,7 +594,8 @@ impl WenlanMcpServer {
             .ok()?
             .into_iter()
             .find(|skill| skill.id == id)?;
-        let question = skill_question(&skill)?;
+        let question =
+            skill_question(&skill).filter(|question| shows_whole(&host_question(question)))?;
         let Some(answer) = ask_host(peer, &question).await else {
             return Some(Ok(NO_ANSWER));
         };
@@ -634,7 +701,7 @@ impl WenlanMcpServer {
                 }
                 if !self.host_prompt_reaches_the_person(peer)
                     || !waiting.first_askable
-                    || waiting.cards.is_empty()
+                    || waiting.cards.first().and_then(review_question).is_none()
                 {
                     return Ok(text(&review_not_asked(&waiting)));
                 }
@@ -671,7 +738,7 @@ impl WenlanMcpServer {
             Err(_) => return Ok(refusal(NOT_REACHED)),
         };
         let question = question(&plan, &self.this_tool_name(peer));
-        if !self.host_prompt_reaches_the_person(peer) {
+        if !self.host_prompt_reaches_the_person(peer) || !shows_whole(&host_question(&question)) {
             // Over the web the in-tool card is shown and asks the person itself.
             let said = if crate::serve::is_connector_profile(self.tool_profile) {
                 CARD_ASKS
@@ -740,6 +807,10 @@ impl WenlanMcpServer {
                     TURNED_ON
                 }
                 .to_owned();
+                // The card's button is not the box, and the card reads these words.
+                if matches!(source, AnswerSource::HostPrompt) {
+                    message = format!("{SAID_YES} {message}");
+                }
                 for notice in reply.mcp_key_notices {
                     message.push('\n');
                     message.push_str(&notice);

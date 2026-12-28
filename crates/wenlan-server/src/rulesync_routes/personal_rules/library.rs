@@ -195,8 +195,8 @@ impl Setup {
         let mut manifest = self.load_if_present()?.unwrap_or_else(empty_manifest);
         if let Some(undone) = take.remove(&Part::Undone) {
             let before = manifest.auto_undone.len();
-            for entry in undone.lines() {
-                if manifest.auto_undone.len() < MAX_UNDONE && plain_entry(entry) {
+            for entry in undone.split_terminator('\n') {
+                if manifest.auto_undone.len() < MAX_UNDONE {
                     manifest.auto_undone.insert(entry.to_owned());
                 }
             }

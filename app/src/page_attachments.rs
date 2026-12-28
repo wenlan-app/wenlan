@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Images and videos placed in pages. The daemon copies each file into the
+//! Images, videos and sounds placed in pages. The daemon copies each file into the
 //! pages folder's `_attachments/` (`crates/wenlan-core/src/attachments.rs`);
 //! this module hands it files and lets the webview load that one folder.
 
@@ -45,13 +45,14 @@ struct ResolvedEmbed {
     path: String,
 }
 
-/// Image and video extensions a page may show, the same set the webview
+/// Image, video and sound extensions a page may show, the same set the webview
 /// accepts in `app/ui/lib/pageAttachments.ts`.
 const MEDIA_EXTENSIONS: &[&str] = &[
-    "png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "heic", "mp4", "m4v", "mov", "webm",
+    "png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "heic", "mp4", "m4v", "mov", "webm", "mp3",
+    "m4a", "wav", "flac", "ogg", "aac",
 ];
 
-/// Whether `path` is an image or video inside `root` and outside any hidden
+/// Whether `path` is an image, video or sound inside `root` and outside any hidden
 /// folder such as `.obsidian/`.
 fn is_showable_embed(path: &std::path::Path, root: &std::path::Path) -> bool {
     let Ok(relative) = path.strip_prefix(root) else {

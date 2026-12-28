@@ -309,6 +309,9 @@ fn why(problem: &FolderSyncProblem, repository: &str) -> String {
         HoldsOtherFiles => {
             "This repository holds other files. Your library needs an empty one of its own.".into()
         }
+        HoldsLibrary => {
+            "This repository holds your Wenlan library. Keep this folder in another one.".into()
+        }
         NotSupported => {
             "The folder uses Git LFS, a repository inside it or another part of Git that Wenlan \
              does not handle."

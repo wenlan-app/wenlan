@@ -74,10 +74,11 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
   with a dot, or a link to another file, or when a file on one side has the name
   of a folder on the other, Wenlan stops and names them. Nothing is lost, but
   the person must settle it with Git.
-- A notes folder was tried with the real GitHub on a Mac (2026-12-27): edits in
-  both directions, and both versions kept. Deleting, a restart while signed in
-  and Windows were not tried. The library was tried only with a stand-in for
-  GitHub.
+- Tried by hand with the real GitHub on a Mac only (2026-12-28): a notes folder,
+  one library on two Wenlans, and signing out (example 11). Windows, the desktop app and GitHub's own page
+  for making the repository were not tried.
+- An edit takes 2 to 5 minutes to reach the other computer. Wenlan first waits
+  until the page has been left alone for 2 minutes.
 - With the library, pages, memories, rules and skills come along, but not those of
   a Space or page you share on its own, nor a linked notes folder's. Settings,
   stars and page looks stay on each computer, and so do the files you imported.
@@ -115,7 +116,13 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
   deleted account again when it does. Sign it out first.
 - Two computers with the same copied data folder count as one in the account:
   removing it signs out only the one that signed in last.
+- A notes folder on another branch of a library's repository is refused only where
+  that library is on this computer. Elsewhere each keeps to its own branch.
 - The library is kept in a repository with another name only from the terminal.
+  Until the account's service is live, such a computer that signs out and in
+  again must name it there once more; Settings offers `alex/wenlan`.
+- Right after connecting, the library says Synced when the pages are there. Rules
+  and skills follow within a few minutes.
 - Taken back on GitHub (example 12), the person must bring the folder to it with
   Git before syncing goes on.
 - Git LFS, a repository inside the folder and submodules are not handled:

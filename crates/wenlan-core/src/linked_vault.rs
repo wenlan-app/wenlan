@@ -157,6 +157,10 @@ struct BridgeState {
     /// The names never copied that could not be read in the last pass.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     unread: BTreeSet<String>,
+    /// The notes Git left a conflict in, and when each was first seen so, in
+    /// seconds since the epoch.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    conflicts: BTreeMap<String, u64>,
 }
 
 /// The file the copy state of the vault at `vault` is kept in, under
@@ -316,12 +320,18 @@ pub(crate) fn bridge_pass_at(
     let vault_files = markdown_files(vault, &mut unreadable)?;
     let wiki_files = markdown_files(&wiki, &mut unreadable)?;
 
+    let now_secs = now
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+
     // Read both sides once.
+    let mut conflicts: BTreeMap<String, u64> = BTreeMap::new();
     let mut vault_seen: HashMap<String, Seen> = HashMap::new();
     for rel in &vault_files {
         match read_seen(&vault.join(rel)) {
             Ok(Some(seen)) if has_git_conflict(&seen.bytes) => {
-                log::info!("[linked-vault] {rel} waits: Git left a conflict in it");
+                let since = state.conflicts.get(rel).copied().unwrap_or(now_secs);
+                conflicts.insert(rel.clone(), since);
                 unreadable.insert(rel.clone());
             }
             Ok(Some(seen)) => {
@@ -372,9 +382,6 @@ pub(crate) fn bridge_pass_at(
 
     // Deletions are held when too many notes went from one side at about the
     // same time, or when a side has none of its notes left.
-    let now_secs = now
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs());
     let recorded = state.notes.len();
     let too_many_gone = |seen: &HashMap<String, Seen>| {
         let gone: Vec<&Recorded> = state
@@ -481,6 +488,7 @@ pub(crate) fn bridge_pass_at(
         );
     }
     state.unread = unread;
+    state.conflicts = conflicts;
     write_state(&state_path, &state)?;
     stats.new_pages = state
         .notes
@@ -1214,35 +1222,55 @@ pub fn page_ids(link: &LinkedVault, state_dir: &Path) -> Result<Vec<String>, Wen
     Ok(state.notes.into_values().filter_map(|n| n.id).collect())
 }
 
-/// The notes kept on one side because many went from the other at once: those
-/// gone from the vault, then those whose page is gone. None while the vault
-/// itself cannot be reached, nor for a note back on both sides.
+/// What waits for the person in one linked vault.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct HeldNotes {
+    /// Notes gone from the vault whose pages were kept, because many went at
+    /// once.
+    pub kept_pages: Option<KeptNotes>,
+    /// Notes whose pages are gone, kept in the vault for the same reason.
+    pub kept_notes: Option<KeptNotes>,
+    /// Notes Git left a conflict in, which are not copied until it is settled.
+    pub conflicts: Option<KeptNotes>,
+}
+
+/// What waits for the person in the vault `link`. Nothing while the vault
+/// itself cannot be reached, nor for a note back on both sides or settled.
 pub fn held_notes(
     link: &LinkedVault,
     pages: &Path,
     state_dir: &Path,
-) -> Result<(Option<KeptNotes>, Option<KeptNotes>), WenlanError> {
+) -> Result<HeldNotes, WenlanError> {
+    let mut held = HeldNotes::default();
     if !link.path.is_dir() {
-        return Ok((None, None));
+        return Ok(held);
     }
     let wiki = pages.join(&link.folder);
     let state = read_state(&state_file(state_dir, &link.path))?;
-    let (mut kept_pages, mut kept_notes) = (None, None);
     for (rel, rec) in state.notes {
         let Some(at) = rec.held else { continue };
         let kept = match (taken(&link.path.join(&rel)), taken(&wiki.join(&rel))) {
-            (false, true) => &mut kept_pages,
-            (true, false) => &mut kept_notes,
+            (false, true) => &mut held.kept_pages,
+            (true, false) => &mut held.kept_notes,
             _ => continue,
         };
-        let kept = kept.get_or_insert(KeptNotes {
-            notes: Vec::new(),
-            since: at,
-        });
-        kept.notes.push(rel);
-        kept.since = kept.since.max(at);
+        add_held(kept, rel, at);
     }
-    Ok((kept_pages, kept_notes))
+    for (rel, since) in state.conflicts {
+        if std::fs::read(link.path.join(&rel)).is_ok_and(|bytes| has_git_conflict(&bytes)) {
+            add_held(&mut held.conflicts, rel, since);
+        }
+    }
+    Ok(held)
+}
+
+fn add_held(held: &mut Option<KeptNotes>, rel: String, at: u64) {
+    let held = held.get_or_insert(KeptNotes {
+        notes: Vec::new(),
+        since: at,
+    });
+    held.notes.push(rel);
+    held.since = held.since.max(at);
 }
 
 /// Where the copy state of linked vaults is kept: beside `config.json`.

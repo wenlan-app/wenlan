@@ -1769,6 +1769,38 @@ fn ux_chat_19_a_local_proposal_goes_on_by_itself_and_undo_puts_it_back() {
     assert_eq!(super::super::waiting_plan_ids(&f.setup).unwrap().len(), 1);
 }
 
+/// UX-CHAT-19: a line with a tab in it, or a very long one, that an AI tool
+/// adds never leaves saved rules Wenlan can't read again.
+#[test]
+fn ux_chat_19_an_odd_line_never_breaks_the_saved_rules() {
+    for odd in ["Indent\twith tabs.".to_owned(), "å".repeat(3_000)] {
+        let f = adopted_fixture();
+        let before = shared(&f);
+        let outcome = ai_apply(&f, &ai_edit(&f, format!("{before}{odd}\n")));
+        let applied::AiPlanOutcome::Applied { id, .. } = &outcome else {
+            panic!("not applied: {outcome:?}");
+        };
+        assert!(shared(&f).contains(&odd));
+        f.setup
+            .undo_applied_blocking(id, &crate::skill_grow::tfl(&[]), &fixture_rule_renderer)
+            .unwrap();
+        assert_eq!(shared(&f), before);
+    }
+    // What a person could not see, and more lines than one Undo can hold, wait.
+    let f = adopted_fixture();
+    let before = shared(&f);
+    let many: String = (0..2_001).map(|i| format!("Line {i}.\n")).collect();
+    for odd in ["Clear\u{1b}[2K the line.\n", "Go\rback.\n", many.as_str()] {
+        waits_because(&ai_apply(&f, &ai_edit(&f, format!("{before}{odd}"))));
+        assert_eq!(shared(&f), before);
+    }
+    // A record the next read would refuse is never written.
+    let mut saved = manifest(&f);
+    saved.auto_undone.insert("two\nlines".into());
+    assert!(f.setup.save(&saved).is_err());
+    assert_eq!(shared(&f), before);
+}
+
 fn ai_edit(f: &Fixture, text: String) -> wenlan_types::personal_rules::PersonalRulePlan {
     super::propose(
         f,

@@ -75,9 +75,9 @@ vi.mock("../../lib/tauri", async (importOriginal) => ({
 
 // Only what Main hands it.
 const feedHarness = vi.hoisted(() => ({ openBackground: undefined as unknown }));
-vi.mock("./ActivityFeed", () => ({ default: (props: { privateActivity?: boolean; lead?: unknown; openBackground?: unknown; newVisit?: boolean }) => {
+vi.mock("./ActivityFeed", () => ({ default: (props: { privateActivity?: boolean; lead?: { type: { name: string } }; openBackground?: unknown; newVisit?: boolean }) => {
   feedHarness.openBackground = props.openBackground;
-  return <div data-testid="activity-feed" data-private={String(!!props.privateActivity)} data-lead={String(!!props.lead)} data-open-background={String(!!props.openBackground)} data-new-visit={String(!!props.newVisit)} />;
+  return <div data-testid="activity-feed" data-private={String(!!props.privateActivity)} data-lead={props.lead?.type.name} data-open-background={String(!!props.openBackground)} data-new-visit={String(!!props.newVisit)} />;
 } }));
 vi.mock("./IdentityDetail", () => ({ default: () => <div /> }));
 vi.mock("./MemoryStream", () => ({ default: () => <div /> }));
@@ -452,14 +452,14 @@ describe("Main published PageDetail navigation guards", () => {
     expect(await feed()).toHaveAttribute("data-new-visit", "false");
   });
 
-  it.each([false, true])("leads private Activity with the asks only where there is no Home (no Home: %s)", async (retired) => {
+  it.each([false, true])("leads private Activity with the asks where there is no Home, and beside a Home with the waiting vault notes (no Home: %s)", async (retired) => {
     localStorage.setItem("wenlan-experiment-new-sidebar", "on");
     homeHarness.retired = retired;
     const { user } = renderMain({ initialView: { kind: "pages" } });
     await user.click(screen.getByRole("button", { name: "Sidebar Activity" }));
     const feed = await screen.findByTestId("activity-feed");
     await waitFor(() => expect(feed).toHaveAttribute("data-private", "true"));
-    expect(feed).toHaveAttribute("data-lead", String(retired));
+    expect(feed).toHaveAttribute("data-lead", retired ? "ActivityAsks" : "LinkedVaultKept");
   });
 
   it("archive browse requests open the directory each time", async () => {

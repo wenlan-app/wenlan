@@ -23,6 +23,8 @@ pub enum FolderSyncProblem {
     Moved,
     /// The repository for the library holds something else.
     HoldsOtherFiles,
+    /// The repository for the notes folder holds a Wenlan library.
+    HoldsLibrary,
     /// The person must sign in to GitHub again.
     SignInAgain,
     /// A merge, a rebase or the like is open in the folder.

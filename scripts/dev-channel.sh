@@ -74,12 +74,15 @@
 # $PREVIEW_DAYS days gets a tried copy at http://127.0.0.1:<7900 + N % 90>/,
 # rebuilt when the PR gets a new commit and started again after a restart.
 # A PR that changes only scripts, tests, docs or CI gets none: it would look like main
-# (it still counts as one of the newest $MAX_PREVIEWS).
+# (it still counts as one of the newest $MAX_PREVIEWS). A PR tried by hand comes
+# before the newest ones and keeps its copy until it closes or `try-stop`. It is
+# rebuilt on new commits like the others: a draft, a fork's PR or one left alone
+# for $PREVIEW_DAYS days keeps the copy it has.
 # One PR is built per round, so main's own update never waits long; the
 # newest $MAX_PREVIEWS PRs get one. `status` lists them without building. A
 # PR that merged or closed, or that no longer gets a preview, has its server
 # stopped and its copy, worktree and build removed. When GitHub cannot be
-# asked, nothing is started or removed.
+# asked, nothing is built or removed.
 # All tried PRs share one person key of their own (never the real one), so a
 # browser connected to one preview with `try-open` stays connected to the
 # others. `touch ~/.wenlan-dev/previews.off` turns previews off.
@@ -102,8 +105,8 @@
 # data after it. No build of main or of a PR starts while less than
 # $MIN_FREE_GB GB is free. Before skipping, the script frees space itself, in
 # this fixed order, each step tried once, stopping as soon as enough is free:
-# main's old build folder moved into the shared one, incremental data, Wenlan's
-# own crates in the build folder, old builds of main (all but the live and the
+# main's old build folder, incremental data, Wenlan's own crates in the build
+# folder, old builds of main (all but the live and the
 # previous one). If still low the build is skipped, the log says so with a warning, one
 # notification is shown until space is back, and `status` prints the reason.
 # It never asks the person to delete anything. Every round also removes backups
@@ -229,31 +232,29 @@ trim_target() {
   done
 }
 
-# Main's own build folder from before the shared one: moved there when that
-# does not exist yet (its third-party crates are the part worth keeping), else
-# removed.
-adopt_legacy_target() {
+# Removes main's own build folder from before the shared one. Never moved into
+# the shared folder: CMake refuses a build folder that changed place, so a moved
+# llama-cpp-sys-2 fails every build that has to rebuild it. A failure here is
+# logged and never stops an update or a preview round.
+drop_legacy_target() {
   [[ -d $SRC/target && ! -L $SRC/target ]] || return 0
-  # A failure here is logged and never stops an update or a preview round.
-  if [[ ! -e $CARGO_TARGET_DIR ]]; then
-    { mkdir -p "$(dirname "$CARGO_TARGET_DIR")" && mv "$SRC/target" "$CARGO_TARGET_DIR" \
-      && say "moved main's build folder to $CARGO_TARGET_DIR"; } \
-      || say "could not move $SRC/target to $CARGO_TARGET_DIR; left it there"
-  else
-    { remove_tree "$SRC/target" && say "removed main's old build folder $SRC/target"; } \
-      || say "could not remove $SRC/target; left it there"
-  fi
+  # Only cargo output in this script's own clone, and never the folder in use.
+  [[ -d $SRC/.git ]] && trim_target_ok "$SRC/target" || return 0
+  case "${CARGO_TARGET_DIR%/}/" in "$SRC/target"/*) return 0 ;; esac
+  [[ ! $CARGO_TARGET_DIR -ef $SRC/target ]] || return 0
+  { remove_tree "$SRC/target" && say "removed main's old build folder $SRC/target"; } \
+    || say "could not remove $SRC/target; left it there"
   return 0
 }
 
 # Frees space in a fixed list of steps, each tried once and none repeated, until
 # MIN_FREE_GB is free; returns 0 when it is. The old build folder of main goes
-# first: it can be the largest thing and its crates are worth keeping.
+# first: it can be the largest thing.
 free_space() {
   local kb
   enough() { kb=$(free_kb); [[ $kb =~ ^[0-9]+$ ]] && ((kb / 1048576 >= MIN_FREE_GB)); }
   say "warning: low disk; freeing space before a build"
-  adopt_legacy_target; enough && return 0
+  drop_legacy_target; enough && return 0
   trim_target incremental; enough && return 0
   trim_target own; enough && return 0
   prune_builds "$(link_name current)" "$(link_name previous)" 0; enough && return 0
@@ -668,7 +669,7 @@ cmd_update() {
     [[ $rc -eq 2 ]] && die "could not tell what serves port $PORT; nothing changed"
     say "service is not on $short; taking it back"
   else
-    adopt_legacy_target
+    drop_legacy_target
     disk_ok "the build of main $short" || exit 0
     say "building main $short"
     git -C "$SRC" checkout --quiet --force "$sha"
@@ -1114,8 +1115,8 @@ cmd_try() {
   lock
   # A copy tried by hand is yours to keep: `previews` no longer removes it
   # while the PR stays open.
-  rm -f "$DEV_ROOT/pr/$n/auto"
   disk_ok "PR #$n" || die "not enough free disk to build PR #$n; see $LOG"
+  if pr_src_is_ours "$n"; then mkdir -p "$DEV_ROOT/pr/$n"; touch "$DEV_ROOT/pr/$n/by-hand"; fi
   try_run "$n"
   try_open "$n"
 }
@@ -1161,7 +1162,10 @@ try_stop() {
 cmd_try_stop() {
   local n=${1:?usage: try-stop <PR number>}
   try_stop "$n"
-  say "PR #$n stopped (its copy stays in $DEV_ROOT/pr/$n until the next try)"
+  # From here on it is an ordinary preview, which may go to make room.
+  rm -f "$DEV_ROOT/pr/$n/by-hand"
+  [[ ! -d $DEV_ROOT/pr/$n ]] || touch "$DEV_ROOT/pr/$n/auto"
+  say "PR #$n stopped (while the PR is among the newest, the next round starts it again)"
 }
 
 # Runs a command for at most SECONDS: then TERM, and a minute later KILL for its
@@ -1197,8 +1201,12 @@ pr_shows_nothing() {
   ! grep -qvE '^(scripts|docs|\.github|\.githooks|\.claude|\.agents)/|^[^/]+\.md$|(^|/)(AGENTS|CLAUDE|REFERENCE)\.md$|\.test\.[a-z]+$' <<<"$files"
 }
 
+# Whether PR $1's copy was started by hand with `try`: it stays while the PR is
+# open, and gets its place before the newest ones.
+is_pinned() { [[ -f $DEV_ROOT/pr/$1/by-hand ]]; }
+
 # Asks GitHub for the open PRs. Prints `open <N>` for each, `want <N> <sha>`
-# for each one to preview (newest change first, at most $MAX_PREVIEWS, no two
+# for each one to preview (tried by hand first, then newest change first, at most $MAX_PREVIEWS, no two
 # on the same port), and `complete` when the answer held every open PR.
 open_prs() {
   local slug json
@@ -1217,14 +1225,21 @@ open_prs() {
     json=$(curl -fsS -m 20 -H 'Accept: application/vnd.github+json' \
       "https://api.github.com/$query") || return 1
   fi
+  local dir pinned=""
+  for dir in "$DEV_ROOT"/pr/*/; do
+    dir=$(basename "$dir")
+    if is_pinned "$dir"; then pinned="$pinned $dir"; fi
+  done
   printf '%s' "$json" | /usr/bin/python3 -c '
 import json, sys, datetime
 slug, most, days = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+pinned = sys.argv[4].split()
 prs = json.load(sys.stdin)
 if not isinstance(prs, list):
     sys.exit(1)
 now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
 ports = set()
+prs.sort(key=lambda pr: str(pr["number"]) not in pinned)
 for pr in prs:
     n, head = int(pr["number"]), pr["head"]
     print("open", n)
@@ -1245,7 +1260,7 @@ for pr in prs:
     print("want", n, sha)
 if len(prs) < 100:
     print("complete")
-' "$slug" "$MAX_PREVIEWS" "$PREVIEW_DAYS"
+' "$slug" "$MAX_PREVIEWS" "$PREVIEW_DAYS" "$pinned"
 }
 
 # Stops PR $1's server and removes its copy, worktree and build.
@@ -1277,7 +1292,7 @@ preview_remove() {
 tidy() {
   local dir n t
   prune_backups
-  adopt_legacy_target
+  drop_legacy_target
   for dir in "$DEV_ROOT"/pr/*/; do
     n=$(basename "$dir")
     [[ $n =~ ^[0-9]+$ && ! -L ${dir%/} ]] || continue
@@ -1322,7 +1337,8 @@ cmd_previews() {
     # A preview that stopped (a restart of the Mac) still comes back.
     for dir in "$DEV_ROOT"/pr/*/; do
       n=$(basename "$dir")
-      [[ $n =~ ^[0-9]+$ && -f $dir/live-sha && -f $dir/auto ]] || continue
+      [[ $n =~ ^[0-9]+$ && -f $dir/live-sha ]] || continue
+      [[ -f $dir/auto ]] || is_pinned "$n" || continue
       if preview_alive "$n"; then continue; fi
       set +e; ( set -e; try_start "$n" ) </dev/null; rc=$?; set -e
       [[ $rc -ne 0 ]] || say "PR #$n preview started again"
@@ -1336,7 +1352,7 @@ cmd_previews() {
       [[ $n =~ ^[0-9]+$ ]] || continue
       if ! printf '%s\n' "$list" | grep -qx "open $n"; then
         preview_remove "$n" "is closed"
-      elif [[ -f $dir/auto ]] && ! printf '%s\n' "$list" | grep -q "^want $n "; then
+      elif [[ -f $dir/auto ]] && ! is_pinned "$n" && ! printf '%s\n' "$list" | grep -q "^want $n "; then
         # Still open but no longer previewed (a draft now, untouched for
         # weeks, or past the newest ones): its server and build folder
         # must not pile up. A hand-run `try` is left alone.
@@ -1375,7 +1391,7 @@ cmd_previews() {
     # The build slot stays free for the next PR.
     if pr_shows_nothing "$n" "$sha" </dev/null; then
       # One built from an earlier commit would show something else.
-      [[ ! -f $base/auto ]] || preview_remove "$n" "changes nothing to see"
+      is_pinned "$n" || [[ ! -f $base/auto ]] || preview_remove "$n" "changes nothing to see"
       continue
     fi
     # Not counted as a failure: the PR is built once space is back. Later

@@ -44,7 +44,7 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
 
 /// POST /api/attachments
 ///
-/// Copy an image or video on this computer into the pages folder's
+/// Copy an image, video or sound on this computer into the pages folder's
 /// `_attachments/` and return the Markdown line that shows it. Reads only the
 /// named file, and only when its bytes are real media.
 pub async fn handle_attach_file(
@@ -89,7 +89,7 @@ pub struct ResolveEmbedQuery {
 
 /// GET /api/attachments/resolve?name=[&page_id=]
 ///
-/// The image or video an `![[name]]` embed shows: an exact path from the
+/// The image, video or sound an `![[name]]` embed shows: an exact path from the
 /// pages folder, else (with `page_id`) the same path from that page's folder,
 /// else a file of that name, in the page's folder first, then the one with
 /// the shortest path. Never a hidden folder, a symbolic link, or anything
@@ -223,7 +223,7 @@ pub(crate) fn linked_vaults_response(
             .linked_vaults
             .iter()
             .map(|link| {
-                let (kept_pages, kept_notes) = wenlan_core::linked_vault::held_notes(
+                let held = wenlan_core::linked_vault::held_notes(
                     link,
                     &pages,
                     &wenlan_core::linked_vault::state_dir(),
@@ -234,8 +234,9 @@ pub(crate) fn linked_vaults_response(
                     folder: link.folder.clone(),
                     ai_edits: link.ai_edits,
                     linked_at: link.linked_at,
-                    kept_pages,
-                    kept_notes,
+                    kept_pages: held.kept_pages,
+                    kept_notes: held.kept_notes,
+                    conflicts: held.conflicts,
                     github: crate::github_folder_routes::status_of(link),
                 }
             })
