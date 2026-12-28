@@ -1028,6 +1028,19 @@ async fn ux_chat_23_a_change_that_no_longer_fits_says_so() {
     daemon.verify().await;
 }
 
+/// A yes that Wenlan got but whose answer never came back whole may be in
+/// place, so the reply never says that nothing changed.
+#[tokio::test]
+async fn ux_chat_23_a_yes_without_an_answer_is_not_called_unchanged() {
+    let daemon = daemon_with_proposed_change_replying(1, json!("cut off")).await;
+    let (reply, _) = go_through_waiting(&daemon, json!({"id": CHANGE_ID}), vec![yes()]).await;
+    assert!(is_error(&reply), "{reply}");
+    let said = text_of(&reply);
+    assert!(said.contains("may or may not be in place"), "{said}");
+    assert!(!said.contains("nothing changed"), "{said}");
+    daemon.verify().await;
+}
+
 /// Wenlan refuses with 409 for a passing reason too: when the same change
 /// still waits, the reply does not call it another one.
 #[tokio::test]
