@@ -4922,7 +4922,8 @@ impl WenlanMcpServer {
             output.push_str(&format!(
                 "\n\nPages the user is still writing in Wenlan (unfinished: they may stop \
                  mid-sentence, and nothing in them is settled yet; `point` is the first \
-                 paragraph, read_page reads the text so far):\n{pages_json}"
+                 paragraph, read_page reads the text so far. They can't be changed until the \
+                 user leaves the page: give them the text, never write a second page for it):\n{pages_json}"
             ));
         }
         if resp.results.is_empty() {

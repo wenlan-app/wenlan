@@ -39,7 +39,10 @@ impl MemoryDB {
         }
         let members = self.member_owned_draft_ids().await?;
         drafts.retain(|page| {
-            !members.contains(&page.id) && fits_query(query, &page.title, &page.content)
+            // A title alone says nothing a tool could use.
+            !page.content.trim().is_empty()
+                && !members.contains(&page.id)
+                && fits_query(query, &page.title, &page.content)
         });
         Ok(self
             .pages_within_source_tier(drafts, caller_trust)
@@ -77,12 +80,30 @@ impl MemoryDB {
     }
 }
 
-fn words(text: &str) -> Vec<String> {
-    text.to_lowercase()
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|word| !word.is_empty() && !crate::retrieval::fts_query::stopwords().contains(word))
-        .map(str::to_string)
-        .collect()
+/// How much of a draft is compared with the question.
+const COMPARED_CHARS: usize = 20_000;
+
+/// Characters a Chinese question is built around, as `the` and `what` are in
+/// English; they part the words that say what it is about.
+const FUNCTION_CHARS: &str = "的了是在和與与要有沒没嗎吗呢吧啊我你您他她它們们這这那哪什麼么怎誰谁不也都就把被給给從从到對对說说寫写";
+
+/// The parts of a text that say what it is about: words without the common
+/// ones and, where words have no space between them, each pair of characters.
+fn pieces(text: &str) -> Vec<String> {
+    let mut pieces = Vec::new();
+    let text = text.to_lowercase();
+    for word in text.split(|c: char| !c.is_alphanumeric() || FUNCTION_CHARS.contains(c)) {
+        if word.is_empty() || crate::retrieval::fts_query::stopwords().contains(word) {
+            continue;
+        }
+        let chars: Vec<char> = word.chars().collect();
+        if unspaced(word) && chars.len() > 2 {
+            pieces.extend(chars.windows(2).map(|pair| pair.iter().collect::<String>()));
+        } else {
+            pieces.push(word.to_string());
+        }
+    }
+    pieces
 }
 
 /// Chinese and Japanese put no space between words.
@@ -90,33 +111,44 @@ fn unspaced(text: &str) -> bool {
     text.chars().any(|c| c >= '\u{2E80}')
 }
 
+/// The same word, or one that begins the other ("counter", "counters"). Short
+/// words count only whole: "car" is not "care".
+fn same_word(a: &str, b: &str) -> bool {
+    a == b || (a.len().min(b.len()) >= 4 && (a.starts_with(b) || b.starts_with(a)))
+}
+
 /// Whether a draft is what `query` asks about: the query names its title, or
-/// two thirds of the query's words are on the page.
+/// most of what the query is about is on the page.
 fn fits_query(query: &str, title: &str, content: &str) -> bool {
-    let asked = words(query);
+    let asked = pieces(query);
     if asked.is_empty() {
         return false;
     }
-    let titled = words(title);
-    let named = |word: &String| {
-        asked.contains(word) || (unspaced(word) && asked.iter().any(|a| a.contains(word.as_str())))
-    };
-    if !titled.is_empty() && titled.iter().all(named) {
+    // One word is no name: "Plan" is not every question about a plan.
+    let titled = pieces(title);
+    let named = |word: &String| asked.iter().any(|asked| same_word(asked, word));
+    if titled.len() > 1 && titled.iter().all(named) {
         return true;
     }
-    let page = format!("{title}\n{content}").to_lowercase();
-    let on_page = words(&page);
+    let start: String = content.chars().take(COMPARED_CHARS).collect();
+    let page = format!("{title}\n{start}").to_lowercase();
+    let on_page = pieces(&page);
     let found = asked
         .iter()
         .filter(|asked| {
             if unspaced(asked) {
                 page.contains(asked.as_str())
             } else {
-                on_page.iter().any(|word| word.starts_with(asked.as_str()))
+                on_page.iter().any(|word| same_word(asked, word))
             }
         })
         .count();
-    found * 3 >= asked.len() * 2
+    // Pairs of characters also fall across two words, so fewer of them match.
+    if asked.iter().any(|piece| unspaced(piece)) {
+        found * 2 >= asked.len()
+    } else {
+        found * 3 >= asked.len() * 2
+    }
 }
 
 #[cfg(test)]
@@ -131,18 +163,42 @@ mod tests {
         for query in [
             "kitchen plan",
             "what does my Kitchen Plan say about tiles",
-            "countertop",
+            "countertops",
             "cabinet paint colour",
         ] {
             assert!(fits_query(query, "Kitchen plan", body), "{query}");
         }
-        for query in ["garden plan", "what is the", "", "kitchen lease contract"] {
-            assert!(!fits_query(query, "Kitchen plan", body), "{query}");
+        for query in [
+            "garden plan",
+            "what is the",
+            "",
+            "kitchen lease contract",
+            "ask",
+        ] {
+            let fits = fits_query(query, "Kitchen plan", "Paint it, taskbar and all.");
+            assert!(!fits, "{query}");
         }
         assert!(!fits_query("anything", "", "Other words"));
-        assert!(fits_query("我的廚房計畫寫了什麼", "廚房計畫", ""));
-        assert!(fits_query("櫥櫃", "廚房計畫", "把櫥櫃漆成綠色"));
-        assert!(!fits_query("花園", "廚房計畫", "把櫥櫃漆成綠色"));
+        // A one-word title is no name, but it is found by that word alone.
+        assert!(!fits_query("the auth plan for the API", "Plan", "Buy milk"));
+        assert!(fits_query("plan", "Plan", "Buy milk"));
+    }
+
+    #[test]
+    fn a_draft_fits_a_question_in_chinese() {
+        let body = "把櫥櫃漆成綠色，檯面問問小美。";
+        for query in [
+            "我的廚房計畫寫了什麼",
+            "櫥櫃",
+            "櫥櫃要漆什麼顏色",
+            "廚房的櫥櫃顏色",
+        ] {
+            assert!(fits_query(query, "廚房計畫", body), "{query}");
+        }
+        for query in ["花園", "花園要漆什麼顏色", "這是什麼", "下週的旅行安排"]
+        {
+            assert!(!fits_query(query, "廚房計畫", body), "{query}");
+        }
     }
 
     #[tokio::test]
