@@ -941,21 +941,32 @@ describe("Main published PageDetail navigation guards", () => {
     webTest.web = true;
     webTest.openChanges = [];
     localStorage.setItem("wenlan-scope", "team:t1");
+    let view: ReturnType<typeof renderMain>;
     try {
       const follow = () => { window.history.replaceState(null, "", "#/rule-change/ab12"); window.dispatchEvent(new HashChangeEvent("hashchange")); };
       if (when === "already there") {
-        renderMain({});
+        view = renderMain({});
         await waitFor(() => expect(document.querySelector<HTMLElement>(".memory-shell")!.dataset.side).toBe("team"));
         act(follow);
       } else {
         const teamsArrive = teamsLater();
         follow();
-        renderMain({});
+        view = renderMain({});
         await teamsArrive();
       }
       await screen.findByRole("button", { name: /^Showing Private/ });
       expect(await screen.findByRole("heading", { name: "Rules" })).toBeInTheDocument();
       expect(webTest.openChanges).toContain("ab12");
+      // The list never loads here, so the change is still unopened: going to the
+      // team and back must not open it then, and the team keeps its own screen.
+      expect(webTest.openChanges[webTest.openChanges.length - 1]).toBe("ab12");
+      const { user } = view;
+      await pickSide(user, "Acme");
+      await waitFor(() => expect(document.querySelector<HTMLElement>(".memory-shell")!.dataset.side).toBe("team"));
+      expect(screen.queryByRole("heading", { name: "Rules" })).toBeNull();
+      await pickSide(user, "Private");
+      expect(await screen.findByRole("heading", { name: "Rules" })).toBeInTheDocument();
+      expect(webTest.openChanges[webTest.openChanges.length - 1]).toBeUndefined();
     } finally { webTest.web = false; }
   }));
 

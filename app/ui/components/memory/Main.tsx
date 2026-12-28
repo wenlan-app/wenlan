@@ -103,7 +103,7 @@ import { searchResultTarget } from "../../lib/searchResultTarget";
 import { forgetRecentPage, readRecentPageHistory, recordRecentPageVisit, renameRecentPage } from "../../lib/recentPages";
 import { deleteRecentSpace, readRecentSpaceHistory, recordRecentSpaceVisit, renameRecentSpace } from "../../lib/recentSpaces";
 import { createSpaceDetailCopy, createSpacesOverviewLabels } from "./navigation/copy";
-import { activeNavigationForView, navigationForSection, type View } from "./navigation/viewState";
+import { activeNavigationForView, navigationForSection, withoutOpenChange, type View } from "./navigation/viewState";
 import { ReviewEnvironmentBadge } from "./navigation/ReviewEnvironmentBadge";
 import QuickCaptureScrim from "./QuickCaptureScrim";
 import QuickCapture from "../QuickCapture";
@@ -476,8 +476,8 @@ export default function Main({
   const [viewForward, setViewForward] = useState<View[]>([]);
   const viewForwardRef = useRef<View[]>([]);
   const updateHistory = (past: View[], forward: View[]) => {
-    // A link's open fold and the row's new visit answer one arrival: Back and Forward show Activity without them.
-    const plain = (entry: View): View => entry.kind === "activity" ? { kind: "activity" } : entry;
+    // A link's open fold, its waiting change and the row's new visit answer one arrival: Back and Forward show Activity without them.
+    const plain = (entry: View): View => entry.kind === "activity" ? { kind: "activity" } : withoutOpenChange(entry);
     viewHistoryRef.current = past.map(plain);
     viewForwardRef.current = forward.map(plain);
     setViewHistory(viewHistoryRef.current);
@@ -958,7 +958,7 @@ export default function Main({
       const sourceGone = isTileView(sourceView) && !noteTabsRef.current.some(tab => tab.key === tileTabKey(sourceView));
       // The "no longer here" line answers one address: Back shows the list without it.
       const unanswered = "gone" in sourceView ? { ...sourceView, gone: undefined } : sourceView;
-      const source = unanswered.kind === "pages" ? { ...unanswered, openChange: undefined } : unanswered;
+      const source = withoutOpenChange(unanswered);
       updateHistory(sourceGone ? viewHistoryRef.current : [...viewHistoryRef.current, source], []);
       // Allocate only after the current editor's save guard succeeds.
       showView(existingTab?.view ?? (next.kind === "page-draft" && next.sessionKey == null
@@ -1549,9 +1549,11 @@ export default function Main({
       // Settings belongs to no side: starting or joining a team there stays there,
       // and each side keeps the screen behind Settings, which Back then opens.
       const inSettings = sourceView.kind === "settings";
-      // The review list, open here and to arrive on Private, leaves this side's
-      // trail: it is never this side's screen. Activity is.
-      const trail = [...viewHistoryRef.current, ...(arrive?.kind === "distill-review" && sameDestination(sourceView, arrive) ? [] : [sourceView])].filter(entry => entry.kind !== "settings")
+      // The review list, or Rules at a link's waiting change, open here and to
+      // arrive on Private, leaves this side's trail: it is never this side's
+      // screen. Activity is, and so is Rules the person opened here.
+      const onlyPassing = arrive?.kind === "distill-review" || (sourceView.kind === "pages" && sourceView.openChange !== undefined);
+      const trail = [...viewHistoryRef.current, ...(onlyPassing && arrive && sameDestination(sourceView, arrive) ? [] : [withoutOpenChange(sourceView)])].filter(entry => entry.kind !== "settings")
         .filter((entry, index, all) => index === 0 || !sameDestination(entry, all[index - 1]));
       if (workspaceSide.current !== null) {
         parkedSides.current.set(workspaceSide.current, {
@@ -1619,7 +1621,7 @@ export default function Main({
   // Opened once: neither Back nor a refresh opens it again.
   const changeOpened = () => {
     const shown = viewRef.current;
-    if (shown.kind === "pages" && shown.openChange) showView({ ...shown, openChange: undefined }, false);
+    if (shown.kind === "pages" && shown.openChange) showView(withoutOpenChange(shown), false);
   };
   // The side can also change by itself: a team joined, left or no longer
   // shared. The tabs then follow it. When a save holds them back, the window

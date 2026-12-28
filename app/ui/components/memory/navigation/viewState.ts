@@ -46,6 +46,11 @@ export type View =
 /** `pages` is the Docs section; Skills and Rules are its two siblings. */
 export type GlobalNavigation = "home" | "memories" | "pages" | "skills" | "rules" | "entities" | "spaces" | "graph" | "sources";
 
+/** The screen as one comes back to it: a link opens its waiting change once. */
+export function withoutOpenChange(view: View): View {
+  return view.kind === "pages" && view.openChange ? { ...view, openChange: undefined } : view;
+}
+
 export function navigationForSection(section: PageSection | undefined): GlobalNavigation {
   return section === "skills" ? "skills" : section === "rules" ? "rules" : "pages";
 }
