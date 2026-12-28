@@ -2145,7 +2145,7 @@ export default function PageDetail({
       else {
         void beginEditing(true);
         // Opening the text clears the message; why no rename started stays.
-        setActionErrorMessage(actionError);
+        if (actionError) setActionErrorMessage(actionError);
       }
     }
     // The field had the focus and is gone: the title takes it back.
@@ -2960,7 +2960,7 @@ export default function PageDetail({
 
   const startRename = () => {
     if (!canRenamePage || renaming || renameDisabled) return;
-    renameFormRef.current = { pageId: page.id, returnToEditor: false };
+    renameFormRef.current = { pageId: page.id, returnToEditor: canvasReturnToEditorRef.current };
     renameAttemptRef.current += 1;
     setRenameTitle(page.title);
     setRenameExpectedVersion(page.version);
@@ -2971,6 +2971,7 @@ export default function PageDetail({
 
   const renameFromTitle = async () => {
     if (!canRenamePage || titleRenameDisabled || renaming || titleRenamePendingRef.current) return;
+    setActionErrorMessage(null);
     if (!editing) {
       startRename();
       return;
@@ -3103,6 +3104,10 @@ export default function PageDetail({
       setRenameExpectedVersion(result.data.version);
       setRenameError(false);
       setRenameRefused(null);
+      // "Reload page" goes away with the message; the typed name keeps the caret.
+      if (document.activeElement === document.body || renameInputRef.current?.form?.contains(document.activeElement)) {
+        renameInputRef.current?.focus({ preventScroll: true });
+      }
     }
   };
 

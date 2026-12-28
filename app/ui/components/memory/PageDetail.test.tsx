@@ -404,7 +404,11 @@ describe("PageDetail", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not rename this page. Reload and try again.");
     expect(screen.getByRole("textbox", { name: "Page title" })).toHaveValue("Changed title");
-    expect(screen.getByRole("button", { name: "Reload page" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Reload page" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(screen.getByRole("textbox", { name: "Page title" })).toHaveValue("Changed title");
+    expect(screen.getByRole("textbox", { name: "Page title" })).toHaveFocus();
   });
 
   it.each([
