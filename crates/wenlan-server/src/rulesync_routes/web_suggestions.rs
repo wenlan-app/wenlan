@@ -860,17 +860,16 @@ pub(super) fn suggest_on(
             // A text the person turned down stays refused, even while a
             // newer suggestion waits (its record carries the declined ones).
             _ if existing.declined(&hash) => return Err(WebRefusal::DECLINED.into()),
-            // A newer suggestion for the same item replaces the waiting one.
-            WebSuggestionStatus::Pending => {
-                if key == RULES_KEY {
-                    super::personal_rules::discard_plan(setup, &existing.card_id)?;
-                } else {
-                    crate::rulesync_registry::discard_web_skill(setup, &existing.card_id)?;
-                }
-            }
             _ => (),
         }
     }
+    // A newer suggestion for the same item replaces the waiting one, once it
+    // is filed: one that is refused or goes on by itself leaves it waiting.
+    let waiting = records
+        .get(&key)
+        .filter(|record| record.status == WebSuggestionStatus::Pending)
+        .filter(|record| live.keeps(&key, record))
+        .map(|record| record.card_id.clone());
 
     let mut told: Option<String>;
     let mut applied = false;
@@ -905,18 +904,36 @@ pub(super) fn suggest_on(
                     })?;
                 if matches!(
                     outcome,
-                    super::personal_rules::applied::AiPlanOutcome::Declined
+                    super::personal_rules::applied::AiPlanOutcome::Declined { same_text: true }
                 ) {
                     // The person turned this text down (the record may no
                     // longer list it): refuse it, never file it as a card.
                     super::personal_rules::discard_plan(setup, &plan.id)?;
                     return Err(WebRefusal::DECLINED.into());
                 }
-                told = Some(outcome.told_with_undo());
                 applied = matches!(
                     outcome,
                     super::personal_rules::applied::AiPlanOutcome::Applied { .. }
                 );
+                let mut said = outcome.told_with_undo();
+                if applied && waiting.is_some() {
+                    // The record keeps following the one that still waits.
+                    return Ok(WebSuggestResponse {
+                        content_hash: hash,
+                        status: WebSuggestionStatus::Accepted,
+                        card_id: plan.id,
+                        base_changed,
+                        base_conflict,
+                        duplicate: false,
+                        told: Some(said),
+                    });
+                }
+                if !applied
+                    && (super::personal_rules::drop_older(setup, &plan.id)? || waiting.is_some())
+                {
+                    said = format!("{said} {}", super::personal_rules::REPLACED_OLDER);
+                }
+                told = Some(said);
                 (
                     plan.id,
                     base_changed,
@@ -994,6 +1011,11 @@ pub(super) fn suggest_on(
             tracing::warn!(%undo, "[rules] could not withdraw an unrecorded web suggestion");
         }
         return Err(error);
+    }
+    if let Some(older) = waiting.filter(|older| *older != card_id) {
+        if let Err(error) = discard(setup, &older) {
+            tracing::warn!(%error, "[rules] could not withdraw a replaced web suggestion");
+        }
     }
     drop(_guard);
     if let (Some(name), Some(render_skills)) =
