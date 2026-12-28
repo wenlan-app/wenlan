@@ -7177,14 +7177,16 @@ impl WenlanMcpServer {
         let restored_from = resp.restored_from;
         // The page may already read like that version: nothing was put back.
         use wenlan_types::responses::PageWriteOutcome as Outcome;
-        if !matches!(
+        let held = held_changes(&resp.write);
+        let stayed = matches!(
             resp.write.write_outcome,
             Some(Outcome::Unchanged | Outcome::Refused | Outcome::Contended)
-        ) {
+        );
+        if !stayed || held.0 > 0 {
             crate::updated::note_change(crate::updated::CardNote::PutBack {
                 version: resp.write.version,
-                waits: resp.write.gated,
-                held: held_changes(&resp.write),
+                waits: resp.write.gated || stayed,
+                held,
             });
         }
         let text = format_update_page_response(&page_id, resp.write);
@@ -9489,11 +9491,10 @@ impl WenlanMcpServer {
                 .await;
                 item.left_out = change_card::left_out(held.0, held.1);
             }
-            item.page
-                .get_or_insert_with(|| wenlan_types::undo::ChangedPage {
-                    id: page_id,
-                    texts: None,
-                });
+            item.page.get_or_insert(wenlan_types::undo::ChangedPage {
+                id: page_id,
+                texts: None,
+            });
             self.show_receipt(&mut result, vec![item])?;
         }
         Ok(result)
@@ -10214,8 +10215,15 @@ impl WenlanMcpServer {
         let before = self.page_for_card(&id, None).await;
         let (result, note) = crate::updated::with_card_note(self.set_page_space_impl(params)).await;
         let mut result = result?;
-        self.show_page_call(&peer, &mut result, &id, "moved to a Space", before, note)
-            .await?;
+        self.show_page_call(
+            &peer,
+            &mut result,
+            &id,
+            "moved between Spaces",
+            before,
+            note,
+        )
+        .await?;
         Ok(result)
     }
 

@@ -462,7 +462,12 @@ impl WenlanMcpServer {
                 .await
                 // The daemon can hold a put back for the person instead.
                 .map(|reply: RestorePageVersionResponse| {
-                    (!reply.write.gated && held_changes(&reply.write) == (0, 0))
+                    use wenlan_types::responses::PageWriteOutcome as Outcome;
+                    let refused = matches!(
+                        reply.write.write_outcome,
+                        Some(Outcome::Refused | Outcome::Contended)
+                    );
+                    (!refused && !reply.write.gated && held_changes(&reply.write) == (0, 0))
                         .then_some(reply.write.version)
                 }),
             UndoStep::PageTitle { id, version, title } => client

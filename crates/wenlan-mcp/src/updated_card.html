@@ -606,7 +606,7 @@
           var words = content && content[0] && content[0].text;
           clear(foot);
           if (failed(reply)) {
-            foot.appendChild(paragraph("note", words || "Nothing was undone."));
+            foot.appendChild(paragraph("note", words || "No clear answer. Check in Wenlan whether it was undone."));
           } else {
             foot.textContent = n < done
               ? n + " undone, " + (done - n) + (done - n === 1 ? " stays." : " stay.")

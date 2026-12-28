@@ -149,6 +149,10 @@ test("ux_chat_29 Undo works only from the person's press, and says when it did n
   await expect(late.getByText(why)).toBeVisible();
   await expect(late.getByText("Undone.")).toHaveCount(0);
 
+  const lost = await show(page, { ...APP, undo: 1, answer: { isError: true } });
+  await lost.getByRole("button", { name: "Undo" }).click();
+  await expect(lost.getByText("No clear answer. Check in Wenlan whether it was undone.")).toBeVisible();
+
   const items = ["Budget", "Hiring", "Use Stripe"].map((title) => pageItem(title));
   const part = await show(page, { ...APP, undo: 2, items });
   await part.getByRole("button", { name: "Undo 2 of 3" }).click();
