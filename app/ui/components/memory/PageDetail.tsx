@@ -154,6 +154,7 @@ import { inventoryPageFilename, type PageProjectionIssue } from "./pages/pageInv
 import { loadCodeMirrorEditor } from "./editor/loadCodeMirrorEditor";
 import { mergeEdits } from "./editor/mergeDraft";
 import { PageAutosave } from "./editor/pageAutosave";
+import { createPageOperationId, takePageHandover } from "./editor/pageHandover";
 import { NoteReviewNotice } from "./page/NoteReviewNotice";
 import { useBasisActions } from "./page/useBasisActions";
 import { headingOf } from "../../lib/materialCards";
@@ -250,9 +251,6 @@ function parseWikilink(inner: string): { targetLabel: string; displayText: strin
   };
 }
 
-function createPageOperationId(): string {
-  return globalThis.crypto.randomUUID();
-}
 
 function localShortcutModifier(): "Cmd" | "Ctrl" {
   if (typeof navigator === "undefined") return "Ctrl";
@@ -481,6 +479,7 @@ export default function PageDetail({
   }, [canvasWorkspaceExpanded, pageId]);
   const [editDirty, setEditDirty] = useState(false);
   const [editInitialDocument, setEditInitialDocument] = useState("");
+  const [editInitialHistory, setEditInitialHistory] = useState<unknown>(undefined);
   const [editHasMatchingTitle, setEditHasMatchingTitle] = useState(false);
   // The editor's opening `# heading` is the page's name: editing it renames
   // the page once the writer leaves that line (UX: one title, no rename pencil).
@@ -1886,9 +1885,18 @@ export default function PageDetail({
       epoch: null,
       focus: !automatic,
     };
-    autosave.reset(sourcePage);
-    editorPageRef.current = sourcePage;
     const prepared = prepareMarkdownSource(sourcePage.content);
+    // The new-page screen hands over what it had open; the rest of this
+    // function then opens that text instead of the saved one.
+    const carried = automatic ? takePageHandover(sourcePage.id) : null;
+    const goesOn = carried !== null && prepared.canEditLosslessly;
+    const startDocument = goesOn ? carried.document : prepared.editorDocument;
+    // Text begun before the page changed is saved against what it began from,
+    // so the change is joined or asked about like any other edit elsewhere.
+    autosave.reset(goesOn && carried.base ? { ...sourcePage, ...carried.base } : sourcePage);
+    editorPageRef.current = sourcePage;
+    setEditInitialHistory(goesOn ? carried.editor?.history : undefined);
+    if (goesOn && carried.editor) lastSelectionRef.current = { pageId: sourcePage.id, selection: carried.editor.selection };
     const sessionId = `${sourcePage.id}:${sourcePage.version}`;
     editorSessionEpochRef.current += 1;
     const sessionToken = {
@@ -1899,7 +1907,7 @@ export default function PageDetail({
       pageId: sourcePage.id,
       beginEditAttempt: beginEditAttemptRef.current,
       epoch: sessionToken.epoch,
-      focus: !automatic,
+      focus: goesOn ? carried.focused : !automatic,
     };
     activeEditorSessionRef.current = sessionToken;
     setEditorSessionToken(sessionToken);
@@ -1911,11 +1919,11 @@ export default function PageDetail({
       canUndo: false,
       canRedo: false,
     });
-    editDocumentRef.current = prepared.editorDocument;
+    editDocumentRef.current = startDocument;
     editPageTitleRef.current = sourcePage.title;
     updateEditDirty(false);
     titleLineRef.current = leadingMarkdownH1MatchesTitle(
-      prepared.editorDocument,
+      startDocument,
       sourcePage.title,
     );
     setEditHasMatchingTitle(titleLineRef.current);
@@ -1939,9 +1947,10 @@ export default function PageDetail({
       return;
     }
 
-    setEditInitialDocument(prepared.editorDocument);
+    setEditInitialDocument(startDocument);
     setSourceProfile(prepared.profile);
     setEditGate({ kind: "editor" });
+    if (goesOn) autosave.setSource(serializeMarkdownSource(startDocument, prepared.profile));
   };
 
   const beginEditing = async (automatic = false) => {
@@ -2582,7 +2591,8 @@ export default function PageDetail({
     void saveOnEscape();
   };
 
-  useEffect(() => {
+  // Before the paint, so no key typed meanwhile misses the text.
+  useLayoutEffect(() => {
     const focusIntent = editorFocusIntentRef.current;
     if (
       editing &&
@@ -3862,6 +3872,7 @@ export default function PageDetail({
                   aiChangeMarks={editorAiChangeMarks}
                   sentenceAuthorship={editorSentenceAuthorship}
                   initialDocument={editInitialDocument}
+                  initialHistory={editInitialHistory}
                   initialSelection={lastSelectionRef.current?.pageId === page.id ? lastSelectionRef.current.selection : initialSelection}
                   onSelectionChange={handleEditorSelection}
                   sessionId={editorSessionId}

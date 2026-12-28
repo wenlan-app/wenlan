@@ -8,16 +8,17 @@ import {
 import {
   defaultKeymap,
   history,
+  historyField,
   historyKeymap,
   redo,
   redoDepth,
   undo,
   undoDepth,
 } from "@codemirror/commands";
-import { closeSearchPanel, findNext, findPrevious, openSearchPanel, search } from "@codemirror/search";
+import { closeSearchPanel, findNext, findPrevious, openSearchPanel, search, searchPanelOpen } from "@codemirror/search";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
-import { ChangeSet, Compartment, EditorState, Transaction, type TransactionSpec } from "@codemirror/state";
+import { ChangeSet, Compartment, EditorState, type EditorStateConfig, Transaction, type TransactionSpec } from "@codemirror/state";
 import {
   drawSelection,
   dropCursor,
@@ -267,6 +268,18 @@ export const CodeMirrorMarkdownEditor = forwardRef<
         publishStatus(view);
         return true;
       },
+      exportState() {
+        const view = viewRef.current;
+        if (!view) return null;
+        if (
+          actionsBlocked(view) || searchPanelOpen(view.state) || openCellEditor(view) ||
+          view.dom.querySelector("[aria-expanded=true]") || document.querySelector(".cm-link-menu")
+        ) return "busy";
+        const { anchor, head, empty } = view.state.selection.main;
+        // Selected text has its own small menu.
+        if (!empty) return "busy";
+        return { selection: { anchor, head }, history: view.state.toJSON({ history: historyField }).history };
+      },
       selectText(text): boolean {
         const view = viewRef.current;
         if (!view) return false;
@@ -470,7 +483,7 @@ export const CodeMirrorMarkdownEditor = forwardRef<
         dispatchTransactions: (transactions, target) => {
           target.update(transactions.map(withExternalEditsReplayed));
         },
-        state: withSettledCaret(EditorState.create({
+        state: withSettledCaret(startState(props.initialHistory, {
           doc: props.initialDocument,
           selection: props.initialSelection && {
             anchor: Math.max(0, Math.min(Math.trunc(props.initialSelection.anchor) || 0, props.initialDocument.length)),
@@ -898,6 +911,17 @@ function dispatchToOpenCell(view: EditorView | null, effects: TransactionSpec["e
 }
 
 /** The first caret, too, starts after a heading's hidden mark. */
+/** A new editor state, with the undo steps another editor of the same text left. */
+function startState(savedHistory: unknown, config: EditorStateConfig & { readonly doc: string }): EditorState {
+  const fresh = EditorState.create(config);
+  if (savedHistory === undefined) return fresh;
+  return EditorState.fromJSON(
+    { doc: config.doc, selection: fresh.selection.toJSON(), history: savedHistory },
+    { extensions: config.extensions },
+    { history: historyField },
+  );
+}
+
 function withSettledCaret(state: EditorState): EditorState {
   return state.update({ selection: state.selection }).state;
 }

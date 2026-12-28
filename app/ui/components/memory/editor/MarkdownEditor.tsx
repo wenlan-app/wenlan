@@ -41,6 +41,15 @@ export interface MarkdownEditorHandle {
   /** Scroll so the heading whose words are `text` sits at the top, without
    *  moving the cursor. False when the page has no such heading. */
   revealHeading(text: string): boolean;
+  /** The caret and undo steps, for another editor to go on with. "busy" while
+   *  a menu, the find panel, a table cell or an unfinished word is open. */
+  exportState(): MarkdownEditorState | "busy" | null;
+}
+
+export interface MarkdownEditorState {
+  readonly selection: MarkdownEditorSelection;
+  /** Undo steps of the document they were made in; absent in a plain text box. */
+  readonly history?: unknown;
 }
 
 /** Replace `from`..`to` of the document with `insert`. */
@@ -91,6 +100,8 @@ export interface MarkdownEditorSelection {
 export interface MarkdownEditorProps {
   initialDocument: string;
   initialSelection?: MarkdownEditorSelection;
+  /** Undo steps from the editor this one goes on from; `initialDocument` must be its text. */
+  initialHistory?: unknown;
   sessionId: string;
   seamless?: boolean;
   /** Smallest editor height in CSS pixels; defaults to 300. */
@@ -172,6 +183,7 @@ const MarkdownEditorSession = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
     });
     const originalDocumentRef = useRef(props.initialDocument);
     const originalSelectionRef = useRef(props.initialSelection);
+    const originalHistoryRef = useRef(props.initialHistory);
     const fallbackEmittedRef = useRef(false);
     const [loadState, setLoadState] = useState<LoadState>(() => {
       const Editor = loadedCodeMirrorEditor()?.CodeMirrorMarkdownEditor;
@@ -205,6 +217,9 @@ const MarkdownEditorSession = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
         },
         revealHeading(text): boolean {
           return editorRef.current?.revealHeading(text) ?? false;
+        },
+        exportState(): MarkdownEditorState | "busy" | null {
+          return editorRef.current?.exportState() ?? null;
         },
         requestCancel(): boolean {
           if (editorRef.current) return editorRef.current.requestCancel();
@@ -305,6 +320,7 @@ const MarkdownEditorSession = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
       ...props,
       initialDocument: originalDocumentRef.current,
       initialSelection: originalSelectionRef.current,
+      initialHistory: originalHistoryRef.current,
     };
 
     if (loadState.status === "fallback") {
