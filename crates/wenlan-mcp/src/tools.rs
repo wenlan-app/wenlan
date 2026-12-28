@@ -1435,7 +1435,7 @@ pub struct DistillParams {
     pub target: Option<String>,
 
     #[schemars(
-        description = "Internal single-page rebuild used by steep after explicit target-specific authorization. Regenerates AI-written prose from current sources; authored text and review locks retain their proposal protections. The old page and protection remain intact if generation fails or is discarded. Only valid for a single page id; other targets return a hint without rebuilding. Requires an available daemon model."
+        description = "Update one page from its current sources now: adds what they say that is new and corrects what they contradict; every other sentence stays, and the person's own sentences and locked pages get proposals. Only valid for a single page id; other targets return a hint. Requires an available daemon model."
     )]
     #[serde(default)]
     pub force: Option<bool>,

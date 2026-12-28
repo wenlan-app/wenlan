@@ -1546,6 +1546,16 @@ describe("PageDetail", () => {
     confirmSpy.mockRestore();
   });
 
+  it("says a suggestion waits when an update only disagrees with the person's own sentence", async () => {
+    const { redistillPage } = await import("../../lib/tauri");
+    (redistillPage as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ status: "ok", updated: false, suggested: 1 });
+    const { user } = renderWithQuery(<PageDetail {...defaultProps} />);
+
+    await screen.findByText("libSQL Architecture");
+    await clickUpdateFromSources(user);
+    expect(await screen.findByText("1 suggestion waiting")).toBeTruthy();
+  });
+
   it("clears re-distill notices when navigating between pages", async () => {
     const { getPage, redistillPage } = await import("../../lib/tauri");
     const hint = "page re-distill needs an LLM in the daemon";

@@ -1752,6 +1752,11 @@ export default function PageDetail({
         openReviewAfterActionRef.current = { pageId: id, itemId: `revision:${id}` };
         return;
       }
+      if (!result.updated && result.suggested) {
+        // The sentences it disagrees with are the person's own: they decide.
+        setRedistillNotice({ kind: "success", message: t("sentenceProposals.waiting", { count: result.suggested }) });
+        return;
+      }
       if (!result.updated && result.reason) {
         // The daemon ran the rebuild and discarded it (citation gate);
         // saying "already up to date" here would hide the failure.
@@ -1769,6 +1774,8 @@ export default function PageDetail({
       });
     },
     onError: (error, id) => {
+      // Part of it may have landed before the request failed.
+      void queryClient.invalidateQueries({ queryKey: ["page", id] });
       if (activePageIdRef.current !== id) return;
       setRedistillNotice({
         kind: "error",

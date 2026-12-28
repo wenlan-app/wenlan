@@ -501,9 +501,66 @@ async fn ux_hand_12_update_from_sources_keeps_every_sentence() {
     assert_eq!(after.source_memory_ids, ["old", "one", "two"]);
     assert_eq!(after.stale_reason, None);
 
-    // Nothing is left to do.
+    // Nothing is left to do, whichever model asks.
+    for llm in [model() as Arc<dyn LlmProvider>, Arc::new(Untried(model()))] {
+        let outcome = press(llm).await;
+        assert!(!outcome.wrote && outcome.acknowledged, "{outcome:?}");
+    }
+
+    // What a deleted memory said is still on the page: the mark stays.
+    db.set_page_stale("page_a", "source_removed").await.unwrap();
     let outcome = press(model()).await;
-    assert!(!outcome.wrote && outcome.acknowledged, "{outcome:?}");
+    assert!(!outcome.wrote && !outcome.acknowledged, "{outcome:?}");
+    assert!(outcome.discard_reason.is_some());
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(after.stale_reason.as_deref(), Some("source_removed"));
+
+    // While an AI tool or the background is at it, the press says so.
+    db.set_page_stale("page_a", "source_updated").await.unwrap();
+    let _hold = crate::steep::hold_for_automatic(&db, "page_a").unwrap();
+    let llm: Arc<dyn LlmProvider> = model();
+    let prompts = PromptRegistry::default();
+    let held = crate::synthesis::distill::force_redistill_single(
+        &db,
+        Some(&llm),
+        &prompts,
+        "page_a",
+        None,
+    )
+    .await;
+    assert!(
+        matches!(held, Err(crate::error::WenlanError::Conflict(_))),
+        "{held:?}"
+    );
+}
+
+/// The only sentence a newer decision contradicts is the person's own: they
+/// get a suggestion, and are not told the page was updated.
+#[tokio::test]
+async fn update_from_sources_says_when_it_only_made_a_suggestion() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    let by_hand = BODY.replacen("Our banner", "So our banner", 1);
+    db.update_page_content("page_a", &by_hand, &["old"], "manual_edit")
+        .await
+        .unwrap();
+    let text = "The banner says one brain for you.";
+    save(&db, "new", text, "decision", Some("old")).await;
+    let llm: Arc<dyn LlmProvider> = Arc::new(Model {
+        reply: ANSWER,
+        checks: Mutex::default(),
+    });
+    let outcome = crate::synthesis::distill::force_redistill_single(
+        &db,
+        Some(&llm),
+        &PromptRegistry::default(),
+        "page_a",
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(!outcome.wrote && !outcome.acknowledged, "{outcome:?}");
+    assert_eq!(outcome.suggested, 1);
 }
 
 /// A source is gone: what the page says from it may be wrong now, and nothing

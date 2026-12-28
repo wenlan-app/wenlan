@@ -553,7 +553,7 @@ and wait for evidence that people need them.
   stays on the page. "Update from sources" does the same, all of it in one
   press and with nothing to confirm first; on a page that follows other pages
   it makes a card. Two pages are
-  still written anew without anyone asking: one made from files alone, which
+  still written anew, asked or not: one made from files alone, which
   follows them, and never with a version shorter than the page; and a locked
   one, where the result is only a card. Tests
   `ux_hand_12_a_new_memory_only_adds_text_and_every_citation_keeps_its_source`,

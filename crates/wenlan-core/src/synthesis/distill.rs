@@ -1408,6 +1408,8 @@ pub struct RefreshOutcome {
     pub acknowledged: bool,
     /// Id of the staged revision card, present iff `gated`.
     pub revision_card_id: Option<String>,
+    /// Suggestions filed beside sentences of the person's own.
+    pub suggested: usize,
     /// Why the synthesis was discarded without a write (for example, failed
     /// citation verification or source context exceeding the model input
     /// budget). Also persisted on
@@ -2405,8 +2407,7 @@ async fn refresh_page_with_prompt(
         gated: result.gated,
         acknowledged: result.acknowledged || settled,
         revision_card_id: result.revision_card_id,
-        discard_reason: None,
-        reading: false,
+        ..RefreshOutcome::default()
     })
 }
 

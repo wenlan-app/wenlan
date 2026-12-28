@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Live smoke test: per-claim verified citations in wiki pages — a LIVE daemon
-# with a REAL on-device model on both the distill leg (fresh page, [N] markers +
-# verified tiers) and the annotate-only backfill leg (legacy page,
-# prose-unchanged guard). L7 manual: needs the qwen3-4b GGUF already in the
+# with a REAL on-device model on the annotate-only backfill leg (legacy page,
+# prose-unchanged guard), and on "Update from sources", which it may not write. L7 manual: needs the qwen3-4b GGUF already in the
 # HF cache (~2.5GB; `wenlan model install`), so it cannot run in CI. Isolated
 # port + data dir per repo smoke-test policy.
 #
@@ -10,10 +9,10 @@
 # the natural Emergence path needs unconfirmed memories clustering at cosine
 # >= 0.73 while the store gate rejects >= ~0.9 near-dupes, a band too narrow
 # to hit reliably with synthetic facts; first smoke iterations failed there):
-#   A. store 3 facts -> POST /api/pages with source_memory_ids -> force
-#      redistill (POST /api/distill {target, force:true} -> deep_distill_single,
-#      the same DISTILL_PAGE write path the refinery uses) -> assert markers,
-#      per-occurrence citations, >= 1 verified, score distribution logged.
+#   A. store 3 facts -> POST /api/pages with source_memory_ids -> "Update from
+#      sources" (POST /api/distill {target, force:true}) -> assert the page is
+#      untouched: this model may not change a page (UX-HAND-12). What it writes
+#      on new pages is live-smoke-distill.sh.
 #   B. create a second evidence-backed page (citations stays NULL by
 #      construction on the create path), restart the daemon so the citation
 #      backfill sweep's first tick fires at the first 30s poll
@@ -128,35 +127,13 @@ DISTILL_PAGE_ID="$(curl -sf -X POST "$HOST/api/pages" \
 [ -n "$DISTILL_PAGE_ID" ] || fail "create_page (distill leg) returned no id"
 echo "    created $DISTILL_PAGE_ID"
 
-echo "==> Force redistill (deep_distill_single, real model; retries while the model loads)"
-DISTILL_OK=""
-for i in $(seq 1 60); do
-    RESP="$(curl -sf -X POST "$HOST/api/distill" \
-        -H 'Content-Type: application/json' \
-        -d "$(jq -n --arg t "$DISTILL_PAGE_ID" '{target:$t, force:true}')" || true)"
-    STATUS="$(echo "$RESP" | jq -r '.status // empty')"
-    if [ "$STATUS" = "ok" ]; then
-        UPDATED="$(echo "$RESP" | jq -r '.updated')"
-        [ "$UPDATED" = "true" ] || fail "force distill ran but wrote nothing: $RESP"
-        DISTILL_OK=1
-        echo "    distilled after $((i * 10))s"
-        break
-    fi
-    sleep 10
-done
-[ -n "$DISTILL_OK" ] || fail "force distill never reached status=ok within 10min (model load?)"
-
-echo "==> Asserting [N] markers + citations on the distilled page"
-PAGE_FILE="$DATA_DIR/distill_page.json"
-curl -sf "$HOST/api/pages/$DISTILL_PAGE_ID" -o "$PAGE_FILE" || fail "get_page failed"
-BODY="$(jq -r '.page.content' "$PAGE_FILE")"
-echo "$BODY" | grep -qE '\[[1-3]\]' || fail "distilled body has no [N] marker in 1..=3: $BODY"
-CITE_COUNT="$(jq '.page.citations | length' "$PAGE_FILE")"
-[ "$CITE_COUNT" -ge 1 ] || fail "distilled page has zero citations: $(cat "$PAGE_FILE")"
-VERIFIED_COUNT="$(jq '[.page.citations[] | select(.status == "verified")] | length' "$PAGE_FILE")"
-[ "$VERIFIED_COUNT" -ge 1 ] || fail "distilled page has zero verified citations: $(cat "$PAGE_FILE")"
-echo "    citations: $CITE_COUNT total, $VERIFIED_COUNT verified"
-echo "    records: $(jq -c '[.page.citations[] | {marker, status, scope, score}]' "$PAGE_FILE")"
+echo "==> Update from sources (a model on this computer leaves the page as it is)"
+RESP="$(curl -sf -X POST "$HOST/api/distill" \
+    -H 'Content-Type: application/json' \
+    -d "$(jq -n --arg t "$DISTILL_PAGE_ID" '{target:$t, force:true}')")" || fail "update from sources failed"
+[ "$(echo "$RESP" | jq -r '.updated')" = "false" ] || fail "an on-device model changed the page: $RESP"
+BODY="$(curl -sf "$HOST/api/pages/$DISTILL_PAGE_ID" | jq -r '.page.content')"
+[ "$BODY" = "Placeholder body about the beacon service." ] || fail "the page changed: $BODY"
 
 echo "==> Legacy-annotate leg: evidence-backed page, citations NULL by construction"
 LEGACY_CONTENT="The wenlan-citation-beacon service logs every request to a local SQLite audit table named beacon_requests."

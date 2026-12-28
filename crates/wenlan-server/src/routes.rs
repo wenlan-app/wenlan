@@ -687,8 +687,8 @@ pub struct DistillRequest {
     #[serde(default, alias = "page_id")]
     pub target: Option<String>,
 
-    /// Explicit single-page rebuild used internally by steep. Protection is
-    /// retained during generation; authored content and review locks stay gated.
+    /// "Update from sources" on one page: adds and corrects, never writes the
+    /// page anew. The person's sentences and locked pages get proposals.
     /// Only valid when target resolves to a single page; otherwise returns a hint.
     /// Requires daemon LLM.
     #[serde(default)]
@@ -763,6 +763,9 @@ fn add_preview_outcome(
         if let Some(card) = &outcome.revision_card_id {
             response["revision_card_id"] = serde_json::json!(card);
         }
+    }
+    if outcome.suggested > 0 {
+        response["suggested"] = serde_json::json!(outcome.suggested);
     }
     if outcome.acknowledged {
         response["unchanged"] = serde_json::json!(true);
