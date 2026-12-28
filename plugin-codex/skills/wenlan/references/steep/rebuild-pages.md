@@ -4,8 +4,11 @@ Load this for legacy `distill <page>` requests routed here, or when the user
 explicitly asks to update a particular page
 from its current supporting memories, or explicitly asks to review a page
 merge proposal. The update adds what the sources say that is new and corrects
-what they contradict; every other sentence stays. It needs no confirmation
-beyond the request.
+what they contradict; every other sentence stays. User-authored
+lines remain protected: where a source disagrees with one, the person gets a
+suggestion on the page. This needs no confirmation beyond the request, with one exception. A
+page made only from files is written again from them: say so, and
+obtain the user's explicit confirmation first.
 
 Resolve the page by its exact page ID, read it and its current sources, and
 confirm the target is a page Wenlan wrote. If its identity
