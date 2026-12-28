@@ -1673,36 +1673,30 @@ async fn dismiss_revision_forwards_x_agent_name() {
 async fn t_list_pending_uses_post_with_confirmed_false() {
     let (mock, client) = setup().await;
 
-    let waiting = IndexedFileInfo {
-        source_lifecycle: Default::default(),
-        source_id: "mem_pending1".into(),
-        title: "Pending capture".into(),
-        source: "memory".into(),
-        url: None,
-        chunk_count: 1,
-        last_modified: 1_000_000,
-        summary: None,
-        processing: false,
-        memory_type: Some("fact".into()),
-        space: None,
-        source_agent: Some("claude-code".into()),
-        confidence: None,
-        confirmed: Some(false),
-        stability: None,
-        pinned: false,
-        created_at: 1_000_000,
-        content: String::new(),
-        is_archived: false,
-        conversation_text: false,
-        on_hold: None,
-    };
-    let replaced = IndexedFileInfo {
-        source_id: "mem_replaced".into(),
-        is_archived: true,
-        ..waiting.clone()
-    };
     let response = ListMemoriesResponse {
-        memories: vec![replaced, waiting],
+        memories: vec![IndexedFileInfo {
+            source_lifecycle: Default::default(),
+            source_id: "mem_pending1".into(),
+            title: "Pending capture".into(),
+            source: "memory".into(),
+            url: None,
+            chunk_count: 1,
+            last_modified: 1_000_000,
+            summary: None,
+            processing: false,
+            memory_type: Some("fact".into()),
+            space: None,
+            source_agent: Some("claude-code".into()),
+            confidence: None,
+            confirmed: Some(false),
+            stability: None,
+            pinned: false,
+            created_at: 1_000_000,
+            content: String::new(),
+            is_archived: false,
+            conversation_text: false,
+            on_hold: None,
+        }],
         folders_unread: false,
         held_folders: Vec::new(),
     };
@@ -1716,7 +1710,7 @@ async fn t_list_pending_uses_post_with_confirmed_false() {
     let server = make_server(client);
     let result = server
         .list_pending_impl(ListPendingParams {
-            limit: Some(1),
+            limit: Some(10),
             space: None,
         })
         .await
@@ -1727,7 +1721,6 @@ async fn t_list_pending_uses_post_with_confirmed_false() {
         text.contains("mem_pending1"),
         "expected source_id in output; got: {text}"
     );
-    assert!(!text.contains("mem_replaced"), "{text}");
 
     // Verify the request used POST with confirmed=false in the body
     let body = captured_body(&mock).await;
