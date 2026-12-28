@@ -335,6 +335,24 @@ fn ux_cli_4_another_program_on_the_port_is_named_and_a_capture_is_kept() {
     }
 }
 
+/// With a proxy set, as company and VPN tools do, Wenlan on this computer is
+/// still asked directly.
+#[test]
+fn ux_cli_4_a_proxy_does_not_hide_a_wenlan_that_runs() {
+    const OK: &str = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 62\r\nConnection: close\r\n\r\n{\"status\":\"ok\",\"db_initialized\":true,\"version\":\"9.9.9-direct\"}";
+    let runtime = IsolatedRuntime::new();
+    let output = cli_with_isolated_runtime(&runtime)
+        .env("WENLAN_HOST", another_program(OK))
+        .envs(["HTTP_PROXY", "http_proxy", "ALL_PROXY"].map(|name| (name, "http://127.0.0.1:9")))
+        .env_remove("NO_PROXY")
+        .env_remove("no_proxy")
+        .arg("status")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert!(said.contains("9.9.9-direct"), "{said}");
+}
+
 #[test]
 fn connect_errors_are_one_plain_line_across_cli_commands() {
     let runtime = IsolatedRuntime::new();

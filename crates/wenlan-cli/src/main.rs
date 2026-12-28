@@ -516,6 +516,7 @@ fn strict_space() -> Option<String> {
 }
 
 fn main() -> anyhow::Result<ExitCode> {
+    wenlan_types::this_computer::is_reached_without_a_proxy();
     // Debug clap derive builders nest and grow with every subcommand
     // (measured 2026-11 on macOS debug: Commands::augment_subcommands 446 KB,
     // TeamCmd 315 KB, Cli::augment_args 61 KB; `--version` alone ~0.9 MiB).
