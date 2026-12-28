@@ -931,6 +931,8 @@ pub struct WenlanMcpServer {
     message_changes: Option<message_card::MessageChanges>,
     /// Set where the AI tool runs in a terminal, which draws no card.
     in_terminal: bool,
+    /// The shared working rules as this AI tool knows them (local stdio).
+    shared_rules_known: personal_rule_tools::SharedRulesKnown,
 }
 
 // ===== Parameter Structs =====
@@ -9319,6 +9321,7 @@ impl WenlanMcpServer {
             card_links: crate::card_click::CardLinks::default(),
             message_changes: None,
             in_terminal: false,
+            shared_rules_known: Default::default(),
         }
     }
 
@@ -10892,6 +10895,7 @@ impl WenlanMcpServer {
         Parameters(params): Parameters<ProposePersonalRulesParams>,
         extensions: rmcp::model::Extensions,
     ) -> Result<CallToolResult, McpError> {
+        let sent = personal_rule_tools::shared_text(&params);
         let mut result = self
             .propose_personal_rules_from(params, &extensions)
             .await?;
@@ -10921,6 +10925,9 @@ impl WenlanMcpServer {
             let applied = plan.applied
                 || matches!(answer, Some(Ok(message)) if message == rule_answer_tool::CHANGE_APPLIED
                     || message == rule_answer_tool::CHANGE_APPLIED_TEAM_LEFT);
+            if applied {
+                self.knows_shared_rules(sent);
+            }
             if let Some(answer) = answer {
                 let (Ok(words) | Err(words)) = answer;
                 tell_the_answer(&mut result, words, applied);

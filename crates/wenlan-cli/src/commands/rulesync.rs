@@ -214,6 +214,7 @@ async fn run_read_when_needed(
             let plan = client
                 .propose_personal_rules(&wenlan_types::personal_rules::PersonalRuleProposeRequest {
                     edits: vec![edit],
+                    shared_read: None,
                 })
                 .await?;
             show_proposed(&plan, json, client.base_url())?;
@@ -345,6 +346,7 @@ async fn run_personal_layer(
             let plan = client
                 .propose_personal_rules(&wenlan_types::personal_rules::PersonalRuleProposeRequest {
                     edits,
+                    shared_read: None,
                 })
                 .await?;
             show_proposed(&plan, json, client.base_url())?;

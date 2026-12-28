@@ -1613,7 +1613,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   when it is one line, because the rules under it would mean something else, and so
   does any line taken out when Wenlan cannot tell (tabs, two headings that read
   the same); a line with hidden
-  characters, also at a line's edge, a change that would replace newer lines, a text
+  characters, also at a line's edge, a change that would replace newer lines (rules that
+  changed since the tool read them stay, and two rules added in one place are both kept), a text
   the person undid or declined before, a tool's file that needs review first,
   a restore, an edit to page rules, a team's copies, and a change that takes out one of
   the person's limits, UX-ASK-1, however few lines it is); a reworded line shows what it was
@@ -1681,6 +1682,7 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `ux_chat_19_an_odd_line_never_breaks_the_saved_rules`,
   `ux_chat_19_a_change_that_goes_on_by_itself_keeps_the_one_that_waits`,
   `ux_chat_19_an_undone_or_declined_change_asks_again_after_other_rules_changed`,
+  `ux_chat_19_a_change_made_on_older_rules_keeps_the_newer_ones`,
   `ux_chat_19_what_needs_the_person_waits_and_says_why`,
   `ux_chat_19_a_few_lines_taken_out_go_on_and_are_told_with_undo`,
   `ux_chat_19_a_change_that_keeps_none_of_the_lines_waits`,
