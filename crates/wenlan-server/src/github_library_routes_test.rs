@@ -130,7 +130,7 @@ async fn ux_sign_2_only_the_person_keeps_the_library_on_github_and_signing_out_s
         send("DELETE", shared, Value::Null, None).await.0,
         StatusCode::NOT_FOUND
     );
-    let starting = Starting::now();
+    let starting = Starting::now("alex/other");
     let since = STOPS.load(Ordering::SeqCst);
     let (status, _) = send("DELETE", shared, Value::Null, Some("claude-code")).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -144,24 +144,21 @@ async fn ux_sign_2_only_the_person_keeps_the_library_on_github_and_signing_out_s
     // and forgotten once they stop.
     let problem =
         || async { send("GET", LIBRARY, Value::Null, None).await.1["problem"]["why"].clone() };
-    *ended_with() = worth_saying(&Ok(Some(FolderSyncProblem::HoldsOtherFiles)), By::ThePerson);
-    assert_eq!(problem().await, "holds_other_files");
-    let starting = Starting::now();
+    let ended = |ended: Result<Option<FolderSyncProblem>, ServerError>| {
+        Starting::now("alex/other").ended(worth_saying(&ended, By::ThePerson));
+    };
+    ended(Ok(Some(FolderSyncProblem::NotPrivate)));
+    assert_eq!(problem().await, "not_private");
+    let starting = Starting::now("alex/other");
     assert_eq!(problem().await, Value::Null, "it is being tried again");
     drop(starting);
     stop().unwrap();
     assert_eq!(problem().await, Value::Null);
-    *ended_with() = worth_saying(
-        &Err(ServerError::Upstream("no answer".into())),
-        By::ThePerson,
-    );
+    ended(Err(ServerError::Upstream("no answer".into())));
     assert_eq!(problem().await, "keeps_failing");
-    *ended_with() = worth_saying(
-        &Err(ServerError::Internal("disk full".into())),
-        By::ThePerson,
-    );
+    ended(Err(ServerError::Internal("disk full".into())));
     assert_eq!(problem().await, "keeps_failing");
-    *ended_with() = worth_saying(&Ok(Some(FolderSyncProblem::NotAllowed)), By::ThePerson);
+    ended(Ok(Some(FolderSyncProblem::NotAllowed)));
     assert_eq!(problem().await, Value::Null, "a step the person is taking");
 }
 
@@ -172,7 +169,7 @@ async fn sign_in(state: &SharedState) -> Value {
         let (status, answer) = ask(state, ("POST", path), true, true, None).await;
         assert_eq!(status, StatusCode::OK, "{answer}");
     }
-    while STARTING.load(Ordering::SeqCst) > 0 {
+    while starting() {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
     ask(state, ("GET", LIBRARY), true, true, None).await.1
@@ -252,6 +249,40 @@ async fn ux_sign_9_the_library_comes_back_when_the_same_person_signs_in_again() 
         assert!(!tried(&answer), "the person stopped it: {answer}");
         assert_eq!(answer["suggested"], "Alex/wenlan");
     }
+
+    // What is said is said of the repository that was tried, also while it is
+    // under way, and one that holds other files is not suggested again.
+    let now = || async { ask(&alex, ("GET", LIBRARY), true, true, None).await.1 };
+    let other = Starting::now("alex/other");
+    let answer = now().await;
+    assert_eq!(answer["suggested"], "alex/other");
+    assert_eq!(answer["starting"], true);
+    other.ended(Some(FolderSyncProblem::NotPrivate));
+    let answer = now().await;
+    assert_eq!(answer["suggested"], "alex/other");
+    assert_eq!(answer["problem"]["why"], "not_private");
+    let other = Starting::now("alex/other");
+    other.ended(Some(FolderSyncProblem::HoldsOtherFiles));
+    let answer = now().await;
+    assert_eq!(answer["suggested"], "Alex/wenlan");
+    assert_eq!(answer["problem"], Value::Null);
+
+    // Signed out while it is on its way, and in again before that first time
+    // has noticed: it still comes back.
+    syncs_through(&copy);
+    sign_out(&alex).await;
+    let old = Starting::now("alex/notes");
+    sign_out(&alex).await;
+    assert!(!starting(), "it was stopped");
+    let answer = sign_in(&alex).await;
+    assert!(tried(&answer), "{answer}");
+    old.ended(None);
+    drop(old);
+    assert!(tried(&now().await), "the old one says nothing any more");
+    // An AI tool cannot make Wenlan forget it.
+    let (status, _) = ask(&alex, stop_it, false, true, None).await;
+    assert_ne!(status, StatusCode::OK);
+    assert!(tried(&now().await));
 
     // This computer was signed out from another one.
     syncs_through(&copy);

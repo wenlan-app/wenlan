@@ -24,8 +24,8 @@ use wenlan_core::shared_space::{
     LibraryBefore, Scope,
 };
 use wenlan_types::github_folder::{
-    ConnectLibraryRequest, FolderSyncProblem, FolderSyncState, LibraryOnGithub, MayDelete,
-    SyncLibraryRequest,
+    ConnectLibraryRequest, FolderSyncProblem, FolderSyncState, FolderSyncStatus, LibraryOnGithub,
+    MayDelete, SyncLibraryRequest,
 };
 use wenlan_types::shared_space::SharedSyncRequest;
 
@@ -52,16 +52,29 @@ pub(crate) const LIBRARY_SYNCS_ELSEWHERE: &str =
 /// How often the person stopped it. Bringing both sides together takes
 /// minutes, and must not turn on again what was stopped meanwhile.
 static STOPS: AtomicU64 = AtomicU64::new(0);
-/// How many first times are under way: sharing is not on yet, and can still
-/// be stopped.
-static STARTING: AtomicU64 = AtomicU64::new(0);
+/// The first time under way, or the last one, if it ended without the library
+/// on GitHub. It can end long after the box that started it was closed, and
+/// Settings says it then. Nothing after a [`stop`].
+static FIRST_TIME: Mutex<Option<FirstTime>> = Mutex::new(None);
 
-/// Why the last first time ended without the library on GitHub. It can end
-/// long after the box that started it was closed, and Settings says it then.
-static ENDED_WITH: Mutex<Option<FolderSyncProblem>> = Mutex::new(None);
+struct FirstTime {
+    repository: String,
+    /// Tells it apart from one that began later.
+    number: u64,
+    /// `None` while it is under way: sharing is not on yet, and can still be
+    /// stopped.
+    ended_with: Option<FolderSyncProblem>,
+}
 
-fn ended_with() -> MutexGuard<'static, Option<FolderSyncProblem>> {
-    ENDED_WITH.lock().unwrap_or_else(|e| e.into_inner())
+fn first_time() -> MutexGuard<'static, Option<FirstTime>> {
+    FIRST_TIME.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Whether a first time is under way that nobody stopped.
+fn starting() -> bool {
+    first_time()
+        .as_ref()
+        .is_some_and(|first| first.ended_with.is_none())
 }
 
 /// What is worth saying later. While the person connects it themselves, the
@@ -97,18 +110,37 @@ enum By {
     SigningIn,
 }
 
-struct Starting;
+/// One first time, while it runs.
+struct Starting(u64);
 
 impl Starting {
-    fn now() -> Self {
-        STARTING.fetch_add(1, Ordering::SeqCst);
-        Self
+    fn now(repository: &str) -> Self {
+        static NUMBER: AtomicU64 = AtomicU64::new(0);
+        let number = NUMBER.fetch_add(1, Ordering::SeqCst);
+        *first_time() = Some(FirstTime {
+            repository: repository.to_owned(),
+            number,
+            ended_with: None,
+        });
+        Self(number)
+    }
+
+    /// Unless it was stopped, or another one began since.
+    fn ended(&self, problem: Option<FolderSyncProblem>) {
+        let mut first = first_time();
+        if let Some(mine) = first.take_if(|first| first.number == self.0) {
+            *first = problem.map(|problem| FirstTime {
+                ended_with: Some(problem),
+                ..mine
+            });
+        }
     }
 }
 
 impl Drop for Starting {
+    /// Also when it broke off.
     fn drop(&mut self) {
-        STARTING.fetch_sub(1, Ordering::SeqCst);
+        first_time().take_if(|first| first.number == self.0 && first.ended_with.is_none());
     }
 }
 
@@ -141,7 +173,7 @@ pub(crate) fn connected() -> Option<(PathBuf, String)> {
 
 /// How the library stands with its repository, for anyone on this computer:
 /// an AI tool can tell the person what is wrong. It cannot change it.
-pub(crate) fn stands() -> Option<wenlan_types::github_folder::FolderSyncStatus> {
+pub(crate) fn stands() -> Option<FolderSyncStatus> {
     connected().map(|(folder, repository)| status_at(&folder, repository))
 }
 
@@ -161,7 +193,7 @@ pub(crate) fn not_a_way_in(folder: &str) -> Result<(), ServerError> {
 
 /// Whether the library is kept on GitHub, or is on its way there.
 pub(crate) fn on_or_starting() -> bool {
-    STARTING.load(Ordering::SeqCst) > 0 || connected().is_some()
+    starting() || connected().is_some()
 }
 
 /// Stop keeping the library on GitHub: the person stopped it, or this
@@ -170,7 +202,7 @@ pub(crate) fn on_or_starting() -> bool {
 /// here ([`SigningOut`]).
 pub(crate) fn stop() -> Result<(), ServerError> {
     STOPS.fetch_add(1, Ordering::SeqCst);
-    *ended_with() = None;
+    *first_time() = None;
     leave()?;
     remember(None);
     Ok(())
@@ -207,7 +239,7 @@ impl SigningOut {
 pub(crate) fn forget_before() -> bool {
     let known = library_before_at(&settings_path()).is_ok_and(|before| before.is_some());
     remember(None);
-    *ended_with() = None;
+    *first_time() = None;
     known
 }
 
@@ -249,9 +281,11 @@ fn leave() -> Result<(), ServerError> {
     Ok(())
 }
 
+/// `asked` is the repository the person named just now, and why it cannot be
+/// used.
 async fn answer(
     state: &SharedState,
-    problem: Option<FolderSyncProblem>,
+    asked: Option<(Option<String>, FolderSyncProblem)>,
 ) -> Result<Json<LibraryOnGithub>, ServerError> {
     let sign_in = state.read().await.github_sign_in.clone();
     let of_the_account = crate::account_routes::repository_of_the_account(state).await;
@@ -260,21 +294,32 @@ async fn answer(
         let before = login.as_deref().and_then(repository_before);
         let library = connected().map(|(folder, repository)| status_at(&folder, repository));
         let other_folder = library_folder().filter(|_| library.is_none());
-        let starting = library.is_none() && STARTING.load(Ordering::SeqCst) > 0;
-        let nowhere = library.is_none() && other_folder.is_none() && !starting;
-        let problem = problem.or_else(|| ended_with().clone().filter(|_| nowhere));
-        // The one on its way back, then the one the person's other computers
-        // have, then the one it was in here.
-        let (first, second) = if starting {
-            (before, of_the_account)
-        } else {
-            (of_the_account, before)
-        };
-        let suggested = login.as_ref().map(|login| {
-            first
-                .or(second)
+        let nowhere = library.is_none() && other_folder.is_none();
+        // The one the person's other computers have, then the one it was in
+        // here.
+        let usual = login.as_ref().map(|login| {
+            of_the_account
+                .or(before)
                 .unwrap_or_else(|| format!("{login}/{}", library::REPOSITORY))
         });
+        let (tried, problem) = match asked {
+            Some((repository, problem)) => (repository, Some(problem)),
+            None => first_time()
+                .as_ref()
+                .filter(|_| nowhere)
+                .map(|first| (first.repository.clone(), first.ended_with.clone()))
+                // One the person named that holds other files is no
+                // suggestion.
+                .filter(|(repository, problem)| {
+                    *problem != Some(FolderSyncProblem::HoldsOtherFiles)
+                        || usual.as_ref() == Some(repository)
+                })
+                .map_or((None, None), |(repository, problem)| {
+                    (Some(repository), problem)
+                }),
+        };
+        let starting = tried.is_some() && problem.is_none();
+        let suggested = usual.map(|usual| tried.unwrap_or(usual));
         Json(LibraryOnGithub {
             create: create_at(suggested.as_deref(), login.as_deref()),
             suggested,
@@ -310,7 +355,7 @@ pub async fn connect(
     let suggested = answer(&state, None).await?.0.suggested;
     let named = request.repository.map(|name| name.trim().to_owned());
     let Some(repository) = named.filter(|name| !name.is_empty()).or(suggested) else {
-        return answer(&state, Some(FolderSyncProblem::SignInAgain)).await;
+        return answer(&state, Some((None, FolderSyncProblem::SignInAgain))).await;
     };
     if library_folder().is_some() {
         let same = connected().is_some_and(|(_, there)| there.eq_ignore_ascii_case(&repository));
@@ -318,10 +363,10 @@ pub async fn connect(
             return Err(ServerError::ValidationError(LIBRARY_SYNCS_ELSEWHERE.into()));
         }
     }
-    let problem = start(&state, repository, By::ThePerson)
+    let problem = start(&state, repository.clone(), By::ThePerson)
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))??;
-    answer(&state, problem).await
+    answer(&state, problem.map(|problem| (Some(repository), problem))).await
 }
 
 /// A first time, on its own, so that a page closed meanwhile does not end it
@@ -331,21 +376,17 @@ fn start(
     repository: String,
     by: By,
 ) -> JoinHandle<Result<Option<FolderSyncProblem>, ServerError>> {
-    *ended_with() = None;
     let since = STOPS.load(Ordering::SeqCst);
-    let starting = Starting::now();
+    let starting = Starting::now(&repository);
     let state = state.clone();
     tokio::spawn(async move {
-        let _starting = starting;
         let ended = first(&state, &repository, by, since).await;
         // Signing in again tells the account nothing new: it may know by now
         // that the other computers have it elsewhere.
         if by == By::ThePerson && matches!(ended, Ok(None)) && connected().is_some() {
             crate::account_routes::library_is(&state, &repository).await;
         }
-        if STOPS.load(Ordering::SeqCst) == since {
-            *ended_with() = worth_saying(&ended, by);
-        }
+        starting.ended(worth_saying(&ended, by));
         ended
     })
 }
@@ -429,11 +470,16 @@ pub async fn sync_now(
     let (folder, repository) =
         connected().ok_or_else(|| ServerError::NotFound("the library is not on GitHub".into()))?;
     let shared = state.clone();
+    // Starting again from what GitHub has sends the library there again, with
+    // what was taken back. Only a person who was told of it says yes to that.
+    let taken_back =
+        |status: &FolderSyncStatus| status.problem == Some(FolderSyncProblem::TakenBackOnGithub);
+    let was_told = taken_back(&status_at(&folder, repository.clone()));
     tokio::spawn(async move {
         let _turn = turn().await;
         look_in_turn(&shared, &folder, request.may_delete, Which::Here).await;
         let mut now = status_at(&folder, repository.clone());
-        if now.problem == Some(FolderSyncProblem::TakenBackOnGithub) {
+        if was_told && taken_back(&now) {
             look_in_turn(&shared, &folder, MayDelete::default(), Which::New).await;
             now = status_at(&folder, repository);
         }

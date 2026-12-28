@@ -111,7 +111,8 @@ pub async fn run(
         }
         GithubCommand::SignOut => {
             only_the_person(client, THE_PERSONS, "wenlan github sign-out")?;
-            let library = library_stands(client).await?;
+            // Signing out does not wait for this.
+            let library = library_stands(client).await.ok().flatten();
             client.github_sign_out().await?;
             println!(
                 "Signed out. Your notes and pages stay here and on GitHub. To end Wenlan's access there \
@@ -212,8 +213,8 @@ fn for_a_person(standing: &Standing, now: i64) -> String {
         let stands = match &coming.problem {
             None => "On its way there.".into(),
             Some(problem) => format!(
-                "Not there yet. {} `wenlan github library` tries again.",
-                why(problem, &coming.repository)
+                "Not there yet. {}",
+                library::why_not_there(problem, &coming.repository)
             ),
         };
         out.push_str(&format!(
@@ -394,14 +395,15 @@ async fn sign_in(client: &WenlanClient) -> Result<GithubSignInStatus> {
     }
 }
 
-/// Sign in when needed, and say who that is.
-async fn signed_in(client: &WenlanClient) -> Result<()> {
+/// Sign in when needed, and say who that is. Whether it was needed.
+async fn signed_in(client: &WenlanClient) -> Result<bool> {
     let mut status = client.github_sign_in().await?;
-    if status.state != GithubSignInState::SignedIn {
+    let needed = status.state != GithubSignInState::SignedIn;
+    if needed {
         status = sign_in(client).await?;
     }
     println!("{}\n", who(&status));
-    Ok(())
+    Ok(needed)
 }
 
 async fn connect(client: &WenlanClient, folder: &Path) -> Result<()> {
@@ -415,7 +417,9 @@ async fn connect(client: &WenlanClient, folder: &Path) -> Result<()> {
                  then run this again"
             )
         })?;
-    signed_in(client).await?;
+    if signed_in(client).await? {
+        library::say_if_it_comes_back(client).await;
+    }
     let links = client.linked_vaults().await?.vaults;
     let link = entry(&links, &path);
     let question = question(&shown, &repository, link.is_none());

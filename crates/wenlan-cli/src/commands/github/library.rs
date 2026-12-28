@@ -117,9 +117,28 @@ pub(super) async fn say_if_it_comes_back(client: &WenlanClient) {
             Some(problem) => println!(
                 "Your library is not back in github.com/{} yet. {}",
                 one_line(&repository),
-                why(&problem, &repository)
+                why_not_there(&problem, &repository)
             ),
         }
+    }
+}
+
+/// Why the library did not get there, and what the person can do. Connecting
+/// it again starts from what GitHub has, so nothing is asked about deleting.
+pub(super) fn why_not_there(problem: &FolderSyncProblem, repository: &str) -> String {
+    let again = "`wenlan github library` starts again from what GitHub has.";
+    match problem {
+        FolderSyncProblem::TakenBackOnGithub => {
+            format!("Something was taken back on GitHub, so nothing was sent. {again}")
+        }
+        FolderSyncProblem::ManyGone { count, on_github } => {
+            let place = if *on_github { "on GitHub" } else { "here" };
+            format!("{count} files are gone {place} at once, so none was deleted. {again}")
+        }
+        _ => format!(
+            "{} `wenlan github library` tries again.",
+            why(problem, repository)
+        ),
     }
 }
 
