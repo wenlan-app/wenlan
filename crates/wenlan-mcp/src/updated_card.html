@@ -455,7 +455,9 @@
     if (!link) return;
     if (window.openai && typeof window.openai.openExternal === "function") {
       event.preventDefault();
-      Promise.resolve(window.openai.openExternal({ href: link.href })).catch(function () { showAddress(link); });
+      new Promise(function (done) {
+        done(window.openai.openExternal({ href: link.href }));
+      }).catch(function () { showAddress(link); });
     } else if (opensLinks || (callsTools && clickKeys[link.href])) {
       event.preventDefault();
       if (event.isTrusted) openLink(link);

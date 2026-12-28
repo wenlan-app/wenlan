@@ -8,10 +8,10 @@
 //!
 //! The call names no address. Each card carries one random key per link, in
 //! result metadata, which Claude Code and Codex do not show the model, and
-//! only that key opens the address Wenlan itself put on that card. So a call can open nothing but a
-//! page of this Wenlan that a card already links, in any AI tool. A program running as the
-//! person could read a key from an AI tool's own chat log; the same program
-//! could open the address without us.
+//! only that key opens the address Wenlan itself put on that card. So a call
+//! can open nothing but a page of this Wenlan that a card already links, in
+//! any AI tool. A program running as the person could read a key from an AI
+//! tool's own chat log; the same program could open the address without us.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};

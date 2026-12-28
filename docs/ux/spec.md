@@ -1435,7 +1435,8 @@ and wait for evidence that people need them.
   Clicking it opens the item in your browser, also in an app that opens no link to
   this computer, such as the Claude app's Code tab: Wenlan opens it itself, only
   after your click and only the address already on that card. When nothing
-  opens, the card names the address and tries no other way.
+  opens, the card names the address and tries no other way. Only a card from
+  before Wenlan last started asks the AI app to open the link instead.
   The rule text was written by AI. Owner words: 「Sounds good, let's go build, you as the lead」(2026-12-16).
   Tests `ux_chat_22_open_item_addresses_match_core`,
   `ux_chat_22_only_the_key_on_a_card_opens_that_cards_page`,
