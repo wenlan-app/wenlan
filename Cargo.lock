@@ -10475,6 +10475,7 @@ dependencies = [
  "clap",
  "dirs 6.0.0",
  "http",
+ "open",
  "portpicker",
  "rand 0.10.1",
  "reqwest 0.12.28",

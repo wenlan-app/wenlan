@@ -80,11 +80,11 @@ pub const AUTOMATIC_HOLD: Duration = Duration::from_secs(10 * 60);
 pub const NEEDS_YOU_NO_SOURCES: &str = "no_sources_left";
 
 /// Most sources one on-demand rewrite takes, the same cap the automatic run
-/// uses. A bigger note is rebuilt with "Update from sources" in the app.
+/// uses. A bigger note takes "Update from sources" in the app.
 pub const STEEP_SOURCE_CAP: usize = crate::synthesis::distill::AUTOMATIC_PAGE_REFRESH_SOURCE_CAP;
 
 fn source_limit_note() -> String {
-    format!("This page has more than {STEEP_SOURCE_CAP} source links. Its owner can choose Update from sources in Wenlan.")
+    format!("This page has more than {STEEP_SOURCE_CAP} source links, more than an AI tool takes. Its owner can choose Update from sources in Wenlan, with Claude as the model for pages.")
 }
 
 /// Who holds a note.
@@ -318,6 +318,9 @@ pub enum SteepError {
     /// the caller can fix the text and commit again.
     #[error("{0}")]
     CitationGate(String),
+    /// The writer may only write new pages, and this one is on that subject.
+    #[error("a page on this already exists: {0}")]
+    PageExists(String),
     #[error(transparent)]
     Db(#[from] WenlanError),
 }
@@ -335,6 +338,7 @@ impl SteepError {
             SteepError::TokenGone => "steep_token_gone",
             SteepError::Invalid(_) => "steep_invalid",
             SteepError::CitationGate(_) => "steep_citations",
+            SteepError::PageExists(_) => "steep_page_exists",
         })
     }
 }
@@ -625,6 +629,8 @@ pub async fn list_work(
             blocked_reason: page
                 .refresh_blocked_reason
                 .clone()
+                // It waits for the caller, so nothing is in the way.
+                .filter(|reason| reason != crate::contradiction_fix::WAITS_FOR_AI_TOOL)
                 .or_else(|| over_cap.then(source_limit_note))
                 .or_else(|| shared_with_others.then(|| OTHERS_READ_THE_PAGE.into())),
             leased_by: db

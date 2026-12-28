@@ -40,7 +40,7 @@ use wenlan_types::steep_new::{
 use crate::db::MemoryDB;
 use crate::error::WenlanError;
 use crate::page_titles::{loose_title_key, strict_same_title_note, strict_title_key};
-use crate::post_write::{page_write_with_citation_snapshot, PageWrite};
+use crate::post_write::{page_write_new_only, page_write_with_citation_snapshot, PageWrite};
 use crate::read_scope::ReadScope;
 use crate::steep::SteepError;
 use crate::steep_organize::{OrganizeOptions, OrganizeTask};
@@ -102,6 +102,8 @@ struct NewClaim {
     organize: Vec<OrganizeTask>,
     /// The group's topic, as the caller named it.
     topic: Option<String>,
+    /// The writer may not add to pages that exist ([`only_a_new_page`]).
+    new_page_only: bool,
 }
 
 #[derive(Default)]
@@ -738,6 +740,7 @@ pub async fn claim_new_on(
                 until,
                 organize: Vec::new(),
                 topic: topic.clone(),
+                new_page_only: false,
             },
         );
     }
@@ -1829,6 +1832,14 @@ async fn attach_sources(
     })
 }
 
+/// Hold a claim to a new page: a commit that would put its sources on a page
+/// that exists is refused as [`SteepError::PageExists`] and changes nothing.
+pub(crate) fn only_a_new_page(token: &str) {
+    if let Some(claim) = holds().by_token.get_mut(token) {
+        claim.new_page_only = true;
+    }
+}
+
 /// Write one note from a claim. The hold is kept when the citation check
 /// refuses the text, so the caller fixes it and commits again.
 pub async fn commit_new(
@@ -1869,6 +1880,9 @@ pub async fn commit_new(
     if let Some(page) =
         strict_same_title_note(db, &claim.scope, claim.space.as_deref(), title, false).await?
     {
+        if claim.new_page_only {
+            return Err(SteepError::PageExists(page.title));
+        }
         return attach_sources(
             db,
             token,
@@ -1974,38 +1988,45 @@ pub async fn commit_new(
             }
         }
     }
-    let result = page_write_with_citation_snapshot(
-        db,
-        PageWrite::Create {
-            page_id: None,
-            req: CreateConceptRequest {
-                title: title.clone(),
-                content: body,
-                summary,
-                entity_id: entity_id.clone(),
-                space: space_target,
-                source_memory_ids: ids.clone(),
-                creation_kind: Some("distilled".to_string()),
-                workspace: claim.space.clone(),
-            },
-            agent,
-            knowledge_path,
-            // The claim already held the note to MIN_SOURCES or one long
-            // source; the caller's model judged that the items belong together.
-            page_min_cluster_size: 1,
-            page_match_threshold: tuning.page_match_threshold,
-            citations_json: Some(citations_json),
-            basis_marks: Vec::new(),
-            basis_space_guard: (claim.scope != ReadScope::Global).then(|| claim.scope.clone()),
-            skip_protected_title_match: false,
-            member_write: false,
-            research_write: None,
-        },
-        &claim.snapshots,
-    )
-    .await;
+    let req = CreateConceptRequest {
+        title: title.clone(),
+        content: body,
+        summary,
+        entity_id: entity_id.clone(),
+        space: space_target,
+        source_memory_ids: ids.clone(),
+        creation_kind: Some("distilled".to_string()),
+        workspace: claim.space.clone(),
+    };
+    let write = PageWrite::Create {
+        page_id: None,
+        req,
+        agent,
+        knowledge_path,
+        // The claim already held the note to MIN_SOURCES or one long
+        // source; the caller's model judged that the items belong together.
+        page_min_cluster_size: 1,
+        page_match_threshold: tuning.page_match_threshold,
+        citations_json: Some(citations_json),
+        basis_marks: Vec::new(),
+        basis_space_guard: (claim.scope != ReadScope::Global).then(|| claim.scope.clone()),
+        skip_protected_title_match: false,
+        member_write: false,
+        research_write: None,
+    };
+    let result = if claim.new_page_only {
+        page_write_new_only(db, write, &claim.snapshots).await
+    } else {
+        page_write_with_citation_snapshot(db, write, &claim.snapshots).await
+    };
     holds().drop_token(token);
     let result = result?;
+    if claim.new_page_only && !result.wrote {
+        let page = db.get_page(&result.id).await?;
+        return Err(SteepError::PageExists(
+            page.map_or(result.id, |page| page.title),
+        ));
+    }
     // A note written about an entity cites it, and a cited entity has earned
     // its Wiki page, as for an automatic note (`synthesis::distill`). Runs for
     // a merge too: the page that took the sources cites the entity as much.
