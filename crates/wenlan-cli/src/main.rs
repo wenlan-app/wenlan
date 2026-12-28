@@ -522,8 +522,9 @@ fn main() -> anyhow::Result<ExitCode> {
                     }
                 })
                 .or_else(|error| {
-                    match client::connect_failure_line(&error, &client::origin_host_from_env()) {
-                        // Not running: one plain line, never the transport error.
+                    match client::plain_line(&error, &client::origin_host_from_env()) {
+                        // Not running, or a full disk: one plain line, never
+                        // the system's own error.
                         Some(line) => {
                             eprintln!("Error: {line}");
                             Ok(ExitCode::FAILURE)
