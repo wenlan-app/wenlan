@@ -1437,8 +1437,8 @@ and wait for evidence that people need them.
   `the_handoff_that_makes_a_space_names_what_was_saved_outside_it`.
 - **UX-CHAT-24** `shipped` Asked where the work stands, an AI tool also gets
   what was saved in that Space after the handoff's summary was last changed,
-  newest first and at most five, and is told that the summary may be out of date
-  where they differ. Tests
+  newest first and at most five, and is told to check which is newer where they
+  differ. Tests
   `what_was_saved_after_the_summary_is_named_until_the_summary_changes`,
   `a_brief_names_what_was_saved_after_it`.
 

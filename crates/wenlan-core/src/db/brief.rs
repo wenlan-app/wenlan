@@ -422,7 +422,8 @@ const SAVED_SINCE_CHARS: usize = 240;
 impl MemoryDB {
     /// What was saved in the Space after the Brief's summary took its present
     /// words, newest first. The time of the Brief itself does not do: ticking
-    /// off one item moves it and leaves an old date in the summary. Left out
+    /// off one item moves it and leaves an old date in the summary. A Brief
+    /// with items only counts from its oldest item. Left out
     /// are what no longer holds, open questions, chat turns and Wenlan's own
     /// recaps.
     pub async fn saved_since_brief_summary(
@@ -436,15 +437,22 @@ impl MemoryDB {
             let conn = self.conn.lock().await;
             let mut rows = conn
                 .query(
-                    "SELECT MIN(h.created_at)
+                    "SELECT CASE WHEN trim(b.last_session_summary) = '' THEN
+                                (SELECT MIN(i.updated_at) FROM brief_items i
+                                  WHERE i.space_id = b.space_id)
+                            ELSE
+                                (SELECT MIN(h.created_at) FROM brief_history h
+                                  WHERE h.space_id = b.space_id
+                                    AND h.brief_version > COALESCE(
+                                        (SELECT MAX(older.brief_version)
+                                           FROM brief_history older
+                                          WHERE older.space_id = b.space_id
+                                            AND older.summary <> b.last_session_summary),
+                                        -1))
+                            END
                        FROM briefs b
                        JOIN spaces s ON s.id = b.space_id
-                       JOIN brief_history h ON h.space_id = b.space_id
-                      WHERE s.name = ?1 AND trim(b.last_session_summary) <> ''
-                        AND h.brief_version > COALESCE(
-                            (SELECT MAX(older.brief_version) FROM brief_history older
-                              WHERE older.space_id = b.space_id
-                                AND older.summary <> b.last_session_summary), -1)",
+                      WHERE s.name = ?1",
                     libsql::params![space_name],
                 )
                 .await

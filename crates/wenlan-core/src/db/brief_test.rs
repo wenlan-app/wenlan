@@ -1715,6 +1715,21 @@ async fn what_was_saved_after_the_summary_is_named_until_the_summary_changes() {
         expected
     );
 
+    // A handoff that gave items only has an old date in one of them.
+    {
+        let conn = db.conn.lock().await;
+        conn.execute_batch(
+            "UPDATE briefs SET last_session_summary = '';
+             UPDATE brief_items SET updated_at = 1000 WHERE text = 'Make the posters';",
+        )
+        .await
+        .unwrap();
+    }
+    assert_eq!(
+        named(db.saved_since_brief_summary("choir").await.unwrap()),
+        expected
+    );
+
     let version = db
         .get_brief_by_space_name("choir")
         .await

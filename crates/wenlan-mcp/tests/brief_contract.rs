@@ -298,7 +298,7 @@ async fn a_brief_names_what_was_saved_after_it() {
         .find("The concert is on 26 June (mem_new)")
         .expect(text);
     assert!(newer < text.find("Active (1)").expect(text), "{text}");
-    assert!(text.contains("may be out of date"), "{text}");
+    assert!(text.contains("check which is newer"), "{text}");
 }
 
 #[tokio::test]
@@ -426,8 +426,8 @@ async fn brief_says_how_many_notes_rely_on_code_that_changed() {
                 code_basis_pending: pending,
                 code_basis_pending_explained: false,
                 getting_started: None,
-saved_since: Vec::new(),
-}))
+                saved_since: Vec::new(),
+            }))
             .mount(&mock)
             .await;
         let result = make_server(&mock)

@@ -44,7 +44,7 @@ const LINK_ELSEWHERE_FOR_TOOLS: &str = "This link is already saved somewhere els
 
 /// Only a handoff makes a Space from an AI tool, so the tool is told that and
 /// the person's ways.
-const SPACE_UNKNOWN_FOR_TOOLS: &str = "No Space has that name, so nothing was saved. If you meant an existing one, use its exact name. If the user wants a new one, a handoff with that `space` makes it, and so does `wenlan spaces add \"NAME\"` in a terminal; then send this again. Leave space out only if the user agrees to save it outside any Space.";
+const SPACE_UNKNOWN_FOR_TOOLS: &str = "No Space has that name, so nothing was saved yet. If you meant an existing one, use its exact name. For a new one, call handoff with that `space`, which makes it (or `wenlan spaces add \"NAME\"` in a terminal), then send this again. If neither fits now, send this again without `space` so it isn't lost, and tell the user it is in no Space.";
 
 /// The fixed words an AI tool is told when `reason` is one of the refusals here.
 pub fn for_tools(reason: &str) -> Option<String> {

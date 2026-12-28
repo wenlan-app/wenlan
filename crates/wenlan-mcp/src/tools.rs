@@ -8837,7 +8837,7 @@ fn format_entity_ready_response(resp: CreateEntityResponse) -> String {
     text
 }
 
-const SAVED_SINCE_LEAD: &str = "Saved here after that was written, newest first. Where one of these differs, the text above and the items below may be out of date:\n";
+const SAVED_SINCE_LEAD: &str = "Saved here after that summary was written, newest first. Where one differs from it or from an item below, check which is newer before you rely on either:\n";
 
 fn append_write_receipt(
     text: &mut String,
