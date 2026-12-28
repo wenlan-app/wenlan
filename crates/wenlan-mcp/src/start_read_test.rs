@@ -96,7 +96,10 @@ async fn ux_hand_14_one_read_brings_rules_skills_and_current_work() {
     let work = got.current_work.as_ref().unwrap();
     assert_eq!(work.space.as_deref(), Some("work"));
     assert_eq!(work.last_session, "Drew the sidebar.");
-    assert_eq!(work.open[0], "Ship the sidebar. [gate: the review]");
+    assert_eq!(
+        work.open[0],
+        "brief_item_12: Ship the sidebar. [gate: the review]"
+    );
     assert_eq!((work.open.len(), work.more_open), (WORK_ITEMS, 2));
     assert!(got.not_read.is_empty());
     // Whole texts and places on disk stay one named read away.

@@ -9936,7 +9936,7 @@ impl WenlanMcpServer {
         self.read_research_dispute_impl(params).await
     }
     #[tool(
-        description = "Read personal rules. Name a shared, tool or read_when_needed layer; ask if unspecified. shared, once before the first task, also lists the other rules, the skills and the current work, by name. Local stdio only.",
+        description = "Read personal rules by layer: shared, tool or read_when_needed; ask if unspecified. shared also names other rules, skills and open work. Local stdio only.",
         annotations(
             title = "Read personal rules",
             read_only_hint = true,
@@ -10758,7 +10758,7 @@ const OWNER_WEB_CAPTURE: &str = "Save one thing Wenlan should keep for the user:
 /// follow yet (the person has no shared rules), and the tool guidance.
 const OWNER_RULES_POINTER: &str =
     " Use read_personal_rules to read the person's own working rules.";
-const OWNER_RULES_TOOLS: &str = " Before a task, call read_personal_rules (shared) once: it also lists other rules, skills and current work; read the fitting ones by name. Suggest edits via propose_personal_rules or save_skill; withdraw_skill takes yours back. ask_to_sync_rules asks the person; answer_rule_plan is theirs.";
+const OWNER_RULES_TOOLS: &str = " First, read_personal_rules: it lists skills; read_skill what fits. Suggest edits via propose_personal_rules or save_skill; withdraw_skill undoes yours. ask_to_sync_rules asks the person; answer_rule_plan is theirs.";
 /// First line when the person's rules ride along. Codex CLI 0.172.0 gives the
 /// model only the first line of the instructions, cut near 170 characters
 /// (measured 2026-12-09), so this is one line of at most
