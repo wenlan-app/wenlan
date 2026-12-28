@@ -524,7 +524,12 @@ const HydratedPageDraftEditor = forwardRef<PageDraftEditorHandle, HydratedEditor
         if (base) return live.content !== base.content || live.title.trim() !== base.title.trim();
         return !publishedPageRef.current && autosave.hasUnsaved(live);
       }, [autosave.hasUnsaved]),
-      useCallback(() => baseRef.current ? saveTypedSince() : autosave.flush(liveSnapshotRef.current), [autosave.flush, saveTypedSince]),
+      useCallback(async () => {
+        if (!baseRef.current) return autosave.flush(liveSnapshotRef.current);
+        await saveTypedSince();
+        // A tab put away can come back: that is not leaving the page.
+        leavingRef.current = false;
+      }, [autosave.flush, saveTypedSince]),
     );
 
     // Escape closes the inspector first, then leaves the draft.

@@ -359,3 +359,21 @@ it("opens the ordinary page once a refused name is corrected", async () => {
   expect(onPublished).toHaveBeenCalledTimes(1);
   expect(takePageHandover(id)).toMatchObject({ base: { version: 3 } });
 });
+
+it("still opens the ordinary page when the tab was put away in the middle of a word", async () => {
+  const { body, id, onPublished, page, publish, view } = await publishing();
+  vi.mocked(getPage).mockResolvedValue({ ...page, content: "Sow peas ㄓ", version: 3 });
+  fireEvent.compositionStart(body);
+  act(() => replaceDocument(view, "Sow peas ㄓ"));
+  await publish();
+  const hidden = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  fireEvent(document, new Event("visibilitychange"));
+  await pause();
+  expect(updatePage).toHaveBeenCalledTimes(1);
+  hidden.mockRestore();
+  act(() => replaceDocument(view, "Sow peas 中 and more"));
+  fireEvent.blur(body);
+  await pause();
+  expect(onPublished).toHaveBeenCalledTimes(1);
+  expect(takePageHandover(id)).toMatchObject({ document: "Sow peas 中 and more", base: { version: 3 } });
+});
