@@ -1562,11 +1562,8 @@ pub(crate) async fn re_distill_stale_pages(
         {
             continue;
         }
-        // Synthesis, citation verification, the fail-closed guard, and the
-        // atomic content+citations+changelog write all live in the ONE
-        // re-distill op (`refresh_page`); this loop just owns the staleness
-        // lifecycle. `refresh_page` reads the page's current sources (join
-        // table first) itself, so no per-site source assembly here.
+        // What is added or corrected, and when the page counts as up to date,
+        // is all decided there; this loop only goes through the pages.
         match crate::page_catch_up::catch_up(db, llm_ref, prompts, &page.id, knowledge_path).await {
             Ok(outcome) => {
                 if outcome.wrote {

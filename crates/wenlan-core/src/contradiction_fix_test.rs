@@ -456,6 +456,216 @@ async fn a_page_with_a_forgotten_source_stays_as_it_is_and_marked() {
     assert_eq!(after.stale_reason.as_deref(), Some("source_updated"));
 }
 
+/// The same with nothing else changed, and a decision about the same thing for
+/// the check to find: the forgotten sentence is still there after it.
+#[tokio::test]
+async fn a_page_with_only_a_forgotten_source_is_not_called_up_to_date() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    let text = "The banner says one brain for you.";
+    save(&db, "yes", text, "decision", None).await;
+    said_yes(&db, "yes").await;
+    db.test_primary_session()
+        .await
+        .execute(
+            "UPDATE memories SET supersede_mode = 'evicted' WHERE source_id = 'old'",
+            (),
+        )
+        .await
+        .unwrap();
+    db.set_page_stale("page_a", "source_updated").await.unwrap();
+
+    refresh(&db, NOTHING).await;
+
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(after.content, BODY);
+    assert_eq!(after.stale_reason.as_deref(), Some("source_updated"));
+}
+
+/// The person's own words are on the page: what a source adds still lands
+/// beside them, and is not a card for the whole page.
+#[tokio::test]
+async fn ux_hand_12_a_page_the_person_edited_gets_what_its_source_adds() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    db.test_primary_session()
+        .await
+        .execute("UPDATE pages SET user_edited = 1 WHERE id = 'page_a'", ())
+        .await
+        .unwrap();
+    let text = "The banner says the living library. The new banner is blue.";
+    db.update_memory("old", text).await.unwrap();
+    db.age_memories(60).await;
+
+    refresh(&db, NOTHING).await;
+
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(after.content.replacen(ADDED, "", 1), BODY);
+    assert_ne!(after.content, BODY);
+    assert_eq!(after.stale_reason, None);
+    let cards = db.list_pending_revisions(10).await.unwrap();
+    assert!(cards.is_empty(), "{cards:?}");
+}
+
+/// Answers nothing usable when asked what to add, and counts how often.
+struct AddsNothingUsable(Arc<dyn LlmProvider>, Arc<Mutex<usize>>);
+
+#[async_trait]
+impl LlmProvider for AddsNothingUsable {
+    async fn generate(&self, request: LlmRequest) -> Result<String, LlmError> {
+        if request.label.as_deref() != Some("add_to_page") {
+            return self.0.generate(request).await;
+        }
+        *self.1.lock().unwrap() += 1;
+        Ok(String::new())
+    }
+    fn is_available(&self) -> bool {
+        true
+    }
+    fn name(&self) -> &str {
+        "adds nothing usable"
+    }
+    fn backend(&self) -> LlmBackend {
+        self.0.backend()
+    }
+    fn corrects_sentences(&self) -> bool {
+        true
+    }
+}
+
+/// What a source adds did not get onto the page: it stays marked, and the
+/// model is not asked the same again at every turn.
+#[tokio::test]
+async fn a_page_that_could_not_take_the_news_is_not_called_up_to_date() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    let text = "The banner says the living library. The new banner is blue.";
+    db.update_memory("old", text).await.unwrap();
+    db.age_memories(60).await;
+    let asked = Arc::new(Mutex::new(0));
+
+    refresh_as(&db, NOTHING, |model| {
+        Arc::new(AddsNothingUsable(model, asked.clone()))
+    })
+    .await;
+
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(after.content, BODY);
+    assert_eq!(after.stale_reason.as_deref(), Some("source_updated"));
+    assert_eq!(*asked.lock().unwrap(), 1);
+}
+
+/// A decision that took the place of one this page never had: there is no old
+/// answer on it to correct, so its text has to be added.
+#[tokio::test]
+async fn ux_hand_12_a_decision_put_on_a_page_that_never_had_the_old_one_is_added() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    save(&db, "red", "The new banner is red.", "decision", None).await;
+    let text = "The new banner is blue.";
+    save(&db, "blue", text, "decision", Some("red")).await;
+    db.link_page_source("page_a", "blue", "steep_attach")
+        .await
+        .unwrap();
+
+    refresh(&db, NOTHING).await;
+
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(
+        after
+            .content
+            .replacen("\n\nThe new banner is blue [2].", "", 1),
+        BODY
+    );
+    assert_ne!(after.content, BODY);
+    assert_eq!(after.stale_reason, None);
+}
+
+/// Fails for every page but the one that says "Good".
+struct FailsBut(Arc<dyn LlmProvider>, bool);
+
+#[async_trait]
+impl LlmProvider for FailsBut {
+    async fn generate(&self, request: LlmRequest) -> Result<String, LlmError> {
+        if !request.user_prompt.contains("Good") {
+            return Err(LlmError::InferenceFailed("rate limited".into()));
+        }
+        self.0.generate(request).await
+    }
+    fn is_available(&self) -> bool {
+        true
+    }
+    fn name(&self) -> &str {
+        "fails but for one"
+    }
+    fn backend(&self) -> LlmBackend {
+        self.0.backend()
+    }
+    fn corrects_sentences(&self) -> bool {
+        self.1
+    }
+}
+
+/// Pages whose turn keeps failing do not hold up the next one.
+#[tokio::test]
+async fn a_page_that_keeps_failing_does_not_hold_up_the_next() {
+    for corrects in [true, false] {
+        let (db, _dir) = test_db().await;
+        page(&db).await;
+        let then = (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339();
+        let said = format!("{BODY}\nGood.\n");
+        for (id, body) in [("page_b", BODY), ("page_c", said.as_str())] {
+            let sources = ["old"];
+            db.insert_page(id, id, None, body, None, Some("wenlan"), &sources, &then)
+                .await
+                .unwrap();
+        }
+        save(&db, "one", "The new banner is blue.", "fact", None).await;
+        for id in ["page_a", "page_b", "page_c"] {
+            db.link_page_source(id, "one", "steep_attach")
+                .await
+                .unwrap();
+        }
+
+        refresh_as(&db, NOTHING, |model| Arc::new(FailsBut(model, corrects))).await;
+
+        let good = db.get_page("page_c").await.unwrap().unwrap();
+        let added = "\n\nThe new banner is blue [2].";
+        assert_eq!(
+            good.content.replacen(added, "", 1),
+            said,
+            "corrects: {corrects}"
+        );
+        assert_ne!(good.content, said);
+        assert_eq!(good.stale_reason, None);
+        let bad = db.get_page("page_b").await.unwrap().unwrap();
+        assert_eq!(bad.content, BODY);
+        assert_eq!(bad.stale_reason.as_deref(), Some("source_updated"));
+    }
+}
+
+/// Something changed and nothing shows what: only a reader can tell.
+#[tokio::test]
+async fn a_page_whose_change_cannot_be_found_is_not_called_up_to_date() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    db.test_primary_session()
+        .await
+        .execute(
+            "UPDATE pages SET stale_reason = 'source_updated', sources_updated_count = 1
+              WHERE id = 'page_a'",
+            (),
+        )
+        .await
+        .unwrap();
+
+    refresh(&db, NOTHING).await;
+
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(after.content, BODY);
+    assert_eq!(after.stale_reason.as_deref(), Some("source_updated"));
+}
+
 #[tokio::test]
 async fn ux_hand_7_an_edited_source_leaves_the_page_to_an_ai_tool_when_the_model_may_not_correct_it(
 ) {
@@ -603,8 +813,6 @@ async fn ux_hand_7_a_yes_to_an_older_decision_still_reaches_the_pages_close_to_i
 async fn a_model_on_this_computer_is_shown_a_long_page_in_parts() {
     let (db, _dir) = test_db().await;
     page(&db).await;
-    let text = "The banner says one brain for you.";
-    save(&db, "new", text, "decision", Some("old")).await;
     let long: String = (0..60)
         .map(|n| format!("Line {n} says {}.\n\n", "more ".repeat(20)))
         .collect();
@@ -618,14 +826,13 @@ async fn a_model_on_this_computer_is_shown_a_long_page_in_parts() {
         &long,
         None,
         Some("wenlan"),
-        &["new"],
+        &["old"],
         &then,
     )
     .await
     .unwrap();
-    db.set_page_stale("page_long", "source_updated")
-        .await
-        .unwrap();
+    let text = "The banner says one brain for you.";
+    save(&db, "new", text, "decision", Some("old")).await;
     let stale = db.get_page("page_long").await.unwrap().unwrap();
     let model = Model {
         reply: NOTHING,
@@ -1021,10 +1228,13 @@ async fn a_refused_page_is_checked_against_an_edited_source_too() {
         text: "Teams come first.".into(),
         replaced: None,
     }];
-    super::settle_page(&db, "page_a", &also, &model, None)
-        .await
-        .unwrap()
-        .unwrap();
+    // What it adds first, then the check.
+    for _ in 0..2 {
+        super::settle_page(&db, "page_a", &also, &model, None)
+            .await
+            .unwrap()
+            .unwrap();
+    }
     let checks = model.checks.lock().unwrap();
     assert!(
         checks[0].contains("The banner says a library."),

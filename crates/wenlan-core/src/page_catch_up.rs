@@ -26,16 +26,72 @@ use crate::prompts::PromptRegistry;
 use crate::synthesis::distill::{fits_page_update, refresh_page, RefreshOutcome, RefreshReason};
 use wenlan_types::requests::UpdatePageRequest;
 
-/// By page, the sources whose text was offered to it since it was last up to
-/// date, as [`Offered`].
+/// By page, the sources whose text was offered to it, as [`Offered`]. It is
+/// kept when the page is up to date: a passage someone took out again by
+/// restoring an earlier version is not added a second time.
 const OFFERED_KEY: &str = "page_catch_up_offered_v1:";
 
+/// Each source as [`SourceToAdd::version_key`], so one edited again is offered
+/// again.
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 struct Offered {
-    /// Each as [`version_key`], so one edited again is offered again.
     sources: Vec<String>,
-    /// Whether one could not be added: the page is not up to date then.
-    left: bool,
+    /// Those of them that could not be added: the page is not up to date while
+    /// one is among what changed.
+    refused: Vec<String>,
+}
+
+async fn offered(db: &MemoryDB, page_id: &str) -> Result<Offered, WenlanError> {
+    Ok(db
+        .get_app_metadata(&format!("{OFFERED_KEY}{page_id}"))
+        .await?
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default())
+}
+
+/// What is left of the news for a page.
+pub(crate) struct News<'a> {
+    /// The next source to offer to it.
+    pub(crate) next: Option<&'a SourceToAdd>,
+    /// Whether one could not be added.
+    pub(crate) refused: bool,
+}
+
+pub(crate) async fn news<'a>(
+    db: &MemoryDB,
+    page_id: &str,
+    to_add: &'a [SourceToAdd],
+) -> Result<News<'a>, WenlanError> {
+    let offered = offered(db, page_id).await?;
+    let among = |list: &[String], source: &SourceToAdd| list.contains(&source.version_key());
+    Ok(News {
+        next: to_add.iter().find(|s| !among(&offered.sources, s)),
+        refused: to_add.iter().any(|s| among(&offered.refused, s)),
+    })
+}
+
+/// Offer `source` to the page and remember that.
+pub(crate) async fn add_next(
+    db: &MemoryDB,
+    llm: &dyn LlmProvider,
+    prompts: &PromptRegistry,
+    page: &Page,
+    source: &SourceToAdd,
+    fence: &crate::db::PageFence,
+    knowledge_path: Option<&std::path::Path>,
+) -> Result<Added, WenlanError> {
+    let added = add(db, llm, prompts, page, source, fence, knowledge_path).await?;
+    if added != Added::Moved {
+        let mut offered = offered(db, &page.id).await?;
+        offered.sources.push(source.version_key());
+        if added == Added::Refused {
+            offered.refused.push(source.version_key());
+        }
+        let key = format!("{OFFERED_KEY}{}", page.id);
+        db.set_app_metadata(&key, &serde_json::to_string(&offered)?)
+            .await?;
+    }
+    Ok(added)
 }
 
 /// One turn for an outdated page; the caller holds it. `reading` says there is
@@ -67,19 +123,21 @@ pub(crate) async fn catch_up(
         return Ok(nothing());
     }
 
+    let corrects = llm.corrects_sentences();
+    if corrects {
+        let settle = settle_changed_page(db, page_id, llm.as_ref(), knowledge_path);
+        if let Some(report) = Box::pin(settle).await? {
+            return Ok(RefreshOutcome {
+                wrote: report.did_something(),
+                reading: !report.did_something(),
+                ..nothing()
+            });
+        }
+    }
     let changed = changed_sources(db, &page).await?;
-    let key = format!("{OFFERED_KEY}{page_id}");
-    let mut offered: Offered = db
-        .get_app_metadata(&key)
-        .await?
-        .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_default();
-    let next = changed
-        .to_add
-        .iter()
-        .find(|source| !offered.sources.contains(&source.version_key()));
-    if let Some(source) = next {
-        let added = add(
+    let news = news(db, page_id, &changed.to_add).await?;
+    if let Some(source) = news.next {
+        let added = add_next(
             db,
             llm.as_ref(),
             prompts,
@@ -89,41 +147,14 @@ pub(crate) async fn catch_up(
             knowledge_path,
         )
         .await?;
-        if added == Added::Moved {
-            return Ok(nothing());
-        }
-        offered.sources.push(source.version_key());
-        offered.left |= added == Added::Refused;
-        db.set_app_metadata(&key, &serde_json::to_string(&offered)?)
-            .await?;
         return Ok(RefreshOutcome {
             wrote: added == Added::Wrote,
-            reading: added != Added::Wrote,
+            reading: matches!(added, Added::Nothing | Added::Refused),
             ..nothing()
         });
     }
-
-    let corrects = llm.corrects_sentences();
-    if corrects && !offered.left && !changed.points.is_empty() {
-        if let Some(report) = Box::pin(settle_changed_page(
-            db,
-            page_id,
-            llm.as_ref(),
-            knowledge_path,
-        ))
-        .await?
-        {
-            return Ok(RefreshOutcome {
-                wrote: report.did_something(),
-                acknowledged: !report.did_something(),
-                ..nothing()
-            });
-        }
-    }
-    let settled = !offered.left
-        && !changed.gone
-        && !changed.unreadable
-        && !changed.documents
+    let settled = !news.refused
+        && !changed.incomplete()
         && !db.page_has_basis(page_id).await?
         && (corrects || !changed.edited);
     if settled {
@@ -132,15 +163,10 @@ pub(crate) async fn catch_up(
         if let Some(path) = knowledge_path {
             crate::post_write::project_latest_page(db, page_id, path).await;
         }
-        db.set_app_metadata(&key, "").await?;
         return Ok(RefreshOutcome {
             acknowledged: true,
             ..nothing()
         });
-    }
-    if offered.left {
-        // Offered once more when a source changes next.
-        db.set_app_metadata(&key, "").await?;
     }
     db.set_page_refresh_blocked_reason_at_fence(page_id, HELD, &fence)
         .await?;
@@ -161,6 +187,8 @@ pub(crate) struct SourceToAdd {
     pub(crate) id: String,
     pub(crate) text: String,
     pub(crate) last_modified: i64,
+    /// Saved in the second the page was written, so it may be in it already.
+    pub(crate) maybe_unchanged: bool,
 }
 
 impl SourceToAdd {
@@ -170,11 +198,11 @@ impl SourceToAdd {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum Added {
+pub(crate) enum Added {
     Wrote,
     /// The page says all of it already, or it is about something else.
     Nothing,
-    /// The model gave nothing that can be used.
+    /// The model gave nothing that can be used, or the page takes nothing now.
     Refused,
     /// The page changed meanwhile.
     Moved,
@@ -226,7 +254,9 @@ async fn add(
         UpdatePageRequest {
             content,
             source_memory_ids: page.source_memory_ids.clone(),
-            expected_version: None,
+            // The exact page it was written for, so it lands on one the person
+            // edited too.
+            expected_version: Some(page.version),
             caller_id: None,
             operation_id: None,
         },
@@ -239,7 +269,9 @@ async fn add(
     .await;
     match written {
         Ok(result) if result.wrote => Ok(Added::Wrote),
+        Ok(result) if result.gated => Ok(Added::Refused),
         Ok(_) => Ok(Added::Moved),
+        Err(WenlanError::Conflict(_)) => Ok(Added::Moved),
         Err(WenlanError::Validation(why)) => {
             log::warn!("[catch-up] page {} stays as it is: {why}", page.id);
             Ok(Added::Refused)
