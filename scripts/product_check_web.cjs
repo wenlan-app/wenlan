@@ -73,6 +73,15 @@ async function look(page) {
 // says so, so it also needs a tile or a line in their place. All waits share ten minutes, and
 // a screen that ran out once gets a short wait, so a slow library cannot use up the night.
 const stuck = new Set();
+// Requests with no answer yet. A part of a screen can stay out until its answer is there, and
+// "networkidle" is over after the first page load: it does not wait for a screen opened later.
+const unanswered = new Set();
+function follow(page) {
+  page.on("request", (r) => unanswered.add(r));
+  for (const end of ["requestfinished", "requestfailed"]) page.on(end, (r) => unanswered.delete(r));
+  // A reload drops what the old page asked for, and nothing says so.
+  page.on("framenavigated", (f) => f === page.mainFrame() && unanswered.clear());
+}
 let patience = 600000;
 async function settled(page, what) {
   const start = Date.now();
@@ -95,7 +104,7 @@ async function settled(page, what) {
         .map((e) => ({ text: (e.innerText || "").trim(), status: e.matches("[role=status], .spaces-state") }));
       return { busy, lines };
     }, what === "Skills");
-    const waiting = seen.busy || seen.lines.some((l) => says(l.text, l.status) === "waiting");
+    const waiting = unanswered.size > 0 || seen.busy || seen.lines.some((l) => says(l.text, l.status) === "waiting");
     failed = seen.lines.find((l) => says(l.text, l.status) === "failed");
     calm = waiting ? 0 : calm + 1;
   }
@@ -173,6 +182,7 @@ function anotherBrowser() {
   const out = { screens: [], skills: null, recent: null };
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    follow(page);
     await page.goto(url);
     await page.waitForLoadState("networkidle", { timeout: 30000 }).catch(() => {});
     const shot = async (n) => shots && page.screenshot({ path: path.join(shots, n + ".png") });
