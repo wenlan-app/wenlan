@@ -446,7 +446,11 @@ and wait for evidence that people need them.
   `import_pending_refuses_symlink_files_and_archive_directories`.
 - **UX-HAND-7** `shipped` A handoff changes the Brief only. It does not write a
   memory, a page, any AI tool's memory files, or `AGENTS.md`. Pages stay
-  current another way, and nobody has to start it. A settled decision is one
+  current another way, and nobody has to start it. When a source of a page
+  changes, Wenlan by itself does not write that page anew (UX-HAND-12 names the
+  two exceptions): it changes only what the source now contradicts, and adds
+  what is new as in UX-HAND-12. With automatic organizing off nothing is added
+  by itself, and the page stays marked. A settled decision is one
   that replaced an earlier memory, or one the person said yes to (confirmed, or
   saved with their own words); words that only look alike never count, and
   something only considered changes nothing. Wenlan checks it against the pages
@@ -456,10 +460,13 @@ and wait for evidence that people need them.
   change needs a new sentence, and must quote the words it corrects and the words
   of the decision that say otherwise. Only Claude, or the person's own Claude Code
   or Codex, makes these changes. A model on this computer or behind an address of
-  the person's own changes none: a page outdated only because a decision it cites
-  was replaced then stays as it is, marked, until the person runs Steep in an AI
-  tool. A change someone undid is not made again for
-  the same decision. Wenlan does this check before it rewrites other outdated pages. A page whose
+  the person's own changes none: the sentences of a page with a source that was
+  replaced or edited then stay as they are, and the page stays marked, until
+  the person runs Steep in an AI tool. So does a page with a source that is gone or cannot be read, a changed
+  file beside other sources, or news that could not be added, and one that
+  follows another page: a page is called up to date only when all of that is
+  settled. A change someone undid is not made again for
+  the same decision. Wenlan does this check before it turns to other outdated pages. A page whose
   whole update was refused catches up the same way. At night Wenlan also checks
   the pages a session read through recall. Which sentences change and which
   only get a proposal: UX-WHO-2. A replacement that waits for the person's OK
@@ -478,7 +485,9 @@ and wait for evidence that people need them.
   `ux_hand_7_a_corrected_sentence_cites_a_decision_new_to_the_page`,
   `ux_hand_7_a_change_that_was_undone_is_not_made_again`,
   `ux_hand_7_a_stuck_page_catches_up_with_a_decision_it_never_cited`,
-  `ux_hand_7_a_long_page_is_checked_over_several_turns` and
+  `ux_hand_7_a_long_page_is_checked_over_several_turns`,
+  `ux_hand_7_an_edited_source_changes_only_the_sentence_it_contradicts`,
+  `ux_hand_7_an_edited_source_leaves_the_page_to_an_ai_tool_when_the_model_may_not_correct_it` and
   `ux_hand_7_only_a_settled_decision_reaches_the_pages_close_to_it`; the
   project-file test bounds the offline write to the one handoff file.
   原文：「Yes」（2026-12-24 18:03Z，回答：把三個缺口當作 0.24.3 之後那一版的目標，第二項「Any saved decision fixes just the sentences it contradicts」）
@@ -529,13 +538,36 @@ and wait for evidence that people need them.
 - **UX-HAND-12** `shipped` When a new memory joins a page Wenlan wrote, Wenlan
   only adds text: a short passage that cites that memory, after the paragraph it
   fits best. Every sentence, heading and source mark the page had stays as it
-  was, whichever AI writes. The passage is in the memory's language. A
+  was. The passage is in the memory's language. A
   memory the page already covers, or one that is about something else, should
-  change nothing (a small model still lets one in now and then, with its
-  source), and an answer the memory does not back is not used. A newer
-  decision that contradicts a sentence is UX-HAND-7's work. Tests
+  change nothing, and an answer the memory does not back is not used. A model
+  that is not Claude (on this computer, or at the person's own address) cannot
+  tell well enough what belongs on a page, so by itself it adds nothing to one, puts no
+  source on it and does not write one again whose code changed: it writes new pages, a page whose source changed stays whole and says that
+  an AI tool can update it, one whose code changed is offered to the next AI
+  tool that steeps, and what belongs on a page that exists is listed
+  under "Not written yet" and offered to the next AI tool that steeps. A newer
+  decision that contradicts a sentence is UX-HAND-7's work. The same holds for
+  a memory put on a page later by Wenlan, an AI tool or a person, and for what
+  an edited one says that is new, on a page the person edited too; every source
+  stays on the page. Two pages are
+  still written anew without anyone asking: one made from files alone, which
+  follows them, and never with a version shorter than the page; and a locked
+  one, where the result is only a card. Tests
   `ux_hand_12_a_new_memory_only_adds_text_and_every_citation_keeps_its_source`,
-  `ux_hand_12_a_memory_with_nothing_new_or_off_the_subject_leaves_the_page` and
+  `ux_hand_12_a_memory_with_nothing_new_or_off_the_subject_leaves_the_page`,
+  `ux_hand_12_memories_put_on_a_page_only_add_to_it`,
+  `ux_hand_12_closeness_puts_nothing_on_a_page_unless_the_model_may_judge`,
+  `ux_hand_12_a_new_page_on_a_subject_that_has_one_changes_nothing`,
+  `ux_hand_12_a_page_that_has_some_of_the_memories_gets_the_rest_only_from_a_model_that_may_judge`,
+  `ux_hand_12_a_model_that_may_not_judge_a_page_does_not_rewrite_it_for_changed_code`,
+  `ux_hand_12_a_page_the_person_edited_gets_what_its_source_adds`,
+  `ux_hand_12_a_decision_put_on_a_page_that_never_had_the_old_one_is_added`,
+  `ux_hand_12_a_model_that_may_not_judge_a_page_leaves_it_as_it_is`,
+  `ux_hand_12_a_model_that_may_not_judge_a_page_puts_nothing_on_it`,
+  `ux_hand_12_a_model_that_may_not_judge_a_page_does_not_grow_it`,
+  `UX-HAND-12: a page only an AI tool can update says so, and is not called failed`,
+  `a_page_with_a_forgotten_source_stays_as_it_is_and_marked` and
   `grow_page_keeps_every_byte_the_page_had`.
 
 ## Home
@@ -1772,7 +1804,9 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   nothing. No file is ever moved, copied or changed.
 - **UX-MATERIAL-4** `shipped` The same works from an AI tool and the terminal on
   this computer (`page_files`, `wenlan pages files`). A tool connected from
-  elsewhere hears nothing about files on this computer.
+  elsewhere hears nothing about files on this computer: in a page it reads, the
+  files have names and no folders, and a page it writes back keeps their paths.
+  The repository of code a page relies on is named the same way.
 
 ## A page's look
 

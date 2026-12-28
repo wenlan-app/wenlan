@@ -7,6 +7,7 @@ pub mod plan_answer;
 mod query_output;
 pub mod self_update_check;
 pub mod serve;
+mod short_paths;
 pub mod stdio;
 pub mod token;
 pub mod tools;
