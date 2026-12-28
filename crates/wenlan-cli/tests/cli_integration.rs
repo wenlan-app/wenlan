@@ -1814,6 +1814,33 @@ fn ux_cli_6_setup_connects_every_ai_tool_it_finds_and_says_what_to_try() {
     assert!(calls.contains("codex\tmcp\tadd\twenlan"), "{calls}");
 }
 
+/// Setup is also the update, so it runs many times: a folder that is already
+/// connected ends the talk about bringing one in.
+#[cfg(unix)]
+#[test]
+fn ux_cli_6_setup_does_not_ask_for_a_folder_again() {
+    for (sources, offered) in [("[]", true), (NOTES_SOURCE, false)] {
+        let runtime = IsolatedRuntime::new();
+        let health = serde_json::json!({"status":"ok","db_initialized":true,"version":"99.0.0"});
+        let mut routes = vec![("GET /api/health", health.to_string()); 12];
+        routes.push(("GET /api/sources", sources.into()));
+        let (host, _requests) = common::spawn_stub(routes);
+        let output = cli_with_isolated_runtime(&runtime)
+            .env("PATH", only_fake_tools_on_path(&runtime))
+            .env("WENLAN_HOST", host)
+            .args(["setup", "--finish"])
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(said.contains("wenlan sources add"), offered, "{said}");
+    }
+}
+
+#[cfg(unix)]
+const NOTES_SOURCE: &str =
+    r#"[{"id":"directory-notes","source_type":"directory","path":"/notes","last_sync":null}]"#;
+
 #[cfg(unix)]
 #[test]
 fn ux_cli_6_setup_leaves_a_tool_that_has_the_wenlan_plugin_alone() {

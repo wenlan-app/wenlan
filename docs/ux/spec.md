@@ -5982,6 +5982,8 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
   saved or started because the disk is full, the terminal and the AI tools say
   the disk is full and to free some space. A command other tools have and
   Wenlan does not (`update`, `logs`, `save`) names the one that does it.
+  `wenlan sources list` names the connected folders and what is wrong with one
+  that cannot be read.
   `wenlan status` and `wenlan doctor` say when the settings file is damaged,
   which file it is, and when search works by exact words only because its model
   is missing. Tests `connect_errors_are_one_plain_line_across_cli_commands`,
@@ -5994,6 +5996,7 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
   `ux_cli_4_a_command_wenlan_does_not_have_names_the_one_that_does_it`,
   `ux_cli_4_a_damaged_settings_file_is_named`,
   `ux_cli_4_status_says_when_search_has_no_model`,
+  `ux_cli_4_connected_folders_are_listed_with_what_is_wrong`,
   `ux_cli_4_another_program_on_the_port_is_named_and_a_capture_is_kept` and
   `ux_cli_4_a_refusal_from_another_program_is_not_called_wenlans`.
   原文：「要讓體驗簡潔易懂」（2026-11-16 08:23Z）。
@@ -6012,7 +6015,8 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
 - **UX-CLI-6** `shipped` One command sets Wenlan up. `wenlan setup` (and
   `npx wenlan setup`) writes the settings, connects every AI tool it finds on
   this computer without asking, asks once whether to bring a folder in (Enter
-  skips), and says what to try; the one thing left by hand is restarting the
+  skips; not asked again once a folder is connected, test
+  `ux_cli_6_setup_does_not_ask_for_a_folder_again`), and says what to try; the one thing left by hand is restarting the
   AI tools. A tool that already has Wenlan, through its plugin or an earlier
   run, is left as it is. Running it again keeps a saved key, local model and
   Steep choice; `keys clear`, `models clear` and `steep disable` drop them. Test
