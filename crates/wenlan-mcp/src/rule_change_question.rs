@@ -66,24 +66,30 @@ pub(crate) fn one_hand_edit(before: &str, after: &str) -> Option<String> {
     let [placed] = edits.as_slice() else {
         return None;
     };
+    // Said without its bullet, it must still be the only line that reads so.
+    if let Edit::Remove(was) | Edit::Reword { was, .. } = &placed.edit {
+        let reads_so = |line: &&str| line.trim_end().ends_with(was.trim());
+        if before.lines().filter(reads_so).count() != 1 {
+            return None;
+        }
+    }
     let place = match placed.place {
         "" => String::new(),
         place => format!(", under {place}"),
     };
     let said = match &placed.edit {
         Edit::Remove(text) => format!("It removes{place}: “{text}”"),
-        // The line above it can be long, so the last one is named by that.
-        Edit::Add { text, .. } if last_line(after) == Some(text) => {
+        // The line above it can be long: straight after all the rest, it is
+        // named by that alone.
+        Edit::Add { text, .. }
+            if after.trim_end() == format!("{}\n{}", before.trim_end(), text.trim_end()) =>
+        {
             format!("It adds at the end{place}: “{text}”")
         }
         Edit::Add { text, spot } => format!("It adds{place}, {spot}: “{text}”"),
         Edit::Reword { was, now } => format!("It changes{place}: “{was}” to “{now}”"),
     };
     (!placed.holds_quotes() && !names_a_path(&said)).then_some(said)
-}
-
-fn last_line(text: &str) -> Option<&str> {
-    text.lines().rfind(|line| !line.trim().is_empty())
 }
 
 /// One rule as the person decides on it.

@@ -1287,7 +1287,7 @@ and wait for evidence that people need them.
   longer form above is for an AI tool whose box shows it whole, and none is
   known yet. This holds for every box: the sync offer, skills,
   rule-file reviews and memories on hold. A hand edit of one rule in a tool's own
-  file is said in one line, which the box wraps ("Codex's rules file was changed
+  file whose line by line form is too long is said in one line, which the box wraps ("Codex's rules file was changed
   outside Wenlan. It adds at the end: “…”"). In every box the person picks the
   answer in the form, and it starts on the one that changes nothing ("Not now",
   "Leave it waiting" or "Later"), so Enter alone changes nothing. After a yes

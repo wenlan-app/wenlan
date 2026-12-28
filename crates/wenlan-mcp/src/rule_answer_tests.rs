@@ -1647,6 +1647,15 @@ async fn ux_chat_19_a_hand_edit_of_one_rule_fits_the_box() {
          “- Reply in English.”: “- Run the tests before every commit.” If you keep it in Codex only, \
          Wenlan stops updating that tool's rules file. Only you can answer this."
     );
+    // A second copy of the last rule, higher up, was not added at the end.
+    assert!(hand_edit_question(
+        "# Code\n- Be brief.\n# Docs\n- Use tabs.\n",
+        "# Code\n- Be brief.\n- Use tabs.\n# Docs\n- Use tabs.\n",
+        false
+    )
+    .await
+    .unwrap()
+    .contains("It adds, under # Code, after “- Be brief.”: “- Use tabs.”"));
     let reworded = rules.replace("Use tabs", "Use spaces");
     assert!(hand_edit_question(rules, &reworded, false)
         .await
@@ -1671,4 +1680,10 @@ async fn ux_chat_19_a_hand_edit_of_one_rule_fits_the_box() {
         let asked = hand_edit_question(rules, &hidden, false).await;
         assert_eq!(asked, None);
     }
+    // Without its bullet, two rules read the same.
+    let twins = format!("{rules}* Use tabs.\n");
+    assert_eq!(
+        hand_edit_question(&twins, &rules.replace("- Use", "* Use"), true).await,
+        None
+    );
 }
