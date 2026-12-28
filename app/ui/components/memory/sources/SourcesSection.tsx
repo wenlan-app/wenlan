@@ -36,11 +36,12 @@ export default function SourcesSection({ onQuickChats }: { onQuickChats?: () => 
   const aiMemory = useQuery({ queryKey: ["aiMemoryImport"], queryFn: getAiMemoryImport, retry: false });
   const aiOn = aiMemory.data?.import != null;
 
-  const { data: sources = [] } = useQuery({
+  const sourcesQuery = useQuery({
     queryKey: ["registeredSources"],
     queryFn: listRegisteredSources,
     refetchInterval: 10_000,
   });
+  const sources = sourcesQuery.data ?? [];
 
   const syncMutation = useMutation({
     mutationFn: (id: string) => syncRegisteredSource(id),
@@ -107,7 +108,16 @@ export default function SourcesSection({ onQuickChats }: { onQuickChats?: () => 
     <section className="space-y-3">
       {/* A folder added here finishes like every other import. */}
       <FolderImportOrganize />
-      {sources.length === 0 && !aiOn ? (
+      {/* Not read yet is not the same as none: only a list that came back empty
+          offers to add the first source. */}
+      {!sourcesQuery.data ? (
+        sourcesQuery.isError ? (
+          <div role="alert" className="flex items-center gap-3 text-sm text-[var(--mem-text-secondary)]">
+            <span>{t("settings.sources.loadFailed")}</span>
+            <Button onClick={() => void sourcesQuery.refetch()}>{t("pageDetail.retry")}</Button>
+          </div>
+        ) : null
+      ) : sources.length === 0 && !aiOn ? (
         <div className="space-y-2">
           <div className="rounded-[var(--mem-radius-lg)] border border-dashed border-[var(--mem-border)] p-8 text-center">
             <p className="text-sm text-[var(--mem-text-secondary)] mb-3">
