@@ -2,7 +2,7 @@
 //! `steep(action="check")`: this conversation says which sentences of the
 //! person's pages something they settled since contradicts (UX-HAND-9).
 use super::ai_memory_tool::trusted;
-use super::WenlanMcpServer;
+use super::{TransportMode, WenlanMcpServer};
 use crate::client::{WenlanClient, WenlanError};
 use rmcp::model::{CallToolResult, ContentBlock};
 use wenlan_types::ai_memory_import::{
@@ -119,9 +119,16 @@ impl WenlanMcpServer {
         session: Option<&str>,
     ) -> CallToolResult {
         if !trusted(self) {
-            return CallToolResult::error(vec![ContentBlock::text(
-                "Only a Claude Code or Codex conversation on this computer that is not limited to one Space checks the user's pages. Nothing was changed.",
-            )]);
+            // Over the web, claim and commit are refused as well.
+            let instead = match self.transport {
+                TransportMode::Stdio => {
+                    " To bring a waiting page up to date from here, use list, claim and commit instead."
+                }
+                TransportMode::Http => "",
+            };
+            return CallToolResult::error(vec![ContentBlock::text(format!(
+                "Only a Claude Code or Codex conversation on this computer that is not limited to one Space checks the user's pages. Nothing was changed.{instead}"
+            ))]);
         }
         let request = AiMemorySessionRequest {
             answer: token
