@@ -2107,7 +2107,7 @@ pub struct ProposeNoteChangeParams {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct AttachFileParams {
     #[schemars(
-        description = "Absolute path of an image (png, jpg, gif, webp, svg, avif, heic) or video (mp4, m4v, mov, webm) on this computer."
+        description = "Absolute path of an image (png, jpg, gif, webp, svg, avif, heic) video (mp4, m4v, mov, webm) or sound (mp3, m4a, wav, flac, ogg, aac) on this computer."
     )]
     pub path: String,
     #[schemars(
@@ -2764,10 +2764,10 @@ fn format_attach_file_success(resp: &wenlan_types::responses::AttachFileResponse
 
 fn attach_file_refusal(code: &str) -> String {
     let reason = match code {
-        "attachment_type_unsupported" => "only images (png, jpg, gif, webp, svg, avif, heic) and videos (mp4, m4v, mov, webm) can be attached",
-        "attachment_content_mismatch" => "the file's contents are not the image or video its name says",
+        "attachment_type_unsupported" => "only images (png, jpg, gif, webp, svg, avif, heic), videos (mp4, m4v, mov, webm) and sounds (mp3, m4a, wav, flac, ogg, aac) can be attached",
+        "attachment_content_mismatch" => "the file's contents are not the image, video or sound its name says",
         "attachment_not_found" => "no file at that path",
-        "attachment_too_large" => "the file is too large (images up to 50 MB, videos up to 2 GB)",
+        "attachment_too_large" => "the file is too large (images up to 50 MB, videos and sounds up to 2 GB)",
         "attachment_empty" => "the file is empty",
         "attachment_not_a_file" => "the path is not a file",
         "attachment_path_not_absolute" => "the path must be absolute",
@@ -7584,8 +7584,6 @@ impl WenlanMcpServer {
                     })?,
                 );
             }
-            // Images and videos the page shows. A local tool gets each file's
-            // path so it can open the file itself.
             let to_check = self
                 .page_files_to_check(&client, page_id, &page.page.page.content)
                 .await;
@@ -7608,6 +7606,8 @@ impl WenlanMcpServer {
                     }),
                 );
             }
+            // Images, videos and sounds the page shows. A local tool gets each
+            // file's path so it can open the file itself.
             let attachments = self
                 .page_attachments(&client, &page.page.page.content)
                 .await;
@@ -8958,7 +8958,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Copy an image or video on this computer into the pages folder. Returns a line like ![Home](_attachments/home.png) to put in write_page content; set alt to what it shows.",
+        description = "Copy an image, video or sound on this computer into the pages folder. Returns a line like ![Home](_attachments/home.png) for write_page content; set alt to what it is.",
         annotations(
             title = "Attach File",
             read_only_hint = false,
@@ -9760,7 +9760,7 @@ impl WenlanMcpServer {
                 if let Some(answer) = self.ask_about_proposed_skill(&peer, &proposal.id).await {
                     saved = answer == Ok(rule_answer_tool::SKILL_SAVED);
                     let (Ok(words) | Err(words)) = answer;
-                    result.content.push(ContentBlock::text(words));
+                    tell_the_answer(&mut result, words, saved);
                 } else {
                     result
                         .content
@@ -10149,7 +10149,7 @@ impl WenlanMcpServer {
         self.read_personal_rules_impl(params).await
     }
     #[tool(
-        description = "Propose one plan for all edits. Name each shared, tool or read_when_needed layer; ask if unspecified. Put long, situational guidance (\"before X, read Y\") in read_when_needed, not the always-loaded rules: `When:` line, optional `Only:` tool ids, blank line, guidance; remove:true deletes. A plain change applies at once with Undo (see `told`); else the person says yes here or by `wenlan rules shared apply <plan-id>`. merge_pages alone previews the page move.",
+        description = "Propose one plan for all edits. Name each shared, tool or read_when_needed layer; ask if unspecified. Put long, situational guidance (\"before X, read Y\") in read_when_needed, not the always-loaded rules: `When:` line, optional `Only:` tool ids, blank line, guidance; remove:true deletes. A plain change applies at once with Undo (see `told`); else the person answers in a box here, or `told` says where. merge_pages alone previews the page move.",
         annotations(
             title = "Propose personal rules",
             read_only_hint = false,
@@ -10182,10 +10182,15 @@ impl WenlanMcpServer {
                 || matches!(answer, Some(Ok(message)) if message == rule_answer_tool::CHANGE_APPLIED
                     || message == rule_answer_tool::CHANGE_APPLIED_TEAM_LEFT);
             if let Some(answer) = answer {
-                let words = match answer {
-                    Ok(words) | Err(words) => words,
-                };
-                result.content.push(ContentBlock::text(words));
+                let (Ok(words) | Err(words)) = answer;
+                tell_the_answer(&mut result, words, applied);
+            } else if let (false, Some(told)) = (applied, &plan.told) {
+                // Told only that it waits, AI tools say "just say yes here".
+                let told =
+                    format!("{told} Tell them where: a yes typed in this chat approves nothing.");
+                if let Some(serde_json::Value::Object(map)) = &mut result.structured_content {
+                    map.insert("told".into(), told.into());
+                }
             }
             let from = self.updated_from(&peer);
             let kept = crate::updated::kept_tools_sentence(&plan.kept_tools);
@@ -10571,6 +10576,19 @@ fn strip_space_from_tool_schema(mut tool: Tool) -> Tool {
     }
     tool.input_schema = std::sync::Arc::new(schema);
     tool
+}
+
+/// What the person answered in the question box. Claude Code and Codex hand the
+/// model only the structured part, so it is said there too, in place of "this
+/// waits for the person".
+fn tell_the_answer(result: &mut CallToolResult, words: &str, applied: bool) {
+    if let Some(serde_json::Value::Object(map)) = &mut result.structured_content {
+        map.insert("told".into(), words.into());
+        if applied {
+            map.insert("applied".into(), true.into());
+        }
+    }
+    result.content.push(ContentBlock::text(words));
 }
 
 /// A tool's own successful structured output read back as its typed shape.

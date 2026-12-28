@@ -76,6 +76,7 @@ import { sideTileListMemory, TileListMemoryContext, type TileListMemory } from "
 import { useHomeRetired } from "./pages/homeRetired";
 import { forgetParkedSides, NO_KEPT_SIDES, pruneStalePages, readCurrentView, readOpenTabs, readParkedSides, rememberCurrentView, rememberOpenTabs, rememberParkedSides, type KeptSide, type KeptSides, type KeptTab } from "../../lib/currentView";
 import { ActivityAsks, useActivityNeedsYou } from "./activity/ActivityAsks";
+import { LinkedVaultKept } from "./sources/LinkedVaultKept";
 import { folderSection, pageSection, spaceLayout, type PageSection } from "./pages/pageSections";
 import { SPACE_FOLDERS_QUERY_KEY } from "./pages/SpaceFoldersPrompt";
 import { listAllActivePages } from "./pages/listAllPages";
@@ -2691,7 +2692,7 @@ export default function Main({
                     navigateTo({ kind: "sources" });
                   }}
                 />
-              ) : undefined}
+              ) : privateSide ? <LinkedVaultKept /> : undefined}
             />
           ) : view.kind === "source-document" ? (
             <SourceDocumentPage key={JSON.stringify([view.file.source, view.file.source_id, view.file.space ?? null])} file={view.file} onReady={() => setReadySourceView(view)} onRegisterFlush={registerSourceDescriptionFlush} onOpenPage={(pageId) => navigateTo({ kind: "page", pageId })} onDeleted={navigateBack} />

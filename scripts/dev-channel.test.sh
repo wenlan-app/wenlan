@@ -223,6 +223,7 @@ run() {
     WENLAN_DEV_GH_DIRS= WENLAN_DEV_OSASCRIPT="$root/fake-bin/osascript" \
     ${WENLAN_DEV_CARGO_TARGET:+WENLAN_DEV_CARGO_TARGET="$WENLAN_DEV_CARGO_TARGET"} \
     ${CARGO_TARGET_DIR:+CARGO_TARGET_DIR="$CARGO_TARGET_DIR"} \
+    ${WENLAN_DEV_MAX_PREVIEWS:+WENLAN_DEV_MAX_PREVIEWS="$WENLAN_DEV_MAX_PREVIEWS"} \
     WENLAN_DEV_NIGHTLY_HOUR="${NIGHTLY_HOUR:-12}" \
     ${PRODUCT_CHECK_KEEP:+PRODUCT_CHECK_KEEP="$PRODUCT_CHECK_KEEP"} \
     bash "$REPO_ROOT/scripts/dev-channel.sh" "$@"
@@ -582,6 +583,50 @@ printf '[%s]\n' "$(pr_json 60 abcdabcd66 wenlan-app/wenlan feat/u false)" >"$roo
 run "$root" previews >/dev/null 2>&1 || true
 check "a PR that changes thousands of files is built" '[ -s "$root/state/7960" ]'
 
+# 14c. A PR tried by hand comes before newer ones, follows its new commits, and
+# keeps its place after a rebuild or a start that failed.
+root=$(make_fixture previews_tried)
+pr="$(dev "$root")/pr"
+echo abcdabcd62 >"$root/state/pr_sha"
+run "$root" try 62 >/dev/null 2>&1 || true
+tried_prs() { # sha
+  echo "$1" >"$root/state/pr_sha"
+  printf '[%s,%s]\n' "$(pr_json 63 "$1" wenlan-app/wenlan feat/n false)" \
+    "$(pr_json 62 "$1" wenlan-app/wenlan feat/o "${2:-false}")" >"$root/state/prs.json"
+}
+tried_prs eeeeeeee62
+PATH="$root/fake-bin:$PATH" serve 7962
+WENLAN_DEV_MAX_PREVIEWS=1 run "$root" previews >/dev/null 2>&1 || true
+WENLAN_DEV_MAX_PREVIEWS=1 run "$root" previews >/dev/null 2>&1 || true
+check "a PR tried by hand is rebuilt and takes the last place before a newer PR" \
+  '[ "$(cat "$pr/62/live-sha")" = eeeeeeee62 ] && [ ! -e "$pr/63" ]'
+rm -f "$pr/62/live-sha"
+PATH="$root/fake-bin:$PATH" serve 7962
+tried_prs ffffffff62
+WENLAN_DEV_MAX_PREVIEWS=1 run "$root" previews >/dev/null 2>&1 || true
+check "a PR tried by hand keeps its place after a start that failed" \
+  '[ "$(cat "$pr/62/live-sha")" = ffffffff62 ] && [ ! -e "$pr/63" ]'
+tried_prs ffffffff62 true
+PATH="$root/fake-bin:$PATH" serve 7962
+WENLAN_DEV_MAX_PREVIEWS=1 run "$root" previews >/dev/null 2>&1 || true
+check "a PR tried by hand keeps its copy as a draft, and the place goes to another" \
+  '[ -s "$pr/62/live-sha" ] && [ -s "$pr/63/live-sha" ]'
+run "$root" try-stop 62 >/dev/null 2>&1 || true
+WENLAN_DEV_MAX_PREVIEWS=1 run "$root" previews >/dev/null 2>&1 || true
+check "try-stop gives the place back" '[ ! -e "$pr/62" ] && [ -d "$pr/63" ]'
+run "$root" try 64 >/dev/null 2>&1 || true
+PATH="$root/fake-bin:$PATH" serve 7964
+run "$root" try-stop 64 >/dev/null 2>&1 || true
+printf '[%s,%s]\n' "$(pr_json 63 ffffffff62 wenlan-app/wenlan feat/n false)" \
+  "$(pr_json 64 ffffffff62 wenlan-app/wenlan feat/p false)" >"$root/state/prs.json"
+WENLAN_DEV_MAX_PREVIEWS=1 run "$root" previews >/dev/null 2>&1 || true
+check "try-stop gives the place back before any rebuild too" '[ ! -e "$pr/64" ]'
+run "$root" try 65 >/dev/null 2>&1 || true
+rm "$root/state/prs.json"
+PATH="$root/fake-bin:$PATH" serve 7965
+run "$root" previews >/dev/null 2>&1 || true
+check "a stopped PR tried by hand starts again when GitHub cannot be asked" '[ -s "$root/state/7965" ]'
+
 # 15. A PR that does not build is not built again until it gets a new commit.
 root=$(make_fixture previews_fail)
 echo deadbeef88 >"$root/state/pr_sha"
@@ -895,16 +940,44 @@ check "the free-space steps each run once, in order, and end (bounded)" \
 check "status says builds are paused and why" \
   'printf "%s\n" "$out" | grep -q "builds paused: only 10 GB free, under the 40 GB a build needs; skipping the build of main eeeeeeee"'
 
-# 21. Main's old build folder moves into the shared one (or is removed).
+# 21. Main's old build folder is removed, never moved into the shared one:
+# CMake refuses a build folder that changed place, and every build that has to
+# rebuild llama-cpp-sys-2 there then fails.
 root=$(make_fixture legacy_target)
 d=$(dev "$root")
 run "$root" install >/dev/null 2>&1 || true
-mkdir -p "$d/src/target/release/deps"; touch "$d/src/target/release/deps/libserde-1.rlib"
+rm -rf "$d/cargo-target"
+mkdir -p "$d/src/target/release/build/llama-cpp-sys-2-1/out/build"
+touch "$d/src/target/release/build/llama-cpp-sys-2-1/out/build/CMakeCache.txt"
 run "$root" cleanup >/dev/null 2>&1 || true
-check "main's old build folder moves to the shared one" \
-  '[ -e "$d/cargo-target/release/deps/libserde-1.rlib" ] && [ ! -e "$d/src/target" ]'
+check "main's old build folder is removed and nothing of it reaches the shared one" \
+  '[ ! -e "$d/src/target" ] && [ ! -e "$d/cargo-target/release/build/llama-cpp-sys-2-1" ]'
 
-# 22. The old build folder moves before the free-space check, so a full disk
+# 21b. Only a real folder inside the dev root is removed: a link in its place,
+# or a source folder that is itself a link, never reaches what it points at.
+root=$(make_fixture legacy_links)
+d=$(dev "$root")
+run "$root" install >/dev/null 2>&1 || true
+mkdir -p "$root/mine/target/release"; touch "$root/mine/target/release/keep"
+ln -s "$root/mine/target" "$d/src/target"
+run "$root" cleanup >/dev/null 2>&1 || true
+check "a link in place of main's old build folder is not followed" \
+  '[ -L "$d/src/target" ] && [ -e "$root/mine/target/release/keep" ]'
+rm -f "$d/src/target"
+mkdir -p "$d/src/target/notes"
+run "$root" cleanup >/dev/null 2>&1 || true
+check "a folder that is not cargo's build output is kept" '[ -d "$d/src/target/notes" ]'
+mkdir -p "$d/src/target/release"
+WENLAN_DEV_CARGO_TARGET="$d/src/target" run "$root" cleanup >/dev/null 2>&1 || true
+check "the build folder in use is kept" '[ -d "$d/src/target/release" ]'
+mv "$d/src/.git" "$d/src/.git.gone" && run "$root" cleanup >/dev/null 2>&1 || true
+check "a folder outside the script's own clone is kept" '[ -d "$d/src/target/release" ]'
+mv "$d/src" "$d/src.real"; mkdir -p "$root/mine/.git"; ln -s "$root/mine" "$d/src"
+run "$root" cleanup >/dev/null 2>&1 || true
+check "a source folder that is a link out of the dev root keeps its build folder" \
+  '[ -e "$root/mine/target/release/keep" ] && grep -q "a link on the way leads out of" "$d/dev-channel.log"'
+
+# 22. The old build folder goes before the free-space check, so a full disk
 # cannot skip a build while the folder that fills it sits unused; and it is
 # the first free-space step.
 root=$(make_fixture legacy_order)
@@ -922,30 +995,36 @@ echo "/dev/fake 999999999 1 \$free 1% /"
 EOF2
 chmod +x "$root/fake-bin/df"
 run "$root" update >/dev/null 2>&1 || true
-check "a legacy build folder is moved before the disk check, so the build is not skipped" \
-  '[ -e "$d/cargo-target/release/deps/libserde-1.rlib" ] && [ ! -e "$d/src/target" ] && [ -d "$d/builds/bbbbbbbb" ] && ! grep -q "skipping" "$d/dev-channel.log"'
-check "the move comes before any low-disk warning" \
+check "a legacy build folder is removed before the disk check, so the build is not skipped" \
+  '[ ! -e "$d/src/target" ] && [ -d "$d/builds/bbbbbbbb" ] && ! grep -q "skipping" "$d/dev-channel.log"'
+check "the removal comes before any low-disk warning" \
   '! grep -q "low disk" "$d/dev-channel.log"'
 
-# 22b. A legacy folder that cannot be moved is logged and left; the update
+# 22b. A legacy folder that cannot be removed is logged and left; the update
 # still goes on to the build. A relative override falls back to the dev root's folder.
 root=$(make_fixture legacy_fail)
 d=$(dev "$root"); st="$root/state"
 echo aaaaaaaa11 >"$st/main_sha"
 run "$root" install >/dev/null 2>&1 || true
 mkdir -p "$d/src/target/release/deps"; touch "$d/src/target/release/deps/libserde-1.rlib"
-touch "$root/afile"
+cat >"$root/fake-bin/rm" <<EOF2
+#!/usr/bin/env bash
+case "\$*" in *src/target*) exit 1 ;; esac
+exec /bin/rm "\$@"
+EOF2
+chmod +x "$root/fake-bin/rm"
 echo bbbbbbbb22 >"$st/main_sha"
-WENLAN_DEV_CARGO_TARGET="$root/afile/target" run "$root" update >/dev/null 2>&1 || true
-check "a legacy folder that cannot be moved is logged and kept, and the update goes on" \
-  '[ -e "$d/src/target/release/deps/libserde-1.rlib" ] && grep -q "could not move" "$d/dev-channel.log" && grep -q "did not build" "$d/dev-channel.log"'
+run "$root" update >/dev/null 2>&1 || true
+check "a legacy folder that cannot be removed is logged and kept, and the update goes on" \
+  '[ -e "$d/src/target/release/deps/libserde-1.rlib" ] && grep -q "could not remove $d/src/target" "$d/dev-channel.log" && [ -d "$d/builds/bbbbbbbb" ]'
 root=$(make_fixture relative_override)
-d=$(dev "$root")
-run "$root" install >/dev/null 2>&1 || true
-mkdir -p "$d/src/target/release/deps"; touch "$d/src/target/release/deps/libserde-1.rlib"
-WENLAN_DEV_CARGO_TARGET="relative/target" run "$root" cleanup >/dev/null 2>&1 || true
+d=$(dev "$root"); st="$root/state"
+echo aaaaaaaa11 >"$st/main_sha"
+WENLAN_DEV_CARGO_TARGET="relative/target" run "$root" install >/dev/null 2>&1 || true
+echo bbbbbbbb22 >"$st/main_sha"
+WENLAN_DEV_CARGO_TARGET="relative/target" run "$root" update >/dev/null 2>&1 || true
 check "a relative build-folder override falls back to the dev root's folder" \
-  '[ -e "$d/cargo-target/release/deps/libserde-1.rlib" ]'
+  '[ "$(sort -u "$st/cargo-targets.log")" = "$d/cargo-target" ]'
 
 # 23. trim_target refuses folders that are not the dev channel's own build
 # folder, and keeps the files in them.

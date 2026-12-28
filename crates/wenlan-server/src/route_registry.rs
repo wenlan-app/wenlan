@@ -574,7 +574,7 @@ const NON_SENSITIVE_PATHS: &[&str] = &[
     // Keeps or deletes one document the person dropped; answers with file
     // names only, never their text.
     "/api/uploads",
-    // Returns the image or video itself, found the way `resolve` finds it.
+    // Returns the image, video or sound itself, found the way `resolve` finds it.
     "/api/attachments/file",
     // Keeps one session original as its own page; returns its id and title only.
     "/api/originals",
