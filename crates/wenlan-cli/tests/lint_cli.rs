@@ -7,6 +7,7 @@ use wenlan_types::lint::{
     LintSemanticDecision, LintSemanticReasonCode,
 };
 
+mod common;
 #[path = "lint_cli/support.rs"]
 mod support;
 use support::{
@@ -47,6 +48,38 @@ fn lint_json_accepts_global_flags_before_command_and_uses_remote_scope() {
     assert_eq!(
         request.recv().unwrap(),
         "GET /api/lint?space=work HTTP/1.1\r\n"
+    );
+}
+
+/// Memories saved before the search model arrived wait for it; the person has
+/// nothing to look at or dismiss.
+#[test]
+fn lint_says_memories_without_a_vector_wait_for_the_search_model() {
+    let data = tempfile::tempdir().unwrap();
+    let found = report(&[("memories.embedding_integrity", LintOutcome::Finding)]);
+    let status = json!({
+        "is_running": true, "files_indexed": 0, "files_total": 0, "sources_connected": [],
+        "embedding_model": {
+            "state": "unavailable",
+            "reason": "The first start downloads it from huggingface.co"
+        }
+    });
+    let (host, _requests) = common::spawn_stub(vec![
+        ("GET /api/lint", serde_json::to_string(&found).unwrap()),
+        ("GET /api/pages/odd", json!({"pages": []}).to_string()),
+        ("GET /api/status", status.to_string()),
+    ]);
+    let output = cli()
+        .env("WENLAN_HOST", host)
+        .env("WENLAN_DATA_DIR", data.path())
+        .args(["--format", "table", "lint"])
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        said.contains("search model could not be downloaded")
+            && said.contains("The memories listed under it need no change."),
+        "{output:?}"
     );
 }
 
