@@ -70,7 +70,7 @@ fn source() -> NumberedSource {
 }
 
 fn grown(page: &Page, answer: &str) -> (String, Vec<PageCitation>) {
-    match add_to_page(page, &source(), answer) {
+    match add_to_page(page, &source(), &format!("NEW\n{answer}")) {
         Addition::Adds { content, citations } => {
             let records = citations.map(|(json, _)| serde_json::from_str(&json).unwrap());
             (content, records.unwrap_or_default())
@@ -130,14 +130,58 @@ fn an_answer_that_writes_the_page_out_again_adds_only_what_is_new() {
     );
 }
 
+/// 2026-12-27, qwen3.5-9b on copies of real pages: told to answer NOTHING, it
+/// wrote that the memory was nothing new onto the page, 8 times of 8.
 #[test]
-fn a_page_that_already_says_it_stays_as_it_is() {
-    let page = page(BODY);
-    for answer in ["NOTHING", "Nothing.", "It skips empty Spaces."] {
+fn ux_hand_12_a_memory_with_nothing_new_or_off_the_subject_leaves_the_page() {
+    let page = page(&BODY.replace("empty Spaces.[1]", "empty Spaces [1]."));
+    for answer in [
+        "SAME",
+        "**OTHER**",
+        "SAME: the page has it.",
+        "OTHER\nThe export job runs every night at two.",
+        "NEW\nIt skips empty Spaces.",
+        "NEW\nThe new memory repeats that the export job writes one archive per Space.",
+        "NEW\n新記憶重複了 export job 每晚兩點執行。",
+    ] {
         assert!(
             matches!(add_to_page(&page, &source(), answer), Addition::Nothing),
             "{answer}"
         );
+    }
+    // A page may be about memories: then such words are not about the task.
+    let about = NumberedSource {
+        text: "New memories are saved in one second.".into(),
+        ..source()
+    };
+    assert!(matches!(
+        add_to_page(&page, &about, "NEW\nA new memory is saved in one second."),
+        Addition::Adds { .. }
+    ));
+}
+
+#[test]
+fn the_verdict_is_read_however_the_model_writes_it() {
+    for (answer, expected) in [
+        ("NEW\nText.", Some((true, "Text."))),
+        ("New: Text.", Some((true, "Text."))),
+        ("**new**\n\nText.", Some((true, "Text."))),
+        ("NEW：文字。", Some((true, "文字。"))),
+        ("(NEW) - Text.", Some((true, "Text."))),
+        ("NEW\n**Price:** $9.", Some((true, "**Price:** $9."))),
+        (
+            "NEW\n-5 °C is the limit.",
+            Some((true, "-5 °C is the limit.")),
+        ),
+        (
+            "NEW: -5 °C is the limit.",
+            Some((true, "-5 °C is the limit.")),
+        ),
+        ("Same.", Some((false, ""))),
+        ("New evidence shows it.", None),
+        ("Same as before.", None),
+    ] {
+        assert_eq!(verdict(answer), expected, "{answer}");
     }
 }
 
@@ -156,10 +200,18 @@ fn an_answer_the_memory_does_not_back_or_that_is_cut_off_is_refused() {
         "The export job runs every night at two for [[Spaces.",
     ] {
         assert!(
-            matches!(add_to_page(&page, &source(), answer), Addition::Refused(_)),
+            matches!(
+                add_to_page(&page, &source(), &format!("NEW\n{answer}")),
+                Addition::Refused(_)
+            ),
             "{answer}"
         );
     }
+    let no_verdict = "The export job runs every night at two.";
+    assert!(matches!(
+        add_to_page(&page, &source(), no_verdict),
+        Addition::Refused(_)
+    ));
 }
 
 #[test]
@@ -241,7 +293,7 @@ fn a_page_with_no_records_or_wrong_ones_gets_them_all_worked_out_again() {
     let mut one_missing = page(BODY);
     one_missing.citations.pop();
     for page in [one_missing, page("No source numbers yet.")] {
-        let answer = "The export job runs every night at two.";
+        let answer = "NEW\nThe export job runs every night at two.";
         assert!(matches!(
             add_to_page(&page, &source(), answer),
             Addition::Adds {

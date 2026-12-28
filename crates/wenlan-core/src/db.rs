@@ -11705,7 +11705,15 @@ impl MemoryDB {
                 count as usize
             };
 
-            if entity_null_count > 0 {
+            if entity_null_count > 0 && !self.embedder_ready() {
+                // The daemon opens before it loads the model. Needing it here
+                // would keep the library shut for good; the page backfill that
+                // follows the load embeds these rows.
+                log::warn!(
+                    "[memory_db] {entity_null_count} entities have no embedding; \
+                     left until the embedding model loads"
+                );
+            } else if entity_null_count > 0 {
                 log::warn!(
                     "[memory_db] found {} entities with NULL embeddings, re-embedding...",
                     entity_null_count
