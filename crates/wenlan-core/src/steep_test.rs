@@ -116,12 +116,13 @@ async fn rewrite(db: &MemoryDB, token: &str, body: &str) -> Result<SteepCommit, 
 async fn a_rewrite_that_leaves_out_the_persons_sentence_says_it_was_kept() {
     let (db, _dir) = test_db().await;
     two_source_page(&db).await;
+    // Theirs because they said yes to it, on a page they never edited by hand.
     let mine = "I never want invoices in the cloud.";
     db.update_page_content(
         "page_t",
-        &format!("old body {mine}"),
+        &format!("Old body. {mine}"),
         &["mem_a", "mem_b"],
-        "manual_edit",
+        "revision_accept",
     )
     .await
     .unwrap();
