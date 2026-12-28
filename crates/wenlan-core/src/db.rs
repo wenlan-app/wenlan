@@ -38671,11 +38671,9 @@ impl MemoryDB {
                 // archived), and a recap is not a capture to review.
                 //
                 // The two readers are NOT the same set, and never were: this
-                // one additionally drops pending revisions, episode rows, and
-                // hide-superseded rows, none of which
-                // `list_unconfirmed_memories_scoped` filters on at all — it
-                // carries no superseder test whatsoever. Do not restore the
-                // "same set" claim that used to sit here.
+                // one additionally drops pending revisions and episode rows,
+                // which `list_unconfirmed_memories_scoped` does not filter on.
+                // Do not restore the "same set" claim that used to sit here.
                 conditions.push("(confirmed = 0 OR confirmed IS NULL)".to_string());
                 conditions.push(not_self_archived("memories"));
                 // Imported chat turns are not captures to review (UX-ADD-4).
@@ -54794,6 +54792,9 @@ impl MemoryDB {
             ),
         };
         let live = not_self_archived("memories");
+        // A newer note already took a replaced one's place: nothing to confirm.
+        let not_hidden = not_hidden_by_superseder(scope, "memories");
+        let replaced = superseder_archives(scope, "memories");
         // An imported chat turn is the conversation's original, not a memory
         // waiting for the person to confirm as theirs (UX-ADD-4).
         let not_chat_turn = chat_turns::not_chat_turn("");
@@ -54803,6 +54804,7 @@ impl MemoryDB {
                  FROM memories \
                  WHERE source = 'memory' AND chunk_index = 0 \
                    AND {live} \
+                   AND {not_hidden} AND NOT {replaced} \
                    AND {not_chat_turn} \
                    AND (confirmed = 0 OR confirmed IS NULL) \
                    AND (is_recap IS NULL OR is_recap != 1) \
