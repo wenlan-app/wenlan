@@ -8569,7 +8569,7 @@ fn append_edits_not_applied(text: &mut String, edits: &[wenlan_types::responses:
         return;
     }
     text.push_str(&format!(
-        "\nedits_not_applied: {} (these sentences are the person's and stay as written)",
+        "\nedits_not_applied: {} (these sentences stay as written)",
         edits.len()
     ));
     for edit in edits {

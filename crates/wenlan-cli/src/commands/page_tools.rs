@@ -600,7 +600,7 @@ fn write_receipt(text: &str, card: Option<wenlan_types::receipt::UpdatedCard>) -
         if let Some(warning) = line.strip_prefix("warning: ") {
             // The edits themselves are listed below.
             if text.contains("\nedits_not_applied: ")
-                && warning.contains("were not applied because they touch the person's sentences")
+                && warning.contains(" were not applied because ")
             {
                 continue;
             }

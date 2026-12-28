@@ -339,6 +339,38 @@ async fn an_agent_refresh_lands_on_the_ais_sentences_and_drops_a_rewording_of_th
         .unwrap()
         .content
         .contains(MY_LINE));
+
+    // On a page the person locked, the AI tool is told why nothing landed and
+    // how to pass on a change the person asked for, which then waits.
+    let lock = format!("/api/pages/{id}/review-required");
+    let required = Some(json!({ "required": true }));
+    let (status, body) = call(&router, Method::PUT, &lock, required, Caller::Person).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let page = db.get_page(&id).await.unwrap().unwrap();
+    let mut write = json!({
+        "content": page.content.replace("across worker threads", "on every core"),
+        "source_memory_ids": SOURCES,
+        "expected_version": page.version,
+    });
+    let uri = format!("/api/pages/{id}");
+    let agent = || Caller::Agent("refresh-agent");
+    let (status, body) = call(&router, Method::PUT, &uri, Some(write.clone()), agent()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let said = body["warnings"].to_string();
+    assert!(said.contains("the person locked this page"), "{body}");
+    let next = body["next_step"].as_str().unwrap();
+    assert!(
+        next.contains("person_asked set to their own words"),
+        "{body}"
+    );
+    write["person_asked"] = json!("Say it runs on every core.");
+    let (status, body) = call(&router, Method::PUT, &uri, Some(write), agent()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["gated"], json!(true), "{body}");
+    assert_eq!(
+        db.get_page(&id).await.unwrap().unwrap().content,
+        page.content
+    );
 }
 
 #[tokio::test]

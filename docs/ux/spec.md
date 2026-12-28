@@ -1459,14 +1459,17 @@ and wait for evidence that people need them.
   pick "Yes" or "Not now", which is picked beforehand. A yes lands exactly what
   waited, once, as accepting it on the page does, and the AI tool says so:
   "Done. Both changes are on the page. The old version is in the page's
-  history." "Not now" leaves it waiting on the page in Wenlan, and the AI tool
-  does not ask again by itself. Only the box's answer counts, relayed only from
-  Wenlan's own connection on this computer, with the risk named in UX-CHAT-17.
-  Answered on the page only: a question the box would cut (UX-CHAT-19), hidden
-  characters, a link or an HTML tag in a changed sentence, a change of what no
-  sentence shows (a sign, a code fence, indentation) or of source numbers only,
-  a page that changed since, a page AI tools read rules from, and a change made
-  in the background or by an AI tool with no question box. Tests
+  history." A change to a locked page sent without your words is not made,
+  and the AI tool is told to send it again with them if you asked for it.
+  "Not now" leaves it waiting on the page in Wenlan, and the AI tool does not
+  ask again by itself. Only the box's answer counts, relayed only from
+  Wenlan's own connection on this computer, with the risk named in
+  UX-CHAT-17. Answered on the page only: a question the box would cut
+  (UX-CHAT-19), hidden characters, a link or an HTML tag in a changed
+  sentence, a change of what no sentence shows (a sign, a code fence,
+  indentation) or of source numbers only, a page that changed since, a page
+  AI tools read rules from, and a change made in the background or by an AI
+  tool with no question box. Tests
   `ux_chat_24_a_yes_in_the_chat_lands_the_whole_page_change_it_showed_once`,
   `ux_chat_24_a_yes_in_the_chat_lands_the_suggestions_on_the_persons_sentences`,
   `ux_chat_24_a_yes_in_the_ai_tools_question_box_lands_the_suggestion_it_showed`,
