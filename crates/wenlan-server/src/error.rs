@@ -68,12 +68,32 @@ impl std::error::Error for ServerError {}
 
 impl IntoResponse for ServerError {
     fn into_response(self) -> Response {
-        self.respond(|| wenlan_core::disk::is_full(&wenlan_core::config::data_root()))
+        self.respond(|failure| {
+            let pages = wenlan_core::config::load_config().knowledge_path_or_default();
+            what_to_fix(failure, &pages)
+        })
     }
 }
 
+/// What is wrong with this computer that explains `failure`, if anything.
+fn what_to_fix(failure: &str, pages: &std::path::Path) -> Option<(StatusCode, &'static str)> {
+    use wenlan_types::responses::{DISK_FULL, PAGES_FOLDER_LOCKED};
+    if wenlan_core::disk::is_full(&wenlan_core::config::data_root()) {
+        return Some((StatusCode::INSUFFICIENT_STORAGE, DISK_FULL));
+    }
+    // Any other failure has its own cause, whatever the pages folder takes.
+    let refused = if cfg!(windows) {
+        ["(os error 5)", "(os error 19)"].as_slice()
+    } else {
+        &["(os error 1)", "(os error 13)", "(os error 30)"]
+    };
+    (refused.iter().any(|error| failure.contains(error))
+        && wenlan_core::pages_folder::refuses_new_files(pages))
+    .then_some((StatusCode::INTERNAL_SERVER_ERROR, PAGES_FOLDER_LOCKED))
+}
+
 impl ServerError {
-    fn respond(self, disk_is_full: impl Fn() -> bool) -> Response {
+    fn respond(self, what_to_fix: impl Fn(&str) -> Option<(StatusCode, &'static str)>) -> Response {
         if let ServerError::QualityGateRejected {
             reason,
             detail,
@@ -122,17 +142,20 @@ impl ServerError {
             }
         };
 
-        // While the disk is full, a failure of the daemon's own is about the
-        // disk: what the database says then ("constraint failed", say) helps
-        // nobody.
-        let (status, error_message) = if own_failure && disk_is_full() {
-            tracing::warn!(error = %error_message, "request failed on a full disk");
-            (
-                StatusCode::INSUFFICIENT_STORAGE,
-                wenlan_types::responses::DISK_FULL.to_string(),
-            )
+        // While the disk is full, or when a locked pages folder refused a file,
+        // a failure of the daemon's own is about that: what the database or the system says
+        // then ("constraint failed", say) helps nobody.
+        let fix = if own_failure {
+            what_to_fix(&error_message)
         } else {
-            (status, error_message)
+            None
+        };
+        let (status, error_message) = match fix {
+            Some((status, says)) => {
+                tracing::warn!(error = %error_message, says, "request failed");
+                (status, says.to_string())
+            }
+            None => (status, error_message),
         };
 
         // The caller may drop the message (the MCP passes on only known
@@ -180,7 +203,12 @@ mod tests {
             (ServerError::Internal(sqlite()), false, 500),
             (ServerError::NotFound(sqlite()), true, 404),
         ] {
-            let response = error.respond(|| full);
+            let response = error.respond(|_| {
+                full.then_some((
+                    StatusCode::INSUFFICIENT_STORAGE,
+                    wenlan_types::responses::DISK_FULL,
+                ))
+            });
             assert_eq!(response.status().as_u16(), status);
             let body = axum::body::to_bytes(response.into_body(), 4096)
                 .await
@@ -193,5 +221,20 @@ mod tests {
             };
             assert_eq!(body["error"], said);
         }
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn ux_cli_4_only_a_refused_file_is_about_the_locked_pages_folder() {
+        // A folder the system refuses even to an administrator.
+        let locked = std::path::Path::new("/sys");
+        let refused = "write_page: IO error: Permission denied (os error 13)";
+        assert_eq!(
+            what_to_fix(refused, locked).map(|(_, says)| says),
+            Some(wenlan_types::responses::PAGES_FOLDER_LOCKED)
+        );
+        assert!(what_to_fix("LLM not available for correction", locked).is_none());
+        let open = tempfile::tempdir().unwrap();
+        assert!(what_to_fix(refused, open.path()).is_none());
     }
 }
