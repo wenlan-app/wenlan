@@ -5595,7 +5595,11 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   AI tools. A tool that already has Wenlan, through its plugin or an earlier
   run, is left as it is. Running it again keeps a saved key, local model and
   Steep choice; `keys clear`, `models clear` and `steep disable` drop them. Test
-  `ux_cli_6_running_setup_again_keeps_saved_settings`. It works the same
+  `ux_cli_6_running_setup_again_keeps_saved_settings`. It ends with Wenlan
+  running: a stopped one is started, and one still running the version from
+  before an update is restarted and says so; after `wenlan stop` it stays off
+  and `wenlan open` is named. Test
+  `ux_cli_6_setup_starts_wenlan_unless_it_was_turned_off`. It works the same
   outside a repository; inside one
   it names `wenlan init` and ties nothing. `--config-only` connects nothing
   and asks nothing. Codex hooks are summarized by the hooks actually added,
