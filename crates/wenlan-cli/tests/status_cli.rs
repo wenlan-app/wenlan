@@ -36,7 +36,10 @@ fn json_status_lists_what_waits_and_says_when_it_could_not_check() {
     assert_eq!(held["waiting"][0]["folder"], "/v");
 
     // An older daemon has no such routes: nothing waits, and no failure.
+    // A missing route is asked about once more: is this Wenlan at all?
     let older = status(vec![
+        ("GET /api/health", HEALTH.into()),
+        ("GET /api/health", HEALTH.into()),
         ("GET /api/health", HEALTH.into()),
         (
             "GET /api/linked-vaults",

@@ -3605,6 +3605,14 @@ fn refusal_next_step(status: u16, reason: Option<&str>) -> Option<&'static str> 
 fn tool_error(e: WenlanError, verb: &str) -> CallToolResult {
     let msg = match &e {
         WenlanError::Unreachable(address) => daemon_not_running_message(address, verb),
+        WenlanError::Api {
+            reason: Some(reason),
+            ..
+        } if reason == crate::client::ANOTHER_PROGRAM => format!(
+            "Wenlan is not running: another program on this computer is using its address. \
+             The {verb} was NOT done, so nothing was saved. Tell the person to stop that \
+             program, then run `wenlan start`; `wenlan status` names the address."
+        ),
         WenlanError::Api { status, reason } => {
             // A 4xx is a refusal: the daemon looked at the request and did
             // not do it. Only a server-side failure leaves the outcome open.
@@ -12726,7 +12734,7 @@ mod tests {
     }
 
     fn not_found_json() -> serde_json::Value {
-        serde_json::json!({"error": "not found"})
+        serde_json::json!({"error": "page not found"})
     }
 
     /// `(method, path)` of every request the daemon mock received, in order.
@@ -20760,6 +20768,8 @@ mod tests {
             vec![
                 ("GET".into(), "/api/memory/mem_evidence/detail".into()),
                 ("POST".into(), "/api/memory/relations/preserve".into()),
+                // A bare "not found" is asked about: is this Wenlan at all?
+                ("GET".into(), "/api/health".into()),
             ]
         );
     }
