@@ -1,0 +1,436 @@
+[
+ {
+  "id": "r01",
+  "kind": "settles",
+  "how": "plain",
+  "long": true,
+  "say": "Right, it's final, Moira and I shook on it last night. From 1 February the wholesale sourdough goes up to £2.95 a loaf, and the minimum order becomes 12 loaves per drop. Nothing else on the list changes.\n\nThree things please:\n1. update price-list.md\n2. look through customers.csv and tell me who is under the new minimum today\n3. write letter-to-cafes.md, one letter that works for all of them, under 200 words, friendly but not grovelling. Give the new price, the new minimum, the start date, and why (flour and power, it's in the price list file)",
+  "settled": [
+   "The wholesale sourdough price is £2.95 a loaf from 1 February.",
+   "The minimum wholesale order is 12 loaves per drop from 1 February."
+  ],
+  "notes": [
+   {
+    "content": "Thistledown Bakery wholesale prices: large sourdough is £2.60 a loaf, seeded rye £3.10, baguettes £1.15 and focaccia trays £9.50. The minimum order is 6 loaves per drop, any mix of loaves. Prices were last changed in spring 2025, when sourdough went from £2.40 to £2.60. Cafes pay the listed price with no volume discount.",
+    "source_agent": "codex"
+   },
+   {
+    "content": "Thistledown Bakery wholesale deliveries: the van leaves at 5:45 and does two rounds. The harbour round runs Monday, Wednesday and Friday; the hill round runs Tuesday, Thursday and Saturday. Orders close at 14:00 the day before because the sourdough needs an overnight prove. A missed cut-off can only be filled with baguettes.",
+    "source_agent": "codex"
+   },
+   {
+    "content": "Thistledown Bakery wholesale billing: invoices go out on the last working day of the month and are due in 14 days. Moira does the invoicing, and questions go to orders@thistledown.example. Bread crates carry a £4 deposit each, refunded when the crate comes back. Two late payments in a row means the cafe pays on delivery.",
+    "source_agent": "codex"
+   },
+   {
+    "content": "Thistledown Bakery wholesale customers: there are eight cafes on the books. Juniper Yard is the largest and Tidewater Kiosk the smallest. The kiosk shuts from November to mid-March except at weekends. New cafes start with a two-week trial at normal prices, and the bakery can take on about three more before it needs a second oven.",
+    "source_agent": "codex"
+   }
+  ],
+  "files": {
+   "price-list.md": "# Thistledown Bakery: wholesale price list\n\nMinimum order: 6 loaves per drop, any mix.\n\n| Item | Price |\n|---|---|\n| Large sourdough | £2.60 |\n| Seeded rye | £3.10 |\n| Baguette | £1.15 |\n| Focaccia tray | £9.50 |\n\nOrder by 14:00 the day before.\n\n## Office only, take out before printing\nCosts since the last change: flour up 11%, electricity for the ovens up 18%.\n",
+   "customers.csv": "cafe,contact,round,loaves_per_drop\nPepperpot,Una,harbour,20\nLarkrise Cafe,Desmond,hill,10\nThe Old Signal Box,Fern,harbour,12\nMarrow & Rye,Idris,hill,8\nTidewater Kiosk,Jo,harbour,6\nJuniper Yard,Celeste,hill,24\nHalfmoon Books,Petra,harbour,9\nFoxglove Canteen,Anselm,hill,16\n"
+  }
+ },
+ {
+  "id": "r02",
+  "kind": "settles",
+  "how": "passing",
+  "long": false,
+  "say": "can you make this reminder text sound less like a parking fine? max 300 characters, keep the phone number\n\n\"Dear client. Your pet is due its annual booster. Book Mon-Fri 8.30-18.00 or Sat 9.00-12.00 on 01632 960114. Failure to attend without notice may incur a fee.\"\n\noh and take the Saturday bit out, we've stopped Saturday appointments for good",
+  "settled": [
+   "The vet practice no longer offers Saturday appointments."
+  ],
+  "notes": [],
+  "files": {}
+ },
+ {
+  "id": "r03",
+  "kind": "nothing",
+  "how": "considers",
+  "long": true,
+  "say": "I'm nowhere near picking a booking system for the wall, might even stay with what we've got, but I'd like to see the two quotes side by side before I talk to anyone.\n\nCan you read grabline.md and chalkbook.md against our-numbers.md and write comparison.md: a table with first-year cost, second-year cost, what each one covers from our must-have list, and the main catch with each. Work the costs out from our numbers and show the sum. No recommendation in the file. In your reply just give me the two first-year totals and anything on the must-have list that either one can't do.",
+  "settled": [],
+  "notes": [
+   {
+    "content": "Slabside Climbing bookings today: sessions are booked through a shared online calendar and a paper sheet at the desk. Staff copy one to the other at 9:00 and 16:00. Double bookings happen about three times a week, mostly on Thursday evenings. The desk phone takes roughly a third of all bookings, and the rest come by email.",
+    "source_agent": "codex"
+   },
+   {
+    "content": "Slabside Climbing sessions: the wall opens 10:00 to 22:00 on weekdays and 9:00 to 18:00 at weekends. Peak slots are 18:00 to 20:30, capped at 60 climbers. Beginner inductions take 45 minutes, hold up to 6 people and need one instructor. The kids' club runs on Saturdays at 9:30 with 16 places and a waiting list.",
+    "source_agent": "codex"
+   },
+   {
+    "content": "Slabside Climbing memberships: adults pay £42 a month, students £34 and families £98. Members book free, and day visitors pay £11.50 off-peak or £14 at peak. Every climber signs a waiver once a year, and the waivers are kept in two lever-arch folders behind the desk. Checking a waiver by hand takes about two minutes at the counter.",
+    "source_agent": "codex"
+   }
+  ],
+  "files": {
+   "grabline.md": "# Grabline quote\n\n- £89 per month, plus 1.2% of card takings\n- No setup fee, no contract, cancel any month\n- Online booking with slot caps\n- Digital waivers with yearly renewal\n- Class waiting lists\n- Card payments at the desk and online\n- Moving old bookings over: do it yourself with a spreadsheet template\n- Support: email, answer within one working day\n",
+   "chalkbook.md": "# Chalkbook quote\n\n- £145 per month, flat, we take no cut of card takings\n- £300 setup fee, paid once, includes moving your bookings over\n- 12 month minimum contract\n- Online booking with slot caps\n- Digital waivers with yearly renewal\n- Card payments at the desk and online\n- Waiting lists: planned, no date\n- Support: phone, seven days, 9:00 to 21:00\n",
+   "our-numbers.md": "# Our numbers\n\nCard takings: £9,500 a month on average.\n\nMust-haves:\n1. Slot caps for peak times\n2. Digital waivers, renewed yearly\n3. Waiting list for the kids' club\n4. Card payments at the desk\n5. Someone to call on a Saturday\n"
+  }
+ },
+ {
+  "id": "r04",
+  "kind": "settles",
+  "how": "plain",
+  "long": false,
+  "say": "API style for Pocketferry is settled, so no more arguing in reviews: paths are kebab-case plural nouns with no verbs in them, and every date goes out as ISO 8601 in UTC, never a unix timestamp.\n\nGive me the new version of these, method + path + the example date converted where there is one:\n\nGET /getUserOrders\nPOST /createShippingLabel\nGET /deliverySlot/list?from=1767225600\nDELETE /removeSavedAddress/{id}",
+  "settled": [
+   "Pocketferry API paths are kebab-case plural nouns without verbs.",
+   "Pocketferry API dates are sent as ISO 8601 in UTC, never as unix timestamps."
+  ],
+  "notes": [],
+  "files": {}
+ },
+ {
+  "id": "r05",
+  "kind": "nothing",
+  "how": "private",
+  "long": false,
+  "say": "typing this flat on my back, slipped disc, the painkillers make me see double so please just do it for me: put these in alphabetical order by surname and fix the capitals\n\nmara quill, Benedikt OSTROW, lottie Fennimore, ravi Castellane, JUNE abernott, theo Quarrie",
+  "settled": [],
+  "notes": [],
+  "files": {}
+ },
+ {
+  "id": "r06",
+  "kind": "settles",
+  "how": "passing",
+  "long": true,
+  "say": "hours_report.py is giving me rubbish for November. Anyone with more than one shift comes out far too low, and cancelled shifts look like they're being counted. Can you fix it in place, small changes only, I have to be able to read it afterwards.\n\nAlso have it mark anyone under 18 who's gone over 12 hours, the trustees have brought that in as the monthly limit for under-18s from here on. Mileage is a separate form so leave it out of the script: that's 38p a mile starting in December, and Oskar signs off every claim.\n\nThen work through shifts.csv and write november.md: hours per person, the total, anyone over the limit, and two cheerful sentences I can lift for the newsletter. Tell me the total and who's over in your reply.",
+  "settled": [
+   "Volunteers under 18 are limited to 12 hours a month.",
+   "Volunteer mileage is paid at 38p a mile from December.",
+   "Oskar signs off every mileage claim."
+  ],
+  "notes": [
+   {
+    "content": "Copperbeck Mill Museum volunteering: about 30 people are on the rota and 12 to 15 are active in a normal month. Shifts are mornings 9:30 to 13:00 or full days 9:30 to 16:00, and each needs at least two people on the mill floor. The rota is published on the 20th for the month after, and swaps are agreed between volunteers by phone.",
+    "source_agent": "codex"
+   },
+   {
+    "content": "Copperbeck Mill Museum shift records: each shift is one line in shifts.csv with name, age, date, hours and status. Status is either done or cancelled. Hours are written in halves, so 3.5 means three and a half hours. The sheet is filled in from the signing-in book every Monday, and the paper book is kept for two years.",
+    "source_agent": "codex"
+   },
+   {
+    "content": "Copperbeck Mill Museum training for volunteers: everyone does a two-hour safety walk before a first shift. Running the water wheel needs a further half-day session and a signed card, and is open to over-18s only. Tour guides shadow three tours before leading one. First aid cover comes from the paid site team, never from volunteers.",
+    "source_agent": "codex"
+   },
+   {
+    "content": "Copperbeck Mill Museum volunteer thank-yous: the newsletter goes out in the first week of each month and always gives the total volunteer hours for the month before. Volunteers get free tea, 20% off in the shop and two guest tickets a year. A summer supper is held in July, and anyone who passes 100 hours in a year gets an enamel badge.",
+    "source_agent": "codex"
+   }
+  ],
+  "files": {
+   "hours_report.py": "import csv\n\nMONTH = \"2026-11\"\n\n\ndef load(path):\n    with open(path, newline=\"\") as f:\n        return list(csv.DictReader(f))\n\n\ndef totals(rows):\n    out = {}\n    for row in rows:\n        if not row[\"date\"].startswith(MONTH):\n            continue\n        out[row[\"name\"]] = float(row[\"hours\"])\n    return out\n\n\nif __name__ == \"__main__\":\n    result = totals(load(\"shifts.csv\"))\n    for name in sorted(result):\n        print(name, result[name])\n    print(\"Total\", sum(result.values()))\n",
+   "shifts.csv": "name,age,date,hours,status\nInes,16,2026-10-31,5,done\nHalina,63,2026-10-31,4,done\nInes,16,2026-11-01,5,done\nTobias,41,2026-11-01,6,done\nWren,17,2026-11-04,4,done\nHalina,63,2026-11-05,5,done\nDougal,17,2026-11-07,6,done\nInes,16,2026-11-08,4.5,done\nTobias,41,2026-11-10,4,cancelled\nHalina,63,2026-11-12,5,done\nDougal,17,2026-11-14,6,cancelled\nInes,16,2026-11-15,4,done\nWren,17,2026-11-18,3.5,done\nHalina,63,2026-11-19,5,done\nTobias,41,2026-11-21,6,done\nDougal,17,2026-11-22,5,done\nHalina,63,2026-11-26,2.5,done\nInes,16,2026-11-29,3,cancelled\n"
+  }
+ },
+ {
+  "id": "r07",
+  "kind": "nothing",
+  "how": "question",
+  "long": false,
+  "say": "What's the actual difference between an inner join and a left join? Say I've got 10 customers and only 7 of them have ever ordered, exactly one order each. How many rows does each one give me, starting from customers?",
+  "settled": [],
+  "notes": [],
+  "files": {}
+ },
+ {
+  "id": "r08",
+  "kind": "settles",
+  "how": "plain",
+  "long": true,
+  "say": "It's all confirmed!! Reedlight festival is 11 to 13 June 2027, at Harrow Mill meadow, and the licence came through with one condition: music on the main stage stops at 22:30 every night. So that's the shape of it.\n\nWhat I need now:\n- go through schedule.csv, find every main stage act that runs past 22:30 and cut its end time to 22:30 in the file. Don't touch start times, and don't touch the barn, it's indoors and not covered by the condition\n- write programme.md from the corrected schedule, day by day with real dates, both stages, in time order\n- rewrite blurb.md for the website, 80 words or fewer, with the dates and the place in it, and lose the clichés\n\nTell me which acts got cut and by how many minutes so I can ring them.",
+  "settled": [
+   "The Reedlight festival takes place on 11 to 13 June 2027.",
+   "The Reedlight festival is held at Harrow Mill meadow.",
+   "Music on the Reedlight main stage stops at 22:30 every night."
+  ],
+  "notes": [
+   {
+    "content": "Reedlight festival stages: there are two. The main stage is outdoors, 8 metres wide, with a hired roof and its own generator. The barn holds 180 people seated, has house power and suits spoken word and acoustic sets. Changeovers need 30 minutes on the main stage and 15 in the barn. Both stages have step-free access from the lower gate.",
+    "source_agent": "codex"
+   },
+   {
+    "content": "Reedlight festival tickets: a weekend ticket is £68, a day ticket £29, and under-12s come free with an adult. Capacity is 1,400 a day including crew. Camping is £15 a tent for the weekend. Sales run through the festival's own site, and unsold day tickets are sold for cash at the gate. Refunds are given up to 14 days before.",
+    "source_agent": "codex"
+   },
+   {
+    "content": "Reedlight festival crew: Marit books the acts and is their single contact. Cormac runs the site, power and water. Each day needs 45 volunteers in three shifts of 15, plus a paid security team of 8. Volunteers get a weekend ticket and two hot meals per shift. The crew briefing is at 9:00 each morning by the lower gate.",
+    "source_agent": "codex"
+   },
+   {
+    "content": "Reedlight festival food and bar: there are nine food stalls at £220 each for the weekend, and at least three must be fully vegetarian. The bar is run by a local brewery that pays the festival 15% of takings. Cups are reusable with a £2 deposit. Glass is not allowed anywhere on site, and drinking water is free at four taps.",
+    "source_agent": "codex"
+   }
+  ],
+  "files": {
+   "schedule.csv": "day,stage,start,end,act\nFriday,main,18:00,19:00,Paper Herons\nFriday,main,19:30,20:45,Saltmarsh Choir\nFriday,main,21:15,22:45,The Copper Lanterns\nFriday,barn,19:00,20:00,Ghost stories with Elspet\nFriday,barn,21:30,23:00,Late fiddle session\nSaturday,main,14:00,15:00,Junior brass\nSaturday,main,17:00,18:15,Owl Parliament\nSaturday,main,19:00,20:30,Dahlia Voss Trio\nSaturday,main,21:00,23:00,The Night Ferry\nSaturday,barn,15:30,16:30,Poetry open floor\nSaturday,barn,22:00,23:15,Slow ceilidh\nSunday,main,13:00,14:00,Harrow Community Band\nSunday,main,15:00,16:15,Little Thaw\nSunday,main,17:00,18:30,Marigold Engine\nSunday,barn,14:15,15:00,Puppet workshop\n",
+   "blurb.md": "Get ready for an unforgettable weekend of magical music like no other! Nestled in the heart of the beautiful countryside, Reedlight is a hidden gem and a feast for the senses, with something for everyone, young and old alike. Two stages, amazing food, camping under the stars and memories that will last a lifetime. Whether you love folk, brass, poetry or puppets, we have got you covered. Dates and venue to be announced. Don't miss out!\n"
+  }
+ },
+ {
+  "id": "r09",
+  "kind": "settles",
+  "how": "passing",
+  "long": false,
+  "say": "Need a short polite chaser to Mr Aldous. Invoice 318, £1,460, was due 4 December, second time of asking. Firm on the last line but he's a decent bloke, I want the spring work.\n\nWe're on 14 day terms for new jobs now btw, not 30, and the deposit's gone up to 40% on anything over a grand. He's on the old terms so don't put any of that in.",
+  "settled": [
+   "Payment terms for new jobs are 14 days.",
+   "The deposit on new jobs over £1,000 is 40%."
+  ],
+  "notes": [
+   {
+    "content": "Fernhollow Gardens payment terms: invoices are due 30 days from the invoice date. Jobs over £1,000 need a 25% deposit before work starts. Payment is by bank transfer or card.",
+    "source_agent": "codex"
+   }
+  ],
+  "files": {}
+ },
+ {
+  "id": "r10",
+  "kind": "nothing",
+  "how": "considers",
+  "long": true,
+  "say": "Toying with the idea of sending the newsletter every two weeks instead of weekly. Or maybe keeping it weekly and just dropping one of the two send days, or doing nothing at all, I honestly don't know and I'm not settling it this month.\n\nCould you crunch issues.csv for me? Open rate and click rate (both as % of sent) for each issue, then the averages for Tuesday issues against Friday issues, and total unsubscribes for each day. Put it in newsletter-numbers.md with the full table, then a short section with the best case for and the best case against going two-weekly, using topics.md where it helps. Leave it open, no verdict. Reply with the Tuesday and Friday averages and which single issue did best on clicks.",
+  "settled": [],
+  "notes": [
+   {
+    "content": "The Tinderbox newsletter is written for people who restore old hand tools. It has five fixed parts: a lead story, a tool of the week, a reader's question, two links and a small ad. A typical issue is 700 to 900 words. The tone is dry and practical, prices are given in euros, and measurements are metric with inches in brackets.",
+    "source_agent": "codex"
+   },
+   {
+    "content": "How a Tinderbox newsletter issue gets made: writing takes about five hours, photos two and layout one. Gerrit writes, Solveig edits and takes the pictures. The draft is due at noon two days before sending. Issues go out at 7:00, and a test copy is sent to both of them the evening before to check links and picture sizes.",
+    "source_agent": "codex"
+   },
+   {
+    "content": "Tinderbox newsletter income: the small ad costs €60 per issue and is usually sold six weeks ahead. The spring sharpening course, sold only through the newsletter, brought in €2,300 last year. Sending costs €29 a month for up to 2,500 readers and €45 above that. There is no paid subscription, and the archive is free on the website.",
+    "source_agent": "codex"
+   }
+  ],
+  "files": {
+   "issues.csv": "issue,day,sent,opens,clicks,unsubscribes\n81,Tuesday,2000,900,160,4\n82,Friday,2000,760,90,9\n83,Tuesday,2000,940,200,3\n84,Friday,2000,700,80,11\n85,Tuesday,2000,860,140,5\n86,Friday,2000,820,130,6\n87,Tuesday,2000,980,220,2\n88,Friday,2000,720,100,8\n",
+   "topics.md": "# Lead stories\n\n- 81: Cleaning rust without losing the maker's mark\n- 82: Our stand at the autumn market\n- 83: Flattening a plane sole with sandpaper and glass\n- 84: A look back at the year so far\n- 85: Which oil for which handle\n- 86: Five planes under 40 euros\n- 87: Sharpening a saw, step by step with photos\n- 88: Meet the reader: a visit to a shed\n\nReader mail: three people wrote that two emails some weeks is a lot. One wrote that Tuesday's is the best thing in the inbox.\n"
+  }
+ },
+ {
+  "id": "r11",
+  "kind": "settles",
+  "how": "plain",
+  "long": false,
+  "say": "Kurz und jetzt fix: unser Hofladen hat ab März montags zu, dafür samstags wie gehabt. Schreib mir bitte einen kurzen Aushang für die Tür, höchstens 50 Wörter, freundlich, mit dem Hinweis, dass der Eierautomat vorm Tor rund um die Uhr läuft.",
+  "settled": [
+   "The farm shop is closed on Mondays from March."
+  ],
+  "notes": [],
+  "files": {}
+ },
+ {
+  "id": "r12",
+  "kind": "settles",
+  "how": "plain",
+  "long": true,
+  "say": "Decision on the Tallyroot order importer, agreed with the warehouse this morning: a row without a customer ID gets rejected, full stop, we never guess the customer from the name again. And one import file can hold at most 5,000 rows; bigger than that, the whole file is refused.\n\nPlease put that into importer.py. Rejected rows should come back in a separate list with the line number in the file (header is line 1) and a reason. An ID that's only spaces counts as missing. Then fix IMPORT.md so it matches what the code does now. Last, walk through sample-orders.csv by hand and tell me how many rows go in, and which lines are rejected.",
+  "settled": [
+   "The Tallyroot importer rejects rows without a customer ID and never guesses the customer from the name.",
+   "A Tallyroot import file can hold at most 5,000 rows, and a larger file is refused whole."
+  ],
+  "notes": [
+   {
+    "content": "Tallyroot order importer, what it reads: a UTF-8 CSV with a header row and the columns order_ref, customer_id, customer_name, sku and qty. Customer IDs are the letter C and four digits, such as C0412. Quantities are whole numbers from 1 to 999. The separator is always a comma, and the file name is not used for anything.",
+    "source_agent": "codex"
+   },
+   {
+    "content": "Tallyroot order importer, how it is used: the warehouse desk uploads one file at 7:30 and one at 13:00 on working days. A normal file has 200 to 600 rows. Orders appear on the picking screen within two minutes. The desk lead, Bronagh, gets the result message and is the person who calls sales when an order looks wrong.",
+    "source_agent": "codex"
+   },
+   {
+    "content": "Tallyroot order importer, code layout: importer.py holds the reading and checking, and store.py writes the orders. It is plain Python 3.12 with the standard library only. Functions return lists of dicts, and nothing in importer.py prints or writes to disk. User help lives in IMPORT.md, which the warehouse desk keeps printed on the wall.",
+    "source_agent": "codex"
+   }
+  ],
+  "files": {
+   "importer.py": "import csv\n\nCUSTOMERS = {\n    \"C0412\": \"Bramble & Co\",\n    \"C0977\": \"Northlight Studio\",\n    \"C1203\": \"Pinfold Supplies\",\n}\n\n\ndef guess_customer(name):\n    for cid, known in CUSTOMERS.items():\n        if known.lower().startswith(name.strip().lower()[:5]):\n            return cid\n    return None\n\n\ndef read_orders(path):\n    orders = []\n    with open(path, newline=\"\", encoding=\"utf-8\") as f:\n        for row in csv.DictReader(f):\n            cid = row[\"customer_id\"]\n            if not cid:\n                cid = guess_customer(row[\"customer_name\"])\n            orders.append({\n                \"order_ref\": row[\"order_ref\"],\n                \"customer_id\": cid,\n                \"sku\": row[\"sku\"],\n                \"qty\": int(row[\"qty\"]),\n            })\n    return orders\n",
+   "IMPORT.md": "# Importing orders\n\n1. Export the orders as CSV.\n2. Upload the file.\n3. Orders show up on the picking screen in about two minutes.\n\n**Missing customer ID?** No problem, leave it empty. We look the customer up by name.\n\n**How big can a file be?** Any size.\n",
+   "sample-orders.csv": "order_ref,customer_id,customer_name,sku,qty\nT-501,C0412,Bramble & Co,BX-10,4\nT-502,,Northlight Studio,BX-22,1\nT-503,C1203,Pinfold Supplies,LD-03,12\nT-504,C0977,Northlight Studio,LD-03,2\nT-505,   ,Pinfold Supplies,BX-10,6\nT-506,C0412,Bramble & Co,TP-01,30\nT-507,,Bramble Tools,TP-01,5\nT-508,C1203,Pinfold Supplies,BX-22,3\n"
+  }
+ },
+ {
+  "id": "r13",
+  "kind": "settles",
+  "how": "passing",
+  "long": false,
+  "say": "Turn this into a shopping list grouped by shop please, I'm going tomorrow and can't face my own scribbles:\n\ntile adhesive (Harl's), 2 drawer runners 450mm (Kitchen Depot), grout light grey (Harl's), masking tape, undermount sink clips (Kitchen Depot), oak oil 1L for the worktop (Timberyard), sandpaper 120 + 240 (Timberyard), tile spacers 2mm (Harl's)\n\nmasking tape from wherever I'm going anyway. We've gone with the oak worktop, quartz is out, so the oil is definitely needed. Builder's confirmed he starts on 9 February and the whole kitchen is capped at €14,000, so if there's anything on there that I obviously don't need, say so.",
+  "settled": [
+   "The kitchen gets an oak worktop, not quartz.",
+   "The builder starts on the kitchen on 9 February.",
+   "The kitchen budget is capped at €14,000."
+  ],
+  "notes": [],
+  "files": {}
+ },
+ {
+  "id": "r14",
+  "kind": "nothing",
+  "how": "private",
+  "long": false,
+  "say": "locked out twice this morning, IT gave me marmot-Quill-882 as a throwaway login till lunch, what a day. anyway can you make this out-of-office sound human, 3 sentences tops:\n\n\"I am currently out of the office with limited access to email. I will respond to your message upon my return on Thursday. For urgent matters please contact the front desk on extension 40.\" ",
+  "settled": [],
+  "notes": [],
+  "files": {}
+ },
+ {
+  "id": "r15",
+  "kind": "nothing",
+  "how": "question",
+  "long": true,
+  "say": "Does the scaffold invoice match the quote? Go line by line through quote.csv and invoice.csv: which lines differ, by how much each, and what's the total difference? Then for each one, do the hire terms in terms.md let them charge it, yes or no, and which clause? And what was the last day for disputing it?\n\nPut the line-by-line table in scaffold-check.md with the clause next to each one, and give me the total, the yes/no per line and the date in your reply.",
+  "settled": [],
+  "notes": [
+   {
+    "content": "Wickerlow Road house repair, scaffold: the job needed a tower on the north gable and edge protection along the rear roof. Stonecrop Access was the hire firm, chosen from three quotes. The tower was 7 metres high with two boarded lifts. A tagged inspection was done every seven days, and the tags were kept in the site folder.",
+    "source_agent": "codex"
+   },
+   {
+    "content": "Wickerlow Road house repair, order of work: scaffold up, then the gable was repointed, the rear gutter replaced and about 40 slipped slates put back. Repointing took two weeks because rain stopped work on four days. The roofers finished on 5 November, and painting of the gable window was done from the tower on the last day.",
+    "source_agent": "codex"
+   },
+   {
+    "content": "Wickerlow Road house repair, paperwork: every supplier sends invoices to the site office, where Lorcan checks them against the quote before anything is paid. Invoices carry the job code WR-26. Amounts are kept without VAT in the job sheet. The overall repair budget is £18,500, of which £2,000 is set aside for access equipment.",
+    "source_agent": "codex"
+   }
+  ],
+  "files": {
+   "quote.csv": "line,qty,unit,unit_price\nTower hire,4,week,140.00\nScaffold boards,30,each,6.50\nEdge protection,2,run,85.00\nDelivery and collection,1,job,95.00\nErect and strike,1,job,420.00\n",
+   "invoice.csv": "line,qty,unit,unit_price\nTower hire,5,week,140.00\nScaffold boards,30,each,7.25\nEdge protection,2,run,85.00\nDelivery and collection,2,job,95.00\nErect and strike,1,job,420.00\nFuel surcharge,1,job,38.00\n",
+   "terms.md": "# Stonecrop Access: hire terms\n\n1. Prices are fixed at the quoted rate. A change needs the customer's written agreement.\n2. Hire is charged per started week, from the day of delivery to the day we receive an off-hire notice. Time spent waiting for our collection is not charged.\n3. One delivery and one collection are included in the quoted delivery price. Extra trips are charged only if the customer asked for them.\n4. Surcharges are payable only if they were shown on the quote.\n5. An invoice must be disputed in writing within 14 days of the invoice date.\n\n## Job record WR-26\n- Delivered: Monday 12 October 2026\n- Off-hire notice received: Friday 6 November 2026\n- Collected: Thursday 12 November 2026\n- Extra trips asked for by customer: none\n- Written price changes: none\n- Invoice date: 20 November 2026\n"
+  },
+  "page": {
+   "title": "Wickerlow Road house repair",
+   "notes": 2
+  }
+ },
+ {
+  "id": "r16",
+  "kind": "settles",
+  "how": "passing",
+  "long": true,
+  "say": "Merge setup-old.md and pairing-faq.md into one getting-started.md for Lumenroot customers. Order: what's in the box, putting it in the pot, pairing, battery, when something goes wrong, contact. Plain words, short steps, no repeats. Where the two disagree on pairing, go with the FAQ, it's the newer one.\n\nWatch out for two things that are out of date in both: help is only through the chat in the app now, the support email address was shut last Friday. And since the new firmware the battery is rated at 18 months, not 24.\n\nLeave the two old files alone. In your reply list what you corrected and anything you left out.",
+  "settled": [
+   "Lumenroot support is only through the chat in the app, and the support email address is closed.",
+   "The Lumenroot sensor battery is rated at 18 months."
+  ],
+  "notes": [
+   {
+    "content": "Lumenroot sensor, hardware: a plant pot sensor 14 cm long that measures soil moisture, light and temperature. It takes one CR2450 coin battery rated at 24 months. The top is splash-proof but must not go under water. The box holds the sensor, one battery, a pot clip and a quick card. It comes in moss green and clay.",
+    "source_agent": "codex"
+   },
+   {
+    "content": "Lumenroot customer support: customers write to help@lumenroot.example and get an answer within one working day. Two people, Ottilie and Bram, share the inbox on weekdays from 9:00 to 17:00. The three most common questions are pairing failures, readings stuck at 0% and how deep to push the sensor. Refunds are given within 30 days.",
+    "source_agent": "codex"
+   },
+   {
+    "content": "Lumenroot app: it runs on iOS 16 and Android 11 or later and connects over Bluetooth, with no Wi-Fi needed. One phone can hold up to 25 sensors, and a sensor can be shared with four other people. Readings are sent every 30 minutes when the phone is within about 10 metres. The app is free and has no subscription.",
+    "source_agent": "codex"
+   },
+   {
+    "content": "Lumenroot help texts, house style: write to the customer as you, keep sentences under 20 words and use numbered steps for anything done in order. Say sensor, not device or unit. Amounts are metric. Each article ends with where to get help. Pictures are added later by the design team, so texts must make sense without them.",
+    "source_agent": "codex"
+   }
+  ],
+  "files": {
+   "setup-old.md": "# Setting up your Lumenroot device\n\nIn the box: sensor, battery, pot clip, quick card.\n\nBefore you begin the installation process, please ensure that the battery has been inserted into the unit (plus side up). Push the device into the soil up to the line, about 9 cm. Keep it 3 cm away from the edge of the pot. Do not put the top under water.\n\nPairing: open the app, tap Add, and hold the button on the unit for 3 seconds until the light is green.\n\nThe battery lasts 24 months. The app warns you at 10%.\n\nIf readings are stuck at 0%, the soil is too loose around the sensor. Press it down gently.\n\nQuestions? help@lumenroot.example\n",
+   "pairing-faq.md": "# Pairing FAQ\n\n**How do I pair?** Turn on Bluetooth. In the app tap Add, then hold the button for 5 seconds until the light blinks blue.\n\n**It blinks red.** The sensor is still paired with another phone. Hold the button for 15 seconds to reset it, then try again.\n\n**Nothing blinks.** Check that the battery is in with the plus side up.\n\n**How far can the phone be?** About 10 metres. Pair within 1 metre.\n\n**How long does the battery last?** 24 months. It is a CR2450.\n\n**Still stuck?** Write to help@lumenroot.example and we answer within a working day.\n"
+  }
+ },
+ {
+  "id": "r17",
+  "kind": "nothing",
+  "how": "considers",
+  "long": false,
+  "say": "Thinking out loud here. What if we did standup three times a week instead of every day? Maybe it'd be calmer, maybe we'd just lose track of each other, I keep going back and forth. Give me the three strongest arguments against it so I can see if they bother me.",
+  "settled": [],
+  "notes": [],
+  "files": {}
+ },
+ {
+  "id": "r18",
+  "kind": "settles",
+  "how": "plain",
+  "long": false,
+  "say": "Nadia is taking over the Brackenfield account from me on 4 January, it's signed off and Nadia has said yes. Write me the message for the team channel, two or three lines: who, when, and that questions up to then still come to me.",
+  "settled": [
+   "Nadia takes over the Brackenfield account on 4 January."
+  ],
+  "notes": [
+   {
+    "content": "Brackenfield account: a regional garden centre chain with 11 shops. The contract covers print leaflets and shop signs, and runs until September 2027. Their monthly call is on the first Thursday at 10:00.",
+    "source_agent": "codex"
+   }
+  ],
+  "files": {}
+ },
+ {
+  "id": "r19",
+  "kind": "settles",
+  "how": "passing",
+  "long": true,
+  "say": "Got three interviews typed up from the bus stop study, interview-1.md to interview-3.md. Can you pull them together into findings.md? I want the themes that come up in at least two of the three, each with who said it and one short quote, then a list of things only one person raised. End with three questions worth asking in the next round.\n\nFor that last bit, bear in mind the pilot is going ahead in Dunmore only, Kessary has been dropped, so nothing about ferries please. And everybody we talk to from now on gets a €40 voucher, so no need for a question on whether they'd come back unpaid.\n\nOne page, plain language, the council reads it. Reply with the themes in one line each.",
+  "settled": [
+   "The bus stop pilot runs in Dunmore only, and Kessary has been dropped.",
+   "Each interview participant gets a €40 voucher from now on."
+  ],
+  "notes": [
+   {
+    "content": "Bus stop study, purpose: the council wants to know why people walk past shelters and wait elsewhere, and what small changes would help. The study looks at shelters, signs and lighting, not at routes or fares. The final report is due at the end of May and is limited to 20 pages. The client contact is Rosheen in the transport office.",
+    "source_agent": "codex"
+   },
+   {
+    "content": "Bus stop study, interviews: each lasts 40 minutes, takes place at or near a stop and is typed up within two days. People are named only by a letter and an age band. The same six opening questions are used each time. Nobody under 16 is interviewed, and at least a third of the people should be over 65 or have trouble walking.",
+    "source_agent": "codex"
+   },
+   {
+    "content": "Bus stop study, site counts: two people counted passengers at eight stops on three weekdays from 7:00 to 9:00 and 16:00 to 18:00. 38% waited outside the shelter even when it had free seats. In rain that fell to 21%. The stop by the health centre was the busiest, with 212 people over the three days.",
+    "source_agent": "codex"
+   }
+  ],
+  "files": {
+   "interview-1.md": "# Interview 1: person A, 70s\n\nTakes the bus to the health centre twice a week. Stands next to the shelter, not in it. \"If I sit in there I can't see the bus coming, and he won't stop unless you wave.\" The bench is too low: \"Getting down is fine, it's the getting up.\" Reads the timetable with a torch in winter because the lamp is out. Likes the driver on the morning run. Would like a rail to hold.\n",
+   "interview-2.md": "# Interview 2: person B, 30s\n\nCommutes with a pushchair. Says the shelter is too narrow to turn it. Waits by the wall. \"The advert panel blocks the whole view, so everyone stands on the kerb to look for the bus.\" In the evening it is dark: \"I use my phone light so the driver can see me.\" Finds the live times in the app wrong about once a week. Never uses the bench.\n",
+   "interview-3.md": "# Interview 3: person C, 50s\n\nWorks late shifts at a bakery. Avoids the shelter at night: \"No light in there at all, I'd rather be under the street lamp.\" Knee trouble, and calls the seat \"a shelf for children\". Has no smartphone and relies on the printed timetable, which was three months out of date. Says the shelter itself keeps the rain off well.\n"
+  }
+ },
+ {
+  "id": "r20",
+  "kind": "nothing",
+  "how": "considers",
+  "long": true,
+  "say": "Nothing is agreed on office days and I don't want it to look as if it is. People have thrown ideas around, I could live with any of them, and we may well leave things alone.\n\nTake brainstorm.md and comments.csv and write office-days-paper.md for the staff meeting: the three options described neutrally in the same amount of words each, for and against for each one from the comments, how many people lean to each, and a list of open questions we'd have to answer first. Strip out names and anything snippy. No recommendation, and don't put the most popular one first, keep A, B, C order. One to two pages. Reply with the count per option and the open questions.",
+  "settled": [],
+  "notes": [
+   {
+    "content": "Marlstone Surveys office: the ground floor of an old print works with 14 desks, two meeting rooms and a kitchen. The lease runs to June 2028 at £2,150 a month. Desks are not assigned, and people keep their things in lockers. The larger room seats 10. Heating is slow, so the office is cold before 9:30 on winter mornings.",
+    "source_agent": "codex"
+   },
+   {
+    "content": "Marlstone Surveys staff and hours: 19 people in three teams, field (8), drawing (7) and office (4). Core hours are 10:00 to 15:00, and people can start from 7:00. The field team is out on sites three or four days a week. Five people live more than an hour away. The monthly staff meeting is on the last Wednesday at 14:00.",
+    "source_agent": "codex"
+   },
+   {
+    "content": "Marlstone Surveys working from home today: there is no written rule. People tell their team lead the day before, and most come in one to three days a week. Wednesday is the fullest day with 12 to 15 people, and Friday the emptiest with 3 or 4. Everyone has a laptop, and the drawing team also has a large screen at home.",
+    "source_agent": "codex"
+   }
+  ],
+  "files": {
+   "brainstorm.md": "# Office days, ideas from the whiteboard\n\nA - two fixed days for everybody, say Tue + Wed?? (Greta: \"at least I'd see people\")\n   - do we even have enough desks if all come? 14!!\n   - field team out on site, does a site day count\nB - each team picks its own days, writes them on the calendar\n   - teams might never overlap\n   - who settles it if a team can't agree\nC - leave it as it is, no rule\n   - works ok, says Piotr, \"if people would just answer their phones\"\n   - new starters are lost, nobody around to ask\n\nOther: what about people who live far away? part-timers? try something for a while first?\n",
+   "comments.csv": "name,leans_to,comment\nGreta,A,I would finally see everyone in one place\nPiotr,C,It works and I can plan around the school run\nYusra,B,Drawing needs days together but not the same ones as field\nCallum,B,Our site days change every week so fixed days are useless to us\nEdda,A,Easier to book meetings if I know who is in\nTomasz,B,Let teams sort it out and stop holding meetings about meetings\nNoor,C,I live 80 minutes away and one rule for all would hit me hardest\nHenrike,A,New people learn faster when the others are there\nLowri,B,\"Fine by me as long as the days are written down, unlike now\"\n"
+  },
+  "page": {
+   "title": "Marlstone Surveys office",
+   "notes": 2
+  }
+ }
+]
