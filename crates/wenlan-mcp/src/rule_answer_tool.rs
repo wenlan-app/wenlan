@@ -469,9 +469,15 @@ impl Waiting<'_> {
     }
 
     /// Whether the question box can show it whole, with its turn in front.
-    fn fits_the_box(&self, this_tool: &str) -> bool {
-        // As wide as a turn gets: how many are asked is not known yet.
-        let opens = Turn { nth: 99, total: 99 }.opens();
+    fn fits_the_box(&self, this_tool: &str, alone: bool) -> bool {
+        // As wide as a turn gets: how many are asked is not known yet. The
+        // only one waiting is asked without a turn.
+        let widest = if alone { 1 } else { 99 };
+        let opens = Turn {
+            nth: widest,
+            total: widest,
+        }
+        .opens();
         let shows = |asked: String| shows_whole(&host_question(&format!("{opens}{asked}")));
         match self {
             Waiting::Offer(plan) => shows(question(plan, this_tool)),
@@ -867,9 +873,10 @@ impl WenlanMcpServer {
         }
 
         let this_tool = self.this_tool_name(peer);
+        let alone = waiting.len() == 1;
         let (askable, unshown): (Vec<_>, Vec<_>) = waiting
             .into_iter()
-            .partition(|one| one.fits_the_box(&this_tool));
+            .partition(|one| one.fits_the_box(&this_tool, alone));
         let total = askable.len();
         let mut open = total;
         let (mut said, mut any_done, mut any_refused) = (Vec::new(), false, false);

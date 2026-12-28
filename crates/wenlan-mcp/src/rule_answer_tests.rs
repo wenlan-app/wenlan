@@ -994,6 +994,41 @@ async fn ux_chat_23_a_change_the_box_cannot_show_is_told_as_waiting() {
     );
 }
 
+/// The only change waiting has no "1 of 2." in front, so no room is kept for it.
+#[tokio::test]
+async fn ux_chat_23_a_lone_change_that_just_fits_is_asked() {
+    let waiting = |words: usize| {
+        let after = format!("Keep.\nNew{}.", " rule".repeat(words));
+        json!({
+            "id": CHANGE_ID, "expires_at": 4_102_444_800_i64, "rule_count": 1,
+            "tools": ["Claude Code"], "fingerprint": FINGERPRINT, "kind": "change",
+            "proposed_by": "claude-code",
+            "changes": [{
+                "layer": {"kind": "shared"}, "before": "Keep.\nOld rule.", "after": after,
+                "diff": "", "affected_tools": ["claude-code"],
+            }],
+        })
+    };
+    let fits = |words: usize, opens: &str| {
+        let plan = serde_json::from_value(waiting(words)).unwrap();
+        crate::tools::rule_answer_tool::change_question(&plan)
+            .is_some_and(|asked| asked.for_the_box(opens).is_some())
+    };
+    let words = (1..80)
+        .find(|words| fits(*words, "") && !fits(*words, "99 of 99. "))
+        .expect("a length only a lone question fits");
+    let daemon = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(WAITING))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([waiting(words)])))
+        .mount(&daemon)
+        .await;
+    let no = json!({"action": "accept", "content": {"answer": "Not now"}});
+    let (reply, shown) = go_through_waiting(&daemon, json!({}), vec![no]).await;
+    assert_eq!(shown.len(), 1, "{reply}");
+    assert!(shown[0].starts_with("Change 1 shared rule?"), "{shown:?}");
+}
+
 /// A yes to a change that no longer fits today's rules says so; "ask again"
 /// would find nothing.
 #[tokio::test]
@@ -1314,20 +1349,20 @@ fn ux_chat_19_a_rule_given_to_more_tools_is_asked_as_that() {
     let list = "When: deploying.\nOnly: codexcli\n\n- Ask first.\n- Then deploy.\n";
     let question = ask(list, list.replace("Only: codexcli\n", "")).unwrap();
     assert!(question
-        .for_the_box()
+        .for_the_box("")
         .unwrap()
         .starts_with("Give “deploys” to all your AI tools?"));
     assert_eq!(
-        asked(before.replace("Only: codexcli\n", "")).for_the_box().unwrap(),
+        asked(before.replace("Only: codexcli\n", "")).for_the_box("").unwrap(),
         "Give “deploys” to all your AI tools? Codex asked for this.\nUntil now it was only for Codex."
     );
     assert_eq!(
-        asked(before.replace("codexcli", "claudecode, codexcli")).for_the_box().unwrap(),
+        asked(before.replace("codexcli", "claudecode, codexcli")).for_the_box("").unwrap(),
         "Give “deploys” to Claude Code and Codex? Codex asked for this.\nUntil now it was only for Codex."
     );
     // A tool that no longer gets it is named too; long, so it is one line that wraps.
     assert_eq!(
-        asked(before.replace("codexcli", "claudecode")).for_the_box().unwrap(),
+        asked(before.replace("codexcli", "claudecode")).for_the_box("").unwrap(),
         "Give “deploys” to Claude Code, and no longer to Codex? Codex asked for this. Until now it was only for Codex."
     );
     // With another edit in it, both are said, on the Rules page: it is too long for the box.
