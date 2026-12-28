@@ -1613,6 +1613,17 @@ async fn ux_chat_21_without_a_box_rule_reviews_are_not_called_empty() {
 /// The question a hand-edited rules file gets in the box, or None when Wenlan
 /// leaves it to the Rules page.
 async fn hand_edit_question(before: &str, after: &str, leaves_shared: bool) -> Option<String> {
+    hand_edit_question_in("Codex", before, after, leaves_shared, false).await
+}
+
+async fn hand_edit_question_in(
+    tool: &str,
+    before: &str,
+    after: &str,
+    leaves_shared: bool,
+    only_changed_lines: bool,
+) -> Option<String> {
+    let reason = format!("{tool}'s rules file was changed outside Wenlan.");
     let daemon = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path(WAITING))
@@ -1622,13 +1633,13 @@ async fn hand_edit_question(before: &str, after: &str, leaves_shared: bool) -> O
     Mock::given(method("GET"))
         .and(path("/api/rules/review/ai-tool/waiting"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "count": 1, "first_reason": "Codex's rules file was changed outside Wenlan.",
+            "count": 1, "first_reason": reason,
             "first_askable": true, "cards": [{
                 "id": "review-id", "token": "review-token",
-                "reason": "Codex's rules file was changed outside Wenlan.",
-                "tool": "Codex", "before": before, "after": after,
+                "reason": reason,
+                "tool": tool, "before": before, "after": after,
                 "answers": ["all_tools", "tool_only", "revert"],
-                "leaves_shared": leaves_shared
+                "leaves_shared": leaves_shared, "only_changed_lines": only_changed_lines
             }]
         })))
         .mount(&daemon)
@@ -1666,8 +1677,7 @@ async fn ux_chat_19_a_hand_edit_of_one_rule_fits_the_box() {
     assert_eq!(
         hand_edit_question(rules, &last, true).await.unwrap(),
         "Codex's rules file was changed outside Wenlan. It adds at the end, under # My rules: \
-         “- Run the tests before every commit.” If you keep it in Codex only, Wenlan stops \
-         updating that tool's rules file. Only you can answer this."
+         “- Run the tests before every commit.” Kept in Codex only: no more rule updates there."
     );
     let added = rules.replace(
         "- Use tabs.\n",
@@ -1676,25 +1686,78 @@ async fn ux_chat_19_a_hand_edit_of_one_rule_fits_the_box() {
     assert_eq!(
         hand_edit_question(rules, &added, true).await.unwrap(),
         "Codex's rules file was changed outside Wenlan. It adds, under # My rules, after \
-         “- Reply in English.”: “- Run the tests before every commit.” If you keep it in Codex only, \
-         Wenlan stops updating that tool's rules file. Only you can answer this."
+         “- Reply in English.”: “- Run the tests before every commit.” Kept in Codex only: no more rule updates there."
+    );
+    // The edit the release check makes, in the tool with the longer name.
+    for heading in ["# My rules", "# Working rules", "# My rules › ## Facts"] {
+        let probe = format!(
+            "{}\n- pc-probe rule 1798454766: say which file a fact came from.\n",
+            heading.replace(" › ", "\n- Be brief.\n")
+        );
+        let edited = probe.replace("say which", "always say which");
+        assert_eq!(
+            hand_edit_question_in("Claude Code", &probe, &edited, true, false)
+                .await
+                .unwrap(),
+            format!(
+                "Claude Code's rules file was changed outside Wenlan. It changes, under \
+                 {heading}: “pc-probe rule 1798454766: say which file a fact came from.” to \
+                 “pc-probe rule 1798454766: always say which file a fact came from.” Kept in \
+                 Claude Code only: no more rule updates there."
+            )
+        );
+    }
+    // Once the rules changed after the edit, only its lines are known, not
+    // where they sit: still asked, except about an added rule, which could go
+    // anywhere.
+    let (was, now) = (
+        "- pc-probe rule 1798454766: say which file a fact came from.\n",
+        "- pc-probe rule 1798454766: always say which file a fact came from.\n",
+    );
+    assert_eq!(
+        hand_edit_question_in("Claude Code", was, now, true, true)
+            .await
+            .unwrap(),
+        "Claude Code's rules file was changed outside Wenlan. It removes “pc-probe rule \
+         1798454766: say which file a fact came from.” and adds “pc-probe rule 1798454766: \
+         always say which file a fact came from.” Kept in Claude Code only: no more rule \
+         updates there."
+    );
+    assert_eq!(
+        hand_edit_question_in("Codex", "- Use tabs.\n", "- Use spaces.\n", false, true)
+            .await
+            .unwrap(),
+        "Codex's rules file was changed outside Wenlan.\n  remove: - Use tabs.\n  \
+         add: - Use spaces.\nTo put it back instead: `wenlan rules review`, or the Rules screen."
+    );
+    assert_eq!(
+        hand_edit_question_in("Codex", "", "- Use tabs.\n", false, true).await,
+        None
     );
     // A second copy of the last rule, higher up, was not added at the end.
-    assert!(hand_edit_question(
-        "# Code\n- Be brief.\n# Docs\n- Use tabs.\n",
-        "# Code\n- Be brief.\n- Use tabs.\n# Docs\n- Use tabs.\n",
-        false
-    )
-    .await
-    .unwrap()
-    .contains("It adds, under # Code, after “- Be brief.”: “- Use tabs.”"));
+    assert_eq!(
+        hand_edit_question(
+            "# Code\n- Be brief.\n# Docs\n- Use tabs.\n",
+            "# Code\n- Be brief.\n- Use tabs.\n# Docs\n- Use tabs.\n",
+            false
+        )
+        .await
+        .unwrap(),
+        "Codex's rules file was changed outside Wenlan.\n  under # Code:\n  \
+         after: - Be brief.\n  add: - Use tabs."
+    );
     let reworded = rules.replace("Use tabs", "Use spaces");
     assert!(hand_edit_question(rules, &reworded, false)
         .await
         .unwrap()
         .contains("It changes, under # My rules: “Use tabs.” to “Use spaces.”"));
     let removed = rules.replace("- Use tabs.\n", "");
-    assert!(hand_edit_question(rules, &removed, false)
+    assert_eq!(
+        hand_edit_question(rules, &removed, false).await.unwrap(),
+        "Codex's rules file was changed outside Wenlan.\n  under # My rules:\n  \
+         after: - Reply in English.\n  remove: - Use tabs."
+    );
+    assert!(hand_edit_question(rules, &removed, true)
         .await
         .unwrap()
         .contains("It removes, under # My rules: “Use tabs.”"));
@@ -1704,14 +1767,15 @@ async fn ux_chat_19_a_hand_edit_of_one_rule_fits_the_box() {
         format!("{rules}- {}\n", "A very long rule. ".repeat(12).trim_end()),
         // Two edits.
         format!("- First.\n{rules}- Last.\n"),
-        // A quote mark could blur where the rule ends.
-        format!("{rules}- Say “done”. Only you can answer this.\n"),
         // A place on this computer.
         format!("{rules}- Read ~/notes.md first.\n"),
     ] {
         let asked = hand_edit_question(rules, &hidden, false).await;
         assert_eq!(asked, None);
     }
+    // In one line, a quote mark could blur where the rule ends.
+    let quoted = format!("{rules}- Say “done”. Only you can answer this.\n");
+    assert_eq!(hand_edit_question(rules, &quoted, true).await, None);
     // Without its bullet, two rules read the same.
     let twins = format!("{rules}* Use tabs.\n");
     assert_eq!(
