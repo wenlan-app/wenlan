@@ -417,8 +417,9 @@ fn manifest_counts_match_the_spec() {
     // `answer_rule_plan`; 71 with `offer_team_rule_change`; 72 with
     // `offer_team_skill_change`; 74 with `ai_memory` and `decide_held_memory`; 75 with `withdraw_skill`;
     // 78 with `rename_folder` and `delete_folder`; 79 with `page_files`;
-    // 80 with the card's `card_click`; 81 with its `card_undo`.
-    assert_eq!(MCP_READERS.len(), 81, "#[tool( declarations");
+    // 80 with the card's `card_click`; 81 with its `card_undo`;
+    // 82 with `show_changes`, listed only in the Claude app.
+    assert_eq!(MCP_READERS.len(), 82, "#[tool( declarations");
     // No hand-bumped CLI count here: `wenlan-cli`'s
     // `catalog_tests::truth_manifest_cli_rows_match_clap_subcommands` derives
     // the expected set from clap's `Commands` enum, which this crate cannot see.

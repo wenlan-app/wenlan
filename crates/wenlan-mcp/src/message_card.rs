@@ -1,0 +1,256 @@
+// SPDX-License-Identifier: Apache-2.0
+//! One card for everything a message changed.
+//!
+//! A tool either has a card or it has none, whatever a call did, so one card
+//! per message needs one call that draws it: the tools that change something
+//! note it here, and `show_changes` shows what was noted since the last card.
+//! The card is made from what Wenlan did, never from what the AI says it did.
+//!
+//! Only where one connection is one chat and the app draws cards: Claude Code
+//! inside the Claude app. Everywhere else each call keeps its own card, since
+//! two chats on one connection would end up on each other's.
+
+use std::sync::{Arc, Mutex, PoisonError};
+
+use wenlan_types::receipt::{UpdatedCard, UpdatedItem};
+use wenlan_types::text_change::text_changes;
+use wenlan_types::undo::UndoStep;
+
+pub const SHOW_CHANGES_TOOL_NAME: &str = "show_changes";
+
+/// After each change. The wording was tried on 12 chats (2026-12-28): Claude
+/// asked for the card once, after its last change, in all of them.
+pub(super) const NOT_SEEN_YET: &str =
+    "The person has not seen this yet. After your last change, call show_changes once.";
+pub(super) const INSTRUCTION: &str = " After your last Wenlan change for a message, call show_changes once: it shows the person what changed.";
+
+/// Does the app that started this server draw cards, with one server per
+/// chat? Claude Code tells its MCP servers where it runs itself.
+pub fn draws_one_card(entrypoint: Option<&str>) -> bool {
+    entrypoint == Some("claude-desktop")
+}
+
+/// What this chat changed since its last card.
+#[derive(Clone, Default)]
+pub(super) struct MessageChanges(Arc<Mutex<Vec<UpdatedItem>>>);
+
+impl MessageChanges {
+    pub(super) fn add(&self, items: Vec<UpdatedItem>) {
+        let mut noted = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        for item in items {
+            fold(&mut noted, item);
+        }
+    }
+
+    pub(super) fn take(&self) -> Vec<UpdatedItem> {
+        std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+/// Add `next`, so that a page changed twice in one message reads as one change.
+fn fold(noted: &mut Vec<UpdatedItem>, mut next: UpdatedItem) {
+    let same_page = next.page.as_ref().and_then(|page| {
+        noted
+            .iter()
+            .rposition(|item| item.page.as_ref().is_some_and(|known| known.id == page.id))
+    });
+    let Some(at) = same_page else {
+        noted.push(next);
+        return;
+    };
+    let last = &noted[at];
+    // Tried again after a refusal, or proposed again: the newer one counts.
+    if (last.not_done.is_some() && last.action == next.action) || (last.waiting && next.waiting) {
+        noted.remove(at);
+        noted.push(next);
+        return;
+    }
+    if next.not_done.is_some() || last.not_done.is_some() || next.waiting || last.waiting {
+        noted.push(next);
+        return;
+    }
+    if last.action.as_deref() == Some("created") {
+        if next.action.as_deref() != Some("archived") {
+            next.action.clone_from(&last.action);
+            next.said = None;
+            next.text = None;
+            next.undo = None;
+        }
+        noted[at] = next;
+        return;
+    }
+    let texts = |item: &UpdatedItem| item.page.as_ref()?.texts.clone();
+    let (Some((before, _)), Some((_, after))) = (texts(last), texts(&next)) else {
+        noted.push(next);
+        return;
+    };
+    if before == after {
+        noted.remove(at);
+        return;
+    }
+    next.text = text_changes(&before, &after);
+    next.undo = match (&last.undo, next.undo) {
+        (
+            Some(UndoStep::PageText {
+                version, back_to, ..
+            }),
+            Some(UndoStep::PageText {
+                id,
+                version: newest,
+                back_to: middle,
+            }),
+        ) if middle == *version => Some(UndoStep::PageText {
+            id,
+            version: newest,
+            back_to: *back_to,
+        }),
+        _ => None,
+    };
+    if let Some(page) = &mut next.page {
+        page.texts = Some((before, after));
+    }
+    noted[at] = next;
+}
+
+/// What the AI reads: enough to talk about what is left, not the list again.
+pub(super) fn told(card: &UpdatedCard) -> String {
+    let waiting = card.items.iter().filter(|item| item.waiting).count();
+    let refused = card
+        .items
+        .iter()
+        .filter(|item| item.not_done.is_some())
+        .count();
+    let made = card.items.len() - waiting - refused;
+    if card.items.is_empty() {
+        return "Nothing changed since the last card, and the card says so.".into();
+    }
+    let mut parts = vec![format!("{made} made")];
+    if waiting > 0 {
+        parts.push(format!("{waiting} waiting for their OK"));
+    }
+    if refused > 0 {
+        parts.push(format!("{refused} not made"));
+    }
+    let mut said = format!(
+        "The person sees a card with the changes ({}). Do not list them again.",
+        parts.join(", ")
+    );
+    if waiting + refused > 0 {
+        said.push_str(" Say only what they can do about the ones waiting or not made.");
+    }
+    said
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wenlan_types::receipt::UpdatedKind;
+    use wenlan_types::undo::ChangedPage;
+
+    fn page(action: &str, versions: (i64, i64), before: &str, after: &str) -> UpdatedItem {
+        let mut item = UpdatedItem::new(UpdatedKind::Page, "Plan", "Claude Code chat");
+        item.action = Some(action.into());
+        item.text = text_changes(before, after);
+        item.undo = Some(UndoStep::PageText {
+            id: "p".into(),
+            version: versions.1,
+            back_to: versions.0,
+        });
+        item.page = Some(ChangedPage {
+            id: "p".into(),
+            texts: Some((before.into(), after.into())),
+        });
+        item
+    }
+
+    #[test]
+    fn ux_chat_30_a_page_changed_twice_reads_and_undoes_as_one_change() {
+        let changes = MessageChanges::default();
+        changes.add(vec![page(
+            "updated",
+            (1, 2),
+            "We launch on Monday.",
+            "We launch on Tuesday.",
+        )]);
+        changes.add(vec![page(
+            "updated",
+            (2, 3),
+            "We launch on Tuesday.",
+            "We launch on Friday.",
+        )]);
+        let items = changes.take();
+        assert_eq!(items.len(), 1);
+        let shown = &items[0].text.as_ref().unwrap().shown[0];
+        assert_eq!(shown.old.as_deref(), Some("We launch on Monday."));
+        assert_eq!(shown.new.as_deref(), Some("We launch on Friday."));
+        assert_eq!(
+            items[0].undo,
+            Some(UndoStep::PageText {
+                id: "p".into(),
+                version: 3,
+                back_to: 1
+            })
+        );
+        assert!(changes.take().is_empty(), "each change is shown once");
+
+        // Somebody else changed it in between: undoing would take that too.
+        changes.add(vec![page(
+            "updated",
+            (1, 2),
+            "We launch on Monday.",
+            "We launch on Tuesday.",
+        )]);
+        changes.add(vec![page(
+            "updated",
+            (3, 4),
+            "We launch on Tuesday!",
+            "We launch on Friday.",
+        )]);
+        assert_eq!(changes.take()[0].undo, None);
+
+        // Changed there and back is no change.
+        changes.add(vec![page(
+            "updated",
+            (1, 2),
+            "We launch on Monday.",
+            "We launch on Tuesday.",
+        )]);
+        changes.add(vec![page(
+            "updated",
+            (2, 3),
+            "We launch on Tuesday.",
+            "We launch on Monday.",
+        )]);
+        assert!(changes.take().is_empty());
+    }
+
+    #[test]
+    fn ux_chat_30_a_new_page_written_on_stays_added_and_a_retry_replaces_its_refusal() {
+        let changes = MessageChanges::default();
+        let mut added = page("created", (0, 1), "", "One.");
+        added.undo = None;
+        changes.add(vec![added]);
+        changes.add(vec![page("updated", (1, 2), "One.", "Two.")]);
+        let items = changes.take();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].action.as_deref(), Some("created"));
+        assert_eq!(items[0].undo, None);
+
+        let mut refused = page("archived", (1, 1), "One.", "One.");
+        refused.not_done = Some("You edited it".into());
+        changes.add(vec![refused.clone()]);
+        changes.add(vec![refused]);
+        changes.add(vec![page("archived", (1, 2), "One.", "One.")]);
+        let items = changes.take();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].not_done, None);
+    }
+
+    #[test]
+    fn ux_chat_30_only_the_claude_app_gets_one_card_for_a_message() {
+        assert!(draws_one_card(Some("claude-desktop")));
+        for other in [None, Some("cli"), Some("sdk-cli"), Some("claude-vscode")] {
+            assert!(!draws_one_card(other));
+        }
+    }
+}

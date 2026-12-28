@@ -553,7 +553,7 @@
   var LINES = 4;
   function renderSeveral(items, body) {
     var alike = items.every(function (item) {
-      return item.not_done || (item.kind === items[0].kind && item.action === items[0].action);
+      return item.not_done || item.waiting || (item.kind === items[0].kind && item.action === items[0].action);
     });
     var renames = items.every(function (item) { return /^(Renamed|Moved) /.test(item.said || ""); });
     var hidden = [];
@@ -566,6 +566,7 @@
       var text = item.text;
       var said = item.not_done ? item.said + ": " + item.not_done.charAt(0).toLowerCase() + item.not_done.slice(1) :
         review.length ? joined(review) + (review.length === 1 ? " needs" : " need") + " your review" :
+        item.waiting ? item.said :
         item.left_out ? item.said + ", " + item.left_out :
         alike && !renames ? (text ? text.brief || changeCount(text.count) : "") : item.said;
       if (said) {
@@ -593,7 +594,7 @@
   function renderUndo(items, foot) {
     if (undoOffer && undoOffer.key && callsTools) {
       var n = undoOffer.count;
-      var done = items.filter(function (item) { return !item.not_done; }).length;
+      var done = items.filter(function (item) { return !item.not_done && !item.waiting; }).length;
       var button = element("button", "text-button undo",
         done === 1 ? "Undo" : n < done ? "Undo " + n + " of " + done : n === 2 ? "Undo both" : "Undo all " + n);
       button.type = "button";
@@ -659,7 +660,8 @@
       return;
     }
 
-    if (!updated.items.some(function (it) { return it && it.waiting === true; })) {
+    // One call's waiting changes are drawn whole, with every line to decide on.
+    if (updated.headline || !updated.items.some(function (it) { return it && it.waiting === true; })) {
       renderDone(updated, header, itemsEl);
       card.hidden = false;
       reportSize();

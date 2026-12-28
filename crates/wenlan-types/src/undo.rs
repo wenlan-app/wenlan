@@ -33,6 +33,49 @@ pub enum UndoStep {
     },
 }
 
+impl UndoStep {
+    /// The page this step changes and the version it takes back.
+    pub fn page(&self) -> Option<(&str, i64)> {
+        match self {
+            Self::PageText { id, version, .. }
+            | Self::PageTitle { id, version, .. }
+            | Self::PageSpace { id, version, .. }
+            | Self::ArchivedPage { id, version } => Some((id, *version)),
+            Self::ForgottenMemory { .. } => None,
+        }
+    }
+
+    /// The version its page has once this step is undone, as it was then.
+    pub fn version_before(&self) -> Option<i64> {
+        match self {
+            Self::PageText { back_to, .. } => Some(*back_to),
+            _ => self.page().map(|(_, version)| version - 1),
+        }
+    }
+
+    /// The same step, on a page that later undos of the same card moved to
+    /// version `now`.
+    pub fn at_version(mut self, now: i64) -> Self {
+        match &mut self {
+            Self::PageText { version, .. }
+            | Self::PageTitle { version, .. }
+            | Self::PageSpace { version, .. }
+            | Self::ArchivedPage { version, .. } => *version = now,
+            Self::ForgottenMemory { .. } => {}
+        }
+        self
+    }
+}
+
+/// The page an item on the card is about, so that several changes to it in
+/// one message read as one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangedPage {
+    pub id: String,
+    /// Its text before and after, when the change rewrote it.
+    pub texts: Option<(String, String)>,
+}
+
 /// A short code for a change. Callers must refuse collisions.
 pub fn undo_code(kind: &str, id: &str, version: i64) -> String {
     const ALPHABET: &[u8] = b"abcdefghjkmnpqrstvwxyz23456789";

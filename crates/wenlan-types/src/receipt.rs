@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared plain-text receipts.
 use crate::text_change::{signed_line_changes, TextChanges};
-use crate::undo::UndoStep;
+use crate::undo::{ChangedPage, UndoStep};
 use serde::{Deserialize, Serialize};
 
 pub const UPDATED_RESULT_META_KEY: &str = "wenlan/updated";
@@ -104,6 +104,8 @@ pub struct UpdatedItem {
     /// What the card's Undo takes back.
     #[serde(skip)]
     pub undo: Option<UndoStep>,
+    #[serde(skip)]
+    pub page: Option<ChangedPage>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -152,6 +154,7 @@ impl UpdatedItem {
             left_out: None,
             not_done: None,
             undo: None,
+            page: None,
         }
     }
 
@@ -189,11 +192,24 @@ impl UpdatedItem {
 }
 
 impl UpdatedCard {
-    /// What did not happen comes first.
-    pub fn new(mut items: Vec<UpdatedItem>) -> Self {
-        items.sort_by_key(|item| item.not_done.is_none());
-        for item in items.iter_mut().filter(|item| !item.waiting) {
-            if item.not_done.is_some() {
+    /// The card for one call. A call whose changes wait is drawn whole, with
+    /// every line the person decides on, and so has no headline.
+    pub fn new(items: Vec<UpdatedItem>) -> Self {
+        let mut card = Self::of_message(items);
+        if card.items.iter().any(|item| item.waiting) {
+            card.headline = None;
+        }
+        card
+    }
+
+    /// The card for everything one message changed. What did not happen comes
+    /// first, then what waits.
+    pub fn of_message(mut items: Vec<UpdatedItem>) -> Self {
+        items.sort_by_key(|item| (item.not_done.is_none(), !item.waiting));
+        for item in &mut items {
+            if item.waiting {
+                item.said = Some("Waits for your OK".into());
+            } else if item.not_done.is_some() {
                 item.said = Some(format!("Not {}", item.verb()));
             } else if item.said.is_none() {
                 item.said = Some(format!("{} {}", item.kind.label(), item.verb()));
@@ -222,11 +238,17 @@ impl UpdatedCard {
 /// "6 pages updated", "2 of 3 pages archived" or "4 changes".
 fn headline(items: &[UpdatedItem]) -> Option<String> {
     let (first, rest) = items.split_first()?;
-    if rest.is_empty() || items.iter().any(|item| item.waiting) {
+    if rest.is_empty() {
         return None;
     }
     let all = items.len();
-    let done = items.iter().filter(|item| item.not_done.is_none()).count();
+    if items.iter().all(|item| item.waiting) {
+        return Some(format!("{all} changes wait for your OK"));
+    }
+    let done = items
+        .iter()
+        .filter(|item| item.not_done.is_none() && !item.waiting)
+        .count();
     let alike = rest
         .iter()
         .all(|item| item.kind == first.kind && item.verb() == first.verb());
@@ -743,6 +765,23 @@ mod tests {
             ])
             .unwrap(),
             "2 changes"
+        );
+    }
+
+    #[test]
+    fn ux_chat_30_one_card_for_a_message_counts_what_waits_as_not_made() {
+        let mut waiting = changed(UpdatedKind::Skill, "refund-check", "created");
+        waiting.waiting = true;
+        let made = changed(UpdatedKind::Page, "Billing", "updated");
+        let card = UpdatedCard::of_message(vec![made.clone(), waiting.clone()]);
+        assert_eq!(card.headline.as_deref(), Some("1 of 2 changes made"));
+        assert_eq!(card.items[0].said.as_deref(), Some("Waits for your OK"));
+        let card = UpdatedCard::of_message(vec![waiting.clone(), waiting.clone()]);
+        assert_eq!(card.headline.as_deref(), Some("2 changes wait for your OK"));
+        // One call's waiting changes keep their own card, with every line.
+        assert_eq!(
+            UpdatedCard::new(vec![waiting.clone(), waiting]).headline,
+            None
         );
     }
 

@@ -1470,15 +1470,32 @@ and wait for evidence that people need them.
   `ux_chat_29_undo_takes_back_one_forgetting_and_not_a_later_one`,
   `ux_chat_29_one_change_is_shown_as_the_old_and_the_new_sentence` and
   `app/e2e/updated-card-link.spec.ts` (`ux_chat_29 …`).
-- **UX-CHAT-30** `shipped` A card with several changes stays as short as a card with
+- **UX-CHAT-30** `shipped` In the Claude app's Code tab everything one message
+  changed comes on one card, after the last change, however many tools were called;
+  a page changed twice in it is one line and one Undo. The AI asks for that card once
+  (`show_changes`), and Wenlan fills it from its own record, for that chat alone.
+  If the AI is stopped before it asks, those changes come on the chat's next card,
+  so none goes untold. Every other app that draws cards keeps a card per call,
+  since Wenlan can't tell its chats apart there; a terminal draws none and the AI
+  says it in words (UX-CHAT-16).
+  A card with several changes stays as short as a card with
   one long change. It says what happened to all of them once ("30 pages updated", "4
   changes"), gives each item one line with its name and its change ("March →
   April"), shows four lines, and the rest on "Show 26 more", scrolling
   inside the card. Undo names how many it takes back: "Undo all 30", "Undo 3 of 4".
+  What waits for your OK stands on the same card, marked so, and is not counted as
+  made ("1 of 2 changes made").
   Proposed by the agents, not yet confirmed by Qi-Xuan: the number four.
   原文：「multiple pages updated, how do we render on the cards for users to
   know?」、「I'm just afraid if the change is too much, then it becomes really long.」（2026-12-28）
-  Tests `ux_chat_30_several_changes_share_one_headline` and
+  Tried with a stand-in for the tool: in 12 of 12 real Claude Code chats it asked for
+  the card exactly once, after its last change (2026-12-28).
+  Tests `ux_chat_30_several_changes_share_one_headline`,
+  `ux_chat_30_one_card_tells_all_of_a_message_and_no_other_chat`,
+  `ux_chat_30_a_page_changed_twice_reads_and_undoes_as_one_change`,
+  `ux_chat_30_a_new_page_written_on_stays_added_and_a_retry_replaces_its_refusal`,
+  `ux_chat_30_one_card_for_a_message_counts_what_waits_as_not_made`,
+  `ux_chat_30_only_the_claude_app_gets_one_card_for_a_message` and
   `app/e2e/updated-card-link.spec.ts` (`ux_chat_30 …`).
 - **UX-CHAT-31** `shipped` What did not happen comes first on the card, with its true
   reason ("Not archived: you edited it", "it is locked"), and the title counts it as not done ("2 of 3 pages

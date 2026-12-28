@@ -191,3 +191,20 @@ test("ux_chat_31 what did not happen comes with its reason, and nothing is never
   const quiet = await show(page, { ...APP, headline: "No change to show", items: [] });
   await expect(quiet.getByText("No change to show")).toBeVisible();
 });
+
+test("ux_chat_30 what waits stands beside what was made, and Undo leaves it out", async ({ page }) => {
+  const card = await show(page, {
+    ...APP,
+    undo: 1,
+    headline: "2 of 3 changes made",
+    items: [
+      { kind: "skill", title: "refund-check", action: "created", waiting: true, said: "Waits for your OK", open_url: LINK, sent_to: [] },
+      pageItem("Billing", { action: "updated", text: { count: 1, brief: "Paddle → Stripe" } }),
+      { kind: "rule", title: "New payment code uses Stripe.", action: "created", said: "Rule added", sent_to: [] },
+    ],
+  });
+  await expect(card.getByText("Waits for your OK")).toBeVisible();
+  await expect(card.getByText("Page updated")).toBeVisible();
+  await expect(card.getByText("Rule added")).toBeVisible();
+  await expect(card.getByRole("button", { name: "Undo 1 of 2" })).toBeVisible();
+});

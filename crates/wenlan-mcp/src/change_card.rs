@@ -8,10 +8,11 @@ use rmcp::{ErrorData as McpError, RoleServer};
 use wenlan_types::pages::Page;
 use wenlan_types::receipt::{OpenItem, UpdatedItem, UpdatedKind};
 use wenlan_types::text_change::text_changes;
-use wenlan_types::undo::UndoStep;
+use wenlan_types::undo::{ChangedPage, UndoStep};
 
 use super::{
-    held_changes, url_encode_simple, TransportMode, WenlanMcpServer, OPTIONAL_LINE_DEADLINE,
+    held_changes, message_card, url_encode_simple, TransportMode, WenlanMcpServer,
+    OPTIONAL_LINE_DEADLINE,
 };
 use crate::client::WenlanError;
 use crate::updated::{attach_card, CardNote, UpdatedCard};
@@ -129,14 +130,42 @@ impl WenlanMcpServer {
         if !self.draws_cards() || items.is_empty() {
             return Ok(());
         }
-        let card = UpdatedCard::new(items);
+        if let Some(message) = &self.message_changes {
+            message.add(items);
+            result
+                .content
+                .push(rmcp::model::ContentBlock::text(message_card::NOT_SEEN_YET));
+            return Ok(());
+        }
+        self.attach_changes(result, UpdatedCard::new(items))
+    }
+
+    /// The same, for a tool whose reply also carries the plain receipt.
+    pub(super) fn show_receipt(
+        &self,
+        result: &mut CallToolResult,
+        items: Vec<UpdatedItem>,
+    ) -> Result<(), McpError> {
+        if items.is_empty() {
+            return Ok(());
+        }
+        let text = wenlan_types::receipt::format_updated_text(&UpdatedCard::new(items.clone()));
+        result.content.push(rmcp::model::ContentBlock::text(text));
+        self.show_on_card(result, items)
+    }
+
+    pub(super) fn attach_changes(
+        &self,
+        result: &mut CallToolResult,
+        card: UpdatedCard,
+    ) -> Result<(), McpError> {
         attach_card(result, &card)?;
         self.offer_undo(result, &card);
         Ok(())
     }
 
     /// Give the card's Undo its key, where a press can reach this server.
-    pub(super) fn offer_undo(&self, result: &mut CallToolResult, card: &UpdatedCard) {
+    fn offer_undo(&self, result: &mut CallToolResult, card: &UpdatedCard) {
         if self.transport != TransportMode::Stdio {
             return;
         }
@@ -162,6 +191,10 @@ impl WenlanMcpServer {
             return;
         };
         item.text = text_changes(&before.content, &after.content);
+        item.page = Some(ChangedPage {
+            id: before.id.clone(),
+            texts: Some((before.content, after.content)),
+        });
         if undoable && after.version > before.version {
             item.undo = Some(UndoStep::PageText {
                 id: before.id,
@@ -200,6 +233,10 @@ impl WenlanMcpServer {
             self.updated_from(peer),
         );
         let id = before.id.clone();
+        item.page = Some(ChangedPage {
+            id: id.clone(),
+            texts: None,
+        });
         match call {
             PageCall::Rename { links_waiting } => {
                 if after.title == before.title {
@@ -247,6 +284,10 @@ impl WenlanMcpServer {
                 item.action = Some("put back".into());
                 item.said = Some("Earlier version put back".into());
                 item.text = text_changes(&before.content, &after.content);
+                item.page = Some(ChangedPage {
+                    id: id.clone(),
+                    texts: Some((before.content, after.content.clone())),
+                });
                 item.undo = Some(UndoStep::PageText {
                     id,
                     version: after.version,
@@ -266,6 +307,10 @@ impl WenlanMcpServer {
         why: &str,
     ) -> UpdatedItem {
         let mut item = UpdatedItem::new(UpdatedKind::Page, page.title, self.updated_from(peer));
+        item.page = Some(ChangedPage {
+            id: page.id.clone(),
+            texts: None,
+        });
         item.action = Some(action.into());
         item.not_done = Some(why.into());
         (item.open_url, item.open_line) = self.client.open_parts(&OpenItem::Page(&page.id));
@@ -285,6 +330,10 @@ impl WenlanMcpServer {
                 let mut item =
                     UpdatedItem::new(UpdatedKind::Page, page.title, self.updated_from(peer));
                 item.action = Some("archived".into());
+                item.page = Some(ChangedPage {
+                    id: page.id.clone(),
+                    texts: None,
+                });
                 item.undo = Some(UndoStep::ArchivedPage {
                     id: page.id,
                     version,
@@ -345,9 +394,25 @@ impl WenlanMcpServer {
         };
         let all = steps.len();
         let mut left = Vec::new();
+        // Taking back a later change to a page gives it a new version, which
+        // an earlier change of the same card then starts from.
+        let mut moved = std::collections::HashMap::<String, (i64, i64)>::new();
         for (title, step) in steps.into_iter().rev() {
-            if let Err(why) = self.undo_step(&step).await {
-                left.push(((title, step), why));
+            let step = match step.page().and_then(|(id, version)| {
+                let (was, now) = moved.get(id)?;
+                (*was == version).then_some(*now)
+            }) {
+                Some(now) => step.at_version(now),
+                None => step,
+            };
+            let before = step.version_before();
+            match self.undo_step(&step).await {
+                Ok(now) => {
+                    if let (Some((id, _)), Some(before), Some(now)) = (step.page(), before, now) {
+                        moved.insert(id.to_owned(), (before, now));
+                    }
+                }
+                Err(why) => left.push(((title, step), why)),
             }
         }
         if left.is_empty() {
@@ -369,7 +434,8 @@ impl WenlanMcpServer {
         CallToolResult::error(vec![ContentBlock::text(said)])
     }
 
-    async fn undo_step(&self, step: &UndoStep) -> Result<(), &'static str> {
+    /// The page's version afterwards, where there is one.
+    async fn undo_step(&self, step: &UndoStep) -> Result<Option<i64>, &'static str> {
         use wenlan_types::requests::{
             RenamePageRequest, RestorePageRequest, RestorePageVersionRequest, SetPageSpaceRequest,
         };
@@ -396,7 +462,8 @@ impl WenlanMcpServer {
                 .await
                 // The daemon can hold a put back for the person instead.
                 .map(|reply: RestorePageVersionResponse| {
-                    !reply.write.gated && held_changes(&reply.write) == (0, 0)
+                    (!reply.write.gated && held_changes(&reply.write) == (0, 0))
+                        .then_some(reply.write.version)
                 }),
             UndoStep::PageTitle { id, version, title } => client
                 .post(
@@ -407,7 +474,7 @@ impl WenlanMcpServer {
                     },
                 )
                 .await
-                .map(|_: RenamePageResponse| true),
+                .map(|reply: RenamePageResponse| Some(Some(reply.version))),
             UndoStep::PageSpace { id, version, space } => client
                 .post(
                     &page(id, "space"),
@@ -417,7 +484,7 @@ impl WenlanMcpServer {
                     },
                 )
                 .await
-                .map(|_: SetPageSpaceResponse| true),
+                .map(|reply: SetPageSpaceResponse| Some(Some(reply.version))),
             UndoStep::ArchivedPage { id, version } => client
                 .post(
                     &page(id, "restore"),
@@ -427,18 +494,18 @@ impl WenlanMcpServer {
                     },
                 )
                 .await
-                .map(|_: RestorePageResponse| true),
+                .map(|reply: RestorePageResponse| Some(Some(reply.version))),
             UndoStep::ForgottenMemory { id, version } => client
                 .post_empty(&format!(
                     "/api/memory/restore/{}?forgotten_version={version}",
                     url_encode_simple(id)
                 ))
                 .await
-                .map(|reply: RestoreMemoryResponse| reply.restored),
+                .map(|reply: RestoreMemoryResponse| reply.restored.then_some(None)),
         };
         match undone {
-            Ok(true) => Ok(()),
-            Ok(false) => Err("could not be undone here. Undo it in Wenlan."),
+            Ok(Some(version)) => Ok(version),
+            Ok(None) => Err("could not be undone here. Undo it in Wenlan."),
             Err(WenlanError::Api {
                 reason: Some(reason),
                 ..

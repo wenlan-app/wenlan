@@ -875,6 +875,8 @@ pub struct WenlanMcpServer {
     /// instructions so a tool with no rule file still follows them.
     startup_rules: Option<String>,
     card_links: crate::card_click::CardLinks,
+    /// Set where one message gets one card; see [`message_card`].
+    message_changes: Option<message_card::MessageChanges>,
 }
 
 // ===== Parameter Structs =====
@@ -8795,6 +8797,8 @@ pub use read_source_tool::{ReadSourceKind, ReadSourceParams};
 
 #[path = "change_card.rs"]
 mod change_card;
+#[path = "message_card.rs"]
+pub mod message_card;
 use change_card::PageCall;
 #[path = "page_look_tool.rs"]
 mod page_look_tool;
@@ -8841,12 +8845,20 @@ impl WenlanMcpServer {
             team_library: None,
             startup_rules: None,
             card_links: crate::card_click::CardLinks::default(),
+            message_changes: None,
         }
     }
 
     #[cfg(test)]
     pub(crate) fn opening_with(mut self, open: crate::card_click::OpenInBrowser) -> Self {
         self.card_links = crate::card_click::CardLinks::opening_with(open);
+        self
+    }
+
+    /// Show what a message changed on one card, drawn by `show_changes`.
+    pub fn with_one_card(mut self, on: bool) -> Self {
+        let on = on && self.transport == TransportMode::Stdio && self.draws_cards();
+        self.message_changes = on.then(Default::default);
         self
     }
 
@@ -8953,10 +8965,7 @@ impl WenlanMcpServer {
                 item.text = replaced
                     .and_then(|old| wenlan_types::text_change::text_changes(&old, &content));
             }
-            crate::updated::attach_updated(
-                &mut result,
-                &crate::updated::UpdatedCard::new(vec![item]),
-            )?;
+            self.show_receipt(&mut result, vec![item])?;
         }
         Ok(result)
     }
@@ -9418,9 +9427,12 @@ impl WenlanMcpServer {
                     .await;
                 item.left_out = change_card::left_out(held.0, held.1);
             }
-            let card = crate::updated::UpdatedCard::new(vec![item]);
-            crate::updated::attach_updated(&mut result, &card)?;
-            self.offer_undo(&mut result, &card);
+            item.page
+                .get_or_insert_with(|| wenlan_types::undo::ChangedPage {
+                    id: page_id,
+                    texts: None,
+                });
+            self.show_receipt(&mut result, vec![item])?;
         }
         Ok(result)
     }
@@ -9730,10 +9742,7 @@ impl WenlanMcpServer {
                 self.updated_from(&peer),
                 &self.client.opener(),
             );
-            crate::updated::attach_updated(
-                &mut result,
-                &crate::updated::UpdatedCard::new(vec![item]),
-            )?;
+            self.show_receipt(&mut result, vec![item])?;
         }
         Ok(result)
     }
@@ -9760,10 +9769,7 @@ impl WenlanMcpServer {
                 self.updated_from(&peer),
                 &self.client.opener(),
             );
-            crate::updated::attach_updated(
-                &mut result,
-                &crate::updated::UpdatedCard::new(vec![item]),
-            )?;
+            self.show_receipt(&mut result, vec![item])?;
         }
         Ok(result)
     }
@@ -9964,10 +9970,7 @@ impl WenlanMcpServer {
                     .await
                     .and_then(|after| wenlan_types::text_change::text_changes(&before, &after));
             }
-            crate::updated::attach_updated(
-                &mut result,
-                &crate::updated::UpdatedCard::new(vec![item]),
-            )?;
+            self.show_receipt(&mut result, vec![item])?;
         }
         Ok(result)
     }
@@ -10398,10 +10401,7 @@ impl WenlanMcpServer {
                 item.set_undo(&self.client.opener(), code);
             }
             if !items.is_empty() {
-                crate::updated::attach_updated(
-                    &mut result,
-                    &crate::updated::UpdatedCard::new(items),
-                )?;
+                self.show_receipt(&mut result, items)?;
             }
             // The AI reads only the text: say which tools this plan leaves alone.
             if let Some(kept) = kept {
@@ -10475,6 +10475,33 @@ impl WenlanMcpServer {
         Parameters(params): Parameters<AnswerRulePlanParams>,
     ) -> Result<CallToolResult, McpError> {
         self.answer_rule_plan_impl(&meta, params).await
+    }
+    #[tool(
+        description = "Show the person one card with everything Wenlan changed for their message, with Undo. Call it once, after your last Wenlan change for that message, also when it was only one change or when one was refused. Takes no arguments: Wenlan kept the list. The card is the report, so do not list the changes again in your reply.",
+        annotations(
+            title = "Show what changed",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn show_changes(&self) -> Result<CallToolResult, McpError> {
+        let Some(changes) = &self.message_changes else {
+            return Ok(CallToolResult::error(vec![ContentBlock::text(
+                "Not needed here: say what changed in your reply.",
+            )]));
+        };
+        let items = changes.take();
+        let card = if items.is_empty() {
+            crate::updated::UpdatedCard::nothing()
+        } else {
+            crate::updated::UpdatedCard::of_message(items)
+        };
+        let mut result =
+            CallToolResult::success(vec![ContentBlock::text(message_card::told(&card))]);
+        self.attach_changes(&mut result, card)?;
+        Ok(result)
     }
     #[tool(
         description = "Used only by Wenlan's card when the person clicks its link.",
@@ -10847,6 +10874,7 @@ fn web_write_description(name: &str) -> Option<&'static str> {
 const LOCAL_ONLY_TOOL_NAMES: &[&str] = &[
     // Opens this computer's browser.
     "card_click",
+    "show_changes",
     "card_undo",
     "ai_memory",
     "decide_held_memory",
@@ -10948,6 +10976,11 @@ impl WenlanMcpServer {
                     || (lifted && WEB_WRITE_LIFTED_TOOL_NAMES.contains(&name))
             });
         }
+        let show_changes = tools
+            .iter()
+            .position(|tool| tool.name == message_card::SHOW_CHANGES_TOOL_NAME)
+            .map(|at| tools.remove(at))
+            .filter(|_| self.message_changes.is_some());
         match self.tool_profile {
             ToolProfile::Standard => {}
             ToolProfile::Daily => {
@@ -11035,6 +11068,7 @@ impl WenlanMcpServer {
                 hosted_team::apply_output_schema(tool);
             }
         }
+        tools.extend(show_changes);
         tools
     }
 
@@ -11355,7 +11389,7 @@ impl ServerHandler for WenlanMcpServer {
         if self.transport == TransportMode::Stdio {
             self.card_links.add_keys(&mut result);
         }
-        if self.draws_cards() {
+        if self.draws_cards() && self.message_changes.is_none() {
             crate::updated::fill_empty_card(&tool, &mut result);
         }
         Ok(result)
@@ -11380,7 +11414,7 @@ impl ServerHandler for WenlanMcpServer {
         let tools = if self.team_library.is_none() && self.agent_identity.team_member().is_none() {
             tools
                 .into_iter()
-                .map(crate::updated::attach_card_meta)
+                .map(|tool| crate::updated::attach_card_meta(tool, self.message_changes.is_some()))
                 .collect()
         } else {
             tools
@@ -11462,6 +11496,11 @@ impl ServerHandler for WenlanMcpServer {
             .extensions
             .get::<rmcp::transport::streamable_http_server::SessionRestoreMarker>()
             .is_some();
+        if self.message_changes.is_some() {
+            if let Some(instructions) = info.instructions.as_mut() {
+                instructions.push_str(message_card::INSTRUCTION);
+            }
+        }
         if !restored {
             if let Some(base) = info.instructions.take() {
                 info.instructions = Some(self.with_owner_rules(base).await);
@@ -21584,6 +21623,7 @@ mod tests {
             ("answer_rule_plan", (false, false, false)),
             ("card_click", (true, false, false)),
             ("card_undo", (false, false, false)),
+            ("show_changes", (true, false, false)),
             ("ai_memory", (false, true, false)),
             ("decide_held_memory", (false, true, false)),
             ("offer_team_rule_change", (false, false, true)),

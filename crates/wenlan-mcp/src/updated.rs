@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::future::Future;
 
-use rmcp::model::{CallToolResult, ContentBlock, InitializeRequestParams, Meta, Resource, Tool};
+use rmcp::model::{CallToolResult, InitializeRequestParams, Meta, Resource, Tool};
 use rmcp::ErrorData as McpError;
 use serde::Serialize;
 use serde_json::Value;
@@ -136,7 +136,9 @@ pub fn updated_card_resource() -> Resource {
     Resource::new(UPDATED_CARD_URI, UPDATED_CARD_NAME).with_mime_type(MCP_APP_MIME_TYPE)
 }
 
-pub fn attach_card_meta(mut tool: Tool) -> Tool {
+/// `one_card`: the tools that change something leave the card to the one call
+/// that shows them all.
+pub fn attach_card_meta(mut tool: Tool, one_card: bool) -> Tool {
     if APP_ONLY_TOOL_NAMES.contains(&tool.name.as_ref()) {
         let meta = tool.meta.get_or_insert_with(Meta::new);
         meta.0.insert(
@@ -147,7 +149,14 @@ pub fn attach_card_meta(mut tool: Tool) -> Tool {
             .insert("openai/widgetAccessible".to_string(), Value::Bool(true));
         return tool;
     }
-    if !UPDATED_CARD_TOOL_NAMES.contains(&tool.name.as_ref()) {
+    let name = tool.name.as_ref();
+    let shows_all = name == crate::tools::message_card::SHOW_CHANGES_TOOL_NAME;
+    let has_card = if one_card {
+        shows_all || name == crate::plan_answer::ASK_TOOL_NAME
+    } else {
+        UPDATED_CARD_TOOL_NAMES.contains(&name)
+    };
+    if !has_card {
         return tool;
     }
     let meta = tool.meta.get_or_insert_with(Meta::new);
@@ -160,6 +169,11 @@ pub fn attach_card_meta(mut tool: Tool) -> Tool {
         "openai/outputTemplate".to_string(),
         Value::String(UPDATED_CARD_URI.to_string()),
     );
+    if shows_all {
+        // Claude Code would otherwise make the AI search for it first.
+        meta.0
+            .insert("anthropic/alwaysLoad".to_string(), Value::Bool(true));
+    }
     tool
 }
 
@@ -337,15 +351,7 @@ pub fn attach_waiting_plan(
     Ok(())
 }
 
-pub fn attach_updated(result: &mut CallToolResult, card: &UpdatedCard) -> Result<(), McpError> {
-    attach_card(result, card)?;
-    result
-        .content
-        .push(ContentBlock::text(format_updated_text(card)));
-    Ok(())
-}
-
-/// The card alone, for a tool whose own reply already says what happened.
+/// The card for this result.
 pub fn attach_card(result: &mut CallToolResult, card: &UpdatedCard) -> Result<(), McpError> {
     let updated_value = serde_json::to_value(card)
         .map_err(|err| McpError::internal_error(err.to_string(), None))?;
