@@ -71,7 +71,7 @@ fn still_said_text(said: &StillSaid) -> String {
         out.push_str(&brief_line_list(&said.brief_lines));
         out.push_str("\nCorrect each that does with `handoff` in that Space: an edit with its item_id, or the summary, each with its version as expected_version. Change only that answer and keep every other word and line.");
     }
-    out.push_str("\nDo this once, before the next step, and count it as part of this check.");
+    out.push_str("\nDo this once, before the next step, and count it as part of this check; name what you corrected in the short line under your answer too.");
     out
 }
 
