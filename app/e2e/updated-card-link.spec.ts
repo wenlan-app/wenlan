@@ -21,6 +21,7 @@ type Host = {
   headline?: string;
   /** How many of them the card's Undo takes back. */
   undo?: number;
+  stay?: string[];
 };
 
 const pageItem = (title: string, more: Record<string, unknown> = {}) =>
@@ -47,7 +48,7 @@ async function show(page: Page, host: Host) {
             params: {
               _meta: {
                 "wenlan/updated": { count: host.items!.length, headline: host.headline, items: host.items },
-                ...(host.undo ? { "wenlan/card-undo": { key: host.key, count: host.undo } } : {}),
+                ...(host.undo ? { "wenlan/card-undo": { key: host.key, count: host.undo, stay: host.stay } } : {}),
                 ...(host.key ? { "wenlan/card-keys": { [link]: host.key } } : {}),
               },
             },
@@ -154,9 +155,11 @@ test("ux_chat_29 Undo works only from the person's press, and says when it did n
   await expect(lost.getByText("No clear answer. Check in Wenlan whether it was undone.")).toBeVisible();
 
   const items = ["Budget", "Hiring", "Use Stripe"].map((title) => pageItem(title));
-  const part = await show(page, { ...APP, undo: 2, items });
+  const part = await show(page, { ...APP, undo: 2, stay: ["Use Stripe"], items });
+  // Said before the press, not only after it.
+  await expect(part.getByText("“Use Stripe” stays.")).toBeVisible();
   await part.getByRole("button", { name: "Undo 2 of 3" }).click();
-  await expect(part.getByText("2 undone, 1 stays.")).toBeVisible();
+  await expect(part.getByText("2 undone. “Use Stripe” stays.")).toBeVisible();
 });
 
 test("ux_chat_30 many pages make one short card, and the rest come on a press", async ({ page }) => {

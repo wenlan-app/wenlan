@@ -6,6 +6,7 @@ use rmcp::model::CallToolResult;
 use rmcp::service::Peer;
 use rmcp::{ErrorData as McpError, RoleServer};
 use wenlan_types::pages::Page;
+use wenlan_types::personal_rules::AiToolUndoRequest;
 use wenlan_types::receipt::{OpenItem, UpdatedItem, UpdatedKind};
 use wenlan_types::text_change::text_changes;
 use wenlan_types::undo::{ChangedPage, UndoStep};
@@ -64,6 +65,14 @@ fn not_done(item: &mut UpdatedItem, note: Option<&CardNote>) {
         item.not_done = Some("Nothing changed".into());
     }
 }
+
+/// What a page's history says the person asked, where Undo needs their word.
+const UNDO_PRESSED: &str = "Undo, pressed on Wenlan's card";
+const CHANGED_SINCE: &str = "changed again since, so it stayed.";
+
+/// A skill whose recent saves Wenlan only takes back together.
+const OLDER_SAVE_TOO: &str =
+    "No Undo here: it would take back your earlier save too. Wenlan’s Skills page can do that.";
 
 /// The card's extra words are worth this much waiting before a save.
 pub(super) const CARD_READ_DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
@@ -180,16 +189,27 @@ impl WenlanMcpServer {
         if self.transport != TransportMode::Stdio {
             return;
         }
-        let steps: Vec<_> = card
-            .items
-            .iter()
-            .filter_map(|item| Some((item.title.clone(), item.undo.clone()?)))
-            .collect();
-        self.card_links.add_undo(result, steps);
+        let mut steps = Vec::new();
+        let mut stay = Vec::new();
+        let mut why = None;
+        for item in &card.items {
+            match &item.undo {
+                Some(undo) if undo.fits_the_card() => {
+                    steps.push((item.title.clone(), undo.clone()));
+                }
+                _ if item.waiting || item.not_done.is_some() => {}
+                undo => {
+                    stay.push(item.title.clone());
+                    why = undo.as_ref().map(|_| OLDER_SAVE_TOO);
+                }
+            }
+        }
+        self.card_links.add_undo(result, steps, stay, why);
     }
 
     /// The old and new sentences of the page change that wrote `version`, and
-    /// its undo. Somebody else may write between our reads: what they changed
+    /// its undo; `persons` when it wrote what the person asked for in their own
+    /// words. Somebody else may write between our reads: what they changed
     /// is never shown, or undone, as this change.
     pub(super) async fn describe_page_change(
         &self,
@@ -197,7 +217,7 @@ impl WenlanMcpServer {
         before: Option<Page>,
         session: Option<&str>,
         version: Option<i64>,
-        undoable: bool,
+        persons: bool,
     ) {
         let (Some(before), Some(version)) = (before, version) else {
             return;
@@ -205,13 +225,12 @@ impl WenlanMcpServer {
         if before.version + 1 != version {
             return;
         }
-        if undoable {
-            item.undo = Some(UndoStep::PageText {
-                id: before.id.clone(),
-                version,
-                back_to: before.version,
-            });
-        }
+        item.undo = Some(UndoStep::PageText {
+            id: before.id.clone(),
+            version,
+            back_to: before.version,
+            persons,
+        });
         let after = self.page_for_card(&before.id, session).await;
         let Some(after) = after.filter(|after| after.version == version) else {
             return;
@@ -298,7 +317,16 @@ impl WenlanMcpServer {
                     space: page.space.clone(),
                 });
             }
-            Some(CardNote::MovedToFolder { folder }) => {
+            Some(CardNote::MovedToFolder {
+                folder,
+                storage_path,
+                back_to,
+            }) => {
+                item.undo = Some(UndoStep::MovedPage {
+                    id,
+                    storage_path,
+                    folder: back_to,
+                });
                 item.said = Some(match folder.trim() {
                     "" => "Moved out of its folder".into(),
                     folder => format!("Moved to {folder}"),
@@ -307,6 +335,7 @@ impl WenlanMcpServer {
             Some(CardNote::PutBack {
                 version,
                 waits,
+                persons,
                 held,
             }) => {
                 if waits {
@@ -314,7 +343,7 @@ impl WenlanMcpServer {
                 } else {
                     item.said = Some("Earlier version put back".into());
                     item.left_out = left_out(held.0, held.1);
-                    self.describe_page_change(&mut item, before, None, version, true)
+                    self.describe_page_change(&mut item, before, None, version, persons)
                         .await;
                 }
             }
@@ -369,20 +398,34 @@ impl WenlanMcpServer {
         result: &mut CallToolResult,
         name: &str,
         action: &str,
-        said: Option<String>,
+        was: Option<&str>,
         note: Option<CardNote>,
     ) -> Result<(), McpError> {
         let mut item = UpdatedItem::new(UpdatedKind::Folder, name, self.updated_from(peer));
         item.action = Some(action.into());
-        item.said = said;
+        item.said = was.map(|was| format!("Renamed from {was}"));
         if result.is_error == Some(true) {
             not_done(&mut item, note.as_ref());
-        } else if let Some(CardNote::FolderDeleted { archived }) = note {
-            item.said = match archived {
-                0 => None,
-                1 => Some("Folder removed, 1 page archived".into()),
-                n => Some(format!("Folder removed, {n} pages archived")),
-            };
+            return self.show_on_card(result, vec![item]);
+        }
+        match note {
+            Some(CardNote::FolderDeleted { archived }) => {
+                item.said = match archived {
+                    0 => None,
+                    1 => Some("Folder removed, 1 page archived".into()),
+                    n => Some(format!("Folder removed, {n} pages archived")),
+                };
+            }
+            Some(CardNote::FolderCreated { path }) => {
+                item.undo = Some(UndoStep::CreatedFolder { path });
+            }
+            Some(CardNote::FolderRenamed { path }) => {
+                item.undo = was.map(|was| UndoStep::RenamedFolder {
+                    path,
+                    name: was.to_owned(),
+                });
+            }
+            _ => {}
         }
         self.show_on_card(result, vec![item])
     }
@@ -401,7 +444,17 @@ impl WenlanMcpServer {
         // Taking back a later change to a page gives it a new version, which
         // an earlier change of the same card then starts from.
         let mut moved = std::collections::HashMap::<String, (i64, i64)>::new();
+        // One undo can take back several lines, as for one rule change that
+        // reached two places.
+        let mut tried = Vec::<(UndoStep, Result<(), &'static str>)>::new();
         for (title, step) in steps.into_iter().rev() {
+            if let Some((_, went)) = tried.iter().find(|(known, _)| *known == step) {
+                if let Err(why) = went {
+                    left.push((title, *why));
+                }
+                continue;
+            }
+            let asked = step.clone();
             let before = step.version_before();
             let step = match step.page().and_then(|(id, version)| {
                 let (was, now) = moved.get(id)?;
@@ -410,7 +463,9 @@ impl WenlanMcpServer {
                 Some(now) => step.at_version(now),
                 None => step,
             };
-            match self.undo_step(&step).await {
+            let went = self.undo_step(&step).await;
+            tried.push((asked, went.map(|_| ())));
+            match went {
                 Ok(now) => {
                     if let (Some((id, _)), Some(before), Some(now)) = (step.page(), before, now) {
                         moved.insert(id.to_owned(), (before, now));
@@ -437,9 +492,12 @@ impl WenlanMcpServer {
     /// The page's version afterwards, where there is one.
     async fn undo_step(&self, step: &UndoStep) -> Result<Option<i64>, &'static str> {
         use wenlan_types::requests::{
+            DeleteKnowledgeFolderRequest, MovePageRequest, RenameKnowledgeFolderRequest,
             RenamePageRequest, RestorePageRequest, RestorePageVersionRequest, SetPageSpaceRequest,
         };
         use wenlan_types::responses::{
+            DeleteKnowledgeFolderResponse, ForgetMemoryResponse, MemoryWholeResponse,
+            MovePageResponse, PageRemovalResponse, RenameKnowledgeFolderResponse,
             RenamePageResponse, RestoreMemoryResponse, RestorePageResponse,
             RestorePageVersionResponse, SetPageSpaceResponse,
         };
@@ -450,13 +508,14 @@ impl WenlanMcpServer {
                 id,
                 version,
                 back_to,
+                persons,
             } => client
                 .post(
                     &page(id, "restore-version"),
                     &RestorePageVersionRequest {
                         version: *back_to,
                         expected_version: *version,
-                        person_asked: None,
+                        person_asked: persons.then(|| UNDO_PRESSED.into()),
                     },
                 )
                 .await
@@ -507,6 +566,102 @@ impl WenlanMcpServer {
                 ))
                 .await
                 .map(|reply: RestoreMemoryResponse| reply.restored.then_some(None)),
+            UndoStep::AddedPage { id, version } => client
+                .delete(&format!(
+                    "/api/pages/{}?added_version={version}",
+                    url_encode_simple(id)
+                ))
+                .await
+                .map(|reply: PageRemovalResponse| Some(reply.version)),
+            UndoStep::MovedPage {
+                id,
+                storage_path,
+                folder,
+            } => client
+                .post(
+                    &page(id, "move"),
+                    &MovePageRequest {
+                        expected_storage_path: storage_path.clone(),
+                        folder_path: folder.clone(),
+                        operation_id: format!("undo-{:032x}", rand::random::<u128>()),
+                    },
+                )
+                .await
+                .map(|_: MovePageResponse| Some(None)),
+            UndoStep::SavedMemory { id, content } => {
+                let id = url_encode_simple(id);
+                let now = client
+                    .get::<MemoryWholeResponse>(&format!("/api/memory/{id}/whole"))
+                    .await
+                    .map(|read| read.memory.map(|memory| memory.content));
+                match now {
+                    Ok(Some(now)) if now.trim() == content.trim() => client
+                        .delete(&format!("/api/memory/delete/{id}"))
+                        .await
+                        .map(|reply: ForgetMemoryResponse| {
+                            (reply.deleted && reply.restorable).then_some(None)
+                        }),
+                    Ok(_) => return Err(CHANGED_SINCE),
+                    Err(error) => Err(error),
+                }
+            }
+            UndoStep::SavedRule { id, .. } => client
+                .post(
+                    &format!("/api/skills/rules/{id}/remove"),
+                    &wenlan_types::RemoveRuleRequest {
+                        person_asked: UNDO_PRESSED.into(),
+                    },
+                )
+                .await
+                .map(|reply: wenlan_types::RemoveRuleResponse| {
+                    (reply.status == wenlan_types::SavedRuleStatus::Removed).then_some(None)
+                }),
+            UndoStep::RemovedRule { text, was } => client
+                .post(
+                    "/api/skills/rules",
+                    &wenlan_types::SaveRuleRequest {
+                        text: text.clone(),
+                        kind: Some(was.kind),
+                        space: (!was.space_name.is_empty()).then(|| was.space_name.clone()),
+                        every_space: was.space_name.is_empty(),
+                        // A rule is saved only with its words in the ask.
+                        person_asked: format!("{UNDO_PRESSED}. {text}"),
+                    },
+                )
+                .await
+                .map(|reply: wenlan_types::SaveRuleResponse| {
+                    (reply.status == wenlan_types::SavedRuleStatus::Saved).then_some(None)
+                }),
+            UndoStep::CreatedFolder { path } => {
+                let request = DeleteKnowledgeFolderRequest {
+                    path: path.clone(),
+                    archive_pages: false,
+                };
+                match client.post("/api/knowledge/folders/delete", &request).await {
+                    Err(WenlanError::Api { status: 409, .. }) => {
+                        return Err("has pages in it now, so it stayed.")
+                    }
+                    done => done.map(|_: DeleteKnowledgeFolderResponse| Some(None)),
+                }
+            }
+            UndoStep::RenamedFolder { path, name } => client
+                .post(
+                    "/api/knowledge/folders/rename",
+                    &RenameKnowledgeFolderRequest {
+                        path: path.clone(),
+                        name: name.clone(),
+                    },
+                )
+                .await
+                .map(|_: RenameKnowledgeFolderResponse| Some(None)),
+            UndoStep::Rules(request) => self
+                .relay_undo(request)
+                .await
+                .map(|undone| undone.then_some(None)),
+            UndoStep::Skill { code, .. } => self
+                .relay_undo(&AiToolUndoRequest::Skill { code: code.clone() })
+                .await
+                .map(|undone| undone.then_some(None)),
         };
         match undone {
             Ok(Some(version)) => Ok(version),
@@ -521,7 +676,7 @@ impl WenlanMcpServer {
             }) if reason.contains("needs_person_asked") => {
                 Err("holds your own words, so it stayed. Put the earlier version back on the page.")
             }
-            Err(WenlanError::Api { status: 409, .. }) => Err("changed again since, so it stayed."),
+            Err(WenlanError::Api { status: 409, .. }) => Err(CHANGED_SINCE),
             Err(WenlanError::Api { status: 404, .. }) => Err("is not there any more."),
             Err(WenlanError::Api {
                 status: 400..=407 | 410..=499,

@@ -26,6 +26,9 @@ pub enum PageRemover<'a> {
     MemberAi(&'a str),
     /// Anything else, named by its agent name (`unknown` when it sent none).
     Ai(&'a str),
+    /// The Undo of a page an AI tool added, on the card in that tool. Archives
+    /// only that `version`, and only a page AI tools wrote all of.
+    AiTakesBack { agent: &'a str, version: i64 },
 }
 
 impl PageRemover<'_> {
@@ -34,7 +37,7 @@ impl PageRemover<'_> {
         match self {
             Self::Person => "person",
             Self::Member(member) => member,
-            Self::Ai(agent) | Self::MemberAi(agent) => agent,
+            Self::Ai(agent) | Self::MemberAi(agent) | Self::AiTakesBack { agent, .. } => agent,
         }
     }
 }
@@ -115,6 +118,20 @@ pub async fn page_holds_persons_work(db: &MemoryDB, page: &Page) -> Result<bool,
         }))
 }
 
+/// Did AI tools write all of `page`, with nothing in it the person wrote,
+/// asked for word by word, accepted or locked? Unlike
+/// [`page_holds_persons_work`] this reads the history of a page without
+/// sources, which counts as the person's own there whoever wrote it.
+async fn page_is_all_ai(db: &MemoryDB, page: &Page) -> Result<bool, WenlanError> {
+    if page.review_required || page.creation_kind == "original" {
+        return Ok(false);
+    }
+    if super::page_is_human_owned(page) {
+        return Ok(!crate::sentences::is_the_persons(db, page).await?);
+    }
+    Ok(!page_holds_persons_work(db, page).await?)
+}
+
 /// The page `id` as the caller may see it. `Ok(None)` when no page has the
 /// id; a page outside `scope` is [`PageRemovalError::NotFound`].
 async fn page_in_scope(
@@ -164,6 +181,19 @@ pub async fn archive_page_as(
     let expected_version = match remover {
         PageRemover::Person => None,
         PageRemover::Member(_) => Some(page.version),
+        PageRemover::AiTakesBack { version, .. } => {
+            if page.version != version {
+                return Err(PageRemovalError::Failed(WenlanError::Conflict(format!(
+                    "page_changed: page {id} changed since it was added"
+                ))));
+            }
+            if !page_is_all_ai(db, &page).await? {
+                return Err(PageRemovalError::Refused(
+                    PageRemovalErrorCode::PageIsThePersons,
+                ));
+            }
+            Some(version)
+        }
         PageRemover::Ai(_) | PageRemover::MemberAi(_) => {
             if page_holds_persons_work(db, &page).await? {
                 log::warn!(
@@ -313,6 +343,49 @@ mod tests {
             "{:?}",
             logs.lines()
         );
+    }
+
+    #[tokio::test]
+    async fn ux_chat_29_undo_archives_a_page_an_ai_added_only_as_it_left_it() {
+        let (db, _dir) = test_db().await;
+        let added = |title: &str| crate::post_write::CreateConceptRequest {
+            title: title.into(),
+            content: "Kestrels hover before they stoop.".into(),
+            summary: None,
+            entity_id: None,
+            space: Default::default(),
+            source_memory_ids: Vec::new(),
+            creation_kind: Some("authored".into()),
+            workspace: None,
+        };
+        let undo = |version| PageRemover::AiTakesBack {
+            agent: "claude-code",
+            version,
+        };
+        for (title, locked) in [("Kestrels", false), ("Falcons", true)] {
+            let id = crate::post_write::create_page(&db, added(title), "claude-code", None)
+                .await
+                .unwrap()
+                .id;
+            let asked = PageRemover::Ai("claude-code");
+            let plain = archive_page_as(&db, &id, asked, &ReadScope::Global).await;
+            assert!(matches!(plain, Err(PageRemovalError::Refused(_))));
+            let late = archive_page_as(&db, &id, undo(2), &ReadScope::Global).await;
+            assert!(matches!(
+                late,
+                Err(PageRemovalError::Failed(WenlanError::Conflict(_)))
+            ));
+            if locked {
+                db.set_page_review_required(&id, true).await.unwrap();
+            }
+            let version = db.get_page(&id).await.unwrap().unwrap().version;
+            let done = archive_page_as(&db, &id, undo(version), &ReadScope::Global).await;
+            assert_eq!(matches!(done, Ok(Some(_))), !locked, "{done:?}");
+        }
+        // The person's own page is never one an AI tool takes back.
+        page(&db, "mine", "authored").await;
+        let mine = archive_page_as(&db, "mine", undo(1), &ReadScope::Global).await;
+        assert!(matches!(mine, Err(PageRemovalError::Refused(_))));
     }
 
     async fn original(db: &MemoryDB, id: &str, conversation_url: &str) {

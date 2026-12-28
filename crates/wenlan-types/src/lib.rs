@@ -139,7 +139,7 @@ pub use sessions::{
     SessionReadEntry, SessionReadKind, SessionRef, UpsertSessionRequest, SESSION_HEADER,
 };
 pub use skills::{
-    saved_from_label, saved_from_self_named, RemoveRuleRequest, RemoveRuleResponse,
+    saved_from_label, saved_from_self_named, RemoveRuleRequest, RemoveRuleResponse, RemovedRule,
     RuleToolReached, RulesDeliveryMethod, RulesDeliveryResponse, RulesDeliveryState,
     SaveRuleRequest, SaveRuleResponse, SavedBy, SavedByKind, SavedRuleStatus, SkillBorrowRecord,
     SkillLine, SkillLineKind, SkillReportKind, SkillReportRequest, SkillSuggestion,

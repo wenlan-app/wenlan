@@ -993,6 +993,7 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `POST` | `/api/rules/personal/apply` | main | no | not_applicable | `none` | — | person-confirmed local personal rule version; no Page records |
 | `GET` | `/api/rules/personal/ai-tool/waiting` | main | no | not_applicable | `none` | — | waiting page-move offer ids, rule counts, tool names and fingerprints for the local AI tool; no page text |
 | `POST` | `/api/rules/personal/ai-tool/answer` | main | no | not_applicable | `none` | — | person-answered local personal rule version summary relayed by the AI tool; no Page records |
+| `POST` | `/api/rules/personal/ai-tool/undo` | main | no | not_applicable | `none` | — | whether the AI tool's own rule or skill change was taken back; no Page records |
 | `GET` | `/api/rules/review/ai-tool/waiting` | main | no | not_applicable | `none` | — | local rule review cards for the AI tool's question box; no Page records |
 | `POST` | `/api/rules/review/ai-tool/answer` | main | no | not_applicable | `none` | — | receipt for a rule review answered in the AI tool's question box; no Page records |
 | `GET` | `/api/rules/personal/applied` | main | no | not_applicable | `none` | — | local record of rule changes Wenlan made by itself; no Page records |

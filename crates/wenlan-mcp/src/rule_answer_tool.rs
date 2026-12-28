@@ -19,12 +19,15 @@ use rmcp::service::{ElicitationMode, RoleServer};
 use rmcp::{ErrorData as McpError, Peer};
 use serde::Deserialize;
 use wenlan_types::personal_rules::{
-    AiToolAnswerReply, AiToolAnswerRequest, AiToolAnswerSource, AiToolPlanKind, AiToolWaitingPlan,
+    AiToolAnswerReply, AiToolAnswerRequest, AiToolAnswerSource, AiToolPlanKind, AiToolUndoReply,
+    AiToolUndoRequest, AiToolWaitingPlan,
 };
 use wenlan_types::rulesync::{
     AiToolRuleReview, AiToolRuleReviewAnswer, AiToolRuleReviews, PullbackAction, RulesSyncReport,
 };
-use wenlan_types::rulesync_skill::{AiToolSkillAnswerRequest, AiToolWaitingSkill, SaveSkillResult};
+use wenlan_types::rulesync_skill::{
+    AiToolSkillAnswerRequest, AiToolWaitingSkill, SaveSkillResult, SkillUndo,
+};
 
 use super::WenlanMcpServer;
 use crate::client::WenlanError;
@@ -46,6 +49,7 @@ pub(crate) use rule_change_question::ChangeQuestion;
 /// and `with_proposer` who proposed a change. A daemon from before these options ignores them.
 const WAITING_PATH: &str = "/api/rules/personal/ai-tool/waiting?with_skipped=true&with_changes=true&with_also=true&with_kept_blanks=true&with_proposer=true";
 const ANSWER_PATH: &str = "/api/rules/personal/ai-tool/answer";
+const UNDO_PATH: &str = "/api/rules/personal/ai-tool/undo";
 /// How long the host's prompt may wait for the person.
 const HOST_PROMPT_TIMEOUT: Duration = Duration::from_secs(300);
 
@@ -537,13 +541,14 @@ impl WenlanMcpServer {
 
     /// Ask the person, in the host's own question box on this computer,
     /// about a change an AI tool just proposed, and apply it on their yes.
+    /// The words to say, and the version an applied change made.
     /// `None` when the box does not reach the person or the change is not
     /// one to ask about here: it waits in Wenlan as before.
     pub(super) async fn ask_about_proposed_change(
         &self,
         peer: &Peer<RoleServer>,
         plan_id: &str,
-    ) -> Option<Result<&'static str, &'static str>> {
+    ) -> Option<Result<(&'static str, Option<String>), &'static str>> {
         if !self.host_prompt_reaches_the_person(peer) {
             return None;
         }
@@ -556,7 +561,7 @@ impl WenlanMcpServer {
         let question = change_question(&plan)?.for_the_box()?;
         let answer = ask_form(peer, question).await;
         let Some(answer) = answer else {
-            return Some(Ok(NO_ANSWER));
+            return Some(Ok((NO_ANSWER, None)));
         };
         Some(
             match plan_answer_source(ASK_TOOL_NAME, None, Some(answer)) {
@@ -564,11 +569,12 @@ impl WenlanMcpServer {
                     .relay_answer(source, plan.id, plan.fingerprint)
                     .await
                     .map(|reply| {
-                        if reply.team_copy_left {
+                        let said = if reply.team_copy_left {
                             CHANGE_APPLIED_TEAM_LEFT
                         } else {
                             CHANGE_APPLIED
-                        }
+                        };
+                        (said, Some(reply.summary.id))
                     })
                     .map_err(|refused| {
                         if refused == NOT_TURNED_ON {
@@ -577,7 +583,7 @@ impl WenlanMcpServer {
                             refused
                         }
                     }),
-                Err(_) => Ok(CHANGE_LEFT_WAITING),
+                Err(_) => Ok((CHANGE_LEFT_WAITING, None)),
             },
         )
     }
@@ -591,7 +597,7 @@ impl WenlanMcpServer {
         &self,
         peer: &Peer<RoleServer>,
         id: &str,
-    ) -> Option<Result<&'static str, &'static str>> {
+    ) -> Option<Result<(&'static str, Option<SkillUndo>), &'static str>> {
         if !self.host_prompt_reaches_the_person(peer) {
             return None;
         }
@@ -609,11 +615,11 @@ impl WenlanMcpServer {
         let question =
             skill_question(&skill).filter(|question| shows_whole(&host_question(question)))?;
         let Some(answer) = ask_host(peer, &question).await else {
-            return Some(Ok(NO_ANSWER));
+            return Some(Ok((NO_ANSWER, None)));
         };
         let Ok(AnswerSource::HostPrompt) = plan_answer_source(ASK_TOOL_NAME, None, Some(answer))
         else {
-            return Some(Ok(CHANGE_LEFT_WAITING));
+            return Some(Ok((CHANGE_LEFT_WAITING, None)));
         };
         tracing::debug!("Relaying the person's answer to a proposed skill");
         let request = AiToolSkillAnswerRequest {
@@ -632,7 +638,7 @@ impl WenlanMcpServer {
                 )
                 .await
             {
-                Ok(SaveSkillResult::Saved { .. }) => Ok(SKILL_SAVED),
+                Ok(SaveSkillResult::Saved { undo, .. }) => Ok((SKILL_SAVED, undo)),
                 Ok(_) => Err(SKILL_NOT_SAVED),
                 Err(WenlanError::Api {
                     status: 404 | 422, ..
@@ -641,6 +647,22 @@ impl WenlanMcpServer {
                 Err(_) => Err(SKILL_NOT_SAVED),
             },
         )
+    }
+
+    /// Take back one rule or skill change for the person's press on a card.
+    pub(super) async fn relay_undo(
+        &self,
+        request: &AiToolUndoRequest,
+    ) -> Result<bool, WenlanError> {
+        self.client
+            .post_with_header::<_, AiToolUndoReply>(
+                UNDO_PATH,
+                request,
+                AI_TOOL_MARKER.0,
+                AI_TOOL_MARKER.1,
+            )
+            .await
+            .map(|reply| reply.undone)
     }
 
     fn this_tool_name(&self, peer: &Peer<RoleServer>) -> String {
@@ -682,7 +704,7 @@ impl WenlanMcpServer {
                 {
                     if let Some(answer) = self.ask_about_proposed_change(peer, &plan.id).await {
                         return Ok(match answer {
-                            Ok(message) => text(message),
+                            Ok((message, _)) => text(message),
                             Err(message) => refusal(message),
                         });
                     }

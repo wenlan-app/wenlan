@@ -29,7 +29,7 @@ pub const CARD_CLICK_TOOL_NAME: &str = "card_click";
 pub const CARD_UNDO_TOOL_NAME: &str = "card_undo";
 /// `{address: key}` for the links of the card in the same result.
 pub const CARD_KEYS_META_KEY: &str = "wenlan/card-keys";
-/// `{key, count}` for the Undo on the card in the same result.
+/// `{key, count, stay, why}` for the Undo on the card in the same result.
 pub const CARD_UNDO_KEY_META_KEY: &str = "wenlan/card-undo";
 
 /// The card reads these words: nobody refused anything, so it may still ask
@@ -109,14 +109,27 @@ impl CardLinks {
         }
     }
 
-    /// Give the result's card a key that undoes `steps`.
-    pub(crate) fn add_undo(&self, result: &mut CallToolResult, steps: UndoSteps) {
-        if steps.is_empty() {
+    /// Give the result's card a key that undoes `steps`, and the names of the
+    /// changes on it that `stay` whatever the person presses, with `why`.
+    pub(crate) fn add_undo(
+        &self,
+        result: &mut CallToolResult,
+        steps: UndoSteps,
+        stay: Vec<String>,
+        why: Option<&str>,
+    ) {
+        if steps.is_empty() && stay.is_empty() {
             return;
         }
-        let key = format!("{:032x}", rand::random::<u128>());
-        let offer = serde_json::json!({ "key": key, "count": steps.len() });
-        self.keep_undo(&key, steps);
+        let mut offer = serde_json::json!({ "count": steps.len(), "stay": stay });
+        if let Some(why) = why {
+            offer["why"] = why.into();
+        }
+        if !steps.is_empty() {
+            let key = format!("{:032x}", rand::random::<u128>());
+            offer["key"] = key.as_str().into();
+            self.keep_undo(&key, steps);
+        }
         result
             .meta
             .get_or_insert_with(Default::default)

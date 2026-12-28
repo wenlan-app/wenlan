@@ -590,6 +590,16 @@
     body.appendChild(more);
   }
 
+  // What the Undo leaves as it is, said before the press and after it.
+  function staysWords() {
+    var stay = undoOffer.stay || [];
+    if (!stay.length) return "";
+    var names = stay.slice(0, 2).map(function (name) { return "“" + name + "”"; });
+    if (stay.length > 2) names.push(stay.length - 2 + " more");
+    var last = names.pop();
+    return (names.length ? names.join(", ") + " and " : "") + last + (stay.length === 1 ? " stays" : " stay") + ".";
+  }
+
   // Undo needs a press by the person: Wenlan gave the key to this card alone.
   function renderUndo(items, foot) {
     if (undoOffer && undoOffer.key && callsTools) {
@@ -601,6 +611,7 @@
       button.addEventListener("click", function (event) {
         if (!event.isTrusted) return;
         button.disabled = true;
+        button.textContent = "Undoing…";
         askHost("tools/call", { name: "card_undo", arguments: { key: undoOffer.key } }).then(function (reply) {
           var content = reply.result && reply.result.content;
           var words = content && content[0] && content[0].text;
@@ -608,19 +619,21 @@
           if (failed(reply)) {
             foot.appendChild(paragraph("note", words || "No clear answer. Check in Wenlan whether it was undone."));
           } else {
-            foot.textContent = n < done
-              ? n + " undone, " + (done - n) + (done - n === 1 ? " stays." : " stay.")
-              : "Undone.";
+            foot.textContent = n < done ? n + " undone. " + staysWords() : "Undone.";
           }
           reportSize();
         });
       });
       foot.appendChild(button);
+      if (n < done) foot.appendChild(document.createTextNode(" " + staysWords()));
       return;
     }
     // Nothing here can press for the person: name the command, once.
     var code = items.length === 1 && items[0].undo_code;
     if (code) foot.textContent = "Undo: wenlan undo " + code;
+    else if (undoOffer && !undoOffer.key && callsTools) {
+      foot.textContent = undoOffer.why || "No Undo here. Change it in Wenlan.";
+    }
   }
 
   function renderDone(updated, header, itemsEl) {

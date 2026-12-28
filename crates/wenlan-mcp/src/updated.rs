@@ -62,7 +62,7 @@ pub enum CardNote {
         title: Option<String>,
         change: wenlan_types::SavedPageChange,
         space: Option<String>,
-        /// The version this change wrote, when an undo of it exists.
+        /// The version this change wrote.
         version: Option<i64>,
         /// Changes to the person's own sentences: waiting for them, dropped.
         held: (usize, usize),
@@ -87,12 +87,23 @@ pub enum CardNote {
     },
     MovedToFolder {
         folder: String,
+        /// Where the page's file is now and the folder it came from.
+        storage_path: String,
+        back_to: String,
     },
     PutBack {
         version: Option<i64>,
         /// The whole change waits for the person.
         waits: bool,
+        /// Asked for in the person's own words.
+        persons: bool,
         held: (usize, usize),
+    },
+    FolderCreated {
+        path: String,
+    },
+    FolderRenamed {
+        path: String,
     },
     /// Refused partway: pages already archived stay so.
     FolderHalfDeleted,

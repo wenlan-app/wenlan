@@ -167,6 +167,51 @@ fn ux_chat_20_ai_tool_lists_and_accepts_a_new_skill_md() {
     assert!(matches!(again, ServerError::NotFound(_)), "{again}");
 }
 
+/// Undo on the card in the AI tool takes a skill save back while it is the
+/// newest, and never a later one with it.
+#[test]
+fn ux_chat_29_the_card_undoes_the_skill_save_it_shows() {
+    use crate::rulesync_registry::{flow_agent_save_where, undo_saved_skill};
+    let fixture = skill_fixture();
+    let before = super::tests::tree(&fixture.setup.home);
+    let proposal = propose(&fixture, &request(BODY, &[]));
+    let token = listed(&fixture)[0].token.clone();
+    let saved = answer(
+        &fixture,
+        &proposal.id,
+        &token,
+        AiToolAnswerSource::HostPrompt,
+    )
+    .unwrap();
+    let SaveSkillResult::Saved {
+        undo: Some(answered),
+        ..
+    } = saved
+    else {
+        panic!("no undo: {saved:?}");
+    };
+    let undo = |code: &str| undo_saved_skill(&fixture.setup, code, fixture_skill_renderer).unwrap();
+    assert_eq!(undo(&answered.code), Some(()));
+    let after = super::tests::tree(&fixture.setup.home);
+    assert!(before.keys().eq(after.keys()), "{after:?}");
+    assert_eq!(undo(&answered.code), None, "once");
+
+    let save = |body: &str| {
+        let mut save = request(body, &[]);
+        save.name = "fresh".into();
+        let proposal = propose(&fixture, &save);
+        flow_agent_save_where(&fixture.setup, &proposal.id, true, fixture_skill_renderer)
+            .unwrap()
+            .expect("saved by itself")
+            .undo
+    };
+    let first = save("Read the notes.\n");
+    let second = save("Read all the notes.\n");
+    assert_eq!((first.saves, second.saves), (1, 2));
+    assert_eq!(undo(&first.code), None, "a later save joined it");
+    assert_eq!(undo(&second.code), Some(()));
+}
+
 /// UX-CHAT-20: the card's button or an answer naming no source never
 /// answers a skill, a token from another delivery is refused as not the one
 /// shown, and a skill saved again since it was shown is answered in Wenlan.

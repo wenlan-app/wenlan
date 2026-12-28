@@ -308,6 +308,15 @@ pub enum SkillProposalOrigin {
     Delivery { tool: SavedSkillTool },
 }
 
+/// How Wenlan's card takes a skill save back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillUndo {
+    /// Names this save as it stands: a later save of the skill ends it.
+    pub code: String,
+    /// How many saves in a row it takes back.
+    pub saves: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum SaveSkillResult {
@@ -316,6 +325,9 @@ pub enum SaveSkillResult {
         outdated: bool,
         name: String,
         delivery: Option<RulesSyncReport>,
+        /// For an AI tool's save that can still be taken back.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        undo: Option<SkillUndo>,
     },
     Proposed {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]

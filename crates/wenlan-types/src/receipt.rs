@@ -938,6 +938,7 @@ mod tests {
             text: Some("Ship on Tuesdays".into()),
             page_id: "page_1".into(),
             page_title: "Rules".into(),
+            was: None,
             revision_card_id: None,
             message: String::new(),
             sent_to: vec![],

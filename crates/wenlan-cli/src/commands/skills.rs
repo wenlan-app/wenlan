@@ -4592,6 +4592,7 @@ mod receipt_tests {
             text: Some("Ship on Tuesdays".into()),
             page_id: "page_1".into(),
             page_title: "Rules".into(),
+            was: None,
             revision_card_id: None,
             message: "Removed from Rules, whose history keeps it. Skipped Cursor. Review its file."
                 .into(),
@@ -4600,6 +4601,7 @@ mod receipt_tests {
         assert_eq!(removed_rule_for_a_person(&removed, base),
             "Wenlan · rule removed\n\"Ship on Tuesdays\" · from Rules\nSkipped Cursor. Review its file.\n");
         let skill = SaveSkillResult::Saved {
+            undo: None,
             outdated: false,
             name: "notes".into(),
             delivery: None,

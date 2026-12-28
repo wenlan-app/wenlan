@@ -241,6 +241,14 @@ pub struct RemoveRuleRequest {
     pub person_asked: String,
 }
 
+/// A rule as it was saved before its removal, beside its text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemovedRule {
+    pub kind: SkillLineKind,
+    /// The Space it was for; empty for a rule used in every Space.
+    pub space_name: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoveRuleResponse {
     pub status: SavedRuleStatus,
@@ -250,6 +258,9 @@ pub struct RemoveRuleResponse {
     pub text: Option<String>,
     pub page_id: String,
     pub page_title: String,
+    /// What saving the rule again takes; absent while waiting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was: Option<RemovedRule>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revision_card_id: Option<String>,
     pub message: String,

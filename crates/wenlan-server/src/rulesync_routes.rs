@@ -189,6 +189,10 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
             post(personal_rules::ai_tool::answer),
         )
         .route(
+            "/api/rules/personal/ai-tool/undo",
+            post(personal_rules::ai_tool::undo),
+        )
+        .route(
             "/api/rules/personal/applied",
             get(personal_rules::applied::list),
         )

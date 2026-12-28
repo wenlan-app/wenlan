@@ -1662,7 +1662,7 @@ async fn ux_chat_29_somebody_elses_edit_is_never_shown_or_undone_as_this_change(
         let write = json!({"page_id": "page_1", "content": "We launch on April 14."});
         let saved = client.call_tool("write_page", write).await;
         assert_eq!(card_of(&saved).items[0].text.is_some(), text, "{saved}");
-        let offered = saved["result"]["_meta"].get("wenlan/card-undo").is_some();
+        let offered = saved["result"]["_meta"]["wenlan/card-undo"]["key"].is_string();
         assert_eq!(offered, undo, "{before} {wrote} {after}");
         task.abort();
     }
@@ -1682,6 +1682,77 @@ async fn ux_chat_29_somebody_elses_edit_is_never_shown_or_undone_as_this_change(
         .await;
     let card = card_of(&renamed);
     assert_eq!(card.items[0].said.as_deref(), Some("No clear answer"));
+    task.abort();
+}
+
+/// Text written on the person's own words goes back as their ask, which their
+/// press is; a rule goes back through the route for this AI tool's own changes.
+#[tokio::test]
+async fn ux_chat_29_undo_of_own_words_and_rules_is_asked_the_way_wenlan_takes_it() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let mock = MockServer::start().await;
+    page_before_and_after(
+        &mock,
+        page_body(4, json!({})),
+        page_body(5, json!({"content": "We launch on April 14."})),
+    )
+    .await;
+    Mock::given(method("PUT"))
+        .and(path("/api/pages/page_1"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"ok": true, "write_outcome": "wrote", "version": 5})),
+        )
+        .mount(&mock)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/pages/page_1/restore-version"))
+        .and(wiremock::matchers::body_json(json!({
+            "version": 4, "expected_version": 5,
+            "person_asked": "Undo, pressed on Wenlan's card"
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "restored_from": 4, "write": {"ok": true, "write_outcome": "wrote", "version": 6}
+        })))
+        .expect(1)
+        .mount(&mock)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/rules/personal/propose"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "plan", "expires_at": 1, "applied": true, "undo_code": "he3sjn",
+            "changes": [
+                {"layer": {"kind": "shared"}, "before": "- A.\n", "after": "- B.\n",
+                 "diff": "", "affected_tools": []},
+                {"layer": {"kind": "tool", "tool": "claudecode"}, "before": "- C.\n",
+                 "after": "- D.\n", "diff": "", "affected_tools": []}
+            ],
+            "blocked_tools": [], "unmanaged_tools": [], "base_changed": false
+        })))
+        .mount(&mock)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/rules/personal/ai-tool/undo"))
+        .and(wiremock::matchers::body_json(
+            json!({"kind": "rule_change", "code": "he3sjn"}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"undone": true})))
+        .expect(1)
+        .mount(&mock)
+        .await;
+    let (mut client, task) = claude_code(&mock).await;
+    let write = json!({
+        "page_id": "page_1", "content": "We launch on April 14.", "expected_version": 4,
+        "person_asked": "make it April 14"
+    });
+    let edits = json!({"edits": [{"layer": "shared", "text": "- B.\n"}]});
+    for (tool, call) in [("write_page", write), ("propose_personal_rules", edits)] {
+        let reply = client.call_tool(tool, call).await;
+        let key = undo_key(&reply);
+        // One rule change that reached two places is undone once.
+        let undone = client.call_tool("card_undo", json!({"key": key})).await;
+        assert_eq!(said(&undone), "Undone.", "{undone}");
+    }
     task.abort();
 }
 

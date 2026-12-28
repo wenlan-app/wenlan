@@ -17,8 +17,8 @@ use wenlan_core::post_write::{PageWrite, WriteOutcome};
 use wenlan_core::saved_rules::{self as decide, SaveScope, Saver};
 use wenlan_types::personal_rules::SkippedTool;
 use wenlan_types::{
-    RemoveRuleRequest, RemoveRuleResponse, SaveRuleRequest, SaveRuleResponse, SavedRuleStatus,
-    SkillLineKind,
+    RemoveRuleRequest, RemoveRuleResponse, RemovedRule, SaveRuleRequest, SaveRuleResponse,
+    SavedRuleStatus, SkillLineKind,
 };
 
 use super::*;
@@ -740,6 +740,7 @@ pub(super) async fn remove_rule_in(
             text: Some(line.text.clone()),
             page_id: page.id,
             page_title: page.title,
+            was: None,
             revision_card_id: None,
             message: format!(
                 "This removal waits for the person to confirm personal-rule plan {plan}."
@@ -782,6 +783,7 @@ pub(super) async fn remove_rule_in(
                 page.title
             ),
             page_title: page.title,
+            was: None,
             revision_card_id: card,
             sent_to: Vec::new(),
         }),
@@ -824,6 +826,13 @@ pub(super) async fn remove_rule_in(
                     }
                 },
                 page_title: written.title,
+                was: pending.is_none().then(|| RemovedRule {
+                    kind: line.kind,
+                    space_name: match entry.space_id.as_str() {
+                        "" => String::new(),
+                        _ => written.space.clone().unwrap_or_default(),
+                    },
+                }),
                 revision_card_id: None,
                 sent_to,
             })

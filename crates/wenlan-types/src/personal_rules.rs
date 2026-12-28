@@ -1233,6 +1233,25 @@ pub struct AiToolAnswerReply {
     pub mcp_key_notices: Vec<String>,
 }
 
+/// The person's press on Undo on Wenlan's card in their AI tool, for one
+/// change that chat made to their rules or skills.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum AiToolUndoRequest {
+    /// A plain change Wenlan let through, by [`PersonalRulePlan::undo_code`].
+    RuleChange { code: String },
+    /// The history version a yes in the AI tool's question box made.
+    RuleVersion { id: String },
+    /// A skill save, by its [`crate::rulesync_skill::SkillUndo::code`].
+    Skill { code: String },
+}
+
+/// The change is as it was before.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiToolUndoReply {
+    pub undone: bool,
+}
+
 /// Where the person said yes inside their AI tool.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

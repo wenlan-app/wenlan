@@ -54,6 +54,10 @@ impl MessageChanges {
     }
 }
 
+fn both(first: &UpdatedItem, next: &UpdatedItem) -> Option<UndoStep> {
+    first.undo.as_ref()?.then(next.undo.as_ref()?)
+}
+
 /// Add `next`, so that a page changed twice in one message reads as one change.
 fn fold(noted: &mut Vec<UpdatedItem>, mut next: UpdatedItem) {
     let same_page = next.page.as_ref().and_then(|page| {
@@ -92,7 +96,7 @@ fn fold(noted: &mut Vec<UpdatedItem>, mut next: UpdatedItem) {
             next.action.clone_from(&last.action);
             next.said = None;
             next.text = None;
-            next.undo = None;
+            next.undo = both(last, &next);
             carry(&mut next);
         }
         noted[at] = next;
@@ -114,23 +118,7 @@ fn fold(noted: &mut Vec<UpdatedItem>, mut next: UpdatedItem) {
         return;
     }
     next.text = text_changes(&before, &after);
-    next.undo = match (&last.undo, next.undo) {
-        (
-            Some(UndoStep::PageText {
-                version, back_to, ..
-            }),
-            Some(UndoStep::PageText {
-                id,
-                version: newest,
-                back_to: middle,
-            }),
-        ) if middle == *version => Some(UndoStep::PageText {
-            id,
-            version: newest,
-            back_to: *back_to,
-        }),
-        _ => None,
-    };
+    next.undo = both(last, &next);
     if let Some(page) = &mut next.page {
         page.texts = Some((before, after));
     }
@@ -180,6 +168,7 @@ mod tests {
             id: "p".into(),
             version: versions.1,
             back_to: versions.0,
+            persons: false,
         });
         item.page = Some(ChangedPage {
             id: "p".into(),
@@ -213,7 +202,8 @@ mod tests {
             Some(UndoStep::PageText {
                 id: "p".into(),
                 version: 3,
-                back_to: 1
+                back_to: 1,
+                persons: false,
             })
         );
         assert!(changes.take().is_empty(), "each change is shown once");
@@ -268,13 +258,22 @@ mod tests {
     fn ux_chat_30_a_new_page_written_on_stays_added_and_a_retry_replaces_its_refusal() {
         let changes = MessageChanges::default();
         let mut added = page("created", (0, 1), "", "One.");
-        added.undo = None;
+        added.undo = Some(UndoStep::AddedPage {
+            id: "p".into(),
+            version: 1,
+        });
         changes.add(vec![added]);
         changes.add(vec![page("updated", (1, 2), "One.", "Two.")]);
         let items = changes.take();
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].action.as_deref(), Some("created"));
-        assert_eq!(items[0].undo, None);
+        assert_eq!(
+            items[0].undo,
+            Some(UndoStep::AddedPage {
+                id: "p".into(),
+                version: 2
+            })
+        );
 
         let mut refused = page("archived", (1, 1), "One.", "One.");
         refused.not_done = Some("You edited it".into());
