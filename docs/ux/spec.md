@@ -529,10 +529,13 @@ and wait for evidence that people need them.
 - **UX-HAND-12** `shipped` When a new memory joins a page Wenlan wrote, Wenlan
   only adds text: a short passage that cites that memory, after the paragraph it
   fits best. Every sentence, heading and source mark the page had stays as it
-  was, whichever AI writes. The passage is in the memory's language. A memory the page already covers changes nothing,
-  and an answer the memory does not back is not used. A newer decision that
-  contradicts a sentence is UX-HAND-7's work. Tests
-  `ux_hand_12_a_new_memory_only_adds_text_and_every_citation_keeps_its_source` and
+  was, whichever AI writes. The passage is in the memory's language. A
+  memory the page already covers, or one that is about something else, should
+  change nothing (a small model still lets one in now and then, with its
+  source), and an answer the memory does not back is not used. A newer
+  decision that contradicts a sentence is UX-HAND-7's work. Tests
+  `ux_hand_12_a_new_memory_only_adds_text_and_every_citation_keeps_its_source`,
+  `ux_hand_12_a_memory_with_nothing_new_or_off_the_subject_leaves_the_page` and
   `grow_page_keeps_every_byte_the_page_had`.
 
 ## Home
@@ -1286,7 +1289,8 @@ and wait for evidence that people need them.
   rule-file reviews and memories on hold. In every box the person picks the
   answer in the form, and it starts on the one that changes nothing ("Not now",
   "Leave it waiting" or "Later"), so Enter alone changes nothing. After a yes
-  the AI tool is told it was done. A text sent
+  the AI tool is told it was done and that the person said yes in the box, which it
+  cannot see; nothing else is told that way. A text sent
   without its last line break changes no rule by that. A rule moved elsewhere shows as removed there
   and added here. A yes applies it and shows in history as "answered in the
   AI tool"; no, a closed box or no box leaves it waiting to be answered in
@@ -1333,7 +1337,8 @@ and wait for evidence that people need them.
   `ux_chat_19_nested_places_are_shown_whole_or_refused`,
   `ux_chat_19_lists_that_read_alike_are_told_apart_or_refused`,
   `ux_chat_19_each_change_names_the_line_it_follows`,
-  `ux_chat_19_no_two_results_read_as_the_same_question` and
+  `ux_chat_19_no_two_results_read_as_the_same_question`,
+  `ux_chat_19_only_a_picked_yes_is_told_as_the_persons_yes` and
   `ux_chat_19_what_a_question_cannot_show_is_refused`.
   原文：Qi-Xuan 2026-12-01（"what's the blockers to be fixed"; design review
   gap 1: OK each rule inside the AI tool）；Qi-Xuan 2026-12-11（"Isn't that I
