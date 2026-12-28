@@ -958,7 +958,6 @@ Options:
 - `--file <PATH>`: Read the text from this file instead of stdin.
 - `--summary <SUMMARY>`: One-sentence summary.
 - `--source <ID>`: Add a saved source an existing page relies on, by its id (a saved link's id is its address). Not with --replace. Repeat for more.
-- `--version <N>`: The version of the page your text was made from, as `wenlan pages read` shows it. Needed to replace the whole text; nothing is written if the page changed since.
 - `--replace <WORDS>`: Change only these words of the page, copied exactly; they must be there once. Needs --with.
 - `--with <WORDS>`: What the --replace words become. Empty takes them out.
 
