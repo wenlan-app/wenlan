@@ -340,8 +340,8 @@ async fn an_agent_refresh_lands_on_the_ais_sentences_and_drops_a_rewording_of_th
         .content
         .contains(MY_LINE));
 
-    // On a page the person locked, the AI tool is told why nothing landed and
-    // how to pass on a change the person asked for, which then waits.
+    // On a page the person locked, the AI tool is told why nothing landed.
+    // A change the person asked for waits.
     let lock = format!("/api/pages/{id}/review-required");
     let required = Some(json!({ "required": true }));
     let (status, body) = call(&router, Method::PUT, &lock, required, Caller::Person).await;
@@ -359,10 +359,7 @@ async fn an_agent_refresh_lands_on_the_ais_sentences_and_drops_a_rewording_of_th
     let said = body["warnings"].to_string();
     assert!(said.contains("the person locked this page"), "{body}");
     let next = body["next_step"].as_str().unwrap();
-    assert!(
-        next.contains("person_asked set to their own words"),
-        "{body}"
-    );
+    assert!(next.contains("dropped, not left waiting"), "{body}");
     write["person_asked"] = json!("Say it runs on every core.");
     let (status, body) = call(&router, Method::PUT, &uri, Some(write), agent()).await;
     assert_eq!(status, StatusCode::OK, "{body}");

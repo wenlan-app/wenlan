@@ -3751,10 +3751,9 @@ async fn handle_refresh_page_inner(
     } else if existing.review_required
         && (result.edits_not_applied.iter()).any(|edit| edit.proposal_id.is_none())
     {
-        "The person locked this page: a change they did not ask for is dropped. If they asked \
-         for this change in this chat, send the same write again with person_asked set to their \
-         own words, and it waits for their yes. If they did not, tell them what you would \
-         change. Changes with a proposal_id already wait for them."
+        "The person locked this page: a rewording they did not ask for is dropped, not left \
+         waiting. Tell them what you would change. Changes with a proposal_id already wait for \
+         them."
     } else if !result.edits_not_applied.is_empty() {
         "Not every change landed: the person's text was preserved. The changes listed in \
          edits_not_applied touch the person's sentences, which stay as they were. Tell the \

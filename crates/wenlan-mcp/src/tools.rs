@@ -1975,7 +1975,7 @@ fn person_asked_problem(quote: &str) -> Option<&'static str> {
 /// The line a held-back write_page reply ends with on a local connection:
 /// how to retry when the person really did ask for the change.
 const TEAM_REFRESH_NEEDS_VERSION: &str = "Other people on this team change these pages too: read_page first and pass its page.version as expected_version. Nothing was written.";
-const PERSON_ASKED_RETRY_HINT: &str = "If the person explicitly asked you in this conversation for this exact change to their sentences, read_page again and retry write_page with that expected_version and person_asked set to their exact words. Never set it on your own judgment.";
+const PERSON_ASKED_RETRY_HINT: &str = "If the person explicitly asked you in this conversation for this exact change, read_page again and retry write_page with that expected_version and person_asked set to their exact words; on a locked page it then waits for their yes. Never set it on your own judgment, or write those words yourself.";
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]

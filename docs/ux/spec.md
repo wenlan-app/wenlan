@@ -1459,8 +1459,9 @@ and wait for evidence that people need them.
   pick "Yes" or "Not now", which is picked beforehand. A yes lands exactly what
   waited, once, as accepting it on the page does, and the AI tool says so:
   "Done. Both changes are on the page. The old version is in the page's
-  history." A change to a locked page sent without your words is not made,
-  and the AI tool is told to send it again with them if you asked for it.
+  history." A rewording on a locked page sent without your words is dropped,
+  not left waiting; the AI tool is told so, and to send it again with them if
+  you asked for it.
   "Not now" leaves it waiting on the page in Wenlan, and the AI tool does not
   ask again by itself. Only the box's answer counts, relayed only from
   Wenlan's own connection on this computer, with the risk named in
