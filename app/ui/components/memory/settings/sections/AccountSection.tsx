@@ -61,6 +61,7 @@ export default function AccountSection() {
   const again = isKnown(who) && !signedIn;
   useCodeTypedLater(who, box !== null);
   const kept = library.data?.library;
+  const libraryShare = shares.data?.find((share) => share.kind === "library");
   /** Why the last try ended without the library there. It was one try, so
    *  nothing "keeps" failing. */
   const ended = library.data?.problem ?? null;
@@ -130,6 +131,7 @@ export default function AccountSection() {
             name={t("account.library")}
             library
             status={kept}
+            notSynced={libraryShare?.not_synced}
             paused={paused}
             connect={null}
             onAllow={() => open("allow")}
@@ -179,7 +181,7 @@ export default function AccountSection() {
         />
       )}
       <GithubFolders paused={paused} />
-      <Computers account={account.data?.computers ?? []} onGithub={kept !== undefined} library={shares.data?.find((share) => share.kind === "library")} />
+      <Computers account={account.data?.computers ?? []} onGithub={kept !== undefined} library={libraryShare} />
       {account.data?.state === "signed_in" && (
         <button type="button" className="account-delete" onClick={() => setDeleting(true)}>{t("account.delete")}</button>
       )}

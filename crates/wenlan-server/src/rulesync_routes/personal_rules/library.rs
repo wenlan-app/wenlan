@@ -17,9 +17,15 @@ use std::time::Instant;
 
 use wenlan_core::shared_space::rules::{self as shared, Part, Texts};
 use wenlan_core::shared_space::skills as shared_skills;
+use wenlan_types::shared_space::{NotSynced, NotSyncedKind, NotSyncedWhy};
 
 use super::applied::AutoUpdate;
 use super::*;
+
+/// The person has not answered an edit in a tool's rule file here.
+#[derive(Debug, thiserror::Error)]
+#[error("a tool's rule file needs a review first")]
+struct NeedsReview;
 
 /// A change that could not be written is tried again after this long.
 const TRY_AGAIN: Duration = Duration::from_secs(10 * 60);
@@ -44,7 +50,11 @@ async fn pass(state: &SharedState, db: &wenlan_core::db::MemoryDB) -> Result<()>
     let Some((take, seen)) = exchange(db).await? else {
         return Ok(());
     };
-    if take.is_empty() || waited_too_little(&take) {
+    if take.is_empty() {
+        to_come("rules to come", Vec::new());
+        return Ok(());
+    }
+    if waited_too_little(&take) {
         return Ok(());
     }
     let generated = tool_lines_within(state, LIBRARY_WAIT).await?;
@@ -59,6 +69,16 @@ async fn pass(state: &SharedState, db: &wenlan_core::db::MemoryDB) -> Result<()>
     .await?;
     *COULD_NOT.lock().unwrap_or_else(|error| error.into_inner()) =
         result.is_err().then(|| (take, Instant::now()));
+    let why = result.as_ref().err().map(|error| NotSynced {
+        kind: NotSyncedKind::Rules,
+        name: String::new(),
+        why: if error.is::<NeedsReview>() {
+            NotSyncedWhy::NeedsAnswer
+        } else {
+            NotSyncedWhy::NotWritten
+        },
+    });
+    to_come("rules to come", why.into_iter().collect());
     result?;
     // Remember what arrived at once: a line the person deletes next is
     // deleted, not still to come.
@@ -89,6 +109,7 @@ async fn skills_pass(db: &wenlan_core::db::MemoryDB) -> Result<()> {
         .await??;
     }
     let mut passed_on = false;
+    let mut waits = Vec::new();
     for offer in found.offers {
         let taking = offer.clone();
         let taken = tokio::task::spawn_blocking(move || {
@@ -106,14 +127,28 @@ async fn skills_pass(db: &wenlan_core::db::MemoryDB) -> Result<()> {
                 shared_skills::offered(db, &offer).await?;
                 passed_on = true;
             }
-            Err(error) => tracing::info!("[skills] {} waits: {error}", offer.name),
+            Err(error) => {
+                tracing::info!("[skills] {} waits: {error}", offer.name);
+                waits.push(NotSynced {
+                    kind: NotSyncedKind::Skill,
+                    name: offer.name,
+                    why: NotSyncedWhy::NotWritten,
+                });
+            }
         }
     }
+    to_come("skills to come", waits);
     // What was just taken is not later mistaken for a change made here.
     if passed_on {
         exchange().await?;
     }
     Ok(())
+}
+
+/// Say in the library's status what is not here yet.
+fn to_come(by: &'static str, what: Vec<NotSynced>) {
+    let settings = wenlan_core::shared_space::settings_path();
+    wenlan_core::shared_space::say_not_synced(&settings, by, what);
 }
 
 /// The person's rules here and the library folder put in step: what the
@@ -238,10 +273,9 @@ impl Setup {
             None,
             render,
         )?;
-        ensure!(
-            prepared.plan.blocked_tools.is_empty(),
-            "a tool's rule file needs a review first"
-        );
+        if !prepared.plan.blocked_tools.is_empty() {
+            return Err(NeedsReview.into());
+        }
         let plan = remember_plan(self, prepared, edits, None, None, true)?;
         let mut held = find_plan(self, &plan.id, false)?;
         held.auto = Some(AutoUpdate {

@@ -70,6 +70,7 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
 | 34 | Alex puts a picture in a page on the laptop | The page shows it on the desktop too | test `ux_sign_9_a_page_brings_its_pictures` |
 | 35 | Alex removes a rule, and the power goes out before it is sent | The rule stays removed, on both computers | test `ux_sign_12_a_removed_rule_stays_removed_when_the_removal_was_lost` |
 | 36 | Alex changes the same line of a skill on both computers | The newest is the skill, and the other text is kept beside it in the skill, on both | test `ux_sign_13_the_same_line_changed_on_both_computers_keeps_both_versions` |
+| 37 | A video over 20 MB, or rules that look like they hold a key, stay on one computer | Settings and `wenlan github` say which and why, in one line under the library, and ask nothing | test `ux_sign_14_rules_that_stay_say_which_and_why` |
 
 ## Where it falls short today
 
@@ -89,12 +90,12 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
   stay on each computer, and so do the files you imported.
 - A picture or video placed in a page comes along up to 20 MB each and 200 MB
   in all. The rest stay on their computer, as do files put in the folder by
-  hand and `![[name]]`, and Wenlan does not say so yet. A picture stays on
+  hand and `![[name]]`. A picture stays on
   GitHub after its page is deleted.
 - A skill stays on its computer when it is only for some tools, was installed
   from elsewhere, holds a file that is not text, looks like it holds a key, or
   holds something an AI tool's save could not hold, such as an invisible
-  character (some emoji have one). Wenlan does not say so yet.
+  character (some emoji have one).
   Taking a skill out is not carried to the other computers, and it comes back
   when it changes there.
 - A library that ever held more than 500 skills, or 500 sets of rules, stops
@@ -105,7 +106,7 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
   on`). A tool that keeps its own version of its rules is left out.
 - Rules from another computer wait while a tool's rule file here has an edit you
   have not answered. A set of rules with something that looks like a key stays
-  on its computer, and Wenlan does not say so yet.
+  on its computer.
 - Rules from pages come from the library's main computer once it has written
   rules there. If its rules are then turned off, the others still wait for it;
   before it has written any, each adds them by itself.

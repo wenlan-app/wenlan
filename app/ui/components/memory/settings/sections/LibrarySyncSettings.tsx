@@ -23,6 +23,7 @@ import { SHARES_KEY, cloudName, shortFolder, useShares } from "../../sharing/sha
 import { SettingsGroup } from "../SettingsView";
 import { Button, SettingRow } from "../primitives";
 import { pickFolder } from "../../../../lib/pickFolder";
+import { NotSyncedLines } from "./NotSynced";
 import { isWebBuild } from "../../../../web/runtime";
 import "../../sharing/sharing.css";
 import "./librarySync.css";
@@ -100,6 +101,7 @@ export default function LibrarySyncSettings({ heading, first, orSignIn = false }
           if (share) setConfirmingStop(true);
           else setDialog(true);
         }}
+        statusLine={share?.not_synced?.length ? <NotSyncedLines items={share.not_synced} /> : undefined}
         warning={warning}
         error={problem ? t("librarySync.failed", { message: problem }) : null}
       />

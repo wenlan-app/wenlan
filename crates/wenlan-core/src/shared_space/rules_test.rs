@@ -13,6 +13,7 @@ struct Computer {
     folder: std::path::PathBuf,
     rules: Texts,
     held: AllHeld,
+    stay: Vec<NotSynced>,
 }
 
 impl Computer {
@@ -25,6 +26,7 @@ impl Computer {
             folder: folder.to_path_buf(),
             rules: Texts::new(),
             held: AllHeld::new(),
+            stay: Vec::new(),
         }
     }
 
@@ -38,12 +40,14 @@ impl Computer {
     }
 
     fn look(&mut self) -> Texts {
+        self.stay.clear();
         pass(
             &self.settings,
             &self.folder,
             Some(&self.rules),
             &BTreeSet::new(),
             &mut self.held,
+            &mut self.stay,
         )
         .unwrap()
     }
@@ -372,6 +376,7 @@ fn rules_all_gone_at_once_are_not_removed_elsewhere() {
         None,
         &BTreeSet::new(),
         &mut mac.held,
+        &mut Vec::new(),
     )
     .unwrap();
     assert_eq!(take[&SHARED], many);
@@ -460,6 +465,33 @@ fn a_second_folder_google_drive_made_of_the_rules_is_read_too() {
     let mut pc = Computer::new(dir.path(), "me");
     pc.sync();
     assert_eq!(pc.shared(), "- Be brief.\n");
+}
+
+#[test]
+fn ux_sign_14_rules_that_stay_say_which_and_why() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut mac = Computer::new(dir.path(), "mac").with("- Reply\u{200B} in English\n");
+    mac.set(
+        when("deploy"),
+        "When: Deploying\n\npassword = \"hunter2hunter2hunter2\"\n",
+    );
+    mac.look();
+    let said: Vec<_> = mac
+        .stay
+        .iter()
+        .map(|one| (one.name.as_str(), one.why))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("shared", NotSyncedWhy::HiddenCharacters),
+            ("when-deploy", NotSyncedWhy::LooksLikeKey),
+        ]
+    );
+    mac.set(SHARED, "- Reply in English\n");
+    mac.set(when("deploy"), "When: Deploying\n\nAsk first.\n");
+    mac.look();
+    assert!(mac.stay.is_empty());
 }
 
 /// The versions in the folder that came after `before`, gone before they were

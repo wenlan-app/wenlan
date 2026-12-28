@@ -203,6 +203,60 @@ pub struct SharedSyncStatus {
     /// answers.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub folder_not_reachable: bool,
+    /// What does not come along with the library, or has not reached this
+    /// computer yet (library only).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_synced: Vec<NotSynced>,
+}
+
+/// One thing that is not the same on the person's computers, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotSynced {
+    pub kind: NotSyncedKind,
+    /// The file's name, the skill's, or which rules: `shared`, `tool-<tool>`
+    /// or `when-<name>` for one read when needed. Empty when it is all that
+    /// came from another computer.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    pub why: NotSyncedWhy,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotSyncedKind {
+    /// A picture or video in a page.
+    Picture,
+    Rules,
+    Skill,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotSyncedWhy {
+    TooLarge,
+    /// All pictures together already take what they may.
+    NoRoom,
+    /// The person put the file there, or changed it, outside Wenlan.
+    NotFromWenlan,
+    LooksLikeKey,
+    HiddenCharacters,
+    /// A skill with a file that is not text.
+    NotText,
+    /// A skill that is something else no other computer would take.
+    Unsupported,
+    /// It came from another computer, and an AI tool's rule file here has an
+    /// edit the person has not answered.
+    NeedsAnswer,
+    /// It came from another computer and could not be written here. Wenlan
+    /// tries again.
+    NotWritten,
+}
+
+impl NotSyncedWhy {
+    /// It is on another computer and not here yet; the others are only here.
+    pub fn to_come(self) -> bool {
+        matches!(self, Self::NeedsAnswer | Self::NotWritten)
+    }
 }
 
 /// Pages a running pass has gone through, of all it goes through.

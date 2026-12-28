@@ -20,6 +20,7 @@ use wenlan_types::held_skills::{
     HeldSkillSummary, HeldSkillsAutoShare, HeldSkillsList, SkillSetBy, HELD_SKILL_MAX_FILE_BYTES,
 };
 use wenlan_types::personal_rules::WebSuggestionState;
+use wenlan_types::shared_space::{NotSynced, NotSyncedKind, NotSyncedWhy};
 use wenlan_types::skill_registry::Scope;
 
 use super::personal_rules::require_local_reader;
@@ -1473,30 +1474,49 @@ pub(super) fn skills_for_library(
         .filter(|skill| skill.upstream.is_some())
         .map(|skill| skill.name.as_str())
         .collect();
-    let travels = |skill: &HeldSkill| {
-        let summary = &skill.summary;
-        let own = matches!(
-            summary.store,
-            HeldSkillStore::Personal | HeldSkillStore::Saved
-        );
+    // Why one the person would expect on the other computers stays here.
+    let why_not = |skill: &HeldSkill| {
         let files: SkillFiles = skill
             .bytes
             .iter()
             .map(|(path, bytes)| (PathBuf::from(path), bytes.clone()))
             .collect();
+        let refused = wenlan_core::rulesync_skill::preview(&skill.summary.name, &files).is_err();
+        wenlan_core::shared_space::skills::why_not(&files, refused)
+    };
+    let expected = |skill: &HeldSkill| {
+        let summary = &skill.summary;
+        let own = matches!(
+            summary.store,
+            HeldSkillStore::Personal | HeldSkillStore::Saved
+        );
         summary.scope == HeldSkillScope::Every
             && own
             && !summary.withheld
             && !skill.wenlan_owned
             && !from_author.contains(summary.name.as_str())
-            && wenlan_core::rulesync_skill::preview(&summary.name, &files).is_ok()
+    };
+    let stays = |name, why| NotSynced {
+        kind: NotSyncedKind::Skill,
+        name,
+        why,
     };
     let mut mine = wenlan_core::shared_space::skills::Mine {
+        not_synced: key_like
+            .iter()
+            .map(|name| stays(name.clone(), NotSyncedWhy::LooksLikeKey))
+            .collect(),
         stay: key_like,
         ..Default::default()
     };
     for skill in held {
-        let texts = travels(&skill)
+        let expected = expected(&skill);
+        let why = expected.then(|| why_not(&skill)).flatten();
+        if let Some(why) = why {
+            let name = skill.summary.name.clone();
+            mine.not_synced.push(stays(name, why));
+        }
+        let texts = (expected && why.is_none())
             .then(|| {
                 skill
                     .bytes

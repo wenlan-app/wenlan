@@ -314,4 +314,19 @@ describe("Settings › Account", () => {
     expect(screen.getByRole("button", { name: "Sign in" })).toBeVisible();
     await act(async () => {});
   });
+
+  it("UX-SIGN-14: says once, under the library, what stays on this computer and what is not here yet", async () => {
+    now({ library: KEPT, shares: [{ ...SHARE, not_synced: [
+      { kind: "picture", name: "trip.mp4", why: "too_large" },
+      { kind: "rules", name: "tool-claudecode", why: "looks_like_key" },
+      { kind: "skill", name: "notes", why: "hidden_characters" },
+      { kind: "skill", name: "more", why: "not_text" },
+      { kind: "rules", why: "needs_answer" },
+    ] }] });
+    show();
+    expect(await screen.findByText("Only on this computer: trip.mp4 (over 20 MB), your rules for Claude Code (may hold a key), skill notes (hidden characters), and 1 more")).toBeVisible();
+    expect(screen.getByText(/^Not here yet: rules from your other computer/)).toBeVisible();
+    expect(screen.getByText("Synced")).toBeVisible();
+  });
+
 });
