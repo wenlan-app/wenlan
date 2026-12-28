@@ -45,7 +45,7 @@ fn query_terms(query: &str) -> Vec<String> {
             word.trim_matches(|c: char| !c.is_alphanumeric())
                 .to_lowercase()
         })
-        .filter(|word| !word.is_empty() && !word.contains(is_cjk_char))
+        .filter(|word| !word.is_empty())
         .collect();
     let any_content = words
         .iter()
@@ -53,88 +53,131 @@ fn query_terms(query: &str) -> Vec<String> {
     let mut seen = HashSet::new();
     words
         .into_iter()
+        .filter(|word| !word.contains(is_cjk_char))
         .filter(|word| !any_content || !stopwords().contains(word.as_str()))
         .filter(|word| seen.insert(word.clone()))
         .map(|word| format!("\"{}\"", word.replace('"', "\"\"")))
         .collect()
 }
 
-/// The query's words in scripts written without spaces, each as the pieces to
-/// look for. FTS5 indexes a whole run between two marks as one word, so a
-/// search for 公寓 never found 找新公寓. A run is looked for two characters at
-/// a time (公寓樓 as 公寓 and 寓樓), so a question still finds a note that says
-/// the same in another order.
-fn unspaced_words(query: &str) -> Vec<Vec<String>> {
+/// A stretch of a query between two marks or spaces, with Chinese, Japanese
+/// or Korean beside it, and the pieces of it to look for.
+#[derive(Debug, PartialEq, Eq)]
+struct UnspacedWord {
+    whole: String,
+    pieces: Vec<String>,
+}
+
+/// The query's words in scripts written without spaces. FTS5 indexes a whole
+/// run between two marks as one word, so a search for 公寓 never found
+/// 找新公寓. A run is looked for two characters at a time (公寓樓 as 公寓 and
+/// 寓樓), so a question still finds a note that says the same in another order.
+/// `Kralingen那間` is two words, and so is `電梯，Kralingen`.
+fn unspaced_words(query: &str) -> Vec<UnspacedWord> {
     let mut seen = HashSet::new();
     let mut words = Vec::new();
-    for word in query
-        .split(|c: char| !c.is_alphanumeric() && !is_cjk_char(c))
+    for whole in query
+        .split_whitespace()
         .filter(|word| word.contains(is_cjk_char))
+        .flat_map(|word| word.split(|c: char| !c.is_alphanumeric() && !is_cjk_char(c)))
+        .filter(|part| !part.is_empty())
     {
-        let chars: Vec<char> = word.to_lowercase().chars().collect();
-        // `Kralingen那間`: the two scripts are two words.
+        let whole = whole.to_lowercase();
+        let chars: Vec<char> = whole.chars().collect();
+        let mut pieces = Vec::new();
         for run in chars.chunk_by(|a, b| is_cjk_char(*a) == is_cjk_char(*b)) {
-            let pieces: Vec<String> = if is_cjk_char(run[0]) && run.len() > 2 {
-                run.windows(2).map(|pair| pair.iter().collect()).collect()
+            let width = if is_cjk_char(run[0]) {
+                run.len().min(2)
             } else {
-                vec![run.iter().collect()]
+                run.len()
             };
-            let pieces: Vec<String> = pieces
-                .into_iter()
-                .filter(|piece| seen.len() < MAX_PIECES && seen.insert(piece.clone()))
-                .collect();
-            if !pieces.is_empty() {
-                words.push(pieces);
-            }
+            pieces.extend(run.windows(width).map(|piece| piece.iter().collect()));
+        }
+        pieces.retain(|piece: &String| seen.len() < MAX_PIECES && seen.insert(piece.clone()));
+        if !pieces.is_empty() {
+            words.push(UnspacedWord { whole, pieces });
         }
     }
     words
 }
 
-/// The rows of `table` that hold each piece of `words`, newest rows first.
+/// Whether `text` holds `piece`: a Latin word or a number only as a word of
+/// its own (`AI` is not in `said`), Chinese, Japanese or Korean anywhere.
+fn holds(text: &str, piece: &str) -> bool {
+    if piece.starts_with(is_cjk_char) {
+        return text.contains(piece);
+    }
+    let inside_word = |c: char| c.is_alphanumeric() && !is_cjk_char(c);
+    text.match_indices(piece).any(|(at, _)| {
+        !text[..at].ends_with(inside_word) && !text[at + piece.len()..].starts_with(inside_word)
+    })
+}
+
+/// The rows of `table` that hold each piece of `words`, and how many pieces
+/// no row holds: two characters across the border of two words are often no
+/// word, so those don't count against a row.
 async fn rows_holding(
     conn: &libsql::Connection,
     table: SearchedTable,
-    words: Vec<Vec<String>>,
-) -> Result<Vec<Vec<(i64, f64)>>, libsql::Error> {
-    let mut found: Vec<Vec<Vec<(i64, f64)>>> = words
+    words: &[UnspacedWord],
+) -> Result<(Vec<Vec<(i64, f64)>>, usize), libsql::Error> {
+    let pieces: Vec<&str> = words
         .iter()
-        .map(|pieces| vec![Vec::new(); pieces.len()])
+        .flat_map(|word| word.pieces.iter().map(String::as_str))
         .collect();
+    let mut found: Vec<Vec<(i64, f64)>> = vec![Vec::new(); pieces.len()];
+    let (name, text) = (table.name(), table.text());
     let mut rows = conn
         .query(
-            &format!(
-                "SELECT rowid, {} FROM {} ORDER BY rowid DESC LIMIT {SCANNED_ROWS}",
-                table.text(),
-                table.name()
-            ),
+            &format!("SELECT rowid, {text} FROM {name} ORDER BY rowid DESC LIMIT {SCANNED_ROWS}"),
             (),
         )
         .await?;
+    let mut oldest = i64::MAX;
     while let Some(row) = rows.next().await? {
-        let rowid: i64 = row.get(0)?;
+        oldest = row.get(0)?;
         let text = row.get::<String>(1).unwrap_or_default().to_lowercase();
-        for (pieces, found) in words.iter().zip(&mut found) {
-            for (piece, found) in pieces.iter().zip(found) {
-                if text.contains(piece.as_str()) {
-                    found.push((rowid, -1.0));
-                }
+        for (piece, found) in pieces.iter().zip(&mut found) {
+            if holds(&text, piece) {
+                found.push((oldest, -1.0));
             }
         }
     }
-    // Two characters across the border of two words are often no word, so a
-    // pair that is nowhere counts only when its whole run is nowhere.
-    Ok(found
-        .into_iter()
-        .flat_map(|mut run| {
-            if run.iter().any(|rows| !rows.is_empty()) {
-                run.retain(|rows| !rows.is_empty());
-            } else {
-                run.truncate(1);
+    // An older row still holds the word when it stands alone in it.
+    let mut first = 0;
+    for word in words {
+        let found = &mut found[first..first + word.pieces.len()];
+        first += word.pieces.len();
+        for (rowid, bm25) in rows_matching(conn, table, &format!("\"{}\"", word.whole)).await? {
+            if rowid < oldest {
+                found.iter_mut().for_each(|rows| rows.push((rowid, bm25)));
             }
-            run
-        })
-        .collect())
+        }
+    }
+    let looked_for = found.len();
+    found.retain(|rows| !rows.is_empty());
+    let nowhere = looked_for - found.len();
+    Ok((found, nowhere))
+}
+
+/// The rows of `table` whose word index matches `term`, with their bm25.
+async fn rows_matching(
+    conn: &libsql::Connection,
+    table: SearchedTable,
+    term: &str,
+) -> Result<Vec<(i64, f64)>, libsql::Error> {
+    let name = table.name();
+    let mut rows = conn
+        .query(
+            &format!("SELECT rowid, rank FROM {name}_fts WHERE {name}_fts MATCH ?1"),
+            libsql::params![term],
+        )
+        .await?;
+    let mut matches = Vec::new();
+    while let Some(row) = rows.next().await? {
+        matches.push((row.get(0)?, row.get(1)?));
+    }
+    Ok(matches)
 }
 
 /// What a word search looks through.
@@ -255,23 +298,16 @@ async fn word_hits(
     };
     let mut matches_by_word = Vec::with_capacity(terms.len());
     for term in terms {
-        let mut rows = conn
-            .query(
-                &format!("SELECT rowid, rank FROM {name}_fts WHERE {name}_fts MATCH ?1"),
-                libsql::params![term],
-            )
-            .await
-            .map_err(failed)?;
-        let mut matches: Vec<(i64, f64)> = Vec::new();
-        while let Some(row) = rows.next().await.map_err(failed)? {
-            matches.push((row.get(0).map_err(failed)?, row.get(1).map_err(failed)?));
-        }
-        matches_by_word.push(matches);
+        matches_by_word.push(rows_matching(conn, table, &term).await.map_err(failed)?);
     }
+    let mut nowhere = 0;
     if !unspaced.is_empty() {
-        matches_by_word.extend(rows_holding(conn, table, unspaced).await.map_err(failed)?);
+        let (matches, missing) = rows_holding(conn, table, &unspaced).await.map_err(failed)?;
+        matches_by_word.extend(matches);
+        nowhere = missing;
     }
-    Ok((rank_hits(total, &matches_by_word), matches_by_word.len()))
+    let words = matches_by_word.len() + nowhere;
+    Ok((rank_hits(total, &matches_by_word), words))
 }
 
 #[cfg(test)]
@@ -293,17 +329,31 @@ mod tests {
 
     #[test]
     fn words_without_spaces_are_looked_for_two_characters_at_a_time() {
-        let words = |query| unspaced_words(query);
-        assert_eq!(words("公寓 電梯"), [["公寓"], ["電梯"]]);
-        assert_eq!(words("找新公寓？"), [["找新", "新公", "公寓"]]);
-        assert_eq!(
-            words("Kralingen那間 lift"),
-            [vec!["kralingen"], vec!["那間"]]
-        );
+        let pieces = |query| -> Vec<String> {
+            unspaced_words(query)
+                .into_iter()
+                .flat_map(|word| word.pieces)
+                .collect()
+        };
+        assert_eq!(pieces("公寓 電梯"), ["公寓", "電梯"]);
+        assert_eq!(pieces("找新公寓？"), ["找新", "新公", "公寓"]);
+        assert_eq!(pieces("Kralingen那間 lift"), ["kralingen", "那間"]);
+        assert_eq!(pieces("電梯，Oostplein"), ["電梯", "oostplein"]);
         assert_eq!(query_terms("Kralingen那間 lift"), ["\"lift\""]);
-        assert_eq!(words("燈"), [["燈"]]);
-        assert!(words("the lift").is_empty());
-        assert!(words(&"一二三四五六七八九十百千".repeat(40))[0].len() <= MAX_PIECES);
+        assert!(query_terms("what is 公寓").is_empty());
+        assert_eq!(pieces("燈"), ["燈"]);
+        assert!(pieces("the lift").is_empty());
+        assert_eq!(
+            pieces(
+                &(0x4e00..0x4f00)
+                    .filter_map(char::from_u32)
+                    .collect::<String>()
+            )
+            .len(),
+            MAX_PIECES
+        );
+        assert!(holds("用ai工具", "ai") && holds("an ai tool", "ai"));
+        assert!(!holds("he said so by email", "ai") && !holds("2012月", "12"));
     }
 
     #[test]
