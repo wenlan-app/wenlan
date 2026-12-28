@@ -244,7 +244,7 @@ fn pass(
             let (sha, _) =
                 write_version_under(folder, SKILLS_DIR, &settings.member_id, name, &file)?;
             versions.push(RuleVersion { sha, file: version });
-        } else if edits_apart(&versions) {
+        } else if mine.travel.contains_key(name) && edits_apart(&versions) {
             found.apart.push(name.clone());
         }
         let versions = versions.as_slice();

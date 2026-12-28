@@ -322,10 +322,12 @@ describe("Settings › Account", () => {
       { kind: "skill", name: "notes", why: "hidden_characters" },
       { kind: "skill", name: "more", why: "not_text" },
       { kind: "rules", why: "needs_answer" },
+      { kind: "skill", name: "deploy", why: "does_not_fit" },
     ] }] });
     show();
     expect(await screen.findByText("Only on this computer: trip.mp4 (over 20 MB), your rules for Claude Code (may hold a key), skill notes (hidden characters), and 1 more")).toBeVisible();
     expect(screen.getByText(/^Not here yet: rules from your other computer/)).toBeVisible();
+    expect(screen.getByText("Edited on two computers, the newest is used: skill deploy")).toBeVisible();
     expect(screen.getByText("Synced")).toBeVisible();
   });
 

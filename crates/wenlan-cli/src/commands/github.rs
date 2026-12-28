@@ -273,8 +273,11 @@ pub(super) async fn print_status_line(client: &WenlanClient) {
 
 /// What does not come along with the library, and what has not come here yet.
 fn left(not_synced: &[NotSynced]) -> String {
+    let (apart, others): (Vec<_>, Vec<_>) = not_synced
+        .iter()
+        .partition(|one| one.why == NotSyncedWhy::DoesNotFit);
     let (to_come, only_here): (Vec<_>, Vec<_>) =
-        not_synced.iter().partition(|one| one.why.to_come());
+        others.into_iter().partition(|one| one.why.to_come());
     let line = |start: &str, items: &[&NotSynced]| {
         if items.is_empty() {
             return String::new();
@@ -286,7 +289,9 @@ fn left(not_synced: &[NotSynced]) -> String {
         };
         format!("  {start}: {}{more}.\n", shown.join(", "))
     };
-    line("Only on this computer", &only_here) + &line("Not here yet", &to_come)
+    line("Only on this computer", &only_here)
+        + &line("Not here yet", &to_come)
+        + &line("Edited on two computers, the newest is used", &apart)
 }
 
 fn named(item: &NotSynced) -> String {
@@ -313,7 +318,7 @@ fn named(item: &NotSynced) -> String {
         Unsupported => "something Wenlan can't sync",
         NeedsAnswer => "an edit in an AI tool's rules waits for you: `wenlan rules review`",
         NotWritten => "couldn't be saved here; Wenlan tries again",
-        DoesNotFit => "your other computer's edit doesn't fit with this one",
+        DoesNotFit => return what,
     };
     format!("{what} ({why})")
 }

@@ -5988,7 +5988,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   in one line under the library in Settings and in `wenlan github`: which
   picture, rules or skill, and why, such as over 20 MB or may hold a
   key. The same for rules and skills from another computer that could not be
-  saved here yet. It asks nothing, and goes away when it no longer holds. A
+  saved here yet, and for a skill edited on two computers whose edits do not fit
+  in one. It asks nothing, and goes away when it no longer holds. A
   skill meant for only some tools, or installed from an author, is not listed.
   原文：（尚無本人原話；2026-12-28 夜間由協調者提出「Nothing stays behind silently」，待本人看過）
 
