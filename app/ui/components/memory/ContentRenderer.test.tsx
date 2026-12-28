@@ -18,6 +18,19 @@ describe("ContentRenderer page attachments", () => {
     expect(screen.getByAltText("Web")).toHaveAttribute("src", "https://wenlan.app/a.png");
   });
 
+  it("plays a sound from the pages folder, linked or embedded", () => {
+    resetAttachmentsDirForTest("/pages/_attachments");
+    const { container } = render(<ContentRenderer content={"![Lake](_attachments/lake-1.mp3)\n\n![[rain.wav]]"} variant="detail" />);
+    const sounds = [...container.querySelectorAll("audio")];
+    expect(sounds.map((sound) => sound.getAttribute("aria-label"))).toEqual(["Lake", "rain"]);
+    expect(screen.getByText("Lake")).toBeInTheDocument();
+    expect(sounds.map((sound) => sound.getAttribute("src"))).toEqual([
+      "asset://localhost//pages/_attachments/lake-1.mp3",
+      "asset://localhost//pages/_attachments/rain.wav",
+    ]);
+    expect(sounds.every((sound) => sound.controls)).toBe(true);
+  });
+
   it("shows the alt text until the folder is known", () => {
     resetAttachmentsDirForTest(null);
     render(<ContentRenderer content="![Home](_attachments/home-1.png)" variant="detail" />);
