@@ -8142,7 +8142,7 @@ impl WenlanMcpServer {
                 })
                 .collect();
             text.push_str(&format!(
-                " These sources cannot be read where the page now lives: {}. Leave them out of source_memory_ids on the next write_page.",
+                " These sources are outside the page's new Space, so the sentences citing them read as not checked: {}. They stay linked to the page. To have those sentences checked, save the fact in this Space with capture, then cite that memory with write_page.",
                 named.join(", ")
             ));
         }
@@ -9986,7 +9986,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Move one page into a Space, or into no Space (omit space), so it can cite that Space's pages. Pass expected_version from read_page. Text and sources stay; the reply names sources to drop on the next write_page. Local stdio only.",
+        description = "Move one page into a Space, or into no Space (omit space), so it can cite that Space's pages. Pass expected_version from read_page. Text and sources stay; the reply names sources it can no longer read. Local stdio only.",
         annotations(
             title = "Move page to a Space",
             read_only_hint = false,

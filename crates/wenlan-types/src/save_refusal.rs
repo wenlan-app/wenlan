@@ -42,6 +42,9 @@ pub fn link_saved_elsewhere(space: Option<&str>) -> String {
 
 const LINK_ELSEWHERE_FOR_TOOLS: &str = "This link is already saved somewhere else in Wenlan, which keeps one copy of a link, so nothing was changed. Ask the person which Space it is in, then save it again with that Space.";
 
+/// No MCP tool makes a Space, so an AI tool is told the two ways there are.
+const SPACE_UNKNOWN_FOR_TOOLS: &str = "No Space has that name, so nothing was saved. If you meant an existing one, use its exact name. If the user wants a new one, run `wenlan spaces add \"NAME\"` in a terminal, or ask them to make it in Wenlan, then send this again. Leave space out only if the user agrees to save it outside any Space.";
+
 /// The fixed words an AI tool is told when `reason` is one of the refusals here.
 pub fn for_tools(reason: &str) -> Option<String> {
     if let Some(fixed) = [
@@ -77,9 +80,7 @@ pub fn for_tools(reason: &str) -> Option<String> {
     if around("Space '", "' is not registered;")
         .is_some_and(|name| space_not_registered(name) == reason)
     {
-        return Some(
-            "That Space is not registered; create it first or choose Uncategorized".to_string(),
-        );
+        return Some(SPACE_UNKNOWN_FOR_TOOLS.to_string());
     }
     if around(INVALID_TYPE, "', valid values: ")
         .is_some_and(|name| name.parse::<MemoryType>().is_err_and(|e| e == reason))

@@ -381,6 +381,65 @@ async fn ux_who_2_an_ai_cannot_archive_or_delete_a_page_the_person_edited() {
     assert_eq!(removal(value).status, PageRemovalStatus::Archived);
 }
 
+/// UX-WHO-7: a page an AI tool wrote from a conversation is its own work, so
+/// it may archive it when asked, until the person edits it. Its reply says
+/// nothing about sources that did not change.
+#[tokio::test]
+async fn ux_who_7_an_ai_archives_a_page_an_ai_wrote_from_a_conversation() {
+    let _lock = data_dir_lock().lock().await;
+    let _data = ScratchDataDir::new();
+    let (app, _tmp, db) = common::test_app().await;
+    ai_page(&db, "Ferns").await;
+    let agent = Caller::Agent("claude-code");
+    let create = |title: &str| {
+        json!({
+            "title": title,
+            "content": "Ferns reproduce by spores carried on the wind [1].",
+            "source_memory_ids": ["src-ferns"],
+            "creation_kind": "authored",
+        })
+    };
+    let (status, first) = send(
+        &app,
+        Method::POST,
+        "/api/pages",
+        agent,
+        Some(create("Notes")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(
+        first["citations"],
+        "1 share words with their source, 0 not confirmed by it, 0 not checked yet."
+    );
+    let id = first["id"].as_str().unwrap();
+    let page = db.get_page(id).await.unwrap().unwrap();
+    assert_eq!(page.creation_kind, "authored");
+    let path = format!("/api/pages/{id}");
+    let (status, value) = send(&app, Method::DELETE, &path, Caller::Agent("codex"), None).await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    assert_eq!(removal(value).status, PageRemovalStatus::Archived);
+
+    let (_, second) = send(
+        &app,
+        Method::POST,
+        "/api/pages",
+        agent,
+        Some(create("More")),
+    )
+    .await;
+    let id = second["id"].as_str().unwrap();
+    let path = format!("/api/pages/{id}");
+    let edit = json!({
+        "content": "Ferns reproduce by spores carried on the wind [1]. I grow three.",
+        "source_memory_ids": ["src-ferns"],
+    });
+    let (status, value) = send(&app, Method::PUT, &path, Caller::Person, Some(edit)).await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    let (status, value) = send(&app, Method::DELETE, &path, agent, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{value}");
+}
+
 #[tokio::test]
 async fn ux_who_7_only_the_person_can_delete_a_page_for_good() {
     let _lock = data_dir_lock().lock().await;
