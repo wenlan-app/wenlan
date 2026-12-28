@@ -1445,6 +1445,31 @@ async fn a_summary_of_its_own_only_swaps_the_wrong_words() {
         follow(may, "$15", Some("$12")).await,
         "Opens in May, for $12."
     );
+
+    // Taking the page back takes its summary back too, and forth again.
+    let page = db.get_page("page_a").await.unwrap().unwrap();
+    db.set_app_metadata(
+        "contradiction_fix_summaries_v1:page_a",
+        "[[-3,\"Old.\"],[-1,\"New.\"]]",
+    )
+    .await
+    .unwrap();
+    let at = |summary: &str, version| {
+        let (db, mut page) = (&db, page.clone());
+        page.summary = Some(summary.into());
+        async move { super::summary_to_restore(db, &page, version).await.unwrap() }
+    };
+    assert_eq!(at("New.", -2).await, Some(Some("Old.".into())));
+    assert_eq!(at("New.", -1).await, None);
+    // Not over one written since.
+    assert_eq!(at("My own.", -2).await, None);
+    db.update_page_summary("page_a", Some("Old."))
+        .await
+        .unwrap();
+    super::summary_restored(&db, "page_a", Some("Old.".into()))
+        .await
+        .unwrap();
+    assert_eq!(at("Old.", -1).await, Some(Some("New.".into())));
 }
 
 /// The tool that saved the new decision never said that it replaces the old

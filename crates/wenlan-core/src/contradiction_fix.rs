@@ -1450,10 +1450,75 @@ async fn summary_follows(
         return Ok(());
     }
     db.update_page_summary(&before.id, new.as_deref()).await?;
+    let was = (before.version, before.summary.clone());
+    note_summaries(db, &before.id, [was, (now.version, new)]).await?;
     if let Some(path) = knowledge_path {
         crate::post_write::project_latest_page(db, &before.id, path).await;
     }
     Ok(())
+}
+
+/// Before the page id: the summaries this check changed, each with the page's
+/// version that had it. The page's history holds only its text.
+const SUMMARIES_KEY: &str = "contradiction_fix_summaries_v1:";
+
+type SummaryAt = (i64, Option<String>);
+
+async fn summaries(db: &MemoryDB, page_id: &str) -> Result<Vec<SummaryAt>, WenlanError> {
+    let known = db
+        .get_app_metadata(&format!("{SUMMARIES_KEY}{page_id}"))
+        .await?;
+    Ok(known
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default())
+}
+
+async fn note_summaries(
+    db: &MemoryDB,
+    page_id: &str,
+    new: impl IntoIterator<Item = SummaryAt>,
+) -> Result<(), WenlanError> {
+    let mut known = summaries(db, page_id).await?;
+    for at in new {
+        known.retain(|(version, _)| *version < at.0);
+        known.push(at);
+    }
+    let json = serde_json::to_string(&known)?;
+    db.set_app_metadata(&format!("{SUMMARIES_KEY}{page_id}"), &json)
+        .await
+}
+
+/// The summary that goes back with version `version` of `page`: the one it had
+/// before this check changed it. `None` when the check did not, or someone
+/// wrote another since, which stays.
+pub async fn summary_to_restore(
+    db: &MemoryDB,
+    page: &Page,
+    version: i64,
+) -> Result<Option<Option<String>>, WenlanError> {
+    let known = summaries(db, &page.id).await?;
+    if known.last().is_none_or(|(_, last)| *last != page.summary) {
+        return Ok(None);
+    }
+    let then = known.iter().rfind(|(at, _)| *at <= version);
+    Ok(then
+        .or(known.first())
+        .map(|(_, summary)| summary.clone())
+        .filter(|summary| *summary != page.summary))
+}
+
+/// `page_id` got `summary` back, so undoing that finds the other one.
+pub async fn summary_restored(
+    db: &MemoryDB,
+    page_id: &str,
+    summary: Option<String>,
+) -> Result<(), WenlanError> {
+    match db.get_page(page_id).await? {
+        Some(page) if page.summary == summary => {
+            note_summaries(db, page_id, [(page.version, summary)]).await
+        }
+        _ => Ok(()),
+    }
 }
 
 fn is_cjk(c: char) -> bool {
