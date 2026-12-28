@@ -339,6 +339,42 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     expect(await within(list).findAllByText("An AI tool suggests 1 change to your shared rules")).toHaveLength(1);
   });
 
+  /** The To review list with one AI tool's edit of the "deploys" rule, opened. */
+  async function openedEdit(before: string, after: string, diff: string) {
+    const owner = createOwnerRulesFixture();
+    const fixture: Fixture = (command, args, clear) => {
+      const answer = owner(command, args, clear);
+      if (command !== "rules_setup_review_list") return answer;
+      return { ...(answer as { items: unknown[] }), items: [{ id: "wider", kind: "personal_plan" as const, answers: [], plan: { id: "wider", proposer: "codex", blocked_tools: [], skipped_tools: [],
+        changes: [{ layer: { kind: "read_when_needed" as const, name: "deploys" }, before, after, affected_tools: ["claudecode", "codexcli"], diff: `--- a\n+++ b\n@@ -1,2 +1,2 @@\n${diff}` }] } }] };
+    };
+    mount(false, fixture);
+    const list = await screen.findByRole("region", { name: "To review" });
+    // Apply is on the closed row, so the row says it before it is opened.
+    expect(list).toHaveTextContent("Deploys · All your tools (was: Only for Codex)");
+    await userEvent.setup().click(within(list).getByRole("button", { name: "See changes" }));
+    expect(within(list).getByRole("heading", { level: 4 })).toHaveTextContent("Change “Deploys” · All your tools (was: Only for Codex)");
+    return list;
+  }
+
+  it("UX-CHAT-19: a change of which tools a read-when-needed rule is for says both", async () => {
+    const list = await openedEdit("When: deploying.\nOnly: codexcli\n\nAsk.\n", "When: deploying.\n\nAsk.\n", "-Only: codexcli\n");
+    expect(list).not.toHaveTextContent("The details are unavailable.");
+    expect(list).not.toHaveTextContent("codexcli");
+  });
+
+  it("UX-CHAT-19: an Only: line moved into the rule's text limits nothing, and Exact shows it", async () => {
+    const list = await openedEdit("When: deploying.\nOnly: codexcli\n\nAsk.\n", "When: deploying.\n\nOnly: codexcli\nAsk.\n", "-Only: codexcli\n+\n+Only: codexcli\n");
+    await userEvent.setup().click(within(list).getByRole("button", { name: "Exact" }));
+    expect(list).toHaveTextContent("Only: codexcli");
+  });
+
+  it("UX-CHAT-19: a new When: beside a change of tools shows the old one too", async () => {
+    const list = await openedEdit("When: deploying.\nOnly: codexcli\n\nAsk.\n", "When: any task.\n\nAsk.\n", "-When: deploying.\n-Only: codexcli\n+When: any task.\n");
+    expect(list).toHaveTextContent("When: deploying.");
+    expect(list).not.toHaveTextContent("codexcli");
+  });
+
   it("UX-SKILL-55: on a phone the filter chips wrap, so none is cut off without a hint", () => {
     const css = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "findSkills.css"), "utf8");
     expect(css).not.toMatch(/\.skills-list-filters\s*\{[^}]*nowrap/u);
