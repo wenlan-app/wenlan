@@ -39,4 +39,10 @@ it("says which pages were kept, and once hidden returns only when more notes go"
   keep({ kept_pages: { notes: ["Trips/Rome.md"], since: 20 } });
   renderKept();
   expect(await screen.findByText("Kept 1 page whose note is gone from travel")).toBeInTheDocument();
+
+  cleanup();
+  keep({ conflicts: { notes: ["Bern.md"], since: 30 } });
+  renderKept();
+  expect(await screen.findByText("Git left a conflict in 1 note in travel")).toBeInTheDocument();
+  expect(screen.getByText("Bern")).toBeInTheDocument();
 });
