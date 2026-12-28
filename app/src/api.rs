@@ -361,6 +361,9 @@ pub struct PageRedistillResponse {
     pub gated: bool,
     #[serde(default)]
     pub revision_card_id: Option<String>,
+    /// Suggestions filed beside the person's own sentences.
+    #[serde(default)]
+    pub suggested: usize,
     /// The note already says what its sources say; nothing was staged.
     #[serde(default)]
     pub unchanged: bool,

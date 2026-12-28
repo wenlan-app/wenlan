@@ -975,7 +975,7 @@ impl MemoryDB {
             while let Some(row)=chunks.next().await.map_err(sql)? {locators.push(row.get(0).map_err(sql)?);} drop(chunks);
             for page in pages {
                 capture_kind_on(&conn,&page,&locators,Some(record.state!=SourceLifecycleState::Active),&record.reason).await?;
-                conn.execute("UPDATE pages SET stale_reason='source_updated',refresh_blocked_reason=NULL,sources_updated_count=COALESCE(sources_updated_count,0)+1,source_revision=COALESCE(source_revision,0)+1,citations=NULL WHERE id=?1",[page]).await.map_err(sql)?;
+                conn.execute("UPDATE pages SET stale_reason=CASE stale_reason WHEN 'source_removed' THEN stale_reason ELSE 'source_updated' END,refresh_blocked_reason=NULL,sources_updated_count=COALESCE(sources_updated_count,0)+1,source_revision=COALESCE(source_revision,0)+1,citations=NULL WHERE id=?1",[page]).await.map_err(sql)?;
             }
             history.records.push(record);
             save(&conn,&key("source",&(space_id,&request.source,&request.source_id))?,&history).await?;

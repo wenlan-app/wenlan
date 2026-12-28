@@ -1445,7 +1445,7 @@ pub struct DistillParams {
     pub target: Option<String>,
 
     #[schemars(
-        description = "Internal single-page rebuild used by steep after explicit target-specific authorization. Regenerates AI-written prose from current sources; authored text and review locks retain their proposal protections. The old page and protection remain intact if generation fails or is discarded. Only valid for a single page id; other targets return a hint without rebuilding. Requires an available daemon model."
+        description = "Update one page from its current sources now: adds what they say that is new and corrects what they contradict; every other sentence stays, and the person's own sentences and locked pages get proposals. Only valid for a single page id; other targets return a hint. Requires an available daemon model."
     )]
     #[serde(default)]
     pub force: Option<bool>,
@@ -6114,7 +6114,7 @@ impl WenlanMcpServer {
 
     pub async fn write_page_impl(
         &self,
-        params: WritePageParams,
+        mut params: WritePageParams,
     ) -> Result<CallToolResult, McpError> {
         let client = self.session_client(params.session.as_deref()).await;
         // The daemon reads the named files from the machine it runs on, so a
@@ -6148,7 +6148,7 @@ impl WenlanMcpServer {
                 )]));
             }
         }
-        match params.page_id {
+        match params.page_id.clone() {
             Some(page_id) => {
                 if self.remote_write_blocked() {
                     return Ok(CallToolResult::error(vec![ContentBlock::text(
@@ -6176,6 +6176,11 @@ impl WenlanMcpServer {
                     {
                         return Ok(refusal);
                     }
+                }
+                if let Err(why) =
+                    try_call!(self.with_paths_restored(&client, &mut params), "write_page")
+                {
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(why)]));
                 }
                 let sent_version = params.expected_version.is_some();
                 let params_expected = params.expected_version;
@@ -6302,11 +6307,16 @@ impl WenlanMcpServer {
                 Ok(CallToolResult::success(vec![ContentBlock::text(msg)]))
             }
             None => {
-                let Some(title) = params.title else {
+                let Some(title) = params.title.clone() else {
                     return Ok(CallToolResult::error(vec![ContentBlock::text(
                         "title is required when creating a page (no page_id given)".to_string(),
                     )]));
                 };
+                if let Err(why) =
+                    try_call!(self.with_paths_restored(&client, &mut params), "write_page")
+                {
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(why)]));
+                }
                 let req = wenlan_types::requests::CreatePageWithBasisRequest {
                     organize_run_id: params.organize_run_id,
                     citation_targets: params
@@ -9299,7 +9309,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Trigger Wenlan's distillation pass. With no `target`, runs a full pass that clusters new memories into pages and refreshes the pages. With a `target`, scopes the pass: a page id (`page_*` or `concept_*`) re-distills that single page, an entity name scopes clustering to that entity, a space value (e.g. `work`, `personal`) scopes to that space. With `force=true` on a page target, regenerates the AI's sentences; changes to the person's become proposals. Rebuild may send page and source material to the daemon's configured external LLM provider. Use when the user explicitly asks to synthesize, distill, or rebuild a page. With a model source chosen the daemon also distills in the background, so don't trigger redundantly; without one, nothing distills in the background.",
+        description = "Trigger Wenlan's distillation pass. With no `target`, runs a full pass that clusters new memories into pages and refreshes the pages. With a `target`, scopes the pass: a page id (`page_*` or `concept_*`) re-distills that single page, an entity name scopes clustering to that entity, a space value (e.g. `work`) scopes to that space. With `force=true` on a page target, adds or corrects only what its sources changed (a page made only from files is rewritten); changes to the person's sentences become proposals. May send page and source material to the daemon's configured external LLM provider. Use when the user explicitly asks to distill or rebuild a page. With a model source chosen the daemon also distills in the background, so don't trigger redundantly; without one it doesn't.",
         annotations(
             title = "Distill",
             read_only_hint = false,
@@ -11470,15 +11480,8 @@ impl WenlanMcpServer {
     }
 }
 
-#[tool_handler]
-impl ServerHandler for WenlanMcpServer {
-    // Overrides the `#[tool_handler]`-generated `call_tool` (which dispatches
-    // purely by name via `self.tool_router`) so a `LOCAL_ONLY_TOOL_NAMES` tool
-    // is refused before dispatch even if the caller never saw it in
-    // `list_tools`. Keep the belt-and-braces inline guards in each `*_impl`
-    // for now (removing them requires rewriting the tests that call `*_impl`
-    // directly, tools.rs:4405 et al.).
-    async fn call_tool(
+impl WenlanMcpServer {
+    async fn answer_tool(
         &self,
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
@@ -11538,6 +11541,96 @@ impl ServerHandler for WenlanMcpServer {
             crate::updated::fill_empty_card(&tool, &mut result);
         }
         Ok(result)
+    }
+
+    /// What a tool wrote for a page (`None` for a new one), with the file names
+    /// it was given as the paths the page names again (see
+    /// [`crate::short_paths`]). The outer error is the daemon's; the inner one
+    /// says why nothing was written.
+    async fn with_paths_restored(
+        &self,
+        client: &WenlanClient,
+        params: &mut WritePageParams,
+    ) -> Result<Result<(), String>, WenlanError> {
+        use crate::short_paths::{has_short_path, restore, Current};
+        let named = has_short_path(&params.content)
+            || params.summary.as_deref().is_some_and(has_short_path);
+        if self.transport != TransportMode::Http || !named {
+            return Ok(Ok(()));
+        }
+        let page = match &params.page_id {
+            None => Current::default(),
+            Some(id) if self.agent_identity.team_member().is_some() => {
+                let path = format!("/api/pages/{id}");
+                let page: wenlan_types::member_view::MemberPageRead = client.get(&path).await?;
+                Current {
+                    content: page.page.page.content,
+                    summary: String::new(),
+                }
+            }
+            Some(id) => {
+                let path = format!("/api/pages/{id}");
+                let page: wenlan_types::responses::PageReadResponse = client.get(&path).await?;
+                Current {
+                    content: page.page.page.content,
+                    summary: page.page.page.summary.unwrap_or_default(),
+                }
+            }
+        };
+        let unknown = |name: String| {
+            format!(
+                "Nothing was written: {name} is a file on the user's computer that this page \
+                 does not name, so its folder is not known here. Leave it out, or ask the user \
+                 for its full path."
+            )
+        };
+        let restored = restore(&params.content, &page).and_then(|content| {
+            let summary = params
+                .summary
+                .as_deref()
+                .map(|text| restore(text, &page))
+                .transpose()?;
+            Ok((content, summary))
+        });
+        let ((content, in_content), summary) = match restored {
+            Ok(restored) => restored,
+            Err(name) => return Ok(Err(unknown(name))),
+        };
+        let any = in_content || summary.as_ref().is_some_and(|(_, any)| *any);
+        // On another version a name may stand for another file.
+        if any && params.expected_version.is_none() {
+            return Ok(Err(
+                "Nothing was written: this page names files on the user's computer, so \
+                 expected_version is needed. Read it with read_page and pass its page.version."
+                    .into(),
+            ));
+        }
+        params.content = content;
+        params.summary = summary.map(|(text, _)| text);
+        Ok(Ok(()))
+    }
+}
+
+#[tool_handler]
+impl ServerHandler for WenlanMcpServer {
+    // Overrides the `#[tool_handler]`-generated `call_tool` (which dispatches
+    // purely by name via `self.tool_router`) so a `LOCAL_ONLY_TOOL_NAMES` tool
+    // is refused before dispatch even if the caller never saw it in
+    // `list_tools`. Keep the belt-and-braces inline guards in each `*_impl`
+    // for now (removing them requires rewriting the tests that call `*_impl`
+    // directly, tools.rs:4405 et al.).
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, McpError> {
+        let tool = request.name.clone();
+        let reply = self.answer_tool(request, context).await?;
+        Ok(if self.transport == TransportMode::Http {
+            crate::short_paths::for_another_computer(&tool, reply)
+        } else {
+            reply
+        })
     }
 
     async fn list_tools(
@@ -18575,6 +18668,77 @@ mod tests {
         assert!(asked
             .iter()
             .all(|request| !request.url.path().ends_with("/files")));
+    }
+
+    /// Read and written back from elsewhere, a page keeps its paths and the
+    /// caller only ever sees the files' names.
+    #[tokio::test]
+    async fn ux_material_4_a_remote_caller_gets_names_and_the_page_keeps_its_paths() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, ResponseTemplate};
+
+        let mock = mock_material_page().await;
+        Mock::given(method("PUT"))
+            .and(path("/api/pages/page_m"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "ok": true, "gated": false, "version": 2, "write_outcome": "wrote"
+            })))
+            .mount(&mock)
+            .await;
+        let server = WenlanMcpServer::new(
+            WenlanClient::new(mock.uri()),
+            TransportMode::Http,
+            "web-ai".into(),
+            None,
+        )
+        .with_tool_profile(ToolProfile::WebWrite);
+        let (mut client, _, task) = crate::updated_tool_tests::McpTestClient::connect(
+            server,
+            serde_json::json!({"name": "web-ai", "version": "1"}),
+        )
+        .await;
+        let read = client
+            .call_tool("read_page", serde_json::json!({"page_id": "page_m"}))
+            .await;
+        assert!(!read.to_string().contains("/footage"), "{read}");
+        let content = &read["result"]["structuredContent"]["page"]["content"];
+        assert_eq!(content, "> [!material] Water glints\n> `…/glints.mp4`");
+        let written = client
+            .call_tool(
+                "write_page",
+                serde_json::json!({
+                    "page_id": "page_m", "expected_version": 1,
+                    "content": format!("{}\n> calmer", content.as_str().unwrap()),
+                }),
+            )
+            .await;
+        // With no version the name may stand for another file by now, and a new
+        // page never knew the folder.
+        for refused in [
+            serde_json::json!({"page_id": "page_m", "content": content}),
+            serde_json::json!({"title": "Copy", "content": content}),
+        ] {
+            let reply = client.call_tool("write_page", refused).await;
+            assert_eq!(reply["result"]["isError"], true, "{reply}");
+            assert!(reply.to_string().contains("Nothing was written"), "{reply}");
+        }
+        task.abort();
+        assert!(!written.to_string().contains("/footage"), "{written}");
+        let requests = mock.received_requests().await.unwrap();
+        let writes: Vec<_> = requests
+            .iter()
+            .filter(|request| {
+                request.method.as_str() != "GET" && request.url.path().starts_with("/api/pages")
+            })
+            .collect();
+        let [put] = writes.as_slice() else {
+            panic!("one write, not {}: {written}", writes.len());
+        };
+        let sent: serde_json::Value = serde_json::from_slice(&put.body).unwrap();
+        assert_eq!(
+            sent["content"],
+            "> [!material] Water glints\n> `/footage/glints.mp4`\n> calmer"
+        );
     }
 
     #[tokio::test]

@@ -46,7 +46,9 @@ pub(crate) enum Addition {
 
 /// The number the page's text cites `source_id` by once it is a source: its
 /// place in the source list, or a number the text does not use yet when that
-/// one stands for something else, such as a source that is gone.
+/// one stands for something else, such as a source that is gone. On a page with
+/// no citation records, as when a source just changed, the text's numbers are
+/// places in the list.
 fn marker_for(page: &Page, source_id: &str) -> u32 {
     let mut sources = page.source_memory_ids.clone();
     if !sources.iter().any(|id| id == source_id) {
@@ -61,10 +63,13 @@ fn marker_for(page: &Page, source_id: &str) -> u32 {
     for ((start, end), occurrence) in marker_spans(&page.content).into_iter().zip(1u32..) {
         let written = page.content[start..end].trim_matches(|c: char| !c.is_ascii_digit());
         let number: u32 = written.parse().unwrap_or(0);
-        let its_own = page
-            .citations
-            .iter()
-            .any(|c| c.occurrence == occurrence && c.locator == source_id);
+        let its_own = if page.citations.is_empty() {
+            number == place && page.source_memory_ids.iter().any(|id| id == source_id)
+        } else {
+            page.citations
+                .iter()
+                .any(|c| c.occurrence == occurrence && c.locator == source_id)
+        };
         if !its_own {
             used.insert(number);
         }
