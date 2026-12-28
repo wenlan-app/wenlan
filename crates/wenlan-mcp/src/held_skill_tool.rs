@@ -234,13 +234,14 @@ impl WenlanMcpServer {
                 // Only SKILL.md shows the text a save sends back: reading a
                 // file beside it does not make an older SKILL.md current.
                 if !web && read.file == "SKILL.md" {
-                    self.knows_skill(&request.name, Some(read.version.clone()));
+                    self.last_reads
+                        .saw(&request.name, &read.version, body_of(&read.text));
                 }
                 query_success(read)
             }
             Err(error) => {
                 if !web && request.file.is_none() {
-                    self.knows_skill(&request.name, None);
+                    self.last_reads.forget(&request.name);
                 }
                 Ok(CallToolResult::error(vec![
                     rmcp::model::ContentBlock::text(refusal_text(error)),
@@ -249,29 +250,23 @@ impl WenlanMcpServer {
         }
     }
 
-    /// The version of a skill this AI tool last saw, so a save on an older
-    /// text than Wenlan's is refused instead of dropping what is newer.
-    fn knows_skill(&self, name: &str, version: Option<String>) {
-        let mut known = self
-            .skills_known
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        match version.filter(|version| !version.is_empty()) {
-            Some(version) => known.insert(name.to_owned(), version),
-            None => known.remove(name),
-        };
-    }
-
-    /// Where a save goes, with the version this AI tool read.
-    pub(super) fn save_skill_path(&self, name: &str) -> String {
-        let known = self
-            .skills_known
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        match known.get(name) {
-            Some(version) => format!("/api/skills/registry/save?read_version={version}"),
-            None => "/api/skills/registry/save".to_owned(),
-        }
+    /// Where a save goes, with the version the edit was made on. `Err` says
+    /// why Wenlan can't tell which one that is.
+    pub(super) fn save_skill_path(
+        &self,
+        request: &wenlan_types::rulesync_skill::SaveSkillRequest,
+        base_version: Option<&str>,
+    ) -> Result<String, &'static str> {
+        let base = self
+            .last_reads
+            .base(&request.name, base_version, &request.body)?;
+        let read = base.map(|read| read.version);
+        Ok(match read.as_deref().or(base_version) {
+            Some(version) if is_version(version) => {
+                format!("/api/skills/registry/save?read_version={version}")
+            }
+            _ => "/api/skills/registry/save".to_owned(),
+        })
     }
 
     /// After its own save the AI tool knows the text it sent.
@@ -284,8 +279,26 @@ impl WenlanMcpServer {
             .client
             .post::<_, HeldSkillRead>("/api/rules/personal/skills/read", &request)
             .await;
-        self.knows_skill(name, read.ok().map(|read| read.version));
+        match read {
+            Ok(read) => self
+                .last_reads
+                .saw(name, &read.version, body_of(&read.text)),
+            Err(_) => self.last_reads.forget(name),
+        }
     }
+}
+
+/// The part of a SKILL.md a save sends back: without the front matter.
+fn body_of(skill_md: &str) -> &str {
+    skill_md
+        .strip_prefix("---\n")
+        .and_then(|rest| rest.split_once("\n---\n"))
+        .map_or(skill_md, |(_, body)| body)
+}
+
+/// A version is put in an address, so only the daemon's own shape passes.
+fn is_version(version: &str) -> bool {
+    (1..=64).contains(&version.len()) && version.bytes().all(|byte| byte.is_ascii_alphanumeric())
 }
 
 #[cfg(test)]

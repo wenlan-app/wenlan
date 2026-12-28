@@ -425,6 +425,44 @@ async fn ux_skill_50_a_refused_save_says_what_to_do() {
     assert_eq!(requests.last().unwrap().url.query(), None);
 }
 
+/// UX-SKILL-50: chats sharing one connection read different texts. A save that
+/// fits the older one is sent only when it says which one it was made on.
+#[tokio::test]
+async fn ux_skill_50_a_save_from_a_chat_with_an_older_read_says_which_one() {
+    let mock = MockServer::start().await;
+    let local = server(mock.uri(), TransportMode::Stdio);
+    for (version, text) in [("v1", "Old."), ("v2", "Old.\nAsk who was there.")] {
+        let _read = Mock::given(method("POST"))
+            .and(path("/api/rules/personal/skills/read"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "name": "meeting-notes", "description": null, "store": "personal",
+                "scope": {"kind": "every"}, "file": "SKILL.md", "files": [], "version": version,
+                "text": format!("---\nname: meeting-notes\n---\n{text}\n"),
+            })))
+            .mount_as_scoped(&mock)
+            .await;
+        let params = serde_json::from_value(serde_json::json!({"name": "meeting-notes"})).unwrap();
+        local.read_skill_impl(params).await.unwrap();
+    }
+    Mock::given(method("POST"))
+        .and(path("/api/skills/registry/save"))
+        .and(wiremock::matchers::query_param("read_version", "v1"))
+        .respond_with(ResponseTemplate::new(409).set_body_json(serde_json::json!({
+            "error": wenlan_types::rulesync_skill::SKILL_CHANGED_SINCE_READ,
+        })))
+        .expect(1)
+        .mount(&mock)
+        .await;
+    let mut save = skill_to_save();
+    let unsaid = local.save_skill_impl(save.clone()).await.unwrap();
+    assert_eq!(unsaid.is_error, Some(true));
+    assert!(format!("{:?}", unsaid.content).contains("base_version"));
+    save.base_version = Some("v1".into());
+    let refused = local.save_skill_impl(save).await.unwrap();
+    assert!(format!("{:?}", refused.content)
+        .contains(wenlan_types::rulesync_skill::SKILL_CHANGED_SINCE_READ));
+}
+
 /// UX-SKILL-50: a save the daemon sent on by itself is a saved skill, not an
 /// error, and says so.
 #[tokio::test]
