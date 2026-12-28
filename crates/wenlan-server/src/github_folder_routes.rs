@@ -62,6 +62,8 @@ struct Last {
     state: FolderSyncState,
     problem: Option<FolderSyncProblem>,
     synced_at: Option<i64>,
+    /// When something last came from GitHub, in milliseconds.
+    received_at: Option<i64>,
     kept_both: Vec<String>,
     /// How often in a row Git failed, here or at GitHub, and how often a file
     /// was being written.
@@ -78,6 +80,7 @@ impl Last {
             state: FolderSyncState::NotYet,
             problem: None,
             synced_at: None,
+            received_at: None,
             kept_both: Vec::new(),
             failed: 0,
             busy: 0,
@@ -111,6 +114,9 @@ impl Last {
                 }
                 self.state = FolderSyncState::Synced;
                 self.synced_at = Some(chrono::Utc::now().timestamp());
+                if received > 0 {
+                    self.received_at = Some(chrono::Utc::now().timestamp_millis());
+                }
                 return;
             }
             Pass::Stopped(problem) => problem,
@@ -160,6 +166,13 @@ pub(crate) fn status_at(path: &Path, repository: String) -> FolderSyncStatus {
         }),
         repository,
     }
+}
+
+/// When something last came from GitHub into the folder at `path`, in
+/// milliseconds since the epoch.
+pub(crate) fn received_at(path: &Path) -> Option<i64> {
+    let last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    last.get(path)?.received_at
 }
 
 /// Start looking at the connected folders every minute.

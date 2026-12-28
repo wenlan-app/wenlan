@@ -132,6 +132,10 @@ pub struct SharedSyncCounts {
     /// forgetting them would have emptied most of the library's memories.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub memories_held_back: u32,
+    /// Pages left for the next pass: edited here moments ago, or more than a
+    /// warm or full computer takes at once.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub waiting: u32,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -226,6 +230,9 @@ pub struct SetMainDeviceRequest {
 /// One sync pass of a shared Space or page.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SharedSyncRun {
+    /// When it began (RFC 3339): what came into the folder later is not in it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub began: String,
     /// When it ended (RFC 3339).
     pub at: String,
     pub counts: SharedSyncCounts,

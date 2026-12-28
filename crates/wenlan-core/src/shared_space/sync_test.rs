@@ -798,6 +798,14 @@ async fn settle(a: &Member, b: &Member, folder: &Path) {
     panic!("the two members did not settle");
 }
 
+#[test]
+fn ux_quiet_1_a_warm_or_full_computer_takes_a_large_library_in_turns() {
+    use super::{enough_for_now, EASY_TURN};
+    assert!(enough_for_now(true, EASY_TURN));
+    assert!(!enough_for_now(true, EASY_TURN / 2));
+    assert!(!enough_for_now(false, EASY_TURN * 9), "with room, at once");
+}
+
 fn counts(exported: u32, applied: u32) -> SharedSyncCounts {
     SharedSyncCounts {
         exported,

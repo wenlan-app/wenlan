@@ -20,6 +20,49 @@ fn syncs_through(folder: &Path) {
     std::fs::write(path, store.to_string()).unwrap();
 }
 
+#[test]
+fn ux_sign_9_the_library_is_not_called_synced_while_something_waits() {
+    // It began at 10_000 and ended at 11_000.
+    let run = |change: &dyn Fn(&mut SharedSyncRun)| {
+        let at = |at: i64| {
+            chrono::DateTime::from_timestamp_millis(at)
+                .unwrap()
+                .to_rfc3339()
+        };
+        let counts = json!({"exported": 1, "applied": 0, "conflicts": 0, "skipped": 0});
+        let run = json!({"began": at(10_000), "at": at(11_000), "counts": counts});
+        let mut run: SharedSyncRun = serde_json::from_value(run).unwrap();
+        change(&mut run);
+        run
+    };
+    let clean = run(&|_| {});
+    use FolderSyncState::{Later, NotYet, Synced};
+    assert_eq!(with_the_copy(None, None, 11_100), NotYet);
+    assert_eq!(with_the_copy(Some(&clean), None, 11_100), Synced);
+    assert_eq!(with_the_copy(Some(&clean), Some(9_999), 11_100), Synced);
+    // It came from GitHub while the pass was at work, or after it.
+    for came in [10_000, 10_500, 11_100] {
+        assert_eq!(with_the_copy(Some(&clean), Some(came), 11_100), NotYet);
+    }
+    let left_for_the_next = run(&|run| run.counts.waiting = 1);
+    assert_eq!(
+        with_the_copy(Some(&left_for_the_next), None, 11_100),
+        NotYet
+    );
+    assert_eq!(
+        with_the_copy(Some(&clean), None, 11_000 + LONG_AGO + 1),
+        NotYet
+    );
+    for stuck in [
+        run(&|run| run.paused = Some("the folder is not there".into())),
+        run(&|run| run.error = Some("the disk is full".into())),
+        run(&|run| run.counts.skipped = 1),
+        run(&|run| run.counts.held_back = 30),
+    ] {
+        assert_eq!(with_the_copy(Some(&stuck), None, 11_100), Later);
+    }
+}
+
 #[tokio::test]
 async fn ux_sign_2_only_the_person_keeps_the_library_on_github_and_signing_out_stops_it() {
     let scratch = tempfile::tempdir().unwrap();

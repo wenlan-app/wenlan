@@ -915,8 +915,8 @@ impl Here {
         }
         // Says so when files differ, which is no failure.
         let _ = self.git(&["update-index", "-q", "--refresh"]).output()?;
-        const NOTES: [&str; 4] = ["--", ".", ":(exclude,glob)**/.*", ":(exclude,glob)**/.*/**"];
-        let mut args = vec!["ls-files", "-m", "-o", "--exclude-standard", "-z"];
+        let mut args = CHANGED.to_vec();
+        args.push("-z");
         args.extend(NOTES);
         let changed = self.run(&args)?;
         let changed: BTreeSet<&str> = changed
@@ -1402,6 +1402,11 @@ impl Here {
         Err(End::Failed(text))
     }
 }
+
+/// How Git lists the files that differ from the last commit, or are new.
+const CHANGED: [&str; 4] = ["ls-files", "-m", "-o", "--exclude-standard"];
+/// The files a folder shares: nothing that starts with a dot.
+const NOTES: [&str; 4] = ["--", ".", ":(exclude,glob)**/.*", ":(exclude,glob)**/.*/**"];
 
 /// Git in `dir`, without its hooks and without what the daemon's own
 /// surroundings say about a repository.
