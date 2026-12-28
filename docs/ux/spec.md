@@ -1196,17 +1196,19 @@ and wait for evidence that people need them.
   for one that was already waiting. Only you answer: an AI tool never gives the
   yes. Two risks stay: the one in UX-CHAT-17, and a hook you set up yourself in
   Claude Code can answer its boxes for you.
+  A change too long for the question box is asked as a summary, and a yes in the
+  chat then counts for all of it, in exactly the version shown. The summary names
+  everything the yes does: its size, what it takes out, who gets the change, which
+  tools are left out and any extra step it runs, with a link to read all of it.
+  When that doesn't fit, or there is no place to read that waiting version, the
+  change stays in Wenlan. This replaces UX-CHAT-19's "a question that would be cut
+  is not asked" once it ships.
   Proposed by the agents, not yet confirmed by Qi-Xuan: (1) still answered in
   Wenlan are deleting for good, saved keys, sign-in, web and team access, and
-  anything that runs code; (2) a change too long for the question box says so,
-  with its size, what it takes out and where to read all of it, and a yes in the
-  chat then counts for all of it, in exactly the version shown (today UX-CHAT-19
-  never asks about what the box hides). The question always names who gets the
-  change, which tools are left out and any extra step the yes runs; when that
-  doesn't fit, or there is no place to read that waiting version, the change stays
-  in Wenlan; (3) it comes first to Claude Code's command line and the Claude app's
-  Code tab, and Wenlan and the terminal keep the same questions as a second way. Codex
-  in the terminal comes next; the ChatGPT desktop app has not been tried.
+  anything that runs code; (2) it comes first to Claude Code's command line and the
+  Claude app's Code tab, and Wenlan and the terminal keep the same questions as a
+  second way. Codex in the terminal comes next; the ChatGPT desktop app has not been
+  tried.
   Until this ships, what UX-WHO-2 and UX-CHAT-17, 19, 20 and 21 leave to Wenlan
   stays there; the change that ships it corrects them.
   Check: on a test library, in Claude Code's command line and again in the
@@ -1218,13 +1220,14 @@ and wait for evidence that people need them.
   still waits. Leave several waiting, the first one that can't be asked in the
   box, open a new chat and ask what is waiting: the others are still asked. Say yes
   to each one asked: each change is in place, and nothing else was typed or
-  opened. Once more with the long skill, open the link first: all of it is there, and
-  when you come back the question still is. Test to write:
+  opened. Once more with the long skill, open the link first: all of it is there,
+  the summary left nothing out that the yes did, and when you come back the question still is. Test to write:
   `ux_chat_26_a_yes_in_the_chat_is_the_only_step_for_every_kind`.
   原文：Qi-Xuan 2026-12-28（"we could just say and approve the changes here, and
   I don't need to do another round of reviewer, like running commands or in the
   app UI"; "that includes the skills rule and everything, should be able to be
-  approved here"）。
+  approved here"; "Yes" to "may your yes count for a long change from a summary?
+  … only if the summary names everything your yes does"）。
 - **UX-CHAT-27** `planned` A question in the chat never hides its yes, and the
   button that stands out never means no by surprise. Yes and no are both in view
   with nothing to open, and the question says what each one does. A question with
