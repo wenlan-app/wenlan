@@ -44,7 +44,7 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
 | 8 | Hundreds of notes disappear from the folder at once | None is deleted on GitHub until Alex says so | test `ux_sign_4_many_files_gone_at_once_deletes_none_until_the_person_says_so` |
 | 9 | The computer is offline, or stops in the middle | The folder is as Alex left it, and syncing goes on later | test `ux_sign_4_a_pass_cut_off_anywhere_is_finished_by_the_next` |
 | 10 | Alex already syncs the folder with the Obsidian Git plugin | Wenlan leaves the folder alone and says why | test `ux_sign_4_folders_wenlan_must_not_touch_say_why` |
-| 11 | Alex signs out | Syncing stops; the notes stay on the computer and on GitHub | By hand on a Mac with the real GitHub, 2026-12-28 |
+| 11 | Alex signs out | Syncing stops; the notes stay on the computer and on GitHub | Not checked |
 | 12 | Alex takes a note with a password in it back out of the GitHub history | Wenlan does not send it again; it stops and says why | test `what_was_taken_back_on_github_is_not_sent_again` |
 | 13 | Alex types `wenlan github connect` in the folder | They sign in if needed, read what goes where, say yes, and the folder is the same on both sides | test `ux_sign_6_the_question_names_both_places_and_what_is_sent` |
 | 14 | An AI tool runs `wenlan github connect` | Refused; it can only see how the folders stand | test `ux_sign_6_an_ai_tool_cannot_connect_a_folder` |
@@ -74,7 +74,7 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
   of a folder on the other, Wenlan stops and names them. Nothing is lost, but
   the person must settle it with Git.
 - Tried by hand with the real GitHub on a Mac only (2026-12-28): a notes folder,
-  and one library on two Wenlans. Windows, the desktop app and GitHub's own page
+  one library on two Wenlans, and signing out (example 11). Windows, the desktop app and GitHub's own page
   for making the repository were not tried.
 - An edit takes 2 to 5 minutes to reach the other computer. Wenlan first waits
   until the page has been left alone for 2 minutes.
