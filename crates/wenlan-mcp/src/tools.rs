@@ -3069,31 +3069,30 @@ fn daemon_not_running_message(address: &str, verb: &str) -> String {
 /// (no protocol-level McpError) while telling the caller what happened.
 /// A refresh the daemon refused with 409 wrote nothing: the page moved past
 /// the caller's `expected_version`. Say so plainly, with the recovery steps.
+/// Never hand over the number to retry with: an AI tool that sent it with its
+/// old text took out what another one had just added.
 fn page_write_conflict_result(
     page_id: &str,
     current_version: Option<i64>,
     sent_version: bool,
 ) -> CallToolResult {
-    if !sent_version {
-        let retry = current_version
-            .map(|version| format!("expected_version {version}"))
-            .unwrap_or_else(|| "its page.version as expected_version".to_string());
-        return CallToolResult::error(vec![ContentBlock::text(format!(
-            "write_page refused, nothing was written: page {page_id} can hold \
-             writing that must not be lost, so a refresh must say which version it read. Read it with read_page \
-             and retry write_page with {retry}."
-        ))]);
-    }
-    let text = match current_version {
-        Some(version) => format!(
-            "write_page refused, nothing was written: page {page_id} moved to v{version}. \
-             Re-read it with read_page and retry write_page with expected_version {version}."
-        ),
-        None => format!(
-            "write_page refused, nothing was written: page {page_id} moved to a newer version. \
-             Re-read it with read_page and retry write_page with its page.version as \
+    let text = if !sent_version {
+        format!(
+            "write_page refused, nothing was written: page {page_id} can hold writing that must \
+             not be lost, so a refresh must say which version it read. Call read_page first and \
+             make your change in the text it returns, then send that reply's page.version as \
              expected_version."
-        ),
+        )
+    } else {
+        let moved = current_version
+            .map(|version| format!("v{version}"))
+            .unwrap_or_else(|| "a newer version".to_string());
+        format!(
+            "write_page refused, nothing was written: page {page_id} moved to {moved} after you \
+             read it, so your text misses what was written since. Call read_page again and make \
+             your change in the text it returns, then send that reply's page.version as \
+             expected_version."
+        )
     };
     CallToolResult::error(vec![ContentBlock::text(text)])
 }
@@ -11977,11 +11976,13 @@ mod tests {
         };
         let unversioned = text(page_write_conflict_result("page_a", Some(4), false));
         assert!(unversioned.contains("must say which version it read"));
-        assert!(unversioned.contains("expected_version 4"));
+        assert!(unversioned.contains("Call read_page first"));
+        assert!(!unversioned.contains('4'));
         assert!(!unversioned.contains("moved to"));
         let stale = text(page_write_conflict_result("page_a", Some(4), true));
         assert!(stale.contains("moved to v4"));
-        assert!(stale.contains("expected_version 4"));
+        assert!(stale.contains("Call read_page again"));
+        assert!(!stale.contains("expected_version 4"));
     }
 
     // ===== call_tool boundary: every LOCAL_ONLY_TOOL_NAMES entry is refused =====
@@ -16155,7 +16156,7 @@ mod tests {
             "nothing was written",
             "moved to v5",
             "read_page",
-            "expected_version 5",
+            "page.version as expected_version",
         ] {
             assert!(text.contains(needle), "missing {needle:?} in: {text}");
         }
