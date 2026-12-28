@@ -1981,6 +1981,48 @@ async fn health_line(base_url: &str) -> String {
     }
 }
 
+/// What works less well than it should and would otherwise go unsaid: a
+/// damaged settings file, and search without its model.
+pub(super) async fn print_what_is_missing() {
+    if let Some(problem) = wenlan_core::config::settings_problem() {
+        println!("Settings: {problem}");
+    }
+    let Ok(client) = lifecycle_http_client(std::time::Duration::from_secs(5)) else {
+        return;
+    };
+    let url = format!("{}/api/status", origin_host_from_env());
+    let Ok(answer) = client.get(url).send().await else {
+        return;
+    };
+    let status = answer
+        .json::<wenlan_types::responses::StatusResponse>()
+        .await;
+    if let Some(line) = status
+        .ok()
+        .and_then(|status| search_line(&status.embedding_model))
+    {
+        println!("{line}");
+    }
+}
+
+/// Search without its model finds the words typed and nothing by meaning.
+fn search_line(model: &wenlan_types::responses::EmbeddingModelStatus) -> Option<String> {
+    use wenlan_types::responses::EmbeddingModelStatus::{Ready, Unavailable};
+    match model {
+        Ready => None,
+        Unavailable { reason } if reason.is_empty() => {
+            Some("Search: by exact words for now; the search model is still loading.".into())
+        }
+        // Core gives this advice only when the download is what failed.
+        Unavailable { reason } if !reason.contains("The first start downloads it") => Some(
+            format!("Search: by exact words only, because the search model could not be loaded. {reason}"),
+        ),
+        Unavailable { .. } => Some(
+            "Search: by exact words only, because the 210 MB search model could not be downloaded from huggingface.co. Wenlan keeps trying; check that this computer can reach it.".into(),
+        ),
+    }
+}
+
 pub async fn print_status() -> Result<()> {
     #[cfg(target_os = "windows")]
     {
@@ -2008,6 +2050,7 @@ pub async fn print_status() -> Result<()> {
     }
 
     println!("{}", health_line(&origin_host_from_env()).await);
+    print_what_is_missing().await;
     println!("{}", icon::status_line(&wenlan_core::config::data_root()));
 
     Ok(())
@@ -2035,6 +2078,28 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn ux_cli_4_status_says_when_search_has_no_model() {
+        use wenlan_types::responses::EmbeddingModelStatus::{Ready, Unavailable};
+        assert_eq!(search_line(&Ready), None);
+        let line = |reason: &str| {
+            search_line(&Unavailable {
+                reason: reason.into(),
+            })
+            .unwrap()
+        };
+        assert!(line("").contains("still loading"));
+        assert!(
+            line("could not load it. The first start downloads it from huggingface.co; check")
+                .contains("could not be downloaded from huggingface.co")
+        );
+        let damaged = line("If the cached files are damaged, delete that cache directory");
+        assert!(
+            damaged.contains("delete that cache directory") && !damaged.contains("huggingface.co"),
+            "{damaged}"
+        );
+    }
 
     #[test]
     fn local_daemon_url_keeps_validated_loopback_origin_exact() {
