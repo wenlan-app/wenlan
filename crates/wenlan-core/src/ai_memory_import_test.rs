@@ -423,7 +423,7 @@ fn keep_prompt_keeps_corrections_as_what_holds_now_and_leaves_out_time_bound_det
     // UX-MEM-4: a fact inside a report of work done counts, and the whole
     // memory is searched for other people's details.
     assert!(prompt.contains("names a fact the person stated or decided"));
-    assert!(prompt.contains("Answer \"others\" for everything in the memory"));
+    assert!(prompt.contains("Answer \"others\" and \"personal\" for everything in the memory"));
     // The model only judges: it never rewrites the memory.
     assert!(!prompt.contains("\"fact\""));
     // Unsure keeps nothing.

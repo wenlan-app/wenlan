@@ -938,7 +938,7 @@ something starts, what is on an order, a choice and its reason, or that somethin
 undecided. That fact is then the lasting fact: answer \"useful\", \"tool\", \"expires\" and \
 \"alone\" for it, not for the request, the work or the assistant's own findings, estimates or \
 verdicts around it. When the memory itself only reports work, a fact that stands only in the \
-brackets under it does not make it useful. Answer \"others\" for everything in the memory, its \
+brackets under it does not make it useful. Answer \"others\" and \"personal\" for everything in the memory, its \
 brackets too, because the whole memory is kept.\n\
 \"useful\": would it still be useful to the person outside this one tool, as knowledge about \
 their work, product, field, decisions or their own life (a fact, a decision and its reason, a \
@@ -951,7 +951,7 @@ format its work, or a rule for how the assistant should behave \
 \"expires\": does its point only hold for a while: where a pull request, review, release or task \
 stands, which version is the latest, a call or deadline in the next days? Also a note that something was done, \
 added, integrated or fixed (a progress report), like \"The comparison guide is integrated in both \
-routes\". The day something in the person's work \
+routes\". The day something in the person's work or life \
 opens or starts, a price, or something still undecided does not expire. A lasting fact does not expire because the memory also carries time-bound details \
 (a star or download count, a version or release tag, a \"verified\" or \"as of\" date): answer \
 for the fact. A memory that updates or corrects an \
@@ -962,7 +962,7 @@ it states now is.\n\
 money, family or private life)?\n\
 \"id\": is it mainly an identifier or account detail: a name, username, handle, email, \
 account, property or project id, key, URL or file path, with no lesson or decision attached? \
-Also yes when any part of it holds a login, password, key or account number.\n\
+Also yes when any part of it holds a login, password, secret key or account number.\n\
 \"alone\": would a reader understand it on its own, months later, without the conversation or \
 project it came from (a full statement, not a bare fragment or label)? These are NOT alone: a \
 bare list item or label lifted from a longer note, like \"Starter prompts: AsyncStorage cached \
