@@ -2296,7 +2296,8 @@ fn status_table_uses_origin_host_for_health_probe() {
         .assert()
         .success()
         .stdout(predicate::str::contains("Health: not reachable"))
-        .stdout(predicate::str::contains("http://127.0.0.1:9/api/health"));
+        .stdout(predicate::str::contains("http://127.0.0.1:9/api/health"))
+        .stdout(predicate::str::contains("holds back").not());
 }
 
 #[test]
