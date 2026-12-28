@@ -8,6 +8,7 @@ Everything below exists to find a broken promise before a person does.
 | Before the work | Name the story and what done looks like. A big feature gets a one-page [requirement](product/README.md) whose examples are written first | We agree on the target | The PR, `docs/product/` |
 | Every PR | Tests, and an AI reviewer that did not write the change ([layers](test-layers.md)) | The change does what it says | The PR |
 | Every PR | A step it leaves to a person has a reason only a person can fill ([person and agent](DESIGN.md#person-and-agent)): CI finds new questions, fields and buttons, the reviewer judges the reasons | Wenlan does the work, and asks only what is the person's | The PR |
+| Every PR | A change people can see names its rule in the [spec](ux/spec.md) and the check that proves it, or changes the rule in the same PR (`scripts/person_agent_check.py`); the reviewer judges whether they fit | What the maintainer settled is in the spec before it is built | The PR |
 | Every night | `scripts/product-check.sh` uses Wenlan as a person would, on a new setup and on a private copy of the maintainer's | Each promise and story: kept, partly, not yet, or not checked | The Wenlan page "Nightly product check" |
 | Every morning | A review of what merged against the promises, and of decisions nobody saved | Nothing drifted, nothing settled was lost | The project's notes |
 | Before a release | The same work on the last release and the new one ([below](#before-a-release)) | No large drop in saving, finding or answering | The release thread |
@@ -45,6 +46,11 @@ A decision the maintainer settles is saved in Wenlan the same day by the
 session that heard it, in their words. The morning review compares the day's
 settled decisions with what Wenlan returns for them, and saves any that never
 got there.
+
+One about how the product behaves also goes into the [spec](ux/spec.md) in the
+same turn, before anything is built: the rule as `planned`, their words, and a
+"Check:" that someone who did not build it can run. What they have not confirmed
+is marked as proposed.
 
 ## Before a release
 

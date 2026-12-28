@@ -1463,7 +1463,8 @@ and wait for evidence that people need them.
   yes, or it can't be pressed until you have chosen. Enter pressed as
   the question comes up never sends a yes. Several changes are listed one under the other, each with "Was:" and
   "Now:", never run together in one sentence. If an AI tool's own box can't do
-  this, the question is put another way in that chat. This replaces the answer
+  this, the question is put another way in that chat. The exact buttons and wording are
+  proposed: Qi-Xuan has not seen the new question yet. This replaces the answer
   that starts on "Not now" in UX-CHAT-19 once it ships.
   Check: propose two changes to a locked page, take a picture of the question in
   Claude Code's command line and in the Code tab, and press the button that
@@ -1477,13 +1478,20 @@ and wait for evidence that people need them.
   link, and that link opens the changed item. Where the AI tool shows Wenlan's
   card, the card is the result: the AI's own reply adds no second link and does
   not say again what changed. Where it shows no card, the reply says it, once.
-  A link that would open nothing there is not shown. This narrows UX-CHAT-22,
+  A link that would open nothing there is not shown. A long change never makes
+  the card long: it shows at most two changes, a long sentence cut to the words
+  around what changed, then a count ("and 6 more changes"), and Undo. When most
+  of the page is new it shows only the counts ("9 sentences changed, 2 added")
+  and Undo. This narrows UX-CHAT-22,
   whose receipt and card each carry the link.
   Check: change a page from Claude Code's command line and from the Code tab, and
-  press every link shown. There is one, and the page opens. Test to write:
+  press every link shown. There is one, and the page opens. Then do it with 2
+  changes, with 8, and with most of a page rewritten: no card is longer than the
+  one with 8. Test to write:
   `ux_chat_28_one_result_with_one_link_that_opens`.
   原文：Qi-Xuan 2026-12-28（"there's some duplicated open the page link down
-  there … when I click the page … nothing open things up. … It's a bad UI UX."）。
+  there … when I click the page … nothing open things up. … It's a bad UI UX."; "I'm just afraid if the change is
+  too much, then it becomes really long", then "Sounds good"）。
 
 ## The big map
 

@@ -71,6 +71,51 @@ class PersonAgentCheck(unittest.TestCase):
                  ["docs/DESIGN.md", "app/ui/a.test.tsx", "crates/wenlan-core/src/lib.rs", ".claude/skills/x/SKILL.md"]]
         self.assertEqual(check.problems("", files), [])
 
+    SPEC = "- **UX-CHAT-28** `planned` One result with one link.\n  Test to write: `ux_chat_28_one_result`.\n"
+
+    def spec(self, line, files=(TOOL,), spec=SPEC):
+        return check.spec_problems("## Intent served\npage-back\n" + line + "\n\n## How verified\nran it\n", list(files), spec)
+
+    def test_a_visible_change_names_its_rule_and_check(self):
+        for line, count in [
+            ("", 1),
+            ("Spec: `UX-CHAT-28`, checked by `ux_chat_28_one_result`", 0),
+            ("- **Spec:** UX-CHAT-28, checked by `page-back` and a look at the screen", 0),
+            ("Spec: `UX-CHAT-28`", 1),
+            ("Spec: `UX-CHAT-28`, checked by hand", 1),
+            ("Spec: `UX-CHAT-28`, checked by `ux_chat_28_not_written`", 1),
+            ("Spec: `UX-CHAT-99`, checked by `ux_chat_28_one_result`", 1),
+            ("Spec: the usual way", 1),
+        ]:
+            with self.subTest(line=line):
+                self.assertEqual(len(self.spec(line)), count)
+
+    def test_a_check_written_in_the_same_pr_counts(self):
+        tool = {**TOOL, "patch": "@@ -1 +1 @@\n+fn ux_chat_28_new_test() {"}
+        self.assertEqual(self.spec("Spec: UX-CHAT-28, checked by `ux_chat_28_new_test`", [tool]), [])
+
+    def test_a_pr_that_changes_the_rule_needs_no_line(self):
+        rule = {"filename": "docs/ux/spec.md", "patch": "@@ -1 +1 @@\n+  Test `ux_chat_28_one_result`."}
+        words = {"filename": "docs/ux/spec.md", "patch": "@@ -1 +1 @@\n+  a comma, moved"}
+        self.assertEqual(self.spec("", [TOOL, rule]), [])
+        self.assertEqual(len(self.spec("", [TOOL, words])), 1)
+
+    def test_none_is_refused_where_a_person_can_see_the_change(self):
+        words = {"filename": "app/ui/i18n/en.ts", "patch": "@@ -1 +1 @@\n+save: \"Keep\""}
+        for files, line, count in [
+            ([TOOL], "Spec: none, the same replies from less code", 0),
+            ([TOOL], "Spec: none", 1),
+            ([FORM], "Spec: none, only moved around", 1),
+            ([words], "Spec: none, only moved around", 1),
+            ([{"filename": "crates/wenlan-core/src/lib.rs"}], "", 0),
+        ]:
+            with self.subTest(line=line, files=files):
+                self.assertEqual(len(self.spec(line, files)), count)
+
+    def test_the_template_alone_does_not_pass(self):
+        template = (ROOT / ".github/pull_request_template.md").read_text()
+        self.assertEqual(len(check.spec_problems(template, [TOOL], self.SPEC)), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
