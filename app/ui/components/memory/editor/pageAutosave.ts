@@ -24,6 +24,12 @@ interface PageAutosaveOptions {
   onChange(snapshot: PageAutosaveSnapshot): void;
   onCanonical(page: Page): void;
   onMissing?(pageId: string): void;
+  /**
+   * Brings a newer page into the open editor beside what was typed here, and
+   * returns the editor's text; null, changing nothing, when the two changes
+   * meet or the editor cannot take it now.
+   */
+  merge?(startedFrom: string, page: Page): string | null;
   delayMs?: number;
 }
 
@@ -225,6 +231,37 @@ export class PageAutosave {
     return true;
   }
 
+  /**
+   * Takes in a page changed elsewhere while text here waits to be saved, when
+   * the two changed different paragraphs. Returns false, changing nothing,
+   * otherwise; the caller then goes on to `observeCanonical`.
+   */
+  mergeOnto(page: Page): boolean {
+    if (
+      page.version < this.observedVersion || this.state.phase !== "idle" ||
+      this.running !== null || this.awaitingCanonical !== null || !this.mergePage(page)
+    ) return false;
+    this.emit();
+    this.schedule();
+    return true;
+  }
+
+  private mergePage(page: Page): boolean {
+    const baseline = this.baseline;
+    if (
+      !baseline || this.readOnly || this.composing || page.id !== baseline.pageId || page.status !== "active" ||
+      page.version <= baseline.version || this.source === baseline.content
+    ) return false;
+    const source = this.options.merge?.(baseline.content, page) ?? null;
+    if (source === null) return false;
+    this.baseline = { pageId: page.id, content: page.content, version: page.version };
+    this.source = source;
+    this.observedVersion = Math.max(this.observedVersion, page.version);
+    this.latest = null;
+    this.validation = null;
+    return true;
+  }
+
   /** Conflict recovery reads and query observations share one monotonic owner. */
   observeConflictLatest(page: Page | null, operationId: string): Page | null {
     if (
@@ -375,7 +412,8 @@ export class PageAutosave {
       if (generation !== this.generation) return false;
       if (outcome.outcome !== "saved") {
         this.state = settlePageSave(this.state, outcome);
-        // A conflict shows once the newer page is read: it may be only a rename.
+        // A conflict shows once the newer page is read: it may be only a rename,
+        // or a change to another paragraph.
         if (outcome.outcome !== "conflict") this.emit();
         if (outcome.outcome === "conflict" || (outcome.outcome === "failure" && outcome.kind === "not_found")) {
           try {
@@ -394,6 +432,10 @@ export class PageAutosave {
               // this draft started from is still the page's text.
               this.baseline = { ...baseline, version: latest.version };
               this.observedVersion = Math.max(this.observedVersion, latest.version);
+              this.state = { phase: "idle" };
+              continue;
+            }
+            if (this.state.phase === "conflict" && this.mergePage(latest)) {
               this.state = { phase: "idle" };
               continue;
             }

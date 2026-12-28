@@ -787,6 +787,39 @@ describe("PageDetail with the real MarkdownEditor and CodeMirror", () => {
     expect(tauriMocks.updatePage).toHaveBeenCalledWith(expect.objectContaining({ content: "Last words." }));
   });
 
+  it.each(["seen before the save", "met by the save"])("keeps both when another paragraph changed elsewhere (%s)", async (when) => {
+    const start = { ...PAGE, content: "One.\n\nTwo.\n\nThree." };
+    const theirs = { ...start, content: "One.\n\nTwo.\n\nThree, from an AI tool.", version: PAGE.version + 1 };
+    const both = "One, typed here.\n\nTwo.\n\nThree, from an AI tool.";
+    tauriMocks.getPage.mockResolvedValue(start);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const register = vi.fn();
+    render(
+      <QueryClientProvider client={client}>
+        <PageDetail pageId={PAGE.id} initialMode="edit" onBack={vi.fn()} onMemoryClick={vi.fn()} onPageClick={vi.fn()} onRegisterFlush={register} />
+      </QueryClientProvider>,
+    );
+    const view = editorViewFromTextbox(await screen.findByRole("textbox", { name: "Page editor" }));
+    act(() => view.dispatch({ changes: { from: 3, insert: ", typed here" }, selection: { anchor: 15 } }));
+    if (when === "seen before the save") {
+      act(() => { client.setQueryData(["page", PAGE.id], theirs); });
+      await waitFor(() => expect(view.state.doc.toString()).toBe(both));
+    } else {
+      tauriMocks.updatePage.mockResolvedValueOnce({ outcome: "conflict", message: "changed" });
+      tauriMocks.getPage.mockResolvedValueOnce(theirs);
+    }
+    tauriMocks.updatePage.mockImplementationOnce(async (input: { content: string }) => {
+      tauriMocks.getPage.mockResolvedValue({ ...theirs, content: input.content, version: theirs.version + 1 });
+      return { outcome: "saved" };
+    });
+    const flush = register.mock.lastCall?.[0] as () => Promise<boolean>;
+    await act(async () => expect(await flush()).toBe(true));
+    expect(tauriMocks.updatePage).toHaveBeenLastCalledWith(expect.objectContaining({ content: both, expectedVersion: theirs.version }));
+    expect(view.state.doc.toString()).toBe(both);
+    expect(view.state.selection.main.head).toBe(15);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("Back waits for canonical confirmation and leaves the editor intact until then", async () => {
     let finishRead!: (page: typeof PAGE) => void;
     const canonical = new Promise<typeof PAGE>((resolve) => { finishRead = resolve; });

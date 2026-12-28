@@ -152,6 +152,7 @@ import { finishRenameLinks } from "./pages/renameLinksNotice";
 import { applyTextEdits, renameRewriteExplaining } from "./pages/renameLinkRewrite";
 import { inventoryPageFilename, type PageProjectionIssue } from "./pages/pageInventory";
 import { loadCodeMirrorEditor } from "./editor/loadCodeMirrorEditor";
+import { mergeEdits } from "./editor/mergeDraft";
 import { PageAutosave } from "./editor/pageAutosave";
 import { NoteReviewNotice } from "./page/NoteReviewNotice";
 import { useBasisActions } from "./page/useBasisActions";
@@ -1229,6 +1230,7 @@ export default function PageDetail({
     [onEditDirtyChange],
   );
 
+  const mergeIntoEditorRef = useRef<(startedFrom: string, newer: Page) => string | null>(() => null);
   if (!autosaveRef.current) {
     autosaveRef.current = new PageAutosave({
       write: async (input) => {
@@ -1259,6 +1261,7 @@ export default function PageDetail({
       operationId: createPageOperationId,
       onChange: () => {},
       onMissing: (id) => { queryClient.setQueryData(["page", id], null); },
+      merge: (startedFrom, newer) => mergeIntoEditorRef.current(startedFrom, newer),
       onCanonical: (canonical) => {
         queryClient.setQueryData(["page", canonical.id], canonical);
         void queryClient.invalidateQueries({ queryKey: ["pages"] });
@@ -2082,6 +2085,18 @@ export default function PageDetail({
       ? serializeMarkdownSource(editDocumentRef.current, sourceProfile)
       : editDocumentRef.current;
 
+  mergeIntoEditorRef.current = (startedFrom, newer) => {
+    const document = editDocumentRef.current;
+    // Text the editor holds in another form (Windows line breaks) stays a choice.
+    if (!editing || editGate.kind !== "editor" || currentDraftSource() !== document) return null;
+    const edits = mergeEdits(startedFrom, newer.content, document);
+    // Undo replays these on other text; there they no longer apply.
+    if (!edits || !editorRef.current?.applyExternalEdits((text) => (text === document ? edits : []))) return null;
+    if (edits.length > 0 && editDocumentRef.current === document) return null;
+    editorPageRef.current = newer;
+    return currentDraftSource();
+  };
+
   useLayoutEffect(() => {
     if (editing && editGate.kind === "editor" && canonicalPage !== undefined) {
       // An unchanged local document can yield to the archived canonical body.
@@ -2107,6 +2122,7 @@ export default function PageDetail({
         editorPageRef.current = canonicalPage;
         return;
       }
+      if (canonicalPage && autosave.mergeOnto(canonicalPage)) return;
       // Changed in Obsidian or another editor with nothing typed here: show it.
       if (autosave.observeCanonical(canonicalPage) === "adopt" && canonicalPage) {
         openPageSourceForEditing(canonicalPage, true);
