@@ -24,7 +24,8 @@ DB_FILES = ("origin_memory.db", "origin_memory.db-wal", "origin_memory.db-shm", 
 # providers, sources, watched folders, vaults) stays behind.
 SETTINGS = ("setup_completed", "ui_language", "space_folders")
 # What pages are made of. Wenlan's own state in .wenlan/ is .json.
-PAGE_FILES = (".md", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".avif", ".heic", ".mp4", ".m4v", ".mov", ".webm")
+PAGE_FILES = (".md", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".avif", ".heic", ".mp4", ".m4v", ".mov", ".webm",
+              ".mp3", ".m4a", ".wav", ".flac", ".ogg", ".aac")
 # The one embedding model the daemon loads (EmbeddingModel::BGEBaseENV15Q), as
 # fastembed 5.13.1 lays it out: src/models/text_embedding.rs:159-164 and
 # src/common.rs:39-43.

@@ -9,10 +9,10 @@
 //! [`ShownRuleLine::asked`]; one that list cannot show is never asked here.
 
 use wenlan_types::personal_rules::{
-    AiToolWaitingPlan, PersonalRuleLayer, PersonalRulePlanChange, ShownRuleLine,
+    names_a_path, AiToolWaitingPlan, PersonalRuleLayer, PersonalRulePlanChange, ShownRuleLine,
 };
 
-use super::{join_names, push_also_does, OTHERS_GET_IT};
+use super::{join_names, push_also_does, shows_whole, OTHERS_GET_IT};
 use crate::updated::{known_tool_name, rule_tool_name};
 
 /// What the host's question box shows, in the order the person reads it.
@@ -24,8 +24,10 @@ pub(crate) struct ChangeQuestion {
     pub(crate) review: String,
     /// What a yes and a no do.
     pub(crate) answers: String,
-    /// The label over `review` in a host that shows it in a form field.
-    pub(crate) label: String,
+    /// The same in a few lines, when the change is one rule and nothing else.
+    short: Option<String>,
+    /// A rule holds a quote mark like those put around it.
+    quotes: bool,
 }
 
 impl ChangeQuestion {
@@ -33,10 +35,61 @@ impl ChangeQuestion {
         format!("{}\n\n{}\n\n{}", self.ask, self.review, self.answers)
     }
 
-    /// For a host whose form field already holds `review`.
-    pub(crate) fn without_review(&self) -> String {
-        format!("{}\n\n{}", self.ask, self.answers)
+    /// The words to ask with, or `None` when the box would cut them.
+    pub(crate) fn for_the_box(&self) -> Option<String> {
+        // The box cuts a long line, but wraps a question of one line. In one
+        // line, a rule's own quote marks could blur where it ends.
+        let one_line = self.short.as_ref().filter(|_| !self.quotes);
+        let one_line = one_line.map(|short| short.replace('\n', " "));
+        // The whole form is for a box that shows more: none is known today.
+        [self.short.clone(), one_line, Some(self.whole())]
+            .into_iter()
+            .flatten()
+            .find(|question| shows_whole(question))
     }
+}
+
+/// A hand edit of one rule, said in one line: "It adds “…”, after “…”." The
+/// box wraps one line instead of cutting it. `None` when there is more than
+/// one edit, or when a line, its spot or a quote mark in it can't be said
+/// that way without a doubt.
+pub(crate) fn one_hand_edit(before: &str, after: &str) -> Option<String> {
+    let change = PersonalRulePlanChange {
+        layer: PersonalRuleLayer::Shared,
+        before: before.into(),
+        after: after.into(),
+        diff: String::new(),
+        affected_tools: Vec::new(),
+    };
+    let lines = change.shown_lines()?;
+    let edits = edits(&change, &lines)?;
+    let [placed] = edits.as_slice() else {
+        return None;
+    };
+    // Said without its bullet, it must still be the only line that reads so.
+    if let Edit::Remove(was) | Edit::Reword { was, .. } = &placed.edit {
+        let reads_so = |line: &&str| line.trim_end().ends_with(was.trim());
+        if before.lines().filter(reads_so).count() != 1 {
+            return None;
+        }
+    }
+    let place = match placed.place {
+        "" => String::new(),
+        place => format!(", under {place}"),
+    };
+    let said = match &placed.edit {
+        Edit::Remove(text) => format!("It removes{place}: “{text}”"),
+        // The line above it can be long: straight after all the rest, it is
+        // named by that alone.
+        Edit::Add { text, .. }
+            if after.trim_end() == format!("{}\n{}", before.trim_end(), text.trim_end()) =>
+        {
+            format!("It adds at the end{place}: “{text}”")
+        }
+        Edit::Add { text, spot } => format!("It adds{place}, {spot}: “{text}”"),
+        Edit::Reword { was, now } => format!("It changes{place}: “{was}” to “{now}”"),
+    };
+    (!placed.holds_quotes() && !names_a_path(&said)).then_some(said)
 }
 
 /// One rule as the person decides on it.
@@ -127,6 +180,19 @@ pub(crate) fn change_question(plan: &AiToolWaitingPlan) -> Option<ChangeQuestion
             only.map_or("your rules".to_string(), rules_named)
         ),
     };
+    let quotes = named.as_deref().is_some_and(|layers| {
+        layers
+            .iter()
+            .flat_map(|(_, edits)| edits)
+            .any(Placed::holds_quotes)
+    });
+    let short = match named.as_deref() {
+        Some([(_, edits)]) if edits.len() == 1 && review.len() == 1 => {
+            let asked_by = asked_by(plan).map_or(String::new(), |by| format!(" {by}"));
+            Some(format!("{title}{asked_by}\n{}", edits[0].said_short()))
+        }
+        _ => None,
+    };
     let ask = match about(plan, only) {
         about if about.is_empty() => title,
         about => format!("{title}\n{about}"),
@@ -135,19 +201,8 @@ pub(crate) fn change_question(plan: &AiToolWaitingPlan) -> Option<ChangeQuestion
         ask,
         review: review.join("\n\n"),
         answers: answers(removed, added, reworded),
-        label: format!(
-            "{}. Review without editing.",
-            [
-                (removed, "to remove"),
-                (added, "to add"),
-                (reworded, "to change")
-            ]
-            .iter()
-            .filter(|(n, _)| *n > 0)
-            .map(|(n, what)| format!("{} {what}", rules(*n)))
-            .collect::<Vec<_>>()
-            .join(", ")
-        ),
+        short,
+        quotes,
     })
 }
 
@@ -178,15 +233,16 @@ fn rules_named(layer: &PersonalRuleLayer) -> String {
     }
 }
 
+fn asked_by(plan: &AiToolWaitingPlan) -> Option<String> {
+    // The tool names itself, and free words in that name could read as part
+    // of the question: only a name Wenlan knows is said.
+    let name = known_tool_name(plan.proposed_by.as_deref()?).unwrap_or("An AI tool");
+    Some(format!("{name} asked for this."))
+}
+
 /// "Claude Code asked for this. Your other tools keep theirs."
 fn about(plan: &AiToolWaitingPlan, only: Option<&PersonalRuleLayer>) -> String {
-    let mut said = Vec::new();
-    if let Some(proposer) = &plan.proposed_by {
-        // The tool names itself, and free words in that name could read as
-        // part of the question: only a name Wenlan knows is said.
-        let name = known_tool_name(proposer).unwrap_or("An AI tool");
-        said.push(format!("{name} asked for this."));
-    }
+    let mut said: Vec<String> = asked_by(plan).into_iter().collect();
     match only {
         Some(PersonalRuleLayer::Tool { .. }) => {
             said.push("Your other tools keep theirs.".to_string());
@@ -236,6 +292,31 @@ fn answers(removed: usize, added: usize, reworded: usize) -> String {
 }
 
 impl Placed<'_> {
+    /// Whether its words hold a quote mark like those put around them.
+    fn holds_quotes(&self) -> bool {
+        let marks = |text: &str| text.matches(['“', '”']).count();
+        let held = match &self.edit {
+            Edit::Remove(text) => marks(text),
+            // `spot` quotes the line it follows, with one pair of its own.
+            Edit::Add { text, spot } => marks(text) + marks(spot).saturating_sub(2),
+            Edit::Reword { was, now } => marks(was) + marks(now),
+        };
+        held + marks(self.place) > 0
+    }
+
+    /// For a change of one rule, whose title already says what happens.
+    fn said_short(&self) -> String {
+        let place = match self.place {
+            "" => String::new(),
+            place => format!("Under {place}: "),
+        };
+        match &self.edit {
+            Edit::Remove(text) => format!("{place}“{text}”"),
+            Edit::Add { text, spot } => format!("{place}“{text}”, {spot}"),
+            Edit::Reword { was, now } => format!("{place}Was: “{was}”\nNow: “{now}”"),
+        }
+    }
+
     fn said(&self, nth: usize, total: usize) -> String {
         let nth = if total == 1 {
             String::new()
