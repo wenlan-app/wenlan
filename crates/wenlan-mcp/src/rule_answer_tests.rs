@@ -2137,3 +2137,40 @@ async fn ux_chat_19_a_hand_edit_of_one_rule_fits_the_box() {
         None
     );
 }
+
+/// An AI tool never sees the box, so after "Leave it waiting" it is told what
+/// was asked and what the person can pick, and not that a yes is awaited.
+#[tokio::test]
+async fn ux_chat_23_a_review_left_waiting_tells_the_tool_what_it_asked() {
+    let daemon = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(WAITING))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&daemon)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/rules/review/ai-tool/waiting"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "count": 1, "first_reason": "Codex changed a rule.", "first_askable": true,
+            "cards": [{
+                "id": "review-id", "token": "review-token",
+                "reason": "Codex changed a rule.", "tool": "Codex",
+                "before": "", "after": "New rule.\n",
+                "answers": ["tool_only", "all_tools", "revert"], "leaves_shared": false
+            }]
+        })))
+        .mount(&daemon)
+        .await;
+    let left = json!({"action": "accept", "content": {"choice": "Leave it waiting"}});
+    let (reply, shown) = go_through_waiting(&daemon, json!({}), vec![left]).await;
+    assert_eq!(shown.len(), 1);
+    let said = text_of(&reply);
+    assert!(
+        said.starts_with(
+            "Left waiting. Nothing changed. The question: Codex changed a rule. Only the person \
+             can answer, and picks “Use in all tools” or “Keep in Codex only” or “Put Codex's \
+             rules file back”."
+        ),
+        "{said}"
+    );
+}

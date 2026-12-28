@@ -1231,7 +1231,9 @@ fn ux_skill_57_a_waiting_skill_names_the_skills_page_the_person_opens() {
     for said in [local.skill_waits_here(), elsewhere.skill_waits_here()] {
         assert!(said.contains("Wenlan's Skills page"), "{said}");
         assert!(!said.contains("http"), "{said}");
-        assert!(said.contains("You cannot answer it for them."), "{said}");
+        assert!(said.contains("You cannot answer it for them"), "{said}");
+        // A person who approved in the chat is told that it did not count.
+        assert!(said.contains("a yes they type in this chat"), "{said}");
     }
 }
 

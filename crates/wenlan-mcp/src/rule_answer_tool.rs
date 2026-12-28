@@ -332,6 +332,25 @@ fn review_not_asked(waiting: &AiToolRuleReviews) -> String {
         waiting.count, waiting.first_reason.as_deref().unwrap_or("A rule change needs your review."))
 }
 
+/// The AI tool never sees the box, so it is told what the question was and
+/// that it is a choice, not a yes: else it makes one up for the person.
+fn review_left_waiting(card: &AiToolRuleReview) -> String {
+    let choices: Vec<String> = review_choices(card)
+        .into_iter()
+        .map(|(label, _)| format!("“{label}”"))
+        .collect();
+    CHANGE_LEFT_WAITING.replacen(
+        "Nothing changed.",
+        &format!(
+            "Nothing changed. The question: {} Only the person can \
+             answer, and picks {}.",
+            card.reason,
+            choices.join(" or ")
+        ),
+        1,
+    )
+}
+
 /// Picked beforehand, so Enter alone changes nothing.
 const LEAVE_IT: &str = "Leave it waiting";
 
@@ -976,7 +995,7 @@ impl WenlanMcpServer {
             _ => return Some((review_not_asked(&waiting), false)),
         };
         let Some(choice) = ask_review(peer, card).await else {
-            let mut words = CHANGE_LEFT_WAITING.to_string();
+            let mut words = review_left_waiting(card);
             if waiting.count > 1 {
                 words = format!("{words}\n{}", review_not_asked(&waiting));
             }
