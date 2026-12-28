@@ -38698,6 +38698,8 @@ impl MemoryDB {
                 // Imported chat turns are not captures to review (UX-ADD-4).
                 conditions.push(chat_turns::not_chat_turn(""));
                 conditions.push("(is_recap IS NULL OR is_recap != 1)".to_string());
+                // A newer note already took its place: nothing to confirm.
+                conditions.push(format!("NOT {}", superseder_archives(scope, "memories")));
             }
         }
 
