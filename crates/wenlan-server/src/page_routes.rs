@@ -3491,6 +3491,7 @@ async fn handle_refresh_page_inner(
     }
     // A locked page whose write only changes sentences it already has goes
     // to the core gate, which turns each change into a sentence proposal.
+    // One the gate would drop as a rewording waits as one card instead.
     // A write the person asked for waits as one card instead: the Lock
     // holds, and the card is theirs to accept as a whole.
     // An earlier version is put back whole or not at all.
@@ -3499,12 +3500,8 @@ async fn handle_refresh_page_inner(
         && person_asked.is_none()
         && research_write.is_none()
         && existing.review_required
-        && wenlan_core::sentences::locked_write_only_changes_sentences(
-            &db,
-            &existing,
-            &req.content,
-        )
-        .await?;
+        && wenlan_core::sentences::locked_write_is_all_suggestions(&db, &existing, &req.content)
+            .await?;
     if private && requires_review && !lock_proposes {
         let uncited_note = if restored_from.is_none() {
             uncited_links_note(
@@ -3744,16 +3741,9 @@ async fn handle_refresh_page_inner(
         } else {
             None
         };
-    let not_applied =
-        edits_not_applied_warning(&result.edits_not_applied, existing.review_required);
+    let not_applied = edits_not_applied_warning(&result.edits_not_applied);
     let next_step = if result.gated {
         "Wait for the revision card to be reviewed before writing this page again."
-    } else if existing.review_required
-        && (result.edits_not_applied.iter()).any(|edit| edit.proposal_id.is_none())
-    {
-        "The person locked this page: a rewording they did not ask for is dropped, not left \
-         waiting. Tell them what you would change. Changes with a proposal_id already wait for \
-         them."
     } else if !result.edits_not_applied.is_empty() {
         "Not every change landed: the person's text was preserved. The changes listed in \
          edits_not_applied touch the person's sentences, which stay as they were. Tell the \
@@ -3994,11 +3984,10 @@ const NOT_APPLIED_QUOTE_CHARS: usize = 120;
 const NOT_APPLIED_QUOTED: usize = 5;
 
 /// One plain line saying which changes of a write did not land because they
-/// touch the person's sentences or a page the person locked: how many, and
-/// which sentences. `None` when every change landed. The full list is `edits_not_applied`.
+/// touch the person's sentences: how many, and which sentences. `None` when
+/// every change landed. The full list is `edits_not_applied`.
 pub(crate) fn edits_not_applied_warning(
     edits: &[wenlan_types::responses::EditNotApplied],
-    locked: bool,
 ) -> Option<String> {
     if edits.is_empty() {
         return None;
@@ -4027,14 +4016,9 @@ pub(crate) fn edits_not_applied_warning(
         parts.push(format!("and {} more", edits.len() - NOT_APPLIED_QUOTED));
     }
     Some(format!(
-        "{} change(s) were not applied because {}, which {} kept as written: {}",
+        "{} change(s) were not applied because they touch the person's sentences, which \
+         were kept as written: {}",
         edits.len(),
-        if locked {
-            "the person locked this page"
-        } else {
-            "they touch the person's sentences"
-        },
-        if locked { "was" } else { "were" },
         parts.join("; ")
     ))
 }

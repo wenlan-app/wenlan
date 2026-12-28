@@ -266,7 +266,7 @@ fn pages_write_on_an_existing_page_keeps_its_sources_and_version() {
         .write_stdin("New text.\n")
         .assert()
         .success()
-        .stdout("Wenlan · page updated\n\"Install notes\"\n  Open http://127.0.0.1:9/#/page/page_a\nWarning: Source missing.\nSentence changes waiting for your OK: 1.\nChanges not applied: 1. These sentences were kept.\n- kept \"old\"; you wanted \"new\". Waiting for your OK.\n");
+        .stdout("Wenlan · page updated\n\"Install notes\"\n  Open http://127.0.0.1:9/#/page/page_a\nWarning: Source missing.\nSentence changes waiting for your OK: 1.\nChanges not applied: 1. Your sentences were kept.\n- kept \"old\"; you wanted \"new\". Waiting for your OK.\n");
 
     let sent = calls(dir.path());
     assert_eq!(sent[1]["name"], "write_page");

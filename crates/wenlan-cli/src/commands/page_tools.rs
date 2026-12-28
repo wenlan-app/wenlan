@@ -621,7 +621,7 @@ fn write_receipt(text: &str, card: Option<wenlan_types::receipt::UpdatedCard>) -
             out.push_str(&format!("\nSentence changes waiting for your OK: {n}."));
         } else if let Some(n) = line.strip_prefix("edits_not_applied: ").and_then(count) {
             out.push_str(&format!(
-                "\nChanges not applied: {n}. These sentences were kept."
+                "\nChanges not applied: {n}. Your sentences were kept."
             ));
         } else if line.starts_with("- kept ") {
             let detail = line
