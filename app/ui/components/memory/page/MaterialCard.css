@@ -76,6 +76,13 @@
   font: 13px/1.4 var(--mem-font-body);
 }
 
+.material-card__limit {
+  margin: 0;
+  padding: 0 14px 12px;
+  color: var(--mem-text-tertiary);
+  font: 13px/1.4 var(--mem-font-body);
+}
+
 .material-card:is([data-state="changed"], [data-state="missing"]) .material-card__state-text {
   color: var(--mem-text);
   font-weight: 600;

@@ -60,6 +60,7 @@ export function MaterialCard({ card, children }: { card: { cover: boolean; paths
   const files = card.paths.flatMap((path) => page?.files.get(path) ?? []);
   const state = ORDER.find((one) => files.some((file) => file.state === one));
   const there = files.find((file) => (file.state === "ok" || file.state === "changed" || file.state === "stopped") && isShowable(file.path));
+  const notChecked = files.reduce((sum, file) => sum + (file.not_checked ?? 0), 0);
   const toSettle = files.filter(needsALook);
   return <div className="material-card" data-state={state}>
     {!card.cover && page && there && <div className="material-card__cover">
@@ -77,5 +78,6 @@ export function MaterialCard({ card, children }: { card: { cover: boolean; paths
         onClick={() => page.onTrackAgain?.(files.filter((file) => file.state === "stopped"))}
       >{t("pageFiles.trackAgain")}</Button>}
     </div>}
+    {notChecked > 0 && <p className="material-card__limit">{t("pageFiles.notChecked", { count: notChecked })}</p>}
   </div>;
 }
