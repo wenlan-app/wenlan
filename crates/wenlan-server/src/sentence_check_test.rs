@@ -234,12 +234,12 @@ async fn ux_hand_9_a_conversation_corrects_only_what_a_decision_contradicts() {
         tokio::task::yield_now().await;
     }
     super::checked().told = false;
-    super::checked().still_said.push(StillSaid::default());
+    let launch = ("new".to_string(), "old".to_string(), "wenlan".to_string());
+    super::checked().replaced.push(launch);
     let waiting = waits("codex").await.unwrap().0;
     assert_eq!(waiting.state, AiMemorySessionState::Waiting);
     let told = call("codex", None).await.unwrap().0;
     assert_eq!((told.checked.len(), told.question), (1, None));
-    assert_eq!(told.still_said.len(), 1);
     assert_eq!(super::checked().untold_count(), 0);
 
     let mut changed = 0;
@@ -289,7 +289,7 @@ fn ux_hand_9_a_page_changed_twice_has_one_way_back() {
     let mut checked = Checked {
         pages: Vec::new(),
         told: true,
-        still_said: Vec::new(),
+        replaced: Vec::new(),
     };
     checked.add(page(1));
     checked.add(page(2));

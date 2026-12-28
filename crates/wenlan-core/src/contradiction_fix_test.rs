@@ -1514,9 +1514,19 @@ async fn ux_who_15_a_decision_nobody_named_is_asked_about_once() {
         None,
     )
     .await;
-    let said = db.still_said(&saved, &old, &space).await.unwrap();
-    assert_eq!(said.was, "The banner says the living library.");
-    assert!(said.memories.iter().all(|m| m.source_id == "copy"));
+    // Never one saved since, which may be the newest answer.
+    let shown = || async {
+        let said = db.still_said(&saved, &old, &space).await.unwrap();
+        said.memories.len()
+    };
+    db.set_created_at_for_test("copy", i64::MAX).await;
+    assert_eq!(shown().await, 0);
+    db.set_created_at_for_test("copy", 1).await;
+    assert_eq!(shown().await, 1);
+    // Nor one the person said yes to: that is theirs to forget.
+    db.confirm_memory("copy").await.unwrap();
+    assert_eq!(shown().await, 0);
+    assert!(!db.replace_with_saved("new", "copy").await.unwrap());
     let new = db.get_memory_detail("new").await.unwrap().unwrap();
     assert_eq!(new.supersedes.as_deref(), Some("old"));
     // It counts as settled now, so its pages are next.

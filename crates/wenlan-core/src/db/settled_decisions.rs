@@ -125,7 +125,8 @@ impl MemoryDB {
     /// The standing decisions closest in meaning to a decision just saved,
     /// closest first: the ones it may take the place of. With `replaced`, the
     /// text of the one it replaced, the standing decisions and facts closest to
-    /// that text instead: the ones that may still say it. Empty while no
+    /// that text instead, saved before it and never confirmed by the person: the
+    /// ones that may still say it and may be forgotten. Empty while no
     /// embedding model is loaded.
     pub async fn earlier_decisions(
         &self,
@@ -154,6 +155,18 @@ impl MemoryDB {
             super::superseder_archives(&ReadScope::Global, "m"),
         )];
         let mut values = vec![libsql::Value::Text(saved.to_string())];
+        if replaced.is_some() {
+            // These may be forgotten: never one saved since, which may be the
+            // newest answer, nor one the person said yes to.
+            conditions.push(
+                "COALESCE(m.stability, 'new') <> 'confirmed'
+                 AND m.created_at <= (SELECT s.created_at FROM memories s
+                                       WHERE s.source_id = ? AND s.source = 'memory'
+                                         AND s.chunk_index = 0)"
+                    .to_string(),
+            );
+            values.push(libsql::Value::Text(saved.to_string()));
+        }
         super::push_read_scope_filter_folded(scope, "m.space", &mut conditions, &mut values);
         values.push(libsql::Value::Text(vector));
         values.push(libsql::Value::Integer(limit as i64));
@@ -202,14 +215,16 @@ impl MemoryDB {
             .await
     }
 
-    /// The decisions [`Self::note_unnamed_decision`] kept.
+    /// The decisions [`Self::note_unnamed_decision`] kept, oldest first.
     pub(crate) async fn unnamed_decisions(&self) -> Result<Vec<String>, WenlanError> {
         let err = |e: libsql::Error| WenlanError::VectorDb(format!("unnamed decisions: {e}"));
         let conn = self.conn.lock().await;
         let mut rows = conn
             .query(
                 "SELECT substr(key, length(?1) + 1) FROM app_metadata
-                  WHERE substr(key, 1, length(?1)) = ?1 ORDER BY key",
+                  WHERE substr(key, 1, length(?1)) = ?1
+                  ORDER BY (SELECT created_at FROM memories
+                             WHERE source_id = substr(key, length(?1) + 1) LIMIT 1), key",
                 libsql::params![UNNAMED_KEY],
             )
             .await
@@ -264,6 +279,20 @@ impl MemoryDB {
             .map_err(|e| WenlanError::VectorDb(format!("checked unnamed decision: {e}")))
     }
 
+    async fn was_replaced(&self, id: &str) -> Result<bool, WenlanError> {
+        let err = |e: libsql::Error| WenlanError::VectorDb(format!("was replaced: {e}"));
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT 1 FROM memories
+                  WHERE supersedes = ?1 AND source = 'memory' AND pending_revision = 0 LIMIT 1",
+                libsql::params![id],
+            )
+            .await
+            .map_err(err)?;
+        Ok(rows.next().await.map_err(err)?.is_some())
+    }
+
     /// What of `space` may still give the answer of `replaced`, now that
     /// `saved` took its place. Only its own Space: another may say so for
     /// itself.
@@ -279,6 +308,10 @@ impl MemoryDB {
         ) else {
             return Ok(Default::default());
         };
+        // Undone since, or replaced in turn: its answer is not the newest.
+        if now.supersedes.as_deref() != Some(replaced) || self.was_replaced(saved).await? {
+            return Ok(Default::default());
+        }
         let scope = crate::read_scope::ReadScope::Space(space.to_string());
         let was = was.content;
         Ok(wenlan_types::responses::StillSaid {
@@ -350,7 +383,8 @@ impl MemoryDB {
     /// as that one: it is forgotten, and can be restored. A memory names only
     /// one that it replaced, and a second one kept standing or linked behind it
     /// would come back when the other is forgotten. `false` when `replaced`
-    /// is in another Space, or replaced one itself, which would then come back.
+    /// is in another Space, was confirmed by the person, or replaced one itself,
+    /// which would then come back.
     pub async fn replace_with_saved(
         &self,
         saved: &str,
@@ -405,7 +439,9 @@ impl MemoryDB {
                             AND ?1 NOT IN (SELECT id FROM earlier)
                             AND (?3 IS NULL OR ((SELECT COUNT(*) FROM earlier) = 1
                                  AND EXISTS (SELECT 1 FROM memories m
-                                              WHERE m.source_id = ?2 AND m.space IS memories.space)))
+                                              WHERE m.source_id = ?2 AND m.chunk_index = 0
+                                                AND COALESCE(m.stability, 'new') <> 'confirmed'
+                                                AND m.space IS memories.space)))
                             AND EXISTS (SELECT 1 FROM memories m
                                          WHERE m.source_id = ?1 AND m.chunk_index = 0
                                            AND m.memory_type = 'decision' AND {stands})

@@ -2973,10 +2973,14 @@ fn earlier_lines(earlier: &[wenlan_types::responses::EarlierDecision]) -> String
     out
 }
 
-/// A saved text on one line, at most 300 characters of it.
+/// A saved text on one line, at most 300 characters of it; it says when there
+/// is more, so nobody takes the part shown for all of it.
 fn one_line(text: &str) -> String {
     let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    text.chars().take(300).collect()
+    match text.char_indices().nth(300) {
+        Some((end, _)) => format!("{}... (cut here; the rest says more)", &text[..end]),
+        None => text,
+    }
 }
 
 /// Lines of a Brief with what an edit of them names.

@@ -31,15 +31,15 @@ struct Checked {
     pages: Vec<CheckedPage>,
     /// A conversation has heard of all of them.
     told: bool,
-    /// What may still give an answer the pass found to be replaced, until a
-    /// conversation hears of it.
-    still_said: Vec<StillSaid>,
+    /// The decisions the pass found to replace another (its id, the other's,
+    /// their Space), until a conversation hears what may still say the other.
+    replaced: Vec<(String, String, String)>,
 }
 
 static CHECKED: Mutex<Checked> = Mutex::new(Checked {
     pages: Vec::new(),
     told: true,
-    still_said: Vec::new(),
+    replaced: Vec::new(),
 });
 
 impl Checked {
@@ -69,7 +69,7 @@ impl Checked {
 
     fn untold_count(&self) -> usize {
         let pages = if self.told { 0 } else { self.pages.len() };
-        pages + self.still_said.len()
+        pages + self.replaced.len()
     }
 
     /// What no conversation heard of yet.
@@ -125,6 +125,22 @@ async fn left(db: &MemoryDB, state: AiMemorySessionState) -> Result<SentenceChec
             state
         })
     })
+}
+
+/// What may still give an answer the pass found to be replaced, told once. Read
+/// as it is told: it may have been corrected since. Best effort: the decision
+/// is linked already.
+async fn still_said(db: &MemoryDB) -> Vec<StillSaid> {
+    let replaced = std::mem::take(&mut checked().replaced);
+    let mut found = Vec::new();
+    for (saved, old, space) in replaced {
+        match db.still_said(&saved, &old, &space).await {
+            Ok(said) if said.memories.is_empty() && said.brief_lines.is_empty() => {}
+            Ok(said) => found.push(said),
+            Err(error) => tracing::warn!("[sentence-check] what still says it: {error}"),
+        }
+    }
+    found
 }
 
 async fn open_db(state: &SharedState) -> Result<(Arc<MemoryDB>, Option<PathBuf>), ServerError> {
@@ -195,10 +211,8 @@ pub async fn handle_next(
         // A pass that ended after its conversation's last call: what it
         // changed is told before anything new is asked.
         let now = left(&db, AiMemorySessionState::Unfinished).await?;
-        let (untold, still_said) = {
-            let mut checked = checked();
-            (checked.untold(), std::mem::take(&mut checked.still_said))
-        };
+        let untold = checked().untold();
+        let still_said = still_said(&db).await;
         let news = !untold.is_empty() || !still_said.is_empty();
         if now.state == AiMemorySessionState::Done || news {
             return Ok(axum::Json(SentenceCheck {
@@ -227,13 +241,11 @@ pub async fn handle_next(
         // Say what it left rather than call it done.
         Next::Over => left(&db, AiMemorySessionState::Unfinished).await?,
     };
-    let mut checked = checked();
-    reply.checked = checked.tell();
+    reply.checked = checked().tell();
     // Once it is off nothing more is asked of the conversation.
     if reply.state != AiMemorySessionState::Off {
-        reply.still_said = std::mem::take(&mut checked.still_said);
+        reply.still_said = still_said(&db).await;
     }
-    drop(checked);
     Ok(axum::Json(reply))
 }
 
@@ -242,17 +254,7 @@ async fn check_all(db: &MemoryDB, model: &dyn LlmProvider, page_root: Option<Pat
     while model.is_available() {
         let tell = |page| checked().add(page);
         match check_next_telling(db, model, page_root.as_deref(), tell).await {
-            Ok(Some(report)) => {
-                let Some((saved, old, space)) = report.replaced else {
-                    continue;
-                };
-                match db.still_said(&saved, &old, &space).await {
-                    Ok(said) if said.memories.is_empty() && said.brief_lines.is_empty() => {}
-                    Ok(said) => checked().still_said.push(said),
-                    // Best effort: the decision is linked already.
-                    Err(error) => tracing::warn!("[sentence-check] what still says it: {error}"),
-                }
-            }
+            Ok(Some(report)) => checked().replaced.extend(report.replaced),
             Ok(None) => return,
             Err(error) => {
                 tracing::warn!("[sentence-check] a conversation's pass stopped: {error}");
