@@ -12,6 +12,19 @@ pub const PENDING_SKILLS_COMMAND: &str = crate::rulesync::TO_REVIEW_COMMAND;
 
 /// The first word of what a save says when the skill is new.
 pub const SKILL_ADDED: &str = "Added";
+
+/// `POST /api/skills/registry/save?read_version=…`: the version `read_skill`
+/// showed the AI tool that saves. An older daemon does not look at it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SaveSkillQuery {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_version: Option<String>,
+}
+
+/// Said to an AI tool whose save would drop what changed since it read the skill.
+pub const SKILL_CHANGED_SINCE_READ: &str =
+    "This skill changed since you read it, and saving your text would drop that change. Call read_skill, put your edit onto the text there, and save again.";
+
 /// What a save says when the skill already held exactly that text.
 pub const SKILL_UNCHANGED: &str = "Already the same as the saved skill; nothing changed.";
 

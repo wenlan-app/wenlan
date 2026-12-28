@@ -928,6 +928,7 @@ pub(crate) fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
         || wenlan_types::about_you::refusal::is_fixed(&reason)
         || reason == wenlan_types::steep::SENTENCE_CHECK_OTHER_READER
         || wenlan_types::responses::says_what_to_fix(&reason)
+        || reason == wenlan_types::rulesync_skill::SKILL_CHANGED_SINCE_READ
     {
         return Some(reason);
     }
