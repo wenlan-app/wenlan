@@ -9,6 +9,7 @@ fn folder(state: FolderSyncState, problem: Option<FolderSyncProblem>) -> LinkedV
         linked_at: None,
         kept_pages: None,
         kept_notes: None,
+        conflicts: None,
         github: Some(FolderSyncStatus {
             repository: "alex/journal".into(),
             state,

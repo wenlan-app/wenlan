@@ -240,23 +240,29 @@ impl Pass<'_> {
 
         // One the library brought before the vault was linked here is a
         // second page of the note: the vault's stays, once both say the same.
+        // A lock the person set on it here goes over to that one.
         for (id, same) in &now.same {
             let Some(page) = local.get(id).filter(|page| page.status == "active") else {
                 continue;
             };
+            let (version, locked) = (page.version, locked_here(page, held.get(id), read, device));
             let same_text = here.contains_key(&same.own)
                 && local
                     .get(&same.own)
                     .is_some_and(|own| own.content.trim() == page.content.trim());
             let untouched = held
                 .get(id)
-                .is_some_and(|held| held.version == Some(page.version));
+                .is_some_and(|held| held.version == Some(version));
             if same_text && untouched && !now.put_away.contains(id) {
+                if locked && !local[&same.own].review_required {
+                    self.db.set_page_review_required(&same.own, true).await?;
+                    local.insert(same.own.clone(), self.reload(&same.own).await?);
+                }
                 // Remembered first: an archive that is not known to be this
                 // one would be shared, and the others would lose the page.
                 now.put_away.insert(id.clone());
                 self.keep_known(&now).await?;
-                if let Some(archived) = self.archive_here(id, page.version).await? {
+                if let Some(archived) = self.archive_here(id, version).await? {
                     log::info!(
                         "[shared_space] {id} is a vault note that is here already; archived"
                     );
@@ -386,6 +392,22 @@ fn texts(read: &FolderRead, id: &str) -> HashSet<String> {
         .filter(|version| !version.page.body.trim().is_empty())
         .map(|version| digest(&version.page.body))
         .collect()
+}
+
+/// Whether the page was locked on this computer. A lock it had from the start
+/// is only the other vault's, whose notes wait for the person's yes to AI
+/// changes.
+fn locked_here(page: &Page, held: Option<&Held>, read: &FolderRead, device: &str) -> bool {
+    let versions = read.pages.get(&page.id).map_or(&[][..], Vec::as_slice);
+    // As this computer last took or shared it: a later version, not taken yet,
+    // may lift the lock.
+    let last = held.and_then(|held| versions.iter().find(|version| version.sha == held.sha));
+    page.review_required
+        && last.is_some_and(|last| {
+            !last.meta.locked
+                || super::lock_change(versions, last)
+                    .is_some_and(|change| change.meta.device.as_deref() == Some(device))
+        })
 }
 
 /// Whether the library has the page, and not archived.

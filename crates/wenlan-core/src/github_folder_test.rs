@@ -136,21 +136,30 @@ fn about(visibility: &str) -> serde_json::Value {
     json!({"full_name": SLUG, "private": visibility != "public", "visibility": visibility})
 }
 
-/// Write a file as if a minute ago.
+/// Write a file as if a minute ago, and later than it was written before: Git
+/// takes a file of the same size and the same second for unchanged.
 fn put(dir: &Path, name: &str, text: &str) {
     let path = dir.join(name);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let before = std::fs::metadata(&path).and_then(|file| file.modified());
     std::fs::write(&path, text).unwrap();
     a_minute_ago(&path);
+    let ago = std::fs::metadata(&path).unwrap().modified().unwrap();
+    let step = Duration::from_secs(1);
+    if let Ok(before) = before.map(|at| at + step) {
+        if before > ago && before < ago + 10 * step {
+            modified(&path, before);
+        }
+    }
 }
 
 fn a_minute_ago(path: &Path) {
-    std::fs::File::options()
-        .write(true)
-        .open(path)
-        .unwrap()
-        .set_modified(SystemTime::now() - Duration::from_secs(60))
-        .unwrap();
+    modified(path, SystemTime::now() - Duration::from_secs(60));
+}
+
+fn modified(path: &Path, at: SystemTime) {
+    let file = std::fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(at).unwrap();
 }
 
 impl Computer {
