@@ -95,20 +95,28 @@ pub(super) async fn unconfirm_replaced(
 
 impl MemoryDB {
     /// The standing decisions closest in meaning to a decision just saved,
-    /// closest first: the ones it may take the place of. Empty while no
+    /// closest first: the ones it may take the place of. With `replaced`, the
+    /// text of the one it replaced, the standing decisions and facts closest to
+    /// that text instead: the ones that may still say it. Empty while no
     /// embedding model is loaded.
     pub async fn earlier_decisions(
         &self,
         saved: &str,
         content: &str,
+        replaced: Option<&str>,
         scope: &ReadScope,
         limit: usize,
     ) -> Result<Vec<wenlan_types::responses::EarlierDecision>, WenlanError> {
-        let Some(vector) = self.search_vector_sql(content)? else {
+        let kinds = if replaced.is_some() {
+            "('decision', 'fact')"
+        } else {
+            "('decision')"
+        };
+        let Some(vector) = self.search_vector_sql(replaced.unwrap_or(content))? else {
             return Ok(Vec::new());
         };
         let mut conditions = vec![format!(
-            "m.source = 'memory' AND m.chunk_index = 0 AND m.memory_type = 'decision'
+            "m.source = 'memory' AND m.chunk_index = 0 AND m.memory_type IN {kinds}
              AND m.pending_revision = 0 AND m.embedding IS NOT NULL
              AND COALESCE(m.is_recap, 0) = 0
              AND {} AND {} AND {} AND NOT {} AND m.source_id <> ?",
@@ -143,12 +151,63 @@ impl MemoryDB {
         Ok(found)
     }
 
+    /// The lines of the Space's Brief that share the most words with the text of
+    /// a decision that was replaced, most first: the ones that may still say it.
+    pub async fn brief_lines_like(
+        &self,
+        space: &str,
+        replaced: &str,
+        limit: usize,
+    ) -> Result<Vec<wenlan_types::responses::EarlierBriefLine>, WenlanError> {
+        let Some(brief) = self.get_brief_by_space_name(space).await? else {
+            return Ok(Vec::new());
+        };
+        let words: std::collections::HashSet<String> =
+            crate::faithfulness::content_tokens(replaced)
+                .into_iter()
+                .collect();
+        let shared = |text: &str| {
+            let of_line: std::collections::HashSet<String> =
+                crate::faithfulness::content_tokens(text)
+                    .into_iter()
+                    .collect();
+            of_line.intersection(&words).count()
+        };
+        let summary = wenlan_types::responses::EarlierBriefLine {
+            item_id: None,
+            version: brief.version,
+            text: brief.last_session_summary,
+            has_details: false,
+        };
+        let mut lines = vec![(shared(&summary.text), summary)];
+        for item in brief.active.into_iter().chain(brief.backlog) {
+            let details = item.details.as_deref().unwrap_or_default();
+            lines.push((
+                shared(&format!("{}\n{details}", item.text)),
+                wenlan_types::responses::EarlierBriefLine {
+                    has_details: !details.is_empty(),
+                    item_id: Some(item.id),
+                    version: item.version,
+                    text: item.text,
+                },
+            ));
+        }
+        // One word in common is chance, unless the decision has only one.
+        let enough = words.len().clamp(1, 2);
+        lines.retain(|(count, _)| *count >= enough);
+        lines.sort_by_key(|(count, _)| std::cmp::Reverse(*count));
+        lines.truncate(limit);
+        Ok(lines.into_iter().map(|(_, line)| line).collect())
+    }
+
     /// Let the decision `saved` take the place of `replaced`, as if it had been
     /// saved that way. Its date moves to now, so the pages that relied on the
     /// earlier one are looked at, and so does the earlier one's, which tells
     /// when it was replaced. `false` when either does not stand on its own, or
     /// `saved` is itself one that `replaced` came after. Asked twice, it is
-    /// done once.
+    /// done once. When `saved` already replaced one, `replaced` said the same
+    /// as that one and goes behind it: a memory names one that it replaced.
+    /// A replaced one stays readable, whatever kind replaced it.
     pub async fn replace_with_saved(
         &self,
         saved: &str,
@@ -158,16 +217,25 @@ impl MemoryDB {
         let conn = self.conn.lock().await;
         conn.execute("BEGIN", ()).await.map_err(err)?;
         let done = async {
+            // `saved` and all it replaced, newest first.
             let mut rows = conn
                 .query(
-                    "SELECT 1 FROM memories WHERE source_id = ?1 AND source = 'memory'
-                        AND supersedes = ?2 LIMIT 1",
-                    libsql::params![saved, replaced],
+                    "WITH RECURSIVE replaced(id, depth) AS (
+                         SELECT ?1, 0 UNION
+                         SELECT m.supersedes, r.depth + 1 FROM memories m JOIN replaced r
+                             ON m.source_id = r.id
+                          WHERE m.source = 'memory' AND m.supersedes IS NOT NULL AND r.depth < 50)
+                     SELECT id FROM replaced ORDER BY depth",
+                    libsql::params![saved],
                 )
                 .await
                 .map_err(err)?;
-            if rows.next().await.map_err(err)?.is_some() {
-                return Ok(true);
+            let mut last = saved.to_string();
+            while let Some(row) = rows.next().await.map_err(err)? {
+                last = row.get(0).map_err(err)?;
+                if last == replaced {
+                    return Ok(true);
+                }
             }
             drop(rows);
             let stands = format!(
@@ -185,16 +253,17 @@ impl MemoryDB {
                              SELECT ?2 UNION
                              SELECT o.supersedes FROM memories o JOIN earlier e
                                  ON o.source_id = e.id WHERE o.supersedes IS NOT NULL)
-                         UPDATE memories SET supersedes = ?2, last_modified = ?3
-                          WHERE source_id = ?1 AND source = 'memory' AND supersedes IS NULL
+                         UPDATE memories SET supersedes = ?2, supersede_mode = 'archive'
+                          WHERE source_id = ?3 AND source = 'memory' AND supersedes IS NULL
                             AND ?1 NOT IN (SELECT id FROM earlier)
+                            AND ?3 NOT IN (SELECT id FROM earlier)
                             AND EXISTS (SELECT 1 FROM memories m
                                          WHERE m.source_id = ?1 AND m.chunk_index = 0
                                            AND m.memory_type = 'decision' AND {stands})
                             AND EXISTS (SELECT 1 FROM memories m
                                          WHERE m.source_id = ?2 AND m.chunk_index = 0 AND {stands})"
                     ),
-                    libsql::params![saved, replaced, now],
+                    libsql::params![saved, replaced, last],
                 )
                 .await
                 .map_err(err)?;
@@ -202,8 +271,9 @@ impl MemoryDB {
                 return Ok(false);
             }
             conn.execute(
-                "UPDATE memories SET last_modified = ?2 WHERE source_id = ?1 AND source = 'memory'",
-                libsql::params![replaced, now],
+                "UPDATE memories SET last_modified = ?3
+                  WHERE source_id IN (?1, ?2) AND source = 'memory'",
+                libsql::params![saved, replaced, now],
             )
             .await
             .map_err(err)?;

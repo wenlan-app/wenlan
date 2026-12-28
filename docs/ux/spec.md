@@ -848,9 +848,14 @@ and wait for evidence that people need them.
   one it replaces is shown the three closest standing decisions it may read.
   When it says the new one takes the place of one of them, the copy already
   saved is linked to it and nothing is stored twice; the earlier one is marked
-  as replaced, and its pages catch up as in UX-HAND-7. Wenlan never decides
-  this from similar words by itself. Tests
-  `ux_who_15_a_saved_decision_is_shown_the_ones_it_may_replace`.
+  as replaced, and its pages catch up as in UX-HAND-7. Once a decision has
+  replaced one, the AI tool is shown what may still say the old answer: the
+  three closest standing decisions and facts, which it links the same way, and
+  up to three lines of the Space's Brief, which it corrects. Wenlan never
+  decides this from similar words by itself. Tests
+  `ux_who_15_a_saved_decision_is_shown_the_ones_it_may_replace`,
+  `ux_who_15_a_changed_decision_is_shown_what_still_says_the_old_one`,
+  `ux_who_15_capture_names_the_brief_lines_that_may_keep_the_old_answer`.
 - **UX-WHO-6** `shipped` Opening a sentence shows the lines of the
   conversation it came from: who said each one and when, at most three, each
   opening the whole conversation at that line. When no line says the same

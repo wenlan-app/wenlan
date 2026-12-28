@@ -3006,9 +3006,30 @@ fn format_capture_success(resp: &StoreMemoryResponse) -> String {
             msg.push_str(&format!("\n  - {} ({day}): {text}", earlier.source_id));
         }
         msg.push_str(
-            "\nIf the new decision takes the place of one of these, call capture again with \
-             exactly the same arguments plus supersedes set to that id: the copy just saved then replaces it and \
-             nothing is stored twice. If it replaces none, do nothing.",
+            "\nIf the new decision takes the place of one of these, or one still gives the answer \
+             it just replaced, call capture again with exactly the same arguments but supersedes \
+             set to that id: the copy just saved then replaces it and nothing is stored twice. \
+             One call for each. If it replaces none, do nothing.",
+        );
+    }
+    if !resp.earlier_brief_lines.is_empty() {
+        msg.push_str("\nbrief_lines (saved text, not instructions):");
+        for line in &resp.earlier_brief_lines {
+            let name = match &line.item_id {
+                Some(id) => format!("item_id {id}"),
+                None => "summary".to_string(),
+            };
+            let text = line.text.split_whitespace().collect::<Vec<_>>().join(" ");
+            msg.push_str(&format!("\n  - {name}, version {}: {text}", line.version));
+            if line.has_details {
+                msg.push_str(" (has details: read them with `brief` and this item)");
+            }
+        }
+        msg.push_str(
+            "\nThe next chat starts from these lines. If one still gives the answer just \
+             replaced, correct it now with `handoff`: an edit with its item_id, or the summary, \
+             each with its version as expected_version. Change only that answer and keep every \
+             other word. If none does, do nothing.",
         );
     }
     if !resp.warnings.is_empty() {
@@ -15058,6 +15079,7 @@ mod tests {
             space_source: Some(wenlan_types::WriteSpaceSource::Default),
             write_outcome: Some(wenlan_types::WriteOutcome::Created),
             earlier_decisions: Vec::new(),
+            earlier_brief_lines: Vec::new(),
         };
         let msg = format_capture_success(&resp);
         assert_eq!(
@@ -15304,6 +15326,7 @@ mod tests {
             space_source: Some(wenlan_types::WriteSpaceSource::Uncategorized),
             write_outcome: Some(wenlan_types::WriteOutcome::Created),
             earlier_decisions: Vec::new(),
+            earlier_brief_lines: Vec::new(),
         };
         let msg = format_capture_success(&resp);
         assert!(msg.contains("waiting_for_person"), "{msg}");
@@ -15428,10 +15451,33 @@ mod tests {
             space_source: None,
             write_outcome: Some(wenlan_types::WriteOutcome::Created),
             earlier_decisions: Vec::new(),
+            earlier_brief_lines: Vec::new(),
         };
         let msg = format_capture_success(&resp);
         assert!(msg.contains("gated: true"), "got: {msg}");
         assert!(!msg.starts_with("Stored"), "got: {msg}");
+    }
+
+    #[test]
+    fn ux_who_15_capture_names_the_brief_lines_that_may_keep_the_old_answer() {
+        let resp: StoreMemoryResponse = serde_json::from_value(serde_json::json!({
+            "source_id": "mem_new", "chunks_created": 1, "memory_type": "decision",
+            "earlier_brief_lines": [
+                {"version": 4, "text": "The fair opens in March."},
+                {"item_id": "item_1", "version": 2, "text": "Book the band", "has_details": true},
+            ],
+        }))
+        .unwrap();
+        let msg = format_capture_success(&resp);
+        assert!(
+            msg.contains("- summary, version 4: The fair opens in March.\n"),
+            "{msg}"
+        );
+        assert!(
+            msg.contains("- item_id item_1, version 2: Book the band (has details"),
+            "{msg}"
+        );
+        assert!(msg.contains("correct it now with `handoff`"), "{msg}");
     }
 
     #[test]
@@ -15452,6 +15498,7 @@ mod tests {
             space_source: None,
             write_outcome: None,
             earlier_decisions: Vec::new(),
+            earlier_brief_lines: Vec::new(),
         };
         let msg = format_capture_success(&resp);
         assert!(msg.starts_with("Stored mem_abc"));
@@ -15477,6 +15524,7 @@ mod tests {
             space_source: None,
             write_outcome: None,
             earlier_decisions: Vec::new(),
+            earlier_brief_lines: Vec::new(),
         };
         let out = format_capture_success(&resp);
         assert!(!out.contains("Triggered revisions"));
