@@ -235,7 +235,7 @@ const HydratedPageDraftEditor = forwardRef<PageDraftEditorHandle, HydratedEditor
         await finishPublished(await getPage(page.id) ?? { ...page, title, version });
         return true;
       } catch (cause) {
-        setPublishConflict(errorCode(cause) === "page_title_conflict");
+        setPublishConflict(String(cause).includes("page title already exists"));
         setPublishError(cause instanceof Error ? cause : new Error(String(cause)));
         return false;
       }
