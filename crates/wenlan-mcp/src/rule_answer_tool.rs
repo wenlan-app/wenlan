@@ -90,12 +90,16 @@ const NOT_TURNED_ON: &str =
     "Wenlan could not turn it on, so nothing changed. Answer it on the Rules screen in the \
      Wenlan app, or in a terminal with `wenlan rules review`.";
 const NOT_REACHED: &str = "Wenlan could not be reached, so nothing changed.";
-pub(crate) const CHANGE_APPLIED: &str = "Changed. Your AI tools get the new rules.";
+/// Without it an AI tool that never saw the box takes the change for one
+/// nobody approved, and tells the person so.
+pub(crate) const SAID_YES: &str = "The person said yes in the question box.";
+pub(crate) const CHANGE_APPLIED: &str =
+    "Changed: the person said yes in the question box. Your AI tools get the new rules.";
 /// [`CHANGE_APPLIED`] or [`TURNED_ON`] on a team's host when the
 /// change rewrote a rule the team has a copy of: a yes in an AI tool never
 /// changes the team's Rules (UX-RULE-SHARE-1), and the way to change it.
 pub(crate) const CHANGE_APPLIED_TEAM_LEFT: &str =
-    "Changed. Your AI tools get the new rules. The team's copy of that rule was not changed: a \
+    "Changed: the person said yes in the question box. Your AI tools get the new rules. The team's copy of that rule was not changed: a \
      yes in an AI tool never changes the team's Rules. To change it too, share the rule again \
      in the Wenlan app, or in a terminal with `wenlan team rules share`.";
 pub(crate) const TURNED_ON_TEAM_LEFT: &str =
@@ -114,7 +118,8 @@ const SKILL_WAITING_PATH: &str = "/api/skills/registry/ai-tool/waiting";
 const SKILL_ANSWER_PATH: &str = "/api/skills/registry/ai-tool/answer";
 const REVIEW_WAITING_PATH: &str = "/api/rules/review/ai-tool/waiting";
 const REVIEW_ANSWER_PATH: &str = "/api/rules/review/ai-tool/answer";
-pub(crate) const SKILL_SAVED: &str = "Saved. Your AI tools get the skill.";
+pub(crate) const SKILL_SAVED: &str =
+    "Saved: the person said yes in the question box. Your AI tools get the skill.";
 const SKILL_NOT_SAVED: &str =
     "Wenlan could not save the skill, so nothing changed. Answer it on the Rules screen in the Wenlan app, or in a terminal with `wenlan rules review`.";
 
@@ -782,6 +787,10 @@ impl WenlanMcpServer {
                     TURNED_ON
                 }
                 .to_owned();
+                // The card's button is not the box, and the card reads these words.
+                if matches!(source, AnswerSource::HostPrompt) {
+                    message = format!("{SAID_YES} {message}");
+                }
                 for notice in reply.mcp_key_notices {
                     message.push('\n');
                     message.push_str(&notice);
