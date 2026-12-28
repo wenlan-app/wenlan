@@ -7585,9 +7585,6 @@ impl WenlanMcpServer {
                             "sentence": no.sentence,
                             "suggested": no.suggested,
                         });
-                        if let Some(why) = &no.why {
-                            value["why"] = why.as_str().into();
-                        }
                         if let Some(day) = crate::query_output::updated_day(no.ts) {
                             value["day"] = day.into();
                         }
@@ -7598,8 +7595,8 @@ impl WenlanMcpServer {
                     "turned_down".into(),
                     serde_json::json!({
                         "changes": changes,
-                        "note": "The user said no to these suggestions and kept each sentence (an \
-                                 empty one was to take it out). Do not suggest the same again \
+                        "note": "The user said no to these suggestions (an empty one was to take \
+                                 the sentence out). Do not suggest or write the same again \
                                  unless the user asks or something newer than that day speaks for it.",
                     }),
                 );
@@ -18349,7 +18346,6 @@ mod tests {
                 "turned_down": [{
                     "sentence": "The launch is in March.",
                     "suggested": "The launch is in May.",
-                    "why": "May is only the backup.",
                     "ts": 1_798_000_000
                 }]
             })))
@@ -18382,12 +18378,11 @@ mod tests {
         // UX-WHO-16
         let no = &value["turned_down"]["changes"][0];
         assert_eq!(no["suggested"], "The launch is in May.");
-        assert_eq!(no["why"], "May is only the backup.");
         assert!(no["day"].is_string(), "{no}");
         assert!(value["turned_down"]["note"]
             .as_str()
             .unwrap()
-            .contains("Do not suggest the same again"));
+            .contains("Do not suggest or write the same again"));
     }
 
     /// A page with nothing to report keeps the old shape: no `basis`, no

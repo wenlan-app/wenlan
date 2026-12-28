@@ -235,9 +235,6 @@ pub struct TurnedDownChange {
     pub sentence: String,
     /// What was suggested; empty suggested taking the sentence out.
     pub suggested: String,
-    /// The person's own reason, when they gave one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub why: Option<String>,
     /// When the person said no, in Unix seconds.
     pub ts: i64,
 }

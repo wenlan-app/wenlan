@@ -241,8 +241,8 @@ async fn ux_who_16_a_suggestion_the_person_said_no_to_is_told_until_the_sentence
         reason: Some(WeakReason::Unsupported),
         expected_version: Some(page.version),
     };
-    let told = |changes: Vec<TurnedDownChange>| -> Vec<(String, String, Option<String>)> {
-        let tell = |c: TurnedDownChange| (c.sentence, c.suggested, c.why);
+    let told = |changes: Vec<TurnedDownChange>| -> Vec<(String, String)> {
+        let tell = |c: TurnedDownChange| (c.sentence, c.suggested);
         changes.into_iter().map(tell).collect()
     };
 
@@ -250,7 +250,7 @@ async fn ux_who_16_a_suggestion_the_person_said_no_to_is_told_until_the_sentence
         .await
         .unwrap();
     assert!(turned_down(&db, "p").await.unwrap().is_empty(), "it waits");
-    reject_sentence_proposal(&db, "p", &first.id, Some("I meant it"))
+    reject_sentence_proposal(&db, "p", &first.id, None)
         .await
         .unwrap();
     // A second one, and the first one again: each is told once, newest first.
@@ -265,13 +265,8 @@ async fn ux_who_16_a_suggestion_the_person_said_no_to_is_told_until_the_sentence
     assert_eq!(
         told(turned_down(&db, "p").await.unwrap()),
         [
-            // The reason given the first time stands.
-            (
-                line.into(),
-                "I like both.".into(),
-                Some("I meant it".into())
-            ),
-            (line.into(), String::new(), None),
+            (line.into(), "I like both.".into()),
+            (line.into(), String::new()),
         ]
     );
 
