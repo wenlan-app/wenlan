@@ -13,7 +13,7 @@ export default function SourceDialog({title,lead,onClose,children}:{title:string
     const trigger=document.activeElement instanceof HTMLElement?document.activeElement:null;
     const controls=()=>Array.from(ref.current?.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled),[tabindex="0"]')??[])
       .sort((left,right)=>left.compareDocumentPosition(right)&Node.DOCUMENT_POSITION_FOLLOWING?-1:1);
-    controls()[0]?.focus();
+    (ref.current?.querySelector<HTMLElement>('[data-autofocus]')??controls()[0])?.focus();
     const key=(e:KeyboardEvent)=>{
       // A question asked in place inside the dialog (InlineConfirm) takes its own Escape: it cancels the question, not the dialog.
       if(e.key==='Escape'&&e.target instanceof Element&&e.target.closest('[data-own-escape]'))return;

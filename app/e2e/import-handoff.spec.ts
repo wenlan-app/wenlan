@@ -164,7 +164,7 @@ test("an import hands background work to Activity after returning to the workspa
   await page.locator(".memory-sidebar").getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("button", { name: "Sources", exact: true }).click();
   await page.getByRole("button", { name: /^Add (your first )?source/ }).first().click();
-  await page.getByRole("button", { name: /^Past AI chats/ }).click();
+  await page.getByRole("button", { name: "Get your past ChatGPT or Claude chats" }).click();
   await page.getByTestId("source-chats-quick").click();
 
   await page

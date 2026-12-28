@@ -31,7 +31,7 @@ export function useExampleWikiSwitch() {
  */
 export function ExampleWikiBanner({ onLeave, areaRef }: {
   /** Leaves the example. The workspace owns the switch: it saves both editor
-   *  groups first, and `startOwn` opens "Add your material" on the way back. */
+   *  groups first, and `startOwn` opens "Add to Wenlan" on the way back. */
   readonly onLeave: (startOwn: boolean) => void;
   readonly areaRef: RefObject<HTMLElement | null>;
 }) {

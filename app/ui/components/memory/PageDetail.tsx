@@ -47,9 +47,6 @@ import {
   pageReviewSupported,
   parseEntityGuardError,
   markPageBasis,
-  fetchWebpage,
-  ingestWebpage,
-  deleteFileChunks,
   getChunks,
   listIndexedFiles,
   type Entity,
@@ -140,8 +137,8 @@ import type { LinkCompletionNote } from "./editor/wikiLinkCompletion";
 import type { PastedSourceSaved } from "./editor/sourcePaste";
 import { sourceLinkCardMount, sourceLinkIconMount, type SourceLinkIconActions } from "./editor/sourceLinkIcon";
 import { sourceLinkKey } from "./editor/sourceLinkKey";
-import { SHARE_PREVIEW_APPS, sharePreview as readSharePreview, sharePreviewTitle } from "./sources/sharePreview";
-import { getSourceAppFromUrl, sourceAppName, sourceHandleFromUrl, sourceLinkKind, type SourceApp } from "./sources/sourcePresentation";
+import { forgetLink, saveLink } from "./sources/saveLink";
+import { getSourceAppFromUrl, type SourceApp } from "./sources/sourcePresentation";
 import { linkCompletionText, pageTitleKey, trimLikeDaemon } from "./editor/pageTitleKey";
 import { loadAllLinkCandidates, linkNotesFor } from "./page/linkCandidates";
 import { leadingMarkdownH1, leadingMarkdownH1MatchesTitle, withoutLeadingTitleH1 } from "./editor/pageEditorPresentation";
@@ -335,8 +332,6 @@ function handleMenuKeyDown(
   items[nextIndex]?.focus();
 }
 
-/** Sites that show the daemon a sign-in page instead of the post or document. */
-const SIGN_IN_APPS: ReadonlySet<SourceApp> = new Set(["gmail", "slack", "x", "threads", "instagram", "xiaohongshu"]);
 const PRIVATE_APPS: ReadonlySet<SourceApp> = new Set(["gmail", "slack"]);
 // A note above an article about other pages, as Wikipedia puts first.
 const HATNOTE = /redirects here|^for other uses|^this article is about|^not to be confused with/i;
@@ -2681,77 +2676,16 @@ export default function PageDetail({
       if (!ok && mountedRef.current && activePageIdRef.current === originPageId) setActionErrorMessage(t("noteBasis.markFailed"));
     });
   };
-  // A pasted link saved as a source, into this page's Space. Sites that need
-  // a sign-in show the daemon a login screen, so only their link and a name
-  // are kept; so is a page that could not be read.
+  // A pasted link saved as a source, into this page's Space.
   const savePastedSource = async (url: string, label?: string): Promise<PastedSourceSaved> => {
-    const app = getSourceAppFromUrl(url);
-    const signIn = app !== null && SIGN_IN_APPS.has(app);
-    const sharePreview = app !== null && SHARE_PREVIEW_APPS.has(app);
-    let title = "";
-    let content = "";
-    if (!signIn || sharePreview) {
-      try {
-        const fetched = await fetchWebpage(url);
-        if (sharePreview && app) {
-          // Only what the site gives link previews; the rest is its sign-in wall.
-          const preview = readSharePreview(app, fetched);
-          if (preview) {
-            const short = sharePreviewTitle(preview.text);
-            title = preview.who ? t("sourcePaste.previewTitle", { who: preview.who, text: short }) : short;
-            content = preview.who ? t("sourcePaste.previewTitle", { who: preview.who, text: preview.text }) : preview.text;
-          }
-        } else if (app === "youtube") {
-          // YouTube can give a video another video's description, so only its
-          // name and channel are kept.
-          const name = fetched.title.trim().replace(/\s+-\s+YouTube$/, "");
-          const author = fetched.author?.trim();
-          if (name && name !== "YouTube") {
-            title = author && !name.toLowerCase().includes(author.toLowerCase())
-              ? t("sourcePaste.videoByTitle", { title: name, author })
-              : name;
-            content = title;
-          }
-        } else {
-          title = fetched.title.trim();
-          content = fetched.content.trim();
-        }
-      } catch {
-        // Saved as a link below.
-      }
-    }
-    const linkOnly = signIn && !content;
-    const handle = sourceHandleFromUrl(url);
-    const kind = sourceLinkKind(url);
-    const appName = app ? sourceAppName(app, i18n.language) : "";
-    const fallbackTitle = app
-      ? handle
-        ? t("sourcePaste.accountTitle", { app: appName, handle })
-        : t(kind ? `sourcePaste.${kind}Title` : "sourcePaste.linkTitle", { app: appName })
-      // Site and path, so two unreadable pages of one site are told apart.
-      : (() => {
-        try {
-          const parsed = new URL(url);
-          return `${parsed.hostname.replace(/^www\./, "")}${parsed.pathname.replace(/\/+$/, "")}`.slice(0, 80);
-        } catch {
-          return url;
-        }
-      })();
-    let created = true;
-    try {
-      await ingestWebpage({ url, title: title || label || fallbackTitle, content: content || url, create_only: true, space: page.space ?? null });
-    } catch (error) {
-      // Saved before: that copy is the source, and stays when the link goes.
-      if ((error instanceof Error ? error.message : error) !== "WEBPAGE_ALREADY_EXISTS") throw error;
-      created = false;
-    }
+    const saved = await saveLink(url, { label, space: page.space ?? null, t, language: i18n.language });
     void queryClient.invalidateQueries({ queryKey: ["indexedFiles"] });
     return {
-      title: title || label || fallbackTitle,
-      linkOnly: linkOnly ? "signIn" : content ? undefined : "unreadable",
+      title: saved.title,
+      linkOnly: saved.linkOnly,
       // Deleting the link deletes the source, unless it was saved before.
-      remove: created ? async () => {
-        await deleteFileChunks("webpage", url);
+      remove: saved.created ? async () => {
+        await forgetLink(url);
         void queryClient.invalidateQueries({ queryKey: ["indexedFiles"] });
       } : undefined,
     };

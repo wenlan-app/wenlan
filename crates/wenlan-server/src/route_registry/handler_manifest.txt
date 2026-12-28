@@ -70,6 +70,8 @@ main|get|/api/pages/recent-changes|wenlan_server::routes::handle_recent_page_cha
 main|get|/api/pages/{id}|wenlan_server::page_routes::handle_get_page
 main|get|/api/pages/{id}/basis/{basis_id}/diff|wenlan_server::page_basis_routes::handle_basis_diff
 main|post|/api/attachments/upload|wenlan_server::file_bytes::handle_upload_attachment
+main|post|/api/uploads|wenlan_server::file_bytes::handle_upload_document
+main|delete|/api/uploads|wenlan_server::file_bytes::handle_delete_upload
 main|get|/api/attachments/file|wenlan_server::file_bytes::handle_attachment_file
 main|get|/api/attachments/resolve|wenlan_server::knowledge_routes::handle_resolve_embed
 main|get|/api/pages/{id}/original|wenlan_server::original_routes::handle_get_page_original

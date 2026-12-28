@@ -41,7 +41,7 @@ describe("Settings page chat import section", () => {
     ).toBeInTheDocument();
   });
 
-  it("Settings → Sources has no separate memory or chat import blocks; everything comes in through Add your material", () => {
+  it("Settings → Sources has no separate memory or chat import blocks; everything comes in through Add to Wenlan", () => {
     render(<SourcesSection />);
 
     expect(screen.queryByRole("button", { name: "Paste or import" })).toBeNull();

@@ -1681,6 +1681,10 @@ pub struct FetchWebpageResponse {
     /// Who made the page, such as an article's byline or a video's channel.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author: Option<String>,
+    /// The site sent the reader to a sign-in page, so `title` and `content`
+    /// are that page's, not the one asked for.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sign_in: bool,
     pub untrusted: bool,
 }
 
@@ -3474,6 +3478,17 @@ pub struct FolderCheckResponse {
     pub is_dir: bool,
     pub path: Option<String>,
     pub readable: bool,
+    /// The kind of notes folder it is, when it is one Wenlan knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes_app: Option<NotesApp>,
+}
+
+/// Whose notes a folder holds. A folder that is both is Obsidian's.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum NotesApp {
+    Obsidian,
+    Logseq,
 }
 
 #[cfg(test)]

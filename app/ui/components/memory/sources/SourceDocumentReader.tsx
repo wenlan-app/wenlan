@@ -97,7 +97,7 @@ export function SourceDocumentReader({ file, space, onReady, onRegisterFlush, fr
   </div>;
 }
 
-/** A file the person added with "Add your material" can be deleted from its
+/** A file the person added with "Add to Wenlan" can be deleted from its
  *  details; a document from one of their own folders cannot (Wenlan never
  *  deletes their files). */
 function DeleteUploadedFile({ file, onDeleted }: { file: IndexedFileInfo; onDeleted?: () => void }) {

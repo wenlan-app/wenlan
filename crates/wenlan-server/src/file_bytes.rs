@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Files as bytes, for the web app: a browser has a file, never its path.
-//! The same steps by path are in `knowledge_routes` and `import_routes`.
+//! The same steps by path are in `knowledge_routes` and `import_routes`; the
+//! desktop app stages files by path itself (`sources::uploads`).
 
 use crate::error::ServerError;
 use crate::knowledge_routes::{find_embed, handle_attach_file, ResolveEmbedQuery};
@@ -14,6 +15,7 @@ use axum::{
 };
 use futures::StreamExt;
 use tokio::io::AsyncWriteExt;
+use wenlan_core::sources::uploads;
 use wenlan_types::import::{ImportChatExportRequest, ImportChatExportResponse};
 use wenlan_types::requests::AttachFileRequest;
 use wenlan_types::responses::AttachFileResponse;
@@ -25,6 +27,10 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
         .route(
             "/api/import/chat-export/upload",
             post(handle_upload_chat_export),
+        )
+        .route(
+            "/api/uploads",
+            post(handle_upload_document).delete(handle_delete_upload),
         )
 }
 
@@ -116,6 +122,87 @@ pub async fn handle_upload_chat_export(
     .await
 }
 
+/// One upload is staged at a time, so two files with one name both stay.
+static STAGING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Uploads are the person's own and are filed in no Space.
+fn refuse_other_than_person(
+    headers: &axum::http::HeaderMap,
+    space: &crate::space_header::SpaceHeader,
+) -> Result<(), ServerError> {
+    if space.0.is_none() && crate::memory_routes::caller_is_person(headers) {
+        return Ok(());
+    }
+    Err(ServerError::ValidationError(
+        "Only you can add or delete files here. Open Wenlan with `wenlan open` in your own terminal.".into(),
+    ))
+}
+
+/// POST /api/uploads?name=
+///
+/// Keep one dropped document (or a zip of them) in Wenlan's uploads folder,
+/// which the scheduler reads like any connected folder. Says what came in,
+/// what was there already, and what was left out and why.
+pub async fn handle_upload_document(
+    State(state): State<SharedState>,
+    headers: axum::http::HeaderMap,
+    space: crate::space_header::SpaceHeader,
+    Query(query): Query<UploadQuery>,
+    body: Body,
+) -> Result<Json<uploads::UploadOutcome>, ServerError> {
+    refuse_other_than_person(&headers, &space)?;
+    let max = crate::import_routes::MAX_IMPORT_ZIP_SIZE;
+    let (folder, path) = receive(body, &query.name, max).await?;
+    let _one = STAGING.lock().await;
+    let dir = uploads::uploads_dir();
+    let staging = dir.clone();
+    let outcome = tokio::task::spawn_blocking(move || {
+        let _folder = folder;
+        uploads::stage_uploads(&staging, &[path.into()])
+    })
+    .await
+    .map_err(|e| ServerError::Internal(e.to_string()))?
+    .map_err(|e| ServerError::Internal(e.to_string()))?;
+    if !outcome.added.is_empty() || !outcome.already.is_empty() {
+        crate::source_routes::ensure_uploads_source(state, &dir).await?;
+    }
+    Ok(Json(outcome))
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct DeleteUploadQuery {
+    /// The file, as `UploadOutcome::paths` names it.
+    pub path: String,
+}
+
+/// DELETE /api/uploads?path=
+///
+/// Delete one uploaded file and its text. Only a file inside the uploads
+/// folder can go; the person's own folders are never touched.
+pub async fn handle_delete_upload(
+    State(state): State<SharedState>,
+    headers: axum::http::HeaderMap,
+    space: crate::space_header::SpaceHeader,
+    Query(query): Query<DeleteUploadQuery>,
+) -> Result<Json<wenlan_types::responses::DeleteResponse>, ServerError> {
+    refuse_other_than_person(&headers, &space)?;
+    let _one = STAGING.lock().await;
+    let dir = uploads::uploads_dir();
+    let file = dir.join(&query.path);
+    uploads::remove_upload(&dir, &file).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => ServerError::NotFound("This file is already gone.".into()),
+        std::io::ErrorKind::PermissionDenied => ServerError::ValidationError(e.to_string()),
+        _ => ServerError::Internal(e.to_string()),
+    })?;
+    let source = crate::source_routes::ensure_uploads_source(state.clone(), &dir).await?;
+    // Its text leaves with it: the sync drops what the folder no longer holds.
+    let _ = crate::source_routes::handle_sync_source(State(state), axum::extract::Path(source.id))
+        .await?;
+    Ok(Json(wenlan_types::responses::DeleteResponse {
+        deleted: true,
+    }))
+}
+
 /// GET /api/attachments/file?name=[&page_id=]
 ///
 /// The bytes of the image, video or sound `GET /api/attachments/resolve` finds,
@@ -178,3 +265,7 @@ fn content_type(path: &std::path::Path) -> Option<&'static str> {
     }
     wenlan_core::page_files::media_type(path.to_str()?)
 }
+
+#[cfg(test)]
+#[path = "file_bytes_uploads_test.rs"]
+mod uploads_test;
