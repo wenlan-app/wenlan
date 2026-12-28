@@ -853,7 +853,9 @@ pub(crate) fn claim_support(
     chunks: &MemoryChunks,
 ) -> (bool, &'static str, Vec<f64>, Vec<bool>) {
     let refs = sources.iter().collect::<Vec<_>>();
-    let (verified, scope, claim) = if bounded_support(sentence, &refs, chunks) >= 0.5 {
+    let (verified, scope, claim) = if gives_another_value(sentence, &refs, chunks) {
+        (false, "sentence", sentence)
+    } else if bounded_support(sentence, &refs, chunks) >= 0.5 {
         (true, "sentence", sentence)
     } else {
         (
@@ -1015,6 +1017,20 @@ fn bounded_support(claim: &str, sources: &[&NumberedSource], chunks: &MemoryChun
     ))
 }
 
+/// Whether the cited sources, read whole, give another value than the sentence
+/// does: shared words, and the paragraph around it, do not make up for that.
+fn gives_another_value(sentence: &str, sources: &[&NumberedSource], chunks: &MemoryChunks) -> bool {
+    let text = sources
+        .iter()
+        .flat_map(|source| match chunks.get(&source.locator) {
+            Some((_, rows)) => rows.iter().map(String::as_str).collect(),
+            None => vec![source.text.as_str()],
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    crate::citation_values::says_otherwise(sentence, &text)
+}
+
 /// Normalize raw LLM marker output: `[ 1 ]` -> `[1]`, `[1,3]` -> `[1][3]`.
 pub(crate) fn normalize_markers(body: &str) -> String {
     let normalized = RE_SPACED_MARKER.replace_all(body, "[$1]");
@@ -1137,19 +1153,22 @@ fn process_with_chunks(
         // enclosing paragraph — see the para_spans comment above.
         let marker_pos = group[0].1;
         let sentence_verified = bounded_support(sentence, &claim_sources, chunks) >= 0.5;
-        let (claim_verified, scope, claim_text) = if sentence_verified {
-            (true, "sentence", sentence)
-        } else {
-            let (p_start, p_end) = para_spans
-                .iter()
-                .rev()
-                .find(|p| p.0 <= marker_pos)
-                .copied()
-                .unwrap_or((0, bare_body.len()));
-            let paragraph = bare_body[p_start..p_end].trim();
-            let para_verified = bounded_support(paragraph, &claim_sources, chunks) >= 0.5;
-            (para_verified, "paragraph", paragraph)
-        };
+        let (claim_verified, scope, claim_text) =
+            if gives_another_value(sentence, &claim_sources, chunks) {
+                (false, "sentence", sentence)
+            } else if sentence_verified {
+                (true, "sentence", sentence)
+            } else {
+                let (p_start, p_end) = para_spans
+                    .iter()
+                    .rev()
+                    .find(|p| p.0 <= marker_pos)
+                    .copied()
+                    .unwrap_or((0, bare_body.len()));
+                let paragraph = bare_body[p_start..p_end].trim();
+                let para_verified = bounded_support(paragraph, &claim_sources, chunks) >= 0.5;
+                (para_verified, "paragraph", paragraph)
+            };
         let records = record_support(claim_text, &claim_sources, claim_verified, chunks);
         let mut record = records.iter();
 
@@ -3201,6 +3220,25 @@ mod tests {
                 text: "FastEmbed uses BGE-Base embeddings with 768 dimensions".into(),
             },
         ]
+    }
+
+    /// The words are the source's, the value is not, and the rest of the
+    /// paragraph does not make up for it.
+    #[test]
+    fn ux_who_11_the_same_words_with_another_value_are_not_confirmed() {
+        let body = "The daemon binds to port 8787 by default. [1] The daemon binds by default.";
+        let (_, cites, _) = process_citation_output(body, &srcs());
+        assert_eq!(cites[0].status, "unverified");
+        let right = body.replace("8787", "7878");
+        let (_, cites, _) = process_citation_output(&right, &srcs());
+        assert_eq!(cites[0].status, "verified");
+        let (ok, ..) = claim_support(
+            "The daemon binds to port 8787 by default.",
+            body,
+            &srcs()[..1],
+            &MemoryChunks::default(),
+        );
+        assert!(!ok);
     }
 
     #[test]

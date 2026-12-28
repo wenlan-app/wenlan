@@ -20,6 +20,7 @@ pub mod cache;
 pub mod chat_check;
 pub mod chat_import;
 pub mod chunker;
+mod citation_values;
 pub mod citations;
 pub mod claim_judge;
 pub mod classify;

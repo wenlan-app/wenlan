@@ -802,7 +802,9 @@ and wait for evidence that people need them.
   sentence is still saved, and the page shows it with a visible amber "?"
   beside its number ([2?]), in reading and editing, and says in words "not
   confirmed by its source" everywhere. Not-yet-checked and historical citations
-  get no "?".
+  get no "?". A sentence in its source's own words that gives another month,
+  day, number or "not" is not supported either. Test (that last part)
+  `ux_who_11_the_same_words_with_another_value_are_not_confirmed`.
   "source checked" is said only after a model read the source and Wenlan found
   the quoted words in it; sharing words with the source is "not checked yet",
   because the opposite sentence shares them too. A model that does not find a
