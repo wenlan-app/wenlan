@@ -5509,6 +5509,7 @@ mod tests {
 
         // The person sees the lines; an AI tool that reads the list does not.
         let mut queue = local_queue(&f.setup).unwrap();
+        queue.own_permissions = own_permission_lines(&f.setup.load().unwrap().unwrap());
         assert_eq!(queue.own_permissions.len(), 3);
         super::super::review_list::for_an_ai_tool(&mut queue);
         assert!(queue.own_permissions.is_empty());
