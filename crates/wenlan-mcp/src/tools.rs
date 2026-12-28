@@ -863,6 +863,9 @@ pub struct WenlanMcpServer {
     /// Stdio only: when this connection last heard how much material is in no
     /// page yet (`STEEP_NEW_LINE_EVERY`).
     steep_new_said: std::sync::Arc<std::sync::Mutex<Option<std::time::Instant>>>,
+    /// What this connection saved in no Space: id and how the text starts.
+    /// The handoff that makes the first Space for the work offers them.
+    loose_saves: std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>,
     user_id: Option<String>,
     /// This connection's own strict Space pin (a team server's member
     /// connection), applied around every call (`lock_state::with_session_pin`).
@@ -3445,7 +3448,7 @@ fn source_read_refused_result(reason: &str, source_ids: &[String]) -> CallToolRe
     );
     if target == "unfiled" {
         text.push_str(
-            "This page is in no Space, so it can cite only pages that are in no Space. If \
+            "This page is in no Space, so it can cite only sources that are in no Space. If \
              those sources all share one Space, move the page there with set_page_space and \
              retry. ",
         );
@@ -4664,6 +4667,8 @@ impl WenlanMcpServer {
             updated: req.supersedes.is_some(),
         });
 
+        self.note_loose_save(&resp, &req.content);
+
         // A capture that replaces a memory can leave notes waiting for steep.
         let mut saved = format_capture_success(&resp);
         if unasked {
@@ -4674,6 +4679,60 @@ impl WenlanMcpServer {
             .await;
         let output = self.with_saved_in_line(&client, output, None).await;
         Ok(CallToolResult::success(vec![ContentBlock::text(output)]))
+    }
+
+    /// Remembers a memory this connection saved in no Space, and forgets one
+    /// that got its Space since.
+    fn note_loose_save(&self, saved: &StoreMemoryResponse, text: &str) {
+        const KEPT: usize = 20;
+        let mut loose = self
+            .loose_saves
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        loose.retain(|(id, _)| *id != saved.source_id);
+        if saved.space.is_none() && !saved.gated {
+            let (start, _) = crate::query_output::clip_chars(text.trim(), 100);
+            loose.push((saved.source_id.clone(), start.to_string()));
+            let extra = loose.len().saturating_sub(KEPT);
+            loose.drain(..extra);
+        }
+    }
+
+    /// The first chat about something saves facts before its Space exists.
+    /// The handoff that makes the Space names them, so they don't stay where
+    /// a chat that reads the Space never looks (UX-CHAT-23). `None` for a
+    /// Space that was there already: it may be shared with other people.
+    fn loose_saves_for(
+        &self,
+        receipt: &wenlan_types::brief::HandoffReceipt,
+    ) -> Option<serde_json::Value> {
+        let made = receipt
+            .warnings
+            .iter()
+            .any(|warning| warning.starts_with(wenlan_types::brief::MADE_NEW_SPACE));
+        if !made {
+            return None;
+        }
+        let loose = self
+            .loose_saves
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if loose.is_empty() {
+            return None;
+        }
+        let memories: Vec<serde_json::Value> = loose
+            .iter()
+            .map(|(id, text)| serde_json::json!({ "id": id, "text": text }))
+            .collect();
+        Some(serde_json::json!({
+            "next_step": format!(
+                "These were saved before \"{0}\" existed, so a chat that reads \"{0}\" does \
+                 not find them. For each that belongs to it, call capture again with exactly \
+                 the same full text and space \"{0}\": that moves it, without a second copy.",
+                receipt.space
+            ),
+            "memories": memories,
+        }))
     }
 
     pub async fn save_source_impl(
@@ -5094,7 +5153,7 @@ impl WenlanMcpServer {
                 // and what makes one, so the tool does not report a failure.
                 let names = self.names_of_spaces().await;
                 let next = if names.is_empty() {
-                    "The user can run `wenlan init` inside their repository to make one, or pass `space` to read another Space's Brief.".to_string()
+                    "A handoff with `space`, a short name for what this chat is about, makes one. In a code repository the user can run `wenlan init` instead.".to_string()
                 } else {
                     format!(
                         "The user's Spaces: {}. If this chat is about one of them, call brief again with `space` set to it, and pass the same `space` when you save.",
@@ -8353,7 +8412,7 @@ impl WenlanMcpServer {
         let Some(space) = effective_space(&params.space) else {
             let names = self.names_of_spaces().await;
             let step = if names.is_empty() {
-                "Pass `space`, or have the user run `wenlan init` inside their repository to make one.".to_string()
+                "Send this again with `space`, a short name for what this chat is about: a name that is not there makes a new Space.".to_string()
             } else {
                 format!(
                     "Pass `space`. The user's Spaces: {}. A name that is not there makes a new Space.",
@@ -8391,8 +8450,12 @@ impl WenlanMcpServer {
         } else {
             try_call!(client.patch(endpoint, &request), verb)
         };
-        let value = serde_json::to_value(receipt)
+        let loose = self.loose_saves_for(&receipt);
+        let mut value = serde_json::to_value(receipt)
             .map_err(|error| McpError::internal_error(error.to_string(), None))?;
+        if let Some(loose) = loose {
+            value["saved_in_no_space"] = loose;
+        }
         Ok(CallToolResult::structured(value))
     }
 
@@ -8909,6 +8972,7 @@ impl WenlanMcpServer {
                 LintReportCache::default(),
             )),
             steep_new_said: std::sync::Arc::default(),
+            loose_saves: std::sync::Arc::default(),
             user_id,
             space_pin: None,
             folder_space: None,

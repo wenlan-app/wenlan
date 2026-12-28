@@ -629,10 +629,11 @@ impl MemoryDB {
                 .map_err(|error| WenlanError::VectorDb(format!("brief create space: {error}")))?;
                 // A mistyped name lands here too, so the receipt says it.
                 warnings.push(format!(
-                    "Made a new Space \"{0}\", because none has that name. If you meant another \
+                    "{1} \"{0}\", because none has that name. If you meant another \
                      one, send this again as a new handoff with its exact name, and have \
                      \"{0}\" deleted.",
-                    request.space.trim()
+                    request.space.trim(),
+                    wenlan_types::brief::MADE_NEW_SPACE,
                 ));
                 (id, request.space.trim().to_string())
             }

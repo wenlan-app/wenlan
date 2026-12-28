@@ -3,6 +3,9 @@
 use crate::memory::SearchResult;
 use serde::{Deserialize, Serialize};
 
+/// How the warning of a handoff that made its Space begins.
+pub const MADE_NEW_SPACE: &str = "Made a new Space";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BriefItemState {
