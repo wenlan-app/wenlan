@@ -1785,6 +1785,19 @@ fn ux_chat_19_an_odd_line_never_breaks_the_saved_rules() {
             .unwrap();
         assert_eq!(shared(&f), before);
     }
+    // What a person could not see, and more lines than one Undo can hold, wait.
+    let f = adopted_fixture();
+    let before = shared(&f);
+    let many: String = (0..2_001).map(|i| format!("Line {i}.\n")).collect();
+    for odd in ["Clear\u{1b}[2K the line.\n", "Go\rback.\n", many.as_str()] {
+        waits_because(&ai_apply(&f, &ai_edit(&f, format!("{before}{odd}"))));
+        assert_eq!(shared(&f), before);
+    }
+    // A record the next read would refuse is never written.
+    let mut saved = manifest(&f);
+    saved.auto_undone.insert("two\nlines".into());
+    assert!(f.setup.save(&saved).is_err());
+    assert_eq!(shared(&f), before);
 }
 
 fn ai_edit(f: &Fixture, text: String) -> wenlan_types::personal_rules::PersonalRulePlan {

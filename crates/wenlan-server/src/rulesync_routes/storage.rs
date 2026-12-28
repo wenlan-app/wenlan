@@ -645,8 +645,8 @@ fn check_saved_rules_and_skills(manifest: &Manifest) -> Result<()> {
 }
 
 pub(super) fn save_manifest(root: &FileRoot, manifest: &Manifest) -> Result<()> {
-    // What the next read would refuse is never written: that would leave
-    // every saved rule unreadable instead of failing this one change.
+    // A rule record the next read would refuse is never written: that would
+    // leave every saved rule unreadable instead of failing this one change.
     super::personal_rules::validate_personal_metadata(manifest)?;
     let mut saved = BTreeSet::new();
     let mut added_blob = false;

@@ -2965,8 +2965,8 @@ pub(super) fn validate_personal_metadata(manifest: &Manifest) -> Result<()> {
         "Invalid saved rule changes."
     );
     let plain = |text: &str| text.len() <= 4_000 && !text.chars().any(char::is_control);
-    // A rule's own words: a tab or a very long line is a rule like any other,
-    // and refusing it here would leave all saved rules unreadable.
+    // A rule's own words: a tab or a very long line is a rule like any other.
+    // Refusing one already saved would leave all saved rules unreadable.
     let one_line = |text: &str| !text.contains('\n');
     let mut change_ids = BTreeSet::new();
     for change in &manifest.auto_changes {
@@ -2977,7 +2977,7 @@ pub(super) fn validate_personal_metadata(manifest: &Manifest) -> Result<()> {
                     .bytes()
                     .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
                 && change_ids.insert(&change.id)
-                && change.lines.len() <= 2_000
+                && change.lines.len() <= applied::MOST_LINES_KEPT
                 && change.skipped_tools.iter().all(|tool| plain(tool))
                 && change.lines.iter().all(|line| {
                     one_line(&line.text)
