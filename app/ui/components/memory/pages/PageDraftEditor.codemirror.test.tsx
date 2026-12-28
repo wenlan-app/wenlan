@@ -339,14 +339,14 @@ it("never saves over what another window wrote when leaving right after it", asy
 
 it("opens the ordinary page once a refused name is corrected", async () => {
   const { body, id, onPublished, page, publish } = await publishing();
-  vi.mocked(renamePage).mockRejectedValueOnce(Object.assign(new Error("taken"), { code: "page_title_conflict" }))
+  vi.mocked(renamePage).mockRejectedValueOnce(new Error("active page title already exists"))
     .mockResolvedValue({ id, title: "Garden plan 2027", version: 3 });
   vi.mocked(getPage).mockResolvedValue({ ...page, title: "Garden plan 2027", version: 3 });
   typeTitle("Taken");
   await publish();
   await pause();
   expect(onPublished).not.toHaveBeenCalled();
-  expect(screen.getByRole("alert")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Rename page" })).toBeVisible();
   typeTitle("Garden plan 2027");
   body.focus();
   await pause();
