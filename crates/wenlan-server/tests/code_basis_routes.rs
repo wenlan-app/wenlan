@@ -997,13 +997,13 @@ async fn a_locked_page_that_keeps_its_text_records_no_code_basis() {
     .await;
     assert!(db.set_page_review_required(&page, true).await.unwrap());
 
-    // Only changes a sentence the page has: nothing lands, no card.
+    // The same text again: nothing lands, no card.
     let (status, body) = call(
         &router,
         Method::PUT,
         &format!("/api/pages/{page}"),
         Some(json!({
-            "content": "Replacement text.",
+            "content": "Original text.",
             "source_memory_ids": [],
             "expected_version": 1,
             "code_basis": [repo.span("a.rs", 1, 5)],

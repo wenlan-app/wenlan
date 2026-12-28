@@ -334,31 +334,32 @@ pub async fn locked_write_only_changes_sentences(
     new_content: &str,
 ) -> Result<bool, WenlanError> {
     let (plan, _) = sentence_gate(db, page, new_content).await?;
-    Ok(only_changes_sentences(page, plan.as_ref(), new_content))
-}
-
-/// The same for a change an AI tool makes in a chat: true only when no
-/// change would be dropped. A page the person locked waits for their yes
-/// whatever changes, so one with a rewording waits as a whole-page card.
-pub async fn locked_write_is_all_suggestions(
-    db: &MemoryDB,
-    page: &Page,
-    new_content: &str,
-) -> Result<bool, WenlanError> {
-    let (plan, _) = sentence_gate(db, page, new_content).await?;
-    Ok(plan.as_ref().is_none_or(|plan| plan.dropped.is_empty())
-        && only_changes_sentences(page, plan.as_ref(), new_content))
-}
-
-fn only_changes_sentences(page: &Page, plan: Option<&GatePlan>, new_content: &str) -> bool {
-    let landing = plan.map_or(new_content, |plan| plan.content.as_str());
+    let landing = plan
+        .as_ref()
+        .map_or(new_content, |plan| plan.content.as_str());
     let norms = |body: &str| -> Vec<String> {
         authorship::sentence_units(body)
             .into_iter()
             .map(|unit| unit.norm)
             .collect()
     };
-    norms(landing) == norms(&page.content)
+    Ok(norms(landing) == norms(&page.content))
+}
+
+/// Would `new_content` leave the locked page as it is, with every change
+/// waiting as a sentence proposal? What an AI tool writes to a locked page
+/// waits for the person whatever changes, so any other write (a rewording, a
+/// sign outside the sentences) waits as a whole-page card.
+pub async fn locked_write_is_all_suggestions(
+    db: &MemoryDB,
+    page: &Page,
+    new_content: &str,
+) -> Result<bool, WenlanError> {
+    let (plan, _) = sentence_gate(db, page, new_content).await?;
+    let (landing, dropped) = plan.as_ref().map_or((new_content, false), |plan| {
+        (plan.content.as_str(), !plan.dropped.is_empty())
+    });
+    Ok(!dropped && landing.trim_end() == page.content.trim_end())
 }
 
 /// Would a machine write of `new_content` change or drop a sentence that is

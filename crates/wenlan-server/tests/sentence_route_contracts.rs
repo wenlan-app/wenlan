@@ -865,7 +865,7 @@ async fn ux_chat_24_a_rewording_of_a_locked_page_waits_for_the_person() {
     let _guard = data_dir_lock().lock().await;
     let _vault = ScratchVault::new();
     let (router, _tmp, db) = common::test_app_no_gate().await;
-    let text = "We launch the app on March 3. Anna writes the post.";
+    let text = "We launch the app on March 3. Anna writes the post. ✅";
     let id = common::create_page_fixture(&db, "Plan", text, None, &[], "authored").await;
     let uri = format!("/api/pages/{id}");
     let lock = format!("{uri}/review-required");
@@ -873,13 +873,18 @@ async fn ux_chat_24_a_rewording_of_a_locked_page_waits_for_the_person() {
     let (status, body) = call(&router, Method::PUT, &lock, required, Caller::Person).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let version = db.get_page(&id).await.unwrap().unwrap().version;
-    let write = Some(json!({
-        "content": text.replace("March 3", "April 14"),
-        "source_memory_ids": [],
-        "expected_version": version,
-    }));
-    let (status, body) = call(&router, Method::PUT, &uri, write, Caller::Agent("x")).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["gated"], json!(true), "{body}");
-    assert_eq!(db.get_page(&id).await.unwrap().unwrap().content, text);
+    for content in [
+        text.replace("March 3", "April 14"),
+        text.replace('✅', "❌"),
+    ] {
+        let write = Some(json!({
+            "content": content,
+            "source_memory_ids": [],
+            "expected_version": version,
+        }));
+        let (status, body) = call(&router, Method::PUT, &uri, write, Caller::Agent("x")).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["gated"], json!(true), "{body}");
+        assert_eq!(db.get_page(&id).await.unwrap().unwrap().content, text);
+    }
 }

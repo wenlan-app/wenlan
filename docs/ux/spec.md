@@ -727,7 +727,8 @@ and wait for evidence that people need them.
   contradicts are touched (UX-HAND-7). Each page has one Lock switch, off by
   default; there is no "may edit directly" mode. The AI proposes a change to
   your sentence only when the facts changed: a source no longer supports it or
-  it has gone out of date. It never proposes a rewording. When you explicitly
+  it has gone out of date. It never proposes a rewording, except on a page
+  you locked (UX-CHAT-24). When you explicitly
   ask an AI tool to change or remove your sentence, the change lands directly:
   history lists it as asked by you, with your words, and restoring an earlier
   version undoes it. A restore is never refused because sources no longer back
@@ -1459,8 +1460,8 @@ and wait for evidence that people need them.
   pick "Yes" or "Not now", which is picked beforehand. A yes lands exactly what
   waited, once, as accepting it on the page does, and the AI tool says so:
   "Done. Both changes are on the page. The old version is in the page's
-  history." On a page you locked, every change an AI tool makes in a chat waits
-  for that yes, a rewording too; none is dropped.
+  history." On a page you locked, whatever your own AI tools change in its text
+  waits for that yes, a rewording too; none of it is dropped.
   "Not now" leaves it waiting on the page in Wenlan, and the AI tool
   does not ask again by itself. Only the box's answer counts, relayed only from
   Wenlan's own connection on this computer, with the risk named in UX-CHAT-17.
