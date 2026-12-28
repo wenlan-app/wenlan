@@ -77,7 +77,7 @@ impl IntoResponse for ServerError {
 
 /// What is wrong with this computer that explains `failure`, if anything.
 fn what_to_fix(failure: &str, pages: &std::path::Path) -> Option<(StatusCode, &'static str)> {
-    use wenlan_types::responses::{DISK_FULL, PAGES_FOLDER_LOCKED};
+    use wenlan_types::responses::{DISK_FULL, LIBRARY_LOCKED, PAGES_FOLDER_LOCKED};
     // The pages can be on another disk than the library.
     let no_room = if cfg!(windows) {
         "(os error 112)"
@@ -86,6 +86,10 @@ fn what_to_fix(failure: &str, pages: &std::path::Path) -> Option<(StatusCode, &'
     };
     if failure.contains(no_room) || wenlan_core::disk::is_full(&wenlan_core::config::data_root()) {
         return Some((StatusCode::INSUFFICIENT_STORAGE, DISK_FULL));
+    }
+    // A waiting note that meets this stays waiting: the note is fine.
+    if wenlan_types::responses::library_is_locked(failure) {
+        return Some((StatusCode::INTERNAL_SERVER_ERROR, LIBRARY_LOCKED));
     }
     // Any other failure has its own cause, whatever the pages folder takes.
     let refused = if cfg!(windows) {
@@ -241,6 +245,15 @@ mod tests {
         );
         assert!(what_to_fix("LLM not available for correction", locked).is_none());
         let open = tempfile::tempdir().unwrap();
+        // A note this meets is not at fault, so it is no refusal of it (4xx).
+        let library = "SQLite failure: `attempt to write a readonly database`";
+        assert_eq!(
+            what_to_fix(library, open.path()),
+            Some((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                wenlan_types::responses::LIBRARY_LOCKED
+            ))
+        );
         assert!(what_to_fix(refused, open.path()).is_none());
         // Pages on a full disk of their own.
         let no_room = "write_page: IO error: No space left on device (os error 28)";

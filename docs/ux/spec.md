@@ -6007,7 +6007,8 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
   names the command that starts a stopped Wenlan. When something cannot be
   saved or started because the disk is full, the terminal and the AI tools say
   the disk is full and to free some space; when Wenlan may not write in its
-  pages folder, they say that, and `wenlan doctor` names the folder. When
+  pages folder or its library, they say that, and `wenlan doctor` names the
+  folder; a start that fails says why. When
   Wenlan goes away before it answers a save, the terminal says it may not have
   been done. A proxy set in the environment never hides a Wenlan that runs
   here. A command other tools have and
