@@ -75,6 +75,10 @@ fn switch(change: impl FnOnce(&mut wenlan_core::config::Config)) {
 /// says how to take it back, and asks nobody once it is turned off.
 #[tokio::test]
 async fn ux_hand_9_a_conversation_corrects_only_what_a_decision_contradicts() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
     let dir = tempfile::tempdir().unwrap();
     let _data = DataDirGuard::new(dir.path());
     switch(|config| config.background_ai_enabled = Some(false));
