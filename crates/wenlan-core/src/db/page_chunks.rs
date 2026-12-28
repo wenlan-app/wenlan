@@ -101,6 +101,46 @@ fn heading_before(content: &str, byte_start: usize, chunk: &str) -> Option<Strin
     content[..end].lines().rev().find_map(as_heading)
 }
 
+/// A page's id and version with the rows to store for it.
+type PlannedPage = (String, i64, Vec<PageChunkRow>);
+
+/// Split each page into the rows to store, with the text each row is embedded
+/// from, in the same order.
+fn plan_page_chunks(
+    chunker: &crate::chunker::ChunkingEngine,
+    pages: &[(String, i64, String, String)],
+) -> (Vec<PlannedPage>, Vec<String>) {
+    let metadata = std::collections::HashMap::new();
+    let mut planned: Vec<PlannedPage> = Vec::new();
+    let mut texts: Vec<String> = Vec::new();
+    for (id, version, title, content) in pages {
+        let mut rows = Vec::new();
+        if !content.trim().is_empty() {
+            // A `.md` path selects the markdown strategy, the same one
+            // memory rows from Markdown files use.
+            let chunks = chunker.chunk(content, title, &format!("{id}.md"), &metadata);
+            for chunk in chunks {
+                if chunk.content.trim().is_empty() {
+                    continue;
+                }
+                let (start, end) = chunk.byte_range.unwrap_or((0, content.len()));
+                rows.push(PageChunkRow {
+                    index: rows.len(),
+                    heading: heading_before(content, start, &chunk.content),
+                    byte_start: i64::try_from(start).ok(),
+                    byte_end: i64::try_from(end).ok(),
+                    content: chunk.content,
+                });
+            }
+        }
+        for row in &rows {
+            texts.push(page_chunk_embedding_text(title, &row.content));
+        }
+        planned.push((id.clone(), *version, rows));
+    }
+    (planned, texts)
+}
+
 /// The text a page chunk is embedded from: the page title, then the chunk.
 pub(crate) fn page_chunk_embedding_text(title: &str, chunk: &str) -> String {
     if title.trim().is_empty() {
@@ -319,36 +359,13 @@ impl MemoryDB {
             return Ok(PageChunkBatch::default());
         }
 
-        let metadata = std::collections::HashMap::new();
-        let mut planned: Vec<(String, i64, Vec<PageChunkRow>)> = Vec::new();
-        let mut texts: Vec<String> = Vec::new();
-        for (id, version, title, content) in &pages {
-            let mut rows = Vec::new();
-            if !content.trim().is_empty() {
-                // A `.md` path selects the markdown strategy, the same one
-                // memory rows from Markdown files use.
-                let chunks = self
-                    .chunker
-                    .chunk(content, title, &format!("{id}.md"), &metadata);
-                for chunk in chunks {
-                    if chunk.content.trim().is_empty() {
-                        continue;
-                    }
-                    let (start, end) = chunk.byte_range.unwrap_or((0, content.len()));
-                    rows.push(PageChunkRow {
-                        index: rows.len(),
-                        heading: heading_before(content, start, &chunk.content),
-                        byte_start: i64::try_from(start).ok(),
-                        byte_end: i64::try_from(end).ok(),
-                        content: chunk.content,
-                    });
-                }
-            }
-            for row in &rows {
-                texts.push(page_chunk_embedding_text(title, &row.content));
-            }
-            planned.push((id.clone(), *version, rows));
-        }
+        // Splitting a long page is seconds of work with nothing to wait for, so
+        // it runs beside the threads that answer requests.
+        let chunker = self.chunker.clone();
+        let (planned, texts) =
+            tokio::task::spawn_blocking(move || plan_page_chunks(&chunker, &pages))
+                .await
+                .map_err(|e| WenlanError::VectorDb(format!("page chunk split: {e}")))?;
         let embeddings = self.generate_embeddings_by_length(texts).await?;
 
         let conn = self.conn.lock().await;
