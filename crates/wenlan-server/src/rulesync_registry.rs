@@ -13,6 +13,8 @@ use wenlan_types::{rulesync::RulesSyncReport, skill_registry::LocalSkill};
 mod saved_skills;
 #[cfg(test)]
 pub(crate) use saved_skills::ai_tool as skill_ai_tool;
+#[cfg(test)]
+pub(crate) use saved_skills::all_renderers;
 pub(crate) use saved_skills::remove_saved_source_in;
 pub(crate) use saved_skills::require_personal_scope;
 #[cfg(test)]

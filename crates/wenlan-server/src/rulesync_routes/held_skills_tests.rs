@@ -745,12 +745,22 @@ fn names(skills: &[HeldSkill]) -> Vec<(&str, HeldSkillStore)> {
 }
 
 fn read_one(skills: &[HeldSkill], name: &str, file: Option<&str>) -> Result<HeldSkillRead, String> {
+    read_as(skills, name, file, false)
+}
+
+fn read_as(
+    skills: &[HeldSkill],
+    name: &str,
+    file: Option<&str>,
+    person: bool,
+) -> Result<HeldSkillRead, String> {
     read_held(
         skills,
         HeldSkillReadRequest {
             name: name.into(),
             file: file.map(str::to_string),
         },
+        person,
     )
     .map_err(|error| match error {
         ServerError::ValidationError(text) => text,
@@ -1144,6 +1154,44 @@ fn held_skill_read_returns_skill_md_and_one_text_file_but_not_a_script() {
             "{refused}"
         );
         assert!(!refused.contains("echo"), "{refused}");
+    }
+}
+
+/// UX-SKILL-42: the person opens a skill longer than an AI tool is given, and
+/// one too long to show says so. A file that can run stays closed to both.
+#[test]
+fn ux_skill_42_the_person_opens_a_long_skill_an_ai_tool_is_not_given() {
+    let long = skill_md("guide", "A long guide.") + &"- One more line.\n".repeat(6000);
+    assert!(long.len() > HELD_SKILL_MAX_FILE_BYTES);
+    let endless = "x".repeat(PERSON_MAX_FILE_BYTES + 1);
+    let runs = format!("#!/bin/sh\n{long}");
+    let saved = vec![(
+        "guide".into(),
+        HeldSkillScope::Every,
+        files(&[
+            ("SKILL.md", &long),
+            ("endless.md", &endless),
+            ("notes.txt", &runs),
+        ]),
+    )];
+    let skills = held_skills(&[], saved, HeldRegistrySkills::default(), &BTreeMap::new());
+
+    assert_eq!(read_as(&skills, "guide", None, true).unwrap().text, long);
+    let too_long = read_as(&skills, "guide", Some("endless.md"), true).unwrap_err();
+    assert!(
+        too_long.starts_with("held_skill_file_too_long:"),
+        "{too_long}"
+    );
+    for (file, person) in [
+        (None, false),
+        (Some("endless.md"), false),
+        (Some("notes.txt"), true),
+    ] {
+        let refused = read_as(&skills, "guide", file, person).unwrap_err();
+        assert!(
+            refused.starts_with("held_skill_file_unreadable:"),
+            "{refused}"
+        );
     }
 }
 
@@ -2317,4 +2365,45 @@ fn ux_skill_12_a_skill_too_large_by_bytes_is_listed_once_as_not_held() {
     assert_eq!(listed, page);
     assert!(not_held[0].too_large && not_held[0].too_large_in == ["claudecode"]);
     assert!(!summaries.iter().any(|skill| skill.name == "big"));
+}
+
+/// UX-SKILL-42: the page reads the folder from the end of these words.
+#[test]
+fn ux_skill_42_a_skill_too_long_to_show_names_its_file() {
+    let named = too_long_words(Some(Path::new(".claude/skills/orca.cli")));
+    assert!(named.starts_with("held_skill_file_too_long:"), "{named}");
+    assert!(
+        named.ends_with(" To read it, open SKILL.md in ~/.claude/skills/orca.cli."),
+        "{named}"
+    );
+    let unnamed = too_long_words(None);
+    assert!(
+        unnamed.starts_with("held_skill_file_too_long:"),
+        "{unnamed}"
+    );
+    assert!(!unnamed.contains(" in ~/"), "{unnamed}");
+}
+
+/// UX-SKILL-42: the folder named is one that still holds the skill's file.
+#[test]
+fn ux_skill_42_a_long_skills_folder_is_one_that_still_has_it() {
+    let f = crate::rulesync_routes::tests::Fixture::new();
+    std::fs::create_dir_all(f.setup.home.join(".claude/skills/ship")).unwrap();
+    f.write(".claude/skills/ship/SKILL.md", &skill_md("ship", "Ship"));
+    f.adopt_from_plan();
+    let folder = tool_folder_of(&f.setup, "ship").unwrap().unwrap();
+    assert_eq!(folder.file_name().unwrap(), "ship");
+    assert!(f.setup.home.join(&folder).join("SKILL.md").is_file());
+
+    let manifest = f.setup.load().unwrap().unwrap();
+    let places = manifest
+        .master
+        .skills
+        .iter()
+        .flat_map(|skill| skill.locations.values().flatten());
+    for place in places {
+        let _ = std::fs::remove_file(f.setup.home.join(place).join("SKILL.md"));
+    }
+    assert_eq!(tool_folder_of(&f.setup, "ship").unwrap(), None);
+    assert_eq!(tool_folder_of(&f.setup, "another").unwrap(), None);
 }

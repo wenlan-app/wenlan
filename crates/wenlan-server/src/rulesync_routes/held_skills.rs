@@ -33,6 +33,11 @@ const UNKNOWN: &str = "held_skill_unknown: No such skill.";
 const FILE_UNKNOWN: &str = "held_skill_file_unknown: No such file in that skill.";
 const FILE_UNREADABLE: &str = "held_skill_file_unreadable: That file is not returned: only text \
      files of at most 64 KiB that cannot run are read.";
+/// Longest file, in bytes, whose text the person reads on this computer. The
+/// smaller limit is for an AI tool's context, not for a person's screen.
+const PERSON_MAX_FILE_BYTES: usize = 1024 * 1024;
+const FILE_TOO_LONG: &str = "held_skill_file_too_long: That file is over 1 MB, too long to show \
+     here. Your AI tools still have it.";
 const UNAVAILABLE: &str = "Wenlan could not read the held skills.";
 const WITHHELD: &str = "held_skill_withheld: That skill's text is not returned: Wenlan does not \
      update it in your tools; its line in the list says why. Remove it, or install it again once \
@@ -646,9 +651,7 @@ fn one_skill(
         .iter()
         .map(|(path, bytes)| HeldSkillFileEntry {
             path: path.clone(),
-            readable: bytes.len() <= HELD_SKILL_MAX_FILE_BYTES
-                && std::str::from_utf8(bytes).is_ok()
-                && !skill_registry::is_runnable(path, bytes),
+            readable: bytes.len() <= HELD_SKILL_MAX_FILE_BYTES && is_plain_text(path, bytes),
         })
         .collect();
     let version = listed_version(&bytes);
@@ -775,9 +778,17 @@ fn safe_request_path(path: &str) -> bool {
             .all(|part| !part.is_empty() && !part.starts_with('.'))
 }
 
+/// Whether a file is text that cannot run, whatever its length.
+fn is_plain_text(path: &str, bytes: &[u8]) -> bool {
+    std::str::from_utf8(bytes).is_ok() && !skill_registry::is_runnable(path, bytes)
+}
+
+/// One file of a held skill. `person`: read by the person on this computer,
+/// who may open a longer file than an AI tool is given.
 pub(super) fn read_held(
     skills: &[HeldSkill],
     request: HeldSkillReadRequest,
+    person: bool,
 ) -> Result<HeldSkillRead, ServerError> {
     let refuse = |reason: &'static str| ServerError::ValidationError(reason.into());
     let skill = skills
@@ -798,7 +809,14 @@ pub(super) fn read_held(
         .find(|entry| entry.path == file)
         .ok_or_else(|| refuse(FILE_UNKNOWN))?;
     if !entry.readable {
-        return Err(refuse(FILE_UNREADABLE));
+        let long_text = skill
+            .bytes
+            .get(&file)
+            .filter(|bytes| person && is_plain_text(&file, bytes))
+            .ok_or_else(|| refuse(FILE_UNREADABLE))?;
+        if long_text.len() > PERSON_MAX_FILE_BYTES {
+            return Err(refuse(FILE_TOO_LONG));
+        }
     }
     let text = skill
         .bytes
@@ -1771,14 +1789,56 @@ fn skills_list(
     }
 }
 
+/// A folder, from the home folder, where one of the person's tools has this
+/// skill now, so they can open a file too long to show.
+fn tool_folder_of(setup: &Setup, name: &str) -> anyhow::Result<Option<PathBuf>> {
+    Ok(setup
+        .load()?
+        .into_iter()
+        .flat_map(|manifest| manifest.master.skills)
+        .filter(|skill| skill.name == name)
+        .flat_map(|skill| skill.locations.into_values().flatten())
+        .find(|folder| setup.home.join(folder).join("SKILL.md").is_file()))
+}
+
+/// The refusal, ending with the file to open when its folder is known. The
+/// app reads the folder from the end of it.
+fn too_long_words(folder: Option<&Path>) -> String {
+    match folder {
+        Some(folder) => format!(
+            "{FILE_TOO_LONG} To read it, open SKILL.md in ~/{}.",
+            folder.to_string_lossy().replace('\\', "/")
+        ),
+        None => format!("{FILE_TOO_LONG} Open its SKILL.md on this computer to read it."),
+    }
+}
+
 pub(super) async fn read(
     axum::extract::State(state): axum::extract::State<crate::state::SharedState>,
     headers: HeaderMap,
     Json(request): Json<HeldSkillReadRequest>,
 ) -> Result<Json<HeldSkillRead>, ServerError> {
     let (skills, _) = gathered_with(&headers, true).await?;
-    let mut skill = read_held(&skills, request)?;
-    if skill.file == "SKILL.md" && super::require_local_person(&headers).is_ok() {
+    let person = super::require_local_person(&headers).is_ok();
+    let (name, whole) = (request.name.clone(), request.file.is_none());
+    let mut skill = match read_held(&skills, request, person) {
+        Err(ServerError::ValidationError(reason)) if whole && reason == FILE_TOO_LONG => {
+            let folder = tokio::task::spawn_blocking(move || {
+                tool_folder_of(&Setup::system_read_only()?, &name)
+            })
+            .await
+            .map_err(|_| ServerError::Internal(UNAVAILABLE.into()))?
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, "[rules] could not find a long skill's folder");
+                None
+            });
+            return Err(ServerError::ValidationError(too_long_words(
+                folder.as_deref(),
+            )));
+        }
+        read => read?,
+    };
+    if skill.file == "SKILL.md" && person {
         let name = skill.name.clone();
         skill.set_aside = tokio::task::spawn_blocking(move || {
             let setup = Setup::system_read_only()?;

@@ -4377,8 +4377,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   skills.sh that passed every check; one name shows once, the person's own
   first. A skill that has not passed its checks, or holds a key or password,
   is never listed. Only text files of at most 64 KiB that cannot run are
-  returned; a script is listed by name only. Reading changes nothing. A
-  teammate's AI tool, a web connection limited to one Space and the query-only
+  returned to an AI tool (the person opens longer ones, UX-SKILL-42); a script
+  is listed by name only. Reading changes nothing. A teammate's AI tool, a web
+  connection limited to one Space and the query-only
   connection never see or reach them. The web app is told to look at the list
   before a task and read the skill that fits.
   Tests `ux_skill_35_the_owners_web_ai_app_lists_and_reads_held_skills`,
@@ -4892,7 +4893,13 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   and shared to every tool instead of removing it", Qi-Xuan, 2026-12-26).
   原文：從共用技能資料夾移除前，先說清楚資料夾和會受影響的工具。
   A tab whose skill is no longer held (removed, renamed) says so in one line
-  with a way back to the list, never a blank tab. At 400px no line is cut or scrolls sideways, also
+  with a way back to the list, never a blank tab. The person opens a skill
+  whose text is up to 1 MB, also one longer than an AI tool is given
+  (UX-SKILL-35); one longer than that says it is too long to show, that the
+  tools still have it, and which file to open. Waiting cards check what they
+  change side by side: checking a card renders its skill for every tool in
+  one run, or one per version of its source where tools need different ones.
+  At 400px no line is cut or scrolls sideways, also
   after the window narrows: a line too long for one line takes its shorter
   wording or wraps, and is never cut mid-word without "…".
   Qi-Xuan approved the Skills page sketch, 2026-12-02.

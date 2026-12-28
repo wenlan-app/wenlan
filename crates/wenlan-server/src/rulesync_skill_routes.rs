@@ -40,6 +40,9 @@ use crate::rulesync_routes::{
     require_local_person, Setup, SkillPackages, SkillReviewDelivery, UnsupportedRulesyncState,
 };
 use crate::state::SharedState;
+#[cfg(test)]
+pub(crate) use renders::all_renderers;
+use renders::CardRenders;
 
 const SKILL_STATE: &str = "skills.json";
 const SKILL_BLOBS: &str = "skills-blobs";
@@ -51,6 +54,8 @@ const MAX_QUIET_DRAFTS: usize = 200;
 
 #[path = "rulesync_skill_ai_tool.rs"]
 pub(crate) mod ai_tool;
+#[path = "rulesync_skill_renders.rs"]
+mod renders;
 #[path = "rulesync_skill_sent.rs"]
 mod sent;
 #[path = "rulesync_skill_twin.rs"]
@@ -197,8 +202,11 @@ pub(crate) fn save_skill_on(
             // A plain change to a skill the person holds goes on by
             // itself and is listed with Undo (UX-SKILL-50).
             let session = RenderSession::new(&setup.binary);
+            let renders = CardRenders::new(|renderers: &[&str], skills: &SkillPackages| {
+                setup.render_skills_for(&session, renderers, skills)
+            });
             match sent::flow_agent_save(setup, &proposal.id, |target, skills| {
-                setup.render_skills(&session, target, skills)
+                renders.render(target, skills)
             }) {
                 Ok(written) => {
                     let message = written.as_ref().map_or_else(
@@ -635,8 +643,11 @@ async fn review_skill(
     work_on_disk(move || {
         let setup = Setup::system().map_err(validation)?;
         let session = RenderSession::new(&setup.binary);
+        let renders = CardRenders::new(|renderers: &[&str], skills: &SkillPackages| {
+            setup.render_skills_for(&session, renderers, skills)
+        });
         review_and_settle(&setup, request, refuse_installed_name, |target, skills| {
-            setup.render_skills(&session, target, skills)
+            renders.render(target, skills)
         })
     })
     .await
