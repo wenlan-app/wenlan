@@ -571,8 +571,9 @@
     items.forEach(function (item, i) {
       var line = element("div", "line");
       item = ownWords(item);
-      line.appendChild(nameOf(item));
       var review = reviewNames(item);
+      // The words at the end say what is needed, so the name says it goes.
+      line.appendChild(nameOf(item, !item.not_done && (item.waiting || review.length) ? titleOf(item) : ""));
       var text = item.text;
       var said = item.not_done ? item.said + ": " + item.not_done.charAt(0).toLowerCase() + item.not_done.slice(1) :
         review.length ? joined(review) + (review.length === 1 ? " needs" : " need") + " your review" :

@@ -241,6 +241,12 @@ test("ux_chat_30 what waits stands beside what was made, and Undo leaves it out"
     await expect(mix.getByText(said)).toBeVisible();
     await expect(mix.getByText("Shared rules")).toHaveCount(0);
   }
+  // A removal that waits, or that one tool still has to take, says it is one.
+  const gone = { title: "Never deploy on Fridays.", action: "removed", said: "Rule removed", text: undefined };
+  const asks = await beside({}, { ...gone, waiting: true, said: "Waits for your OK" });
+  await expect(asks.getByText("Remove Never deploy on Fridays.")).toBeVisible();
+  const review = await beside({}, { ...gone, sent_to: [{ tool: "Cursor", state: "needs_review" }] });
+  await expect(review.getByText("Removed Never deploy on Fridays.")).toBeVisible();
   // Also where every line is a changed rule.
   const rule = (title: string, change: object) =>
     ({ kind: "rule", title, action: "updated", said: "Rule updated", text: { count: 1, shown: [change] }, sent_to: [] });
