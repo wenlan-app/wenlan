@@ -1451,7 +1451,8 @@ async fn summary_follows(
     }
     db.update_page_summary(&before.id, new.as_deref()).await?;
     let was = (before.version, before.summary.clone());
-    note_summaries(db, &before.id, [was, (now.version, new)]).await?;
+    let after = (now.version, new);
+    note_summaries(db, &before.id, Some(was), after).await?;
     if let Some(path) = knowledge_path {
         crate::post_write::project_latest_page(db, &before.id, path).await;
     }
@@ -1473,13 +1474,21 @@ async fn summaries(db: &MemoryDB, page_id: &str) -> Result<Vec<SummaryAt>, Wenla
         .unwrap_or_default())
 }
 
+/// `now` took the place of `was`. When someone wrote `was` themselves, nobody
+/// knows since which version, so the summaries before it are let go.
 async fn note_summaries(
     db: &MemoryDB,
     page_id: &str,
-    new: impl IntoIterator<Item = SummaryAt>,
+    was: Option<SummaryAt>,
+    now: SummaryAt,
 ) -> Result<(), WenlanError> {
     let mut known = summaries(db, page_id).await?;
-    for at in new {
+    if let (Some((_, was)), Some((_, last))) = (&was, known.last()) {
+        if was != last {
+            known.clear();
+        }
+    }
+    for at in was.into_iter().chain([now]) {
         known.retain(|(version, _)| *version < at.0);
         known.push(at);
     }
@@ -1515,7 +1524,7 @@ pub async fn summary_restored(
 ) -> Result<(), WenlanError> {
     match db.get_page(page_id).await? {
         Some(page) if page.summary == summary => {
-            note_summaries(db, page_id, [(page.version, summary)]).await
+            note_summaries(db, page_id, None, (page.version, summary)).await
         }
         _ => Ok(()),
     }
