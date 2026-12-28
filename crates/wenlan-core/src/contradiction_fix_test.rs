@@ -41,7 +41,7 @@ impl LlmProvider for Model {
         }
         match request.label.as_deref() {
             Some("things_read_page") => {}
-            Some("add_to_page") => return Ok(ADDS.into()),
+            Some("add_to_page") => return Ok(format!("NEW\n{ADDS}")),
             _ => return Ok("A page rewritten whole [1].".into()),
         }
         self.checks.lock().unwrap().push(request.user_prompt);
