@@ -1659,8 +1659,11 @@ and wait for evidence that people need them.
   download is still running, or the network blocks it), Wenlan searches by
   words and says so, for your own library, in your AI tools, `wenlan recall`, `wenlan status` and
   `wenlan doctor`, so nobody takes "nothing found" for "never saved". A page
-  that has some of the words still comes back, the best match first. Tests
+  that has some of the words still comes back, the best match first. A word in
+  a script written without spaces (公寓) is found inside a sentence, with the
+  model and without it. Tests
   `ux_find_12_without_the_model_a_page_with_some_of_the_words_is_found`,
+  `ux_find_12_a_chinese_word_inside_a_sentence_is_found`,
   `ux_find_12_a_search_by_words_only_says_so` and
   `ux_find_12_status_says_the_search_model_is_missing`.
 

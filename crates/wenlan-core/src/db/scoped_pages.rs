@@ -630,17 +630,17 @@ impl MemoryDB {
         use crate::retrieval::fts_query::{
             fts_recall_hardening_enabled, hardened_page_fts_queries,
         };
-        let fts_queries = if fts_recall_hardening_enabled() {
+        let unspaced = crate::retrieval::ranking::unspaced_page_rows(&conn, query).await;
+        let (word_match, order) = super::page_word_match(unspaced.is_some());
+        let fts_queries = if let Some(rows) = unspaced {
+            rows
+        } else if fts_recall_hardening_enabled() {
             hardened_page_fts_queries(query)
         } else {
             vec![query.to_string(), Self::fts_or_query(query)]
         };
-        let fts_sql = format!(
-            "SELECT {select} FROM pages c \
-             JOIN pages_fts f ON c.rowid = f.rowid \
-             WHERE pages_fts MATCH ?1 AND {where_clause} \
-             ORDER BY rank LIMIT ?2"
-        );
+        let fts_sql =
+            format!("SELECT {select} {word_match} {where_clause} ORDER BY {order} LIMIT ?2");
         let mut fts_results = Vec::new();
         let mut fts_succeeded = false;
         // Only the first query requires every word; the legacy OR fallback

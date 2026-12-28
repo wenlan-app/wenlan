@@ -3782,6 +3782,23 @@ pub fn magnitude_fusion_enabled() -> bool {
     truthy_flag_env("WENLAN_MAGNITUDE_FUSION")
 }
 
+/// How the word channel of a page search joins pages `c`, up to its first
+/// condition, and orders them: by FTS5, or by the rowids of
+/// `retrieval::ranking::unspaced_page_rows`.
+fn page_word_match(unspaced: bool) -> (&'static str, &'static str) {
+    if unspaced {
+        (
+            "FROM json_each(?1) f CROSS JOIN pages c ON c.rowid = f.value WHERE",
+            "f.key",
+        )
+    } else {
+        (
+            "FROM pages c JOIN pages_fts f ON c.rowid = f.rowid WHERE pages_fts MATCH ?1 AND",
+            "rank",
+        )
+    }
+}
+
 /// Sign-correct a raw FTS5 bm25 score into a non-negative magnitude.
 ///
 /// THE #1 FOOTGUN: production `search_memory` captures the RAW NEGATIVE FTS5
@@ -61797,21 +61814,22 @@ impl MemoryDB {
 
         // --- FTS search with AND-then-OR fallback ---
         let mut fts_results: Vec<(String, Page)> = Vec::new();
+        let unspaced = crate::retrieval::ranking::unspaced_page_rows(&conn, query).await;
         let fts_sql = format!(
-            "SELECT {} \
-             FROM pages c \
-             JOIN pages_fts f ON c.rowid = f.rowid \
-             WHERE pages_fts MATCH ?1 AND c.status = 'active'{type_clause}{entity_clause} \
-             ORDER BY rank LIMIT ?2",
+            "SELECT {} {} c.status = 'active'{type_clause}{entity_clause} \
+             ORDER BY {} LIMIT ?2",
             concept_select,
+            page_word_match(unspaced.is_some()).0,
+            page_word_match(unspaced.is_some()).1,
         );
-        let fts_queries: Vec<String> =
-            if crate::retrieval::fts_query::fts_recall_hardening_enabled() {
-                crate::retrieval::fts_query::hardened_page_fts_queries(query)
-            } else {
-                // Flag OFF: exact legacy path (byte-identical)
-                vec![query.to_string(), Self::fts_or_query(query)]
-            };
+        let fts_queries: Vec<String> = if let Some(rows) = unspaced {
+            rows
+        } else if crate::retrieval::fts_query::fts_recall_hardening_enabled() {
+            crate::retrieval::fts_query::hardened_page_fts_queries(query)
+        } else {
+            // Flag OFF: exact legacy path (byte-identical)
+            vec![query.to_string(), Self::fts_or_query(query)]
+        };
         // Only the first query requires every word; the legacy OR fallback
         // matches any one of them.
         let mut fts_matched_all_terms = false;
