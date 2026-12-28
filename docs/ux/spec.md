@@ -867,6 +867,7 @@ and wait for evidence that people need them.
   imported stays yours. The same goes for a page an AI tool wrote from a
   conversation, as long as only AI tools changed it on their own: once you
   edited it, or a change to it was made at your word, only you can remove it.
+  So it is for one that was renamed, moved, restored or changed many times.
   Tests `ux_who_7_an_ai_archives_a_page_an_ai_wrote_from_a_conversation` and
   `ux_who_2_a_forced_rebuild_of_an_authored_page_waits_only_when_the_person_wrote_it`.
   原文：「都同意，請根據這去解決根本問題」（2026-11-08，回覆信任檢查清單第 12、13 條：「刪除改成封存，你寫的頁 AI 不能刪，留下紀錄」「沒名字的請求當成 AI；刪除先進可還原的垃圾桶」）；「修掉」（2026-11-10，回覆：AI 自己存的圖，AI 可以收起來（之後還能救回來）；你匯入的東西照舊只有你能動）
