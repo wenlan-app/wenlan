@@ -1343,7 +1343,9 @@ pub(super) fn web_rule_plan(
     prepared.plan.base_changed = base.changed;
     prepared.plan.base_conflict = base.conflict;
     prepared.plan.expires_at = NEVER_EXPIRES;
-    remember_plan(setup, prepared, edits, None, None, false)
+    let plan = remember_plan(setup, prepared, edits, None, None, false)?;
+    drop_older(setup, &plan.id)?;
+    Ok(plan)
 }
 
 pub(super) async fn overview(
@@ -1531,12 +1533,10 @@ pub(super) async fn propose(
                                 tracing::warn!(%error, "[rules] could not withdraw an unanswered AI change");
                             }
                         })?;
-                    plan.told = Some(outcome.told());
-                    if let applied::AiPlanOutcome::Applied { id, .. } = &outcome {
-                        plan.applied = true;
-                        plan.undo_code = Some(wenlan_types::undo::undo_code("rules", id, 0));
-                    }
+                    settle_ai(&setup, &mut plan, &outcome)?;
                     shared.1 = shared_now(&setup);
+                } else {
+                    drop_older(&setup, &plan.id)?;
                 }
                 Ok((plan, shared))
             })
@@ -2091,7 +2091,9 @@ pub(crate) async fn propose_shared_line(
             remove: false,
         }];
         let also = AlsoQuery { with_also: true };
-        Ok(build_plan(&setup, edits, &generated, tool, None, also)?.id)
+        let id = build_plan(&setup, edits, &generated, tool, None, also)?.id;
+        drop_older(&setup, &id)?;
+        Ok(id)
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?
@@ -2568,28 +2570,19 @@ fn remember_plan(
             return Ok(plan.response.clone());
         }
     }
-    // A newer change from the same AI tool to the same rules replaces its
-    // older one that still waits: a card never blocks the next one.
-    if !confirmed && pages.is_none() && restore.is_none() && response.proposer.is_some() {
-        let layers = |edits: &[PersonalRuleEdit]| {
-            edits
-                .iter()
-                .map(|edit| edit.layer.clone())
-                .collect::<BTreeSet<_>>()
-        };
-        let mine = layers(&edits);
-        plans.retain(|_, held| {
-            !(held.pages.is_none()
-                && held.restore.is_none()
-                && held.response.expires_at != NEVER_EXPIRES
-                && held.response.proposer == response.proposer
-                && layers(&held.edits) == mine)
-        });
-    }
+    // Those a newer change replaces leave once it waits itself (`drop_older`).
+    let replaced = if !confirmed && pages.is_none() && restore.is_none() {
+        plans
+            .values()
+            .filter(|held| replaced_by(held, &response, &edits))
+            .count()
+    } else {
+        0
+    };
     // The person already confirmed this change: a queue full of AI
     // proposals must not stop their own edit.
     ensure!(
-        confirmed || plans.len() < MAX_PLANS,
+        confirmed || plans.len() - replaced < MAX_PLANS,
         "Too many personal rule plans are waiting. Review or decline one first."
     );
     plans.insert(
@@ -2607,6 +2600,66 @@ fn remember_plan(
     );
     save_plans(setup, &plans, &seen)?;
     Ok(response)
+}
+
+/// Said to the AI tool, so it can tell the person what left their list.
+const REPLACED_OLDER: &str =
+    "It replaced your earlier suggestion that still waited; tell the person.";
+
+/// Whether `held`, still waiting, is an older change from the same AI tool to
+/// the same rules as this newer one.
+fn replaced_by(held: &HeldPlan, newer: &PersonalRulePlan, edits: &[PersonalRuleEdit]) -> bool {
+    let layers = |edits: &[PersonalRuleEdit]| {
+        edits
+            .iter()
+            .map(|edit| edit.layer.clone())
+            .collect::<BTreeSet<_>>()
+    };
+    newer.proposer.is_some()
+        && held.pages.is_none()
+        && held.restore.is_none()
+        && held.response.expires_at != NEVER_EXPIRES
+        && held.response.proposer == newer.proposer
+        && layers(&held.edits) == layers(edits)
+}
+
+/// A newer change from the same AI tool to the same rules replaces its older
+/// one once it waits too: a card never blocks the next one. One that went on
+/// by itself replaces nothing. Says whether any left.
+fn drop_older(setup: &Setup, id: &str) -> Result<bool> {
+    let _guard = PLANS_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let (mut plans, seen) = load_plans(setup)?;
+    let Some(newer) = plans.get(id).cloned() else {
+        return Ok(false);
+    };
+    if newer.pages.is_some() || newer.restore.is_some() {
+        return Ok(false);
+    }
+    let before = plans.len();
+    plans.retain(|key, held| key == id || !replaced_by(held, &newer.response, &newer.edits));
+    let dropped = plans.len() != before;
+    if dropped {
+        save_plans(setup, &plans, &seen)?;
+    }
+    Ok(dropped)
+}
+
+/// Puts how an AI tool's change ended on its reply. Only one that waits
+/// replaces the tool's older waiting change, and the reply says so.
+fn settle_ai(
+    setup: &Setup,
+    plan: &mut PersonalRulePlan,
+    outcome: &applied::AiPlanOutcome,
+) -> Result<()> {
+    let mut told = outcome.told();
+    if let applied::AiPlanOutcome::Applied { id, .. } = outcome {
+        plan.applied = true;
+        plan.undo_code = Some(wenlan_types::undo::undo_code("rules", id, 0));
+    } else if drop_older(setup, &plan.id)? {
+        told = format!("{told} {REPLACED_OLDER}");
+    }
+    plan.told = Some(told);
+    Ok(())
 }
 
 fn find_plan(setup: &Setup, id: &str, consume: bool) -> Result<HeldPlan> {

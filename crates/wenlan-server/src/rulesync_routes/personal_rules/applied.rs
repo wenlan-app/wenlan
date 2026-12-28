@@ -1032,6 +1032,37 @@ pub(super) fn ai_change_hash(plan: &PersonalRulePlan) -> String {
     hex::encode(digest.finalize())[..16].to_owned()
 }
 
+/// What a plan does to each line it changes, one hash each, so a line the
+/// person undid or declined asks again whatever else changed in the rules
+/// since, or comes with it (the whole text no longer reads the same then).
+fn ai_line_hashes(plan: &PersonalRulePlan) -> Vec<String> {
+    let mut hashes = BTreeSet::new();
+    for change in &plan.changes {
+        let diff = line_diff(&change.before, &change.after);
+        let added = diff.added.iter().map(|new| (None, Some(new)));
+        let removed = diff.removed.iter().map(|old| (Some(old), None));
+        let replaced = diff
+            .replaced
+            .iter()
+            .map(|(old, new)| (Some(old), Some(new)));
+        for (old, new) in added.chain(removed).chain(replaced) {
+            let trimmed = |line: Option<&String>| line.map(|line| line.trim().to_owned());
+            let mut digest = Sha256::new();
+            digest.update(format!("{:?}", (&change.layer, trimmed(old), trimmed(new))));
+            hashes.insert(hex::encode(digest.finalize())[..16].to_owned());
+        }
+    }
+    hashes.into_iter().collect()
+}
+
+/// What is remembered of an AI tool's change the person undid or declined.
+fn ai_memories(plan: &PersonalRulePlan) -> Vec<String> {
+    std::iter::once(ai_change_hash(plan))
+        .chain(ai_line_hashes(plan))
+        .map(|hash| format!("{}{hash}", rule_auto::AI_RULES_MEMORY))
+        .collect()
+}
+
 /// The lines a plan put in: new lines and the new side of reworded ones,
 /// as written (edges included, so hidden characters there still show).
 fn put_in_lines(plan: &PersonalRulePlan) -> Vec<String> {
@@ -1164,8 +1195,9 @@ impl Setup {
     pub(super) fn remember_declined_ai_plan(&self, plan: &PersonalRulePlan) -> Result<()> {
         let _lock = self.lock()?;
         let mut manifest = self.load_if_present()?.unwrap_or_else(empty_manifest);
-        let memory = format!("{}{}", rule_auto::AI_RULES_MEMORY, ai_change_hash(plan));
-        if manifest.auto_undone.insert(memory) {
+        let known = manifest.auto_undone.len();
+        manifest.auto_undone.extend(ai_memories(plan));
+        if manifest.auto_undone.len() != known {
             self.save(&manifest)?;
         }
         Ok(())
@@ -1242,15 +1274,18 @@ impl Setup {
                 "it adds more lines than Wenlan can undo.".into(),
             ));
         }
-        let memory = format!("{}{}", rule_auto::AI_RULES_MEMORY, ai_change_hash(plan));
+        let memories = ai_memories(plan);
         let _lock = self.lock_quick()?;
         let manifest = self.load_if_present()?.unwrap_or_else(empty_manifest);
-        if manifest.auto_undone.contains(&memory) {
+        if memories
+            .iter()
+            .any(|memory| manifest.auto_undone.contains(memory))
+        {
             return Ok(AiPlanOutcome::Declined);
         }
         let mut held = find_plan(self, &plan.id, false)?;
         let mut lines: Vec<AutoLine> = changed_lines(plan).into_iter().map(auto_line_of).collect();
-        lines[0].memory_ids = vec![memory];
+        lines[0].memory_ids = memories;
         let id = Uuid::new_v4().simple().to_string();
         held.auto = Some(AutoUpdate {
             by_wenlan: true,
