@@ -9762,7 +9762,7 @@ impl WenlanMcpServer {
                 if let Some(answer) = self.ask_about_proposed_skill(&peer, &proposal.id).await {
                     saved = answer == Ok(rule_answer_tool::SKILL_SAVED);
                     let (Ok(words) | Err(words)) = answer;
-                    result.content.push(ContentBlock::text(words));
+                    tell_the_answer(&mut result, words, saved);
                 } else {
                     result
                         .content
@@ -10151,7 +10151,7 @@ impl WenlanMcpServer {
         self.read_personal_rules_impl(params).await
     }
     #[tool(
-        description = "Propose one plan for all edits. Name each shared, tool or read_when_needed layer; ask if unspecified. Put long, situational guidance (\"before X, read Y\") in read_when_needed, not the always-loaded rules: `When:` line, optional `Only:` tool ids, blank line, guidance; remove:true deletes. A plain change applies at once with Undo (see `told`); else the person says yes here or by `wenlan rules shared apply <plan-id>`. merge_pages alone previews the page move.",
+        description = "Propose one plan for all edits. Name each shared, tool or read_when_needed layer; ask if unspecified. Put long, situational guidance (\"before X, read Y\") in read_when_needed, not the always-loaded rules: `When:` line, optional `Only:` tool ids, blank line, guidance; remove:true deletes. A plain change applies at once with Undo (see `told`); else the person answers in a box here, or `told` says where. merge_pages alone previews the page move.",
         annotations(
             title = "Propose personal rules",
             read_only_hint = false,
@@ -10184,10 +10184,15 @@ impl WenlanMcpServer {
                 || matches!(answer, Some(Ok(message)) if message == rule_answer_tool::CHANGE_APPLIED
                     || message == rule_answer_tool::CHANGE_APPLIED_TEAM_LEFT);
             if let Some(answer) = answer {
-                let words = match answer {
-                    Ok(words) | Err(words) => words,
-                };
-                result.content.push(ContentBlock::text(words));
+                let (Ok(words) | Err(words)) = answer;
+                tell_the_answer(&mut result, words, applied);
+            } else if let (false, Some(told)) = (applied, &plan.told) {
+                // Told only that it waits, AI tools say "just say yes here".
+                let told =
+                    format!("{told} Tell them where: a yes typed in this chat approves nothing.");
+                if let Some(serde_json::Value::Object(map)) = &mut result.structured_content {
+                    map.insert("told".into(), told.into());
+                }
             }
             let from = self.updated_from(&peer);
             let kept = crate::updated::kept_tools_sentence(&plan.kept_tools);
@@ -10573,6 +10578,19 @@ fn strip_space_from_tool_schema(mut tool: Tool) -> Tool {
     }
     tool.input_schema = std::sync::Arc::new(schema);
     tool
+}
+
+/// What the person answered in the question box. Claude Code and Codex hand the
+/// model only the structured part, so it is said there too, in place of "this
+/// waits for the person".
+fn tell_the_answer(result: &mut CallToolResult, words: &str, applied: bool) {
+    if let Some(serde_json::Value::Object(map)) = &mut result.structured_content {
+        map.insert("told".into(), words.into());
+        if applied {
+            map.insert("applied".into(), true.into());
+        }
+    }
+    result.content.push(ContentBlock::text(words));
 }
 
 /// A tool's own successful structured output read back as its typed shape.

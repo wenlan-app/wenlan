@@ -22,7 +22,12 @@ the three checks in order; only a failed connection check stops early.
      reach it, and run the **setup** workflow (step 3). Setup asks before it
      installs anything; do not skip its consent.
 3. Waiting items: call `list_pending_revisions(limit=10)`. If exactly 10 come
-   back, say "at least 10".
+   back, say "at least 10". Also run
+   `"$(command -v wenlan || echo "$HOME/.wenlan/bin/wenlan")" --format json status`.
+   Its `waiting`, when there, lists files Wenlan holds back and what to do: say
+   so in one line. For a Git conflict, show both versions and ask which to keep.
+   Never pick or merge them yourself, and change or delete nothing before the
+   person answers. Skip this when the command is missing or fails.
 
 **New user.** When `brief` ends with a "Getting started" line, the person is
 new to Wenlan: answer with that instead of the usual status. In one or two
