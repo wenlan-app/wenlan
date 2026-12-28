@@ -483,7 +483,8 @@ pub fn assert_wave_4_knowledge_catalog_contract() {
     // The odd pages lint names add one scoped reader.
     // Fix now on a selected stretch of a page adds one scoped writer.
     // A conversation reading the AI tools' notes adds one more Global route.
-    assert_eq!(rows.len(), 245);
+    // The changes to a page an AI tool may ask about add one scoped reader.
+    assert_eq!(rows.len(), 246);
     assert_eq!(
         rows.iter()
             .filter(|row| row.scope_binding == ScopeBinding::Global)
@@ -494,7 +495,7 @@ pub fn assert_wave_4_knowledge_catalog_contract() {
         rows.iter()
             .filter(|row| row.scope_binding != ScopeBinding::Global)
             .count(),
-        134
+        135
     );
     assert_eq!(
         rows.iter()
