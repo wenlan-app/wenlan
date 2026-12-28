@@ -27,6 +27,7 @@ import {
   type PageDraftSnapshot,
 } from "./usePageDraftAutosave";
 import type { PageProjectionIssue } from "./pageInventory";
+import { isRulesFolder } from "./pageSections";
 import "./pageActions.css";
 import "./pageDraftEditor.css";
 
@@ -543,7 +544,7 @@ const HydratedPageDraftEditor = forwardRef<PageDraftEditorHandle, HydratedEditor
               // Composition in the body, reported by either engine; both
               // release it on blur when compositionend never arrives.
               onStatusChange={(status) => setComposition("body", status.compositionActive)}
-              placeholder={t("pages.editor.contentPlaceholder")}
+              placeholder={t(isRulesFolder(initialPage?.folder_path ?? folderPath, space) ? "pages.editor.rulePlaceholder" : "pages.editor.contentPlaceholder")}
               ref={bodyRef}
               seamless
               sessionId={`${headingId}:${editorRevision}`}
