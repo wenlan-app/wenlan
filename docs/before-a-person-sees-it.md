@@ -11,8 +11,9 @@ big rule about a screen is in [`ux/spec.md`](ux/spec.md).
   walk the changed screens on a copy of real data (`scripts/dev-channel.sh try <PR>`,
   or the maintainer's dev build after merge), screenshot them, and have an independent
   agent review the shots before reporting. Changes nobody sees need no screen.
-- Live testing is in the browser by default, for agents and for the maintainer. Walk
-  screens in the web build, and when asking the maintainer to try something, send him
+- What a check of an AI tool or of Wenlan UI covers: `AGENTS.md`, "What a check covers".
+- Live testing of Wenlan UI is in the browser by default, for agents and for the
+  maintainer. Walk screens in the web UI, and when asking the maintainer to try something, send him
   a web link: after merge, http://127.0.0.1:7878/ (his dev build, which his browser
   opened with `wenlan open`, so it is connected as him); before merge, the PR's preview
   address (next rule). The
@@ -20,8 +21,8 @@ big rule about a screen is in [`ux/spec.md`](ux/spec.md).
   and stops page writing until the Mac is quiet. To show a merged change the same day,
   run `~/.wenlan-dev/dev-channel.sh swap` once, with everything you wait for merged, and
   check with `status` that it is live before sending the link. No
-  shortcut apps. Use the desktop app only when the change is native (window, tray,
-  menus, installer, updater, file pickers) or the web build cannot show it, and say why.
+  shortcut apps. Use Wenlan's desktop app only when the change is native (window, tray,
+  menus, installer, updater, file pickers) or the web UI cannot show it, and say why.
   Agents walk screens in their own browser (headless, on a copy), never in the
   maintainer's connected browser: a page there is him and can answer his own confirms.
 - Every open PR gets a preview by itself on the maintainer's Mac, on a copy of his

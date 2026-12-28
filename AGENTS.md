@@ -66,8 +66,8 @@ your own browser on a copy of real data, screenshot them, answer the questions i
 report leads with the preview link, checked to be running the PR's latest commit. Rules,
 skills, sync, delivery and keys work also runs the checks named there. A CLI or AI-tool
 change answers the same questions on its real output. Changes nobody sees need no
-screen. Live testing is in the browser; use the desktop app only for native changes, and
-say why.
+screen. Walk Wenlan's own screens in the browser, and in its desktop app only for native
+changes, and say why. This does not limit AI-tool checks.
 
 What a check covers:
 
