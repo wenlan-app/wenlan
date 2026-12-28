@@ -459,6 +459,7 @@ mod tests {
             code_basis_pending: None,
             code_basis_pending_explained: false,
             getting_started: None,
+            saved_since: Vec::new(),
         };
 
         let output = format_brief(&response, &BriefPlainView::default(), true);
@@ -576,6 +577,7 @@ mod tests {
                 code_basis_pending: None,
                 code_basis_pending_explained: false,
                 getting_started: None,
+                saved_since: Vec::new(),
             },
             &BriefPlainView::default(),
             true,
@@ -599,6 +601,7 @@ mod tests {
                 code_basis_pending: None,
                 code_basis_pending_explained: false,
                 getting_started: None,
+                saved_since: Vec::new(),
             },
             &BriefPlainView::default(),
             true,
@@ -622,6 +625,7 @@ mod tests {
             code_basis_pending: None,
             code_basis_pending_explained: false,
             getting_started: None,
+            saved_since: Vec::new(),
         };
 
         let output = format_brief(&response, &BriefPlainView::default(), true);
@@ -704,6 +708,7 @@ mod tests {
             code_basis_pending: None,
             code_basis_pending_explained: false,
             getting_started: None,
+            saved_since: Vec::new(),
         };
         let short = format_brief(&response, &BriefPlainView::default(), false);
         assert!(

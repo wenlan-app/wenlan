@@ -465,6 +465,11 @@ pub struct QueryBriefOutput {
     /// be written into pages, and the user's next step. `None` once the
     /// library is established.
     pub getting_started: Option<QueryGettingStarted>,
+    /// Saved in the Space after `last_session_summary` was written, newest
+    /// first. Where one differs from the summary or an item, those may be out
+    /// of date.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub saved_since: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -607,6 +612,15 @@ pub fn project_brief(
             .getting_started
             .as_ref()
             .map(QueryGettingStarted::from),
+        saved_since: if offset == 0 {
+            response
+                .saved_since
+                .iter()
+                .map(|saved| saved.content.clone())
+                .collect()
+        } else {
+            Vec::new()
+        },
     })
 }
 

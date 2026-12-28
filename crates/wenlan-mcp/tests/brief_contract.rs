@@ -71,6 +71,7 @@ fn ready_response(topic: Option<&str>) -> BriefReadResponse {
         code_basis_pending: None,
         code_basis_pending_explained: false,
         getting_started: None,
+        saved_since: Vec::new(),
     }
 }
 
@@ -267,6 +268,39 @@ async fn no_topic_reads_only_the_complete_brief_and_preserves_versions() {
     assert!(!text.contains("Related Context"));
 }
 
+/// The Brief says 19 June; a later chat saved 26 June and handed off nothing.
+#[tokio::test]
+async fn a_brief_names_what_was_saved_after_it() {
+    let mock = MockServer::start().await;
+    let mut response = ready_response(None);
+    response.saved_since = vec![wenlan_types::brief::BriefSavedSince {
+        id: "mem_new".into(),
+        content: "The concert is on 26 June".into(),
+        saved_at: 1_785_196_860,
+    }];
+    Mock::given(method("POST"))
+        .and(path("/api/brief"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(response))
+        .mount(&mock)
+        .await;
+    let result = make_server(&mock)
+        .brief_impl(BriefParams {
+            offset: None,
+            session: None,
+            topic: None,
+            item: None,
+            space: Some("wenlan".into()),
+        })
+        .await
+        .expect("brief reads");
+    let text = text_of(&result);
+    let newer = text
+        .find("The concert is on 26 June (mem_new)")
+        .expect(text);
+    assert!(newer < text.find("Active (1)").expect(text), "{text}");
+    assert!(text.contains("check which is newer"), "{text}");
+}
+
 #[tokio::test]
 async fn topic_appends_separately_labeled_same_space_context() {
     let mock = MockServer::start().await;
@@ -392,6 +426,7 @@ async fn brief_says_how_many_notes_rely_on_code_that_changed() {
                 code_basis_pending: pending,
                 code_basis_pending_explained: false,
                 getting_started: None,
+                saved_since: Vec::new(),
             }))
             .mount(&mock)
             .await;
@@ -488,6 +523,7 @@ async fn missing_brief_explains_that_reads_do_not_create_it() {
             code_basis_pending: None,
             code_basis_pending_explained: false,
             getting_started: None,
+            saved_since: Vec::new(),
         }))
         .mount(&mock)
         .await;
@@ -541,6 +577,7 @@ async fn brief_tells_a_new_user_the_next_step_even_without_a_project() {
                 code_basis_pending: None,
                 code_basis_pending_explained: false,
                 getting_started: Some(getting_started),
+                saved_since: Vec::new(),
             }))
             .mount(&mock)
             .await;

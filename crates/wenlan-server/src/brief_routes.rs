@@ -182,6 +182,7 @@ pub async fn handle_read_brief(
             code_basis_pending: None,
             code_basis_pending_explained: false,
             getting_started,
+            saved_since: Vec::new(),
         }));
     };
     let Some(mut brief) = db.get_brief_by_space_name(&space).await? else {
@@ -195,6 +196,7 @@ pub async fn handle_read_brief(
             code_basis_pending,
             code_basis_pending_explained,
             getting_started,
+            saved_since: Vec::new(),
         }));
     };
 
@@ -292,6 +294,16 @@ pub async fn handle_read_brief(
 
     let (code_basis_pending, code_basis_pending_explained) =
         code_basis_pending_for(&db, &space).await;
+    let saved_since = if requested_item.is_some() {
+        Vec::new()
+    } else {
+        db.saved_since_brief_summary(&space)
+            .await
+            .unwrap_or_else(|error| {
+                tracing::warn!("[brief] saved since the summary: {error}");
+                Vec::new()
+            })
+    };
 
     // A Brief that was actually read is listed on the session card when the
     // caller names its session. This is bookkeeping beside the read: it never
@@ -323,6 +335,7 @@ pub async fn handle_read_brief(
         code_basis_pending,
         code_basis_pending_explained,
         getting_started,
+        saved_since,
     }))
 }
 

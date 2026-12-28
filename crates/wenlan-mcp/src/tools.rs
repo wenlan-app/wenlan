@@ -5210,6 +5210,12 @@ impl WenlanMcpServer {
                         }
                     }
                 );
+                if offset == 0 && !response.saved_since.is_empty() {
+                    output.push_str(SAVED_SINCE_LEAD);
+                    for saved in &response.saved_since {
+                        output.push_str(&format!("  - {} ({})\n", saved.content, saved.id));
+                    }
+                }
                 render_brief_items(
                     &mut output,
                     brief,
@@ -8855,6 +8861,8 @@ fn format_entity_ready_response(resp: CreateEntityResponse) -> String {
     }
     text
 }
+
+const SAVED_SINCE_LEAD: &str = "Saved here after that summary was written, newest first. Where one differs from it or from an item below, check which is newer before you rely on either:\n";
 
 fn append_write_receipt(
     text: &mut String,
@@ -17048,6 +17056,7 @@ mod tests {
             code_basis_pending: None,
             code_basis_pending_explained: false,
             getting_started: None,
+            saved_since: Vec::new(),
         };
         let full = serde_json::to_string(&response).unwrap().chars().count();
         assert!(full > 100_000, "fixture must be big, was {full}");
@@ -17124,6 +17133,7 @@ mod tests {
             code_basis_pending: None,
             code_basis_pending_explained: false,
             getting_started: None,
+            saved_since: Vec::new(),
         }
     }
 

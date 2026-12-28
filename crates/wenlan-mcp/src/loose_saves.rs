@@ -39,7 +39,11 @@ impl LooseSaves {
             self.drop_ids(&[old]);
             return;
         }
-        if saved.space.is_some() || saved.gated || about_the_person(req.memory_type.as_deref()) {
+        if saved.space.is_some()
+            || saved.gated
+            || about_the_person(req.memory_type.as_deref())
+            || about_the_person(Some(&saved.memory_type))
+        {
             return;
         }
         self.saves.push(LooseSave {

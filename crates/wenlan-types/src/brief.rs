@@ -115,6 +115,19 @@ pub struct BriefReadResponse {
     /// the library is established or the user has asked about their notes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub getting_started: Option<GettingStarted>,
+    /// What was saved in the Space after the Brief's summary was last changed,
+    /// newest first: the summary cannot know it. Empty for one item's read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub saved_since: Vec<BriefSavedSince>,
+}
+
+/// One memory newer than the Brief's summary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BriefSavedSince {
+    pub id: String,
+    pub content: String,
+    /// Unix seconds.
+    pub saved_at: i64,
 }
 
 /// The next thing a new user does, in the same order as the app's
