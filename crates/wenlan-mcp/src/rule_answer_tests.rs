@@ -906,6 +906,78 @@ async fn ux_skill_39_a_change_that_skips_every_tool_is_not_asked_about() {
     );
 }
 
+/// UX-CHAT-19: a change that gives a rule kept to one tool to others asks
+/// about that, not about one line going.
+#[test]
+fn ux_chat_19_a_rule_given_to_more_tools_is_asked_as_that() {
+    use crate::tools::rule_answer_tool as copy;
+    use wenlan_types::personal_rules::{AiToolPlanKind, PersonalRuleLayer, PersonalRulePlanChange};
+    let before = "When: deploying.\nOnly: codexcli\n\nAsk first.\n";
+    let ask = |before: &str, after: String| {
+        let plan = wenlan_types::personal_rules::AiToolWaitingPlan {
+            id: CHANGE_ID.into(),
+            expires_at: 0,
+            rule_count: 1,
+            tools: vec!["Claude Code".into(), "Codex".into()],
+            fingerprint: FINGERPRINT.into(),
+            skipped_tools: Vec::new(),
+            kind: AiToolPlanKind::Change,
+            changes: vec![PersonalRulePlanChange {
+                layer: PersonalRuleLayer::ReadWhenNeeded {
+                    name: "deploys".into(),
+                },
+                before: before.into(),
+                after,
+                diff: String::new(),
+                affected_tools: vec!["claudecode".into(), "codexcli".into()],
+            }],
+            also_does: Vec::new(),
+            proposed_by: Some("codex".into()),
+        };
+        copy::change_question(&plan)
+    };
+    let asked = |after: String| ask(before, after).unwrap();
+    // A list under the line can't be shown in its place: this still can be asked.
+    let list = "When: deploying.\nOnly: codexcli\n\n- Ask first.\n- Then deploy.\n";
+    let question = ask(list, list.replace("Only: codexcli\n", "")).unwrap();
+    assert!(question
+        .for_the_box()
+        .unwrap()
+        .starts_with("Give “deploys” to all your AI tools?"));
+    assert_eq!(
+        asked(before.replace("Only: codexcli\n", "")).for_the_box().unwrap(),
+        "Give “deploys” to all your AI tools? Codex asked for this.\nUntil now it was only for Codex."
+    );
+    assert_eq!(
+        asked(before.replace("codexcli", "claudecode, codexcli")).for_the_box().unwrap(),
+        "Give “deploys” to Claude Code and Codex? Codex asked for this.\nUntil now it was only for Codex."
+    );
+    // A tool that no longer gets it is named too; long, so it is one line that wraps.
+    assert_eq!(
+        asked(before.replace("codexcli", "claudecode")).for_the_box().unwrap(),
+        "Give “deploys” to Claude Code, and no longer to Codex? Codex asked for this. Until now it was only for Codex."
+    );
+    // With another edit in it, both are said, on the Rules page: it is too long for the box.
+    let both = asked(
+        before
+            .replace("codexcli", "claudecode, codexcli")
+            .replace("Ask first.", "Always ask first."),
+    )
+    .whole();
+    assert!(
+        both.starts_with("Give “deploys” to Claude Code and Codex?"),
+        "{both}"
+    );
+    assert!(both.contains("Now: “Always ask first.”"), "{both}");
+    assert!(
+        both.contains("“deploys” was only for Codex. This gives it to Claude Code and Codex."),
+        "{both}"
+    );
+    // Kept to the same tools, it is a plain edit.
+    let plain = asked(before.replace("Ask first.", "Always ask first.")).whole();
+    assert!(plain.starts_with("Change 1 rule in “deploys”?"), "{plain}");
+}
+
 /// UX-CHAT-19 with UX-SKILL-39: a proposed change names a tool it leaves
 /// alone as not changed.
 #[test]

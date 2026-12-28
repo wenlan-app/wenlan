@@ -9,7 +9,8 @@
 //! [`ShownRuleLine::asked`]; one that list cannot show is never asked here.
 
 use wenlan_types::personal_rules::{
-    names_a_path, AiToolWaitingPlan, PersonalRuleLayer, PersonalRulePlanChange, ShownRuleLine,
+    names_a_path, only_tools, AiToolWaitingPlan, PersonalRuleLayer, PersonalRulePlanChange,
+    ShownRuleLine,
 };
 
 use super::{join_names, push_also_does, shows_whole, OTHERS_GET_IT};
@@ -110,6 +111,9 @@ pub(crate) fn change_question(plan: &AiToolWaitingPlan) -> Option<ChangeQuestion
     if plan.changes.is_empty() {
         return None;
     }
+    if let Some(question) = only_other_tools(plan) {
+        return Some(question);
+    }
     let mut shown = Vec::new();
     for change in &plan.changes {
         let lines = change.shown_lines()?;
@@ -160,6 +164,9 @@ pub(crate) fn change_question(plan: &AiToolWaitingPlan) -> Option<ChangeQuestion
             review.push(listed.join("\n"));
         }
     }
+    // With another edit in it, who gets the rule is said after its lines.
+    let more: Vec<_> = plan.changes.iter().filter_map(reaches_more).collect();
+    review.extend(more.iter().map(ReachesMore::said));
     if let Some(skipped) = left_alone(plan) {
         review.push(skipped);
     }
@@ -172,6 +179,8 @@ pub(crate) fn change_question(plan: &AiToolWaitingPlan) -> Option<ChangeQuestion
     let total = removed + added + reworded;
     let only = (!several).then(|| &plan.changes[0].layer);
     let title = match (removed, added, reworded) {
+        // Who gets the rule matters more than which of its lines changes.
+        _ if !several && !more.is_empty() => more[0].title(),
         (n, 0, 0) => title("Remove", n, "from", only),
         (0, n, 0) => title("Add", n, "to", only),
         (0, 0, n) => title("Change", n, "in", only),
@@ -200,10 +209,110 @@ pub(crate) fn change_question(plan: &AiToolWaitingPlan) -> Option<ChangeQuestion
     Some(ChangeQuestion {
         ask,
         review: review.join("\n\n"),
-        answers: answers(removed, added, reworded),
+        answers: if !several && !more.is_empty() {
+            MAKES_IT.into()
+        } else {
+            answers(removed, added, reworded)
+        },
         short,
         quotes,
     })
+}
+
+const MAKES_IT: &str = "Yes makes this change. Decline changes nothing for now.";
+
+/// The question for a plan that only gives one rule to more tools. Every word
+/// of the rule stays, so nothing in it can keep the change out of the box.
+fn only_other_tools(plan: &AiToolWaitingPlan) -> Option<ChangeQuestion> {
+    let [change] = plan.changes.as_slice() else {
+        return None;
+    };
+    if !change.only_reaches_more_tools() {
+        return None;
+    }
+    let more = reaches_more(change)?;
+    let mut review = vec![more.was()];
+    review.extend(left_alone(plan));
+    let mut also = Vec::new();
+    push_also_does(&mut also, plan);
+    if !also.is_empty() {
+        review.push(also.join("\n").trim_start().to_string());
+    }
+    let title = more.title();
+    let asked_by = asked_by(plan).map_or(String::new(), |by| format!(" {by}"));
+    let ask = match about(plan, Some(&change.layer)) {
+        about if about.is_empty() => title.clone(),
+        about => format!("{title}\n{about}"),
+    };
+    Some(ChangeQuestion {
+        ask,
+        short: (review.len() == 1).then(|| format!("{title}{asked_by}\n{}", more.was())),
+        review: review.join("\n\n"),
+        answers: MAKES_IT.into(),
+        quotes: false,
+    })
+}
+
+/// A read-when-needed rule kept to some tools that a change gives to more.
+struct ReachesMore<'a> {
+    name: &'a str,
+    was: Vec<String>,
+    /// Empty for every tool.
+    now: Vec<String>,
+    /// Tools that had it and no longer get it.
+    lost: Vec<String>,
+}
+
+fn reaches_more(change: &PersonalRulePlanChange) -> Option<ReachesMore<'_>> {
+    let PersonalRuleLayer::ReadWhenNeeded { name } = &change.layer else {
+        return None;
+    };
+    let (was, now) = (only_tools(&change.before), only_tools(&change.after));
+    let more = !was.is_empty()
+        && !change.after.is_empty()
+        && (now.is_empty() || now.iter().any(|tool| !was.contains(tool)));
+    let lost = was
+        .iter()
+        .copied()
+        .filter(|tool| !now.is_empty() && !now.contains(tool));
+    let lost = lost.collect();
+    let names = |ids: Vec<&str>| ids.into_iter().map(rule_tool_name).collect();
+    more.then(|| ReachesMore {
+        name,
+        was: names(was),
+        now: names(now),
+        lost: names(lost),
+    })
+}
+
+impl ReachesMore<'_> {
+    fn who(&self) -> String {
+        if self.now.is_empty() {
+            "all your AI tools".into()
+        } else if self.lost.is_empty() {
+            join_names(&self.now)
+        } else {
+            let (now, lost) = (join_names(&self.now), join_names(&self.lost));
+            format!("{now}, and no longer to {lost}")
+        }
+    }
+
+    fn title(&self) -> String {
+        format!("Give “{}” to {}?", self.name, self.who())
+    }
+
+    fn was(&self) -> String {
+        format!("Until now it was only for {}.", join_names(&self.was))
+    }
+
+    fn said(&self) -> String {
+        format!(
+            "“{}” was only for {}. This gives it to {}.",
+            self.name,
+            join_names(&self.was),
+            self.who()
+        )
+    }
 }
 
 fn rules(n: usize) -> String {
