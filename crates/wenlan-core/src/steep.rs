@@ -1908,7 +1908,7 @@ pub async fn commit(
     let too_few = if code_rows.is_empty() && snapshot.bases.is_empty() {
         stats.insufficient_support()
     } else {
-        stats.unverified > stats.verified
+        stats.unverified - stats.other_value > stats.verified + stats.other_value
     };
     if too_few {
         return Err(SteepError::CitationGate(format!(

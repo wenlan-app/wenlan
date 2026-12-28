@@ -857,10 +857,9 @@ pub(crate) fn claim_support(
     chunks: &MemoryChunks,
 ) -> (bool, &'static str, Vec<f64>, Vec<bool>) {
     let refs = sources.iter().collect::<Vec<_>>();
-    let (verified, scope, claim) = if gives_another_value(sentence, &refs, chunks) {
-        (false, "sentence", sentence)
-    } else if bounded_support(sentence, &refs, chunks) >= 0.5 {
-        (true, "sentence", sentence)
+    let (verified, scope, claim) = if bounded_support(sentence, &refs, chunks) >= 0.5 {
+        let otherwise = gives_another_value(sentence, &refs, chunks);
+        (!otherwise, "sentence", sentence)
     } else {
         (
             bounded_support(paragraph, &refs, chunks) >= 0.5,
@@ -1158,7 +1157,7 @@ fn process_with_chunks(
         // enclosing paragraph — see the para_spans comment above.
         let marker_pos = group[0].1;
         let sentence_verified = bounded_support(sentence, &claim_sources, chunks) >= 0.5;
-        let otherwise = gives_another_value(sentence, &claim_sources, chunks);
+        let otherwise = sentence_verified && gives_another_value(sentence, &claim_sources, chunks);
         let (claim_verified, scope, claim_text) = if otherwise {
             (false, "sentence", sentence)
         } else if sentence_verified {
@@ -1188,7 +1187,7 @@ fn process_with_chunks(
                     verified += 1;
                 } else {
                     unverified += 1;
-                    other_value += usize::from(otherwise && sentence_verified);
+                    other_value += usize::from(otherwise);
                 }
                 citations.push(PageCitation {
                     occurrence,

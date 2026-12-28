@@ -335,9 +335,11 @@ fn is_given(number: &str, given: &[Counted]) -> bool {
                 .any(|b| a.saturating_add(*b) == number || a.saturating_sub(*b).abs() == number)
         })
     };
+    let decimal = |text: &str| text.parse::<f64>().ok();
+    let same = |of: &str| of == number || (decimal(of).is_some() && decimal(of) == decimal(number));
     given
         .iter()
-        .any(|g| g.number == number || part(&g.number, number) || part(number, &g.number))
+        .any(|g| same(&g.number) || part(&g.number, number) || part(number, &g.number))
         || number.parse().is_ok_and(made)
 }
 
@@ -445,6 +447,7 @@ mod tests {
                 "The build takes up to 15 minutes.",
             ),
             ("The gate opens at 9 am.", "The gate opens at 9:00 am."),
+            ("A ticket costs $2.5.", "A ticket costs $2.50."),
             ("A ticket costs $15.", "A ticket costs $15.00."),
             ("The grant is $1.2 million.", "The grant is $1,200,000."),
             ("The grant is $1,200,000.", "The grant is $1.2 million."),
