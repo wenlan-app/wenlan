@@ -56,7 +56,7 @@ function boundaries(lines: readonly string[]): boolean[] {
   lines.forEach((line, index) => {
     const mark = /^\s*(`{3,}|~{3,})/.exec(line)?.[1] ?? null;
     if (fence !== null) {
-      if (mark?.startsWith(fence)) fence = null;
+      if (mark?.startsWith(fence) && line.trim() === mark) fence = null;
       else { between.push(false); return; }
     } else if (mark !== null) {
       fence = mark;

@@ -498,6 +498,19 @@ describe("PageAutosave", () => {
       saver.dispose();
     });
 
+    it("keeps both when that happens while a word is being composed", async () => {
+      const { saver, read, held, type } = editor();
+      type(start.replace("One", "Mine"));
+      read.mockImplementationOnce(async () => { held.composing = true; saver.setComposing(true); return page(both, 5); });
+      await saver.flush();
+      expect(held.text).toBe(start.replace("One", "Mine"));
+      held.composing = false;
+      saver.setComposing(false);
+      expect(held.text).toBe(both);
+      expect(saver.snapshot()).toMatchObject({ dirty: false, state: { phase: "idle" } });
+      saver.dispose();
+    });
+
     it("still asks when both changed the same paragraph", async () => {
       const { saver, held, type } = editor();
       type(start.replace("Three", "Mine"));

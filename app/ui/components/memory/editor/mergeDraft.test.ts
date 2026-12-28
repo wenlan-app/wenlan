@@ -32,6 +32,11 @@ describe("mergeEdits", () => {
       .toBe(code.replace("a = 1", "a = 9").replace("End.", "The end."));
   });
 
+  it("takes a code block to its own end, past a line that only looks like one", () => {
+    const code = "```\na = 1\n\n```js\n\nb = 2\n```\n\nEnd.";
+    expect(merge(code.replace("a = 1", "a = 9"), code.replace("b = 2", "b = 9"), code)).toBeNull();
+  });
+
   it("keeps both in separate items of one list", () => {
     const list = "- a\n- b\n  more b\n- c\n- d";
     expect(merge(list.replace("- a", "- a, theirs"), list.replace("- d", "- d, mine"), list)).toBe("- a, theirs\n- b\n  more b\n- c\n- d, mine");

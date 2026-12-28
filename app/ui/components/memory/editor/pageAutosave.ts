@@ -497,7 +497,8 @@ export class PageAutosave {
         this.options.onCanonical(canonical);
         return true;
       }
-      this.baseline = baseline;
+      // What was saved stays the starting point, unless this read is an old one.
+      if (canonical.version <= pending.expectedVersion) this.baseline = baseline;
       this.latest = canonical;
       this.state = { phase: "conflict", pending, message: "The canonical source does not match the saved snapshot." };
       this.emit();
