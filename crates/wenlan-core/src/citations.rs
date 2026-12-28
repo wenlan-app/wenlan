@@ -731,6 +731,32 @@ pub(crate) fn retain_unchanged_manual_references(
     for paragraph in RE_PARAGRAPH_BREAK.split(new_body) {
         *new_counts.entry(paragraph).or_insert(0usize) += 1;
     }
+    // A corrected sentence shares its number with the ones that still cite the
+    // decision it replaced. Such a number is told apart by the words before it,
+    // or by its place when the edit moved none of them.
+    let old_words: Vec<&str> = words_before_markers(old_body).collect();
+    let new_words: Vec<&str> = words_before_markers(new_body).collect();
+    let new_numbers = marker_numbers(new_body);
+    let by_words = |index: usize| {
+        let (words, number) = (*new_words.get(index)?, *new_numbers.get(index)?);
+        let mut same = (0..old_words.len()).filter(|&at| {
+            !words.is_empty()
+                && old_words[at] == words
+                && old_markers[at].as_str() == format!("[{number}]")
+        });
+        same.next().filter(|_| same.next().is_none())
+    };
+    let same_places = marker_numbers(old_body) == new_numbers
+        && (0..new_words.len()).all(|index| by_words(index).is_none_or(|at| at == index));
+    let shared = |index: usize, number: u32| {
+        let mut sources = old_citations.iter().filter(|c| c.marker == number);
+        let first = sources.next()?;
+        if sources.all(|c| c.locator == first.locator) {
+            return None;
+        }
+        let at = by_words(index).or(same_places.then_some(index))?;
+        occurrences.get(&u32::try_from(at + 1).ok()?).copied()
+    };
     let mut retained = Vec::new();
     for paragraph in RE_PARAGRAPH_BREAK.split(new_body) {
         let exact = old_paragraphs
@@ -746,7 +772,10 @@ pub(crate) fn retain_unchanged_manual_references(
             });
             let mut citation = match original {
                 Some(citation) => citation.clone(),
-                None => (*targets.get(&number)?.as_ref()?).clone(),
+                None => match targets.get(&number)? {
+                    Some(citation) => (*citation).clone(),
+                    None => shared(retained.len(), number)?.clone(),
+                },
             };
             if original.is_none() {
                 citation.pdf_target = None;
@@ -1990,14 +2019,18 @@ fn order_the_text_kept(
 
 /// Each marker with the words before it, back to the marker or line before.
 fn cited_statements(text: &str) -> impl Iterator<Item = (&str, u32)> {
+    words_before_markers(text)
+        .zip(marker_numbers(text))
+        .filter(|(words, _)| !words.is_empty())
+}
+
+fn words_before_markers(text: &str) -> impl Iterator<Item = &str> {
     let mut start = 0;
-    RE_MARKER.captures_iter(text).filter_map(move |cap| {
-        let marker = cap.get(0)?;
+    RE_MARKER.find_iter(text).map(move |marker| {
         let before = &text[start..marker.start()];
         start = marker.end();
-        let words = before.rsplit('\n').next()?;
-        let words = words.trim_matches(|c: char| !c.is_alphanumeric());
-        (!words.is_empty()).then_some((words, cap[1].parse().ok()?))
+        let words = before.rsplit('\n').next().unwrap_or(before);
+        words.trim_matches(|c: char| !c.is_alphanumeric())
     })
 }
 
@@ -3150,6 +3183,41 @@ mod tests {
             .all(|c| c.pdf_target.is_none() && c.status == "unevaluated"));
         doubled[2].cited_digest = Some("different-generation".into());
         assert!(retain_unchanged_manual_references(&duplicate, &duplicate, &doubled).is_none());
+    }
+
+    /// A corrected sentence and one that still cites the replaced decision
+    /// share a number (UX-HAND-7).
+    #[test]
+    fn a_persons_edit_keeps_each_source_of_a_shared_number() {
+        let (_, fixture) = manual_reference_fixture();
+        let body = "Launch is in April [1]. Tickets are fre [1]. Tea is hot [1].";
+        let records: Vec<PageCitation> = ["april", "march", "march"]
+            .into_iter()
+            .zip(1..)
+            .map(|(locator, occurrence)| PageCitation {
+                occurrence,
+                marker: 1,
+                locator: locator.into(),
+                ..fixture[0].clone()
+            })
+            .collect();
+        let kept = |edited: &str| {
+            retain_unchanged_manual_references(body, edited, &records).map(|kept| {
+                assert!(kept.iter().all(|c| c.status == "unevaluated"));
+                kept.into_iter().map(|c| c.locator).collect::<Vec<_>>()
+            })
+        };
+
+        let typo = kept(&body.replace("fre ", "free "));
+        assert_eq!(typo.unwrap(), ["april", "march", "march"]);
+        let removed = kept("Tea is hot [1]. Launch is in April [1].");
+        assert_eq!(removed.unwrap(), ["march", "april"]);
+        assert!(kept("Launch is in April [1]. Something new [1].").is_none());
+        let moved = "Tickets are free [1]. Launch is in April [1]. Tea is hot [1].";
+        assert!(
+            kept(moved).is_none(),
+            "nothing says what the first one cites"
+        );
     }
 
     #[test]

@@ -1290,7 +1290,8 @@ async fn ux_hand_7_a_corrected_sentence_cites_the_decision_and_its_file_is_curre
     let then = chrono::DateTime::from_timestamp(saved.last_modified, 0)
         .unwrap()
         .to_rfc3339();
-    let body = "Teams come second [2].\n\nOur banner says the living library [1].\n";
+    let body =
+        "Teams come second [2].\n\nOur banner says the living library [1]. It is blue [1].\n";
     db.insert_page(
         "page_a",
         "Banner",
@@ -1304,6 +1305,19 @@ async fn ux_hand_7_a_corrected_sentence_cites_the_decision_and_its_file_is_curre
     .await
     .unwrap();
     db.set_page_review_status("page_a", "confirmed")
+        .await
+        .unwrap();
+    let records: Vec<_> = [(2, "teams"), (1, "old"), (1, "old")]
+        .into_iter()
+        .zip(1..)
+        .map(|((marker, locator), occurrence)| {
+            serde_json::json!({
+                "occurrence": occurrence, "marker": marker, "source_kind": "memory",
+                "locator": locator, "score": 1.0, "status": "verified"
+            })
+        })
+        .collect();
+    db.set_page_citations_for_test("page_a", &serde_json::to_string(&records).unwrap())
         .await
         .unwrap();
     let text = "The banner says one brain for you.";
@@ -1320,9 +1334,13 @@ async fn ux_hand_7_a_corrected_sentence_cites_the_decision_and_its_file_is_curre
         .unwrap();
 
     let after = db.get_page("page_a").await.unwrap().unwrap();
-    let fixed = "Teams come second [2].\n\nOur banner says one brain for you [1].\n";
+    let fixed =
+        "Teams come second [2].\n\nOur banner says one brain for you [1]. It is blue [1].\n";
     assert_eq!((after.content.as_str(), after.stale_reason), (fixed, None));
     assert_eq!(after.source_memory_ids, ["new", "teams"]);
+    // The other sentence still cites what the decision replaced.
+    let cited: Vec<_> = after.citations.iter().map(|c| c.locator.as_str()).collect();
+    assert_eq!(cited, ["teams", "new", "old"]);
     let file = walk(pages.path());
     assert!(file.contains("one brain for you [1]"), "{file}");
     assert!(file.contains("status: stable"), "{file}");
