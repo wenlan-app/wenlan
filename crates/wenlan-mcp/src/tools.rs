@@ -860,6 +860,9 @@ pub struct WenlanMcpServer {
     agent_identity: AgentIdentity,
     agent_work_cache: std::sync::Arc<std::sync::Mutex<LintAgentWorkCache>>,
     lint_report_cache: std::sync::Arc<std::sync::Mutex<LintReportCache>>,
+    /// Stdio only: when this connection last heard how much material is in no
+    /// page yet (`STEEP_NEW_LINE_EVERY`).
+    steep_new_said: std::sync::Arc<std::sync::Mutex<Option<std::time::Instant>>>,
     user_id: Option<String>,
     /// This connection's own strict Space pin (a team server's member
     /// connection), applied around every call (`lock_state::with_session_pin`).
@@ -2600,6 +2603,9 @@ impl From<BriefMutationParam> for wenlan_types::brief::BriefMutation {
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(
+    expecting = "summary as an object: {\"text\": ..., \"expected_version\": the brief_version from brief}"
+)]
 pub struct BriefSummaryParam {
     pub text: String,
     #[schemars(description = "The brief_version returned by the last brief read.")]
@@ -3311,6 +3317,10 @@ fn steep_waiting_text(total: u32, transport: &TransportMode) -> Option<String> {
 /// two loose items are not worth a reminder on every capture.
 const STEEP_NEW_LINE_MIN: u32 = 3;
 
+/// A local connection hears that line once in this long: on every reply it
+/// only costs the conversation room, and no AI tool acts on it mid-task.
+const STEEP_NEW_LINE_EVERY: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
 /// The line an ordinary tool reply carries when material no page uses yet is
 /// waiting, so a new user's imports become pages without them knowing a
 /// command.
@@ -3721,9 +3731,10 @@ fn is_empty_str(value: &&str) -> bool {
     value.is_empty()
 }
 
-impl<'a> From<&'a wenlan_types::SearchResult> for RecallHit<'a> {
-    fn from(hit: &'a wenlan_types::SearchResult) -> Self {
-        let (content, shortened) = crate::query_output::hit_excerpt(hit);
+impl<'a> RecallHit<'a> {
+    /// `hit` as shown for `query`, whose words pick the excerpt.
+    fn of(hit: &'a wenlan_types::SearchResult, query: &str) -> Self {
+        let (content, shortened) = crate::query_output::hit_excerpt(hit, query);
         Self {
             source_id: &hit.source_id,
             title: &hit.title,
@@ -3772,8 +3783,11 @@ fn fit_to_budget<'a, 'b>(
     Ok((&hits[..count], budget.saturating_sub(used)))
 }
 
-fn recall_hits(results: &[wenlan_types::SearchResult]) -> Vec<RecallHit<'_>> {
-    results.iter().map(RecallHit::from).collect()
+fn recall_hits<'a>(results: &'a [wenlan_types::SearchResult], query: &str) -> Vec<RecallHit<'a>> {
+    results
+        .iter()
+        .map(|hit| RecallHit::of(hit, query))
+        .collect()
 }
 
 /// The Brief's line about pages that rely on code that changed, or `None` when
@@ -3952,11 +3966,24 @@ impl WenlanMcpServer {
     ) -> Result<CallToolResult, McpError> {
         // With no Space, the daemon answers with the general rules only.
         let response: SpaceRulesResponse = match effective_space(&params.space) {
-            Some(space) => try_call!(
-                self.client
-                    .get_with_query("/api/skills/rules", &[("space", space)]),
-                "read_space_rules"
-            ),
+            Some(space) => match self
+                .client
+                .get_with_query("/api/skills/rules", &[("space", space.as_str())])
+                .await
+            {
+                Ok(response) => response,
+                // This route says 404 where the other reads say 422.
+                Err(WenlanError::Api { status: 404, .. }) => {
+                    let unknown = WenlanError::Api {
+                        status: 422,
+                        reason: Some("unknown Space".to_string()),
+                    };
+                    return Ok(self
+                        .space_read_error(unknown, "read_space_rules", Some(space.as_str()))
+                        .await);
+                }
+                Err(error) => return Ok(tool_error(error, "read_space_rules")),
+            },
             None => try_call!(self.client.get("/api/skills/rules"), "read_space_rules"),
         };
         if self.tool_profile.projects_query_output() {
@@ -4458,13 +4485,30 @@ impl WenlanMcpServer {
             .await
             .ok()?;
         let lines: Vec<String> = [
-            steep_new_text(list.new_total, &self.transport),
+            steep_new_text(list.new_total, &self.transport).filter(|_| self.steep_new_is_due()),
             steep_waiting_text(list.total, &self.transport),
         ]
         .into_iter()
         .flatten()
         .collect();
         (!lines.is_empty()).then(|| lines.join("\n"))
+    }
+
+    /// Whether the line about material in no page may be said now; saying yes
+    /// starts the wait. A web connection is shared, so it is never held back.
+    fn steep_new_is_due(&self) -> bool {
+        if self.transport == TransportMode::Http {
+            return true;
+        }
+        let mut said = self
+            .steep_new_said
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if said.is_some_and(|at| at.elapsed() < STEEP_NEW_LINE_EVERY) {
+            return false;
+        }
+        *said = Some(std::time::Instant::now());
+        true
     }
 
     /// `output` with the steep line appended when pages are waiting.
@@ -4842,18 +4886,26 @@ impl WenlanMcpServer {
             try_call!(client.post("/api/memory/search", &req), "search");
 
         if self.tool_profile.projects_query_output() {
-            return query_success(query_output::project_recall(&resp));
+            return query_success(query_output::project_recall(&resp, &req.query));
         }
 
         // Hits come best first; keep as many as fit the reply budget and say
         // how many were left out and how to get them.
-        let all_hits = recall_hits(&resp.results);
+        let all_hits = recall_hits(&resp.results, &req.query);
         let (shown, hit_budget_left) =
             fit_to_budget(&all_hits, crate::query_output::REPLY_BUDGET_TOKENS / 2)?;
         let json = serde_json::to_string_pretty(&shown)
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
-        let mut output = format!("{} results\n{json}", resp.results.len());
+        let found_pages = resp
+            .supplemental_pages
+            .as_ref()
+            .is_some_and(|pages| !pages.is_empty());
+        let mut output = if resp.results.is_empty() && found_pages {
+            "0 memories match, but pages do: see Compiled pages below.\n[]".to_string()
+        } else {
+            format!("{} results\n{json}", resp.results.len())
+        };
         if shown.len() < all_hits.len() {
             output.push_str(&format!(
                 "\n\nShowing the best {} of {} results so the reply stays readable whole. \
@@ -4876,13 +4928,13 @@ impl WenlanMcpServer {
         }
 
         if let Some(pages) = resp.supplemental_pages.as_ref().filter(|p| !p.is_empty()) {
-            let page_hits = recall_hits(pages);
+            let page_hits = recall_hits(pages, &req.query);
             let (shown_pages, _) = fit_to_budget(&page_hits, hit_budget_left)?;
             let pages_json = serde_json::to_string_pretty(&shown_pages)
                 .map_err(|e| McpError::internal_error(e.to_string(), None))?;
             output.push_str(&format!(
                 "\n\nCompiled pages:\n`confirmed: false` marks an AI-written page the user has \
-                 not confirmed or edited. `content` is the part of the page that matched, cut \
+                 not confirmed or edited. `content` is the part of the page that matched best, cut \
                  short when `shortened` is true; read_page with the page's source_id reads all of \
                  it. `waiting_for_update: true` marks a page whose sources changed since it was \
                  written, or with a suggested correction that waits for the user's answer, so it \
@@ -5079,7 +5131,7 @@ impl WenlanMcpServer {
                     let results_json = if related.results.is_empty() {
                         "none".to_string()
                     } else {
-                        let hits = recall_hits(&related.results);
+                        let hits = recall_hits(&related.results, &related.query);
                         let (shown, _) =
                             fit_to_budget(&hits, crate::query_output::REPLY_BUDGET_TOKENS / 4)?;
                         let mut json = serde_json::to_string_pretty(&shown)
@@ -8795,6 +8847,7 @@ impl WenlanMcpServer {
             lint_report_cache: std::sync::Arc::new(std::sync::Mutex::new(
                 LintReportCache::default(),
             )),
+            steep_new_said: std::sync::Arc::default(),
             user_id,
             space_pin: None,
             folder_space: None,
@@ -12315,7 +12368,7 @@ mod tests {
                 "supplemental_pages": [], "took_ms": 1.0
             }))
             .unwrap();
-        let projected = crate::query_output::project_recall(&response);
+        let projected = crate::query_output::project_recall(&response, "");
         assert_eq!(projected.results.len(), 1);
         assert_eq!(
             projected.results[0].source_id, "/notes/secret/plan.md",
@@ -13945,7 +13998,7 @@ mod tests {
             "space": "wenlan"
         }))
         .unwrap();
-        let value = serde_json::to_value(RecallHit::from(&hit)).unwrap();
+        let value = serde_json::to_value(RecallHit::of(&hit, "")).unwrap();
         let mut keys: Vec<&str> = value
             .as_object()
             .unwrap()
@@ -17128,6 +17181,61 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_search_that_finds_only_pages_says_so_and_shows_the_part_that_matched() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let _pin = pin_space(None).await;
+        let page = wenlan_types::SearchResult {
+            source: "page".into(),
+            source_id: "page_1".into(),
+            title: "Handbook".into(),
+            content: format!(
+                "# Handbook\n\n{}\n\n## Wind limits\n\nChildren stay ashore from force 4.",
+                "The guide checks the shed. ".repeat(60)
+            ),
+            ..Default::default()
+        };
+        let mock = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/memory/search"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "results": [], "supplemental_pages": [page], "took_ms": 1.0
+            })))
+            .mount(&mock)
+            .await;
+        let params = serde_json::from_value(serde_json::json!({"query": "wind limits"})).unwrap();
+        let reply = stdio_server(mock.uri()).recall_impl(params).await.unwrap();
+        let text = text_of(&reply);
+        assert!(text.starts_with("0 memories match, but pages do"), "{text}");
+        assert!(text.contains("ashore from force 4"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn read_space_rules_names_the_space_it_does_not_know() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let _pin = pin_space(None).await;
+        let mock = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/skills/rules"))
+            .respond_with(
+                ResponseTemplate::new(404)
+                    .set_body_json(serde_json::json!({"error": "Space \"Attic\" not found"})),
+            )
+            .mount(&mock)
+            .await;
+        let params = serde_json::from_value(serde_json::json!({"space": "Attic"})).unwrap();
+        let reply = stdio_server(mock.uri())
+            .read_space_rules_impl(params)
+            .await
+            .unwrap();
+        assert_eq!(reply.is_error, Some(true));
+        let text = text_of(&reply);
+        assert!(text.starts_with("No Space named 'Attic'."), "{text}");
+        assert!(!text.contains("list_pages or recall"), "{text}");
+    }
+
+    #[tokio::test]
     async fn read_memory_shows_full_copy_and_original_state() {
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -18627,7 +18735,7 @@ mod tests {
             "basis": [basis_ref_json("page_a", "pending", 7, 8)]
         }))
         .unwrap();
-        let value = serde_json::to_value(RecallHit::from(&hit)).unwrap();
+        let value = serde_json::to_value(RecallHit::of(&hit, "")).unwrap();
         assert_eq!(value["basis"][0]["state"], "pending");
         assert_eq!(value["basis"][0]["page_id"], "page_a");
     }
@@ -19139,6 +19247,34 @@ mod tests {
         let remote = steep_new_text(45, &TransportMode::Http).unwrap();
         assert!(!remote.contains("claim_new"), "{remote}");
         assert!(remote.contains("automatic steep"), "{remote}");
+    }
+
+    #[test]
+    fn a_local_connection_hears_of_new_material_once_an_hour() {
+        let server = |transport| {
+            WenlanMcpServer::new(
+                WenlanClient::new("http://127.0.0.1:1".to_string()),
+                transport,
+                "claude-code".to_string(),
+                None,
+            )
+        };
+        let local = server(TransportMode::Stdio);
+        assert!(local.steep_new_is_due());
+        assert!(!local.steep_new_is_due());
+        assert!(!local.clone().steep_new_is_due());
+        *local.steep_new_said.lock().unwrap() =
+            std::time::Instant::now().checked_sub(STEEP_NEW_LINE_EVERY);
+        assert!(local.steep_new_is_due());
+        let web = server(TransportMode::Http);
+        assert!(web.steep_new_is_due() && web.steep_new_is_due());
+    }
+
+    #[test]
+    fn a_summary_sent_as_text_says_what_shape_it_takes() {
+        let error = serde_json::from_str::<BriefSummaryParam>("\"done\"").unwrap_err();
+        assert!(error.to_string().contains("expected_version"), "{error}");
+        assert!(!error.to_string().contains("struct"), "{error}");
     }
 
     #[test]
