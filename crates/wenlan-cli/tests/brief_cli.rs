@@ -380,6 +380,25 @@ fn brief_read_posts_topic_and_json_keeps_machine_ids() {
     assert_eq!(body["topic"], "release gate");
 }
 
+/// An AI reads the JSON through a pipe: `space_not_resolved` alone told it nothing.
+#[test]
+fn a_piped_brief_without_a_space_says_what_to_do_beside_the_json() {
+    let (url, _) = spawn_stub(vec![response(
+        r#"{"state":"space_not_resolved","space":null,"brief":null,"warnings":[]}"#,
+    )]);
+    let output = cli()
+        .args(["--format", "json", "brief"])
+        .current_dir(std::env::temp_dir())
+        .env("WENLAN_HOST", url)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["state"], "space_not_resolved");
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(said.contains("wenlan spaces list"), "{said}");
+}
+
 #[test]
 fn brief_human_output_omits_machine_ids() {
     let (host, _recorded) = spawn_stub(vec![response(&space_list()), response(&brief_response())]);
