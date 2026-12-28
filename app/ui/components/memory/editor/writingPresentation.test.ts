@@ -473,6 +473,16 @@ describe("writingPresentation", () => {
     expect(notes).toEqual(["Home can't be shown on this computer", "lake side can't be shown on this computer"]);
     expect(view.contentDOM.querySelector("img.cm-writing-image")).toHaveAttribute("alt", "Web");
     expect(view.state.doc.toString()).toBe(source);
+
+    // A click opens its Markdown and tries once more; it may have arrived.
+    view.contentDOM.querySelector(".page-attachment-unshown")!
+      .dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, detail: 1 }));
+    expect(view.contentDOM.textContent).toContain("![Home](_attachments/home-1.png)");
+    const again = view.contentDOM.querySelector("img.cm-writing-image-open")!;
+    expect(again).toHaveAttribute("alt", "Home");
+    again.dispatchEvent(new Event("error"));
+    expect(view.contentDOM.querySelector("img.cm-writing-image-open")).toBeNull();
+    expect(view.contentDOM.textContent).toContain("![Home](_attachments/home-1.png)");
     resetAttachmentsDirForTest(null);
   });
 

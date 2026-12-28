@@ -51,8 +51,8 @@ export const writingPageId = Facet.define<string | null, string | null>({
 });
 const refreshWritingPresentation = StateEffect.define<null>();
 
-/** Files of the pages folder that did not load in this view. */
-const unshownFiles = new WeakMap<EditorView, Set<string>>();
+/** Where files of the pages folder load from that did not load in this view. */
+const unshownSources = new WeakMap<EditorView, Set<string>>();
 
 const writingCompositionActive = StateField.define<boolean>({
   create: () => false,
@@ -197,8 +197,8 @@ class ImageWidget extends WidgetType {
     readonly open = false,
     /** An Obsidian embed's `|300` width. */
     readonly width?: number,
-    /** Its name in the pages folder; empty for one from the web. */
-    readonly file = "",
+    /** From the pages folder, not the web. */
+    readonly local = false,
   ) {
     super();
   }
@@ -216,14 +216,14 @@ class ImageWidget extends WidgetType {
   toDOM(view: EditorView): HTMLElement {
     const element = this.draw();
     // `error` does not bubble, so a sound's player is caught on the way down.
-    if (this.file) element.addEventListener("error", () => this.didNotLoad(view), { capture: true, once: true });
+    if (this.local) element.addEventListener("error", () => this.didNotLoad(view), { capture: true, once: true });
     return element;
   }
 
   private didNotLoad(view: EditorView): void {
-    const files = unshownFiles.get(view) ?? new Set<string>();
-    if (!view.dom.isConnected || files.has(this.file)) return;
-    unshownFiles.set(view, files.add(this.file));
+    const sources = unshownSources.get(view) ?? new Set<string>();
+    if (!view.dom.isConnected || sources.has(this.source)) return;
+    unshownSources.set(view, sources.add(this.source));
     view.dispatch({ effects: refreshWritingPresentation.of(null) });
   }
 
@@ -864,19 +864,19 @@ function buildWritingRanges(view: EditorView): WritingRanges {
           const file = attachmentName(target) ?? "";
           const kind = attachmentKind(file) ?? "image";
           const alt = kind === "audio" ? soundName(written, file) : written;
-          if (file && unshownFiles.get(view)?.has(file)) {
+          if (unshownSources.get(view)?.has(source)) {
             if (!mediaIsRevealed(state, node.from, node.to, contentFocused)) {
               addConcealment(node.from, node.to, new UnshownFileWidget(soundName(written, file)));
             }
             return;
           }
           if (!mediaIsRevealed(state, node.from, node.to, contentFocused)) {
-            addConcealment(node.from, node.to, new ImageWidget(source, alt, kind, false, undefined, file));
+            addConcealment(node.from, node.to, new ImageWidget(source, alt, kind, false, undefined, file !== ""));
             return;
           }
           // The image stays in view, its Markdown a quiet line beneath it.
           decorations.push(
-            Decoration.widget({ widget: new ImageWidget(source, alt, kind, true, undefined, file), side: -1 }).range(node.from),
+            Decoration.widget({ widget: new ImageWidget(source, alt, kind, true, undefined, file !== ""), side: -1 }).range(node.from),
           );
           addMarkClass(node.from, node.to, "cm-writing-media-source");
           return;
@@ -1140,12 +1140,18 @@ function buildWritingRanges(view: EditorView): WritingRanges {
       const source = embed && mediaEmbedUrl(embed, state.facet(writingPageId));
       if (!embed || !source) continue;
       const alt = embed.kind === "audio" ? soundName(embed.alt, embed.name) : embed.alt;
+      if (unshownSources.get(view)?.has(source)) {
+        if (!mediaIsRevealed(state, from, to, contentFocused)) {
+          addConcealment(from, to, new UnshownFileWidget(soundName(embed.alt, embed.name)));
+        }
+        continue;
+      }
       if (!mediaIsRevealed(state, from, to, contentFocused)) {
-        addConcealment(from, to, new ImageWidget(source, alt, embed.kind, false, embed.width));
+        addConcealment(from, to, new ImageWidget(source, alt, embed.kind, false, embed.width, true));
         continue;
       }
       decorations.push(
-        Decoration.widget({ widget: new ImageWidget(source, alt, embed.kind, true, embed.width), side: -1 }).range(from),
+        Decoration.widget({ widget: new ImageWidget(source, alt, embed.kind, true, embed.width, true), side: -1 }).range(from),
       );
       addMarkClass(from, to, "cm-writing-media-source");
     }
@@ -1329,11 +1335,13 @@ function mediaIsRevealed(
 }
 
 function revealClickedImage(event: MouseEvent, view: EditorView): boolean {
-  const image = event.target instanceof Element ? event.target.closest("img.cm-writing-image") : null;
+  const image = event.target instanceof Element ? event.target.closest("img.cm-writing-image, .page-attachment-unshown") : null;
   if (!image || event.button !== 0 || event.detail > 1) return false;
   const from = view.posAtDOM(image);
   if (view.state.sliceDoc(from, from + 2) !== "![") return false;
   event.preventDefault();
+  // One that did not load is tried again: it may have arrived since.
+  if (image.matches(".page-attachment-unshown")) unshownSources.delete(view);
   view.focus();
   view.dispatch({ selection: { anchor: from + 2 } });
   return true;
