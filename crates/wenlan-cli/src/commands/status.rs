@@ -65,7 +65,7 @@ pub async fn run(client: &WenlanClient, format: ResolvedFormat, quiet: bool) -> 
                 .await
                 .and_then(|m| m.missing_line())
             {
-                println!("{line} `wenlan doctor` shows why.");
+                println!("{line} If this goes on, `wenlan doctor` shows why.");
             }
             setup::print_steep_summary().await;
             super::ai_memory::print_status_line(client).await;

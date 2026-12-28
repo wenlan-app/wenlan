@@ -1657,7 +1657,7 @@ and wait for evidence that people need them.
   `ux_find_11_a_title_says_it_is_only_a_question`.
 - **UX-FIND-12** `shipped` While the search model is missing (its first
   download is still running, or the network blocks it), Wenlan searches by
-  words and says so, in your AI tools, `wenlan recall`, `wenlan status` and
+  words and says so, for your own library, in your AI tools, `wenlan recall`, `wenlan status` and
   `wenlan doctor`, so nobody takes "nothing found" for "never saved". A page
   that has some of the words still comes back, the best match first. Tests
   `ux_find_12_without_the_model_a_page_with_some_of_the_words_is_found`,

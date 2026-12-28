@@ -388,18 +388,16 @@ async fn ux_find_12_without_the_model_a_page_with_some_of_the_words_is_found() {
         .unwrap();
     }
     let none = std::collections::HashSet::new();
-    let found = db
-        .search_pages_scoped(
-            "wind limit rules for toddlers",
-            10,
-            None,
-            &ReadScope::Global,
-        )
-        .await
-        .unwrap();
-    let shown = db
-        .select_visible_pages_scoped(found, &ReadScope::Global, &none, "full", 3)
-        .await;
-    let ids: Vec<&str> = shown.iter().map(|page| page.id.as_str()).collect();
-    assert_eq!(ids, ["page_b", "page_a"]);
+    // Every Space at once and one Space search along different paths.
+    for scope in [ReadScope::Global, ReadScope::Uncategorized] {
+        let found = db
+            .search_pages_scoped("wind limit rules for toddlers", 10, None, &scope)
+            .await
+            .unwrap();
+        let shown = db
+            .select_visible_pages_scoped(found, &scope, &none, "full", 3)
+            .await;
+        let ids: Vec<&str> = shown.iter().map(|page| page.id.as_str()).collect();
+        assert_eq!(ids, ["page_b", "page_a"], "{scope:?}");
+    }
 }

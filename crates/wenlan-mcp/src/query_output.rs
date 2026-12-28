@@ -302,6 +302,9 @@ pub struct QueryRecallOutput {
     /// Left out when there are none, so older readers see the same shape.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub linked_pages: Vec<QueryLinkedPage>,
+    /// Set when the search could only match words. Left out otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -345,6 +348,9 @@ pub fn project_recall(response: &SearchMemoryResponse, query: &str) -> QueryReca
                 waiting_for_update: page.waiting_for_update,
             })
             .collect(),
+        note: response
+            .words_only
+            .then(|| wenlan_types::responses::WORDS_ONLY_NOTE.to_string()),
     }
 }
 

@@ -100,7 +100,7 @@ pub struct SearchMemoryResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub linked_pages: Option<Vec<LinkedPage>>,
     /// The search model is not loaded, so only items sharing words with the
-    /// query were found, none by meaning (UX-FIND-8).
+    /// query were found, none by meaning (UX-FIND-12).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub words_only: bool,
 }
@@ -108,7 +108,7 @@ pub struct SearchMemoryResponse {
 /// What to tell whoever searched when `words_only` is set.
 pub const WORDS_ONLY_NOTE: &str = "Wenlan's search model is not loaded, so this search only \
 matched words, not meaning. Search again with other words for the same thing before deciding \
-nothing is saved; `wenlan doctor` says why the model is missing.";
+nothing is saved; if this goes on, `wenlan doctor` in a terminal shows why.";
 
 /// A page a search hit links to: its point, not its whole text. The AI
 /// tool reads the rest with `read_page` when it needs it.

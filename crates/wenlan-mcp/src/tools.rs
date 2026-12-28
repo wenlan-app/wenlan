@@ -7403,7 +7403,7 @@ impl WenlanMcpServer {
         let mut text = match (resp.status, resp.restorable) {
             (PageRemovalStatus::Archived, true) => format!(
                 "{title} archived. Its history is kept, and the person can restore it \
-                 from the archive."
+                 from Archived pages in Wenlan, or with `wenlan undo` in a terminal."
             ),
             // A missing page is a 404 and arrives above as an error; an
             // already archived one is still restorable and lands in the arm

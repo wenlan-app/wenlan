@@ -526,8 +526,8 @@ impl MemoryDB {
             };
         }
 
-        let embedding = self.search_embedding(query)?;
-        let vec_str = Self::vec_to_sql(&embedding);
+        // No model yet: the keyword channel below runs alone.
+        let query_vector = self.search_vector_sql(query)?;
         let fetch_limit = (limit * 3) as i64;
         let conn = self.conn.lock().await;
 
@@ -574,52 +574,57 @@ impl MemoryDB {
              WHERE c.embedding IS NOT NULL AND {where_clause} \
              ORDER BY dist ASC LIMIT ?2"
         );
-        let mut vector_params = vec![
-            libsql::Value::Text(vec_str.clone()),
-            libsql::Value::Integer(fetch_limit),
-        ];
-        vector_params.extend(values.clone());
         let mut vector_results = Vec::new();
         let mut channel_errors = Vec::new();
         let mut vector_succeeded = false;
-        match conn.query(&vector_sql, vector_params).await {
-            Ok(mut rows) => {
-                vector_succeeded = true;
-                while let Some(row) = rows.next().await.map_err(|error| {
-                    WenlanError::VectorDb(format!("search_pages_scoped vector row: {error}"))
-                })? {
-                    let page = Self::row_to_page(&row).map_err(|error| {
-                        WenlanError::VectorDb(format!("search_pages_scoped vector decode: {error}"))
-                    })?;
-                    let distance = row.get::<f64>(23).map_err(|error| {
-                        WenlanError::VectorDb(format!(
-                            "search_pages_scoped vector distance: {error}"
-                        ))
-                    })?;
-                    vector_results.push((page.id.clone(), distance, page));
-                }
-            }
-            Err(error) => {
-                log::warn!("[search_pages_scoped] vector search failed: {error}");
-                channel_errors.push(format!("vector: {error}"));
-            }
-        }
-
-        // A page is also found by its closest section (db/page_chunks.rs).
-        if vector_succeeded && super::page_chunks::page_chunk_vectors_enabled() {
-            let chunk_sql = super::page_chunks::page_chunk_vector_sql(&select, &where_clause);
-            let mut chunk_params = vec![
+        if let Some(vec_str) = &query_vector {
+            let mut vector_params = vec![
                 libsql::Value::Text(vec_str.clone()),
                 libsql::Value::Integer(fetch_limit),
             ];
-            chunk_params.extend(values.clone());
-            let chunk_hits =
-                super::page_chunks::page_chunk_vector_hits(&conn, &chunk_sql, chunk_params).await;
-            super::page_chunks::merge_page_chunk_hits(
-                &mut vector_results,
-                chunk_hits,
-                fetch_limit as usize,
-            );
+            vector_params.extend(values.clone());
+            match conn.query(&vector_sql, vector_params).await {
+                Ok(mut rows) => {
+                    vector_succeeded = true;
+                    while let Some(row) = rows.next().await.map_err(|error| {
+                        WenlanError::VectorDb(format!("search_pages_scoped vector row: {error}"))
+                    })? {
+                        let page = Self::row_to_page(&row).map_err(|error| {
+                            WenlanError::VectorDb(format!(
+                                "search_pages_scoped vector decode: {error}"
+                            ))
+                        })?;
+                        let distance = row.get::<f64>(23).map_err(|error| {
+                            WenlanError::VectorDb(format!(
+                                "search_pages_scoped vector distance: {error}"
+                            ))
+                        })?;
+                        vector_results.push((page.id.clone(), distance, page));
+                    }
+                }
+                Err(error) => {
+                    log::warn!("[search_pages_scoped] vector search failed: {error}");
+                    channel_errors.push(format!("vector: {error}"));
+                }
+            }
+
+            // A page is also found by its closest section (db/page_chunks.rs).
+            if vector_succeeded && super::page_chunks::page_chunk_vectors_enabled() {
+                let chunk_sql = super::page_chunks::page_chunk_vector_sql(&select, &where_clause);
+                let mut chunk_params = vec![
+                    libsql::Value::Text(vec_str.clone()),
+                    libsql::Value::Integer(fetch_limit),
+                ];
+                chunk_params.extend(values.clone());
+                let chunk_hits =
+                    super::page_chunks::page_chunk_vector_hits(&conn, &chunk_sql, chunk_params)
+                        .await;
+                super::page_chunks::merge_page_chunk_hits(
+                    &mut vector_results,
+                    chunk_hits,
+                    fetch_limit as usize,
+                );
+            }
         }
 
         use crate::retrieval::fts_query::{
