@@ -21,6 +21,7 @@ use wenlan_core::rule_auto::{
     self, AutoCaller, AutoChange, AutoLine, AutoOp, AutoState, AutoTarget,
 };
 use wenlan_core::rule_evidence::{Evidence, SentenceReads};
+use wenlan_core::rulesync_personal::ReadWhenNeeded;
 use wenlan_types::personal_rules::line_diff;
 use wenlan_types::rulesync::{
     AppliedChangeFrom, AppliedChangeKind, AppliedChangeLine, AppliedChangeUndone, AppliedChanges,
@@ -1072,6 +1073,30 @@ fn turns_other_rules(plan: &PersonalRulePlan) -> bool {
     })
 }
 
+/// Whether a read-when-needed rule kept to some AI tools would reach more of
+/// them: its `Only:` line goes, names another tool, or became plain text. Who
+/// a rule is for is the person's to say. A text that cannot be read counts.
+fn reaches_more_tools(plan: &PersonalRulePlan) -> bool {
+    plan.changes.iter().any(|change| {
+        if !matches!(change.layer, PersonalRuleLayer::ReadWhenNeeded { .. })
+            || change.before.is_empty()
+            || change.after.is_empty()
+        {
+            return false;
+        }
+        match (
+            ReadWhenNeeded::parse_document(&change.before),
+            ReadWhenNeeded::parse_document(&change.after),
+        ) {
+            (Ok(before), Ok(after)) => {
+                !before.only.is_empty()
+                    && (after.only.is_empty() || !after.only.is_subset(&before.only))
+            }
+            _ => true,
+        }
+    })
+}
+
 /// Whether a layer keeps none of the lines it had: most likely an AI tool that
 /// sent only its new rule instead of the whole text.
 fn keeps_nothing(plan: &PersonalRulePlan) -> bool {
@@ -1202,6 +1227,11 @@ impl Setup {
         {
             return Ok(AiPlanOutcome::Waits(
                 "a tool's rule file needs a review first.".into(),
+            ));
+        }
+        if reaches_more_tools(plan) {
+            return Ok(AiPlanOutcome::Waits(
+                "it would give a rule kept to some AI tools to more of them.".into(),
             ));
         }
         // A few lines taken out go on, told after with their words and Undo.
