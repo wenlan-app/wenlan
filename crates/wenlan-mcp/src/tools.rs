@@ -4965,6 +4965,10 @@ impl WenlanMcpServer {
                 output.push_str(&line);
             }
         }
+        if resp.words_only {
+            output.push_str("\n\n");
+            output.push_str(wenlan_types::responses::WORDS_ONLY_NOTE);
+        }
         let output = self
             .with_steep_line(&client, req.space.as_deref(), output)
             .await;
@@ -17190,6 +17194,36 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains(&"x".repeat(crate::query_output::EXCERPT_CHARS + 2)));
+    }
+
+    #[tokio::test]
+    async fn ux_find_12_a_search_by_words_only_says_so() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let _pin = pin_space(None).await;
+        for (words_only, body) in [
+            (
+                true,
+                serde_json::json!({"results": [], "took_ms": 1.0, "words_only": true}),
+            ),
+            (false, serde_json::json!({"results": [], "took_ms": 1.0})),
+        ] {
+            let mock = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/api/memory/search"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .mount(&mock)
+                .await;
+            let params =
+                serde_json::from_value(serde_json::json!({"query": "wind limits"})).unwrap();
+            let reply = stdio_server(mock.uri()).recall_impl(params).await.unwrap();
+            let text = text_of(&reply);
+            assert_eq!(
+                text.contains("only matched words, not meaning"),
+                words_only,
+                "{text}"
+            );
+        }
     }
 
     #[tokio::test]

@@ -351,3 +351,55 @@ async fn a_library_with_an_entity_saved_without_the_model_opens_again() {
     assert_eq!(db.backfill_page_embeddings().await.unwrap(), 1);
     assert_eq!(without_vector(&db).await, 0);
 }
+
+/// Without the model, words are all search has: a page with some of them is
+/// kept, best match first, instead of being dropped as too weak a hit.
+#[tokio::test]
+async fn ux_find_12_without_the_model_a_page_with_some_of_the_words_is_found() {
+    use crate::read_scope::ReadScope;
+    let dir = tempfile::tempdir().unwrap();
+    let db = MemoryDB::new_with_embedding_recovery(
+        dir.path(),
+        std::sync::Arc::new(crate::events::NoopEmitter),
+        super::MemoryEmbeddingRecovery::Deferred,
+    )
+    .await
+    .unwrap();
+    assert!(!db.embedder_ready());
+    // The better match has the later id, so an order by id would show.
+    for (id, content) in [
+        ("page_a", "Parking rules for visitors at the front gate."),
+        (
+            "page_b",
+            "Wind limit rules: children stay ashore from force 3.",
+        ),
+    ] {
+        db.insert_page(
+            id,
+            id,
+            None,
+            content,
+            None,
+            None,
+            &[],
+            "2026-12-28T00:00:00Z",
+        )
+        .await
+        .unwrap();
+    }
+    let none = std::collections::HashSet::new();
+    let found = db
+        .search_pages_scoped(
+            "wind limit rules for toddlers",
+            10,
+            None,
+            &ReadScope::Global,
+        )
+        .await
+        .unwrap();
+    let shown = db
+        .select_visible_pages_scoped(found, &ReadScope::Global, &none, "full", 3)
+        .await;
+    let ids: Vec<&str> = shown.iter().map(|page| page.id.as_str()).collect();
+    assert_eq!(ids, ["page_b", "page_a"]);
+}

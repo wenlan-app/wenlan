@@ -1868,6 +1868,7 @@ async fn handle_search_memory_inner(
         results,
         took_ms,
         supplemental_pages,
+        words_only: !db.embedder_ready(),
     }))
 }
 

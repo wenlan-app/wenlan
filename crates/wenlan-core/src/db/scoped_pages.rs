@@ -687,7 +687,7 @@ impl MemoryDB {
         let scores = crate::pages::fuse_page_channel_scores(
             &vector_ranked,
             &fts_ranked,
-            fts_matched_all_terms,
+            fts_matched_all_terms || !self.embedder_ready(),
         );
         let mut pages: HashMap<String, Page> = HashMap::new();
         for (id, _, page) in vector_results {
