@@ -2350,6 +2350,7 @@ describe("Main search", () => {
   });
 
   it("filters recent pages to the selected side in personal web Search", async () => {
+    const now = Date.now();
     addressTest.web = true;
     localStorage.setItem("wenlan-experiment-new-sidebar", "on");
     const team = { key: "team:t1", hosted: false, shares: [] } as unknown as NonNullable<import("./team/scope").ScopeState["team"]>;
@@ -2358,8 +2359,8 @@ describe("Main search", () => {
     const teamPage = { ...activePage(draftPage("team-page", "Team notes", ""), 2), space: "Team Space" };
     vi.mocked(listPagesExplicitBrowse).mockImplementation(async (status) => status === "active" ? [...privatePages, teamPage] : []);
     localStorage.setItem(RECENT_PAGES_STORAGE_KEY, JSON.stringify({ version: 1, entries: [
-      ...privatePages.map((page, i) => ({ id: page.id, title: page.title, visitedAt: Date.now() - i })),
-      { id: "team-page", title: "Team notes", visitedAt: Date.now() - 10 },
+      ...privatePages.map((page, i) => ({ id: page.id, title: page.title, visitedAt: now - i })),
+      { id: "team-page", title: "Team notes", visitedAt: now - 10 },
     ] }));
     renderMain();
     await userEvent.click(screen.getByRole("button", { name: "Search" }));
@@ -2368,6 +2369,7 @@ describe("Main search", () => {
   });
 
   it("fills desktop Search recents from the team side with the experiment on, past newer Private Spaces and an older Private page", async () => {
+    const now = Date.now();
     localStorage.setItem("wenlan-experiment-new-sidebar", "on");
     const team = { key: "team:t1", hosted: false, shares: [] } as unknown as NonNullable<import("./team/scope").ScopeState["team"]>;
     testScope.value = {
@@ -2381,13 +2383,13 @@ describe("Main search", () => {
     vi.mocked(listPagesExplicitBrowse).mockImplementation(async (status) => status === "active" ? [privatePage, ...teamPages] : []);
     localStorage.setItem(RECENT_SPACES_STORAGE_KEY, JSON.stringify({
       version: 1,
-      entries: privateSpaces.map((privateSpace, i) => ({ id: privateSpace.id, name: privateSpace.name, visitedAt: Date.now() - i })),
+      entries: privateSpaces.map((privateSpace, i) => ({ id: privateSpace.id, name: privateSpace.name, visitedAt: now - i })),
     }));
     localStorage.setItem(RECENT_PAGES_STORAGE_KEY, JSON.stringify({
       version: 1,
       entries: [
-        { id: "private-page", title: "Private notes", visitedAt: Date.now() - 10 },
-        ...teamPages.map((page, i) => ({ id: page.id, title: page.title, visitedAt: Date.now() - 20 - i })),
+        { id: "private-page", title: "Private notes", visitedAt: now - 10 },
+        ...teamPages.map((page, i) => ({ id: page.id, title: page.title, visitedAt: now - 20 - i })),
       ],
     }));
     const user = userEvent.setup();
@@ -2401,6 +2403,7 @@ describe("Main search", () => {
   });
 
   it("with the experiment off, desktop Search recents take the newest six, then keep the team side's, as before", async () => {
+    const now = Date.now();
     const team = { key: "team:t1", hosted: false, shares: [] } as unknown as NonNullable<import("./team/scope").ScopeState["team"]>;
     testScope.value = {
       teams: [team], team, setScope: vi.fn(), teamSpaces: new Set(["Team Space"]),
@@ -2412,11 +2415,11 @@ describe("Main search", () => {
     vi.mocked(listPagesExplicitBrowse).mockImplementation(async (status) => status === "active" ? teamPages : []);
     localStorage.setItem(RECENT_SPACES_STORAGE_KEY, JSON.stringify({
       version: 1,
-      entries: privateSpaces.map((privateSpace, i) => ({ id: privateSpace.id, name: privateSpace.name, visitedAt: Date.now() - i })),
+      entries: privateSpaces.map((privateSpace, i) => ({ id: privateSpace.id, name: privateSpace.name, visitedAt: now - i })),
     }));
     localStorage.setItem(RECENT_PAGES_STORAGE_KEY, JSON.stringify({
       version: 1,
-      entries: teamPages.map((page, i) => ({ id: page.id, title: page.title, visitedAt: Date.now() - 20 - i })),
+      entries: teamPages.map((page, i) => ({ id: page.id, title: page.title, visitedAt: now - 20 - i })),
     }));
     const user = userEvent.setup();
     renderMain();
@@ -2464,6 +2467,7 @@ describe("Main search", () => {
   });
 
   it("filters recent pages to the selected side in desktop Search when the experiment is on", async () => {
+    const now = Date.now();
     localStorage.setItem("wenlan-experiment-new-sidebar", "on");
     const team = { key: "team:t1", hosted: false, shares: [] } as unknown as NonNullable<import("./team/scope").ScopeState["team"]>;
     testScope.value = { teams: [team], team, setScope: vi.fn(), teamSpaces: new Set(["Team Space"]), inScope: (spaceName) => spaceName === "Team Space", teamWritable: [] };
@@ -2471,8 +2475,8 @@ describe("Main search", () => {
     const teamPage = { ...activePage(draftPage("team-page", "Team notes", ""), 2), space: "Team Space" };
     vi.mocked(listPagesExplicitBrowse).mockImplementation(async (status) => status === "active" ? [...privatePages, teamPage] : []);
     localStorage.setItem(RECENT_PAGES_STORAGE_KEY, JSON.stringify({ version: 1, entries: [
-      ...privatePages.map((page, i) => ({ id: page.id, title: page.title, visitedAt: Date.now() - i })),
-      { id: "team-page", title: "Team notes", visitedAt: Date.now() - 10 },
+      ...privatePages.map((page, i) => ({ id: page.id, title: page.title, visitedAt: now - i })),
+      { id: "team-page", title: "Team notes", visitedAt: now - 10 },
     ] }));
     renderMain();
     await userEvent.click(screen.getByRole("button", { name: "Search" }));
@@ -2481,6 +2485,7 @@ describe("Main search", () => {
   });
 
   it("waits for the first team answer on desktop: Search shows no Private pages and New page is off, then both work", async () => {
+    const now = Date.now();
     localStorage.setItem("wenlan-experiment-new-sidebar", "on");
     localStorage.setItem("wenlan-scope", "team:t1");
     const shares = deferred<SharedStatus[]>();
@@ -2490,8 +2495,8 @@ describe("Main search", () => {
     const teamPage = { ...activePage(draftPage("team-page", "Team notes", ""), 2), space: "Team Space" };
     vi.mocked(listPagesExplicitBrowse).mockImplementation(async (status) => status === "active" ? [privatePage, teamPage] : []);
     localStorage.setItem(RECENT_PAGES_STORAGE_KEY, JSON.stringify({ version: 1, entries: [
-      { id: "private-page", title: "Private notes", visitedAt: Date.now() },
-      { id: "team-page", title: "Team notes", visitedAt: Date.now() - 1 },
+      { id: "private-page", title: "Private notes", visitedAt: now },
+      { id: "team-page", title: "Team notes", visitedAt: now - 1 },
     ] }));
     // A refresh of the team's Home: a fresh start would open the team's Activity, which has no tab bar.
     rememberCurrentView({ kind: "home" });

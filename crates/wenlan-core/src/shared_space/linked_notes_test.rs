@@ -109,6 +109,35 @@ async fn a_note_the_library_brought_first_is_put_away_only_here() {
 }
 
 #[tokio::test]
+async fn a_lock_set_here_goes_over_to_the_note_that_stays() {
+    // The second time, the lock is the other vault's own: its notes wait for
+    // the person's yes to AI changes, which this computer already has.
+    for by_the_person_here in [true, false] {
+        let chosen = tempfile::tempdir().unwrap();
+        let (a, b) = library_pair(chosen.path()).await;
+        link(Some("brain"));
+        let on_a = vault_note(&a, "Launch in March.").await;
+        if !by_the_person_here {
+            a.db.set_page_review_required(&on_a, true).await.unwrap();
+        }
+        lib_settle(&a, &b, chosen.path()).await;
+        if by_the_person_here {
+            b.db.set_page_review_required(&on_a, true).await.unwrap();
+        }
+        assert!(b.page(&on_a).await.unwrap().review_required);
+
+        let on_b = vault_note(&b, "Launch in March.").await;
+        lib_settle(&a, &b, chosen.path()).await;
+        assert_eq!(b.page(&on_a).await.unwrap().status, "archived");
+        let stays = b.page(&on_b).await.unwrap();
+        assert_eq!(
+            (stays.status.as_str(), stays.review_required),
+            ("active", by_the_person_here)
+        );
+    }
+}
+
+#[tokio::test]
 async fn different_notes_at_one_path_are_both_kept() {
     let chosen = tempfile::tempdir().unwrap();
     let (a, b) = library_pair(chosen.path()).await;

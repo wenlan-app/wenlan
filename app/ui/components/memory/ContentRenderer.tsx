@@ -14,7 +14,7 @@ import { referenceTargetFromHref } from "./links/referenceTypes";
 import { displayUrl, isBareUrlLink } from "../../lib/displayUrl";
 import MermaidDiagram from "./MermaidDiagram";
 import { remarkReadingWikilinks, type ResolvedReadingWikilink } from "../../lib/readingWikilinks";
-import { attachmentKind, attachmentName, attachmentUrl, mediaEmbedUrl, parseMediaEmbed, useAttachmentsDir, videoSource } from "../../lib/pageAttachments";
+import { attachmentKind, attachmentName, attachmentUrl, mediaEmbedUrl, parseMediaEmbed, soundName, useAttachmentsDir, videoSource } from "../../lib/pageAttachments";
 import { MaterialCard } from "./page/MaterialCard";
 import { remarkCallouts, remarkObsidianEmbeds } from "../../lib/readingObsidian";
 
@@ -57,7 +57,7 @@ function mermaidSource(node: HastNode | undefined): string | null {
   return text.trim() ? text : null;
 }
 
-/** An image or video a page shows from the pages folder's `_attachments/`;
+/** An image, video or sound a page shows from the pages folder's `_attachments/`;
  * any other image link renders as before. */
 export function MarkdownImage({ src, alt, embed, width }: { src?: string; alt?: string; embed?: string; width?: number }) {
   if (embed) return <EmbedMedia inner={embed} alt={alt ?? ""} width={width} />;
@@ -66,10 +66,19 @@ export function MarkdownImage({ src, alt, embed, width }: { src?: string; alt?: 
   return <AttachmentMedia src={src!} name={name} alt={alt ?? ""} />;
 }
 
+function PageSound({ url, name, onError }: { url: string; name: string; onError?: () => void }) {
+  return <span className="page-attachment-audio">
+    <span aria-hidden="true">{name}</span>
+    <audio src={url} controls preload="metadata" aria-label={name} onError={onError} />
+  </span>;
+}
+
 function AttachmentMedia({ src, name, alt }: { src: string; name: string; alt: string }) {
   const url = attachmentUrl(src, useAttachmentsDir());
   if (!url) return <span className="page-attachment-pending">{alt}</span>;
-  return attachmentKind(name) === "video" ? (
+  const kind = attachmentKind(name);
+  if (kind === "audio") return <PageSound url={url} name={soundName(alt, name)} />;
+  return kind === "video" ? (
     <video className="page-attachment page-attachment-video" src={videoSource(url)} controls preload="metadata" aria-label={alt || name} />
   ) : (
     <img className="page-attachment" src={url} alt={alt} loading="lazy" decoding="async" />
@@ -89,6 +98,9 @@ function EmbedMedia({ inner, alt, width }: { inner: string; alt: string; width?:
   const url = embed && !failed ? mediaEmbedUrl(embed, pageId) : null;
   if (!embed || !url) return <span className="page-attachment-pending">{`![[${inner}]]`}</span>;
   const style = width ? { width: `${width}px` } : undefined;
+  if (embed.kind === "audio") {
+    return <PageSound url={url} name={soundName(embed.alt, embed.name)} onError={() => setFailed(true)} />;
+  }
   return embed.kind === "video" ? (
     <video className="page-attachment page-attachment-video" src={videoSource(url)} controls preload="metadata" aria-label={alt} style={style} onError={() => setFailed(true)} />
   ) : (
