@@ -7403,7 +7403,7 @@ impl WenlanMcpServer {
         let mut text = match (resp.status, resp.restorable) {
             (PageRemovalStatus::Archived, true) => format!(
                 "{title} archived. Its history is kept, and the person can restore it \
-                 from Archived pages in Wenlan, or with `wenlan undo` in a terminal."
+                 from the archive."
             ),
             // A missing page is a 404 and arrives above as an error; an
             // already archived one is still restorable and lands in the arm
@@ -17211,7 +17211,7 @@ mod tests {
             let mock = MockServer::start().await;
             Mock::given(method("POST"))
                 .and(path("/api/memory/search"))
-                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .respond_with(ResponseTemplate::new(200).set_body_json(&body))
                 .mount(&mock)
                 .await;
             let params =
@@ -17223,6 +17223,10 @@ mod tests {
                 words_only,
                 "{text}"
             );
+            // The web connector says it too.
+            let response = serde_json::from_value(body).unwrap();
+            let note = crate::query_output::project_recall(&response, "wind limits").note;
+            assert_eq!(note.is_some(), words_only);
         }
     }
 
