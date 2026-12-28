@@ -54,6 +54,39 @@ async function look(page) {
   });
 }
 
+// Waits until the main area is no longer loading or busy for a moment, and throws if that
+// never comes: a screen still loading was not looked at. Skills can load with no line that
+// says so, so it also needs a tile or a line in their place. All waits share ten minutes, and
+// a screen that ran out once gets a short wait, so a slow library cannot use up the night.
+const stuck = new Set();
+let patience = 600000;
+async function settled(page, what) {
+  const start = Date.now();
+  const most = stuck.has(what) || patience <= 0 ? 3000 : 60000;
+  for (let calm = 0; calm < 3;) {
+    if (Date.now() - start > most) {
+      stuck.add(what);
+      patience -= Date.now() - start;
+      throw new Error("still loading");
+    }
+    await page.waitForTimeout(200);
+    const waiting = await page.evaluate((skills) => {
+      const main = document.querySelector("main") || document.body;
+      if (main.querySelector(".section-list[aria-busy=true]")) return true;
+      if (skills && !main.querySelector("li.skills-list-tile, button[aria-label^='Open '], .bundled-skill, .section-list-state")
+        && !/No skills yet/.test(main.innerText || "")) return true;
+      return [...main.querySelectorAll("[role=status], p, span, .spaces-state, .atlas-laying-out")].some((e) => {
+        if (!e.getClientRects().length || e.closest("button, h1, h2, h3, .content-renderer")) return false;
+        const text = (e.innerText || "").trim();
+        return /^(Loading|Laying out|Opening)\b[^\n]{0,60}(…|\.\.\.)$/.test(text) || /^Wenlan is (still )?busy\. /.test(text)
+          || (e.matches("[role=status], .spaces-state") && /^Loading\b[^\n]{0,60}$/.test(text));
+      });
+    }, what === "Skills");
+    calm = waiting ? 0 : calm + 1;
+  }
+  patience -= Date.now() - start;
+}
+
 // Opens a screen from the sidebar and waits until it is really there: its row is
 // the current one, the network is quiet and the main area shows text. Throws if
 // not. Plugins and Connectors are tabs beside Skills, Spaces is the last row
@@ -79,6 +112,7 @@ async function nav(page, label) {
   await page.waitForLoadState("networkidle", { timeout: 20000 }).catch(() => {});
   await page.waitForFunction(() => ((document.querySelector("main") || document.body).innerText || "").trim().length > 0,
     null, { timeout: 20000 });
+  await settled(page, label);
 }
 
 // Errors never carry the one-time pass.
@@ -156,6 +190,7 @@ function anotherBrowser() {
           await page.waitForLoadState("networkidle", { timeout: 20000 }).catch(() => {});
           // A team skill's tile reads "Open <name>, <team>"; its screen's heading is the name.
           await page.getByRole("heading", { name: s.split(", ")[0], exact: true }).first().waitFor({ timeout: 20000 });
+          await settled(page, "a skill");
           await shot("skill-" + s.replace(/[^a-z0-9-]/gi, "_"));
           out.screens.push(Object.assign({ name: "skill " + s }, await look(page)));
           out.skills.walked += 1;
@@ -186,6 +221,7 @@ function anotherBrowser() {
           await nav(page, "Pages");
           await page.getByText(t, { exact: true }).first().click({ timeout: 20000 });
           await page.getByRole("heading", { name: t, exact: true }).first().waitFor({ timeout: 20000 });
+          await settled(page, "a page");
         }
         await shot("recent");
         const listed = await page.evaluate(() => {

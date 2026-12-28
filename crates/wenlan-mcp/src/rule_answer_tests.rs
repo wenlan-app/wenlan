@@ -227,7 +227,10 @@ async fn ux_chat_17_the_host_prompt_accept_turns_it_on() {
     assert!(!is_error(&reply), "{reply}");
     assert_eq!(
         text_of(&reply),
-        format!("Turned on. Your rules now go to your tools and stay in sync.\n{KEY_NOTICE}")
+        format!(
+            "The person said yes in the question box. Turned on. Your rules now go to your \
+             tools and stay in sync.\n{KEY_NOTICE}"
+        )
     );
     assert_eq!(
         shown["message"],
@@ -340,7 +343,10 @@ async fn ux_chat_17_over_the_web_the_card_is_shown_and_the_host_prompt_is_not_se
     let (reply, shown) = ask_with_host_prompt(&local, Some("accept")).await;
     assert_eq!(
         text_of(&reply),
-        format!("Turned on. Your rules now go to your tools and stay in sync.\n{KEY_NOTICE}")
+        format!(
+            "The person said yes in the question box. Turned on. Your rules now go to your \
+             tools and stay in sync.\n{KEY_NOTICE}"
+        )
     );
     assert_eq!(
         shown["message"],
@@ -1301,6 +1307,34 @@ async fn ux_mem_9_forged_model_call_cannot_take_back_without_host_answer() {
     daemon.verify().await;
 }
 
+/// An AI tool never sees the box. It once took an approved change for one that
+/// went on without the person, and told them so. Only words said after a
+/// picked yes may say it.
+#[tokio::test]
+async fn ux_chat_19_only_a_picked_yes_is_told_as_the_persons_yes() {
+    use crate::tools::rule_answer_tool as copy;
+    let yes = "person said yes in the question box";
+    for told in [
+        copy::CHANGE_APPLIED,
+        copy::CHANGE_APPLIED_TEAM_LEFT,
+        copy::SKILL_SAVED,
+    ] {
+        assert!(told.contains(yes), "{told}");
+    }
+    for (answer, applied) in [
+        (Some("accept"), true),
+        (Some("decline"), false),
+        (Some("cancel"), false),
+    ] {
+        let daemon = daemon_with_proposed_change(u64::from(applied)).await;
+        let (reply, _) = propose_answering(&daemon, answer).await;
+        let told = reply["result"]["structuredContent"]["told"].as_str();
+        assert_eq!(told.unwrap().contains(yes), applied, "{answer:?} {reply}");
+        assert_eq!(text_of(&reply).contains(yes), applied, "{answer:?} {reply}");
+        daemon.verify().await;
+    }
+}
+
 #[tokio::test]
 async fn ux_mem_9_host_accept_relays_only_the_requested_undo() {
     let daemon = MockServer::start().await;
@@ -1323,14 +1357,14 @@ async fn ux_mem_9_host_accept_relays_only_the_requested_undo() {
             "undo-tool",
             json!({"tool":"codex"}),
             json!({"tool":"codex","taken_back":2}),
-            "Took back 2 memories from Codex",
+            "The person said yes in the question box. Took back 2 memories from Codex",
         ),
         (
             json!({"action":"stop"}),
             "undo",
             Value::Null,
             json!({"undone":null}),
-            "Turned off",
+            "The person said yes in the question box. Turned off",
         ),
     ] {
         Mock::given(method("POST"))

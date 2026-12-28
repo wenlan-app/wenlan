@@ -9,8 +9,24 @@ use crate::citations::{marker_spans, NumberedSource};
 use crate::pages::Page;
 use std::collections::HashSet;
 
-/// The model's answer when the page already says it.
-const NOTHING: &str = "nothing";
+/// What a sentence about the task, not about the page's subject, names. Small
+/// models write "The new memory repeats the page" instead of adding nothing.
+const TASK_WORDS: [&str; 14] = [
+    "new memory",
+    "the memory",
+    "this memory",
+    "the page",
+    "this page",
+    "wiki page",
+    "新記憶",
+    "新的記憶",
+    "這則記憶",
+    "這個頁面",
+    "新记忆",
+    "新的记忆",
+    "这条记忆",
+    "这个页面",
+];
 
 #[derive(Debug)]
 pub(crate) enum Addition {
@@ -22,7 +38,7 @@ pub(crate) enum Addition {
         /// text: then the background pass works all of them out.
         citations: Option<(String, String)>,
     },
-    /// The page already says all of it.
+    /// The page already says all of it, or is about something else.
     Nothing,
     /// The answer cannot be used; the page stays as it is.
     Refused(String),
@@ -62,6 +78,11 @@ fn marker_for(page: &Page, source_id: &str) -> u32 {
 pub(crate) fn add_to_page(page: &Page, source: &NumberedSource, answer: &str) -> Addition {
     let answer = crate::llm_provider::strip_think_tags(answer);
     let answer = crate::citations::strip_markers(without_fence(&answer));
+    let answer = match verdict(&answer) {
+        Some((true, passage)) => without_fence(passage).to_string(),
+        Some((false, _)) => return Addition::Nothing,
+        None => return Addition::Refused("the answer does not say whether it is new".into()),
+    };
     if answer.trim().is_empty() {
         return Addition::Refused("the answer was empty".into());
     }
@@ -78,7 +99,7 @@ pub(crate) fn add_to_page(page: &Page, source: &NumberedSource, answer: &str) ->
     if crate::retrieval::integrity::starts_with_preamble(&answer) {
         return Addition::Refused("the answer is a chat reply".into());
     }
-    let passage = only_new(&page.content, &answer);
+    let passage = only_new(&page.content, &answer, &source.text);
     if passage.is_empty() {
         return Addition::Nothing;
     }
@@ -164,18 +185,54 @@ fn without_fence(answer: &str) -> &str {
         .map_or(answer, str::trim)
 }
 
+/// The word the answer opens with, as whether there is something to add, and
+/// what follows it. `None` when it opens with none of the three. In small
+/// letters it counts only when it stands alone: "New evidence shows" is text.
+fn verdict(answer: &str) -> Option<(bool, &str)> {
+    let word = answer.trim_start_matches(|c: char| !c.is_alphanumeric());
+    let end = word
+        .find(|c: char| !c.is_alphanumeric())
+        .unwrap_or(word.len());
+    let (word, rest) = word.split_at(end);
+    let alone = matches!(
+        rest.chars().next(),
+        None | Some('\n' | '\r' | ':' | '：' | '.' | '。' | '*' | '`')
+    );
+    if !alone && word != word.to_uppercase() {
+        return None;
+    }
+    // Only what closes the word goes, on its own line: the text after it may
+    // open with a sign of its own ("-5 °C", "**Price**").
+    let rest = rest.trim_start_matches(|c: char| "`*:：.。)] \t".contains(c));
+    let dash = rest.trim_start_matches(['-', '–', '—']);
+    let rest = if dash.starts_with(' ') { dash } else { rest };
+    match word.to_uppercase().as_str() {
+        "NEW" => Some((true, rest.trim())),
+        "SAME" | "OTHER" | "NOTHING" => Some((false, rest)),
+        _ => None,
+    }
+}
+
 /// The answer without headings, without sentences the page has word for word,
-/// and without the word that says there is nothing to add.
-fn only_new(page: &str, answer: &str) -> String {
-    let known: HashSet<String> = sentence_units(page).into_iter().map(|u| u.norm).collect();
+/// and without sentences about the task. A memory about pages or memories may
+/// say such words itself, so then every sentence stays.
+fn only_new(page: &str, answer: &str, memory: &str) -> String {
+    // Without spaces: a mark taken out of "text [3]." leaves "text .".
+    let bare = |norm: &str| norm.split_whitespace().collect::<String>();
+    let known: HashSet<String> = sentence_units(page).iter().map(|u| bare(&u.norm)).collect();
+    let memory = memory.to_lowercase();
+    let about_them = ["page", "memor", "頁", "页", "記憶", "记忆"]
+        .iter()
+        .any(|noun| memory.contains(noun));
     let prose = answer
         .lines()
         .filter(|line| !line.trim_start().starts_with('#'))
         .collect::<Vec<_>>()
         .join("\n");
     without(&prose, |unit| {
-        let word = unit.norm.trim_matches(|c: char| !c.is_alphanumeric());
-        known.contains(&unit.norm) || word.eq_ignore_ascii_case(NOTHING)
+        let text = unit.text.to_lowercase();
+        known.contains(&bare(&unit.norm))
+            || (!about_them && TASK_WORDS.iter().any(|words| text.contains(words)))
     })
 }
 

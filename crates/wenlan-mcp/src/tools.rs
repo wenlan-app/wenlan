@@ -2107,7 +2107,7 @@ pub struct ProposeNoteChangeParams {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct AttachFileParams {
     #[schemars(
-        description = "Absolute path of an image (png, jpg, gif, webp, svg, avif, heic) or video (mp4, m4v, mov, webm) on this computer."
+        description = "Absolute path of an image (png, jpg, gif, webp, svg, avif, heic) video (mp4, m4v, mov, webm) or sound (mp3, m4a, wav, flac, ogg, aac) on this computer."
     )]
     pub path: String,
     #[schemars(
@@ -2764,10 +2764,10 @@ fn format_attach_file_success(resp: &wenlan_types::responses::AttachFileResponse
 
 fn attach_file_refusal(code: &str) -> String {
     let reason = match code {
-        "attachment_type_unsupported" => "only images (png, jpg, gif, webp, svg, avif, heic) and videos (mp4, m4v, mov, webm) can be attached",
-        "attachment_content_mismatch" => "the file's contents are not the image or video its name says",
+        "attachment_type_unsupported" => "only images (png, jpg, gif, webp, svg, avif, heic), videos (mp4, m4v, mov, webm) and sounds (mp3, m4a, wav, flac, ogg, aac) can be attached",
+        "attachment_content_mismatch" => "the file's contents are not the image, video or sound its name says",
         "attachment_not_found" => "no file at that path",
-        "attachment_too_large" => "the file is too large (images up to 50 MB, videos up to 2 GB)",
+        "attachment_too_large" => "the file is too large (images up to 50 MB, videos and sounds up to 2 GB)",
         "attachment_empty" => "the file is empty",
         "attachment_not_a_file" => "the path is not a file",
         "attachment_path_not_absolute" => "the path must be absolute",
@@ -7584,8 +7584,6 @@ impl WenlanMcpServer {
                     })?,
                 );
             }
-            // Images and videos the page shows. A local tool gets each file's
-            // path so it can open the file itself.
             let to_check = self
                 .page_files_to_check(&client, page_id, &page.page.page.content)
                 .await;
@@ -7608,6 +7606,8 @@ impl WenlanMcpServer {
                     }),
                 );
             }
+            // Images, videos and sounds the page shows. A local tool gets each
+            // file's path so it can open the file itself.
             let attachments = self
                 .page_attachments(&client, &page.page.page.content)
                 .await;
@@ -8960,7 +8960,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Copy an image or video on this computer into the pages folder. Returns a line like ![Home](_attachments/home.png) to put in write_page content; set alt to what it shows.",
+        description = "Copy an image, video or sound on this computer into the pages folder. Returns a line like ![Home](_attachments/home.png) for write_page content; set alt to what it is.",
         annotations(
             title = "Attach File",
             read_only_hint = false,
@@ -9279,7 +9279,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Create or refresh a page. To save conversation content, provide title and content; source_memory_ids are optional. Without page_id, create a new page: distilled with enough cited sources, otherwise authored. DB and Markdown projection commit atomically. With page_id, replace content, sources and optional summary; preserve id, title and created_at, and increment version so wikilinks remain stable. Never delete and recreate to refresh. Use rename_page only on explicit user request. Use steep, not write_page, for pages awaiting updates after sources changed or disappeared. Before refresh, read_page and pass page.version as expected_version; a stale version refuses the write unchanged, so reread. Without expected_version, refreshing human-written or edited pages is refused. review_required stages a revision card. basis [{page_id, version}] records relied-on pages; changed bases stage review (see page_basis). minor:true marks small edits. code_basis records relied-on code lines (see page_code_basis). For footage, pictures or sound to reuse, write a card: `> [!material] Title`, then `> ` lines with one line of detail, a preview image and the original's full path in backticks; Wenlan then tells when that file changes or goes missing. Refresh is local stdio only, never remote HTTP.",
+        description = "Create or refresh a page. To save conversation content, provide title and content; source_memory_ids are optional. Without page_id, create a new page: distilled with enough cited sources, otherwise authored. DB and Markdown projection commit atomically. With page_id, replace content, sources and optional summary; preserve id, title and created_at, and increment version so wikilinks remain stable. Never delete and recreate to refresh. Use rename_page only on explicit user request. Use steep, not write_page, for pages awaiting updates after sources changed or disappeared. Before refresh, read_page and pass page.version as expected_version; a stale version refuses the write unchanged, so reread. Without expected_version, refreshing human-written or edited pages is refused. review_required stages a revision card. basis [{page_id, version}] records relied-on pages; changed bases stage review (see page_basis). minor:true marks small edits. code_basis records relied-on code lines (see page_code_basis). Keep the page's own layout. Footage, pictures or sound can be a card: `> [!material] Title`, then `> ` lines with a detail, a preview image and the original's full path in backticks; Wenlan then tells when that file changes or goes missing. Refresh is local stdio only, never remote HTTP.",
         annotations(
             title = "Write page",
             read_only_hint = false,

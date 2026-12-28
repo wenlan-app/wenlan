@@ -13,7 +13,7 @@
 //! - **Embeds.** `![[name.png]]` names a file, not a path. [`resolve_embed`]
 //!   finds that file in the pages folder the way Obsidian does: an exact path
 //!   from the pages folder first, then a file of that name in the page's own
-//!   folder, then the one with the shortest path. Only images and videos, and
+//!   folder, then the one with the shortest path. Only images, videos and sounds, and
 //!   never in a hidden folder (`.obsidian`, `.wenlan`, `.trash`).
 //!
 //! Anything only Obsidian has (Canvas, plugins, `^block` references) belongs
@@ -227,7 +227,7 @@ fn regular_file(root: &Path, relative: &str) -> bool {
 /// `page_file` (a path from the pages folder, when the page has one).
 ///
 /// `target` may carry a `|size` or `#heading` part, which is dropped. Only an
-/// image or video is resolved. Symbolic links are never followed, and nothing
+/// image, video or sound is resolved. Symbolic links are never followed, and nothing
 /// outside `root` is read.
 pub fn resolve_embed(root: &Path, page_file: Option<&str>, target: &str) -> Option<ResolvedEmbed> {
     let target = target.split(['|', '#']).next().unwrap_or_default();
