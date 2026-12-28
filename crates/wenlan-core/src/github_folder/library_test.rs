@@ -348,6 +348,167 @@ async fn ux_sign_4_a_lost_copy_deletes_nothing_on_github() {
     assert!(before.is_dir(), "what was there is kept once");
 }
 
+/// Leave a file as a power cut can: there, and empty.
+fn cut(file: &Path) {
+    assert!(file.exists(), "{}", file.display());
+    // Git writes its objects read-only.
+    let _ = std::fs::remove_file(file);
+    std::fs::write(file, "").unwrap();
+}
+
+/// Nobody else uses this copy, so nobody could settle it there.
+#[tokio::test]
+async fn ux_sign_9_a_copy_a_power_cut_broke_is_made_again() {
+    let world = World::new().await;
+    let laptop = world.computer("laptop").await;
+    let plan = laptop.write("Japan", "Day 0.").await;
+    laptop.sync().await;
+    let git_dir = laptop.folder().join(".git");
+    let object = |name: &str| {
+        let sha = git(&laptop.folder(), &["rev-parse", name]);
+        format!("objects/{}/{}", &sha[..2], &sha[2..])
+    };
+    for (day, broken) in [
+        "HEAD",
+        "HEAD^{tree}",
+        "main",
+        "head",
+        "config",
+        "index",
+        INDEX,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        laptop.edit(&plan, &format!("Day {day}, sent.")).await;
+        laptop.sync().await;
+        // Not sent yet when the power goes.
+        laptop.edit(&plan, &format!("Day {day}, here.")).await;
+        laptop.library().await;
+        cut(&git_dir.join(match broken {
+            "HEAD" | "HEAD^{tree}" => object(broken),
+            "main" => "refs/heads/main".into(),
+            "head" => "HEAD".into(),
+            name => name.into(),
+        }));
+        // Wenlan's own index is made again by the pass after.
+        if broken == INDEX {
+            laptop.pass().await;
+        }
+        laptop.sync().await;
+        let sent = world.text("Pages/Trips/Japan.md");
+        assert!(
+            sent.contains(&format!("Day {day}, here.")),
+            "{broken}: {sent}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn ux_sign_9_a_lock_left_by_a_power_cut_stops_nothing() {
+    let world = World::new().await;
+    let laptop = world.computer("laptop").await;
+    let plan = laptop.write("Japan", "Day 0.").await;
+    laptop.sync().await;
+    let git_dir = laptop.folder().join(".git");
+    let long_ago = SystemTime::now() - Duration::from_secs(120);
+    let folder = Folder {
+        path: laptop.folder(),
+        holds: Holds::Library,
+        repository: REPO.into(),
+        may_delete: MayDelete::default(),
+    };
+    let own = Here::look(&folder).unwrap();
+    for lock in [
+        "index",
+        "HEAD",
+        "packed-refs",
+        "refs/heads/main",
+        &own.sent,
+        MADE,
+    ] {
+        laptop.edit(&plan, &format!("After {lock}.")).await;
+        laptop.library().await;
+        let path = git_dir.join(format!("{lock}.lock"));
+        // Git takes an empty folder of names away.
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let file = std::fs::File::create(&path).unwrap();
+        // Another Git command may still be running.
+        let pass = laptop.pass().await;
+        assert!(matches!(pass, Pass::Failed(_)), "{lock}: {pass:?}");
+        assert!(path.exists(), "{lock}");
+        file.set_modified(long_ago).unwrap();
+        laptop.sync().await;
+        let sent = world.text("Pages/Trips/Japan.md");
+        assert!(sent.contains(&format!("After {lock}.")), "{sent}");
+    }
+    // A name of Wenlan's own that the power cut left empty.
+    for name in [&own.sent, &own.theirs, MADE] {
+        let path = git_dir.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "").unwrap();
+    }
+    laptop.edit(&plan, "After all.").await;
+    laptop.sync().await;
+    assert!(world.text("Pages/Trips/Japan.md").contains("After all."));
+}
+
+/// It would take the place of the good one on GitHub, and the page would not
+/// sync again.
+#[tokio::test]
+async fn ux_sign_9_a_damaged_file_is_not_sent_and_the_page_still_syncs() {
+    let world = World::new().await;
+    let laptop = world.computer("laptop").await;
+    let plan = laptop.write("Japan", "Tokyo first.").await;
+    laptop.sync().await;
+    let sync_data = laptop.folder().join(SYNC_DATA);
+    let versions = |names: Vec<String>| -> BTreeSet<String> {
+        names
+            .into_iter()
+            .filter(|name| name.ends_with(".wlv"))
+            .collect()
+    };
+    let whole = |world: &World| {
+        for name in world.on_github() {
+            assert_ne!(world.text(&name), "", "{name}");
+        }
+    };
+
+    // Sent before.
+    let sent = versions(world.on_github());
+    for name in &sent {
+        cut(&laptop.folder().join(name));
+    }
+    cut(&sync_data.join(SPACE_FILE));
+    laptop.sync().await;
+    whole(&world);
+    laptop.edit(&plan, "Kyoto first.").await;
+    laptop.sync().await;
+    assert!(world.text("Pages/Trips/Japan.md").contains("Kyoto first."));
+
+    // Not sent yet.
+    let sent = versions(world.on_github());
+    laptop.edit(&plan, "Osaka first.").await;
+    laptop.library().await;
+    let here = git(
+        &laptop.folder(),
+        &["ls-files", "-o", "-z", "--exclude-standard", SYNC_DATA],
+    );
+    let new = versions(here.split('\0').map(str::to_owned).collect());
+    let new: Vec<_> = new.difference(&sent).collect();
+    assert_eq!(new.len(), 1);
+    cut(&laptop.folder().join(new[0]));
+    laptop.sync().await;
+    whole(&world);
+    let desktop = world.computer("desktop").await;
+    desktop.sync().await;
+    assert_eq!(desktop.read(&plan).await.as_deref(), Some("Osaka first."));
+    laptop.edit(&plan, "Nara first.").await;
+    laptop.sync().await;
+    desktop.sync().await;
+    assert_eq!(desktop.read(&plan).await.as_deref(), Some("Nara first."));
+}
+
 /// To take something out of the history for good, the person deletes the
 /// repository and makes it again.
 #[tokio::test]

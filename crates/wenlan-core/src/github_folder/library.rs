@@ -15,7 +15,7 @@
 //! person uses Wenlan in.
 
 use super::*;
-use crate::shared_space::SPACE_FILE;
+use crate::shared_space::{version, SPACE_FILE};
 
 /// The folder in the data folder that holds the copies.
 pub const DIR: &str = "github-library";
@@ -93,7 +93,43 @@ pub(super) async fn sync_from(
         repository: repository.to_owned(),
         may_delete,
     };
+    let end = match sync_once(&folder, sign_in, url.clone()).await {
+        Err(end) => end,
+        done => return done,
+    };
+    let (path, end) = blocking(move || {
+        let broken = is_broken(&folder.path, &end);
+        Ok((broken.then_some(folder), end))
+    })
+    .await?;
+    let Some(folder) = path else {
+        return Err(end);
+    };
+    log::warn!("[github] the copy of {repository} is broken and is made anew: {end:?}");
+    prepare_from(root, repository, Which::New, sign_in, url.clone()).await?;
     sync_once(&folder, sign_in, url).await
+}
+
+/// Whether the pass ended because Wenlan's own copy is in pieces, as after a
+/// power cut. Nobody else uses that copy, so what the person would have to
+/// settle in a folder of their own is damage here.
+fn is_broken(folder: &Path, end: &End) -> bool {
+    use FolderSyncProblem as Problem;
+    match end {
+        End::Stopped(
+            Problem::NotARepository
+            | Problem::NothingSavedYet
+            | Problem::PointsElsewhere
+            | Problem::MergeOpen
+            | Problem::NoBranch
+            | Problem::StagedChanges
+            | Problem::OtherBranch,
+        ) => true,
+        // Git reads all it has here, which takes a moment. A full disk or no
+        // connection is no damage.
+        End::Failed(_) => said(folder, &["fsck", "--no-dangling", "--no-progress"]).is_none(),
+        End::Stopped(_) | End::Later(_) | End::Busy(_) => false,
+    }
 }
 
 /// Sends nothing.
@@ -230,6 +266,47 @@ fn make(folder: &Path, origin: &str, github: &GitHub) -> Result<(), End> {
     }
     std::fs::rename(temp.keep(), folder)?;
     Ok(())
+}
+
+impl Here {
+    /// A power cut can leave a file of [`SYNC_DATA`] empty that was whole
+    /// before. It is never sent: it gets what the last commit has, or goes,
+    /// and the library writes it again.
+    pub(super) fn mend(&self, changed: &BTreeSet<&str>, head: &str) -> Result<(), End> {
+        for path in changed.iter().filter(|path| is_damaged(&self.dir, path)) {
+            log::warn!("[github] {path} is damaged here and is not sent");
+            let kept = format!("{head}:{path}");
+            let kept = self.git(&["cat-file", "blob", &kept]).output()?;
+            let file = self.dir.join(path);
+            if kept.status.success() {
+                let temp = self.git_dir.join("wenlan-file");
+                std::fs::write(&temp, &kept.stdout)?;
+                std::fs::rename(&temp, &file)?;
+            } else {
+                std::fs::remove_file(&file)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Whether this file is there and holds something else than its name says.
+fn is_damaged(dir: &Path, path: &str) -> bool {
+    let Some(name) = path
+        .strip_prefix(SYNC_DATA)
+        .and_then(|p| p.strip_prefix('/'))
+    else {
+        return false;
+    };
+    let Ok(holds) = std::fs::read(dir.join(path)) else {
+        return false;
+    };
+    if name.ends_with(".json") {
+        return serde_json::from_slice::<serde_json::Value>(&holds).is_err();
+    }
+    // A version is named by the hash of what it holds.
+    let file = name.rsplit('/').next().unwrap_or(name);
+    version::version_sha(file).is_some_and(|sha| sha != version::sha256_hex(&holds))
 }
 
 /// What GitHub's page for a new repository can put in it.
