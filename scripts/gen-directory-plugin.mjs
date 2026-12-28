@@ -94,7 +94,8 @@ keep, and write pages for you.
 2. In the app, open Settings, Connections, Web access, and turn it on. Keep that
    computer on.
 3. In Claude, connect Wenlan from this plugin's connector, then approve it in the
-   Wenlan window. Choose Search and write if Claude should also save.
+   Wenlan window. Choose Search and write if Claude should also open whole pages
+   and save. Search only covers looking things up.
 
 ## What runs and where your data goes
 
@@ -109,8 +110,9 @@ keep, and write pages for you.
 - You choose whether an app may only search or also write. These skills save,
   change or delete only what you ask for. When you allow writing to your whole
   library, the connector itself also asks Claude to save a decision you clearly
-  settle and to tell you in one line, and offers Claude the working rules you keep
-  in Wenlan.
+  settle and to tell you in one line. It also tells Claude to follow the working
+  rules and use the skills you keep in Wenlan, and lets Claude suggest changes to
+  them; a plain rule change takes effect at once, and you can undo it.
 - Web access is off by default. You can turn it off or remove an app at any time.
 - The Wenlan app is a separate program with its own settings. By default it reads
   the notes Claude Code and Codex keep on your computer and saves what is worth

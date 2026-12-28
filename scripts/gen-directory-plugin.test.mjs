@@ -43,11 +43,14 @@ test("the committed tree is current and follows the directory rules", () => {
 test("every tool the skills call is one the connector offers", () => {
   const rust = readFileSync(join(repo, "crates/wenlan-mcp/src/tools.rs"), "utf8");
   const offered = rust.match(/not available in the web-write profile\. Allowed tools: ([^.]+)\./)[1].split(", ");
+  const tools = new Set([...rust.matchAll(/pub async fn ([a-z_]+)_impl\(/g)].map((m) => m[1]));
+  assert.ok(tools.has("list_pending_revisions"));
   for (const name of SKILLS) {
     const text = readFileSync(skillFile(repo, name), "utf8");
     assert.match(text, new RegExp(`^---\nname: ${name}\n`));
-    const called = [...text.matchAll(/call\s+`([a-z_]+)`/gi)].map((m) => m[1]);
-    for (const tool of called) assert.ok(offered.includes(tool), `${name}: ${tool}`);
+    for (const [, word] of text.matchAll(/`([a-z_]+)`/g)) {
+      if (tools.has(word)) assert.ok(offered.includes(word), `${name}: ${word}`);
+    }
   }
 });
 

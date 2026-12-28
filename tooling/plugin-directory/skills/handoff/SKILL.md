@@ -8,7 +8,8 @@ description: "Save where the work stands to the project's brief in Wenlan, only 
 Run this only when the person asks. It updates the project's brief and nothing else.
 
 1. Call `brief`, with `space` when the person named a project. If no project is
-   found, ask which one. Keep the version of the brief and of each item.
+   found, ask which one. If it says some items were not shown, call it again with
+   that `offset`. Keep the version of the brief and of each item.
 2. From this conversation, work out what was finished, what is still open and what
    is new.
 3. Call `handoff` once with the same `space`:
@@ -19,4 +20,4 @@ Run this only when the person asks. It updates the project's brief and nothing e
 4. If it reports a conflict, call `brief` again and redo only that part, once.
 
 Then say in one or two lines what was saved. If the tool is missing or cannot
-connect, say it was not saved and suggest `/wenlan`.
+connect, say it was not saved, and follow "Connect" in the `wenlan` skill.

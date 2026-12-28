@@ -24,6 +24,6 @@ To correct something already saved, find it with `recall` and pass its id as
 
 Then say in one line what was saved, and where. If the result says it waits for
 review, say that instead. If the tool is missing or cannot connect, say it was not
-saved and suggest `/wenlan`.
+saved, and follow "Connect" in the `wenlan` skill.
 
 When the person asks for a page, follow "Write a page" in the `wenlan` skill.
