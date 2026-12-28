@@ -30,7 +30,8 @@ exclusions: leave unrelated groups alone even in the same Space.
 4. For each completed claim, call `steep(action="links", token=...)` just
    before deciding whether to write. If `existing_page` is set, call
    `steep(action="attach", token=...)` only if that page is within the goal's
-   allowed scope (otherwise release the claim); the added sources make it
+   allowed scope and the sources belong on it (otherwise release the claim, and
+   do not claim them under that title again); the added sources make it
    eligible for refresh. Otherwise write one page with the main model using
    only the claimed sources. Cite every factual sentence with its numbered
    source (`[1]`), and add only returned, relevant `link_targets` as

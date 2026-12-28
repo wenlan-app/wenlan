@@ -63,13 +63,14 @@ titles.";
 pub const EXISTING_PAGE_NOTE: &str = "A page on this subject already exists: existing_page. \
 Do not write a second page. Commit with action \"attach\" and the token: the sources go \
 into that page, which then waits to be rewritten with all its sources. If the \
-sources do not belong on that page, commit with action \"release\" instead.";
+sources do not belong on that page, commit with action \"release\", then claim them under a \
+title that names their own subject or leave them for later.";
 
 const NEXT_LIST: &str =
     "Call steep with action \"claim_new\" for one coherent group of related item_ids. One item under 800 characters makes no page by itself: claim it with others, or under the title in page_titles it belongs to. When nothing fits, stop here.";
 const NEXT_ORGANIZE_TASKS: &str = "Call steep with action \"organize_tasks\" and this token; answer the returned tasks, then call action \"organize\".";
 const NEXT_LINKS: &str =
-    "Call steep with action \"links\" and this token immediately before writing.";
+    "Call steep with action \"links\" and this token immediately before you write or attach.";
 const NEXT_GROUP: &str =
     "Call steep with action \"new\", claim the next coherent group with action \"claim_new\", and repeat.";
 
@@ -284,7 +285,7 @@ pub async fn handle_steep_new_links(
         .await
         .map_err(steep_error)?;
     links.next_step = if links.existing_page.is_some() {
-        "Call steep with action \"attach\" and this token; do not write a duplicate page."
+        "Call steep with action \"attach\" and this token, or \"release\" if the sources do not belong on that page; do not write a duplicate page."
     } else {
         "Write one cited page, using relevant link_targets once, then call steep with action \"write\", this token, title, and content."
     }

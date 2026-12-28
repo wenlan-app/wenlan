@@ -235,6 +235,10 @@ async fn a_group_named_after_an_existing_page_attaches_to_it() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["existing_page"]["title"], "Kiln Renovation", "{body}");
+    assert!(
+        body["next_step"].as_str().unwrap().contains("\"release\""),
+        "{body}"
+    );
 
     let (status, body) = send(
         &app,
