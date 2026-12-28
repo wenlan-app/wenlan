@@ -10312,7 +10312,7 @@ impl WenlanMcpServer {
         self.offer_team_skill_change_impl(params).await
     }
     #[tool(
-        description = "Call when the person asks what waits for them: opens a box here for each waiting rule change and skill (or only `id`) and says what waits elsewhere. Only the person answers.",
+        description = "When the person asks what waits for them: asks here about each waiting rule change or skill (or only `id`), and says what waits elsewhere. Only the person answers.",
         annotations(
             title = "Ask about waiting rules and skills",
             read_only_hint = false,
