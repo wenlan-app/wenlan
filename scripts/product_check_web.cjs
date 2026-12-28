@@ -72,7 +72,8 @@ async function look(page) {
 }
 
 // Waits until the main area is no longer loading or busy for a moment, and throws if that
-// never comes, or if it then says something couldn't be shown: that screen was not looked at.
+// never comes: a screen still loading was not looked at. Returns whether it then says that
+// something couldn't be shown; only the walk that judges that screen fails on it (`mustShow`).
 // Skills can load with no line that says so, so it also needs a tile or a line in their place.
 // All waits share ten minutes, and a screen that ran out once gets a short wait, so a slow
 // library cannot use up the night.
@@ -98,6 +99,7 @@ async function settled(page, what) {
   for (let calm = 0; calm < 3;) {
     if (Date.now() - start > most) {
       stuck.add(what);
+      visited.add(what);
       patience -= Date.now() - start;
       throw new Error("still loading");
     }
@@ -118,7 +120,10 @@ async function settled(page, what) {
   }
   patience -= Date.now() - start;
   visited.add(what);
-  if (failed) throw new Error("the screen says it couldn't be shown");
+  return failed;
+}
+function mustShow(failed) {
+  if (failed) throw new Error("the screen says something couldn't be shown");
 }
 
 // Opens a screen from the sidebar and waits until it is really there: its row is
@@ -146,7 +151,7 @@ async function nav(page, label) {
   await page.waitForLoadState("networkidle", { timeout: 20000 }).catch(() => {});
   await page.waitForFunction(() => ((document.querySelector("main") || document.body).innerText || "").trim().length > 0,
     null, { timeout: 20000 });
-  await settled(page, label);
+  return settled(page, label);
 }
 
 // Errors never carry the one-time pass.
@@ -196,8 +201,9 @@ function anotherBrowser() {
     const shot = async (n) => shots && page.screenshot({ path: path.join(shots, n + ".png") });
     for (const screen of ["Activity", "Pages", "Rules", "Skills", "Plugins", "Connectors", "Spaces", "Graph"]) {
       try {
-        await nav(page, screen);
+        const failed = await nav(page, screen);
         await shot(screen.toLowerCase());
+        mustShow(failed);
         out.screens.push(Object.assign({ name: screen }, await look(page)));
       } catch (e) {
         out.screens.push({ name: screen, error: clean(e) });
@@ -225,7 +231,7 @@ function anotherBrowser() {
           await page.waitForLoadState("networkidle", { timeout: 20000 }).catch(() => {});
           // A team skill's tile reads "Open <name>, <team>"; its screen's heading is the name.
           await page.getByRole("heading", { name: s.split(", ")[0], exact: true }).first().waitFor({ timeout: 20000 });
-          await settled(page, "a skill");
+          mustShow(await settled(page, "a skill"));
           await shot("skill-" + s.replace(/[^a-z0-9-]/gi, "_"));
           out.screens.push(Object.assign({ name: "skill " + s }, await look(page)));
           out.skills.walked += 1;
@@ -256,7 +262,7 @@ function anotherBrowser() {
           await nav(page, "Pages");
           await page.getByText(t, { exact: true }).first().click({ timeout: 20000 });
           await page.getByRole("heading", { name: t, exact: true }).first().waitFor({ timeout: 20000 });
-          await settled(page, "a page");
+          mustShow(await settled(page, "a page"));
         }
         await shot("recent");
         const listed = await page.evaluate(() => {
