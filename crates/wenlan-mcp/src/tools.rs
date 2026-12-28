@@ -539,9 +539,10 @@ const OWNER_ONLY_WEB_TOOL_NAMES: &[&str] = &[
 /// then by `offer_team_skill_change`'s (363), `ai_memory`'s (84),
 /// and `decide_held_memory`'s (61), then by `withdraw_skill`'s (214),
 /// then by `read_memory`'s (101),
-/// then by `rename_folder`'s (76) and `delete_folder`'s (140).
+/// then by `rename_folder`'s (76) and `delete_folder`'s (140),
+/// then by `page_files`'s (399) and the material card sentence on `write_page` (236).
 #[cfg(test)]
-const DESCRIPTION_BUDGET_CHARS: usize = 25398;
+const DESCRIPTION_BUDGET_CHARS: usize = 26033;
 const QUERY_ONLY_REFUSAL_MESSAGE: &str =
     "This tool is not available in the query-only profile. Allowed tools: brief, recall, get_page_sources, read_space_rules.";
 const WEB_WRITE_REFUSAL_MESSAGE: &str =
@@ -1848,6 +1849,25 @@ pub struct PageCodeBasisParams {
     pub action: PageCodeBasisAction,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PageFilesAction {
+    List,
+    Fine,
+    Stop,
+    Find,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct PageFilesParams {
+    #[schemars(description = "Opaque page id.")]
+    pub page_id: String,
+    pub action: PageFilesAction,
+    #[schemars(description = "The path exactly as the card writes it. Leave out for list.")]
+    #[serde(default)]
+    pub path: Option<String>,
+}
+
 /// Schema mirror of `wenlan_types::BasisInput`, so the advertised tool schema
 /// is stable without giving the wire crate a schema dependency.
 #[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
@@ -3116,6 +3136,19 @@ fn page_write_basis_refused_result(page_id: &str) -> CallToolResult {
          cannot be relied on (it is archived, deleted, or in another Space). Check each \
          basis page with read_page, drop the one that is gone, and retry."
     ))])
+}
+
+/// What is wrong with a material card's original, for a person and an AI alike.
+pub fn page_file_problem(state: wenlan_types::page_files::PageFileState) -> &'static str {
+    use wenlan_types::page_files::PageFileState;
+    match state {
+        PageFileState::Ok => "the file is as the card describes it",
+        PageFileState::Changed => "the file changed since the card was written",
+        PageFileState::Missing => "the file is not where it was",
+        PageFileState::NotHere => "there is no such file on this computer",
+        PageFileState::Unreadable => "the file could not be looked at",
+        PageFileState::Stopped => "the file is not followed",
+    }
 }
 
 /// A `page_code_basis` call the daemon refused, in words that say what to do
@@ -6215,6 +6248,9 @@ impl WenlanMcpServer {
                     msg.push('\n');
                     msg.push_str(PERSON_ASKED_RETRY_HINT);
                 }
+                let msg = self
+                    .with_page_files(&client, &page_id, &req.content, msg)
+                    .await;
                 let msg = self.with_steep_line(&client, None, msg).await;
                 let msg = self
                     .with_saved_in_line(
@@ -6296,6 +6332,9 @@ impl WenlanMcpServer {
                     });
                 }
                 let text = format_create_page_response(resp);
+                let text = self
+                    .with_page_files(&client, &page_id, &req.create.content, text)
+                    .await;
                 let text = self.with_steep_line(&client, None, text).await;
                 let text = self
                     .with_saved_in_line(
@@ -6754,6 +6793,127 @@ impl WenlanMcpServer {
                 }
             }
         }
+    }
+
+    pub async fn page_files_impl(
+        &self,
+        params: PageFilesParams,
+    ) -> Result<CallToolResult, McpError> {
+        use wenlan_types::page_files::{
+            FindPageFileRequest, FindPageFileResponse, PageFile, PageFileAction, PageFilesResponse,
+            SettlePageFileRequest,
+        };
+        let refuse = |text: &str| Ok(CallToolResult::error(vec![ContentBlock::text(text)]));
+        if !is_opaque_page_id(&params.page_id) {
+            return refuse(
+                "Invalid page_id. Use the page's opaque identifier, not a URL or file path.",
+            );
+        }
+        // Every action looks at files on the machine running Wenlan.
+        if self.transport == TransportMode::Http {
+            return refuse(
+                "A page's original files are not available over remote connections. \
+                 Use local MCP on the machine running Wenlan.",
+            );
+        }
+        let route = format!("/api/pages/{}/files", url_encode_simple(&params.page_id));
+        let encode = |error: serde_json::Error| {
+            McpError::internal_error(format!("page_files encode: {error}"), None)
+        };
+        let action = match params.action {
+            PageFilesAction::List => {
+                let files: PageFilesResponse = try_call!(self.client.get(&route), "page_files");
+                return Ok(CallToolResult::structured(
+                    serde_json::to_value(&files).map_err(encode)?,
+                ));
+            }
+            PageFilesAction::Fine => Some(PageFileAction::Fine),
+            PageFilesAction::Stop => Some(PageFileAction::Stop),
+            PageFilesAction::Find => None,
+        };
+        let Some(path) = params.path else {
+            return refuse("Pass the path, exactly as the card writes it.");
+        };
+        let answer = match action {
+            Some(action) => self
+                .client
+                .post::<_, PageFile>(&route, &SettlePageFileRequest { path, action })
+                .await
+                .map(serde_json::to_value),
+            None => self
+                .client
+                .post::<_, FindPageFileResponse>(
+                    &format!("{route}/find"),
+                    &FindPageFileRequest { path, at: None },
+                )
+                .await
+                .map(|found| {
+                    let next = if found.found.is_empty() {
+                        "Not found near where it was. Ask the user where it is now."
+                    } else {
+                        "Replace the old path in the card with write_page."
+                    };
+                    serde_json::to_value(&found).map(|mut value| {
+                        value["next"] = next.into();
+                        value
+                    })
+                }),
+        };
+        match answer {
+            Ok(value) => Ok(CallToolResult::structured(value.map_err(encode)?)),
+            Err(WenlanError::Api { status: 404, .. }) => refuse(
+                "Nothing changed: no material card on that page names that path. \
+                 See the paths with action list.",
+            ),
+            Err(WenlanError::Api { status: 409, .. }) => refuse(
+                "Nothing changed: the file cannot be found or read now. Use find to look for \
+                 it, or stop to no longer follow it.",
+            ),
+            Err(error) => Ok(tool_error(error, "page_files")),
+        }
+    }
+
+    /// The originals of a page's material cards that are not as the card says.
+    /// Only a local tool gets any, and looking also starts following new ones.
+    async fn page_files_to_check(
+        &self,
+        client: &crate::client::WenlanClient,
+        page_id: &str,
+        content: &str,
+    ) -> Vec<wenlan_types::page_files::PageFile> {
+        use wenlan_types::page_files::{PageFileState, PageFilesResponse};
+        if self.transport != TransportMode::Stdio
+            || !content.to_ascii_lowercase().contains("[!material]")
+        {
+            return Vec::new();
+        }
+        client
+            .get::<PageFilesResponse>(&format!("/api/pages/{page_id}/files"))
+            .await
+            .map(|answer| answer.files)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|file| !matches!(file.state, PageFileState::Ok | PageFileState::Stopped))
+            .collect()
+    }
+
+    /// Say after a write which originals its cards name that are not there.
+    async fn with_page_files(
+        &self,
+        client: &crate::client::WenlanClient,
+        page_id: &str,
+        content: &str,
+        mut text: String,
+    ) -> String {
+        for file in self.page_files_to_check(client, page_id, content).await {
+            text.push_str(&format!(
+                "\nwarning: {}: {} ({})",
+                file.card,
+                page_file_problem(file.state),
+                file.path
+            ));
+        }
+        text
     }
 
     pub async fn doc_fix_impl(&self, params: DocFixParams) -> Result<CallToolResult, McpError> {
@@ -7426,6 +7586,28 @@ impl WenlanMcpServer {
             }
             // Images and videos the page shows. A local tool gets each file's
             // path so it can open the file itself.
+            let to_check = self
+                .page_files_to_check(&client, page_id, &page.page.page.content)
+                .await;
+            if !to_check.is_empty() {
+                let files: Vec<serde_json::Value> = to_check
+                    .iter()
+                    .map(|file| {
+                        let mut value = serde_json::to_value(file).unwrap_or_default();
+                        value["problem"] = page_file_problem(file.state).into();
+                        value
+                    })
+                    .collect();
+                object.insert(
+                    "files_to_check".into(),
+                    serde_json::json!({
+                        "files": files,
+                        "note": "Original files this page's cards name. Tell the user before \
+                                 using one of them; settle it with page_files, or `wenlan pages files` in a \
+                                 terminal.",
+                    }),
+                );
+            }
             let attachments = self
                 .page_attachments(&client, &page.page.page.content)
                 .await;
@@ -9095,7 +9277,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Create or refresh a page. To save conversation content, provide title and content; source_memory_ids are optional. Without page_id, create a new page: distilled with enough cited sources, otherwise authored. DB and Markdown projection commit atomically. With page_id, replace content, sources and optional summary; preserve id, title and created_at, and increment version so wikilinks remain stable. Never delete and recreate to refresh. Use rename_page only on explicit user request. Use steep, not write_page, for pages awaiting updates after sources changed or disappeared. Before refresh, read_page and pass page.version as expected_version; a stale version refuses the write unchanged, so reread. Without expected_version, refreshing human-written or edited pages is refused. review_required stages a revision card. basis [{page_id, version}] records relied-on pages; changed bases stage review (see page_basis). minor:true marks small edits. code_basis records relied-on code lines (see page_code_basis). Refresh is local stdio only, never remote HTTP.",
+        description = "Create or refresh a page. To save conversation content, provide title and content; source_memory_ids are optional. Without page_id, create a new page: distilled with enough cited sources, otherwise authored. DB and Markdown projection commit atomically. With page_id, replace content, sources and optional summary; preserve id, title and created_at, and increment version so wikilinks remain stable. Never delete and recreate to refresh. Use rename_page only on explicit user request. Use steep, not write_page, for pages awaiting updates after sources changed or disappeared. Before refresh, read_page and pass page.version as expected_version; a stale version refuses the write unchanged, so reread. Without expected_version, refreshing human-written or edited pages is refused. review_required stages a revision card. basis [{page_id, version}] records relied-on pages; changed bases stage review (see page_basis). minor:true marks small edits. code_basis records relied-on code lines (see page_code_basis). For footage, pictures or sound to reuse, write a card: `> [!material] Title`, then `> ` lines with one line of detail, a preview image and the original's full path in backticks; Wenlan then tells when that file changes or goes missing. Refresh is local stdio only, never remote HTTP.",
         annotations(
             title = "Write page",
             read_only_hint = false,
@@ -9192,6 +9374,23 @@ impl WenlanMcpServer {
         Parameters(params): Parameters<PageCodeBasisParams>,
     ) -> Result<CallToolResult, McpError> {
         self.page_code_basis_impl(params).await
+    }
+
+    #[tool(
+        description = "The original files a page's material cards name: `list` says which are ok, changed, missing or not_here. After looking at a changed file: `fine` when the card still holds, else correct the card with write_page, then `fine`. `find` looks for a missing one nearby. `stop`: no longer follow it, only when the user says so. Never use a missing or changed file without telling the user. Local stdio only.",
+        annotations(
+            title = "Page files",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn page_files(
+        &self,
+        Parameters(params): Parameters<PageFilesParams>,
+    ) -> Result<CallToolResult, McpError> {
+        self.page_files_impl(params).await
     }
 
     #[tool(
@@ -17894,6 +18093,142 @@ mod tests {
 
     /// `read_page` lists every code basis, beside (not inside) `basis`; a page
     /// without any keeps the old shape.
+    async fn mock_material_page() -> wiremock::MockServer {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let mock = MockServer::start().await;
+        let mut page = page_wire_json("page_m", 1, false);
+        page["content"] = "> [!material] Water glints\n> `/footage/glints.mp4`".into();
+        for (route, body) in [
+            ("/api/pages/page_m", serde_json::json!({ "page": page })),
+            ("/api/pages/page_m/sources", serde_json::json!([])),
+            (
+                "/api/pages/page_m/files",
+                serde_json::json!({ "files": [
+                    {"card": "Water glints", "path": "/footage/glints.mp4", "kind": "video", "state": "missing"},
+                    {"card": "Gorge", "path": "/footage/gorge", "kind": "folder", "state": "ok"},
+                    {"card": "Hall", "path": "/footage/hall.png", "kind": "image", "state": "stopped"}
+                ]}),
+            ),
+        ] {
+            Mock::given(method("GET"))
+                .and(path(route))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .mount(&mock)
+                .await;
+        }
+        Mock::given(method("POST"))
+            .and(path("/api/pages"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({ "id": "page_m" })),
+            )
+            .mount(&mock)
+            .await;
+        mock
+    }
+
+    #[tokio::test]
+    async fn a_page_read_or_written_here_names_the_originals_that_are_not_as_the_card_says() {
+        let mock = mock_material_page().await;
+        let server = stdio_server(mock.uri());
+        let read = server
+            .read_page_impl("page_m")
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        let files = read["files_to_check"]["files"].as_array().unwrap();
+        assert_eq!(files.len(), 1, "{files:?}");
+        assert_eq!(files[0]["card"], "Water glints");
+        assert_eq!(files[0]["problem"], "the file is not where it was");
+
+        let mut params = write_params(None);
+        params.content = "> [!material] Water glints\n> `/footage/glints.mp4`".into();
+        let written = text_of(&server.write_page_impl(params).await.unwrap());
+        assert!(
+            written.contains(
+                "\nwarning: Water glints: the file is not where it was (/footage/glints.mp4)"
+            ),
+            "{written}"
+        );
+        assert!(!written.contains("Gorge") && !written.contains("Hall"));
+    }
+
+    #[tokio::test]
+    async fn ux_material_4_a_remote_caller_never_hears_about_files_on_this_computer() {
+        let mock = mock_material_page().await;
+        let mut server = stdio_server(mock.uri());
+        server.transport = TransportMode::Http;
+        let read = server
+            .read_page_impl("page_m")
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert!(read.get("files_to_check").is_none(), "{read}");
+        let refused = server
+            .page_files_impl(PageFilesParams {
+                page_id: "page_m".into(),
+                action: PageFilesAction::List,
+                path: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(refused.is_error, Some(true));
+        let asked = mock.received_requests().await.unwrap();
+        assert!(asked
+            .iter()
+            .all(|request| !request.url.path().ends_with("/files")));
+    }
+
+    #[tokio::test]
+    async fn page_files_settles_by_path_and_explains_a_refusal() {
+        use wiremock::matchers::{body_json, method, path};
+        use wiremock::{Mock, ResponseTemplate};
+
+        let mock = mock_material_page().await;
+        for (asked, answer) in [
+            (
+                "/footage/ok.mp4",
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "card": "Ok", "path": "/footage/ok.mp4", "kind": "video", "state": "ok"
+                })),
+            ),
+            ("/footage/none.mp4", ResponseTemplate::new(404)),
+            ("/footage/gone.mp4", ResponseTemplate::new(409)),
+        ] {
+            Mock::given(method("POST"))
+                .and(path("/api/pages/page_m/files"))
+                .and(body_json(
+                    serde_json::json!({ "path": asked, "action": "fine" }),
+                ))
+                .respond_with(answer)
+                .mount(&mock)
+                .await;
+        }
+        let server = stdio_server(mock.uri());
+        let fine = |path: Option<&str>| PageFilesParams {
+            page_id: "page_m".into(),
+            action: PageFilesAction::Fine,
+            path: path.map(Into::into),
+        };
+        let done = server
+            .page_files_impl(fine(Some("/footage/ok.mp4")))
+            .await
+            .unwrap();
+        assert_eq!(done.structured_content.unwrap()["state"], "ok");
+        for (asked, says) in [
+            (None, "Pass the path"),
+            (Some("/footage/none.mp4"), "no material card"),
+            (Some("/footage/gone.mp4"), "Use find"),
+        ] {
+            let refused = server.page_files_impl(fine(asked)).await.unwrap();
+            assert_eq!(refused.is_error, Some(true));
+            assert!(text_of(&refused).contains(says), "{refused:?}");
+        }
+    }
+
     #[tokio::test]
     async fn read_page_carries_code_basis_only_when_there_is_one() {
         use wiremock::matchers::{method, path};
@@ -21025,6 +21360,7 @@ mod tests {
             ("list_rejections", (true, false, false)),
             ("page_basis", (false, false, false)),
             ("page_code_basis", (false, false, false)),
+            ("page_files", (false, false, false)),
             ("propose_note_change", (false, false, false)),
             ("check_reply", (false, false, false)),
             ("read_memory", (true, false, false)),
@@ -21473,6 +21809,7 @@ mod tests {
             "list_rejections",
             "page_basis",
             "page_code_basis",
+            "page_files",
             "propose_note_change",
             "read_entity",
             "read_memory",
@@ -21612,6 +21949,7 @@ mod tests {
             "offer_team_rule_change",
             "offer_team_skill_change",
             "page_code_basis",
+            "page_files",
             "propose_note_change",
             "propose_research_dispute",
             "read_personal_rules",

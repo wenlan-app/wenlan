@@ -1,12 +1,64 @@
 # Design
 
-How the Wenlan app looks, written down so a person or an AI tool can match it
-without guessing. It covers the desktop app and the browser build, which share
-the same code. The website has [its own](https://github.com/7xuanlu/wenlan-site/blob/main/DESIGN.md).
+What a person does in Wenlan and what is left to the agent, then how the app looks,
+written down so a person or an AI tool can match both without guessing. The first
+part covers every surface: screens, the terminal and AI tools. The look covers the
+desktop app and the browser build, which share the same code. The website has [its own](https://github.com/7xuanlu/wenlan-site/blob/main/DESIGN.md).
 
-This page describes what is there; it does not decide anything new. Exact values
-live in [`app/ui/index.css`](../app/ui/index.css) and win over this page. What a screen
-shows and how it behaves is set by the [UX spec](ux/spec.md).
+The next section decides: it holds for every design, new or already shipped. The rest
+describes what is there. Exact values live in [`app/ui/index.css`](../app/ui/index.css)
+and win over this page. What a screen shows and how it behaves is set by the
+[UX spec](ux/spec.md); where a rule there says otherwise, the spec wins.
+
+## Person and agent
+
+A person's attention is the scarce thing, so a design spends it only where a person
+is needed. Start every design, and every review of one, by listing each step and who
+does it.
+
+1. **The person says what it is for, judges what is good, and OKs what deletes for
+   good, publishes or gives access.** Beyond that they only look. Every other step is the
+   agent's or Wenlan's: collect, describe, sort, link, find, keep up to date. A small
+   removal that can be undone goes ahead, and the person is told right after, with Undo.
+2. **Never ask for what a file, the chat or Wenlan already knows.** Read it, or work it
+   out, and say what was assumed so it can be corrected. When nothing says, show "not
+   known": never invent a fact, and never ask for it up front.
+3. **Screens are for looking and deciding.** No form to fill in and no upkeep to do. A
+   fix is said in words to an agent or made on the page itself.
+4. **An agent gets the thing, its state and past decisions about it in one call, and
+   records what came of it without being told.** It is sent what this step needs, not
+   everything there is.
+5. **Help, don't force.** Offer specific, useful help, and never assume one way of
+   working. Each step is useful by itself, in any order, and a layout is an offer, not a
+   requirement. The person can change or undo any result by hand where they see it. Their
+   own words, layout and folders are kept as they made them: Wenlan may notice and
+   suggest, but starts rearranging them by itself only when they ask, and they can turn
+   that off. Where the UX spec lets a small change go ahead, they are told, with Undo.
+
+| Step | The person | The agent, or Wenlan |
+|---|---|---|
+| Collect | Names a place once, if at all | Takes in what is there, and what arrives later |
+| Describe | Nothing | Reads the thing and fills in the facts |
+| Find | Says what they want | Brings the few that fit, with where each was used |
+| Choose | Picks | Lays the choices side by side |
+| Remember why | Says it once, in passing | Saves it with the thing |
+| Keep it right | OKs what deletes for good | Notices what moved, changed or went out of date |
+
+So a step left to a person needs one of four reasons:
+
+- `intent`: only they know what they want, or two things they decided disagree.
+- `judge`: only they can say it is good.
+- `permission`: it deletes for good, publishes, gives access or changes what they locked.
+- `look`: they are opening, searching or filtering what they read, or undoing.
+
+"The agent might get it wrong" is not one: go ahead, say so and offer Undo. A step with
+no reason moves to the agent or goes away. That is about what a design asks for: a way
+to change the result by hand stays (rule 5), out of the way of those who don't need it.
+
+What checks this: the pull request's "Person and agent" section, which CI compares with
+the change (`scripts/person_agent_check.py`), and the independent reviewer's question of the
+same name in [before a person sees it](before-a-person-sees-it.md). Design changes
+to what is already shipped still start with a sketch the maintainer OKs.
 
 ## The feel
 

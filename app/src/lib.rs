@@ -2249,6 +2249,10 @@ pub fn run() {
             page_attachments::attach_bytes_to_page,
             page_attachments::attach_image_url_to_page,
             page_attachments::resolve_page_embed,
+            page_attachments::list_page_files,
+            page_attachments::settle_page_file,
+            page_attachments::find_page_file,
+            page_attachments::show_page_file,
             // Decision log commands
             search::list_decisions_cmd,
             search::list_decision_domains_cmd,

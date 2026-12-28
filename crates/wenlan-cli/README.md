@@ -1062,6 +1062,24 @@ Arguments:
 
 - `<PAGE>`: The page's title, part of it, or its id.
 
+#### `wenlan pages files`
+
+Check the original files a page's material cards name (the page_files tool).
+
+```text
+wenlan pages files [OPTIONS] <PAGE>
+```
+
+Arguments:
+
+- `<PAGE>`: The page's title, part of it, or its id.
+
+Options:
+
+- `--fine <FILE>`: The card is still right for this changed file: its path or the card's title.
+- `--stop <FILE>`: Do not follow this file any more.
+- `--find <FILE>`: Look for this missing file near where it was.
+
 **Start**
 
 ### `wenlan setup`

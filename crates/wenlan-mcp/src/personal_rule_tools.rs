@@ -105,7 +105,29 @@ impl PersonalRuleLayerParam {
 /// The read-when-needed rules and where each one's text is delivered.
 #[derive(Debug, serde::Serialize, Deserialize)]
 pub struct ReadWhenNeededList {
-    pub read_when_needed: Vec<PersonalRuleReadWhenNeeded>,
+    pub read_when_needed: Vec<ReadWhenNeededItem>,
+}
+
+/// What an agent needs to pick a rule. The text comes from a read that names
+/// it: listing every text at once can outgrow what an AI tool shows.
+#[derive(Debug, serde::Serialize, Deserialize)]
+pub struct ReadWhenNeededItem {
+    pub name: String,
+    pub when: String,
+    #[serde(default)]
+    pub only: Vec<String>,
+    pub path: String,
+}
+
+impl From<PersonalRuleReadWhenNeeded> for ReadWhenNeededItem {
+    fn from(rule: PersonalRuleReadWhenNeeded) -> Self {
+        Self {
+            name: rule.name,
+            when: rule.when,
+            only: rule.only,
+            path: rule.path,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -311,7 +333,11 @@ impl WenlanMcpServer {
                 .await
             {
                 Ok(overview) => query_success(ReadWhenNeededList {
-                    read_when_needed: overview.read_when_needed,
+                    read_when_needed: overview
+                        .read_when_needed
+                        .into_iter()
+                        .map(Into::into)
+                        .collect(),
                 }),
                 Err(error) => Ok(CallToolResult::error(vec![
                     rmcp::model::ContentBlock::text(safe_daemon_error(
@@ -1219,7 +1245,7 @@ mod tests {
             .and(path("/api/rules/personal/overview"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "shared":"Never listed.","tools":[],
-                "read_when_needed":[{"name":"pr-proof","when":"Before opening a pull request","only":["codexcli"],"path":"/h/.wenlan/rules/pr-proof.md"}]
+                "read_when_needed":[{"name":"pr-proof","when":"Before opening a pull request","only":["codexcli"],"path":"/h/.wenlan/rules/pr-proof.md","body":"Show the evidence."}]
             })))
             .expect(1)
             .mount(&mock)
@@ -1251,6 +1277,8 @@ mod tests {
             "/h/.wenlan/rules/pr-proof.md"
         );
         assert!(!listed.to_string().contains("Never listed."));
+        // The text is one named read away; the list only helps pick.
+        assert!(!listed.to_string().contains("Show the evidence."));
         let shown = server(&mock.uri(), TransportMode::Stdio)
             .read_personal_rules_impl(ReadPersonalRulesParams {
                 layer: PersonalRuleLayerParam::ReadWhenNeeded {

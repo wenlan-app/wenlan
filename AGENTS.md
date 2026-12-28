@@ -13,7 +13,7 @@ of these rules: read it when you reach the moment it is named for.
 |Business logic, storage, retrieval, enrichment|`crates/wenlan-core/AGENTS.md`|
 |HTTP daemon and runtime workers|`crates/wenlan-server/AGENTS.md`|
 |Desktop app and frontend|`app/AGENTS.md` or the closest nested `AGENTS.md`|
-|Anything that changes what a person sees or how an AI tool behaves for them|`docs/ux/spec.md` (read its first page; then agreed UX rules with ids and tests)|
+|Anything that changes what a person sees or how an AI tool behaves for them|`docs/DESIGN.md`, "Person and agent" (what is asked of a person, what the agent does), then `docs/ux/spec.md` (its first page; then agreed UX rules with ids and tests)|
 |Security review|`docs/threat-model.md`|
 |React frontend (Tauri UI)|`app/ui/AGENTS.md`|
 |Browser e2e tests|`app/e2e/AGENTS.md`|
