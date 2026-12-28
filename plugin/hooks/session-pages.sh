@@ -11,7 +11,8 @@
 #   - the person turned it off (`wenlan steep in-chat off`, or
 #     WENLAN_SESSION_PAGES=0),
 #   - steeping is Automatic (Wenlan's own model writes the pages),
-#   - nothing is waiting, or every waiting item is already being written,
+#   - nothing is waiting, or every waiting item is already being written, or an
+#     AI tool already read them all and left them (short, and no page fits),
 #   - the daemon does not answer within two seconds, or python3 is missing.
 # Never blocks the session.
 set -u
@@ -58,7 +59,7 @@ try:
     waiting = int(listing.get("total") or 0) - int(listing.get("held") or 0)
 except Exception:
     sys.exit(0)
-if waiting <= 0:
+if waiting <= 0 or listing.get("all_left") is True:
     sys.exit(0)
 
 limit = min(3, waiting)

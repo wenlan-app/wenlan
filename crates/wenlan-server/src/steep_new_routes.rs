@@ -117,12 +117,17 @@ pub async fn handle_steep_new_list(
         &scope,
         query.limit.unwrap_or(100),
         query.cursor.as_deref(),
-        query.run,
     )
     .await?;
+    if query.run {
+        if let Err(error) = wenlan_core::steep_new::read_by_a_run(&db, &list.items).await {
+            tracing::warn!("[steep-new] could not remember what a run read: {error}");
+        }
+    }
     Ok(Json(SteepNewListResponse {
         items: list.items,
         total: u32::try_from(list.total).unwrap_or(u32::MAX),
+        all_left: list.all_left,
         next_cursor: list.next_cursor,
         kinds: list.kinds,
         held: u32::try_from(list.held).unwrap_or(u32::MAX),

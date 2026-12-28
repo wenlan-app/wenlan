@@ -105,8 +105,8 @@ struct NewClaim {
     topic: Option<String>,
     /// The writer may not add to pages that exist ([`only_a_new_page`]).
     new_page_only: bool,
-    /// Too little for a page of its own: it can only join one that exists.
-    joins_only: bool,
+    /// Too little for a page of its own: it can only join this one.
+    joins: Option<SteepExistingPage>,
 }
 
 #[derive(Default)]
@@ -386,41 +386,80 @@ pub async fn new_material_count(db: &MemoryDB, scope: &ReadScope) -> Result<usiz
     Ok(new_material(db, scope).await?.len())
 }
 
-/// The state an AI tool last read the whole list in, per scope.
-fn listed_key(scope: &ReadScope) -> String {
-    format!("steep_new_listed_v1:{scope:?}")
+/// The items runs have read, as they were, while the pages stayed the same.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct ReadByRuns {
+    pages: String,
+    /// `(item id, last change)`.
+    items: HashSet<(String, i64)>,
 }
 
-/// Changes when an item comes, goes or changes, and when a page comes, goes,
-/// is renamed or moves to another Space.
-async fn waiting_mark(db: &MemoryDB, waiting: &[NewMaterial]) -> Result<String, WenlanError> {
-    let mut items: Vec<(&str, i64)> = waiting
-        .iter()
-        .map(|m| (m.item.item_id.as_str(), m.item.last_modified))
-        .collect();
-    items.sort();
+const READ_BY_RUNS_KEY: &str = "steep_new_read_by_runs_v1";
+
+/// Two runs that read at once must not drop each other's items.
+static READ_BY_RUNS_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// What runs have read since the last time a page came, went, was renamed or
+/// moved to another Space: any of these may give an item its place.
+async fn read_by_runs(db: &MemoryDB) -> Result<ReadByRuns, WenlanError> {
     let mut pages = db.recent_notes(TITLE_MATCH_NOTES).await?;
     pages.sort();
-    let text = format!("{items:?} {pages:?}");
-    Ok(format!("{:x}", Sha256::digest(text.as_bytes())))
+    let pages = format!("{:x}", Sha256::digest(format!("{pages:?}").as_bytes()));
+    let read: ReadByRuns = db
+        .get_app_metadata(READ_BY_RUNS_KEY)
+        .await?
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    Ok(if read.pages == pages {
+        read
+    } else {
+        ReadByRuns {
+            pages,
+            items: HashSet::new(),
+        }
+    })
 }
 
-/// How many items are worth starting a run for. None when only short items
-/// wait and a run already read this very list: it found no page for them, and
-/// another run would pay to find the same. [`list_new`] still lists them, and
-/// they count again with the next new or changed item or page.
+/// Remember that an AI tool read these items to write from them. One another
+/// run holds is not shown to it.
+pub async fn read_by_a_run(db: &MemoryDB, items: &[SteepNewItem]) -> Result<(), WenlanError> {
+    let _guard = READ_BY_RUNS_LOCK.lock().await;
+    let mut read = read_by_runs(db).await?;
+    read.items.extend(
+        items
+            .iter()
+            .filter(|i| !i.held)
+            .map(|i| (i.item_id.clone(), i.last_modified)),
+    );
+    db.set_app_metadata(READ_BY_RUNS_KEY, &serde_json::to_string(&read)?)
+        .await
+}
+
+/// Whether runs have read all that waits and left it: only short items, none
+/// new or changed. Another run would pay to find the same, so none starts for
+/// them until something new comes. The list still shows them.
+async fn all_left(db: &MemoryDB, waiting: &[NewMaterial]) -> Result<bool, WenlanError> {
+    if waiting.is_empty()
+        || waiting
+            .iter()
+            .any(|m| m.item.chars as usize >= MIN_SINGLE_SOURCE_CHARS)
+    {
+        return Ok(false);
+    }
+    let read = read_by_runs(db).await?.items;
+    Ok(waiting
+        .iter()
+        .all(|m| read.contains(&(m.item.item_id.clone(), m.item.last_modified))))
+}
+
+/// How many items are worth starting a run for ([`all_left`]).
 pub async fn worth_a_run(db: &MemoryDB, scope: &ReadScope) -> Result<usize, WenlanError> {
     let waiting = new_material(db, scope).await?;
-    let all_short = waiting
-        .iter()
-        .all(|m| (m.item.chars as usize) < MIN_SINGLE_SOURCE_CHARS);
-    if all_short && !waiting.is_empty() {
-        let listed = db.get_app_metadata(&listed_key(scope)).await?;
-        if listed.is_some() && listed == Some(waiting_mark(db, &waiting).await?) {
-            return Ok(0);
-        }
-    }
-    Ok(waiting.len())
+    Ok(if all_left(db, &waiting).await? {
+        0
+    } else {
+        waiting.len()
+    })
 }
 
 /// A library with this many notes is established and no longer gets the
@@ -467,14 +506,12 @@ pub async fn getting_started(
 }
 
 /// A page of [`new_material`]: `(items, total, next cursor)`. The cursor is
-/// the offset of the next page. `for_a_run`: an AI tool reads it to write
-/// from, so [`worth_a_run`] remembers it.
+/// the offset of the next page.
 pub async fn list_new(
     db: &MemoryDB,
     scope: &ReadScope,
     limit: usize,
     cursor: Option<&str>,
-    for_a_run: bool,
 ) -> Result<NewList, WenlanError> {
     let all = new_material(db, scope).await?;
     let total = all.len();
@@ -484,10 +521,6 @@ pub async fn list_new(
         .min(total);
     let limit = limit.clamp(1, 200);
     let end = (start + limit).min(total);
-    if for_a_run && end == total {
-        let mark = waiting_mark(db, &all).await?;
-        db.set_app_metadata(&listed_key(scope), &mark).await?;
-    }
     let mut kinds: BTreeMap<String, u32> = BTreeMap::new();
     for m in &all {
         *kinds.entry(m.item.kind.clone()).or_default() += 1;
@@ -516,6 +549,7 @@ pub async fn list_new(
         kinds,
         held: all.iter().filter(|m| m.item.held).count(),
         page_titles,
+        all_left: all_left(db, &all).await?,
     })
 }
 
@@ -524,6 +558,8 @@ pub async fn list_new(
 pub struct NewList {
     pub items: Vec<SteepNewItem>,
     pub total: usize,
+    /// Runs have read all of it and left it ([`all_left`]).
+    pub all_left: bool,
     pub next_cursor: Option<String>,
     /// How many items of each kind, over all of it.
     pub kinds: BTreeMap<String, u32>,
@@ -784,7 +820,7 @@ async fn claim_items(
     };
     if too_little && joins.is_none() {
         return Err(SteepError::Invalid(format!(
-            "too little to make a note from ({distinct_chars} characters from one source; copies count once). Group it with related items, claim it with the exact title of the page it belongs to as the topic, or leave it for later"
+            "too little to make a note from ({distinct_chars} characters from one source; copies count once). Group it with related items, claim it with the exact title of the page in the same Space it belongs to as the topic, or leave it for later"
         )));
     }
     let waiting_after_claim = new_material_count(db, scope)
@@ -822,7 +858,7 @@ async fn claim_items(
                 organize: Vec::new(),
                 topic: topic.clone(),
                 new_page_only: false,
-                joins_only: too_little,
+                joins: joins.clone(),
             },
         );
     }
@@ -1855,13 +1891,14 @@ pub async fn attach_new(
     .ok_or(SteepError::TokenGone)?;
     let source_ids: Vec<String> = claim.sources.iter().map(|(id, _)| id.clone()).collect();
     let (space, topic) = (claim.space.as_deref(), claim.topic.as_deref());
-    let page = if claim.joins_only {
-        page_to_join(db, &claim.scope, space, topic.unwrap_or_default()).await?
-    } else {
-        existing_page(db, &claim.scope, space, &source_ids, topic).await
+    let page = match &claim.joins {
+        Some(read) => page_to_join(db, &claim.scope, space, &read.title)
+            .await?
+            .filter(|page| page.page_id == read.page_id),
+        None => existing_page(db, &claim.scope, space, &source_ids, topic).await,
     };
     let Some(page) = page else {
-        if claim.joins_only {
+        if claim.joins.is_some() {
             return Err(SteepError::Invalid(
                 "the page is gone or renamed. Release this claim".into(),
             ));
@@ -1990,7 +2027,7 @@ pub async fn commit_new(
     crate::export::provenance::validate_canonical_page_content(content)?;
     let ids = sources_as_claimed(db, token, &claim).await?;
 
-    if claim.joins_only {
+    if claim.joins.is_some() {
         return Err(SteepError::Invalid(
             "too little for a page of its own. Commit with action \"attach\" and the same token to add it to existing_page, or release it"
                 .into(),

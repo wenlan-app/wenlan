@@ -481,16 +481,18 @@ async fn ux_hand_15_short_items_a_run_left_start_no_run_until_something_is_new()
     let scope = ReadScope::Global;
     let worth = || async { worth_a_run(&db, &scope).await.unwrap() };
     let run_reads_list = || async {
-        let list = list_new(&db, &scope, 50, None, true).await.unwrap();
+        let list = list_new(&db, &scope, 50, None).await.unwrap();
         assert!(list.total > 0, "asked for, the list always shows them");
+        read_by_a_run(&db, &list.items).await.unwrap();
     };
     capture(&db, "r_a", BREAD_1).await;
-    list_new(&db, &scope, 50, None, false).await.unwrap();
+    list_new(&db, &scope, 50, None).await.unwrap();
     assert_eq!(worth().await, 1, "a person looking at the list is no run");
     run_reads_list().await;
     assert_eq!(worth().await, 0);
+    assert!(list_new(&db, &scope, 1, None).await.unwrap().all_left);
     let space = ReadScope::Space("test".into());
-    assert_eq!(worth_a_run(&db, &space).await.unwrap(), 1);
+    assert_eq!(worth_a_run(&db, &space).await.unwrap(), 0, "in every scope");
     page(&db, "p_tax", "Tax return").await;
     assert_eq!(worth().await, 1, "a new page may be where it belongs");
     run_reads_list().await;
@@ -631,9 +633,7 @@ async fn a_limited_list_is_the_newest_items_with_short_snippets() {
         )
         .await;
     }
-    let list = list_new(&db, &ReadScope::Global, 2, None, false)
-        .await
-        .unwrap();
+    let list = list_new(&db, &ReadScope::Global, 2, None).await.unwrap();
     assert_eq!(list.total, 5);
     let got: Vec<&str> = list.items.iter().map(|i| i.item_id.as_str()).collect();
     assert_eq!(got, vec!["lim_4", "lim_3"], "newest first");
