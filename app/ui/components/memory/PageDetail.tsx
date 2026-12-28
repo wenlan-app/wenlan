@@ -3808,8 +3808,9 @@ export default function PageDetail({
                   sentenceProposals={editorSentenceProposals}
                   fixNow={!personHere || exampleWiki || page.status !== "active" || autosave.snapshot().readOnly ? null : editorFixNow}
                   pageId={page.id}
-                  // A rule with only a name reaches no AI tool, and nothing else says so.
-                  placeholder={isRulesFolder(pageFolderPath(page), page.space) ? t("pages.editor.rulePlaceholder") : undefined}
+                  // Only list items reach an AI tool as rules, and nothing else says so.
+                  // What a teammate writes is not one of the person's own rules.
+                  placeholder={!isTeamMemberMode() && isRulesFolder(pageFolderPath(page), page.space) ? t("pages.editor.rulePlaceholder") : undefined}
                   aiChangeMarks={editorAiChangeMarks}
                   sentenceAuthorship={editorSentenceAuthorship}
                   initialDocument={editInitialDocument}

@@ -129,5 +129,5 @@ it("opens find with Ctrl/Cmd+F, and Escape closes it before it leaves the draft"
 it("says on a new rule that its text is what AI tools get", async () => {
   await renderEditor("Rules");
   expect(document.querySelector(".page-draft-content .cm-placeholder"))
-    .toHaveTextContent("Write the rule here. Your AI tools get it once there is text.");
+    .toHaveTextContent("Write each rule as a list item, like “- Use pnpm, not npm”. Your AI tools get each one.");
 });

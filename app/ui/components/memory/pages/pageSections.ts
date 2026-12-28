@@ -123,11 +123,14 @@ export function folderSection(path: string | null, layout: SpaceLayout = NO_SPAC
   return "docs";
 }
 
-/** Whether text written in this folder is a rule, told from the page alone: a
- *  Space that happens to be called Rules is not a rules folder. */
+/** Whether list items written in this folder are rules, told from the page
+ *  alone: a Space that happens to be called Rules is not a rules folder, and
+ *  neither is a team's Space of that name, one folder down. */
 export function isRulesFolder(path: string | null | undefined, space: string | null | undefined): boolean {
-  const [top] = parts(path ?? null);
-  const spaceFolder = space && top !== undefined && carries(top, space) ? [top] : [];
+  const [top, second] = parts(path ?? null);
+  const spaceFolder = !space ? []
+    : top !== undefined && carries(top, space) ? [top]
+    : second !== undefined && carries(second, space) ? [`${top}/${second}`] : [];
   return folderSection(path ?? null, { spaceFolders: spaceFolder, teamFolders: [] }, Boolean(space)) === "rules";
 }
 

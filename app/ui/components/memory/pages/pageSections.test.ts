@@ -103,6 +103,8 @@ describe("isRulesFolder", () => {
     expect(isRulesFolder("Work/Rules", "Work")).toBe(true);
     expect(isRulesFolder("Rules", "Rules")).toBe(false);
     expect(isRulesFolder("Rules/Rules", "Rules")).toBe(true);
+    expect(isRulesFolder("Acme/Rules", "Rules")).toBe(false);
+    expect(isRulesFolder("Acme/Work/Rules", "Work")).toBe(true);
     expect(isRulesFolder("Meeting notes", null)).toBe(false);
     expect(isRulesFolder(undefined, null)).toBe(false);
   });
