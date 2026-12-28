@@ -43,10 +43,10 @@ person with several AI tools comes first, then their team.
 started still lands), and a personal cloud.
 
 **How we judge it** (written by the agents from Qi-Xuan's words of 2026-12-28, below).
-The comparison is a shared notes folder that a person who cares keeps up by hand, for
-the same AI tools. Wenlan has to be significantly better than that, with much less work
-and much less cost, and show it with numbers. Think of a helper who keeps your notebook.
-You would ask, in this order:
+The comparison is a shared notes folder that a person who cares keeps up themselves,
+with their AI tools' help if they like, but without Wenlan's upkeep. Wenlan has to be
+significantly better than that, with much less work and much less cost, and show it with
+numbers. Think of a helper who keeps your notebook. You would ask, in this order:
 
 | # | The question | The bar | What measures it |
 |---|---|---|---|
@@ -58,23 +58,23 @@ You would ask, in this order:
 
 In Qi-Xuan's words, 2026-12-28: "Approve the goal and intent" (the five questions and
 their order, before 4 and 5 were reworded); "we got the answers right under changing
-decisions across memories and pages"; "we use way less cost to reach higher quality of
-the answers"; "the overall experiences across the surfaces is much better than the AI
-tool themselves"; "the baseline is people are maintaining it without the upkeep that we
-have"; "We keep notes at significantly better than theirs, with much less of the work,
-with much less of the cost. […] So we need numbers, we need facts, we need proof." All
-three wins must show in the benchmark. The bars for 1 and 3, "close" on waiting, and how
-each win is measured are proposed by the agents, not yet confirmed by Qi-Xuan. How big
-"significantly" and "much" must be is not set yet.
+decisions across memories and pages"; "the overall experiences across the surfaces is
+much better than the AI tool themselves"; "the baseline is people are maintaining it
+without the upkeep that we have"; "We keep notes at significantly better than theirs,
+with much less of the work, with much less of the cost. […] So we need numbers, we need
+facts, we need proof." All three wins must show in the benchmark. The bars for 1 and 3,
+"close" on waiting, and how each win is measured are proposed by the agents, not yet
+confirmed by Qi-Xuan. How big "significantly" and "much" must be is not set yet.
 
 A folder has no built-in way to notice an old fact, so the person or their AI must, and
 that upkeep counts as work and cost. The work goes in this order: fix 1, bring down the
 cost in 5, then prove all three wins. It serves point 2 of "What matters now": a fact
 nobody wrote down can't stay right. A question with no measure is not proven. The
 benchmark gives the same made-up chats to Wenlan and to a folder of notes that both AI
-tools read and write; it does not yet count a person's upkeep of the folder or do the
-same jobs in the AI tools without Wenlan, and it measures none of the three wins in
-full. It is run by hand, and [each paid run waits for the maintainer's
+tools read and write; in it so far no person keeps the folder up (in the last run an AI
+tidied it each night), so no result from it yet meets a bar that names the kept-up
+folder. It also does not do the same jobs in the AI tools without Wenlan. It is run by
+hand, and [each paid run waits for the maintainer's
 yes](../how-we-check.md#before-a-release).
 
 **What we promise**, and when it counts as kept. These are the goals; "Our
