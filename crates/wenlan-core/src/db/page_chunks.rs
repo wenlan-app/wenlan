@@ -159,14 +159,22 @@ pub(crate) fn page_chunk_embedding_text(title: &str, chunk: &str) -> String {
 /// With a bare `MIN()` aggregate SQLite takes every other non-aggregated
 /// column (here the `pc.*` ones) from the row that holds the minimum, which is
 /// what makes columns 24-28 describe the winning chunk.
+///
+/// The page's own columns join only after the winners are cut to the limit.
+/// Selected beside the chunks, SQLite sorts one copy of the whole page per
+/// chunk: a page of 1 MB has over a thousand, so one search wrote a gigabyte.
 pub(crate) fn page_chunk_vector_sql(select: &str, where_clause: &str) -> String {
     format!(
-        "SELECT {select}, MIN(vector_distance_cos(pc.embedding, vector32(?1))) AS dist, \
-                pc.chunk_index, pc.heading, pc.byte_start, pc.byte_end, pc.page_version \
-         FROM page_chunks pc \
-         JOIN pages c ON c.id = pc.page_id AND pc.page_version = c.version \
-         WHERE pc.embedding IS NOT NULL AND {where_clause} \
-         GROUP BY c.id ORDER BY dist ASC LIMIT ?2"
+        "SELECT {select}, best.dist, \
+                best.chunk_index, best.heading, best.byte_start, best.byte_end, best.page_version \
+         FROM (SELECT pc.page_id, MIN(vector_distance_cos(pc.embedding, vector32(?1))) AS dist, \
+                      pc.chunk_index, pc.heading, pc.byte_start, pc.byte_end, pc.page_version \
+                 FROM pages c \
+                 CROSS JOIN page_chunks pc ON pc.page_id = c.id AND pc.page_version = c.version \
+                WHERE pc.embedding IS NOT NULL AND {where_clause} \
+                GROUP BY c.id ORDER BY dist ASC LIMIT ?2) best \
+         JOIN pages c ON c.id = best.page_id \
+         ORDER BY best.dist ASC"
     )
 }
 
