@@ -192,6 +192,21 @@ impl Computer<'_> {
             .unwrap();
     }
 
+    async fn remember(&self, id: &str, text: &str) {
+        let memory = crate::sources::RawDocument {
+            source: "memory".into(),
+            source_id: id.into(),
+            content: text.into(),
+            memory_type: Some("fact".into()),
+            ..Default::default()
+        };
+        self.db.upsert_documents(vec![memory]).await.unwrap();
+    }
+
+    async fn remembers(&self, id: &str) -> bool {
+        self.db.get_memory_detail(id).await.unwrap().is_some()
+    }
+
     async fn read(&self, id: &str) -> Option<String> {
         let page = self.db.get_page(id).await.unwrap()?;
         Some(page.content)
@@ -507,6 +522,100 @@ async fn ux_sign_9_a_damaged_file_is_not_sent_and_the_page_still_syncs() {
     laptop.sync().await;
     desktop.sync().await;
     assert_eq!(desktop.read(&plan).await.as_deref(), Some("Nara first."));
+}
+
+/// Both the file and what Git keeps of it: taking the file for new would
+/// delete it on GitHub.
+#[tokio::test]
+async fn a_file_damaged_in_both_places_comes_back_from_github() {
+    let world = World::new().await;
+    let laptop = world.computer("laptop").await;
+    laptop.write("Japan", "Tokyo first.").await;
+    laptop.sync().await;
+    let before = world.on_github();
+    for name in before.iter().filter(|name| name.ends_with(".wlv")) {
+        let sha = git(&laptop.folder(), &["rev-parse", &format!("HEAD:{name}")]);
+        let object = format!(".git/objects/{}/{}", &sha[..2], &sha[2..]);
+        cut(&laptop.folder().join(object));
+        cut(&laptop.folder().join(name));
+    }
+    laptop.sync().await;
+    assert_eq!(world.on_github(), before);
+    for name in before.iter().filter(|name| name.starts_with(SYNC_DATA)) {
+        assert!(!std::fs::read(laptop.folder().join(name))
+            .unwrap()
+            .is_empty());
+    }
+}
+
+/// The page or memory would be made again from the version before it.
+#[tokio::test]
+async fn ux_sign_4_what_was_deleted_for_good_stays_deleted_when_the_copy_breaks() {
+    let world = World::new().await;
+    let laptop = world.computer("laptop").await;
+    let plan = laptop.write("Japan", "Tokyo first.").await;
+    let other = laptop.write("Bread", "Flour.").await;
+    laptop
+        .remember("ferry", "The ferry to Naxos leaves at seven.")
+        .await;
+    laptop.sync().await;
+    let audit = crate::db::PageRemovalAudit {
+        agent: "person",
+        title: "",
+    };
+    let deleted = laptop.db.delete_page_recorded(&plan, Some(audit)).await;
+    deleted.unwrap();
+    laptop.db.delete_memory_permanently("ferry").await.unwrap();
+    laptop.library().await;
+    cut(&laptop.folder().join(".git/HEAD"));
+    laptop.sync().await;
+    assert_eq!(laptop.read(&plan).await, None);
+    assert!(!laptop.remembers("ferry").await);
+    let desktop = world.computer("desktop").await;
+    desktop.sync().await;
+    assert_eq!(desktop.read(&plan).await, None);
+    assert!(!desktop.remembers("ferry").await);
+    assert_eq!(desktop.read(&other).await.as_deref(), Some("Flour."));
+}
+
+#[tokio::test]
+async fn ux_sign_9_only_damage_makes_the_copy_again() {
+    let world = World::new().await;
+    let laptop = world.computer("laptop").await;
+    laptop.write("Japan", "Tokyo first.").await;
+    laptop.sync().await;
+    let made_again = laptop.folder().with_file_name(".before-wenlan");
+
+    // The person's own Git settings, as for two accounts on GitHub.
+    let rule = "url.git@github-work:.insteadOf";
+    git(&laptop.folder(), &["config", rule, "https://github.com/"]);
+    git(
+        &laptop.folder(),
+        &["config", "branch.main.merge", "refs/heads/work"],
+    );
+    laptop.sync().await;
+    assert!(!made_again.exists());
+
+    // GitHub is away.
+    let away = world.root.path().join("away.git");
+    std::fs::rename(world.bare(), &away).unwrap();
+    let pass = laptop.pass().await;
+    assert!(matches!(pass, Pass::Failed(_) | Pass::Later(_)), "{pass:?}");
+    assert!(!made_again.exists());
+    std::fs::rename(&away, world.bare()).unwrap();
+
+    // Taken back there, and what Wenlan saw there last is gone.
+    let first = git(&world.bare(), &["rev-list", "--max-parents=0", "main"]);
+    git(&world.bare(), &["update-ref", "refs/heads/main", &first]);
+    let seen = laptop.folder().join(".git/refs/wenlan/github");
+    for name in std::fs::read_dir(seen).unwrap() {
+        cut(&name.unwrap().path());
+    }
+    assert_eq!(
+        laptop.pass().await,
+        Pass::Stopped(FolderSyncProblem::TakenBackOnGithub)
+    );
+    assert!(!made_again.exists());
 }
 
 /// To take something out of the history for good, the person deletes the
