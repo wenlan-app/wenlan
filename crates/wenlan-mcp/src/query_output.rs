@@ -320,10 +320,9 @@ pub struct QueryLinkedPage {
     pub waiting_for_update: bool,
 }
 
-/// What `read_page` leaves out for a tool on this computer: Wenlan's own
-/// bookkeeping, which made a one-paragraph page ten times its size and grew
-/// with every edit. The versions stay one `get_page_revisions` away, and a
-/// source's record one `read_memory` away.
+/// What `read_page` leaves out: Wenlan's own bookkeeping, which made a
+/// one-paragraph page ten times its size and grew with every edit. Locally
+/// `get_page_revisions` still lists the versions.
 pub fn trim_page_read(read: &mut serde_json::Value) {
     fn drop_keys(value: &mut serde_json::Value, keys: &[&str]) {
         if let Some(object) = value.as_object_mut() {
@@ -334,8 +333,12 @@ pub fn trim_page_read(read: &mut serde_json::Value) {
     for citation in page["citations"].as_array_mut().into_iter().flatten() {
         drop_keys(
             citation,
-            &["cited_version", "cited_digest", "score", "scope", "words"],
+            &["cited_version", "cited_digest", "score", "words"],
         );
+        // Only the weaker case says so: backed by the paragraph, not the sentence.
+        if citation["scope"] == "sentence" {
+            drop_keys(citation, &["scope"]);
+        }
     }
     drop_keys(page, &["changelog"]);
     for source in read["sources"].as_array_mut().into_iter().flatten() {
