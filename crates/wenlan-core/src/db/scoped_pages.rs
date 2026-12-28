@@ -65,6 +65,39 @@ fn numbered_conditions(conditions: &[String], start: usize) -> String {
         .join(" AND ")
 }
 
+/// The lowercase words of a title or a search, without punctuation.
+fn title_words(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// How well a title answers the typed words, lowest first; `None` when a word
+/// is missing from it.
+fn title_rank(typed: &[String], title: &[String]) -> Option<u8> {
+    let begins = |title: &[String]| {
+        typed.len() <= title.len()
+            && typed
+                .iter()
+                .zip(title)
+                .all(|(typed, word)| word.starts_with(typed.as_str()))
+    };
+    if typed == title {
+        Some(0)
+    } else if begins(title) {
+        Some(1)
+    } else if typed
+        .iter()
+        .all(|typed| title.iter().any(|word| word.starts_with(typed.as_str())))
+    {
+        Some(2)
+    } else {
+        None
+    }
+}
+
 /// The one page-scoping predicate. `pub(super)` so the bulk graph read in
 /// `scoped_entities` scopes its page half by the same rule rather than
 /// spelling a second copy of it.
@@ -2152,6 +2185,60 @@ impl MemoryDB {
     ) -> Result<Vec<Page>, WenlanError> {
         self.pages_containing_text_inner(query, limit, scope, true)
             .await
+    }
+
+    /// Pages whose title starts with, or holds, every typed word: the title
+    /// itself first, then titles that begin with the words, then the rest,
+    /// newest first. A word counts from its start, so "kyo" finds "Kyoto".
+    pub async fn pages_titled(
+        &self,
+        query: &str,
+        limit: usize,
+        scope: &ReadScope,
+    ) -> Result<Vec<Page>, WenlanError> {
+        let words = title_words(query);
+        if words.is_empty() || limit == 0 {
+            return Ok(Vec::new());
+        }
+        let mut conditions = vec![
+            "c.status = 'active'".to_string(),
+            super::entity_row_browse_predicate("c."),
+        ];
+        let mut values = Vec::new();
+        if !matches!(scope, ReadScope::Global) {
+            super::push_read_scope_filter_folded(
+                scope,
+                "c.workspace",
+                &mut conditions,
+                &mut values,
+            );
+        }
+        let sql = format!(
+            "SELECT c.id, COALESCE(c.title, '') FROM pages c WHERE {} \
+             ORDER BY c.last_modified DESC",
+            numbered_conditions(&conditions, 1)
+        );
+        let read_error = |e: libsql::Error| WenlanError::VectorDb(format!("pages by title: {e}"));
+        let mut hits: Vec<(u8, String)> = Vec::new();
+        {
+            let conn = self.conn.lock().await;
+            let mut rows = conn.query(&sql, values).await.map_err(read_error)?;
+            while let Some(row) = rows.next().await.map_err(read_error)? {
+                let title: String = row.get(1).map_err(read_error)?;
+                if let Some(rank) = title_rank(&words, &title_words(&title)) {
+                    hits.push((rank, row.get(0).map_err(read_error)?));
+                }
+            }
+        }
+        // Stable, so the newest stays first within each kind of match.
+        hits.sort_by_key(|(rank, _)| *rank);
+        let mut pages = Vec::new();
+        for (_, id) in hits.into_iter().take(limit) {
+            if let Some(page) = self.get_page_browse(&id).await? {
+                pages.push(page);
+            }
+        }
+        Ok(pages)
     }
 
     pub async fn shared_pages_containing_text(
