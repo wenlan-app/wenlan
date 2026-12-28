@@ -4844,6 +4844,8 @@ export interface PageFile {
   state: PageFileState;
   /** Files of a changed folder that changed or are gone, by name. */
   changed_files?: string[];
+  /** How many files of a very big folder are not followed. */
+  not_checked?: number;
 }
 
 export async function listPageFiles(pageId: string): Promise<PageFile[]> {
