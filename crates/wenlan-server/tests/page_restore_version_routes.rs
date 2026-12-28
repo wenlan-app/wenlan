@@ -1224,6 +1224,19 @@ async fn restoring_a_version_names_the_newer_fact_its_text_misses() {
         assert!(!told.contains("uses one thread"), "{told}");
         assert!(next.contains("newer facts"), "{next}");
     }
+    // A forgotten fact is never quoted; the one before it is what is left.
+    let (status, body) = call(
+        &router,
+        Method::DELETE,
+        "/api/memory/delete/mem-restore-newest",
+        None,
+        Caller::Person,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (told, _) = undo(mine.version, SOURCES.to_vec()).await;
+    assert!(!told.contains("single-threaded scheduler"), "{told}");
+    assert!(told.contains("The runtime uses one thread."), "{told}");
     let after = db.get_page(&id).await.unwrap().unwrap();
     assert_eq!(after.content, version_content(&db, &id, mine.version).await);
 }
