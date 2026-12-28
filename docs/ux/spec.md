@@ -1455,13 +1455,14 @@ and wait for evidence that people need them.
   change" for one whose text Wenlan keeps from the AI tool), and
   `http://127.0.0.1:7878/#/rule-change/<id>`; a skill gets the Skills page
   (UX-SKILL-57). The first rule-file review nobody was asked about gets the same
-  link, unless Wenlan keeps its lines from the AI tool. The link opens the Rules page with that change open, on Private
+  link, unless Wenlan keeps its lines from the AI tool; where the box would cut
+  it, the reply says it can't be shown whole here. The link opens the Rules page with that change open, on Private
   also when the window is on a team's side, so the
   person sees all of it, and answers nothing: the person still presses Apply or
   No there. A change answered since says "The change you opened is no longer waiting."
   The Rules page and `wenlan rules review` still list it, so the link is never
   the only way. Tests `ux_chat_25_a_change_too_long_for_the_box_comes_with_its_link`,
-  `ux_chat_21_without_a_box_rule_reviews_are_not_called_empty`,
+  `ux_chat_25_a_review_too_long_for_the_box_comes_with_its_own_link`,
   `UX-CHAT-25: a link to a rule-file review opens it on the Rules page`,
   `UX-CHAT-25: a link to a waiting change opens it on the Rules page and answers nothing` and
   `UX-CHAT-25 a link to a waiting rule change opens Rules at that change`.

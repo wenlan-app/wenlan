@@ -1962,6 +1962,42 @@ async fn ux_chat_21_without_a_box_rule_reviews_are_not_called_empty() {
     assert!(said.contains(&link), "{said}");
 }
 
+/// A review the box would cut says so and links to itself. Where Wenlan keeps
+/// the first one back, no link opens another in its place.
+#[tokio::test]
+async fn ux_chat_25_a_review_too_long_for_the_box_comes_with_its_own_link() {
+    for first_askable in [true, false] {
+        let daemon = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(WAITING))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+            .mount(&daemon)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/rules/review/ai-tool/waiting"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "count": 2, "first_reason": "Codex changed a rule.",
+                "first_askable": first_askable, "cards": [{
+                    "id": "review-id", "token": "review-token",
+                    "reason": "Codex changed a rule.", "tool": "Codex",
+                    "before": "", "after": "- One.\n- Two.\n- Three.\n- Four.\n",
+                    "answers": ["all_tools", "dismiss"], "leaves_shared": false,
+                    "only_changed_lines": false
+                }]
+            })))
+            .mount(&daemon)
+            .await;
+        let (reply, shown) = go_through_waiting(&daemon, json!({}), vec![]).await;
+        assert!(shown.is_empty(), "{shown:?}");
+        let said = text_of(&reply);
+        assert!(said.contains("2 rule questions wait."), "{said}");
+        let link = format!("- Open {}/#/rule-change/review-id", daemon.uri());
+        assert_eq!(said.contains(&link), first_askable, "{said}");
+        let why = "This question can't be shown whole here.";
+        assert_eq!(said.contains(why), first_askable, "{said}");
+    }
+}
+
 /// A yes to a review that Wenlan refuses while the same review still waits
 /// is not called another change.
 #[tokio::test]

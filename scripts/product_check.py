@@ -2067,11 +2067,12 @@ def confirm_in_tool(s):
             proof.append("`ask_to_sync_rules` put it to the person: \"%s\" (closed unanswered)" % q[:200])
             if re.search(r"\b[0-9a-f]{16,}\b|/\.\w+/", q):
                 gaps.append("the in-tool question shows ids or paths")
-        elif text and not err and re.search(r"Open http://\S+/#/rule-change/\S+", text):
+        elif text and not err and "This question can't be shown whole here." in text and re.search(
+                r"Open http://\S+/#/rule-change/\S+", text):
             # Longer than the tool's box can show whole: by design it is never
             # asked there, and the person gets a link that opens it (UX-CHAT-25).
             linked = True
-            proof.append("`ask_to_sync_rules` gave a link that opens it: %s" % " ".join(text.split())[:400])
+            proof.append("`ask_to_sync_rules` gave a link to it: %s" % " ".join(text.split())[:400])
         else:
             proof.append("`ask_to_sync_rules` answered: %s" % " ".join((text or "nothing within 30 s").split())[:200])
             gaps.append("%d question(s) wait in the terminal and the app, but the AI tool %s" % (
@@ -2102,7 +2103,7 @@ def confirm_in_tool(s):
         return (NOT_YET if severe or len(gaps) >= 2 else PARTLY), "Asking inside the AI tool: " + "; ".join(gaps) + ".", proof
     if linked:
         return PARTLY, ("A question only the person may answer is too long for the AI tool's box, so the tool "
-                        "gave a link that opens it in Wenlan instead of asking."), proof
+                        "gave a link to it in Wenlan instead of asking."), proof
     if plain is None:
         return PARTLY, ("Questions only the person may answer were put to them inside the tool; "
                         "a plain rule change could not be tried."), proof

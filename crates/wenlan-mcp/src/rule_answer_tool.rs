@@ -304,6 +304,9 @@ fn review_not_asked(waiting: &AiToolRuleReviews) -> String {
         waiting.count, waiting.first_reason.as_deref().unwrap_or("A rule change needs your review."))
 }
 
+/// Why the box did not come up. `scripts/product_check.py` looks for it.
+const TOO_LONG_HERE: &str = "This question can't be shown whole here.";
+
 /// Picked beforehand, so Enter alone changes nothing.
 const LEAVE_IT: &str = "Leave it waiting";
 
@@ -952,6 +955,11 @@ impl WenlanMcpServer {
             {
                 card
             }
+            // There is a box, but it would cut this one.
+            Some(_) if waiting.first_askable => {
+                let waits = self.review_waits(&waiting);
+                return Some((format!("{TOO_LONG_HERE} {waits}"), false));
+            }
             _ => return Some((self.review_waits(&waiting), false)),
         };
         let Some(choice) = ask_review(peer, card).await else {
@@ -1030,13 +1038,15 @@ impl WenlanMcpServer {
         lines
     }
 
-    /// The rule-file reviews nobody was asked about, with a link to the first
-    /// where its lines may be told. The link opens it and answers nothing.
+    /// The rule-file reviews that wait, with a link to the first, the one the
+    /// words name. Where Wenlan sends only a later one there is no link: it
+    /// would open another review. The link answers nothing.
     fn review_waits(&self, waiting: &AiToolRuleReviews) -> String {
         let said = review_not_asked(waiting);
         let first = waiting
             .cards
             .first()
+            .filter(|_| waiting.first_askable)
             .map(|card| OpenItem::RuleChange(&card.id));
         match first.and_then(|first| self.client.open_parts(&first).1) {
             Some(open) => format!("{said}\n- {open}"),
