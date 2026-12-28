@@ -90,7 +90,7 @@ const FUNCTION_CHARS: &str = "的了是在和與与要有沒没嗎吗呢吧啊�
 /// Words of asking, which search's own list of common words keeps.
 const ASKING_WORDS: &[&str] = &[
     "i", "me", "my", "we", "us", "our", "you", "your", "can", "could", "should", "would", "about",
-    "please", "tell", "show",
+    "please", "tell", "show", "find", "read", "page", "draft", "say", "write", "wrote",
 ];
 
 /// The parts of a text that say what it is about: words without the common
@@ -127,22 +127,47 @@ fn same_word(a: &str, b: &str) -> bool {
     a == b || (shorter >= 4 && (a.starts_with(b) || b.starts_with(a)))
 }
 
-/// Whether a draft is what `query` asks about: the query names its title, or
-/// most of what the query is about is on the page.
-fn fits_query(query: &str, title: &str, content: &str) -> bool {
-    let asked = pieces(query);
-    if asked.is_empty() {
+/// A text as its words only, lowercase, so that it can be looked for whole.
+fn plain(text: &str) -> String {
+    let text = text.to_lowercase();
+    let words: Vec<&str> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    format!(" {} ", words.join(" "))
+}
+
+/// Whether the question says the page's name. A name with a single word of its
+/// own ("My notes", "Plan") is said by chance too often, so it has to be the
+/// whole question.
+fn says_title(query: &str, title: &str) -> bool {
+    let (asked, name) = (plain(query), plain(title));
+    if name.trim().is_empty() {
         return false;
     }
-    // One word is no name: "Plan" is not every question about a plan.
-    let titled = pieces(title);
-    let named = |word: &String| asked.iter().any(|asked| same_word(asked, word));
-    if titled.len() > 1 && titled.iter().all(named) {
+    if asked == name {
         return true;
     }
+    pieces(title).len() != 1
+        && if unspaced(&name) {
+            name.trim().chars().count() > 2 && asked.contains(name.trim())
+        } else {
+            name.trim().contains(' ') && asked.contains(&name)
+        }
+}
+
+/// Whether a draft is what `query` asks about: the query says its title, or at
+/// least half of what it is about is on the page. Two topics need two matches,
+/// and one character is no topic by itself.
+fn fits_query(query: &str, title: &str, content: &str) -> bool {
+    if says_title(query, title) {
+        return true;
+    }
+    let asked = pieces(query);
     let start: String = content.chars().take(COMPARED_CHARS).collect();
     let page = format!("{title}\n{start}").to_lowercase();
     let on_page = pieces(&page);
+    let is_topic = |piece: &&String| piece.chars().count() > 1;
     let found: Vec<&String> = asked
         .iter()
         .filter(|asked| {
@@ -153,15 +178,8 @@ fn fits_query(query: &str, title: &str, content: &str) -> bool {
             }
         })
         .collect();
-    if asked.iter().any(|piece| unspaced(piece)) {
-        // Pairs of characters also fall across two words, so fewer of them
-        // match. One common word, or one character, is no topic by itself.
-        found.len() * 2 >= asked.len()
-            && found.len() >= asked.len().min(2)
-            && found.iter().any(|piece| piece.chars().count() > 1)
-    } else {
-        found.len() * 3 >= asked.len() * 2
-    }
+    let topics = asked.iter().filter(is_topic).count();
+    found.iter().any(is_topic) && found.len() >= topics.min(2) && found.len() * 2 >= asked.len()
 }
 
 #[cfg(test)]
@@ -200,7 +218,17 @@ mod tests {
         assert!(!fits_query(mine, "My notes", "Buy milk"));
         let roses = "I decided on roses, and wrote about them";
         assert!(!fits_query("what did I decide about pricing", "", roses));
-        assert!(fits_query("tell me about roses", "", roses));
+        for query in ["tell me about roses", "read my draft about roses"] {
+            assert!(fits_query(query, "", roses), "{query}");
+        }
+        for query in ["what's my plan", "find my plan"] {
+            assert!(fits_query(query, "Plan", "Buy milk"), "{query}");
+        }
+        // A name made of such words is still a name.
+        for query in ["about us", "what does the About us page say"] {
+            assert!(fits_query(query, "About us", "Buy milk"), "{query}");
+        }
+        assert!(fits_query("draft", "Draft", "Buy milk"));
     }
 
     #[test]
@@ -211,6 +239,7 @@ mod tests {
             "櫥櫃",
             "櫥櫃要漆什麼顏色",
             "廚房的櫥櫃顏色",
+            "櫥櫃怎麼樣",
         ] {
             assert!(fits_query(query, "廚房計畫", body), "{query}");
         }
@@ -227,6 +256,14 @@ mod tests {
             "今天有什麼會議",
         ] {
             assert!(!fits_query(query, "日記", diary), "{query}");
+        }
+        for (query, title) in [
+            ("計畫在哪裡", "計畫"),
+            ("API 計畫寫到哪裡", "API 計畫"),
+            ("我是誰", "我是誰"),
+            ("貓", "貓"),
+        ] {
+            assert!(fits_query(query, title, diary), "{query}");
         }
     }
 
