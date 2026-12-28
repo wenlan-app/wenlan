@@ -29,6 +29,27 @@ impl std::fmt::Display for AnotherProgram {
 
 impl std::error::Error for AnotherProgram {}
 
+/// Wenlan on this computer took the request and closed the connection before
+/// it answered, so nobody knows whether a write was done.
+#[derive(Debug)]
+pub struct StoppedMidway {
+    pub reading: bool,
+}
+
+impl std::fmt::Display for StoppedMidway {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.reading {
+            "Wenlan closed the connection before it answered. `wenlan status` says whether \
+             it is running; then try again."
+        } else {
+            "Wenlan closed the connection before it answered, so this may not have been \
+             done. `wenlan status` says whether it is running; check before you try again."
+        })
+    }
+}
+
+impl std::error::Error for StoppedMidway {}
+
 /// Whether the error, or anything under it, is [`AnotherProgram`].
 pub fn is_another_program(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| cause.is::<AnotherProgram>())

@@ -3611,7 +3611,7 @@ fn tool_error(e: WenlanError, verb: &str) -> CallToolResult {
         WenlanError::Api {
             reason: Some(reason),
             ..
-        } if reason == wenlan_types::responses::DISK_FULL => {
+        } if wenlan_types::responses::says_what_to_fix(reason) => {
             format!(
                 "{reason} The {verb} may not have completed: check whether it was saved before \
                  trying again."

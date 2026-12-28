@@ -436,6 +436,13 @@ impl WenlanClient {
                     if let Some(another) = recovery::another_program_at(&self.base_url).await {
                         return Err(another.into());
                     }
+                    if self.is_local() && error.is_request() {
+                        return Err(recovery::StoppedMidway {
+                            // A search is a POST that changes nothing.
+                            reading: what.starts_with("GET ") || what.contains("/search "),
+                        }
+                        .into());
+                    }
                 }
                 Err(error).with_context(|| what.to_owned())
             }
@@ -3311,9 +3318,10 @@ pub struct DaemonRefusal {
 
 impl std::fmt::Display for DaemonRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // A full disk is said in Wenlan's own plain sentence too.
+        // A full disk or a locked folder is said in Wenlan's own plain
+        // sentence too.
         let own_sentence = self.status.is_client_error()
-            || self.status == reqwest::StatusCode::INSUFFICIENT_STORAGE;
+            || wenlan_types::responses::says_what_to_fix(&self.message);
         if own_sentence && !self.message.is_empty() {
             return write!(f, "{}", self.message);
         }
