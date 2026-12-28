@@ -3296,8 +3296,9 @@ fn steep_waiting_text(total: u32, transport: &TransportMode) -> Option<String> {
     Some(match transport {
         TransportMode::Stdio => format!(
             "Steep: {count} waiting because what {it} written from changed. \
-             Bring {them} up to date with the `steep` tool (check first: it changes only \
-             sentences that are no longer true; then list, claim, commit for the rest), or tell \
+             Bring {them} up to date with the `steep` tool (in Claude Code or Codex, check \
+             first: it changes only sentences that are no longer true; then list, claim, commit \
+             for the rest), or tell \
              the user that /wenlan steep (Codex: $wenlan steep) does it."
         ),
         TransportMode::Http => format!(
