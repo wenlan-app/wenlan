@@ -17,7 +17,9 @@ use super::WenlanMcpServer;
 use crate::client::{WenlanClient, WenlanError};
 use crate::plan_answer::{HostAnswer, AI_TOOL_MARKER};
 
-const LEFT_WAITING: &str = "The person was asked here and left it waiting, so nothing of theirs changed. Do not ask again or try another way. They can still accept it on the page in Wenlan.";
+/// Some tools answer "no" by themselves without showing the question, so this
+/// never says that the person was asked.
+const LEFT_WAITING: &str = "No yes came from the person here, so nothing of theirs changed. Do not ask again or try another way. It waits on the page in Wenlan, where they can still accept it.";
 const MOVED_ON: &str = "The person said yes, but the page or the waiting change moved on in Wenlan meanwhile, so nothing landed from here. Tell them, read_page again, and if the change is still missing make it on the current text.";
 const NOT_LANDED: &str = "The person said yes, but Wenlan did not confirm the change. read_page to see whether it is there, and tell them.";
 

@@ -119,7 +119,10 @@ async fn ux_chat_24_only_a_picked_yes_changes_the_page() {
     ] {
         let daemon = locked_page(0).await;
         let (text, _) = write_from("claude-code", &daemon, answer.clone()).await;
-        assert!(text.contains("left it waiting"), "{answer}: {text}");
+        assert!(
+            text.contains("No yes came from the person here"),
+            "{answer}: {text}"
+        );
         assert!(
             text.contains("revision_card_id: mem_card"),
             "{answer}: {text}"
