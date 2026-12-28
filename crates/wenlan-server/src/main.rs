@@ -1093,6 +1093,7 @@ async fn ingest_batch_process(
 }
 
 fn main() -> anyhow::Result<()> {
+    wenlan_types::this_computer::is_reached_without_a_proxy();
     // Debug builds of the daemon need ~0.96 MiB of main-thread stack for a
     // fresh start (measured 2026-11 on macOS: clap's Command builder 214 KB,
     // MemoryDB::run_migrations_up_to 475 KB). The Windows main thread has only

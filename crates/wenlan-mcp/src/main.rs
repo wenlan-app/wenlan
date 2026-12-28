@@ -114,8 +114,13 @@ fn default_token_path() -> PathBuf {
         .join("token")
 }
 
+fn main() -> anyhow::Result<()> {
+    wenlan_types::this_computer::is_reached_without_a_proxy();
+    run()
+}
+
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn run() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::from_default_env()

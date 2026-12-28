@@ -474,10 +474,11 @@ fn files_as_text(files: &[PageFile]) -> String {
     let (mut changed, mut missing, mut unseen) = (false, false, false);
     for file in files {
         let word = match file.state {
-            PageFileState::Ok => {
+            PageFileState::Ok if file.not_checked == 0 => {
                 fine += usize::from(file.dropped.is_none());
                 continue;
             }
+            PageFileState::Ok => "Partly checked",
             PageFileState::Changed => "Changed",
             PageFileState::Missing => "Missing",
             PageFileState::NotHere => "Not on this computer",
@@ -493,6 +494,12 @@ fn files_as_text(files: &[PageFile]) -> String {
         out.push_str(&format!("{word}: {}\n  {}\n", file.card, file.path));
         if !file.changed_files.is_empty() {
             out.push_str(&format!("  {}\n", file.changed_files.join(", ")));
+        }
+        if file.not_checked > 0 {
+            out.push_str(&format!(
+                "  This folder is very big: changes to {} of its files are not noticed.\n",
+                file.not_checked
+            ));
         }
     }
     for file in files {
@@ -691,7 +698,15 @@ pub fn run_pages(
                     if title.is_some() {
                         bail!("--title names a new page. To change this page's title use: wenlan pages rename");
                     }
-                    let id = resolve_page(&mut session, caller, &page)?;
+                    let id = resolve_page(&mut session, caller, &page).map_err(|error| {
+                        if error.to_string().starts_with("No page is titled") {
+                            error.context(format!(
+                                "There is no page \"{page}\" to replace. For a new page: wenlan pages write --title \"{page}\""
+                            ))
+                        } else {
+                            error
+                        }
+                    })?;
                     let current = read_page(&mut session, &id)?;
                     arguments["page_id"] = json!(id);
                     arguments["expected_version"] = json!(version_of(&current)?);
@@ -1111,10 +1126,45 @@ pub fn run_memories(
             text
         }
         MemoryAction::History { id } => {
-            session.call_text("get_memory_revisions", json!({ "memory_id": id }))?
+            let text = session.call_text("get_memory_revisions", json!({ "memory_id": id }))?;
+            if !quiet && format == ResolvedFormat::Table {
+                if let Ok(history) = serde_json::from_value(super::tool::json_in(&text)?) {
+                    print!("{}", memory_history_as_text(&history));
+                    return Ok(());
+                }
+            }
+            text
         }
     };
     show(format, quiet, &text)
+}
+
+/// A memory's versions for a person, newest first.
+fn memory_history_as_text(
+    history: &wenlan_types::responses::ListMemoryRevisionsResponse,
+) -> String {
+    let mut out = String::new();
+    for entry in &history.entries {
+        let by = entry
+            .source_agent
+            .as_deref()
+            .map(|agent| format!(" · {agent}"))
+            .unwrap_or_default();
+        let text = if entry.content_preview.trim().is_empty() {
+            &entry.title
+        } else {
+            &entry.content_preview
+        };
+        out.push_str(&format!(
+            "{}{by}\n  {}\n",
+            super::backup::day(entry.last_modified),
+            text.split_whitespace().collect::<Vec<_>>().join(" "),
+        ));
+    }
+    if history.entries.len() < 2 {
+        out.push_str("It has no earlier versions.\n");
+    }
+    out
 }
 
 /// Walk every held memory. Only a person at their own terminal can decide.
@@ -1823,6 +1873,7 @@ pub(crate) mod tests {
             changed_files: Vec::new(),
             also_in: Vec::new(),
             dropped: None,
+            not_checked: 0,
         }
     }
 
@@ -1882,6 +1933,17 @@ pub(crate) mod tests {
             files_as_text(&[hall]),
             "Hall: dropped on \"Material library\" for \"Hall\": the tail is cut off\n  /f/hall.png\n\
              Hall is also in: Material library\n"
+        );
+    }
+
+    #[test]
+    fn ux_material_2_a_very_big_folder_says_what_is_not_checked() {
+        let mut frames = original("Frames", "/f/frames", PageFileState::Ok);
+        frames.not_checked = 3214;
+        assert_eq!(
+            files_as_text(&[frames]),
+            "Partly checked: Frames\n  /f/frames\n  \
+             This folder is very big: changes to 3214 of its files are not noticed.\n"
         );
     }
 

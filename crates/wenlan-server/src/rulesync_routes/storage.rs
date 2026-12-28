@@ -261,6 +261,7 @@ impl StoredSetup {
             return Ok(manifest);
         }
         filter_key_skills(&mut manifest, &cache)?;
+        super::restore_rules::forget_leftover_shared(&mut manifest);
         check_saved_rules_and_skills(&manifest)?;
         if let Some(key) = key {
             *LOADED_SETUP
@@ -645,6 +646,9 @@ fn check_saved_rules_and_skills(manifest: &Manifest) -> Result<()> {
 }
 
 pub(super) fn save_manifest(root: &FileRoot, manifest: &Manifest) -> Result<()> {
+    // A rule record the next read would refuse is never written: that would
+    // leave every saved rule unreadable instead of failing this one change.
+    super::personal_rules::validate_personal_metadata(manifest)?;
     let mut saved = BTreeSet::new();
     let mut added_blob = false;
     let state = map_contents(root, manifest, Some(Vec::as_slice), |bytes| {

@@ -1135,3 +1135,59 @@ async fn source_identity_rename_refuses_distinct_target_lifecycle_and_stale_meta
         .unwrap()
         .is_none());
 }
+
+/// 2026-12-26, on a real library: a memory was put on a page that also cites
+/// one of another Space. Putting the page's citations back cut that link, and
+/// the next write left the source out, though nobody had taken it off.
+#[tokio::test]
+async fn a_source_of_another_space_stays_a_source_when_citations_are_put_back() {
+    let (db, _temp) = test_db().await;
+    seed(&db).await;
+    {
+        let conn = db.conn.lock().await;
+        for (id, space) in [
+            ("elsewhere", "Other"),
+            ("new", "Research"),
+            ("newer", "Research"),
+        ] {
+            conn.execute("INSERT INTO memories(id,source,source_id,title,content,space,chunk_index,last_modified,chunk_type) VALUES(?1,'memory',?1,?1,'evidence',?2,0,1,'text')",libsql::params![id,space]).await.unwrap();
+        }
+    }
+    db.link_page_source("review", "elsewhere", "steep_attach")
+        .await
+        .unwrap();
+    let mut cited = references();
+    cited[1].locator = "elsewhere".into();
+    cited[1].cited_version = None;
+    let cited = serde_json::to_string(&cited).unwrap();
+    {
+        let conn = db.conn.lock().await;
+        conn.execute(
+            "UPDATE pages SET citations=?1 WHERE id='review'",
+            libsql::params![cited],
+        )
+        .await
+        .unwrap();
+    }
+
+    for id in ["new", "newer"] {
+        db.link_page_source("review", id, "steep_attach")
+            .await
+            .unwrap();
+        let page = db.get_page("review").await.unwrap().unwrap();
+        let fence = db.try_get_page_fence("review").await.unwrap().unwrap();
+        db.restore_citation_provenance("review", page.version, &fence)
+            .await
+            .unwrap();
+        let page = db.get_page("review").await.unwrap().unwrap();
+        assert!(
+            page.source_memory_ids.contains(&"elsewhere".to_string()),
+            "after {id}: {:?}",
+            page.source_memory_ids
+        );
+        let evidence = db.get_page_evidence("review").await.unwrap();
+        assert!(evidence
+            .iter()
+            .any(|e| e.locator.as_deref() == Some("elsewhere")));
+    }
+}

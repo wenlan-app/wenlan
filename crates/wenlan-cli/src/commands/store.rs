@@ -21,6 +21,8 @@ pub async fn run(
     effective_space: Option<String>,
     agent_name: Option<&str>,
 ) -> Result<()> {
+    // `-` is what a script writes for "read what is piped in".
+    let text = text.filter(|text| text != "-");
     let content = match (text, file) {
         (Some(t), None) => t,
         (None, Some(p)) => {
@@ -70,10 +72,15 @@ pub async fn run(
                         "path": path.display().to_string(),
                         "operation_id": operation_id,
                     }))?,
-                    ResolvedFormat::Table => println!(
-                        "saved locally, syncs when Wenlan starts: {}",
-                        path.display()
-                    ),
+                    ResolvedFormat::Table => {
+                        if crate::client::is_another_program(&error) {
+                            eprintln!("wenlan: {error}");
+                        }
+                        println!(
+                            "saved locally, syncs when Wenlan starts: {}",
+                            path.display()
+                        )
+                    }
                 }
             }
             return Ok(());

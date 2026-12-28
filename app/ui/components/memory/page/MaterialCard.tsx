@@ -112,6 +112,7 @@ function Card({ card, children }: { card: CardShown; children?: React.ReactNode 
     // A second press brings the card's own picture back.
     show: (path: string) => setPicked((now) => (now?.path === path && card.cover ? null : { path, press: (now?.press ?? 0) + 1, play: true })),
   } : null), [card.paths.length, card.cover, shown]);
+  const notChecked = files.reduce((sum, file) => sum + (file.not_checked ?? 0), 0);
   const toSettle = files.filter(needsALook);
   const alsoIn = [...new Map(files.flatMap((file) => file.also_in ?? []).map((use) => [use.page_id, use])).values()];
   // Its own "Dropped" line is among the children; this is what another page says.
@@ -159,5 +160,6 @@ function Card({ card, children }: { card: CardShown; children?: React.ReactNode 
         onClick={() => page.onTrackAgain?.(files.filter((file) => file.state === "stopped"))}
       >{t("pageFiles.trackAgain")}</Button>}
     </div>}
+    {notChecked > 0 && <p className="material-card__limit">{t("pageFiles.notChecked", { count: notChecked })}</p>}
   </div>;
 }
