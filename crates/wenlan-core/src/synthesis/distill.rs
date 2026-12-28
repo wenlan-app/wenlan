@@ -2036,6 +2036,28 @@ async fn record_refresh_discard(
     })
 }
 
+/// Why a rewrite nobody asked for would lose text of the page, or `None`. The
+/// writer is not shown the page, so what it leaves out is no judgement about
+/// it. Shorter is right only when something the page was written from is gone
+/// or is a document, which may have become shorter itself.
+async fn loses_text(
+    db: &MemoryDB,
+    page: &crate::pages::Page,
+    source_ids: &[String],
+    rewritten: &str,
+) -> Result<Option<String>, WenlanError> {
+    let still_there = db.get_memory_contents_by_ids(source_ids).await?;
+    let kinds = db.resolve_source_kinds(source_ids).await?;
+    if still_there.len() < source_ids.len() || kinds.values().any(|kind| kind != "memory") {
+        return Ok(None);
+    }
+    let length = |text: &str| crate::citations::strip_markers(text).trim().chars().count();
+    let (before, after) = (length(&page.content), length(rewritten));
+    Ok((after < before).then(|| {
+        format!("the rewritten page would be shorter than before ({after} of {before} characters)")
+    }))
+}
+
 /// The body of [`refresh_page`], given its system prompt. Goes through the ONE
 /// re-distill path: citation verification, fail-closed citation gate, atomic
 /// `update_page`, staleness CAS.
@@ -2129,8 +2151,12 @@ async fn refresh_page_with_prompt(
     // fallback for legacy pages.
     let sources = db.get_page_sources(page_id).await?;
     let mut source_ids: Vec<String> = sources.iter().map(|s| s.memory_source_id.clone()).collect();
-    if source_ids.is_empty() {
-        source_ids = page.source_memory_ids.clone();
+    // One only the page's own list has is still its source: writing the page
+    // without it would drop it.
+    for id in &page.source_memory_ids {
+        if !source_ids.contains(id) {
+            source_ids.push(id.clone());
+        }
     }
     if source_ids.is_empty() && bases.is_empty() {
         if !left_out_bases.is_empty() {
@@ -2187,6 +2213,13 @@ async fn refresh_page_with_prompt(
         }
         CandidateOutcome::Verified(candidate) => candidate,
     };
+
+    if reason == RefreshReason::SourceChanged {
+        if let Some(lost) = loses_text(db, &page, &source_ids, &candidate.content).await? {
+            log::warn!("[refresh] page '{page_id}' stays as it is: {lost}");
+            return record_refresh_discard(db, page_id, &page_fence, lost).await;
+        }
+    }
 
     // Atomicity (spec §5.1): pass the freshly verified [N] citation map INTO
     // update_page so content, citations, and changelog commit in ONE
@@ -3380,7 +3413,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
             "page_m",
             "Tokio",
             Some("Does Tokio scale past one core?"),
-            "original body\n\n## Open Questions\n- Does Tokio scale past one core?",
+            "- Does Tokio scale past one core?",
             None,
             Some("test"),
             &["mem_seed"],

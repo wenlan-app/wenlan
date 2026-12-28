@@ -1731,9 +1731,9 @@ fn over_cap_redistill_report() -> RedistillSliceReport {
 /// Refresh at most one stale/changed Page, then return to the scheduler.
 ///
 /// A decision that was just settled comes first, checked against the pages
-/// closest to it, then a page whose sources were replaced, which changes only
+/// closest to it, then a page whose sources were replaced or edited, which changes only
 /// the sentences that contradicts ([`crate::contradiction_fix`]). Then the
-/// other explicit stale work, which is rewritten whole. A persisted cursor rotates failures so a
+/// other explicit stale work, which is rewritten whole, never shorter. A persisted cursor rotates failures so a
 /// citation-gated or otherwise retryable Page cannot pin every later Page.
 /// Next comes one note whose code changed and was judged `stale`
 /// ([`crate::steep::rewrite_one_code_page`]). When neither is waiting, exactly
@@ -5138,7 +5138,8 @@ mod tests {
     #[tokio::test]
     async fn background_redistill_success_does_not_skip_row_shifted_by_stale_removal() {
         let (db, _dir) = test_db().await;
-        let now_ts = chrono::Utc::now().timestamp();
+        // Before the pages were written: none was edited since.
+        let now_ts = 1_784_000_000_i64;
         for (suffix, last_modified) in [
             ("a", "2026-07-16T03:00:00+00:00"),
             ("b", "2026-07-16T02:00:00+00:00"),

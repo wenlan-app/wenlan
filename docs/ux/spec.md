@@ -446,7 +446,9 @@ and wait for evidence that people need them.
   `import_pending_refuses_symlink_files_and_archive_directories`.
 - **UX-HAND-7** `shipped` A handoff changes the Brief only. It does not write a
   memory, a page, any AI tool's memory files, or `AGENTS.md`. Pages stay
-  current another way, and nobody has to start it. A settled decision is one
+  current another way, and nobody has to start it. When a memory a page cites is
+  replaced or edited, Wenlan never writes that page anew: it changes only what
+  the memory now contradicts, and adds what is new as in UX-HAND-12. A settled decision is one
   that replaced an earlier memory, or one the person said yes to (confirmed, or
   saved with their own words); words that only look alike never count, and
   something only considered changes nothing. Wenlan checks it against the pages
@@ -456,8 +458,8 @@ and wait for evidence that people need them.
   change needs a new sentence, and must quote the words it corrects and the words
   of the decision that say otherwise. Only Claude, or the person's own Claude Code
   or Codex, makes these changes. A model on this computer or behind an address of
-  the person's own changes none: a page outdated only because a decision it cites
-  was replaced then stays as it is, marked, until the person runs Steep in an AI
+  the person's own changes none: a page outdated only because a memory it cites
+  was replaced or edited then stays as it is, marked, until the person runs Steep in an AI
   tool. A change someone undid is not made again for
   the same decision. Wenlan does this check before it rewrites other outdated pages. A page whose
   whole update was refused catches up the same way. At night Wenlan also checks
@@ -478,7 +480,9 @@ and wait for evidence that people need them.
   `ux_hand_7_a_corrected_sentence_cites_a_decision_new_to_the_page`,
   `ux_hand_7_a_change_that_was_undone_is_not_made_again`,
   `ux_hand_7_a_stuck_page_catches_up_with_a_decision_it_never_cited`,
-  `ux_hand_7_a_long_page_is_checked_over_several_turns` and
+  `ux_hand_7_a_long_page_is_checked_over_several_turns`,
+  `ux_hand_7_an_edited_source_changes_only_the_sentence_it_contradicts`,
+  `ux_hand_7_an_edited_source_leaves_the_page_to_an_ai_tool_when_the_model_may_not_correct_it` and
   `ux_hand_7_only_a_settled_decision_reaches_the_pages_close_to_it`; the
   project-file test bounds the offline write to the one handoff file.
   原文：「Yes」（2026-12-24 18:03Z，回答：把三個缺口當作 0.24.3 之後那一版的目標，第二項「Any saved decision fixes just the sentences it contradicts」）
@@ -533,9 +537,14 @@ and wait for evidence that people need them.
   memory the page already covers, or one that is about something else, should
   change nothing (a small model still lets one in now and then, with its
   source), and an answer the memory does not back is not used. A newer
-  decision that contradicts a sentence is UX-HAND-7's work. Tests
+  decision that contradicts a sentence is UX-HAND-7's work. When a page still
+  has to be written anew without anyone asking (an older memory was put on it,
+  or it follows another page), a version shorter than the page is not used,
+  unless a source is gone or is a document. Tests
   `ux_hand_12_a_new_memory_only_adds_text_and_every_citation_keeps_its_source`,
-  `ux_hand_12_a_memory_with_nothing_new_or_off_the_subject_leaves_the_page` and
+  `ux_hand_12_a_memory_with_nothing_new_or_off_the_subject_leaves_the_page`,
+  `ux_hand_12_what_an_edited_source_adds_is_added_to_the_page`,
+  `ux_hand_12_a_rewrite_nobody_asked_for_never_makes_a_page_shorter` and
   `grow_page_keeps_every_byte_the_page_had`.
 
 ## Home

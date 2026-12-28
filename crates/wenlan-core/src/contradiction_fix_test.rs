@@ -371,38 +371,101 @@ async fn ux_hand_7_a_sentence_no_decision_contradicts_is_never_deleted_or_change
     }
 }
 
+/// 2026-12-27, on a real library: a source was edited, and the page was written
+/// anew from its sources. It came out a sixth shorter, and what the writer left
+/// out was gone.
 #[tokio::test]
-async fn a_source_changed_in_its_own_words_is_left_to_the_whole_rewrite() {
+async fn ux_hand_7_an_edited_source_changes_only_the_sentence_it_contradicts() {
     let (db, _dir) = test_db().await;
     page(&db).await;
-    // It may add something the page does not say yet.
     db.update_memory("old", "The banner says one brain and has a picture.")
         .await
         .unwrap();
+    db.age_memories(60).await;
     let stale = db.get_page("page_a").await.unwrap().unwrap();
     assert_eq!(stale.stale_reason.as_deref(), Some("source_updated"));
-    let model = Model {
-        reply: ANSWER,
-        checks: Mutex::default(),
-    };
-    let settled = super::settle_page(&db, &stale.id, &[], &model, None)
-        .await
-        .unwrap();
-    assert!(settled.is_none());
 
-    // Also when another decision could not be checked before.
-    let waits = super::Unfinished {
-        points: vec!["forgotten".into()],
-        ..Default::default()
-    };
-    super::set_unfinished(&db, "page_a", Some(waits))
+    let checks = refresh(&db, ANSWER).await;
+
+    assert_eq!(checks.len(), 1, "{checks:?}");
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!((after.content.as_str(), after.stale_reason), (FIXED, None));
+}
+
+/// What is new in an edited source reaches the page as a passage, before or
+/// after the sentence it made wrong is corrected.
+#[tokio::test]
+async fn ux_hand_12_what_an_edited_source_adds_is_added_to_the_page() {
+    for grows_first in [true, false] {
+        let (db, _dir) = test_db().await;
+        page(&db).await;
+        db.update_memory("old", "The banner says one brain. The new banner is blue.")
+            .await
+            .unwrap();
+        db.age_memories(60).await;
+        if !grows_first {
+            refresh(&db, ANSWER).await;
+        }
+        let writer: Arc<dyn LlmProvider> = Arc::new(Model {
+            reply: ANSWER,
+            checks: Mutex::default(),
+        });
+        db.record_enrichment_step_at_version("old", "entity_extract", "ok", None, 2)
+            .await
+            .unwrap();
+        let prompts = PromptRegistry::default();
+        let grown = crate::post_ingest::run_page_growth_slice(&db, &writer, &prompts, -1.0, None)
+            .await
+            .unwrap();
+        assert_eq!(grown.llm_calls, 1);
+        refresh(&db, ANSWER).await;
+
+        let after = db.get_page("page_a").await.unwrap().unwrap();
+        let added = "\n\nThe new banner is blue [1].";
+        assert_eq!(after.content.replacen(added, "", 1), FIXED);
+        assert_ne!(after.content, FIXED);
+        assert_eq!(after.stale_reason, None);
+    }
+}
+
+#[tokio::test]
+async fn ux_hand_7_an_edited_source_leaves_the_page_to_an_ai_tool_when_the_model_may_not_correct_it(
+) {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    db.update_memory("old", "The banner says one brain.")
         .await
         .unwrap();
-    let settled = super::settle_page(&db, &stale.id, &[], &model, None)
+
+    refresh_as(&db, ANSWER, |model| Arc::new(Untried(model))).await;
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(after.content, BODY);
+    assert_eq!(after.stale_reason.as_deref(), Some("source_updated"));
+
+    refresh(&db, ANSWER).await;
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!((after.content.as_str(), after.stale_reason), (FIXED, None));
+}
+
+/// One put on the page by hand still has the page written anew, but never
+/// shorter than it was.
+#[tokio::test]
+async fn ux_hand_12_a_rewrite_nobody_asked_for_never_makes_a_page_shorter() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    db.age_memories(7200).await;
+    save(&db, "more", "A page rewritten whole.", "fact", None).await;
+    db.age_memories(7200).await;
+    db.link_page_source("page_a", "more", "manual_edit")
         .await
         .unwrap();
-    assert!(settled.is_none());
-    assert!(model.checks.lock().unwrap().is_empty());
+
+    refresh(&db, NOTHING).await;
+
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(after.content, BODY);
+    assert_eq!(after.source_memory_ids, ["old", "more"]);
+    assert_eq!(after.stale_reason.as_deref(), Some("source_updated"));
 }
 
 #[tokio::test]
@@ -822,7 +885,9 @@ async fn a_check_that_gets_nowhere_leaves_the_page_to_its_rewrite() {
     page(&db).await;
     save(&db, "other", "The banner says one brain.", "decision", None).await;
     db.age_memories(7200).await;
-    db.update_memory("old", "The banner says a library.")
+    save(&db, "older", "The banner is wide.", "fact", None).await;
+    db.age_memories(7200).await;
+    db.link_page_source("page_a", "older", "manual_edit")
         .await
         .unwrap();
     let waits = super::Unfinished {
@@ -850,7 +915,7 @@ async fn a_check_that_gets_nowhere_leaves_the_page_to_its_rewrite() {
 }
 
 #[tokio::test]
-async fn an_edited_replacement_is_left_to_the_whole_rewrite() {
+async fn an_edited_replacement_is_checked_by_sentence_too() {
     let (db, _dir) = test_db().await;
     page(&db).await;
     let text = "The banner says one brain for you.";
@@ -869,7 +934,8 @@ async fn an_edited_replacement_is_left_to_the_whole_rewrite() {
         checks: Mutex::default(),
     };
     let settled = super::settle_page(&db, &stale.id, &[], &model, None).await;
-    assert!(settled.unwrap().is_none());
+    assert!(settled.unwrap().is_some());
+    assert_eq!(model.checks.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -1025,9 +1091,9 @@ async fn a_page_that_waited_for_a_forgotten_decision_is_up_to_date_again() {
 }
 
 /// The page waits for an edited source; a decision it does not cite changes
-/// one of its sentences meanwhile.
+/// one of its sentences meanwhile. Both are checked in one go.
 #[tokio::test]
-async fn a_sentence_changed_for_another_decision_leaves_an_edited_source_to_check() {
+async fn a_sentence_changed_for_another_decision_comes_with_the_edited_source() {
     let (db, _dir) = test_db().await;
     page(&db).await;
     db.age_memories(7200).await;
@@ -1041,7 +1107,7 @@ async fn a_sentence_changed_for_another_decision_leaves_an_edited_source_to_chec
         replaced: None,
     }];
     let model = Model {
-        reply: ANSWER,
+        reply: r#"{"contradicted": [{"sentence": 0, "point": 1, "was": "living library", "now": "one brain", "text": "Our banner says one brain for you."}]}"#,
         checks: Mutex::default(),
     };
     let report = super::settle_page(&db, "page_a", &also, &model, None)
@@ -1050,10 +1116,12 @@ async fn a_sentence_changed_for_another_decision_leaves_an_edited_source_to_chec
         .unwrap();
     assert_eq!(report.changed, 1);
     let after = db.get_page("page_a").await.unwrap().unwrap();
-    assert_eq!(after.content, FIXED);
-    assert_eq!(after.stale_reason.as_deref(), Some("source_updated"));
-    let changed = super::changed_sources(&db, &after).await.unwrap();
-    assert!(changed.points.iter().any(|p| p.memory_id == "old"));
+    assert_eq!((after.content.as_str(), after.stale_reason), (FIXED, None));
+    let checks = model.checks.lock().unwrap().clone();
+    assert!(
+        checks[0].contains("P0: The banner says a library."),
+        "{checks:?}"
+    );
 }
 
 /// A page in no Space, with a sentence the person wrote: the suggestion is
