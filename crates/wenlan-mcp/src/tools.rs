@@ -8724,6 +8724,8 @@ mod research_dispute_tools;
 pub use research_dispute_tools::{ProposeResearchDisputeParams, ReadResearchDisputeParams};
 #[path = "personal_rule_tools.rs"]
 mod personal_rule_tools;
+#[path = "start_read.rs"]
+mod start_read;
 pub use personal_rule_tools::{
     PersonalRuleEditParam, PersonalRuleLayerParam, ProposePersonalRulesParams,
     ReadPersonalRulesParams,
@@ -10133,7 +10135,7 @@ impl WenlanMcpServer {
         self.read_research_dispute_impl(params).await
     }
     #[tool(
-        description = "Read personal rules. Name a shared, tool or read_when_needed layer; ask if unspecified. read_when_needed with no name lists those rules. Local stdio only.",
+        description = "Read personal rules by layer: shared, tool or read_when_needed; ask if unspecified. shared also names other rules, skills and open work. Local stdio only.",
         annotations(
             title = "Read personal rules",
             read_only_hint = true,
@@ -10646,7 +10648,7 @@ fn query_surface_description(name: &str, allows_writes: bool) -> String {
 /// basis tools, "local stdio only"). Tools not listed keep their own text.
 fn web_write_description(name: &str) -> Option<&'static str> {
     Some(match name {
-        "read_personal_rules" => "Read the person's own working rules, which they want every AI tool to follow. Pass layer {\"kind\":\"shared\"} (or just \"shared\") for the rules shared by all tools, or {\"kind\":\"tool\",\"tool\":NAME} (or just the tool name, such as \"claude-code\") for one tool's own lines. Read-only; changes are made by the person in Wenlan.",
+        "read_personal_rules" => "Read the person's own working rules, which they want every AI tool to follow. Pass layer {\"kind\":\"shared\"} (or just \"shared\") for the rules shared by all tools; this one read also names the rules read only when they fit, the person's skills and the current work, so read just the fitting ones by name. {\"kind\":\"tool\",\"tool\":NAME} (or just the tool name, such as \"claude-code\") gives one tool's own lines. Read-only; changes are made by the person in Wenlan.",
         "propose_personal_rules" => "Suggest a change to the person's own shared working rules. Send rules_block, the whole edited block from read_personal_rules, and base_version, the version that read returned. A plain change goes on at once, told after with Undo (say reply's `told`). One that takes out over 5 of the person's lines, replaces newer lines or holds hidden characters waits, and the person approves or declines it in the Wenlan app; a newer suggestion replaces a waiting one. A text the person declined or undid is refused.",
         "read_skill" => "Read the person's own skills, the how-to guides they keep for every AI tool. With no name, list them: name, one-line description, where it applies and its files. With a name, return that skill's SKILL.md and its file list; add file to read one of its text files. Read-only.",
         "save_skill" => "Suggest a new version of one of the person's saved skills, or a new skill. Send name and skill_md, the whole SKILL.md with its front matter, plus base_version, the version read_skill returned (leave it out for a new skill). Instructions only: no scripts or other files. The suggestion waits for the person, who approves or declines it in the Wenlan app; nothing changes until then.",
@@ -10985,7 +10987,7 @@ const OWNER_WEB_CAPTURE: &str = "Save one thing Wenlan should keep for the user:
 /// follow yet (the person has no shared rules), and the tool guidance.
 const OWNER_RULES_POINTER: &str =
     " Use read_personal_rules to read the person's own working rules.";
-const OWNER_RULES_TOOLS: &str = " Before a task, call read_skill with no name; read the fitting one. Suggest edits via propose_personal_rules or save_skill; withdraw_skill takes yours back. ask_to_sync_rules asks the person; answer_rule_plan is theirs.";
+const OWNER_RULES_TOOLS: &str = " First, read_personal_rules: it lists skills; read_skill what fits. Suggest edits via propose_personal_rules or save_skill; withdraw_skill undoes yours. ask_to_sync_rules asks the person; answer_rule_plan is theirs.";
 /// First line when the person's rules ride along. Codex CLI 0.172.0 gives the
 /// model only the first line of the instructions, cut near 170 characters
 /// (measured 2026-12-09), so this is one line of at most

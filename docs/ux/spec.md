@@ -537,6 +537,21 @@ and wait for evidence that people need them.
   `ux_hand_12_a_new_memory_only_adds_text_and_every_citation_keeps_its_source`,
   `ux_hand_12_a_memory_with_nothing_new_or_off_the_subject_leaves_the_page` and
   `grow_page_keeps_every_byte_the_page_had`.
+- **UX-HAND-14** `shipped` One read is enough for an AI tool to begin. Reading
+  the person's shared rules also gives the names of the rules read only when
+  they fit, the names of the skills, and the current work: the last session and
+  the newest open items of this Space, or the Space names when none is set.
+  Each comes with a line on when to use it, shorter or left out when there are
+  very many; the text stays one read away by
+  name, and the lists stay short enough to show. When a part cannot be read,
+  the rules still come and say how to read that part. The rule text was written
+  by AI. Owner words: "Yes, all
+  three" (2026-12-27, on the sketch "one read for agents").
+  Tests `ux_hand_14_one_read_brings_rules_skills_and_current_work`,
+  `ux_hand_14_the_rules_come_even_when_nothing_else_does`,
+  `ux_hand_14_with_no_brief_the_space_or_the_space_names_come`,
+  `ux_hand_14_the_owners_web_app_gets_the_built_in_skill_too` and
+  `ux_hand_14_every_skill_is_named_within_the_budget`.
 
 ## Home
 
@@ -4379,8 +4394,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   is never listed. Only text files of at most 64 KiB that cannot run are
   returned; a script is listed by name only. Reading changes nothing. A
   teammate's AI tool, a web connection limited to one Space and the query-only
-  connection never see or reach them. The web app is told to look at the list
-  before a task and read the skill that fits.
+  connection never see or reach them. The web app is told to read the skill that
+  fits before a task; its first read names them all (UX-HAND-14).
   Tests `ux_skill_35_the_owners_web_ai_app_lists_and_reads_held_skills`,
   `ux_skill_35_other_remote_connections_never_read_held_skills`,
   `read_skill_is_listed_over_local_stdio_in_standard_daily_and_plugin`,
