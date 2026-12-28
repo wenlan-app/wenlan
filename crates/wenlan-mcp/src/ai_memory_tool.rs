@@ -585,9 +585,17 @@ impl WenlanMcpServer {
 
     /// The memory as it is now, when only the person's yes is missing.
     pub(super) async fn waiting_memory(&self, id: &str) -> Option<MemoryItem> {
+        self.memory_now(id).await.filter(waits_for_a_yes)
+    }
+
+    async fn memory_now(&self, id: &str) -> Option<MemoryItem> {
         let path = format!("/api/memory/{}/detail", super::url_encode_simple(id));
         let detail = self.client.get::<MemoryDetailResponse>(&path).await.ok()?;
-        detail.memory.filter(waits_for_a_yes)
+        detail.memory
+    }
+
+    async fn is_confirmed(&self, id: &str) -> bool {
+        self.memory_now(id).await.is_some_and(|now| now.confirmed)
     }
 
     /// Every preference, tool problem and lesson the person has not said yes
@@ -668,6 +676,15 @@ impl WenlanMcpServer {
                 .await
             {
                 Ok(reply) if reply.updated && reply.confirmed => kept += 1,
+                // Its rule can fail after the memory itself was confirmed.
+                Err(_) if self.is_confirmed(&memory.source_id).await => {
+                    kept += 1;
+                    said.push(
+                        "It could not be added to their shared rules, so not every AI tool \
+                         has it yet. Tell the person; saving it as a rule tries that part again."
+                            .into(),
+                    );
+                }
                 Err(crate::client::WenlanError::Api {
                     reason: Some(reason),
                     ..
@@ -726,6 +743,10 @@ fn waiting_question(memory: &MemoryItem) -> Option<String> {
     let gap = if content.contains('\n') { "\n" } else { " " };
     let question = match &memory.space {
         Some(space) => format!("Remember this for your AI tools in {space}?{gap}“{content}”"),
+        // Its yes also adds it to the rules every AI tool follows.
+        None if memory.memory_type.as_deref() == Some("preference") => {
+            format!("Make this a rule for all your AI tools?{gap}“{content}”")
+        }
         None => format!("Remember this for all your AI tools?{gap}“{content}”"),
     };
     (!content.is_empty() && !hidden && super::rule_answer_tool::shows_whole(&question))

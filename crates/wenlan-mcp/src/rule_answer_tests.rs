@@ -2022,24 +2022,28 @@ async fn nothing_else_waits(daemon: &MockServer) {
         .await;
 }
 
+fn waiting_memory(id: &str, text: &str) -> Value {
+    json!({
+        "source_id": id, "source": "memory", "title": "T", "content": text,
+        "summary": null, "memory_type": "preference", "space": null,
+        "source_agent": null, "confidence": null, "confirmed": false,
+        "stability": "new", "pinned": false, "supersedes": null,
+        "last_modified": 1, "chunk_count": 1, "entity_id": null,
+        "quality": null, "is_archived": false, "is_recap": false,
+        "enrichment_status": "", "supersede_mode": "hide",
+        "structured_fields": null, "retrieval_cue": null, "access_count": 0,
+        "source_text": null, "version": 1, "changelog": null,
+        "pending_revision": false
+    })
+}
+
 /// A daemon with these memories waiting for the person's yes.
 async fn daemon_with_waiting(texts: &[(&str, &str)]) -> MockServer {
     let daemon = MockServer::start().await;
-    let memory = |id: &str, text: &str| {
-        json!({
-            "source_id": id, "source": "memory", "title": "T", "content": text,
-            "summary": null, "memory_type": "preference", "space": null,
-            "source_agent": null, "confidence": null, "confirmed": false,
-            "stability": "new", "pinned": false, "supersedes": null,
-            "last_modified": 1, "chunk_count": 1, "entity_id": null,
-            "quality": null, "is_archived": false, "is_recap": false,
-            "enrichment_status": "", "supersede_mode": "hide",
-            "structured_fields": null, "retrieval_cue": null, "access_count": 0,
-            "source_text": null, "version": 1, "changelog": null,
-            "pending_revision": false
-        })
-    };
-    let listed: Vec<_> = texts.iter().map(|(id, text)| memory(id, text)).collect();
+    let listed: Vec<_> = texts
+        .iter()
+        .map(|(id, text)| waiting_memory(id, text))
+        .collect();
     Mock::given(method("POST"))
         .and(path("/api/memory/list"))
         .and(body_partial_json(
@@ -2053,7 +2057,8 @@ async fn daemon_with_waiting(texts: &[(&str, &str)]) -> MockServer {
         Mock::given(method("GET"))
             .and(path(format!("/api/memory/{id}/detail")))
             .respond_with(
-                ResponseTemplate::new(200).set_body_json(json!({"memory": memory(id, text)})),
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"memory": waiting_memory(id, text)})),
             )
             .mount(&daemon)
             .await;
@@ -2101,7 +2106,7 @@ async fn ux_chat_29_each_waiting_memory_is_asked_and_answered_on_its_own() {
                 let shown = request["params"]["message"].as_str().unwrap();
                 let short = shown.contains("“Answer in short lines.”");
                 assert!(short || shown.contains("“Use tabs.”"), "{shown}");
-                assert!(shown.starts_with("Remember this for all your AI tools?"));
+                assert!(shown.starts_with("Make this a rule for all your AI tools?"));
                 Some(answered(if short { "accept" } else { "decline" }))
             },
         )
@@ -2113,6 +2118,58 @@ async fn ux_chat_29_each_waiting_memory_is_asked_and_answered_on_its_own() {
         said.contains("2 memories were not asked about here"),
         "{said}"
     );
+    daemon.verify().await;
+}
+
+/// The memory is saved, but the rule it becomes is not: both are said.
+#[tokio::test]
+async fn ux_chat_29_a_yes_whose_rule_failed_says_both_parts() {
+    let daemon = MockServer::start().await;
+    let detail = |confirmed: bool| {
+        let mut memory = waiting_memory("mem_half", "Use tabs.");
+        memory["confirmed"] = json!(confirmed);
+        ResponseTemplate::new(200).set_body_json(json!({"memory": memory}))
+    };
+    let path_now = "/api/memory/mem_half/detail";
+    Mock::given(method("GET"))
+        .and(path(path_now))
+        .respond_with(detail(false))
+        .up_to_n_times(2)
+        .mount(&daemon)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(path_now))
+        .respond_with(detail(true))
+        .mount(&daemon)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/memory/confirm/mem_half"))
+        .respond_with(ResponseTemplate::new(409).set_body_json(json!({
+            "error": "The preference was confirmed, but your rules did not change: busy"
+        })))
+        .expect(1)
+        .mount(&daemon)
+        .await;
+    let (mut client, _, _task) = McpTestClient::connect_with(
+        server(daemon.uri()),
+        client_info(),
+        json!({"elicitation": {}}),
+    )
+    .await;
+    let reply = client
+        .request_answering(
+            "tools/call",
+            json!({"name": "decide_held_memory", "arguments": {"memory_id": "mem_half"}}),
+            |_| Some(answered("accept")),
+        )
+        .await;
+    let said = text_of(&reply);
+    assert!(said.contains("1 memory is confirmed"), "{said}");
+    assert!(
+        said.contains("could not be added to their shared rules"),
+        "{said}"
+    );
+    assert!(!said.contains("still wait"), "{said}");
     daemon.verify().await;
 }
 

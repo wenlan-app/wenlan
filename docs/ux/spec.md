@@ -1478,12 +1478,16 @@ and wait for evidence that people need them.
   what waits (`decide_held_memory`, `confirm_memory`), at most 5 at a time and
   after memories on hold (UX-MEM-7). The box shows all of the memory, and the yes
   counts only for those words: if they changed meanwhile, nothing is confirmed.
+  For a preference it asks "Make this a rule for all your AI tools?", since the
+  yes also adds it to the shared rules; if only that part fails, the AI tool
+  says the memory is confirmed and the rule is not there yet.
   It starts on "Not now", which leaves the memory waiting; closing the box stops.
   One the box would cut, or with hidden letters, is not asked there and is said
   to wait. An AI tool still can't confirm one itself, and over the web nothing
   changes. Tests
   `ux_chat_29_each_waiting_memory_is_asked_and_answered_on_its_own`,
-  `ux_chat_29_confirming_one_asks_the_person_there_and_then` and
+  `ux_chat_29_confirming_one_asks_the_person_there_and_then`,
+  `ux_chat_29_a_yes_whose_rule_failed_says_both_parts` and
   `ux_chat_29_a_yes_in_the_box_confirms_only_the_memory_it_showed`.
   原文：Qi-Xuan 2026-12-28（"And that includes the skills rule and everything,
   should be able to be approved here, making our life easier."）。
