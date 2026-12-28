@@ -138,9 +138,6 @@ fn d_073() -> f64 {
 fn d_8000_usize() -> usize {
     8000
 }
-fn d_50000_usize() -> usize {
-    50000
-}
 fn d_070_f64() -> f64 {
     0.75
 }
@@ -280,11 +277,6 @@ pub struct DistillationConfig {
     /// Qwen3.5-9B: 16K effective synthesis window per research). Default 8000.
     #[serde(default = "d_8000_usize")]
     pub ondevice_token_limit: usize,
-    /// Max tokens per distillation cluster for API models (Haiku: 32K, Sonnet:
-    /// 64K effective synthesis window). Default 50000 — safe for Sonnet, within
-    /// Haiku's range. Clusters exceeding this are sub-clustered.
-    #[serde(default = "d_50000_usize")]
-    pub api_token_limit: usize,
     #[serde(default = "d_3_usize")]
     pub max_retries: usize,
     #[serde(default = "d_20_usize")]
@@ -622,7 +614,6 @@ impl Default for DistillationConfig {
             similarity_threshold: d_073(),
             formation_threshold: d_060(),
             ondevice_token_limit: d_8000_usize(),
-            api_token_limit: d_50000_usize(),
             max_retries: d_3_usize(),
             max_clusters_per_steep: d_20_usize(),
             page_min_cluster_size: d_3_usize(),
@@ -873,6 +864,23 @@ page_match_threshold = 0.91
         assert!((cfg.distillation.page_match_threshold - 0.91).abs() < f64::EPSILON);
         assert_eq!(cfg.distillation.page_min_cluster_size, 3);
         assert!((cfg.distillation.page_growth_threshold - 0.75).abs() < f64::EPSILON);
+    }
+
+    /// Earlier releases accepted `api_token_limit` (and never used it); a file
+    /// that still sets it must load, not fall back to the defaults.
+    #[test]
+    fn distillation_removed_api_token_limit_still_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("intelligence.toml");
+        std::fs::write(
+            &path,
+            "[distillation]\napi_token_limit = 64000\nondevice_token_limit = 9000\n",
+        )
+        .unwrap();
+
+        let cfg = TuningConfig::load(&path);
+
+        assert_eq!(cfg.distillation.ondevice_token_limit, 9000);
     }
 
     #[test]
