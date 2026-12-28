@@ -1540,6 +1540,11 @@ fn refresh_input_budget(llm: &dyn LlmProvider) -> usize {
     }
 }
 
+/// Whether one page-update request fits what this model takes in.
+pub(crate) fn fits_page_update(llm: &dyn LlmProvider, system: &str, user: &str) -> bool {
+    estimate_prompt_tokens(system, user) <= refresh_input_budget(llm)
+}
+
 /// One token per three UTF-8 bytes over the complete system and user prompts.
 fn estimate_prompt_tokens(system_prompt: &str, user_prompt: &str) -> usize {
     system_prompt
@@ -2037,25 +2042,13 @@ async fn record_refresh_discard(
 }
 
 /// Why a rewrite nobody asked for would lose text of the page, or `None`. The
-/// writer is not shown the page, so what it leaves out is no judgement about
-/// it. Shorter is right only when something the page was written from is gone
-/// or is a document, which may have become shorter itself.
-async fn loses_text(
-    db: &MemoryDB,
-    page: &crate::pages::Page,
-    source_ids: &[String],
-    rewritten: &str,
-) -> Result<Option<String>, WenlanError> {
-    let still_there = db.get_memory_contents_by_ids(source_ids).await?;
-    let kinds = db.resolve_source_kinds(source_ids).await?;
-    if still_there.len() < source_ids.len() || kinds.values().any(|kind| kind != "memory") {
-        return Ok(None);
-    }
+/// writer is not shown the page, so what it leaves out is no judgement about it.
+fn loses_text(page: &crate::pages::Page, rewritten: &str) -> Option<String> {
     let length = |text: &str| crate::citations::strip_markers(text).trim().chars().count();
     let (before, after) = (length(&page.content), length(rewritten));
-    Ok((after < before).then(|| {
+    (after < before).then(|| {
         format!("the rewritten page would be shorter than before ({after} of {before} characters)")
-    }))
+    })
 }
 
 /// The body of [`refresh_page`], given its system prompt. Goes through the ONE
@@ -2214,8 +2207,9 @@ async fn refresh_page_with_prompt(
         CandidateOutcome::Verified(candidate) => candidate,
     };
 
-    if reason == RefreshReason::SourceChanged {
-        if let Some(lost) = loses_text(db, &page, &source_ids, &candidate.content).await? {
+    // A locked page only gets a card, which the person judges.
+    if reason == RefreshReason::SourceChanged && !page.review_required {
+        if let Some(lost) = loses_text(&page, &candidate.content) {
             log::warn!("[refresh] page '{page_id}' stays as it is: {lost}");
             return record_refresh_discard(db, page_id, &page_fence, lost).await;
         }

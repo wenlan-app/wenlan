@@ -446,9 +446,9 @@ and wait for evidence that people need them.
   `import_pending_refuses_symlink_files_and_archive_directories`.
 - **UX-HAND-7** `shipped` A handoff changes the Brief only. It does not write a
   memory, a page, any AI tool's memory files, or `AGENTS.md`. Pages stay
-  current another way, and nobody has to start it. When a memory a page cites is
-  replaced or edited, Wenlan never writes that page anew: it changes only what
-  the memory now contradicts, and adds what is new as in UX-HAND-12. A settled decision is one
+  current another way, and nobody has to start it. When a source of a page
+  changes, Wenlan by itself never writes that page anew: it changes only what
+  the source now contradicts, and adds what is new as in UX-HAND-12. A settled decision is one
   that replaced an earlier memory, or one the person said yes to (confirmed, or
   saved with their own words); words that only look alike never count, and
   something only considered changes nothing. Wenlan checks it against the pages
@@ -458,9 +458,9 @@ and wait for evidence that people need them.
   change needs a new sentence, and must quote the words it corrects and the words
   of the decision that say otherwise. Only Claude, or the person's own Claude Code
   or Codex, makes these changes. A model on this computer or behind an address of
-  the person's own changes none: a page outdated only because a memory it cites
-  was replaced or edited then stays as it is, marked, until the person runs Steep in an AI
-  tool. A change someone undid is not made again for
+  the person's own changes none: a page with a source that was replaced or
+  edited then stays as it is, marked, until the person runs Steep in an AI
+  tool. So does a page with a source that is gone or cannot be read. A change someone undid is not made again for
   the same decision. Wenlan does this check before it rewrites other outdated pages. A page whose
   whole update was refused catches up the same way. At night Wenlan also checks
   the pages a session read through recall. Which sentences change and which
@@ -537,14 +537,16 @@ and wait for evidence that people need them.
   memory the page already covers, or one that is about something else, should
   change nothing (a small model still lets one in now and then, with its
   source), and an answer the memory does not back is not used. A newer
-  decision that contradicts a sentence is UX-HAND-7's work. When a page still
-  has to be written anew without anyone asking (an older memory was put on it,
-  or it follows another page), a version shorter than the page is not used,
-  unless a source is gone or is a document. Tests
+  decision that contradicts a sentence is UX-HAND-7's work. The same holds for
+  a memory put on a page later by Wenlan, an AI tool or a person, and for what
+  an edited one says that is new; every source stays on the page. Two pages are
+  still written anew without anyone asking: one made from files alone, which
+  follows them, and never with a version shorter than the page; and a locked
+  one, where the result is only a card. Tests
   `ux_hand_12_a_new_memory_only_adds_text_and_every_citation_keeps_its_source`,
   `ux_hand_12_a_memory_with_nothing_new_or_off_the_subject_leaves_the_page`,
-  `ux_hand_12_what_an_edited_source_adds_is_added_to_the_page`,
-  `ux_hand_12_a_rewrite_nobody_asked_for_never_makes_a_page_shorter` and
+  `ux_hand_12_memories_put_on_a_page_only_add_to_it`,
+  `a_page_with_a_forgotten_source_stays_as_it_is_and_marked` and
   `grow_page_keeps_every_byte_the_page_had`.
 
 ## Home

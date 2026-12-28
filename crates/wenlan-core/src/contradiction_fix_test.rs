@@ -21,6 +21,8 @@ const ANSWER: &str = r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "li
 
 /// What it adds to a page when a new memory joins.
 const ADDS: &str = "The new banner is blue.";
+/// That, as it stands on the page when the page's own first source says it.
+const ADDED: &str = "\n\nThe new banner is blue [1].";
 
 /// A model that is set up and does not answer.
 const DOWN: &str = "down";
@@ -87,6 +89,8 @@ async fn page(db: &MemoryDB) {
         None,
     )
     .await;
+    // Saved before the page was written from it.
+    db.age_memories(7200).await;
     let then = (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339();
     db.insert_page(
         "page_a",
@@ -371,14 +375,11 @@ async fn ux_hand_7_a_sentence_no_decision_contradicts_is_never_deleted_or_change
     }
 }
 
-/// 2026-12-27, on a real library: a source was edited, and the page was written
-/// anew from its sources. It came out a sixth shorter, and what the writer left
-/// out was gone.
 #[tokio::test]
 async fn ux_hand_7_an_edited_source_changes_only_the_sentence_it_contradicts() {
     let (db, _dir) = test_db().await;
     page(&db).await;
-    db.update_memory("old", "The banner says one brain and has a picture.")
+    db.update_memory("old", "The banner says one brain. The new banner is blue.")
         .await
         .unwrap();
     db.age_memories(60).await;
@@ -389,43 +390,70 @@ async fn ux_hand_7_an_edited_source_changes_only_the_sentence_it_contradicts() {
 
     assert_eq!(checks.len(), 1, "{checks:?}");
     let after = db.get_page("page_a").await.unwrap().unwrap();
-    assert_eq!((after.content.as_str(), after.stale_reason), (FIXED, None));
+    assert_eq!(after.content.replacen(ADDED, "", 1), FIXED);
+    assert_eq!(after.stale_reason, None);
 }
 
-/// What is new in an edited source reaches the page as a passage, before or
-/// after the sentence it made wrong is corrected.
+/// 2026-12-27, on a real library: seven memories were put on a page, and it was
+/// written anew from its sources. It came out a sixth shorter, without a single
+/// old sentence and without two of its sources.
 #[tokio::test]
-async fn ux_hand_12_what_an_edited_source_adds_is_added_to_the_page() {
-    for grows_first in [true, false] {
+async fn ux_hand_12_memories_put_on_a_page_only_add_to_it() {
+    for corrects in [true, false] {
         let (db, _dir) = test_db().await;
         page(&db).await;
-        db.update_memory("old", "The banner says one brain. The new banner is blue.")
-            .await
-            .unwrap();
-        db.age_memories(60).await;
-        if !grows_first {
-            refresh(&db, ANSWER).await;
+        db.age_memories(7200).await;
+        let more = [
+            "The new banner is blue and wide.",
+            "The new banner is blue at night.",
+        ];
+        for (id, text) in ["one", "two"].into_iter().zip(more) {
+            save(&db, id, text, "fact", None).await;
+            db.link_page_source("page_a", id, "steep_attach")
+                .await
+                .unwrap();
         }
-        let writer: Arc<dyn LlmProvider> = Arc::new(Model {
-            reply: ANSWER,
-            checks: Mutex::default(),
-        });
-        db.record_enrichment_step_at_version("old", "entity_extract", "ok", None, 2)
-            .await
-            .unwrap();
-        let prompts = PromptRegistry::default();
-        let grown = crate::post_ingest::run_page_growth_slice(&db, &writer, &prompts, -1.0, None)
-            .await
-            .unwrap();
-        assert_eq!(grown.llm_calls, 1);
-        refresh(&db, ANSWER).await;
+
+        refresh_as(&db, NOTHING, |model| match corrects {
+            true => model,
+            false => Arc::new(Untried(model)),
+        })
+        .await;
 
         let after = db.get_page("page_a").await.unwrap().unwrap();
-        let added = "\n\nThe new banner is blue [1].";
-        assert_eq!(after.content.replacen(added, "", 1), FIXED);
-        assert_ne!(after.content, FIXED);
-        assert_eq!(after.stale_reason, None);
+        let added = "\n\nThe new banner is blue [2].";
+        assert_eq!(after.content.replacen(added, "", 1), BODY);
+        assert_ne!(after.content, BODY);
+        assert_eq!(after.source_memory_ids, ["old", "one", "two"]);
+        assert_eq!(after.stale_reason, None, "corrects: {corrects}");
     }
+}
+
+/// A source is gone: what the page says from it may be wrong now, and nothing
+/// says so better than the page's mark.
+#[tokio::test]
+async fn a_page_with_a_forgotten_source_stays_as_it_is_and_marked() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    save(&db, "one", "The new banner is blue.", "fact", None).await;
+    db.link_page_source("page_a", "one", "steep_attach")
+        .await
+        .unwrap();
+    db.test_primary_session()
+        .await
+        .execute(
+            "UPDATE memories SET supersede_mode = 'evicted' WHERE source_id = 'old'",
+            (),
+        )
+        .await
+        .unwrap();
+
+    refresh(&db, NOTHING).await;
+
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert!(after.content.contains("Pages are Markdown files."));
+    assert_eq!(after.source_memory_ids, ["old", "one"]);
+    assert_eq!(after.stale_reason.as_deref(), Some("source_updated"));
 }
 
 #[tokio::test]
@@ -433,39 +461,20 @@ async fn ux_hand_7_an_edited_source_leaves_the_page_to_an_ai_tool_when_the_model
 ) {
     let (db, _dir) = test_db().await;
     page(&db).await;
-    db.update_memory("old", "The banner says one brain.")
+    db.update_memory("old", "The banner says one brain. The new banner is blue.")
         .await
         .unwrap();
 
     refresh_as(&db, ANSWER, |model| Arc::new(Untried(model))).await;
     let after = db.get_page("page_a").await.unwrap().unwrap();
-    assert_eq!(after.content, BODY);
+    assert_eq!(after.content.replacen(ADDED, "", 1), BODY);
+    assert_ne!(after.content, BODY);
     assert_eq!(after.stale_reason.as_deref(), Some("source_updated"));
 
     refresh(&db, ANSWER).await;
     let after = db.get_page("page_a").await.unwrap().unwrap();
-    assert_eq!((after.content.as_str(), after.stale_reason), (FIXED, None));
-}
-
-/// One put on the page by hand still has the page written anew, but never
-/// shorter than it was.
-#[tokio::test]
-async fn ux_hand_12_a_rewrite_nobody_asked_for_never_makes_a_page_shorter() {
-    let (db, _dir) = test_db().await;
-    page(&db).await;
-    db.age_memories(7200).await;
-    save(&db, "more", "A page rewritten whole.", "fact", None).await;
-    db.age_memories(7200).await;
-    db.link_page_source("page_a", "more", "manual_edit")
-        .await
-        .unwrap();
-
-    refresh(&db, NOTHING).await;
-
-    let after = db.get_page("page_a").await.unwrap().unwrap();
-    assert_eq!(after.content, BODY);
-    assert_eq!(after.source_memory_ids, ["old", "more"]);
-    assert_eq!(after.stale_reason.as_deref(), Some("source_updated"));
+    assert_eq!(after.content.replacen(ADDED, "", 1), FIXED);
+    assert_eq!(after.stale_reason, None);
 }
 
 #[tokio::test]
@@ -877,17 +886,15 @@ async fn ux_hand_7_a_fix_now_does_not_settle_the_decision_the_page_waits_for() {
     assert_eq!(after.stale_reason, None);
 }
 
-/// The page waits for its rewrite and for a decision whose check gets
-/// nowhere: the rewrite does not wait for that.
+/// The page waits for an edited source and for a decision whose check gets
+/// nowhere: the source does not wait for that.
 #[tokio::test]
-async fn a_check_that_gets_nowhere_leaves_the_page_to_its_rewrite() {
+async fn a_check_that_gets_nowhere_holds_up_no_edited_source() {
     let (db, _dir) = test_db().await;
     page(&db).await;
     save(&db, "other", "The banner says one brain.", "decision", None).await;
     db.age_memories(7200).await;
-    save(&db, "older", "The banner is wide.", "fact", None).await;
-    db.age_memories(7200).await;
-    db.link_page_source("page_a", "older", "manual_edit")
+    db.update_memory("old", "The banner says a library.")
         .await
         .unwrap();
     let waits = super::Unfinished {
@@ -915,7 +922,7 @@ async fn a_check_that_gets_nowhere_leaves_the_page_to_its_rewrite() {
 }
 
 #[tokio::test]
-async fn an_edited_replacement_is_checked_by_sentence_too() {
+async fn an_edited_replacement_is_not_settled_as_a_replaced_one() {
     let (db, _dir) = test_db().await;
     page(&db).await;
     let text = "The banner says one brain for you.";
@@ -934,8 +941,7 @@ async fn an_edited_replacement_is_checked_by_sentence_too() {
         checks: Mutex::default(),
     };
     let settled = super::settle_page(&db, &stale.id, &[], &model, None).await;
-    assert!(settled.unwrap().is_some());
-    assert_eq!(model.checks.lock().unwrap().len(), 1);
+    assert!(settled.unwrap().is_none());
 }
 
 #[tokio::test]
@@ -1091,9 +1097,9 @@ async fn a_page_that_waited_for_a_forgotten_decision_is_up_to_date_again() {
 }
 
 /// The page waits for an edited source; a decision it does not cite changes
-/// one of its sentences meanwhile. Both are checked in one go.
+/// one of its sentences meanwhile.
 #[tokio::test]
-async fn a_sentence_changed_for_another_decision_comes_with_the_edited_source() {
+async fn a_sentence_changed_for_another_decision_leaves_an_edited_source_to_check() {
     let (db, _dir) = test_db().await;
     page(&db).await;
     db.age_memories(7200).await;
@@ -1107,7 +1113,7 @@ async fn a_sentence_changed_for_another_decision_comes_with_the_edited_source() 
         replaced: None,
     }];
     let model = Model {
-        reply: r#"{"contradicted": [{"sentence": 0, "point": 1, "was": "living library", "now": "one brain", "text": "Our banner says one brain for you."}]}"#,
+        reply: ANSWER,
         checks: Mutex::default(),
     };
     let report = super::settle_page(&db, "page_a", &also, &model, None)
@@ -1116,12 +1122,10 @@ async fn a_sentence_changed_for_another_decision_comes_with_the_edited_source() 
         .unwrap();
     assert_eq!(report.changed, 1);
     let after = db.get_page("page_a").await.unwrap().unwrap();
-    assert_eq!((after.content.as_str(), after.stale_reason), (FIXED, None));
-    let checks = model.checks.lock().unwrap().clone();
-    assert!(
-        checks[0].contains("P0: The banner says a library."),
-        "{checks:?}"
-    );
+    assert_eq!(after.content, FIXED);
+    assert_eq!(after.stale_reason.as_deref(), Some("source_updated"));
+    let changed = super::changed_sources(&db, &after).await.unwrap();
+    assert!(changed.points.iter().any(|p| p.memory_id == "old"));
 }
 
 /// A page in no Space, with a sentence the person wrote: the suggestion is

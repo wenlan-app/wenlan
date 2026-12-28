@@ -896,12 +896,12 @@ pub(crate) async fn enrich_title(
 /// How long one page-growth answer may take. The default on-device cap is
 /// 30 s including the prompt read, and a 9B model reading a full 8K prompt
 /// used most of it.
-const PAGE_GROWTH_TIMEOUT_SECS: u64 = 120;
+pub(crate) const PAGE_GROWTH_TIMEOUT_SECS: u64 = 120;
 
 /// The longest passage one new memory adds.
-const PAGE_GROWTH_MAX_TOKENS: u32 = 1024;
+pub(crate) const PAGE_GROWTH_MAX_TOKENS: u32 = 1024;
 
-fn growth_prompt(page: &crate::pages::Page, memory: &str) -> String {
+pub(crate) fn growth_prompt(page: &crate::pages::Page, memory: &str) -> String {
     format!(
         "## Page\n{}\n\n## New memory\n{memory}",
         crate::citations::strip_markers(&page.content),
