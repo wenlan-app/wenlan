@@ -133,8 +133,8 @@ fn extract_content(raw: &RawClaudeMessage) -> String {
 /// Claude `chat_messages` arrays are sorted by `created_at` ascending, and
 /// conversations can branch when responses are regenerated. The current
 /// branch is defined as the path from root to the last-created message.
-/// Some exports name no parent: they hold one line of
-/// messages, so there a message follows the one before it.
+/// Some exports name no parent in a whole chat: there a message follows the
+/// one before it.
 fn current_branch(messages: &[RawClaudeMessage]) -> Vec<&RawClaudeMessage> {
     if messages.is_empty() {
         return Vec::new();
@@ -146,8 +146,9 @@ fn current_branch(messages: &[RawClaudeMessage]) -> Vec<&RawClaudeMessage> {
         .enumerate()
         .map(|(i, m)| (m.uuid.as_str(), i))
         .collect();
+    let one_line = messages.iter().all(|m| m.parent_message_uuid.is_none());
 
-    // Walk backward from `last` via parent_message_uuid until we hit the
+    // Walk backward from the last one via parent_message_uuid until we hit the
     // root sentinel. Cap iterations defensively.
     let mut chain: Vec<&RawClaudeMessage> = Vec::new();
     let mut at = messages.len() - 1;
@@ -158,7 +159,8 @@ fn current_branch(messages: &[RawClaudeMessage]) -> Vec<&RawClaudeMessage> {
         let parent = match current.parent_message_uuid.as_deref() {
             Some(ROOT_PARENT_SENTINEL) => None,
             Some(uuid) => by_uuid.get(uuid).copied(),
-            None => at.checked_sub(1),
+            None if one_line => at.checked_sub(1),
+            None => None,
         };
         match parent {
             Some(parent) => at = parent,
