@@ -3062,8 +3062,9 @@ fn format_capture_success(resp: &StoreMemoryResponse) -> String {
             .any(|e| e.space.is_some() && e.space != resp.space)
         {
             msg.push_str(
-                " One of another Space holds there: name it only when the change is meant for \
-                 that Space too.",
+                " One of another Space holds there, so leave it. When the change is meant for that \
+                 Space too, save the decision there as well, with `space` and with supersedes \
+                 set to that id.",
             );
         }
     }
@@ -15532,7 +15533,7 @@ mod tests {
         assert!(msg.contains("- mem_own (1970-01-01): It opens"), "{msg}");
         let other = "- mem_other (1970-01-01, of the Space \"winter\"): It opens";
         assert!(msg.contains(other), "{msg}");
-        assert!(msg.contains("meant for that Space too"), "{msg}");
+        assert!(msg.contains("holds there, so leave it"), "{msg}");
     }
 
     #[test]
