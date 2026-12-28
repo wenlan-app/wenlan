@@ -98,8 +98,11 @@ async fn send(
     if body.is_some() {
         request = request
             .header("content-type", "application/json")
-            .header("x-wenlan-truth-contract", "1")
-            .header("x-wenlan-reader-intent", "explicit");
+            .header("x-wenlan-truth-contract", "1");
+        // Creating a page reads nothing, so it takes no reader intent.
+        if path != "/api/pages" {
+            request = request.header("x-wenlan-reader-intent", "explicit");
+        }
     }
     let response = app
         .clone()
@@ -148,7 +151,12 @@ async fn ai_page(db: &Arc<MemoryDB>, title: &str) -> String {
 /// An AI's page the person then edited by hand in the app.
 async fn person_edited_page(app: &common::AppRouter, db: &Arc<MemoryDB>) -> String {
     let id = ai_page(db, "Edited ferns").await;
-    // The app's manual edit route, as the app sends it.
+    edit_by_hand(app, db, &id).await;
+    id
+}
+
+/// Edit page `id` over the app's manual edit route, as the app sends it.
+async fn edit_by_hand(app: &common::AppRouter, db: &Arc<MemoryDB>, id: &str) {
     let response = app
         .clone()
         .oneshot(
@@ -164,9 +172,9 @@ async fn person_edited_page(app: &common::AppRouter, db: &Arc<MemoryDB>) -> Stri
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
-    let page = db.get_page(&id).await.unwrap().unwrap();
+    let page = db.get_page(id).await.unwrap().unwrap();
     assert!(
-        db.list_page_history(&id, 20)
+        db.list_page_history(id, 20)
             .await
             .unwrap()
             .iter()
@@ -174,7 +182,6 @@ async fn person_edited_page(app: &common::AppRouter, db: &Arc<MemoryDB>) -> Stri
         "fixture: the person's edit is in the history"
     );
     assert_eq!(page.status, "active");
-    id
 }
 
 fn removal(value: Value) -> PageRemovalResponse {
@@ -317,9 +324,20 @@ async fn ux_who_2_an_ai_cannot_archive_or_delete_a_page_the_person_edited() {
     let _data = ScratchDataDir::new();
     let (app, _tmp, db) = common::test_app().await;
     let edited = person_edited_page(&app, &db).await;
-    let authored =
-        common::create_page_fixture(&db, "My own page", "I wrote this.", None, &[], "authored")
-            .await;
+    let (status, made) = send(
+        &app,
+        Method::POST,
+        "/api/pages",
+        Caller::Person,
+        Some(json!({
+            "title": "My own page",
+            "content": "I wrote this.",
+            "creation_kind": "authored",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{made}");
+    let authored = made["id"].as_str().unwrap().to_string();
 
     for id in [&edited, &authored] {
         let version = db.get_page(id).await.unwrap().unwrap().version;
@@ -430,12 +448,7 @@ async fn ux_who_7_an_ai_archives_a_page_an_ai_wrote_from_a_conversation() {
     .await;
     let id = second["id"].as_str().unwrap();
     let path = format!("/api/pages/{id}");
-    let edit = json!({
-        "content": "Ferns reproduce by spores carried on the wind [1]. I grow three.",
-        "source_memory_ids": ["src-ferns"],
-    });
-    let (status, value) = send(&app, Method::PUT, &path, Caller::Person, Some(edit)).await;
-    assert_eq!(status, StatusCode::OK, "{value}");
+    edit_by_hand(&app, &db, id).await;
     let (status, value) = send(&app, Method::DELETE, &path, agent, None).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{value}");
 }
