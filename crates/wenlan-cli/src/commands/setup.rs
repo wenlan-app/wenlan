@@ -247,7 +247,11 @@ async fn finish(client: &WenlanClient, args: &SetupArgs) -> anyhow::Result<()> {
             super::rulesync::share_during_setup(args.details, &args.keep_rule).await;
         }
     }
-    let asked = running && std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+    // Setup is also how Wenlan is updated: whoever connected a folder is not
+    // asked for one again.
+    let has_folder = running && client.list_sources().await.is_ok_and(|all| !all.is_empty());
+    let asked =
+        running && !has_folder && std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
     if asked {
         if let Some(folder) = ask_folder()? {
             let added = super::ingest::run(
@@ -265,7 +269,7 @@ async fn finish(client: &WenlanClient, args: &SetupArgs) -> anyhow::Result<()> {
                 );
             }
         }
-    } else {
+    } else if !has_folder {
         println!("`wenlan sources add <folder>` brings a folder of notes or docs in.");
     }
 
