@@ -74,28 +74,39 @@ fn title_words(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// How well a title answers the typed words, lowest first; `None` when a word
-/// is missing from it.
-fn title_rank(typed: &[String], title: &[String]) -> Option<u8> {
-    let begins = |title: &[String]| {
-        typed.len() <= title.len()
-            && typed
-                .iter()
-                .zip(title)
-                .all(|(typed, word)| word.starts_with(typed.as_str()))
-    };
+/// How well a title answers what was typed, lowest first; `None` when it does
+/// not. The text as written counts before its words, and words count alone only
+/// when nothing but words was typed: "C++" is not "every title with a C".
+fn title_rank(typed: &str, title: &str) -> Option<u8> {
+    let typed = typed.trim().to_lowercase();
+    let title = title.trim().to_lowercase();
     if typed == title {
-        Some(0)
-    } else if begins(title) {
-        Some(1)
-    } else if typed
+        return Some(0);
+    }
+    if title.starts_with(&typed) {
+        return Some(1);
+    }
+    // Chinese and Japanese put no space between words, so any place will do.
+    let at_word_start = title.match_indices(&typed).any(|(at, _)| {
+        !title[..at]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_alphanumeric() && c < '\u{2E80}')
+    });
+    if at_word_start {
+        return Some(2);
+    }
+    if typed
+        .chars()
+        .any(|c| !c.is_alphanumeric() && !c.is_whitespace())
+    {
+        return None;
+    }
+    let title = title_words(&title);
+    title_words(&typed)
         .iter()
         .all(|typed| title.iter().any(|word| word.starts_with(typed.as_str())))
-    {
-        Some(2)
-    } else {
-        None
-    }
+        .then_some(3)
 }
 
 /// The one page-scoping predicate. `pub(super)` so the bulk graph read in
@@ -2187,17 +2198,16 @@ impl MemoryDB {
             .await
     }
 
-    /// Pages whose title starts with, or holds, every typed word: the title
-    /// itself first, then titles that begin with the words, then the rest,
-    /// newest first. A word counts from its start, so "kyo" finds "Kyoto".
+    /// Pages whose title is, begins with or holds the typed text, in that
+    /// order, then titles that hold every typed word, newest first. A word
+    /// counts from its start, so "kyo" finds "Kyoto".
     pub async fn pages_titled(
         &self,
         query: &str,
         limit: usize,
         scope: &ReadScope,
     ) -> Result<Vec<Page>, WenlanError> {
-        let words = title_words(query);
-        if words.is_empty() || limit == 0 {
+        if title_words(query).is_empty() || limit == 0 {
             return Ok(Vec::new());
         }
         let mut conditions = vec![
@@ -2225,7 +2235,7 @@ impl MemoryDB {
             let mut rows = conn.query(&sql, values).await.map_err(read_error)?;
             while let Some(row) = rows.next().await.map_err(read_error)? {
                 let title: String = row.get(1).map_err(read_error)?;
-                if let Some(rank) = title_rank(&words, &title_words(&title)) {
+                if let Some(rank) = title_rank(query, &title) {
                     hits.push((rank, row.get(0).map_err(read_error)?));
                 }
             }
@@ -2432,4 +2442,25 @@ async fn restored_versions(
         }
     }
     Ok(restored)
+}
+
+#[cfg(test)]
+mod title_rank_tests {
+    use super::title_rank;
+
+    #[test]
+    fn what_was_typed_counts_before_its_words() {
+        for (typed, title, rank) in [
+            ("c++", "C++", Some(0)),
+            ("C++", "C++ build notes", Some(1)),
+            ("c++", "Learning C++", Some(2)),
+            ("C++", "Cooking plan", None),
+            ("Q&A", "Quarterly aims", None),
+            ("plan kyoto", "Kyoto trip plan", Some(3)),
+            ("oto", "Kyoto", None),
+            ("京都", "去京都旅行", Some(2)),
+        ] {
+            assert_eq!(title_rank(typed, title), rank, "{typed} in {title}");
+        }
+    }
 }
