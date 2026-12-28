@@ -141,13 +141,15 @@ material establishes them; otherwise unknown. A deleted post remains deleted;
 a plan stays planned until verified as executed.
 
 Before reporting, if this run captured, replaced or attached any source,
-call `steep(action="list", limit=100, space=...)` again after the last such
+make one final check: call `steep(action="list", limit=100, space=...)` again after the last such
 change (a child operation's equally fresh list counts). Handle or report
 newly relevant waiting pages within the remaining run budget; leave unrelated
 work alone. The initial worklist cannot establish the final waiting state.
 
-Then re-list affected statuses and folders, re-read every changed
-page, and inspect current entity relations when relevant. Report concise
+Then re-list affected statuses and folders, re-read every page changed by
+`write_page`, a move or a rename (a `steep` answer already says what it
+saved), and inspect current entity relations when relevant. Report concise
 **applied**, **pending**, **blocked**, and **unchecked** groups. Include an
 entry page's location as `Space / title`; report ambiguity and unknown
-outcomes plainly. A successful write alone is not readback evidence.
+outcomes plainly. For those other changes, a successful write alone is not
+readback evidence.

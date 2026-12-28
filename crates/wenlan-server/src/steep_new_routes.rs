@@ -71,6 +71,9 @@ const NEXT_LINKS: &str =
 const NEXT_GROUP: &str =
     "Call steep with action \"new\", claim the next coherent group with action \"claim_new\", and repeat.";
 
+const NEXT_TOOK_SOURCES: &str =
+    "This page took the sources, not a new text. Finish your other groups first. Then, unless you were told to refresh no pages, call steep with action \"claim\" and this page_id and rewrite it; no new list is needed.";
+
 #[derive(Debug, Deserialize)]
 pub struct SteepNewListQuery {
     #[serde(default)]
@@ -434,6 +437,10 @@ async fn handle_steep_new_commit_inner(
     } else {
         Vec::new()
     };
+    let next_step = match done.outcome {
+        "attached" | "merged" => NEXT_TOOK_SOURCES,
+        _ => NEXT_GROUP,
+    };
     Ok(Json(SteepNewCommitResponse {
         outcome: done.outcome.to_string(),
         page_id: done.page_id,
@@ -441,6 +448,6 @@ async fn handle_steep_new_commit_inner(
         citations: done.citations,
         warnings,
         link_targets: done.link_targets,
-        next_step: NEXT_GROUP.to_string(),
+        next_step: next_step.to_string(),
     }))
 }

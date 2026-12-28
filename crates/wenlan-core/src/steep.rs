@@ -382,6 +382,10 @@ pub struct SteepCommit {
     /// For `judged`: what the answers settled.
     pub judged: Option<String>,
     pub replayed: bool,
+    /// Changes of a rewrite that did not land because the sentence is the
+    /// person's: the page keeps it. Empty on a replay, whose receipt was
+    /// stored before the sentences were settled.
+    pub edits_not_applied: Vec<wenlan_types::responses::EditNotApplied>,
 }
 
 /// One page of the work list, the full count in scope, and the cursor to the
@@ -1419,6 +1423,7 @@ fn replayed(stored: &str) -> Result<SteepCommit, WenlanError> {
         citations: None,
         judged: None,
         replayed: true,
+        edits_not_applied: result.edits_not_applied,
     })
 }
 
@@ -1620,6 +1625,7 @@ pub async fn commit(
                 citations: None,
                 judged: None,
                 replayed: false,
+                edits_not_applied: Vec::new(),
             });
         }
         STEEP_ACTION_REWRITE | STEEP_ACTION_STILL_ACCURATE | STEEP_ACTION_JUDGE => {}
@@ -1736,6 +1742,7 @@ pub async fn commit(
             citations: None,
             judged: Some(judged?),
             replayed: false,
+            edits_not_applied: Vec::new(),
         });
     }
     let code_rows = if is_code_work(&snapshot.stale_reason) {
@@ -1765,6 +1772,7 @@ pub async fn commit(
             citations: None,
             judged: None,
             replayed: false,
+            edits_not_applied: Vec::new(),
         });
     }
     if action == STEEP_ACTION_STILL_ACCURATE && basis_work {
@@ -1794,6 +1802,7 @@ pub async fn commit(
             citations: None,
             judged: None,
             replayed: false,
+            edits_not_applied: Vec::new(),
         });
     }
     if action == STEEP_ACTION_STILL_ACCURATE {
@@ -1843,6 +1852,7 @@ pub async fn commit(
             citations: None,
             judged: None,
             replayed: false,
+            edits_not_applied: Vec::new(),
         });
     }
 
@@ -2017,6 +2027,7 @@ pub async fn commit(
         citations: stats.cited_any().then_some(citation_summary),
         judged: None,
         replayed: false,
+        edits_not_applied: result.edits_not_applied,
     })
 }
 
