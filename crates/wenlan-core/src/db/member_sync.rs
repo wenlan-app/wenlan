@@ -1164,6 +1164,9 @@ async fn apply_page(
         }),
         20,
     )?;
+    if super::page_summary_backfill::summary_follows_body(conn, &page.id).await? {
+        super::page_summary_backfill::set_summary_from_body(conn, &page.id, &body).await?;
+    }
     let kind = crate::pages::page_kind_for(title, &page.creation_kind, status);
     conn.execute(
         "UPDATE pages SET title=?2,content=?3,status=?4,kind=?5,review_required=?6,

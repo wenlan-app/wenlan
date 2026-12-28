@@ -189,7 +189,9 @@ async fn checked_member_edit_leaves_notes_that_rely_on_the_page_waiting() {
     let editor = add_editor(&settings);
     db.create_space(SPACE, None, false).await.unwrap();
     let body = "The meeting is in May.";
-    let page = seed(&db, ID, SPACE, "Planning note", body).await;
+    let mut page = seed(&db, ID, SPACE, "Planning note", body).await;
+    db.update_page_summary(ID, Some(body)).await.unwrap();
+    page.summary = Some(body.into());
     seed(
         &db,
         "page-plan",
@@ -228,6 +230,8 @@ async fn checked_member_edit_leaves_notes_that_rely_on_the_page_waiting() {
         result,
         MemberSyncOutcome::Applied { wrote: true, .. }
     ));
+    let saved = db.get_page(ID).await.unwrap().unwrap();
+    assert_eq!(saved.summary.as_deref(), Some("The meeting moved to June."));
     let basis = db
         .list_page_basis("page-plan")
         .await
