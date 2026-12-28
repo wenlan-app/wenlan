@@ -67,6 +67,9 @@ struct Step {
     /// The person's own words behind it.
     #[serde(default)]
     said: Vec<String>,
+    /// Lines a newer fact took the place of, by [`key`].
+    #[serde(default)]
+    replaced: Vec<String>,
     /// Undo took it back, or it is itself an Undo.
     #[serde(default)]
     settled: bool,
@@ -109,6 +112,10 @@ fn key(line: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ")
         .to_lowercase()
+}
+
+pub(crate) fn same_fact(a: &str, b: &str) -> bool {
+    key(a) == key(b)
 }
 
 fn without_marker(line: &str) -> &str {
@@ -210,6 +217,26 @@ impl Store {
         off.into_values().collect()
     }
 
+    /// Lines a newer fact took the place of, and when. They were true once, so
+    /// unlike other lines that were taken off they may become true again.
+    pub fn replaced(&self) -> Vec<(String, i64)> {
+        let mut replaced = BTreeMap::new();
+        for step in &self.record.history {
+            let change = step.change();
+            for line in &change.added {
+                replaced.remove(&key(line));
+            }
+            for line in change.removed {
+                if !step.settled && step.replaced.contains(&key(&line)) {
+                    replaced.insert(key(&line), (line, step.at));
+                } else {
+                    replaced.remove(&key(&line));
+                }
+            }
+        }
+        replaced.into_values().collect()
+    }
+
     /// When each line on the page was written, top to bottom. A line older
     /// than the kept changes counts as written with the oldest of them.
     pub fn written_at(&self) -> Vec<i64> {
@@ -309,6 +336,13 @@ impl Store {
             };
         }
         let change = self.step(tidy(&text), Some(by.to_owned()), said, false)?;
+        if let (Some(_), Some(step)) = (&change, self.record.history.last_mut()) {
+            step.replaced = add
+                .iter()
+                .filter_map(|fact| fact.replaces.as_deref())
+                .map(|line| key(without_marker(line)))
+                .collect();
+        }
         if let Some(change) = change.as_ref().filter(|_| by == WENLAN) {
             self.record.untold.insert(change.id.clone());
         }
@@ -430,6 +464,7 @@ impl Store {
             before: self.text.clone(),
             after: after.clone(),
             said,
+            replaced: Vec::new(),
             settled,
         };
         let change = step.change();

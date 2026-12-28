@@ -958,7 +958,7 @@ pub async fn dream_with(
             language,
         );
         if let Some(about) = &about {
-            prompt.push_str(&about.question(language));
+            prompt.push_str(&about.question(language, &read));
         }
         let answer = model
             .generate(LlmRequest {

@@ -28,7 +28,8 @@ pub struct AboutYouParams {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AboutYouFactParam {
-    /// One short sentence in the person's language, like "New to code".
+    /// One short sentence in the person's language, like "New to code": what
+    /// is true now, not what it was before.
     pub fact: String,
     /// The person's own words it comes from, quoted exactly.
     pub said: String,
