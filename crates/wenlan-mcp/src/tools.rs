@@ -3608,6 +3608,15 @@ fn tool_error(e: WenlanError, verb: &str) -> CallToolResult {
              The {verb} was NOT done, so nothing was saved. Tell the person to stop that \
              program, then run `wenlan start`; `wenlan status` names the address."
         ),
+        WenlanError::Api {
+            reason: Some(reason),
+            ..
+        } if reason == wenlan_types::responses::DISK_FULL => {
+            format!(
+                "{reason} The {verb} may not have completed: check whether it was saved before \
+                 trying again."
+            )
+        }
         WenlanError::Api { status, reason } => {
             // A 4xx is a refusal: the daemon looked at the request and did
             // not do it. Only a server-side failure leaves the outcome open.
