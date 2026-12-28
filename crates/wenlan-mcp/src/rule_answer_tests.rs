@@ -3419,6 +3419,26 @@ async fn ux_chat_35_what_cannot_be_deleted_as_asked_stays() {
 /// was asked and what the person can pick, and not that a yes is awaited.
 #[tokio::test]
 async fn ux_chat_23_a_review_left_waiting_tells_the_tool_what_it_asked() {
+    let said = said_when_left(json!(["tool_only", "all_tools", "revert"]), false).await;
+    assert!(
+        said.starts_with(
+            "Left waiting. Nothing changed. The question: Codex changed a rule. Only the person \
+             can answer, and picks “Use in all tools” or “Keep in Codex only” or “Put Codex's \
+             rules file back”."
+        ),
+        "{said}"
+    );
+    // The box had no way to put it back, and said where there is one.
+    let said = said_when_left(json!(["tool_only", "all_tools"]), true).await;
+    assert!(
+        said.contains(
+            "or “Keep in Codex only”. To put it back instead: `wenlan rules review`, or the Rules screen."
+        ),
+        "{said}"
+    );
+}
+
+async fn said_when_left(answers: serde_json::Value, only_changed_lines: bool) -> String {
     let daemon = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path(WAITING))
@@ -3433,7 +3453,8 @@ async fn ux_chat_23_a_review_left_waiting_tells_the_tool_what_it_asked() {
                 "id": "review-id", "token": "review-token",
                 "reason": "Codex changed a rule.", "tool": "Codex",
                 "before": "", "after": "New rule.\n",
-                "answers": ["tool_only", "all_tools", "revert"], "leaves_shared": false
+                "answers": answers, "leaves_shared": false,
+                "only_changed_lines": only_changed_lines
             }]
         })))
         .mount(&daemon)
@@ -3441,13 +3462,5 @@ async fn ux_chat_23_a_review_left_waiting_tells_the_tool_what_it_asked() {
     let left = json!({"action": "accept", "content": {"choice": "Leave it waiting"}});
     let (reply, shown) = go_through_waiting(&daemon, json!({}), vec![left]).await;
     assert_eq!(shown.len(), 1);
-    let said = text_of(&reply);
-    assert!(
-        said.starts_with(
-            "Left waiting. Nothing changed. The question: Codex changed a rule. Only the person \
-             can answer, and picks “Use in all tools” or “Keep in Codex only” or “Put Codex's \
-             rules file back”."
-        ),
-        "{said}"
-    );
+    text_of(&reply)
 }

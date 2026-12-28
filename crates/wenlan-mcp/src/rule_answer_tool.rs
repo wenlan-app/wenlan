@@ -317,6 +317,10 @@ fn review_question(card: &AiToolRuleReview) -> Option<String> {
     })
 }
 
+/// Said where the box has no choice that puts a hand edit back.
+const PUT_BACK_ELSEWHERE: &str =
+    "To put it back instead: `wenlan rules review`, or the Rules screen.";
+
 /// The box holds four rows, so the words around the change are few: only the
 /// person sees it, and it need not say that only they can answer.
 fn review_said(card: &AiToolRuleReview, change: Vec<String>, put_back: bool) -> String {
@@ -360,11 +364,16 @@ fn review_left_waiting(card: &AiToolRuleReview) -> String {
         .into_iter()
         .map(|(label, _)| format!("“{label}”"))
         .collect();
+    let elsewhere = if card.only_changed_lines {
+        format!(" {PUT_BACK_ELSEWHERE}")
+    } else {
+        String::new()
+    };
     CHANGE_LEFT_WAITING.replacen(
         "Nothing changed.",
         &format!(
             "Nothing changed. The question: {} Only the person can \
-             answer, and picks {}.",
+             answer, and picks {}.{elsewhere}",
             card.reason,
             choices.join(" or ")
         ),
