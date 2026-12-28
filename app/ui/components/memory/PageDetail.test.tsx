@@ -1511,7 +1511,7 @@ describe("PageDetail", () => {
     expect(screen.queryByText("update blocked: citations couldn't be verified")).not.toBeInTheDocument();
   });
 
-  it("confirms before re-distilling a user-edited page", async () => {
+  it("UX-HAND-12: updates a page the person edited without asking, and says when only an AI tool can", async () => {
     const { getPage, redistillPage } = await import("../../lib/tauri");
     (getPage as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
       id: "concept_abc",
@@ -1528,16 +1528,21 @@ describe("PageDetail", () => {
       last_modified: "2026-04-08T12:00:00+00:00",
       user_edited: true,
     });
+    (redistillPage as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      status: "ok",
+      updated: false,
+      reason: "waits_for_ai_tool",
+    });
     const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
     const { user } = renderWithQuery(<PageDetail {...defaultProps} />);
 
     await screen.findByText("Edited Page");
     await clickUpdateFromSources(user);
 
-    expect(confirmSpy).toHaveBeenCalledWith(
-      i18n.t("pageDetail.redistillEditedConfirm"),
-    );
-    expect(redistillPage).not.toHaveBeenCalled();
+    // It only adds and corrects, so there is nothing to be asked about.
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(redistillPage).toHaveBeenCalled();
+    expect(await screen.findByText(i18n.t("noteReview.waitsForAiTool"))).toBeTruthy();
     confirmSpy.mockRestore();
   });
 

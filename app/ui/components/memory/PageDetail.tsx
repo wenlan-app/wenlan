@@ -1757,7 +1757,9 @@ export default function PageDetail({
         // saying "already up to date" here would hide the failure.
         setRedistillNotice({
           kind: "warning",
-          message: t("pageDetail.redistillBlocked", { reason: result.reason }),
+          message: waitsForAiTool(result.reason)
+            ? t("noteReview.waitsForAiTool")
+            : t("pageDetail.redistillBlocked", { reason: result.reason }),
         });
         return;
       }
@@ -2432,11 +2434,6 @@ export default function PageDetail({
           await archiveMutation.mutateAsync(current);
         } else await deleteMutation.mutateAsync(originPageId);
       } else {
-        if ((saved.user_edited || pageRevisions?.user_edited) &&
-            !await confirmAction(t("pageDetail.redistillEditedConfirm"), {
-              confirm: t("pageDetail.redistillPage"),
-              cancel: t("common.cancel"),
-            })) return;
         if (!ownsAction() || queryClient.getQueryData<Page | null>(["page", originPageId])?.status !== "active") return;
         setReviewNotice(null);
         setRedistillNotice(null);

@@ -455,6 +455,57 @@ async fn ux_hand_12_a_model_that_may_not_judge_a_page_leaves_it_as_it_is() {
     assert_eq!(after.stale_reason, None);
 }
 
+/// "Update from sources", pressed by a person: the same model may do the same.
+#[tokio::test]
+async fn ux_hand_12_update_from_sources_keeps_every_sentence() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    put_two_on_the_page(&db).await;
+    let press = |llm: Arc<dyn LlmProvider>| {
+        let db = &db;
+        async move {
+            let prompts = PromptRegistry::default();
+            crate::synthesis::distill::force_redistill_single(
+                db,
+                Some(&llm),
+                &prompts,
+                "page_a",
+                None,
+            )
+            .await
+            .unwrap()
+        }
+    };
+    let model = || {
+        Arc::new(Model {
+            reply: NOTHING,
+            checks: Mutex::default(),
+        })
+    };
+
+    let outcome = press(Arc::new(Untried(model()))).await;
+    assert!(!outcome.wrote);
+    assert_eq!(
+        outcome.discard_reason.as_deref(),
+        Some(super::WAITS_FOR_AI_TOOL)
+    );
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(after.content, BODY);
+
+    // One press does all of it.
+    assert!(press(model()).await.wrote);
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    let added = "\n\nThe new banner is blue [2].";
+    assert_eq!(after.content.replacen(added, "", 1), BODY);
+    assert_ne!(after.content, BODY);
+    assert_eq!(after.source_memory_ids, ["old", "one", "two"]);
+    assert_eq!(after.stale_reason, None);
+
+    // Nothing is left to do.
+    let outcome = press(model()).await;
+    assert!(!outcome.wrote && outcome.acknowledged, "{outcome:?}");
+}
+
 /// A source is gone: what the page says from it may be wrong now, and nothing
 /// says so better than the page's mark.
 #[tokio::test]

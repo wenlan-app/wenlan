@@ -543,19 +543,23 @@ and wait for evidence that people need them.
   change nothing, and an answer the memory does not back is not used. A model
   that is not Claude (on this computer, or at the person's own address) cannot
   tell well enough what belongs on a page, so by itself it adds nothing to one, puts no
-  source on it and does not write one again whose code changed: it writes new pages, an outdated page stays whole and says that
-  an AI tool can update it, and what belongs on a page that exists is listed
+  source on it and does not write one again whose code changed: it writes new pages, a page whose source changed stays whole and says that
+  an AI tool can update it, one whose code changed is offered to the next AI
+  tool that steeps, and what belongs on a page that exists is listed
   under "Not written yet" and offered to the next AI tool that steeps. A newer
   decision that contradicts a sentence is UX-HAND-7's work. The same holds for
   a memory put on a page later by Wenlan, an AI tool or a person, and for what
   an edited one says that is new, on a page the person edited too; every source
-  stays on the page. Two pages are
+  stays on the page. "Update from sources" does the same, all of it in one
+  press and with nothing to confirm first; on a page that follows other pages
+  it makes a card. Two pages are
   still written anew without anyone asking: one made from files alone, which
   follows them, and never with a version shorter than the page; and a locked
   one, where the result is only a card. Tests
   `ux_hand_12_a_new_memory_only_adds_text_and_every_citation_keeps_its_source`,
   `ux_hand_12_a_memory_with_nothing_new_or_off_the_subject_leaves_the_page`,
   `ux_hand_12_memories_put_on_a_page_only_add_to_it`,
+  `ux_hand_12_update_from_sources_keeps_every_sentence`,
   `ux_hand_12_a_page_the_person_edited_gets_what_its_source_adds`,
   `ux_hand_12_a_decision_put_on_a_page_that_never_had_the_old_one_is_added`,
   `ux_hand_12_a_model_that_may_not_judge_a_page_leaves_it_as_it_is`,

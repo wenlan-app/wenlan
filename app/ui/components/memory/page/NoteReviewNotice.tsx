@@ -111,8 +111,8 @@ export function isBlockingRefreshReason(reason: string | null | undefined): bool
   return Boolean(reason) && reason !== "has_basis" && !waitsForAiTool(reason);
 }
 
-/** The page waits for the person's AI tool: nothing failed. The second is what
- *  daemons before 0.24.7 wrote. */
+/** The page waits for the person's AI tool: nothing failed. The second is a
+ *  page Wenlan may also finish by itself later; the AI tool is the sure way. */
 export function waitsForAiTool(reason: string | null | undefined): boolean {
   return reason === "waits_for_ai_tool" || reason === "some sentences are not checked yet";
 }

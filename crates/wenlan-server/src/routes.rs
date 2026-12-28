@@ -767,6 +767,12 @@ fn add_preview_outcome(
     if outcome.acknowledged {
         response["unchanged"] = serde_json::json!(true);
     }
+    if outcome.discard_reason.as_deref() == Some(wenlan_core::contradiction_fix::WAITS_FOR_AI_TOOL)
+    {
+        response["hint"] = serde_json::json!(
+            "the model set up here may not change a page that exists; steep this page in your AI tool"
+        );
+    }
 }
 
 fn distill_response_generated(response: &serde_json::Value) -> bool {
@@ -2831,10 +2837,10 @@ mod redistill_contract_tests {
             payload["status"], "ok",
             "external-only server must run the rebuild, not skip: {payload}"
         );
-        assert!(
-            payload.get("hint").is_none(),
-            "a completed rebuild carries no skip hint: {payload}"
-        );
+        // This model may not change a page that exists, and the answer says
+        // what can.
+        assert_eq!(payload["reason"], "waits_for_ai_tool");
+        assert!(payload["hint"].as_str().unwrap().contains("AI tool"));
 
         let page = db
             .get_page(&page_id)
@@ -3086,6 +3092,11 @@ mod redistill_contract_tests {
         db.set_page_stale(&page_id, "source_updated")
             .await
             .expect("mark page stale");
+        // A locked page: the kind that "Update from sources" still writes
+        // again, as a card.
+        db.set_page_review_required(&page_id, true)
+            .await
+            .expect("lock the page");
         let page = db
             .get_page(&page_id)
             .await

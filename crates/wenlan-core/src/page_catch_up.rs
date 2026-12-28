@@ -12,7 +12,8 @@
 //!
 //! Two cases still go to [`refresh_page`]: a page written from files alone,
 //! which is their digest and follows them, and a locked page, where the result
-//! is only a card the person decides on.
+//! is only a card the person decides on. "Update from sources" follows the
+//! same rules ([`catch_up_now`]).
 
 use std::sync::Arc;
 
@@ -184,6 +185,48 @@ pub(crate) async fn catch_up(
     Ok(RefreshOutcome {
         discard_reason: Some(why.to_string()),
         ..nothing()
+    })
+}
+
+/// Most turns one "Update from sources" takes: each is one or two model calls,
+/// and someone waits for it.
+const TURNS_WHEN_ASKED: usize = 24;
+
+/// "Update from sources": the turns the background would take one by one, in
+/// one go. Asking does not let a model do more to the page than it may by
+/// itself. What is left stays marked, and the next press goes on from there.
+pub(crate) async fn catch_up_now(
+    db: &MemoryDB,
+    llm: &Arc<dyn LlmProvider>,
+    prompts: &PromptRegistry,
+    page_id: &str,
+    knowledge_path: Option<&std::path::Path>,
+) -> Result<RefreshOutcome, WenlanError> {
+    let page = db
+        .get_page(page_id)
+        .await?
+        .ok_or_else(|| WenlanError::Validation(format!("page '{page_id}' does not exist")))?;
+    // Pages it follows, unlike memories, can only be read by writing it again.
+    // That is a card the person decides on, and never a job for a model that
+    // may not judge the page.
+    let as_a_card =
+        page.review_required || (llm.corrects_sentences() && db.page_has_basis(page_id).await?);
+    if page.status != "active" || as_a_card || only_files(db, &page).await? {
+        let reason = RefreshReason::UserForced;
+        return refresh_page(db, llm, prompts, page_id, reason, knowledge_path).await;
+    }
+    let mut wrote = false;
+    for _ in 0..TURNS_WHEN_ASKED {
+        let turn = catch_up(db, llm, prompts, page_id, knowledge_path).await?;
+        wrote |= turn.wrote;
+        if !turn.wrote && !turn.reading {
+            return Ok(RefreshOutcome { wrote, ..turn });
+        }
+    }
+    Ok(RefreshOutcome {
+        wrote,
+        reading: true,
+        ..RefreshOutcome::default()
     })
 }
 

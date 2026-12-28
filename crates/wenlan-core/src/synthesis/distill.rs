@@ -2215,8 +2215,14 @@ async fn refresh_page_with_prompt(
         CandidateOutcome::Verified(candidate) => candidate,
     };
 
-    // A locked page only gets a card, which the person judges.
-    if reason == RefreshReason::SourceChanged && !page.review_required {
+    // A card, on a locked page or one that follows others, is for the person
+    // to judge.
+    let lands = match reason {
+        RefreshReason::SourceChanged => !page.review_required,
+        RefreshReason::UserForced => !page.review_required && !has_basis,
+        RefreshReason::Explicit => false,
+    };
+    if lands {
         if let Some(lost) = loses_text(&page, &candidate.content) {
             log::warn!("[refresh] page '{page_id}' stays as it is: {lost}");
             return record_refresh_discard(db, page_id, &page_fence, lost).await;
@@ -2443,13 +2449,12 @@ pub async fn deep_distill_single(
     .await
 }
 
-/// User-forced Re-distill of a single page (the Re-distill routes). Same
-/// contract as [`deep_distill_single`], except a `user_edited` page is rebuilt
-/// in place instead of being staged as a revision card. Edit protection is
-/// never cleared ahead of generation: `user_edited`, `stale_reason`, and any
-/// pending revision card survive a provider failure, a dropped future, and
-/// discarded or unavailable output. Only the UPDATE that lands the new body
-/// releases them, under the source-revision fence read before generation.
+/// "Update from sources" on a single page (the Re-distill routes): it adds and
+/// corrects as the background does ([`crate::page_catch_up`]). Only a page made
+/// from files alone is written again, and one that is locked or follows other
+/// pages as a card. Edit protection is never cleared ahead of generation:
+/// `user_edited`, `stale_reason`, and any pending revision card survive a
+/// provider failure, a dropped future, and discarded or unavailable output.
 pub async fn force_redistill_single(
     db: &MemoryDB,
     llm: Option<&Arc<dyn LlmProvider>>,
@@ -2471,15 +2476,7 @@ pub async fn force_redistill_single(
         }
     };
 
-    refresh_page(
-        db,
-        llm,
-        prompts,
-        page_id,
-        RefreshReason::UserForced,
-        knowledge_path,
-    )
-    .await
+    crate::page_catch_up::catch_up_now(db, llm, prompts, page_id, knowledge_path).await
 }
 
 /// Apply a merge result based on the stability tier of the involved memories.
@@ -4961,12 +4958,20 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         // and starts with "- " (summary extraction works). WITHOUT the attach,
         // this would emit a REAL duplicate page — making the no-duplicate
         // assertions load-bearing, not masked by the guard rejecting junk text.
-        let llm: Arc<dyn LlmProvider> = Arc::new(MockProvider::new(
-            "- Tokio is an asynchronous runtime for the Rust programming language.\n\
+        let answer = "- Tokio is an asynchronous runtime for the Rust programming language.\n\
              - It provides a multi-threaded work-stealing scheduler, an async TCP and UDP \
-             socket API, and a reactor backed by the operating system event queue.",
-        ));
+             socket API, and a reactor backed by the operating system event queue.";
         let prompts = PromptRegistry::default();
+
+        // A model that may not judge what belongs on a page leaves it alone.
+        let weak: Arc<dyn LlmProvider> = Arc::new(MockProvider::new(answer));
+        let r = distill_one_cluster(&db, &weak, &prompts, &cluster, None)
+            .await
+            .unwrap();
+        assert!(r.is_none());
+        assert!(db.get_page_evidence("seed_tokio").await.unwrap().is_empty());
+
+        let llm: Arc<dyn LlmProvider> = Arc::new(MockProvider::new(answer).that_corrects());
         let r = distill_one_cluster(&db, &llm, &prompts, &cluster, None)
             .await
             .unwrap();
@@ -5110,21 +5115,30 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
             page_min_cluster_size: 1,
             ..Default::default()
         };
-        let llm: Arc<dyn LlmProvider> = Arc::new(SequencedMockProvider::new(vec![
+        let answers = [
             "Tokio is an asynchronous runtime for Rust programs with a scheduler, reactor, and async network APIs. It coordinates tasks across worker threads, exposes timers and channels, and lets services process many connections without assigning one operating-system thread to every request [1].",
             "tokio runtime notes",
-        ]));
+        ];
+        let prompts = PromptRegistry::default();
 
-        let result = distill_one_cluster_with_tuning(
-            &db,
-            &llm,
-            &PromptRegistry::default(),
-            &cluster,
-            &tuning,
-            None,
-        )
-        .await
-        .unwrap();
+        // A model that may not judge what belongs on a page leaves it alone.
+        let weak: Arc<dyn LlmProvider> = Arc::new(SequencedMockProvider::new(answers.to_vec()));
+        let result = distill_one_cluster_with_tuning(&db, &weak, &prompts, &cluster, &tuning, None)
+            .await
+            .unwrap();
+        assert!(result.is_none());
+        assert_eq!(db.list_pages("active", 10, 0).await.unwrap().len(), 1);
+        assert!(db
+            .get_page_evidence("seed_tokio_title")
+            .await
+            .unwrap()
+            .is_empty());
+
+        let llm: Arc<dyn LlmProvider> =
+            Arc::new(SequencedMockProvider::new(answers.to_vec()).that_corrects());
+        let result = distill_one_cluster_with_tuning(&db, &llm, &prompts, &cluster, &tuning, None)
+            .await
+            .unwrap();
 
         assert!(
             result.is_none(),
@@ -5139,6 +5153,54 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
             .filter_map(|row| row.locator)
             .collect();
         assert!(evidence.contains(&"mem_title_guard".to_string()));
+    }
+
+    #[tokio::test]
+    async fn ux_hand_12_a_page_that_has_some_of_the_memories_gets_the_rest_only_from_a_model_that_may_judge(
+    ) {
+        let (db, _dir) = crate::db::tests::test_db().await;
+        let on_page = "Backups run every night at two in the morning.";
+        let new = "Backups are kept for thirty days in the second region.";
+        upsert_test_sources(&db, &[("mem_on", on_page), ("mem_new", new)], Some("work")).await;
+        db.insert_page_with_kind(
+            "page_backups",
+            "Backups",
+            None,
+            on_page,
+            None,
+            Some("work"),
+            &["mem_on"],
+            &chrono::Utc::now().to_rfc3339(),
+            "distilled",
+            "confirmed",
+            Some("work"),
+            None,
+        )
+        .await
+        .unwrap();
+        let cluster = crate::db::DistillationCluster {
+            source_ids: vec!["mem_on".into(), "mem_new".into()],
+            contents: vec![on_page.into(), new.into()],
+            entity_id: None,
+            entity_name: Some("Backups".into()),
+            space: Some("work".into()),
+            estimated_tokens: 40,
+            centroid_embedding: None,
+        };
+
+        for (llm, sources) in [
+            (MockProvider::new("unused"), 1),
+            (MockProvider::new("unused").that_corrects(), 2),
+        ] {
+            let llm: Arc<dyn LlmProvider> = Arc::new(llm);
+            let written =
+                distill_one_cluster(&db, &llm, &PromptRegistry::default(), &cluster, None)
+                    .await
+                    .unwrap();
+            assert!(written.is_none());
+            let evidence = db.get_page_evidence("page_backups").await.unwrap();
+            assert_eq!(evidence.len(), sources, "{evidence:?}");
+        }
     }
 
     const FORCED_SOURCE_TEXT: &str = "Tokio is an async runtime for Rust programs";
@@ -5366,6 +5428,18 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         }
     }
 
+    /// The rewrite "Update from sources" makes of a page it may write again.
+    async fn forced_refresh(
+        db: &crate::db::MemoryDB,
+        llm: Option<&Arc<dyn LlmProvider>>,
+        prompts: &PromptRegistry,
+        page_id: &str,
+        path: Option<&std::path::Path>,
+    ) -> Result<RefreshOutcome, WenlanError> {
+        let reason = RefreshReason::UserForced;
+        refresh_page(db, llm.unwrap(), prompts, page_id, reason, path).await
+    }
+
     fn forced_rebuild_provider(
         db: &Arc<crate::db::MemoryDB>,
         page_id: &'static str,
@@ -5391,7 +5465,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         let provider = forced_rebuild_provider(&db, "page_forced", MidGeneration::Observe);
         let llm: Arc<dyn LlmProvider> = provider.clone();
 
-        let outcome = force_redistill_single(
+        let outcome = forced_refresh(
             &db,
             Some(&llm),
             &PromptRegistry::default(),
@@ -5453,7 +5527,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         let provider = forced_rebuild_provider(&db, "page_forced_same", MidGeneration::Observe);
         let llm: Arc<dyn LlmProvider> = provider.clone();
 
-        let outcome = force_redistill_single(
+        let outcome = forced_refresh(
             &db,
             Some(&llm),
             &PromptRegistry::default(),
@@ -5498,7 +5572,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         );
         let llm: Arc<dyn LlmProvider> = provider.clone();
 
-        let outcome = force_redistill_single(
+        let outcome = forced_refresh(
             &db,
             Some(&llm),
             &PromptRegistry::default(),
@@ -5536,7 +5610,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         let provider = forced_rebuild_provider(&db, "page_forced_discard", MidGeneration::Discard);
         let llm: Arc<dyn LlmProvider> = provider.clone();
 
-        let outcome = force_redistill_single(
+        let outcome = forced_refresh(
             &db,
             Some(&llm),
             &PromptRegistry::default(),
@@ -5576,10 +5650,9 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         let provider = forced_rebuild_provider(&db, page_id, mid_generation);
         let llm: Arc<dyn LlmProvider> = provider.clone();
 
-        let outcome =
-            force_redistill_single(&db, Some(&llm), &PromptRegistry::default(), page_id, None)
-                .await
-                .unwrap();
+        let outcome = forced_refresh(&db, Some(&llm), &PromptRegistry::default(), page_id, None)
+            .await
+            .unwrap();
         let generations = provider.observed.lock().await.len();
         assert!(generations >= 1, "the provider ran and recreated the page");
 
@@ -5680,7 +5753,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         let provider = forced_rebuild_provider(&db, "page_forced_race", MidGeneration::HumanEdit);
         let llm: Arc<dyn LlmProvider> = provider.clone();
 
-        let outcome = force_redistill_single(
+        let outcome = forced_refresh(
             &db,
             Some(&llm),
             &PromptRegistry::default(),
@@ -5719,7 +5792,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         let provider = forced_rebuild_provider(&db, "page_forced_draft", MidGeneration::Observe);
         let llm: Arc<dyn LlmProvider> = provider.clone();
 
-        let err = force_redistill_single(
+        let err = forced_refresh(
             &db,
             Some(&llm),
             &PromptRegistry::default(),
@@ -5762,7 +5835,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         let provider = forced_rebuild_provider(&db, "page_forced_authored", MidGeneration::Observe);
         let llm: Arc<dyn LlmProvider> = provider.clone();
 
-        let outcome = force_redistill_single(
+        let outcome = forced_refresh(
             &db,
             Some(&llm),
             &PromptRegistry::default(),
@@ -5817,7 +5890,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         let provider =
             forced_rebuild_provider(&db, "page_fresh_blocked_authored", MidGeneration::Observe);
         let llm: Arc<dyn LlmProvider> = provider.clone();
-        let outcome = force_redistill_single(
+        let outcome = forced_refresh(
             &db,
             Some(&llm),
             &PromptRegistry::default(),
@@ -5885,7 +5958,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
             100_000,
         ));
         let llm: Arc<dyn LlmProvider> = provider.clone();
-        force_redistill_single(&db, Some(&llm), &PromptRegistry::default(), "launch", None)
+        forced_refresh(&db, Some(&llm), &PromptRegistry::default(), "launch", None)
             .await
             .unwrap();
         let prompt = provider.calls().join("\n");
@@ -5924,10 +5997,9 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         db.mark_page_basis("ours", "private", version, "test")
             .await
             .unwrap();
-        let outcome =
-            force_redistill_single(&db, Some(&llm), &PromptRegistry::default(), "ours", None)
-                .await
-                .unwrap();
+        let outcome = forced_refresh(&db, Some(&llm), &PromptRegistry::default(), "ours", None)
+            .await
+            .unwrap();
         assert!(!outcome.wrote && outcome.discard_reason.is_some());
     }
 
@@ -5989,7 +6061,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         let provider =
             forced_rebuild_provider(&db, "page_fresh_blocked_basis", MidGeneration::Observe);
         let llm: Arc<dyn LlmProvider> = provider.clone();
-        let outcome = force_redistill_single(
+        let outcome = forced_refresh(
             &db,
             Some(&llm),
             &PromptRegistry::default(),
@@ -6021,7 +6093,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         db.set_page_stale("page_fresh_blocked_basis", "source_updated")
             .await
             .unwrap();
-        let outcome = force_redistill_single(
+        let outcome = forced_refresh(
             &db,
             Some(&llm),
             &PromptRegistry::default(),
