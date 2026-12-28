@@ -901,7 +901,10 @@ async fn ux_chat_23_each_waiting_change_is_asked_and_answered_on_its_own() {
     assert!(!is_error(&reply), "{reply}");
     let said = text_of(&reply);
     assert!(said.contains("1 of 2: Left waiting."), "{said}");
-    assert!(said.contains("2 of 2: Changed."), "{said}");
+    assert!(
+        said.contains("2 of 2: Changed: the person said yes"),
+        "{said}"
+    );
     // The box would cut a skill, so it is counted and not asked about.
     assert!(
         said.contains("1 change still waits that can't be shown whole here."),
@@ -1045,7 +1048,10 @@ async fn ux_chat_23_what_could_not_be_checked_is_said() {
     let (reply, _) = go_through_waiting(&daemon, json!({}), vec![decline, yes()]).await;
     assert!(!is_error(&reply), "{reply}");
     let said = text_of(&reply);
-    assert!(said.contains("2 of 2: Changed."), "{said}");
+    assert!(
+        said.contains("2 of 2: Changed: the person said yes"),
+        "{said}"
+    );
     assert!(said.contains("could not check whether a skill"), "{said}");
     assert!(
         said.contains("could not check whether a rule review"),

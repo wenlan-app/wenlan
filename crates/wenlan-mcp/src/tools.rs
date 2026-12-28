@@ -5912,7 +5912,7 @@ impl WenlanMcpServer {
                  dismisses one when the person asks."
             )
         } else if count == 0 {
-            "0 pending review proposals. Nothing waits for the person. What Wenlan found and did \
+            "0 pending review proposals. Rule and skill changes may still wait: `ask_to_sync_rules` asks the person about them. What Wenlan found and did \
              not apply (entity_merge, vocab_promote, suggest_entity, dedup_merge, \
              cross_space_discovery, lint_repair_review) is listed only when action names it."
                 .to_string()
@@ -10092,7 +10092,7 @@ impl WenlanMcpServer {
         self.offer_team_skill_change_impl(params).await
     }
     #[tool(
-        description = "Ask the person, in this app, about each rule change and skill waiting for their yes, or only `id`. Also offers to sync page rules. Only the person answers, never you.",
+        description = "Call when the person asks what waits for them: opens a box here for each waiting rule change and skill (or only `id`) and says what waits elsewhere. Only the person answers.",
         annotations(
             title = "Ask about waiting rules and skills",
             read_only_hint = false,

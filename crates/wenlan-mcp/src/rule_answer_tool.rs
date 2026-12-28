@@ -100,12 +100,13 @@ const NOT_TURNED_ON: &str =
     "Wenlan could not turn it on, so nothing changed. Answer it on the Rules screen in the \
      Wenlan app, or in a terminal with `wenlan rules review`.";
 const NOT_REACHED: &str = "Wenlan could not be reached, so nothing changed.";
-pub(crate) const CHANGE_APPLIED: &str = "Changed. Your AI tools get the new rules.";
+pub(crate) const CHANGE_APPLIED: &str =
+    "Changed: the person said yes in the question box. Your AI tools get the new rules.";
 /// [`CHANGE_APPLIED`] or [`TURNED_ON`] on a team's host when the
 /// change rewrote a rule the team has a copy of: a yes in an AI tool never
 /// changes the team's Rules (UX-RULE-SHARE-1), and the way to change it.
 pub(crate) const CHANGE_APPLIED_TEAM_LEFT: &str =
-    "Changed. Your AI tools get the new rules. The team's copy of that rule was not changed: a \
+    "Changed: the person said yes in the question box. Your AI tools get the new rules. The team's copy of that rule was not changed: a \
      yes in an AI tool never changes the team's Rules. To change it too, share the rule again \
      in the Wenlan app, or in a terminal with `wenlan team rules share`.";
 pub(crate) const TURNED_ON_TEAM_LEFT: &str =
