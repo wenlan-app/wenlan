@@ -4713,17 +4713,20 @@ impl WenlanMcpServer {
         let body = wenlan_types::requests::SetDocumentSpaceRequest {
             space_name: space.clone(),
         };
-        // What it replaced goes first: left behind, it would read as current
-        // wherever the newer one is out of sight.
-        for id in save.replaced.iter().chain([&save.id]) {
-            let moved: Result<wenlan_types::responses::SuccessResponse, _> = self
-                .client
-                .post(&format!("/api/documents/{id}/space"), &body)
-                .await;
-            if let Err(error) = moved {
-                tracing::warn!("moving {id} to its Space failed: {error}");
-                return None;
-            }
+        // As it is now: the person may have filed or forgotten it since.
+        let client = self.session_client(None).await;
+        let now: Result<wenlan_types::responses::MemoryDetailResponse, _> =
+            client.get(&format!("/api/memory/{}/detail", save.id)).await;
+        let memory = now.ok()?.memory?;
+        if !crate::loose_saves::still_loose(&memory) {
+            return None;
+        }
+        let moved: Result<wenlan_types::responses::SuccessResponse, _> = client
+            .post_save(&format!("/api/documents/{}/space", save.id), &body)
+            .await;
+        if let Err(error) = moved {
+            tracing::warn!("moving {} to its Space failed: {error}", save.id);
+            return None;
         }
         Some(CallToolResult::success(vec![ContentBlock::text(format!(
             "Moved {} to Space {space}. No second copy was made, and the rest of it is as it was saved.",

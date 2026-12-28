@@ -138,6 +138,21 @@ async fn the_handoff_that_makes_a_space_names_what_was_saved_outside_it() {
             })))
             .mount(&mock)
             .await;
+        Mock::given(method("GET"))
+            .and(path("/api/memory/mem_loose/detail"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "memory": {
+                    "source_id": "mem_loose", "title": "Posters", "content": "",
+                    "summary": null, "memory_type": "fact", "space": null,
+                    "source_agent": "test-agent", "confidence": 0.7, "confirmed": false,
+                    "stability": "new", "pinned": false, "supersedes": null,
+                    "last_modified": 1, "chunk_count": 1, "is_recap": false,
+                    "enrichment_status": "raw", "supersede_mode": "hide",
+                    "access_count": 0, "version": 1, "pending_revision": false
+                }
+            })))
+            .mount(&mock)
+            .await;
         Mock::given(method("POST"))
             .and(path("/api/documents/mem_loose/space"))
             .and(body_json(serde_json::json!({ "space_name": "Zeewind" })))
