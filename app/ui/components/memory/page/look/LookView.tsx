@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import { getPageLookData, reportPageLookError, type LookData, type PageLook } from "../../../../lib/tauri";
-import { withLookImages } from "./lookImages";
+import { withLookFiles, withLookImages } from "./lookImages";
 import { LookFrame } from "./LookFrame";
 import { allowedSites, allowSites, declaredSites } from "./lookSites";
 import { loadingKey, loadingValue } from "./usePageLook";
@@ -32,9 +32,11 @@ export function LookView({ pageId, title, look, version, adjust, onFailed, onOpe
   onOpenPage?: (pageId: string) => void;
   onCheck?: (text: string, occurrence: number, done: boolean) => void;
 }) {
+  const declared = useMemo(() => declaredSites(look.html), [look.html]);
+  const offline = declared.length === 0;
   const query = useQuery({
-    queryKey: ["page-look-data", pageId, version],
-    queryFn: async () => withLookImages(await getPageLookData(pageId)),
+    queryKey: ["page-look-data", pageId, version, offline],
+    queryFn: async () => withLookFiles(await withLookImages(await getPageLookData(pageId)), offline),
     retry: false,
     staleTime: 0,
   });
@@ -55,7 +57,6 @@ export function LookView({ pageId, title, look, version, adjust, onFailed, onOpe
   // UX-LOOK-9: a look that names sites runs offline until the person allows
   // them once for this page.
   const { t } = useTranslation();
-  const declared = useMemo(() => declaredSites(look.html), [look.html]);
   const [allowed, setAllowed] = useState(() => ({ pageId, sites: allowedSites(pageId) }));
   const allowedHere = allowed.pageId === pageId ? allowed.sites : allowedSites(pageId);
   const [notNow, setNotNow] = useState<string | null>(null);

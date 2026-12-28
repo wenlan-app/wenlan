@@ -5485,6 +5485,8 @@ export interface LookData {
     links: { title: string; id: string | null }[];
     /** Pictures in the pages folder; `url` is filled in by the app (UX-LOOK-8). */
     images?: { src: string; alt: string; url?: string }[];
+    /** The original files the page names, filled in by the app (UX-LOOK-11). */
+    files?: { name: string; path: string; kind: PageFile["kind"]; state: PageFileState; said: string; url: string }[];
   };
   space: {
     name: string;

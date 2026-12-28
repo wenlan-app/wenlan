@@ -7,7 +7,8 @@
 
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { attachmentUrl, ATTACHMENTS_PREFIX } from "../../../../lib/pageAttachments";
-import { resolvePageEmbed, type LookData } from "../../../../lib/tauri";
+import { namesFiles } from "../../../../lib/materialCards";
+import { listPageFiles, resolvePageEmbed, showPageFile, type LookData } from "../../../../lib/tauri";
 
 /** Largest picture handed to a look. */
 export const LOOK_IMAGE_MAX_BYTES = 4 * 1024 * 1024;
@@ -50,21 +51,21 @@ function blobToDataUrl(blob: Blob): Promise<string> {
   });
 }
 
-/** `data` with each picture's `url` filled in, or empty when it cannot be. */
-export async function withLookImages(data: LookData, reader: LookImageReader = defaultReader): Promise<LookData> {
-  const images = data.page.images ?? [];
-  if (images.length === 0) return data;
+const urlSize = (url: string) => Math.floor(((url.length - url.indexOf(",") - 1) * 3) / 4);
+
+/** A data: URL for each picture in turn, empty when it cannot be shown or `room` is used up. */
+async function pictureUrls(places: (() => Promise<string | null>)[], fetchBlob: LookImageReader["fetchBlob"], room: number): Promise<string[]> {
   let total = 0;
   const urls: string[] = [];
   // One at a time, so the total cap holds and a page full of pictures does
   // not read them all at once.
-  for (const image of images) {
+  for (const place of places) {
     let url = "";
     try {
-      const located = await reader.locate(image.src, data.page.id);
+      const located = await place();
       if (located) {
-        const blob = await reader.fetchBlob(located);
-        if (blob.type.startsWith("image/") && blob.size <= LOOK_IMAGE_MAX_BYTES && total + blob.size <= LOOK_IMAGES_MAX_BYTES) {
+        const blob = await fetchBlob(located);
+        if (blob.type.startsWith("image/") && blob.size <= LOOK_IMAGE_MAX_BYTES && total + blob.size <= room) {
           const read = await blobToDataUrl(blob);
           if (LOOK_IMAGE_URL.test(read)) {
             url = read;
@@ -77,5 +78,54 @@ export async function withLookImages(data: LookData, reader: LookImageReader = d
     }
     urls.push(url);
   }
+  return urls;
+}
+
+/** `data` with each picture's `url` filled in, or empty when it cannot be. */
+export async function withLookImages(data: LookData, reader: LookImageReader = defaultReader): Promise<LookData> {
+  const images = data.page.images ?? [];
+  if (images.length === 0) return data;
+  const urls = await pictureUrls(images.map((image) => () => reader.locate(image.src, data.page.id)), reader.fetchBlob, LOOK_IMAGES_MAX_BYTES);
   return { ...data, page: { ...data.page, images: images.map((image, i) => ({ ...image, url: urls[i] })) } };
+}
+
+export interface LookFileReader {
+  list: typeof listPageFiles;
+  show: typeof showPageFile;
+  fetchBlob: LookImageReader["fetchBlob"];
+}
+
+const defaultFileReader: LookFileReader = {
+  list: (pageId) => listPageFiles(pageId),
+  show: async (pageId, path) => {
+    const place = await showPageFile(pageId, path);
+    return place && convertFileSrc(place);
+  },
+  fetchBlob: defaultReader.fetchBlob,
+};
+
+/**
+ * `data` with the original files the page names (UX-LOOK-11). `pictures` is
+ * false for a look that names sites: what is in a file must not get out there.
+ */
+export async function withLookFiles(data: LookData, pictures: boolean, reader: LookFileReader = defaultFileReader): Promise<LookData> {
+  if (!namesFiles(data.page.text)) return { ...data, page: { ...data.page, files: [] } };
+  const files = await reader.list(data.page.id).catch(() => []);
+  const used = (data.page.images ?? []).reduce((sum, image) => sum + (image.url ? urlSize(image.url) : 0), 0);
+  const shown = files.filter((file) => pictures && file.kind === "image" && (file.state === "ok" || file.state === "changed"));
+  const urls = await pictureUrls(shown.map((file) => () => reader.show(data.page.id, file.path)), reader.fetchBlob, LOOK_IMAGES_MAX_BYTES - used);
+  return {
+    ...data,
+    page: {
+      ...data.page,
+      files: files.map((file) => ({
+        name: file.card,
+        path: file.path,
+        kind: file.kind,
+        state: file.state,
+        said: file.said ?? "",
+        url: urls[shown.indexOf(file)] ?? "",
+      })),
+    },
+  };
 }
