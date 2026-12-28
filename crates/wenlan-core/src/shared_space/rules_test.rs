@@ -266,6 +266,20 @@ fn ux_sign_12_a_rule_kept_to_one_ai_tool_reaches_no_other_by_a_sync() {
         // Both did, or each had one of its own.
         ("new", "", "codexcli", "codexcli"),
         ("codexcli", "", "claudecode", "claudecode"),
+        ("codexcli", "", "claudecode, codexcli", ""),
+        // What either side added stays, and what either took out goes.
+        (
+            "codexcli",
+            "claudecode, codexcli",
+            "codexcli, geminicli",
+            "claudecode, codexcli, geminicli",
+        ),
+        (
+            "claudecode, codexcli",
+            "claudecode, codexcli, geminicli",
+            "codexcli",
+            "codexcli, geminicli",
+        ),
         (
             "new",
             "claudecode, codexcli",
@@ -278,6 +292,7 @@ fn ux_sign_12_a_rule_kept_to_one_ai_tool_reaches_no_other_by_a_sync() {
         assert_eq!(joined(base, other, one), want, "{base:?} {other:?} {one:?}");
     }
     assert_eq!(joined("new", "claudecode", "codexcli"), None);
+    assert_eq!(joined("", "claudecode", "codexcli"), None);
 
     // One computer keeps it to a tool while the other says when it applies.
     let dir = tempfile::tempdir().unwrap();

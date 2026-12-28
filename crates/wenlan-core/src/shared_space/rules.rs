@@ -21,9 +21,9 @@
 //!
 //! Edits made on two computers are put together ([`joined`]). Where both
 //! changed the same line, both lines stay: a rule is never dropped by a sync.
-//! Where both changed which AI tools a rule is for, it goes to the ones both
-//! allow; with none, each computer keeps its own until the person makes them
-//! the same.
+//! Which AI tools a rule is for is put together too ([`joined_tools`]); with
+//! no tool left, each computer keeps its own until the person makes them the
+//! same.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
@@ -378,8 +378,8 @@ fn is_heading(line: &str) -> bool {
 /// `theirs` with what `mine` changed since `base`, when both changed. Line by
 /// line where that is possible; otherwise a block taken out of `mine` leaves
 /// `theirs`, and a new one goes under the heading it has in `mine`. `None`
-/// when only the person can say what it should be: no AI tool may have what both
-/// sides say, or the two together are no rule Wenlan can keep.
+/// when only the person can say what it should be: the two sides leave no AI
+/// tool that may have it, or the two together are no rule Wenlan can keep.
 fn joined(part: &Part, base: &str, theirs: &str, mine: &str) -> Option<String> {
     if *part == Part::Undone {
         let all: BTreeSet<&str> = theirs.lines().chain(mine.lines()).collect();
@@ -399,20 +399,11 @@ fn joined(part: &Part, base: &str, theirs: &str, mine: &str) -> Option<String> {
         let (when, only) = header.split_once('\n').unwrap_or((header, ""));
         (when, only, text)
     };
-    let new = base.is_empty();
     let (base_when, base_only, base) = parted(base);
     let (when, only, theirs) = parted(theirs);
     let (my_when, my_only, mine) = parted(mine);
     let when = if when == base_when { my_when } else { when };
-    // Which AI tools get it is the person's to say, so a sync gives it to none
-    // that either side left out.
-    let only = if !new && my_only == base_only {
-        only.to_owned()
-    } else if !new && only == base_only {
-        my_only.to_owned()
-    } else {
-        for_both(only, my_only)?
-    };
+    let only = joined_tools(base_only, only, my_only)?;
     let text = joined_texts(base, theirs, mine);
     if text.trim().is_empty() {
         return Some(String::new());
@@ -423,17 +414,29 @@ fn joined(part: &Part, base: &str, theirs: &str, mine: &str) -> Option<String> {
         .map(|rule| rule.document())
 }
 
-/// The `Only:` line for the AI tools that both lines allow, where an empty one
-/// allows every tool. `None` when there is no such tool.
-fn for_both(one: &str, other: &str) -> Option<String> {
-    if one.is_empty() || other.is_empty() {
-        return Some(format!("{one}{other}"));
-    }
-    let tools = |line: &str| -> BTreeSet<String> {
-        let names = line.trim_start_matches("Only:").split(',');
-        names.map(|name| name.trim().to_owned()).collect()
+/// The `Only:` line for the AI tools a rule is for, where an empty line is
+/// every tool: the ones both sides have, and the ones either added to `base`.
+/// Which tools get a rule is the person's to say, so no other tool gets it.
+/// `None` when no tool is left.
+fn joined_tools(base: &str, one: &str, other: &str) -> Option<String> {
+    let tools = |line: &str| -> Option<BTreeSet<String>> {
+        let names = line.strip_prefix("Only:")?.split(',');
+        Some(names.map(|name| name.trim().to_owned()).collect())
     };
-    let both: Vec<String> = tools(one).intersection(&tools(other)).cloned().collect();
+    let both = match (tools(base), tools(one), tools(other)) {
+        (_, None, None) => return Some(String::new()),
+        // One side is for every tool; the other says which, unless it only
+        // added some itself.
+        (base, None, Some(some)) | (base, Some(some), None) => {
+            if base.is_some_and(|base| base.is_subset(&some)) {
+                return Some(String::new());
+            }
+            some
+        }
+        (None, Some(one), Some(other)) => &one & &other,
+        (Some(base), Some(one), Some(other)) => &(&one & &other) | &(&(&one | &other) - &base),
+    };
+    let both: Vec<String> = both.into_iter().collect();
     (!both.is_empty()).then(|| format!("Only: {}", both.join(", ")))
 }
 
