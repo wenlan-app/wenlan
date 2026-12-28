@@ -17474,7 +17474,7 @@ mod tests {
         assert!(text.contains("Space \"work\" (version 4)"), "{text}");
         assert!(text.contains("[2] mem_b"), "{text}");
         assert!(!text.contains("mem_a"), "{text}");
-        assert!(text.contains("next write_page"), "{text}");
+        assert!(text.contains("stay linked to the page"), "{text}");
 
         let refused = MockServer::start().await;
         Mock::given(method("POST"))
