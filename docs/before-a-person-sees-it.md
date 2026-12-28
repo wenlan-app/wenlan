@@ -59,7 +59,8 @@ in `docs/ux/spec.md` says otherwise, the spec wins.
   in one call, and record the outcome untold? Judge the design, not what the PR says.
 - Spec: open the rule the PR names in `docs/ux/spec.md` and run its check yourself. Is it
   the rule this change serves, does the finished thing do what it says, and is every
-  other rule the change made untrue corrected?
+  other rule the change made untrue corrected? If it says "Spec: none", can a person or
+  their AI tool really see no difference?
 - Help (don't force): can someone who works another way still use this? Try it with one
   step skipped, in another order, and with the person's own layout or folders. Can they
   change or undo the result by hand where they see it, are their own words and layout

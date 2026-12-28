@@ -10,7 +10,7 @@
 keys, memory-private, confirm-in-tool, first-day, real-answers, page-catches-up, weak-source, page-back, team-page, opens-again, ways-out), or "none" for internal work. The nightly check
 reports each line; a line this PR breaks shows there.
 For a change to a screen, its words, the CLI, an AI tool or a skill also name the rule in docs/ux/spec.md and the check that proves it:
-  Spec: `UX-CHAT-28`, checked by `ux_chat_28_one_result`
+  Spec: `UX-AREA-0`, checked by `ux_area_0_what_it_shows`
 No rule covers it? Write it in docs/ux/spec.md in this PR. Only if nobody can see a change: "Spec: none, why". -->
 
 ## Person and agent

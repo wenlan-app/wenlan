@@ -18,8 +18,9 @@ others have it. **Promises:** `set-once`, `by-itself`, `go-back`.
 6. A key is never copied between tools.
 7. A change to a rule or skill you already have that could run a command, or
    hides text, waits for your yes.
-8. A yes is given in the AI tool's chat, and that is the only step. The question
-   shows its yes and no together, and the result is told once.
+8. A yes is given in the AI tool's chat, and that is the only step, apart from the
+   exceptions proposed in `UX-CHAT-26`. The question shows its yes and no
+   together, and the result is told once.
 
 Rules in full: [UX-SKILL](../ux/spec.md#ai-tools-follow-how-you-work),
 [UX-CHAT-26 to 28](../ux/spec.md#while-you-chat-in-your-own-ai-tool).
@@ -41,7 +42,7 @@ Rules in full: [UX-SKILL](../ux/spec.md#ai-tools-follow-how-you-work),
 | 11 | You look at your rules and skills | Each says who set it, and no rule comes from an AI's own page | nightly `layer-who`, nightly `your-words` |
 | 12 | A server's settings hold a key | The key stays in that tool, and only references are shared | test `ux_skill_27_rulesync_share_leaves_literal_keys_on_yes_and_shares_references`, nightly `keys` |
 | 13 | An AI tool proposes a rule change and a new skill longer than its question box, and you say yes to both in the chat | Both are in every tool; you ran no command and opened nothing in Wenlan (`UX-CHAT-26`) | Not checked |
-| 14 | You press the button that stands out before choosing an answer | Nothing is turned down or let through (`UX-CHAT-27`) | Not checked |
+| 14 | A question comes up and you press the button that stands out | It does what the question says it does; in a terminal, Enter leaves the change waiting (`UX-CHAT-27`) | Not checked |
 
 ## Where it falls short today
 

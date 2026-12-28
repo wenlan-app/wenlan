@@ -10,6 +10,9 @@ How to change it:
 
 - Only Qi-Xuan changes what a rule says. An agent may flip `planned` to
   `shipped` in the same change that adds the rule's test.
+- An agent writes down what Qi-Xuan settled, as `planned`, with their words. What
+  they did not say is marked "Proposed by the agents, not yet confirmed by
+  Qi-Xuan". An agent never makes up a quote.
 - The text wins over the design boards. Boards illustrate; they do not decide.
 - A change that alters what the app shows needs real screenshots and Qi-Xuan's
   OK before merge.
@@ -1437,40 +1440,48 @@ and wait for evidence that people need them.
 - **UX-CHAT-26** `planned` Whatever waits for your yes is answered in the chat
   of the AI tool that asked, and that answer is the only step: no command to run
   and no screen in Wenlan to open afterwards. It holds for a page, a rule, a
-  skill, a rule file, a memory on hold and the offer to keep rules in sync,
-  short or long, and for something that was already waiting. A change too long
-  for the question box says so, with its size and where to read all of it;
-  reading there is your choice, and the answer still counts in the chat. It
-  comes first to Claude Code's command line and the Claude app's Code tab. Wenlan
-  and the terminal keep the same questions, as a second way.
-  Only you answer: an AI tool never gives the yes (UX-CHAT-17).
-  Proposed by the agents, not yet confirmed by Qi-Xuan: still answered in Wenlan
-  are deleting for good, saved keys, sign-in, web and team access, and anything
-  that runs code. Until this ships, UX-CHAT-19, 20 and 21 say what waits in
-  Wenlan instead.
+  skill, a rule file, a memory on hold and the offer to keep rules in sync, and
+  for one that was already waiting. Only you answer: an AI tool never gives the
+  yes (UX-CHAT-17).
+  Proposed by the agents, not yet confirmed by Qi-Xuan: (1) still answered in
+  Wenlan are deleting for good, saved keys, sign-in, web and team access, and
+  anything that runs code; (2) a change too long for the question box says so,
+  with its size, what it takes out and where to read all of it, and a yes in the
+  chat then counts for all of it (today UX-CHAT-19 never asks about what the box
+  hides); (3) it comes first to Claude Code's command line and the Claude app's
+  Code tab, and Wenlan and the terminal keep the same questions as a second way.
+  Until this ships, what UX-WHO-2 and UX-CHAT-17, 19, 20 and 21 leave to Wenlan
+  stays there; the change that ships it corrects them.
   Check: on a test library, in Claude Code's command line and again in the
-  Code tab, have the AI tool propose one of each kind, one of them longer than
-  the box, and say yes in the chat to each. Each change is in place, and nothing
-  else was typed or opened. Test to write:
+  Code tab, have the AI tool propose a change to a locked page, a rule, a skill
+  longer than the box, a rule file and a memory on hold, and turn on the sync
+  offer; leave one waiting, open a new chat and ask what is waiting. Say yes in
+  the chat to each. Each change is in place, and nothing else was typed or
+  opened. Test to write:
   `ux_chat_26_a_yes_in_the_chat_is_the_only_step_for_every_kind`.
   原文：Qi-Xuan 2026-12-28（"we could just say and approve the changes here, and
   I don't need to do another round of reviewer, like running commands or in the
   app UI"; "that includes the skills rule and everything, should be able to be
   approved here"）。
-- **UX-CHAT-27** `planned` A question in the chat shows its yes and its no side by
-  side, with nothing to open first. Each button or choice says what it does, and
-  the button that stands out never sends a no you did not pick: either it is the
-  yes, or it can't be pressed until you have chosen. Enter pressed as
-  the question comes up never sends a yes. Several changes are listed one under the other, each with "Was:" and
-  "Now:", never run together in one sentence. If an AI tool's own box can't do
-  this, the question is put another way in that chat. The exact buttons and wording are
-  proposed: Qi-Xuan has not seen the new question yet. This replaces the answer
-  that starts on "Not now" in UX-CHAT-19 once it ships.
-  Check: propose two changes to a locked page, take a picture of the question in
-  Claude Code's command line and in the Code tab, and press the button that
-  stands out without choosing. Yes and no are both in the picture, both changes
-  stand on lines of their own, and the press answered nothing by surprise. Test to
-  write: `ux_chat_27_yes_and_no_are_both_in_view_and_nothing_is_picked_for_you`.
+- **UX-CHAT-27** `planned` A question in the chat never hides its yes, and the
+  button that stands out never means no by surprise. Yes and no are both in view
+  with nothing to open, and the question says what each one does.
+  Proposed by the agents, not yet confirmed by Qi-Xuan, who has not seen the new
+  question: in an app the button that stands out is the yes, or can't be pressed
+  until you have chosen. In a terminal, where one choice is always highlighted, it
+  starts on the no, so a stray Enter never says yes, and that no only leaves the
+  change waiting. The box's own button names can't be changed, so the last line of
+  the question says what they do. Each change stands on a line of its own ("old →
+  new", or "Was:" and "Now:" when that is too wide). Once this ships it replaces
+  the closed list that starts on "Not now", "Leave it waiting" or "Later" in every
+  box (UX-CHAT-19).
+  Check: propose two changes to a locked page and take a picture of the question
+  in Claude Code's command line and in the Code tab: yes and no are both in it, and
+  each change has its own line. In the terminal, press Enter as it opens: nothing
+  changes and it still waits. In the Code tab, press the button that stands out: it
+  does what the question's last line says, or can't be pressed, and no "no" is
+  recorded. Test to write:
+  `ux_chat_27_yes_and_no_are_both_in_view_and_nothing_is_picked_for_you`.
   原文：Qi-Xuan 2026-12-28（on a picture of the Code tab's box, where "Not now"
   was picked beforehand, the yes sat in a closed list and Submit meant no:
   "What u think about the uiux"; "Probably not"）。
@@ -1479,19 +1490,22 @@ and wait for evidence that people need them.
   card, the card is the result: the AI's own reply adds no second link and does
   not say again what changed. Where it shows no card, the reply says it, once.
   A link that would open nothing there is not shown. A long change never makes
-  the card long: it shows at most two changes, a long sentence cut to the words
-  around what changed, then a count ("and 6 more changes"), and Undo. When most
-  of the page is new it shows only the counts ("9 sentences changed, 2 added")
-  and Undo. This narrows UX-CHAT-22,
-  whose receipt and card each carry the link.
-  Check: change a page from Claude Code's command line and from the Code tab, and
-  press every link shown. There is one, and the page opens. Then do it with 2
-  changes, with 8, and with most of a page rewritten: no card is longer than the
-  one with 8. Test to write:
+  the card long: it shows at most two changes, then a count ("and 6 more
+  changes"), and Undo where that change has one (UX-CLI-19).
+  Proposed by the agents, not yet confirmed by Qi-Xuan: a long sentence is cut to
+  the words around what changed; when most of the page is new, only the counts show
+  ("9 sentences changed, 2 added"); and where Wenlan can't tell whether a card was
+  shown, the reply keeps its link, because none is worse than two.
+  This narrows UX-CHAT-22, whose receipt and card each carry the link, and on a
+  card the "Took out: …" lines of UX-CHAT-19, which count as changes.
+  Check: from Claude Code's command line and from the Code tab, change a page in 2
+  places, in 8, and rewrite most of it. Press every link: there is one, and the page
+  opens. With 8, the card shows exactly two changes, "and 6 more changes" and Undo.
+  Beside a card, the reply lists no change. Test to write:
   `ux_chat_28_one_result_with_one_link_that_opens`.
   原文：Qi-Xuan 2026-12-28（"there's some duplicated open the page link down
-  there … when I click the page … nothing open things up. … It's a bad UI UX."; "I'm just afraid if the change is
-  too much, then it becomes really long", then "Sounds good"）。
+  there … when I click the page … nothing open things up. … It's a bad UI UX.";
+  "I'm just afraid if the change is too much, then it becomes really long"）。
 
 ## The big map
 
