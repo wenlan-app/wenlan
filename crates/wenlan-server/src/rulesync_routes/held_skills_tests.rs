@@ -962,7 +962,8 @@ fn held_skills_lists_all_three_stores_deduped_by_name() {
     assert_eq!(summaries[2].store, HeldSkillStore::Saved);
     assert!(summaries[2].reason.is_some());
     let both = &skills[0].summary;
-    assert_eq!(both.description.as_deref(), Some("Personal"));
+    // Read with the text saved since, the copy the tools get.
+    assert_eq!(both.description.as_deref(), Some("Saved"));
     assert_eq!(both.scope, HeldSkillScope::Every);
     assert_eq!(
         skills[2].summary.scope,

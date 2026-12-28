@@ -355,6 +355,14 @@ fn held_and_key_like(
     let mut candidates: Vec<(String, HeldSkillStore, HeldSkillScope, SkillFiles, bool)> =
         Vec::new();
     let saved_names: BTreeSet<String> = saved.iter().map(|(name, ..)| name.clone()).collect();
+    // The text saved in Wenlan since, by name: the copy the tools get. A
+    // skill that was brought in is read with it, not with its first text.
+    let mut saved_files: BTreeMap<String, SkillFiles> = BTreeMap::new();
+    for (name, _, files) in &saved {
+        saved_files
+            .entry(name.clone())
+            .or_insert_with(|| files.clone());
+    }
     let saved: Vec<_> = saved
         .into_iter()
         .map(|(name, scope, files)| (name, HeldSkillStore::Saved, scope, files, false))
@@ -450,7 +458,9 @@ fn held_and_key_like(
                 HeldSkillStore::Personal
             },
             scope,
-            skill.files.clone(),
+            saved_files
+                .remove(&name)
+                .unwrap_or_else(|| skill.files.clone()),
             adopted_wenlan_copy(skill).is_some(),
         ));
     }
@@ -726,7 +736,7 @@ fn listed_version(bytes: &BTreeMap<String, Vec<u8>>) -> String {
 }
 
 /// The version `read_skill` shows for these files.
-pub(super) fn files_version(files: &SkillFiles) -> String {
+pub(crate) fn files_version(files: &SkillFiles) -> String {
     let bytes: BTreeMap<String, Vec<u8>> = files
         .iter()
         .filter_map(|(path, bytes)| listed_path(path).map(|path| (path, bytes.clone())))

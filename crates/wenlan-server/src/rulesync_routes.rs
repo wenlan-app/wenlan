@@ -62,7 +62,7 @@ use crate::state::SharedState;
 mod auto_share_retry;
 mod displaced;
 mod held_skills;
-pub(crate) use held_skills::{held_for_team, TeamHeld};
+pub(crate) use held_skills::{files_version, held_for_team, TeamHeld};
 mod key_shares;
 mod new_tool_skills;
 mod personal_files;

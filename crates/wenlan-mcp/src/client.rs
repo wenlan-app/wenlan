@@ -844,6 +844,7 @@ pub(crate) fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
         || wenlan_types::team::team_choice::is_fixed(&reason)
         || wenlan_types::ai_memory_import::is_fixed_refusal(&reason)
         || reason == wenlan_types::steep::SENTENCE_CHECK_OTHER_READER
+        || reason == wenlan_types::rulesync_skill::SKILL_CHANGED_SINCE_READ
     {
         return Some(reason);
     }

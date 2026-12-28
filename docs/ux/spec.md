@@ -5107,7 +5107,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   versions, drafted on the skill as it was, are dropped, and the
   "updated · Undo" line's Undo puts back the text from before both
   (2026-12-12, product intent: copies that differ, the newest wins, told
-  after with Undo). For a new skill, when the newest is not plain, or when a
+  after with Undo). An AI tool on this computer that read the skill before
+  another tool changed it is refused and told to read it again, so its save
+  carries both changes instead of dropping one unseen. For a new skill, when the newest is not plain, or when a
   version is a tool's own copy rather than an AI tool's save, they are
   one question that says another AI tool saved a different version: the card
   shows the newest, keeps the other version on the card (See changes in the
@@ -5191,6 +5193,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   without answer buttons. Older records without saved text show the line alone.
   Tests named `ux_skill_50_*`, including
   `ux_skill_50_an_outdated_suggestion_is_set_aside_and_told_once` and
+  `ux_skill_50_a_save_on_an_older_copy_never_drops_a_newer_change`,
   `ux_skill_50_a_suggestion_still_accepted_with_base_changed_keeps_waiting`,
   `UX-SKILL-50: the opened skill shows dated set-aside suggestions and read-only changes`,
   and `UX-SKILL-50: an outdated suggestion set aside is told once`.

@@ -872,6 +872,8 @@ pub struct WenlanMcpServer {
     startup_rules: Option<String>,
     /// The shared working rules as this AI tool knows them (local stdio).
     shared_rules_known: personal_rule_tools::SharedRulesKnown,
+    /// Each skill's version as this AI tool last saw it (local stdio).
+    skills_known: std::sync::Arc<std::sync::Mutex<std::collections::BTreeMap<String, String>>>,
 }
 
 // ===== Parameter Structs =====
@@ -4231,9 +4233,13 @@ impl WenlanMcpServer {
             scope,
         };
         let result: SaveSkillResult = try_call!(
-            self.client.post("/api/skills/registry/save", &request),
+            self.client
+                .post(&self.save_skill_path(&request.name), &request),
             "save_skill"
         );
+        if matches!(result, SaveSkillResult::Saved { .. }) {
+            self.knows_saved_skill(&request.name).await;
+        }
         if !matches!(
             result,
             SaveSkillResult::Proposed { .. } | SaveSkillResult::Saved { .. }
@@ -8803,6 +8809,7 @@ impl WenlanMcpServer {
             team_library: None,
             startup_rules: None,
             shared_rules_known: Default::default(),
+            skills_known: Default::default(),
         }
     }
 
@@ -9762,6 +9769,9 @@ impl WenlanMcpServer {
                 };
                 if let Some(answer) = self.ask_about_proposed_skill(&peer, &proposal.id).await {
                     saved = answer == Ok(rule_answer_tool::SKILL_SAVED);
+                    if saved {
+                        self.knows_saved_skill(&skill_name).await;
+                    }
                     let (Ok(words) | Err(words)) = answer;
                     tell_the_answer(&mut result, words, saved);
                 } else {

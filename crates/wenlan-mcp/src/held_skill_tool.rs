@@ -230,11 +230,61 @@ impl WenlanMcpServer {
             .post::<_, HeldSkillRead>("/api/rules/personal/skills/read", &request)
             .await
         {
-            Ok(read) => query_success(read),
-            Err(error) => Ok(CallToolResult::error(vec![
-                rmcp::model::ContentBlock::text(refusal_text(error)),
-            ])),
+            Ok(read) => {
+                // Only SKILL.md shows the text a save sends back: reading a
+                // file beside it does not make an older SKILL.md current.
+                if !web && read.file == "SKILL.md" {
+                    self.knows_skill(&request.name, Some(read.version.clone()));
+                }
+                query_success(read)
+            }
+            Err(error) => {
+                if !web && request.file.is_none() {
+                    self.knows_skill(&request.name, None);
+                }
+                Ok(CallToolResult::error(vec![
+                    rmcp::model::ContentBlock::text(refusal_text(error)),
+                ]))
+            }
         }
+    }
+
+    /// The version of a skill this AI tool last saw, so a save on an older
+    /// text than Wenlan's is refused instead of dropping what is newer.
+    fn knows_skill(&self, name: &str, version: Option<String>) {
+        let mut known = self
+            .skills_known
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        match version.filter(|version| !version.is_empty()) {
+            Some(version) => known.insert(name.to_owned(), version),
+            None => known.remove(name),
+        };
+    }
+
+    /// Where a save goes, with the version this AI tool read.
+    pub(super) fn save_skill_path(&self, name: &str) -> String {
+        let known = self
+            .skills_known
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        match known.get(name) {
+            Some(version) => format!("/api/skills/registry/save?read_version={version}"),
+            None => "/api/skills/registry/save".to_owned(),
+        }
+    }
+
+    /// After its own save the AI tool knows the text it sent.
+    pub(super) async fn knows_saved_skill(&self, name: &str) {
+        let request = HeldSkillReadRequest {
+            name: name.to_owned(),
+            file: None,
+        };
+        let read = self
+            .client
+            .post::<_, HeldSkillRead>("/api/rules/personal/skills/read", &request)
+            .await;
+        self.knows_skill(name, read.ok().map(|read| read.version));
     }
 }
 

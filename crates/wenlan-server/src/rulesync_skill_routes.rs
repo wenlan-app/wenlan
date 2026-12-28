@@ -25,11 +25,11 @@ use wenlan_types::personal_rules::WebSuggestionStatus;
 use wenlan_types::rulesync::RulesSetupCode as Code;
 use wenlan_types::rulesync::RulesSyncReport;
 use wenlan_types::rulesync_skill::{
-    SaveSkillRequest, SaveSkillResult, SavedSkillScope, SavedSkillTool, SkillDeliveryChange,
-    SkillDeliveryFile, SkillDeliveryPreview, SkillPermissionChange, SkillProposal,
-    SkillProposalChanges, SkillProposalOrigin, SkillProposalsResponse, SkillReviewAction,
-    SkillReviewRequest, WithdrawSkillsRequest, WithdrawSkillsResponse, PENDING_SKILLS_COMMAND,
-    SKILL_UNCHANGED,
+    SaveSkillQuery, SaveSkillRequest, SaveSkillResult, SavedSkillScope, SavedSkillTool,
+    SkillDeliveryChange, SkillDeliveryFile, SkillDeliveryPreview, SkillPermissionChange,
+    SkillProposal, SkillProposalChanges, SkillProposalOrigin, SkillProposalsResponse,
+    SkillReviewAction, SkillReviewRequest, WithdrawSkillsRequest, WithdrawSkillsResponse,
+    PENDING_SKILLS_COMMAND, SKILL_CHANGED_SINCE_READ, SKILL_UNCHANGED,
 };
 use wenlan_types::skill_registry::{InstalledSkill, InstalledSkillRow, Scope, Verdict};
 
@@ -136,12 +136,20 @@ fn submitter(headers: &HeaderMap) -> Result<Submitter, ServerError> {
 
 async fn save_skill(
     headers: HeaderMap,
+    axum::extract::Query(query): axum::extract::Query<SaveSkillQuery>,
     Json(request): Json<SaveSkillRequest>,
 ) -> Result<Json<SaveSkillResult>, ServerError> {
     require_personal_scope(&headers)?;
     let caller = submitter(&headers)?;
-    work_on_disk(move || save_skill_on(&Setup::system().map_err(validation)?, caller, request))
-        .await
+    work_on_disk(move || {
+        save_skill_on(
+            &Setup::system().map_err(validation)?,
+            caller,
+            request,
+            query.read_version.as_deref(),
+        )
+    })
+    .await
 }
 
 /// The save behind `save_skill`, on any setup.
@@ -149,6 +157,7 @@ pub(crate) fn save_skill_on(
     setup: &Setup,
     caller: Submitter,
     request: SaveSkillRequest,
+    read_version: Option<&str>,
 ) -> Result<SaveSkillResult, ServerError> {
     let files = skills::uploaded_files(&request).map_err(validation)?;
     let lock = setup.lock().map_err(failed_store)?;
@@ -174,6 +183,9 @@ pub(crate) fn save_skill_on(
             saved(request.name, unchanged)
         }
         Submitter::Agent(agent) => {
+            if read_version.is_some_and(|read| store.state.changed_since(read, &request, &files)) {
+                return Err(conflict(anyhow::anyhow!(SKILL_CHANGED_SINCE_READ)));
+            }
             // The same skill under another name is the one already
             // there: no second card for it (UX-SKILL-50).
             if let Some(same) = store.state.same_skill_elsewhere(&request.name, &files) {
@@ -2286,6 +2298,25 @@ impl SkillState<Vec<u8>> {
             .keys()
             .filter(|id| !self.quiet.contains(*id))
             .count()
+    }
+
+    /// Whether the saved skill is neither what the AI tool read (`read`) nor
+    /// what it sends, so its save would take out a change it never saw.
+    fn changed_since(&self, read: &str, request: &SaveSkillRequest, sent: &SkillFiles) -> bool {
+        use crate::rulesync_routes::files_version;
+        let Some(kept) = self.kept.get(&request.name) else {
+            return false;
+        };
+        let now: Vec<String> = kept
+            .shared
+            .iter()
+            .chain(kept.tools.values())
+            .map(files_version)
+            .collect();
+        !now.is_empty()
+            && !now
+                .iter()
+                .any(|now| now == read || *now == files_version(sent))
     }
 
     /// A card as the person sees it. A web app's card also shows what it

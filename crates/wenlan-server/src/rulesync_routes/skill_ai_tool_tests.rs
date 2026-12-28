@@ -237,6 +237,7 @@ fn ux_chat_20_ai_tool_answer_is_refused_unless_it_is_the_skill_shown() {
             &fixture.setup,
             Submitter::Agent("codex".into()),
             request(BODY, &[]),
+            None,
         )
         .unwrap()
     };
@@ -248,6 +249,36 @@ fn ux_chat_20_ai_tool_answer_is_refused_unless_it_is_the_skill_shown() {
     };
     assert!(outdated(save()));
     assert!(!outdated(save()));
+}
+
+/// UX-SKILL-50: an AI tool sends a skill's whole text. One that read it
+/// before another tool's change is told to read it again, so that change stays.
+#[test]
+fn ux_skill_50_a_save_on_an_older_copy_never_drops_a_newer_change() {
+    let fixture = skill_fixture();
+    let files =
+        |body: &str| wenlan_core::rulesync_skill::uploaded_files(&request(body, &[])).unwrap();
+    let kept = |body: &str| super::held_skills::files_version(&files(body));
+    keep_for_test(&fixture.setup, NAME, SavedSkillScope::Shared, files(PLAIN)).unwrap();
+    let save = |body: &str, read: &str| {
+        save_skill_on(
+            &fixture.setup,
+            Submitter::Agent("codex".into()),
+            request(body, &[]),
+            Some(read),
+        )
+    };
+    // Another tool changed it after this one read `BODY`.
+    let refused = save("Push at once.\n", &kept(BODY)).unwrap_err();
+    assert!(
+        refused
+            .to_string()
+            .contains(wenlan_types::rulesync_skill::SKILL_CHANGED_SINCE_READ),
+        "{refused}"
+    );
+    // On today's text, or with today's text, it goes on.
+    save(PLAIN, &kept(BODY)).unwrap();
+    save("Push at once.\n", &kept(PLAIN)).unwrap();
 }
 
 /// UX-CHAT-20: a script or other file that is not Markdown, a change too
