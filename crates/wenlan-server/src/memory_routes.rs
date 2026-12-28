@@ -1252,21 +1252,25 @@ async fn handle_store_memory_inner(
     warnings.extend(wenlan_core::privacy::cut_out_notice(&doc_content_for_log));
 
     // Two AI tools read one fact and each corrected it: both answers stand.
-    if !pending_revision {
-        for newer in &replaced_already {
-            let words = newer.content.split_whitespace().collect::<Vec<_>>();
-            let mut short: String = words.join(" ").chars().take(200).collect();
-            if short.len() < words.join(" ").len() {
-                short.push('…');
-            }
-            warnings.push(format!(
-                "{} had already been replaced by {} (\"{short}\"), so that one and this one now \
-                 both stand. If they disagree, ask the person which is right and forget the \
-                 other; if both are true, leave them.",
-                final_supersedes_for_warning.as_deref().unwrap_or_default(),
-                newer.source_id
-            ));
+    // Only this one may be forgotten: the other one's own replaced fact would
+    // come back if that were.
+    for newer in &replaced_already {
+        let words = newer
+            .content
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut short: String = words.chars().take(200).collect();
+        if short.len() < words.len() {
+            short.push('…');
         }
+        let newer = &newer.source_id;
+        warnings.push(format!(
+            "{} had already been replaced by {newer} (\"{short}\"), so that one and this one both \
+             stand. If they disagree, ask the person which is right, and forget this one; if this \
+             one was right, save it again with supersedes={newer}. If both are true, leave them.",
+            final_supersedes_for_warning.as_deref().unwrap_or_default(),
+        ));
     }
 
     if pending_revision {
