@@ -377,3 +377,15 @@ it("still opens the ordinary page when the tab was put away in the middle of a w
   expect(onPublished).toHaveBeenCalledTimes(1);
   expect(takePageHandover(id)).toMatchObject({ document: "Sow peas 中 and more", base: { version: 3 } });
 });
+
+it("does not give AI tools a half-written rule", async () => {
+  const { body, view } = await renderEditor(null, "Rules");
+  vi.useFakeTimers();
+  typeTitle("Writing");
+  body.focus();
+  act(() => replaceDocument(view, "- Never use"));
+  await pause();
+  await pause();
+  expect(createPageDraft).toHaveBeenCalled();
+  expect(publishPageDraft).not.toHaveBeenCalled();
+});
