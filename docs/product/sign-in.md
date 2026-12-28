@@ -96,9 +96,9 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
 - Rules from another computer wait while a tool's rule file here has an edit you
   have not answered. A set of rules with something that looks like a key stays
   on its computer, and Wenlan does not say so yet.
-- A rule you keep to one AI tool on one computer, and to another or to every one
-  on the other, stays different on the two until you make them the same. Wenlan
-  does not say so yet.
+- A rule you keep to one AI tool on one computer, and to another one on the
+  other, stays different on the two until you make them the same. Wenlan does
+  not say so yet.
 - Rules from pages come from the library's main computer once it has written
   rules there. If its rules are then turned off, the others still wait for it;
   before it has written any, each adds them by itself.

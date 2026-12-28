@@ -237,64 +237,92 @@ fn a_rule_read_when_needed_that_two_computers_changed_comes_to_rest() {
     assert!(text.contains("the Mac") && text.contains("the PC") && !text.contains("PY"));
 }
 
+/// `When: Now`, and `Only:` these tools.
+fn rule_for(tools: &str, text: &str) -> String {
+    let only = if tools.is_empty() {
+        String::new()
+    } else {
+        format!("Only: {tools}\n")
+    };
+    format!("When: Now\n{only}\n{text}\n")
+}
+
 #[test]
 fn ux_sign_12_a_rule_kept_to_one_ai_tool_reaches_no_other_by_a_sync() {
-    const ALL: &str = "When: Now\n\nPX.\n";
-    const CODEX: &str = "When: Now\nOnly: codexcli\n\nPX.\n";
-    const CLAUDE: &str = "When: Now\nOnly: claudecode\n\nPY.\n";
-    let x = when("x");
-    let two = |dir: &Path| (Computer::new(dir, "mac"), Computer::new(dir, "pc"));
+    let joined = |base: &str, theirs: &str, mine: &str| {
+        let base = if base == "new" {
+            String::new()
+        } else {
+            rule_for(base, "PX.")
+        };
+        let text = |tools| rule_for(tools, "PX.");
+        super::joined(&when("x"), &base, &text(theirs), &text(mine))
+    };
+    for (base, one, other, both) in [
+        // One side changed it, also to more tools.
+        ("", "", "codexcli", "codexcli"),
+        ("codexcli", "codexcli", "", ""),
+        ("codexcli", "codexcli", "claudecode", "claudecode"),
+        // Both did, or each had one of its own.
+        ("new", "", "codexcli", "codexcli"),
+        ("codexcli", "", "claudecode", "claudecode"),
+        (
+            "new",
+            "claudecode, codexcli",
+            "codexcli, geminicli",
+            "codexcli",
+        ),
+    ] {
+        let want = Some(rule_for(both, "PX."));
+        assert_eq!(joined(base, one, other), want, "{base:?} {one:?} {other:?}");
+        assert_eq!(joined(base, other, one), want, "{base:?} {other:?} {one:?}");
+    }
+    assert_eq!(joined("new", "claudecode", "codexcli"), None);
 
     // One computer keeps it to a tool while the other says when it applies.
     let dir = tempfile::tempdir().unwrap();
-    let (mut mac, mut pc) = two(dir.path());
-    mac.set(x.clone(), ALL);
+    let mut mac = Computer::new(dir.path(), "mac");
+    let mut pc = Computer::new(dir.path(), "pc");
+    mac.set(when("x"), &rule_for("", "PX."));
     settle(&mut mac, &mut pc);
-    mac.set(x.clone(), CODEX);
-    pc.set(x.clone(), "When: Later\n\nPX.\n");
+    mac.set(when("x"), &rule_for("codexcli", "PX."));
+    pc.set(when("x"), "When: Later\n\nPX.\n");
     pc.sync();
     settle(&mut mac, &mut pc);
-    assert_eq!(pc.rules[&x], "When: Later\nOnly: codexcli\n\nPX.\n");
+    assert_eq!(pc.rules[&when("x")], "When: Later\nOnly: codexcli\n\nPX.\n");
+}
 
-    // Each had one of its own, or both changed who it is for: each keeps its
-    // own, whichever came first, until the person makes them the same.
-    for (start, at_once) in [("", false), ("", true), (ALL, false), (ALL, true)] {
-        for theirs in [ALL, CLAUDE] {
-            if theirs == start {
-                continue;
-            }
-            let dir = tempfile::tempdir().unwrap();
-            let (mut mac, mut pc) = two(dir.path());
-            if !start.is_empty() {
-                mac.set(x.clone(), start);
-                settle(&mut mac, &mut pc);
-            }
-            mac.set(x.clone(), CODEX);
-            pc.set(x.clone(), theirs);
-            if at_once {
-                // The Mac's version arrives only after the PC wrote its own.
-                let before = all_files(dir.path());
-                mac.sync();
-                let now = all_files(dir.path());
-                let new = now.iter().find(|file| !before.contains(file)).unwrap();
-                let (new, away) = (dir.path().join(new), dir.path().join("away"));
-                std::fs::rename(&new, &away).unwrap();
-                pc.sync();
-                std::fs::rename(&away, &new).unwrap();
-            }
-            for _ in 0..3 {
-                pc.sync();
-                mac.sync();
-            }
-            let written = files(dir.path());
-            assert!(mac.look().is_empty() && pc.look().is_empty());
-            assert_eq!(files(dir.path()), written, "a quiet pass writes nothing");
-            assert_eq!((&*mac.rules[&x], &*pc.rules[&x]), (CODEX, theirs));
-
-            pc.set(x.clone(), CODEX);
-            settle(&mut mac, &mut pc);
-            assert_eq!(mac.rules[&x], CODEX, "{start:?} {at_once} {theirs:?}");
+#[test]
+fn a_rule_for_no_ai_tool_in_common_stays_apart_until_the_person_edits_it() {
+    let (codex, claude) = (rule_for("codexcli", "PX."), rule_for("claudecode", "PY."));
+    for at_once in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut mac = Computer::new(dir.path(), "mac");
+        let mut pc = Computer::new(dir.path(), "pc");
+        mac.set(when("x"), &codex);
+        pc.set(when("x"), &claude);
+        if at_once {
+            // The Mac's version arrives only after the PC wrote its own.
+            mac.sync();
+            let new = dir.path().join(&all_files(dir.path())[0]);
+            let away = dir.path().join("away");
+            std::fs::rename(&new, &away).unwrap();
+            pc.sync();
+            std::fs::rename(&away, &new).unwrap();
         }
+        for _ in 0..3 {
+            pc.sync();
+            mac.sync();
+        }
+        let written = files(dir.path());
+        assert!(mac.look().is_empty() && pc.look().is_empty());
+        assert_eq!(files(dir.path()), written, "a quiet pass writes nothing");
+        assert_eq!(mac.rules[&when("x")], codex);
+        assert_eq!(pc.rules[&when("x")], claude);
+
+        pc.set(when("x"), &codex);
+        settle(&mut mac, &mut pc);
+        assert_eq!(mac.rules[&when("x")], codex, "{at_once}");
     }
 }
 
