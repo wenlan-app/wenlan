@@ -1257,8 +1257,8 @@ and wait for evidence that people need them.
   does any line taken out when Wenlan cannot tell (tabs, two headings that read
   the same); a line with hidden
   characters, also at a line's edge, a change that would replace newer lines (rules that
-  changed since the tool read them stay, and two rules added in one place are both kept; when chats sharing one connection read different
-  texts and an edit fits the older one, nothing changes and the AI tool is asked to read again and name the `version` it used, the same for a skill it saves), a text
+  changed since the tool read them stay, and two rules added in one place are both kept; once one connection has read more than one
+  version of the text, an edit names the `version` it was made on, or nothing changes and the AI tool is told to send it; the same for a skill it saves), a text
   the person undid or declined before, a tool's file that needs review first,
   a restore, an edit to page rules, a team's copies); a reworded line shows what it was
   ("was: …") in the result line; the old line is not kept as a line of the change,

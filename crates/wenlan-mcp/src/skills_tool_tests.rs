@@ -425,8 +425,8 @@ async fn ux_skill_50_a_refused_save_says_what_to_do() {
     assert_eq!(requests.last().unwrap().url.query(), None);
 }
 
-/// UX-SKILL-50: chats sharing one connection read different texts. A save that
-/// fits the older one is sent only when it says which one it was made on.
+/// UX-SKILL-50: chats sharing one connection read different texts. A save is
+/// sent only when it says which one it was made on.
 #[tokio::test]
 async fn ux_skill_50_a_save_from_a_chat_with_an_older_read_says_which_one() {
     let mock = MockServer::start().await;
