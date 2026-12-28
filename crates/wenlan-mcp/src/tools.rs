@@ -5210,12 +5210,10 @@ impl WenlanMcpServer {
                         }
                     }
                 );
-                if offset == 0 && params.item.is_none() {
-                    if let Ok(Some(newer)) =
-                        tokio::time::timeout(OPTIONAL_LINE_DEADLINE, newer_saves(&client, brief))
-                            .await
-                    {
-                        output.push_str(&newer);
+                if offset == 0 && !response.saved_since.is_empty() {
+                    output.push_str(SAVED_SINCE_LEAD);
+                    for saved in &response.saved_since {
+                        output.push_str(&format!("  - {} ({})\n", saved.content, saved.id));
                     }
                 }
                 render_brief_items(
@@ -8839,54 +8837,7 @@ fn format_entity_ready_response(resp: CreateEntityResponse) -> String {
     text
 }
 
-/// How many newer saves a Brief names, and how much of each.
-const NEWER_SAVES: usize = 5;
-const NEWER_SAVE_CHARS: usize = 240;
-
-/// What was saved in the Brief's Space after the Brief was last written. The
-/// Brief is notes from the last handoff, and nothing in it says that a later
-/// chat moved the date it names. `None` when nothing is newer or the read
-/// fails.
-async fn newer_saves(client: &WenlanClient, brief: &wenlan_types::Brief) -> Option<String> {
-    let written = brief.last_handoff_at?;
-    let request = wenlan_types::requests::ListMemoriesRequest {
-        space: Some(brief.space.clone()),
-        limit: 4 * NEWER_SAVES,
-        memory_type: None,
-        confirmed: None,
-        held: false,
-        noted_by: None,
-        project: None,
-        topic: None,
-    };
-    let list: wenlan_types::responses::ListMemoriesResponse =
-        client.post("/api/memory/list", &request).await.ok()?;
-    let newer: Vec<_> = list
-        .memories
-        .iter()
-        .filter(|memory| {
-            memory.created_at > written
-                && !memory.is_archived
-                && !memory.conversation_text
-                && memory.on_hold.is_none()
-        })
-        .collect();
-    if newer.is_empty() {
-        return None;
-    }
-    let mut text = String::from(
-        "Saved since this Brief was written. Where one differs from the Brief, the Brief is old:\n",
-    );
-    for memory in newer.iter().take(NEWER_SAVES) {
-        let (line, _) = crate::query_output::clip_chars(&memory.content, NEWER_SAVE_CHARS);
-        let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
-        text.push_str(&format!("  - {} ({})\n", line, memory.source_id));
-    }
-    if newer.len() > NEWER_SAVES {
-        text.push_str("  - and more: recall finds them\n");
-    }
-    Some(text)
-}
+const SAVED_SINCE_LEAD: &str = "Saved here after that was written, newest first. Where one of these differs, the text above and the items below may be out of date:\n";
 
 fn append_write_receipt(
     text: &mut String,
@@ -17078,6 +17029,7 @@ mod tests {
             code_basis_pending: None,
             code_basis_pending_explained: false,
             getting_started: None,
+            saved_since: Vec::new(),
         };
         let full = serde_json::to_string(&response).unwrap().chars().count();
         assert!(full > 100_000, "fixture must be big, was {full}");
@@ -17154,6 +17106,7 @@ mod tests {
             code_basis_pending: None,
             code_basis_pending_explained: false,
             getting_started: None,
+            saved_since: Vec::new(),
         }
     }
 

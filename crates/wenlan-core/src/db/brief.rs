@@ -413,6 +413,99 @@ fn item_matches_snapshot(
     }
 }
 
+/// How many saves a Brief names as newer than its summary, how many recent
+/// ones are looked at to find them, and how much of each is given.
+const SAVED_SINCE: usize = 5;
+const SAVED_SINCE_LOOKED_AT: usize = 100;
+const SAVED_SINCE_CHARS: usize = 240;
+
+impl MemoryDB {
+    /// What was saved in the Space after the Brief's summary took its present
+    /// words, newest first. The time of the Brief itself does not do: ticking
+    /// off one item moves it and leaves an old date in the summary. Left out
+    /// are what no longer holds, open questions, chat turns and Wenlan's own
+    /// recaps.
+    pub async fn saved_since_brief_summary(
+        &self,
+        space_name: &str,
+    ) -> Result<Vec<wenlan_types::brief::BriefSavedSince>, WenlanError> {
+        let db_err = |error: libsql::Error| {
+            WenlanError::VectorDb(format!("saved since the Brief summary: {error}"))
+        };
+        let written: Option<i64> = {
+            let conn = self.conn.lock().await;
+            let mut rows = conn
+                .query(
+                    "SELECT MIN(h.created_at)
+                       FROM briefs b
+                       JOIN spaces s ON s.id = b.space_id
+                       JOIN brief_history h ON h.space_id = b.space_id
+                      WHERE s.name = ?1 AND trim(b.last_session_summary) <> ''
+                        AND h.brief_version > COALESCE(
+                            (SELECT MAX(older.brief_version) FROM brief_history older
+                              WHERE older.space_id = b.space_id
+                                AND older.summary <> b.last_session_summary), -1)",
+                    libsql::params![space_name],
+                )
+                .await
+                .map_err(db_err)?;
+            match rows.next().await.map_err(db_err)? {
+                Some(row) => row.get(0).map_err(db_err)?,
+                None => None,
+            }
+        };
+        let Some(written) = written else {
+            return Ok(Vec::new());
+        };
+        let scope = crate::read_scope::ReadScope::Space(space_name.to_string());
+        let recent: Vec<_> = self
+            .list_filtered_held_scoped(
+                Some("memory"),
+                None,
+                &scope,
+                None,
+                false,
+                None,
+                SAVED_SINCE_LOOKED_AT,
+            )
+            .await?
+            .into_iter()
+            .filter(|memory| {
+                memory.created_at > written
+                    && !memory.is_archived
+                    && !memory.conversation_text
+                    && memory.on_hold.is_none()
+                    && memory.source_agent.as_deref() != Some("refinery")
+            })
+            .collect();
+        let ids: Vec<String> = recent.iter().map(|m| m.source_id.clone()).collect();
+        let open = self.open_questions_among(&ids).await?;
+        let mut newer: Vec<_> = recent
+            .into_iter()
+            .filter(|memory| !open.contains(&memory.source_id))
+            .map(|memory| {
+                let words = memory
+                    .content
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let mut content: String = words.chars().take(SAVED_SINCE_CHARS).collect();
+                if content.len() < words.len() {
+                    content.push('…');
+                }
+                wenlan_types::brief::BriefSavedSince {
+                    id: memory.source_id,
+                    content,
+                    saved_at: memory.created_at,
+                }
+            })
+            .collect();
+        newer.sort_by(|a, b| b.saved_at.cmp(&a.saved_at).then_with(|| a.id.cmp(&b.id)));
+        newer.truncate(SAVED_SINCE);
+        Ok(newer)
+    }
+}
+
 /// Read a Space's Brief on any connection, so the update transaction can
 /// snapshot the exact state it is about to commit.
 async fn read_brief(

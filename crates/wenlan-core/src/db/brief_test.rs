@@ -1631,3 +1631,105 @@ async fn handoff_of_the_same_item_from_two_tools_keeps_one() {
     assert_eq!(brief.active.len(), 1);
     assert_eq!(brief.backlog.len(), 1);
 }
+
+/// The summary says 19 June. A later chat saves 26 June and hands nothing off;
+/// another one only ticks off an item, which moves the Brief's own time.
+#[tokio::test]
+async fn what_was_saved_after_the_summary_is_named_until_the_summary_changes() {
+    let (db, _temp) = test_db().await;
+    let mut first = update_request(
+        "choir",
+        "first",
+        vec![add("Make the posters", BriefItemState::Active)],
+    );
+    first.summary = Some(BriefSummaryUpdate {
+        text: "The concert is on 19 June.".into(),
+        expected_version: 0,
+    });
+    db.apply_brief_update(&first).await.unwrap();
+    db.conn
+        .lock()
+        .await
+        .execute("UPDATE brief_history SET created_at = 1000", ())
+        .await
+        .unwrap();
+
+    let doc = |id: &str, content: &str, supersedes: Option<&str>| crate::sources::RawDocument {
+        source: "memory".to_string(),
+        source_id: id.to_string(),
+        title: content.to_string(),
+        content: content.to_string(),
+        last_modified: 2000,
+        space: Some("choir".to_string()),
+        supersedes: supersedes.map(str::to_string),
+        ..Default::default()
+    };
+    db.upsert_documents(vec![
+        doc("mem_before", "The concert is on 19 June 2027", None),
+        doc("mem_25", "The concert is on 25 June 2027", None),
+        doc("mem_question", "Should the concert move to July", None),
+    ])
+    .await
+    .unwrap();
+    db.upsert_documents(vec![doc(
+        "mem_26",
+        "The concert is on\n26 June 2027",
+        Some("mem_25"),
+    )])
+    .await
+    .unwrap();
+    {
+        let conn = db.conn.lock().await;
+        conn.execute_batch(
+            "UPDATE memories SET created_at = 2000;
+             UPDATE memories SET created_at = 500 WHERE source_id = 'mem_before';
+             UPDATE memories SET is_open_question = 1 WHERE source_id = 'mem_question';",
+        )
+        .await
+        .unwrap();
+    }
+    let named = |saved: Vec<wenlan_types::brief::BriefSavedSince>| {
+        saved
+            .into_iter()
+            .map(|saved| (saved.id, saved.content))
+            .collect::<Vec<_>>()
+    };
+    let expected = vec![(
+        "mem_26".to_string(),
+        "The concert is on 26 June 2027".to_string(),
+    )];
+    assert_eq!(
+        named(db.saved_since_brief_summary("choir").await.unwrap()),
+        expected
+    );
+
+    db.apply_brief_update(&update_request(
+        "choir",
+        "tick",
+        vec![add("Buy strings", BriefItemState::Active)],
+    ))
+    .await
+    .unwrap();
+    assert_eq!(
+        named(db.saved_since_brief_summary("choir").await.unwrap()),
+        expected
+    );
+
+    let version = db
+        .get_brief_by_space_name("choir")
+        .await
+        .unwrap()
+        .unwrap()
+        .version;
+    let mut newer = update_request("choir", "second", Vec::new());
+    newer.summary = Some(BriefSummaryUpdate {
+        text: "The concert is on 26 June.".into(),
+        expected_version: version,
+    });
+    db.apply_brief_update(&newer).await.unwrap();
+    assert!(db
+        .saved_since_brief_summary("choir")
+        .await
+        .unwrap()
+        .is_empty());
+}

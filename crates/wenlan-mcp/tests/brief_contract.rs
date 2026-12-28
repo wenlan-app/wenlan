@@ -71,6 +71,7 @@ fn ready_response(topic: Option<&str>) -> BriefReadResponse {
         code_basis_pending: None,
         code_basis_pending_explained: false,
         getting_started: None,
+        saved_since: Vec::new(),
     }
 }
 
@@ -271,58 +272,33 @@ async fn no_topic_reads_only_the_complete_brief_and_preserves_versions() {
 #[tokio::test]
 async fn a_brief_names_what_was_saved_after_it() {
     let mock = MockServer::start().await;
+    let mut response = ready_response(None);
+    response.saved_since = vec![wenlan_types::brief::BriefSavedSince {
+        id: "mem_new".into(),
+        content: "The concert is on 26 June".into(),
+        saved_at: 1_785_196_860,
+    }];
     Mock::given(method("POST"))
         .and(path("/api/brief"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(ready_response(None)))
+        .respond_with(ResponseTemplate::new(200).set_body_json(response))
         .mount(&mock)
         .await;
-    let saved = |id: &str, content: &str, created_at: i64, is_archived: bool| {
-        serde_json::json!({
-            "source_id": id, "title": content, "source": "memory", "url": null,
-            "chunk_count": 1, "last_modified": created_at, "summary": null,
-            "memory_type": "decision", "space": "wenlan", "source_agent": "codex",
-            "confidence": 0.7, "confirmed": false, "stability": null, "pinned": false,
-            "created_at": created_at, "content": content, "is_archived": is_archived
+    let result = make_server(&mock)
+        .brief_impl(BriefParams {
+            offset: None,
+            session: None,
+            topic: None,
+            item: None,
+            space: Some("wenlan".into()),
         })
-    };
-    let written = 1_785_196_800;
-    Mock::given(method("POST"))
-        .and(path("/api/memory/list"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "memories": [
-                saved("mem_new", "The concert is on\n26 June", written + 60, false),
-                saved("mem_replaced", "The concert is on 25 June", written + 30, true),
-                saved("mem_before", "The concert is on 19 June", written - 60, false),
-            ]
-        })))
-        .mount(&mock)
-        .await;
-    let read = |item: Option<&str>| {
-        let server = make_server(&mock);
-        let item = item.map(str::to_string);
-        async move {
-            let result = server
-                .brief_impl(BriefParams {
-                    offset: None,
-                    session: None,
-                    topic: None,
-                    item,
-                    space: Some("wenlan".into()),
-                })
-                .await
-                .expect("brief reads");
-            text_of(&result).to_string()
-        }
-    };
-    let text = read(None).await;
+        .await
+        .expect("brief reads");
+    let text = text_of(&result);
     let newer = text
         .find("The concert is on 26 June (mem_new)")
-        .expect(&text);
-    assert!(newer < text.find("Active (1)").expect(&text), "{text}");
-    assert!(text.contains("the Brief is old"), "{text}");
-    assert!(!text.contains("mem_replaced"), "{text}");
-    assert!(!text.contains("mem_before"), "{text}");
-    assert!(!read(Some("item-1")).await.contains("mem_new"));
+        .expect(text);
+    assert!(newer < text.find("Active (1)").expect(text), "{text}");
+    assert!(text.contains("may be out of date"), "{text}");
 }
 
 #[tokio::test]
@@ -450,7 +426,8 @@ async fn brief_says_how_many_notes_rely_on_code_that_changed() {
                 code_basis_pending: pending,
                 code_basis_pending_explained: false,
                 getting_started: None,
-            }))
+saved_since: Vec::new(),
+}))
             .mount(&mock)
             .await;
         let result = make_server(&mock)
@@ -546,6 +523,7 @@ async fn missing_brief_explains_that_reads_do_not_create_it() {
             code_basis_pending: None,
             code_basis_pending_explained: false,
             getting_started: None,
+            saved_since: Vec::new(),
         }))
         .mount(&mock)
         .await;
@@ -599,6 +577,7 @@ async fn brief_tells_a_new_user_the_next_step_even_without_a_project() {
                 code_basis_pending: None,
                 code_basis_pending_explained: false,
                 getting_started: Some(getting_started),
+                saved_since: Vec::new(),
             }))
             .mount(&mock)
             .await;
