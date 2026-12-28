@@ -3898,13 +3898,16 @@ pub async fn handle_restore_page_version(
         crate::agent_presence::calling_tool(&headers, None).as_deref(),
     )
     .await?;
+    let summary =
+        wenlan_core::contradiction_fix::summary_to_restore(&db, &page, req.version).await?;
     let refresh = wenlan_types::requests::RefreshPageRequest {
         organize_space: None,
         organize_run_id: None,
         citation_targets: Vec::new(),
         content: earlier.content,
         source_memory_ids: earlier.source_memory_ids,
-        summary: None,
+        // An empty one clears it.
+        summary: summary.clone().map(Option::unwrap_or_default),
         expected_version: Some(req.expected_version),
         basis: Vec::new(),
         code_basis: Vec::new(),
@@ -3922,6 +3925,14 @@ pub async fn handle_restore_page_version(
         None,
     )
     .await?;
+    if let Some(summary) = summary {
+        // Best effort: the page is already written.
+        if let Err(error) =
+            wenlan_core::contradiction_fix::summary_restored(&db, &id, summary).await
+        {
+            tracing::warn!("[pages] the summary put back on {id} was not noted: {error}");
+        }
+    }
     if let (Some(session), wenlan_core::post_write::WriteOutcome::Wrote) = (&session, outcome) {
         // Best effort, as for a refresh: the page is already written.
         if let Err(error) = db

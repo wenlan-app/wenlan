@@ -1935,6 +1935,7 @@ carrying the authority of agreement.
 | `core/contradiction_fix.rs::settle_next_unfinished_page` | `pub` | no | no | — | `core/contradiction_fix.rs::unfinished_pages` |
 | `core/contradiction_fix.rs::settle_page` | `pub` | no | no | — | `core/contradiction_fix.rs::decisions_close_to`, `core/db.rs::get_page` |
 | `core/contradiction_fix.rs::summary_follows` | `private` | no | no | — | `core/db.rs::get_page` |
+| `core/contradiction_fix.rs::summary_restored` | `pub` | no | **yes** | `server/page_routes.rs::handle_restore_page_version` | `core/db.rs::get_page` |
 | `core/db.rs::archive_entity_in_transaction` | `private` | no | no | — | `core/db.rs::append_page_history` |
 | `core/db.rs::archive_legacy_overview_placeholder` | `pub(crate)` | no | no | — | `core/db.rs::append_page_history` |
 | `core/db.rs::archive_page_recorded` | `pub` | no | no | — | `core/db.rs::archive_page_on_conn` |
