@@ -68,6 +68,12 @@ impl std::error::Error for ServerError {}
 
 impl IntoResponse for ServerError {
     fn into_response(self) -> Response {
+        self.respond(|| wenlan_core::disk::is_full(&wenlan_core::config::data_root()))
+    }
+}
+
+impl ServerError {
+    fn respond(self, disk_is_full: impl Fn() -> bool) -> Response {
         if let ServerError::QualityGateRejected {
             reason,
             detail,
@@ -89,6 +95,11 @@ impl IntoResponse for ServerError {
             return crate::member_view::MemberResponse::json(status, body).into_response();
         }
 
+        // `IngestFailed` answers 400 with the database's own words.
+        let own_failure = matches!(
+            self,
+            ServerError::Internal(_) | ServerError::IngestFailed(_)
+        );
         let (status, error_message) = match self {
             ServerError::DbNotInitialized => (
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -109,6 +120,19 @@ impl IntoResponse for ServerError {
             | ServerError::MemberProblem { .. } => {
                 unreachable!()
             }
+        };
+
+        // While the disk is full, a failure of the daemon's own is about the
+        // disk: what the database says then ("constraint failed", say) helps
+        // nobody.
+        let (status, error_message) = if own_failure && disk_is_full() {
+            tracing::warn!(error = %error_message, "request failed on a full disk");
+            (
+                StatusCode::INSUFFICIENT_STORAGE,
+                wenlan_types::responses::DISK_FULL.to_string(),
+            )
+        } else {
+            (status, error_message)
         };
 
         // The caller may drop the message (the MCP passes on only known
@@ -139,6 +163,35 @@ impl From<wenlan_core::WenlanError> for ServerError {
             }
             wenlan_core::WenlanError::NotFound(msg) => ServerError::NotFound(msg),
             other => ServerError::Internal(other.to_string()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn ux_cli_4_only_the_daemons_own_failure_on_a_full_disk_is_about_the_disk() {
+        let sqlite = || "SQLite failure: `constraint failed`".to_string();
+        for (error, full, status) in [
+            (ServerError::Internal(sqlite()), true, 507),
+            (ServerError::IngestFailed(sqlite()), true, 507),
+            (ServerError::Internal(sqlite()), false, 500),
+            (ServerError::NotFound(sqlite()), true, 404),
+        ] {
+            let response = error.respond(|| full);
+            assert_eq!(response.status().as_u16(), status);
+            let body = axum::body::to_bytes(response.into_body(), 4096)
+                .await
+                .unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            let said = if status == 507 {
+                wenlan_types::responses::DISK_FULL.to_string()
+            } else {
+                sqlite()
+            };
+            assert_eq!(body["error"], said);
         }
     }
 }
