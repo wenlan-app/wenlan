@@ -46,14 +46,14 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 
-async function renderEditor(space: string | null = null) {
+async function renderEditor(space: string | null = null, folderPath?: string) {
   const ref = createRef<PageDraftEditorHandle>();
   const onBack = vi.fn();
   const onPublished = vi.fn();
   const client = new QueryClient();
   render(
     <QueryClientProvider client={client}>
-      <PageDraftEditor ref={ref} space={space} onBack={onBack} onOpenExisting={vi.fn()} onPublished={onPublished} />
+      <PageDraftEditor ref={ref} space={space} folderPath={folderPath} onBack={onBack} onOpenExisting={vi.fn()} onPublished={onPublished} />
     </QueryClientProvider>,
   );
   // The first CodeMirror mount in a cold worker can take over a second when
@@ -370,4 +370,16 @@ it("still opens the ordinary page when the tab was put away in the middle of a w
   await pause();
   expect(onPublished).toHaveBeenCalledTimes(1);
   expect(takePageHandover(id)).toMatchObject({ document: "Sow peas 中 and more", base: { version: 3 } });
+});
+
+it("does not give AI tools a half-written rule", async () => {
+  const { body, view } = await renderEditor(null, "Rules");
+  vi.useFakeTimers();
+  typeTitle("Writing");
+  body.focus();
+  act(() => replaceDocument(view, "- Never use"));
+  await pause();
+  await pause();
+  expect(createPageDraft).toHaveBeenCalled();
+  expect(publishPageDraft).not.toHaveBeenCalled();
 });

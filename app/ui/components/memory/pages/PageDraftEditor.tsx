@@ -31,6 +31,7 @@ import {
   type PageDraftSnapshot,
 } from "./usePageDraftAutosave";
 import type { PageProjectionIssue } from "./pageInventory";
+import { folderSection } from "./pageSections";
 import "./pageActions.css";
 import "./pageDraftEditor.css";
 
@@ -470,7 +471,10 @@ const HydratedPageDraftEditor = forwardRef<PageDraftEditorHandle, HydratedEditor
     // shared Space it waits until the person leaves it.
     const seenByOthers = teamAccess.member || !shares.data
       || (space ? shareOfSpace(shares.data, space) !== undefined : shares.data.some((share) => share.hosted));
-    const readyToSettle = !ordinary && !seenByOthers && autosave.status === "saved" && !!title.trim() && !!content.trim()
+    // A rule or skill page reaches AI tools as soon as it is an ordinary page,
+    // so a half-written one waits too.
+    const readByTools = folderSection(initialPage?.folder_path ?? folderPath ?? null) !== "docs";
+    const readyToSettle = !ordinary && !seenByOthers && !readByTools && autosave.status === "saved" && !!title.trim() && !!content.trim()
       && !titleActive && !composing && !inspectorOpen && !publishError && operationKind === "idle"
       && refusedTextRef.current !== `${title}\n${content}`;
     useEffect(() => {
