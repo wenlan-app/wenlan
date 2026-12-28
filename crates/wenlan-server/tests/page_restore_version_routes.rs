@@ -340,7 +340,6 @@ async fn restore_version_puts_back_an_ai_only_change_and_refuses_what_it_should(
         Caller::Agent,
     )
     .await;
-    let restored_body = body.clone();
     assert_eq!(status, StatusCode::OK, "{body}");
     let restored: RestorePageVersionResponse = serde_json::from_value(body).unwrap();
     assert_eq!(restored.restored_from, mine.version);
@@ -348,10 +347,12 @@ async fn restore_version_puts_back_an_ai_only_change_and_refuses_what_it_should(
     assert_eq!(after.content, version_content(&db, &id, mine.version).await);
     // The summary of the undone rewrite stays, so the reply says so.
     assert!(
-        restored_body["write"]["warnings"]
-            .to_string()
-            .contains("Tokio spreads tasks across worker threads."),
-        "{restored_body}"
+        restored
+            .write
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("Tokio spreads tasks across worker threads.")),
+        "{restored:?}"
     );
     assert_eq!(after.version, changed.version + 1);
     let mut sources = after.source_memory_ids.clone();
