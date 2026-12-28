@@ -81,7 +81,7 @@ pub async fn run(
             });
             if unindexed {
                 if let Some(line) = super::service::missing_search_model().await {
-                    println!("{line}\n  memories.embedding_integrity is what waits for the model. The memories listed under it need no change.");
+                    println!("{line}\n  The memories that search by meaning can't find yet wait for it. They need no change.");
                 }
             }
         }
