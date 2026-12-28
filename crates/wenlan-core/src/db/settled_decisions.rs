@@ -171,7 +171,7 @@ impl MemoryDB {
         values.push(libsql::Value::Text(vector));
         values.push(libsql::Value::Integer(limit as i64));
         let sql = format!(
-            "SELECT m.source_id, m.content, m.last_modified FROM memories m WHERE {}
+            "SELECT m.source_id, m.content, m.last_modified, m.space FROM memories m WHERE {}
               ORDER BY vector_distance_cos(m.embedding, vector32(?)), m.source_id LIMIT ?",
             conditions.join(" AND "),
         );
@@ -187,6 +187,10 @@ impl MemoryDB {
                 source_id: row.get(0).map_err(err)?,
                 content: row.get(1).map_err(err)?,
                 saved_at: row.get(2).map_err(err)?,
+                space: row
+                    .get::<Option<String>>(3)
+                    .map_err(err)?
+                    .filter(|space| space != super::UNFILED_SPACE_ID),
             });
         }
         Ok(found)

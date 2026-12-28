@@ -63,7 +63,7 @@ fn still_said_text(said: &StillSaid) -> String {
     );
     if !said.memories.is_empty() {
         out.push_str("\nThese memories may still give the earlier answer:");
-        out.push_str(&earlier_lines(&said.memories));
+        out.push_str(&earlier_lines(&said.memories, Some(&said.space)));
         out.push_str("\nFor each that says nothing but the earlier answer, call `forget` with its id; it can be restored. Leave every other one.");
     }
     if !said.brief_lines.is_empty() {

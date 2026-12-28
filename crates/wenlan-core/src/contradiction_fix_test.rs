@@ -1470,6 +1470,7 @@ async fn ux_who_15_a_decision_nobody_named_is_asked_about_once() {
                 source_id: "old".into(),
                 content: "The banner says the living library.".into(),
                 saved_at: 0,
+                space: None,
             }],
         )
         .len()

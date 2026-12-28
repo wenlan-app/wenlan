@@ -111,6 +111,9 @@ pub struct EarlierDecision {
     pub content: String,
     /// Unix seconds.
     pub saved_at: i64,
+    /// The Space it is filed in, when there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space: Option<String>,
 }
 
 fn default_extraction_method() -> String {
