@@ -11131,6 +11131,8 @@ impl ServerHandler for WenlanMcpServer {
                read_page returns one page in full.\n\
              - capture feeds it: one durable insight per call (a preference, decision, correction, or fact), \
                with the why. What to store and what to skip is spelled out in the capture tool description.\n\
+             - read_personal_rules (shared) starts a session: the person's rules, and by name their other rules, \
+               skills and open work.\n\
              - brief carries work across sessions: read it when resuming project work or when the user asks to \
                catch up. handoff writes it for the next session, only when asked (交接) or ~80% context.\n\
              - recall finds one specific thing (\"what's Alice's role?\", \"our auth decision\").\n\
