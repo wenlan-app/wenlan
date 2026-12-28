@@ -291,6 +291,15 @@ pub async fn run(
             dir.display()
         );
     }
+    // A folder that was moved or deleted is not an empty library.
+    if client.is_local() && !dir.exists() && client.has_pages().await.unwrap_or(false) {
+        anyhow::bail!(
+            "the pages folder is gone: {}\nWenlan still has your pages. Put the folder back, or run \
+             `wenlan restart` and Wenlan writes the files again. Edits made in the files that \
+             Wenlan had not read yet are only in the old folder.",
+            dir.display()
+        );
+    }
     // A Space pin must cover title matching and --resolve-id too. Never
     // fall back to the unfiltered folder if the scoped lookup fails.
     let allowed = if client.is_space_scoped() {
