@@ -1768,6 +1768,38 @@ fn ux_chat_19_a_local_proposal_goes_on_by_itself_and_undo_puts_it_back() {
     assert_eq!(super::super::waiting_plan_ids(&f.setup).unwrap().len(), 1);
 }
 
+/// UX-CHAT-19: a line with a tab in it, or a very long one, that an AI tool
+/// adds never leaves saved rules Wenlan can't read again.
+#[test]
+fn ux_chat_19_an_odd_line_never_breaks_the_saved_rules() {
+    for odd in ["Indent\twith tabs.".to_owned(), "å".repeat(3_000)] {
+        let f = adopted_fixture();
+        let before = shared(&f);
+        let outcome = ai_apply(&f, &ai_edit(&f, format!("{before}{odd}\n")));
+        let applied::AiPlanOutcome::Applied { id, .. } = &outcome else {
+            panic!("not applied: {outcome:?}");
+        };
+        assert!(shared(&f).contains(&odd));
+        f.setup
+            .undo_applied_blocking(id, &crate::skill_grow::tfl(&[]), &fixture_rule_renderer)
+            .unwrap();
+        assert_eq!(shared(&f), before);
+    }
+    // What a person could not see, and more lines than one Undo can hold, wait.
+    let f = adopted_fixture();
+    let before = shared(&f);
+    let many: String = (0..2_001).map(|i| format!("Line {i}.\n")).collect();
+    for odd in ["Clear\u{1b}[2K the line.\n", "Go\rback.\n", many.as_str()] {
+        waits_because(&ai_apply(&f, &ai_edit(&f, format!("{before}{odd}"))));
+        assert_eq!(shared(&f), before);
+    }
+    // A record the next read would refuse is never written.
+    let mut saved = manifest(&f);
+    saved.auto_undone.insert("two\nlines".into());
+    assert!(f.setup.save(&saved).is_err());
+    assert_eq!(shared(&f), before);
+}
+
 fn ai_edit(f: &Fixture, text: String) -> wenlan_types::personal_rules::PersonalRulePlan {
     super::propose(
         f,
@@ -2038,6 +2070,94 @@ fn ux_chat_19_taking_out_what_other_rules_sit_under_waits() {
     }
     let outcome = ai_apply(&f, &ai_edit(&f, before.replace("- Skip review.\n", "")));
     assert!(matches!(outcome, applied::AiPlanOutcome::Applied { .. }));
+}
+
+/// UX-CHAT-19: who a read-when-needed rule is for is the person's to say. An
+/// AI tool's edit that would give it to more tools waits, however it does it.
+#[test]
+fn ux_chat_19_a_rule_kept_to_one_tool_never_reaches_more_unasked() {
+    let f = adopted_fixture();
+    let edit = |text: &str| {
+        super::propose(
+            &f,
+            vec![super::PersonalRuleEdit {
+                layer: super::PersonalRuleLayer::ReadWhenNeeded {
+                    name: "deploys".into(),
+                },
+                text: text.into(),
+                remove: false,
+            }],
+        )
+    };
+    let kept = || {
+        manifest(&f)
+            .master
+            .read_when_needed
+            .get("deploys")
+            .unwrap()
+            .document()
+    };
+    let before = "When: deploying.\nOnly: codexcli\n\n- Ask first.\n- Tell the team.\n";
+    let outcome = ai_apply(&f, &edit(before));
+    assert!(
+        matches!(outcome, applied::AiPlanOutcome::Applied { .. }),
+        "{outcome:?}"
+    );
+    for widened in [
+        before.replace("Only: codexcli\n", ""),
+        before.replace("Only: codexcli\n", "Only: codexcli, claudecode\n"),
+        before.replace("Only: codexcli\n", "Only: claudecode\n"),
+        before.replace("Only: codexcli\n", "This one is for Codex.\n"),
+        before
+            .replace("Only: codexcli\n", "")
+            .replace("Ask first.", "Always ask first."),
+    ] {
+        let outcome = ai_apply(&f, &edit(&widened));
+        assert_eq!(
+            waits_because(&outcome),
+            "it would give a rule kept to some AI tools to more of them.",
+            "{widened}"
+        );
+        assert_eq!(kept(), before);
+    }
+    // When only that changes, the AI tool can ask about it, also for a list.
+    let widened = before.replace("Only: codexcli\n", "");
+    let plan = edit(&widened);
+    let listed = super::super::ai_tool::relayable_plans(&f.setup).unwrap();
+    assert!(listed.iter().any(|one| one.id == plan.id), "{listed:?}");
+
+    // Its text still changes with no question, and so does keeping it to
+    // fewer tools.
+    let reworded = before.replace("Ask first.", "Always ask first.");
+    let outcome = ai_apply(&f, &edit(&reworded));
+    assert!(
+        matches!(outcome, applied::AiPlanOutcome::Applied { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(kept(), reworded);
+    let two = "When: testing.\nOnly: codexcli, claudecode\n\nRun them all.\n";
+    let make = |text: &str| {
+        super::propose(
+            &f,
+            vec![super::PersonalRuleEdit {
+                layer: super::PersonalRuleLayer::ReadWhenNeeded {
+                    name: "testing".into(),
+                },
+                text: text.into(),
+                remove: false,
+            }],
+        )
+    };
+    let outcome = ai_apply(&f, &make(two));
+    assert!(matches!(outcome, applied::AiPlanOutcome::Applied { .. }));
+    // A text of plain sentences, where the line alone went on in 0.24.6.
+    let outcome = ai_apply(&f, &make(&two.replace("Only: codexcli, claudecode\n", "")));
+    assert!(waits_because(&outcome).contains("more of them"));
+    let outcome = ai_apply(&f, &make(&two.replace(", claudecode", "")));
+    assert!(
+        matches!(outcome, applied::AiPlanOutcome::Applied { .. }),
+        "{outcome:?}"
+    );
 }
 
 /// A text sent without its last line break changes no rule by that, so the

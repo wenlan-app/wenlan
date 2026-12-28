@@ -150,6 +150,9 @@ pub struct PageFile {
     /// What this page says came of it, as in [`PageFileUse::said`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub said: Option<String>,
+    /// How many files of a very big folder are not followed.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub not_checked: usize,
 }
 
 impl PageFile {
@@ -186,6 +189,10 @@ pub fn few_names(names: &[String]) -> Vec<String> {
         few.push(format!("and {} more", names.len() - FEW));
     }
     few
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 /// Reply of `GET /api/pages/{id}/files`: every original, in page order.

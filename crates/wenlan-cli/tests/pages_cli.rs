@@ -114,6 +114,36 @@ fn pages_resolve_id_returns_frontmatter_origin_id_without_opening_the_page() {
         .stderr("");
 }
 
+/// A pages folder that was moved or deleted is not an empty library: the
+/// terminal says Wenlan still has the pages and how to get the files back.
+#[test]
+fn ux_cli_4_a_pages_folder_that_is_gone_is_not_an_empty_library() {
+    let (root, data) = pages_root(&[]);
+    std::fs::remove_dir(root.path().join("pages")).unwrap();
+    let mut page: serde_json::Value = serde_json::from_str(&atlas_page_json()).unwrap();
+    let library = json!({ "pages": [page["page"].take()] }).to_string();
+    for (inventory, says) in [(library, true), (json!({ "pages": [] }).to_string(), false)] {
+        let (host, _requests) = common::spawn_stub(vec![
+            knowledge_path_route(&data),
+            ("GET /api/pages?limit=1&knowledge_only=true", inventory),
+        ]);
+        let output = cli()
+            .env("WENLAN_DATA_DIR", &data)
+            .env("WENLAN_HOST", &host)
+            .args(["pages", "--format", "table"])
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(!output.status.success(), says, "{output:?}");
+        assert_eq!(
+            said.contains("Wenlan still has your pages."),
+            says,
+            "{said}"
+        );
+        assert_eq!(said.contains("`wenlan restart`"), says, "{said}");
+    }
+}
+
 /// The folder comes from the daemon `WENLAN_HOST` selects, not from the local
 /// config: the local config here points at a different folder holding other pages.
 #[test]

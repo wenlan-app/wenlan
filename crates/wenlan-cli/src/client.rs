@@ -42,7 +42,7 @@ pub(crate) const RECENT_PAGES: usize = 100;
 mod lint;
 pub(crate) mod recovery;
 pub use lint::origin_host_from_env;
-pub use recovery::{connect_failure_line, is_connect_failure};
+pub use recovery::{connect_failure_line, is_another_program, is_connect_failure, plain_line};
 
 pub(crate) const DEFAULT_HOST: &str = "http://127.0.0.1:7878";
 
@@ -392,7 +392,16 @@ impl WenlanClient {
         };
         let response = req.send().await;
         match response {
-            Ok(response) => Ok(response),
+            Ok(response) => {
+                // Wenlan answers a request it took in JSON. Anything else can
+                // be another program on its port, so ask before trusting it.
+                if !answered_in_json(&response) {
+                    if let Some(another) = recovery::another_program_at(&self.base_url).await {
+                        return Err(another.into());
+                    }
+                }
+                Ok(response)
+            }
             Err(error) if error.is_connect() => {
                 let Some(retry) = retry else {
                     return Err(error)
@@ -401,9 +410,15 @@ impl WenlanClient {
                 };
                 let original = anyhow::Error::new(error).context(what.to_owned());
                 if let Err(recovery_error) = recovery::recover(&self.base_url).await {
-                    return Err(original.context(format!("{recovery_error:#}")).context(
-                        "the daemon did not come up on its own — run `wenlan doctor` to see why",
-                    ));
+                    let said = original.context(format!("{recovery_error:#}"));
+                    // Off or never set up already says the one command to run.
+                    return Err(if recovery_error.is::<recovery::NotStarted>() {
+                        said
+                    } else {
+                        said.context(
+                            "the daemon did not come up on its own — run `wenlan doctor` to see why",
+                        )
+                    });
                 }
                 retry
                     .send()
@@ -416,7 +431,21 @@ impl WenlanClient {
                         )
                     })
             }
-            Err(error) => Err(error).with_context(|| what.to_owned()),
+            Err(error) => {
+                if !error.is_timeout() {
+                    if let Some(another) = recovery::another_program_at(&self.base_url).await {
+                        return Err(another.into());
+                    }
+                    if self.is_local() && error.is_request() {
+                        return Err(recovery::StoppedMidway {
+                            // A search is a POST that changes nothing.
+                            reading: what.starts_with("GET ") || what.contains("/search "),
+                        }
+                        .into());
+                    }
+                }
+                Err(error).with_context(|| what.to_owned())
+            }
         }
     }
 
@@ -447,9 +476,25 @@ impl WenlanClient {
         };
         let resp = self.send(self.http.get(&url), &what).await?;
         let resp = ensure_ok(resp, &url).await?;
-        resp.json()
-            .await
-            .with_context(|| format!("parsing {} response", path))
+        self.answer_of(resp, path).await
+    }
+
+    /// The JSON answer to `path`. One this command cannot read can come from
+    /// another program on Wenlan's port that says yes to everything.
+    async fn answer_of<R: DeserializeOwned>(
+        &self,
+        resp: reqwest::Response,
+        path: &str,
+    ) -> Result<R> {
+        match resp.json().await {
+            Ok(answer) => Ok(answer),
+            Err(error) => {
+                if let Some(another) = recovery::another_program_at(&self.base_url).await {
+                    return Err(another.into());
+                }
+                Err(error).with_context(|| format!("parsing {path} response"))
+            }
+        }
     }
 
     /// POST `path` with a JSON `body` and deserialize the JSON response.
@@ -466,9 +511,7 @@ impl WenlanClient {
             )
             .await?;
         let resp = ensure_ok(resp, &url).await?;
-        resp.json()
-            .await
-            .with_context(|| format!("parsing {} response", path))
+        self.answer_of(resp, path).await
     }
 
     /// POST `path` with no body and deserialize the JSON response.
@@ -478,9 +521,7 @@ impl WenlanClient {
             .send(self.http.post(&url), &format!("POST {} failed", url))
             .await?;
         let resp = ensure_ok(resp, &url).await?;
-        resp.json()
-            .await
-            .with_context(|| format!("parsing {} response", path))
+        self.answer_of(resp, path).await
     }
 
     /// PUT `path` with a JSON `body` and deserialize the JSON response.
@@ -493,9 +534,7 @@ impl WenlanClient {
             )
             .await?;
         let resp = ensure_ok(resp, &url).await?;
-        resp.json()
-            .await
-            .with_context(|| format!("parsing {} response", path))
+        self.answer_of(resp, path).await
     }
 
     /// PATCH `path` with a JSON `body` and deserialize the JSON response.
@@ -512,9 +551,7 @@ impl WenlanClient {
             )
             .await?;
         let resp = ensure_ok(resp, &url).await?;
-        resp.json()
-            .await
-            .with_context(|| format!("parsing {} response", path))
+        self.answer_of(resp, path).await
     }
 
     /// POST `path` with a JSON `body`, treating any 2xx as success and
@@ -1520,6 +1557,14 @@ impl WenlanClient {
             }
             offset += count;
         }
+    }
+
+    /// Whether the library has any written page the caller can see.
+    pub async fn has_pages(&self) -> Result<bool> {
+        let inventory: wenlan_types::responses::PageInventoryResponse = self
+            .get_json("/api/pages?limit=1&knowledge_only=true", true)
+            .await?;
+        Ok(!inventory.pages.is_empty())
     }
 
     /// GET /api/pages/{id} — one page with its live-file metadata.
@@ -3261,7 +3306,11 @@ pub struct DaemonRefusal {
 
 impl std::fmt::Display for DaemonRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.status.is_client_error() && !self.message.is_empty() {
+        // A full disk or a locked folder is said in Wenlan's own plain
+        // sentence too.
+        let own_sentence = self.status.is_client_error()
+            || wenlan_types::responses::says_what_to_fix(&self.message);
+        if own_sentence && !self.message.is_empty() {
             return write!(f, "{}", self.message);
         }
         write!(f, "Wenlan returned {} for {}", self.status, self.url)?;
@@ -3299,6 +3348,14 @@ fn route_is_missing(status: reqwest::StatusCode, body: &str) -> bool {
     status == reqwest::StatusCode::NOT_FOUND && daemon_error_message(body) == "not found"
 }
 
+fn answered_in_json(response: &reqwest::Response) -> bool {
+    response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|kind| kind.starts_with("application/json"))
+}
+
 /// Non-success response -> a [`DaemonRefusal`] carrying the daemon's own
 /// words. Every generic request helper goes through this.
 async fn ensure_ok(resp: reqwest::Response, url: &str) -> Result<reqwest::Response> {
@@ -3307,6 +3364,16 @@ async fn ensure_ok(resp: reqwest::Response, url: &str) -> Result<reqwest::Respon
     }
     let status = resp.status();
     let body = resp.text().await.unwrap_or_default();
+    if !serde_json::from_str(&body)
+        .is_ok_and(|refusal| wenlan_types::responses::refused_as_wenlan(&refusal))
+    {
+        let origin = reqwest::Url::parse(url)
+            .map(|url| url.origin().ascii_serialization())
+            .unwrap_or_default();
+        if let Some(another) = recovery::another_program_at(&origin).await {
+            return Err(another.into());
+        }
+    }
     Err(DaemonRefusal {
         status,
         url: url.to_owned(),

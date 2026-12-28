@@ -176,6 +176,18 @@ describe("NoteReviewNotice", () => {
     expect(onUpdateFromSources).toHaveBeenCalledOnce();
   });
 
+  it("UX-HAND-12: a page only an AI tool can update says so, and is not called failed", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    render(<QueryClientProvider client={client}><NoteReviewNotice
+      page={{ ...basePage, stale_reason: "source_updated", refresh_blocked_reason: "waits_for_ai_tool" }}
+      onReview={vi.fn()} onShowSources={vi.fn()}
+      basis={{ actions: {} as never, onEditToConfirm: vi.fn(), onUpdateFromSources: vi.fn() }}
+    /></QueryClientProvider>);
+    expect(await screen.findByText("A source changed. Ask your AI tool to update this page.")).toBeInTheDocument();
+    expect(screen.getByRole("status")).not.toHaveClass("note-review-notice--attention");
+    expect(screen.queryByRole("button", { name: "Update from sources" })).not.toBeInTheDocument();
+  });
+
   it("leaves Update from sources out when there is nothing to update from", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
     render(<QueryClientProvider client={client}><NoteReviewNotice

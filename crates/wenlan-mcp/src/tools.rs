@@ -3607,6 +3607,23 @@ fn refusal_next_step(status: u16, reason: Option<&str>) -> Option<&'static str> 
 fn tool_error(e: WenlanError, verb: &str) -> CallToolResult {
     let msg = match &e {
         WenlanError::Unreachable(address) => daemon_not_running_message(address, verb),
+        WenlanError::Api {
+            reason: Some(reason),
+            ..
+        } if reason == crate::client::ANOTHER_PROGRAM => format!(
+            "Wenlan is not running: another program on this computer is using its address. \
+             The {verb} was NOT done, so nothing was saved. Tell the person to stop that \
+             program, then run `wenlan start`; `wenlan status` names the address."
+        ),
+        WenlanError::Api {
+            reason: Some(reason),
+            ..
+        } if wenlan_types::responses::says_what_to_fix(reason) => {
+            format!(
+                "{reason} The {verb} may not have completed: check whether it was saved before \
+                 trying again."
+            )
+        }
         WenlanError::Api { status, reason } => {
             // A 4xx is a refusal: the daemon looked at the request and did
             // not do it. Only a server-side failure leaves the outcome open.
@@ -6082,7 +6099,7 @@ impl WenlanMcpServer {
 
     pub async fn write_page_impl(
         &self,
-        params: WritePageParams,
+        mut params: WritePageParams,
     ) -> Result<CallToolResult, McpError> {
         let client = self.session_client(params.session.as_deref()).await;
         // The daemon reads the named files from the machine it runs on, so a
@@ -6116,7 +6133,7 @@ impl WenlanMcpServer {
                 )]));
             }
         }
-        match params.page_id {
+        match params.page_id.clone() {
             Some(page_id) => {
                 if self.remote_write_blocked() {
                     return Ok(CallToolResult::error(vec![ContentBlock::text(
@@ -6144,6 +6161,11 @@ impl WenlanMcpServer {
                     {
                         return Ok(refusal);
                     }
+                }
+                if let Err(why) =
+                    try_call!(self.with_paths_restored(&client, &mut params), "write_page")
+                {
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(why)]));
                 }
                 let sent_version = params.expected_version.is_some();
                 let params_expected = params.expected_version;
@@ -6269,11 +6291,16 @@ impl WenlanMcpServer {
                 Ok(CallToolResult::success(vec![ContentBlock::text(msg)]))
             }
             None => {
-                let Some(title) = params.title else {
+                let Some(title) = params.title.clone() else {
                     return Ok(CallToolResult::error(vec![ContentBlock::text(
                         "title is required when creating a page (no page_id given)".to_string(),
                     )]));
                 };
+                if let Err(why) =
+                    try_call!(self.with_paths_restored(&client, &mut params), "write_page")
+                {
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(why)]));
+                }
                 let req = wenlan_types::requests::CreatePageWithBasisRequest {
                     organize_run_id: params.organize_run_id,
                     citation_targets: params
@@ -10601,12 +10628,24 @@ fn strip_space_from_tool_schema(mut tool: Tool) -> Tool {
 
 /// What the person answered in the question box. Claude Code and Codex hand the
 /// model only the structured part, so it is said there too, in place of "this
-/// waits for the person".
+/// waits for the person". The text that repeats the structured part changes
+/// with it: a tool that reads both was told two opposite things.
 fn tell_the_answer(result: &mut CallToolResult, words: &str, applied: bool) {
+    let before = result.structured_content.as_ref().map(|v| v.to_string());
     if let Some(serde_json::Value::Object(map)) = &mut result.structured_content {
         map.insert("told".into(), words.into());
         if applied {
             map.insert("applied".into(), true.into());
+            // What to do about a change that still waited.
+            map.remove("warning");
+        }
+    }
+    let after = result.structured_content.as_ref().map(|v| v.to_string());
+    if let (Some(before), Some(after)) = (before, after) {
+        for block in &mut result.content {
+            if block.as_text().is_some_and(|text| text.text == before) {
+                *block = ContentBlock::text(after.clone());
+            }
         }
     }
     result.content.push(ContentBlock::text(words));
@@ -11113,15 +11152,8 @@ impl WenlanMcpServer {
     }
 }
 
-#[tool_handler]
-impl ServerHandler for WenlanMcpServer {
-    // Overrides the `#[tool_handler]`-generated `call_tool` (which dispatches
-    // purely by name via `self.tool_router`) so a `LOCAL_ONLY_TOOL_NAMES` tool
-    // is refused before dispatch even if the caller never saw it in
-    // `list_tools`. Keep the belt-and-braces inline guards in each `*_impl`
-    // for now (removing them requires rewriting the tests that call `*_impl`
-    // directly, tools.rs:4405 et al.).
-    async fn call_tool(
+impl WenlanMcpServer {
+    async fn answer_tool(
         &self,
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
@@ -11172,6 +11204,96 @@ impl ServerHandler for WenlanMcpServer {
         let tcc = ToolCallContext::new(self, request, context);
         crate::lock_state::with_session_pin(self.space_pin.clone(), self.tool_router.call(tcc))
             .await
+    }
+
+    /// What a tool wrote for a page (`None` for a new one), with the file names
+    /// it was given as the paths the page names again (see
+    /// [`crate::short_paths`]). The outer error is the daemon's; the inner one
+    /// says why nothing was written.
+    async fn with_paths_restored(
+        &self,
+        client: &WenlanClient,
+        params: &mut WritePageParams,
+    ) -> Result<Result<(), String>, WenlanError> {
+        use crate::short_paths::{has_short_path, restore, Current};
+        let named = has_short_path(&params.content)
+            || params.summary.as_deref().is_some_and(has_short_path);
+        if self.transport != TransportMode::Http || !named {
+            return Ok(Ok(()));
+        }
+        let page = match &params.page_id {
+            None => Current::default(),
+            Some(id) if self.agent_identity.team_member().is_some() => {
+                let path = format!("/api/pages/{id}");
+                let page: wenlan_types::member_view::MemberPageRead = client.get(&path).await?;
+                Current {
+                    content: page.page.page.content,
+                    summary: String::new(),
+                }
+            }
+            Some(id) => {
+                let path = format!("/api/pages/{id}");
+                let page: wenlan_types::responses::PageReadResponse = client.get(&path).await?;
+                Current {
+                    content: page.page.page.content,
+                    summary: page.page.page.summary.unwrap_or_default(),
+                }
+            }
+        };
+        let unknown = |name: String| {
+            format!(
+                "Nothing was written: {name} is a file on the user's computer that this page \
+                 does not name, so its folder is not known here. Leave it out, or ask the user \
+                 for its full path."
+            )
+        };
+        let restored = restore(&params.content, &page).and_then(|content| {
+            let summary = params
+                .summary
+                .as_deref()
+                .map(|text| restore(text, &page))
+                .transpose()?;
+            Ok((content, summary))
+        });
+        let ((content, in_content), summary) = match restored {
+            Ok(restored) => restored,
+            Err(name) => return Ok(Err(unknown(name))),
+        };
+        let any = in_content || summary.as_ref().is_some_and(|(_, any)| *any);
+        // On another version a name may stand for another file.
+        if any && params.expected_version.is_none() {
+            return Ok(Err(
+                "Nothing was written: this page names files on the user's computer, so \
+                 expected_version is needed. Read it with read_page and pass its page.version."
+                    .into(),
+            ));
+        }
+        params.content = content;
+        params.summary = summary.map(|(text, _)| text);
+        Ok(Ok(()))
+    }
+}
+
+#[tool_handler]
+impl ServerHandler for WenlanMcpServer {
+    // Overrides the `#[tool_handler]`-generated `call_tool` (which dispatches
+    // purely by name via `self.tool_router`) so a `LOCAL_ONLY_TOOL_NAMES` tool
+    // is refused before dispatch even if the caller never saw it in
+    // `list_tools`. Keep the belt-and-braces inline guards in each `*_impl`
+    // for now (removing them requires rewriting the tests that call `*_impl`
+    // directly, tools.rs:4405 et al.).
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, McpError> {
+        let tool = request.name.clone();
+        let reply = self.answer_tool(request, context).await?;
+        Ok(if self.transport == TransportMode::Http {
+            crate::short_paths::for_another_computer(&tool, reply)
+        } else {
+            reply
+        })
     }
 
     async fn list_tools(
@@ -12601,7 +12723,7 @@ mod tests {
     }
 
     fn not_found_json() -> serde_json::Value {
-        serde_json::json!({"error": "not found"})
+        serde_json::json!({"error": "page not found"})
     }
 
     /// `(method, path)` of every request the daemon mock received, in order.
@@ -18201,6 +18323,77 @@ mod tests {
             .all(|request| !request.url.path().ends_with("/files")));
     }
 
+    /// Read and written back from elsewhere, a page keeps its paths and the
+    /// caller only ever sees the files' names.
+    #[tokio::test]
+    async fn ux_material_4_a_remote_caller_gets_names_and_the_page_keeps_its_paths() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, ResponseTemplate};
+
+        let mock = mock_material_page().await;
+        Mock::given(method("PUT"))
+            .and(path("/api/pages/page_m"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "ok": true, "gated": false, "version": 2, "write_outcome": "wrote"
+            })))
+            .mount(&mock)
+            .await;
+        let server = WenlanMcpServer::new(
+            WenlanClient::new(mock.uri()),
+            TransportMode::Http,
+            "web-ai".into(),
+            None,
+        )
+        .with_tool_profile(ToolProfile::WebWrite);
+        let (mut client, _, task) = crate::updated_tool_tests::McpTestClient::connect(
+            server,
+            serde_json::json!({"name": "web-ai", "version": "1"}),
+        )
+        .await;
+        let read = client
+            .call_tool("read_page", serde_json::json!({"page_id": "page_m"}))
+            .await;
+        assert!(!read.to_string().contains("/footage"), "{read}");
+        let content = &read["result"]["structuredContent"]["page"]["content"];
+        assert_eq!(content, "> [!material] Water glints\n> `…/glints.mp4`");
+        let written = client
+            .call_tool(
+                "write_page",
+                serde_json::json!({
+                    "page_id": "page_m", "expected_version": 1,
+                    "content": format!("{}\n> calmer", content.as_str().unwrap()),
+                }),
+            )
+            .await;
+        // With no version the name may stand for another file by now, and a new
+        // page never knew the folder.
+        for refused in [
+            serde_json::json!({"page_id": "page_m", "content": content}),
+            serde_json::json!({"title": "Copy", "content": content}),
+        ] {
+            let reply = client.call_tool("write_page", refused).await;
+            assert_eq!(reply["result"]["isError"], true, "{reply}");
+            assert!(reply.to_string().contains("Nothing was written"), "{reply}");
+        }
+        task.abort();
+        assert!(!written.to_string().contains("/footage"), "{written}");
+        let requests = mock.received_requests().await.unwrap();
+        let writes: Vec<_> = requests
+            .iter()
+            .filter(|request| {
+                request.method.as_str() != "GET" && request.url.path().starts_with("/api/pages")
+            })
+            .collect();
+        let [put] = writes.as_slice() else {
+            panic!("one write, not {}: {written}", writes.len());
+        };
+        let sent: serde_json::Value = serde_json::from_slice(&put.body).unwrap();
+        assert_eq!(
+            sent["content"],
+            "> [!material] Water glints\n> `/footage/glints.mp4`\n> calmer"
+        );
+    }
+
     #[tokio::test]
     async fn page_files_settles_by_path_and_explains_a_refusal() {
         use wiremock::matchers::{body_json, method, path};
@@ -20563,6 +20756,8 @@ mod tests {
             vec![
                 ("GET".into(), "/api/memory/mem_evidence/detail".into()),
                 ("POST".into(), "/api/memory/relations/preserve".into()),
+                // A bare "not found" is asked about: is this Wenlan at all?
+                ("GET".into(), "/api/health".into()),
             ]
         );
     }
