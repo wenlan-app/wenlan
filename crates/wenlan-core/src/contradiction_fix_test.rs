@@ -40,6 +40,9 @@ struct Model {
 /// Shares the page's words and is about something else.
 const STRAY: &str = "The banner printer is out of paper.";
 
+/// Fits only a page that says [`ADDS`].
+const FOLLOWS: &str = "Blue banner paint costs nine euros.";
+
 const UNREAD: &str = "The banner came up in a long talk.";
 
 #[async_trait]
@@ -57,8 +60,14 @@ impl LlmProvider for Model {
                 if request.user_prompt.contains(UNREAD) {
                     return Ok("I cannot tell.".into());
                 }
-                let stray = request.user_prompt.contains(STRAY);
-                return Ok(format!("BELONGS: {}", if stray { "NO" } else { "YES" }));
+                let asked = &request.user_prompt;
+                let follows = asked.contains(FOLLOWS) && !asked.contains(ADDS);
+                assert!(
+                    !(asked.contains(FOLLOWS) && asked.contains(ADDS)),
+                    "{asked}"
+                );
+                let stray = asked.contains(STRAY) || follows;
+                return Ok(crate::page_fit::answer(&request.user_prompt, !stray));
             }
             Some("add_to_page") => return Ok(format!("NEW\n{ADDS}")),
             _ => return Ok("A page rewritten whole [1].".into()),
@@ -474,6 +483,31 @@ async fn ux_hand_12_a_memory_that_does_not_belong_on_the_page_adds_nothing() {
         let text = format!("{STRAY} The new banner is blue.");
         db.update_memory("stray", &text).await.unwrap();
     }
+}
+
+/// What Wenlan added for one says nothing about the next: a passage about
+/// something else would let more of its kind in. Both were put on together.
+#[tokio::test]
+async fn ux_hand_12_a_page_is_judged_without_what_was_added_to_it() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    save(&db, "one", "The new banner is blue.", "fact", None).await;
+    save(&db, "two", FOLLOWS, "fact", None).await;
+    for id in ["one", "two"] {
+        db.link_page_source("page_a", id, "steep_attach")
+            .await
+            .unwrap();
+    }
+
+    refresh(&db, NOTHING).await;
+
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    let added = after.content.matches("The new banner is blue").count();
+    assert_eq!(added, 1, "{}", after.content);
+    let read = crate::page_fit::about(&db, &after).await.unwrap();
+    let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let before = crate::citations::strip_markers(BODY);
+    assert_eq!(words(&read), words(&before));
 }
 
 /// Nobody could tell whether it belongs there: the page stays marked, for the

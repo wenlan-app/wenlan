@@ -857,7 +857,7 @@ async fn that_belong<'a>(
         if ids.is_empty() {
             continue;
         }
-        match page_fit::fit(llm.as_ref(), &page, &texts.join("\n\n")).await {
+        match page_fit::fit(db, llm.as_ref(), &page, &texts.join("\n\n")).await {
             Ok(Fit::Yes) => {
                 keep.extend(ids);
                 belongs.push(*item);

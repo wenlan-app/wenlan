@@ -2016,6 +2016,7 @@ carrying the authority of agreement.
 | `core/kg_quality.rs::verify_entity` | `pub` | no | no | — | `core/kg_quality.rs::entity_self_retrieval` |
 | `core/lint/semantic.rs::run_agent_submit` | `private` | no | no | — | `core/truth_adapter.rs::verdicts` |
 | `core/maintenance/page_merge_order.rs::load_candidate` | `private` | no | no | — | `core/db.rs::get_page` |
+| `core/page_catch_up.rs::add_next` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/page_catch_up.rs::catch_up` | `pub(crate)` | no | no | — | `core/db.rs::get_page`, `core/synthesis/distill.rs::refresh_page` |
 | `core/post_write.rs::restore_page` | `pub` | yes | no | — | `core/post_write.rs::restore_page_for` |
 | `core/post_write/entity_graph.rs::add_observation` | `pub` | yes | no | — | `core/post_write/entity_graph.rs::add_observation_from` |

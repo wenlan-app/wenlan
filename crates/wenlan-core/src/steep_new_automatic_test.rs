@@ -74,7 +74,7 @@ impl LlmProvider for Scripted {
             "page_fit" => {
                 let memory = request.user_prompt.split("## Memory").nth(1);
                 let stray = memory.is_none_or(|memory| memory.contains(self.stray));
-                format!("BELONGS: {}", if stray { "NO" } else { "YES" })
+                crate::page_fit::answer(&request.user_prompt, !stray)
             }
             _ => self.bodies[written.min(self.bodies.len() - 1)].clone(),
         })

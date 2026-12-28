@@ -545,7 +545,10 @@ and wait for evidence that people need them.
   with a number the memory does not say. Before the
   background puts a memory on a page that was found for it, and before it
   writes anything there from one, it reads the memory against the page and
-  leaves it out unless it clearly belongs; what is left out keeps waiting. A
+  leaves it out unless it clearly belongs; what is left out keeps waiting. It
+  has to name a line of the page the memory would stand next to, and judges by
+  what the page said before such additions, so one that slips in does not let in
+  more like it. A
   newer
   decision that contradicts a sentence is UX-HAND-7's work. The same holds for
   a memory put on a page later by Wenlan, an AI tool or a person, and for what
@@ -559,6 +562,7 @@ and wait for evidence that people need them.
   `ux_hand_12_only_what_belongs_on_a_page_of_that_name_is_put_on_it`,
   `ux_hand_12_a_memory_that_does_not_belong_on_the_page_adds_nothing`,
   `ux_hand_12_a_number_the_memory_does_not_say_is_not_added`,
+  `ux_hand_12_a_page_is_judged_without_what_was_added_to_it`,
   `ux_hand_12_memories_put_on_a_page_only_add_to_it`,
   `ux_hand_12_a_page_the_person_edited_gets_what_its_source_adds`,
   `ux_hand_12_a_decision_put_on_a_page_that_never_had_the_old_one_is_added`,

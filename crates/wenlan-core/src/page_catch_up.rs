@@ -14,8 +14,10 @@
 //! which is their digest and follows them, and a locked page, where the result
 //! is only a card the person decides on.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
+use crate::authorship::sentence_units;
 use crate::contradiction_fix::{changed_sources, check_again, settle_changed_page, HELD};
 use crate::db::MemoryDB;
 use crate::error::WenlanError;
@@ -43,6 +45,9 @@ struct Offered {
     /// Those read against the page that belong on it, to be added next.
     #[serde(default)]
     fits: Vec<String>,
+    /// The sentences added from sources that looked alike, by their hash.
+    #[serde(default)]
+    added: Vec<String>,
 }
 
 async fn offered(db: &MemoryDB, page_id: &str) -> Result<Offered, WenlanError> {
@@ -51,6 +56,12 @@ async fn offered(db: &MemoryDB, page_id: &str) -> Result<Offered, WenlanError> {
         .await?
         .and_then(|raw| serde_json::from_str(&raw).ok())
         .unwrap_or_default())
+}
+
+/// What the background added to the page from sources that looked alike, as
+/// the hashes of its sentences.
+pub(crate) async fn added(db: &MemoryDB, page_id: &str) -> Result<Vec<String>, WenlanError> {
+    Ok(offered(db, page_id).await?.added)
 }
 
 /// What is left of the news for a page.
@@ -89,7 +100,7 @@ async fn add_next(
     // One call to the model a turn is all the background gives a page, so a
     // memory that belongs is added at the next one.
     let added = if unread {
-        match page_fit::fit(llm, page, &source.text).await? {
+        match page_fit::fit(db, llm, page, &source.text).await? {
             Fit::Yes => Added::Belongs,
             Fit::No => Added::Nothing,
             Fit::Unread => Added::Refused,
@@ -99,6 +110,15 @@ async fn add_next(
     };
     if added != Added::Moved {
         let mut offered = offered(db, &page.id).await?;
+        if added == Added::Wrote && source.matched {
+            let hashes = |text: &str| -> HashSet<String> {
+                sentence_units(text).into_iter().map(|u| u.hash).collect()
+            };
+            if let Some(now) = db.get_page(&page.id).await? {
+                let new = &hashes(&now.content) - &hashes(&page.content);
+                offered.added.extend(new);
+            }
+        }
         let twice = offered.refused.contains(&version);
         if added == Added::Belongs {
             offered.fits.push(version);
