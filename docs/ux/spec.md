@@ -6068,10 +6068,13 @@ written by AI.
   themself in chats that did not save it, and starts an empty page from what
   they said before. Only their own typed lines count, never a guess. A line
   taken off does not come back from an old chat, and an older chat does not
-  replace a newer line. Health, money and family stay out unless the person asks
-  an AI tool to add them. The next AI tool tells the person once, with undo.
-  Tests `ux_you_3_a_night_adds_only_what_the_person_typed_themself` and
-  `ux_you_3_a_line_taken_off_is_shown_as_never_again_and_refused`.
+  replace a newer line. A fact that a newer one replaced comes back only when
+  the person said later that it is true again. Health, money and family stay
+  out unless the person asks an AI tool to add them. The next AI tool tells the
+  person once, with undo.
+  Tests `ux_you_3_a_night_adds_only_what_the_person_typed_themself`,
+  `ux_you_3_a_line_taken_off_is_shown_as_never_again_and_refused` and
+  `ux_you_3_what_was_true_before_can_be_true_again`.
 - **UX-YOU-4** `shipped` "About you" is the first row under Pages. It looks and
   types like a page and saves as the person types. What an AI tool or Wenlan
   changed last stands under it with Undo. A line an AI tool adds while the
