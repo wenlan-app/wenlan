@@ -107,6 +107,12 @@ impl Span {
     }
 }
 
+/// The name at the end of a path, with the slash that marks a folder.
+fn last_step(path: &str) -> &str {
+    let folder = path.trim_end_matches(['/', '\\']);
+    &path[folder.rfind(['/', '\\']).map_or(0, |slash| slash + 1)..]
+}
+
 /// The names given to files so far, each for one path, so that every part of a
 /// reply calls a file the same.
 #[derive(Default)]
@@ -129,8 +135,7 @@ impl Names {
             if let Some(name) = self.names.get(path) {
                 return Some(name.clone());
             }
-            let folder = path.trim_end_matches(['/', '\\']);
-            let last = &path[folder.rfind(['/', '\\']).map_or(0, |slash| slash + 1)..];
+            let last = last_step(path);
             let count = self.counts.entry(last.to_owned()).or_default();
             // Two files of one name in different folders stay apart.
             let name = loop {
@@ -263,6 +268,19 @@ impl Reply<'_> {
         let mut out = String::new();
         let mut done = 0;
         let starts = std::iter::once(0).chain(text.match_indices('\n').map(|(at, _)| at + 1));
+        // `code_basis: [...]` holds it after a name.
+        let starts = starts.map(|at| {
+            match text[at..]
+                .lines()
+                .next()
+                .and_then(|line| line.split_once(": "))
+            {
+                Some((name, _)) if name.chars().all(|c| c == '_' || c.is_alphanumeric()) => {
+                    at + name.len() + 2
+                }
+                _ => at,
+            }
+        });
         for start in starts.filter(|at| text[*at..].starts_with(['{', '['])) {
             if start < done {
                 continue;
@@ -342,9 +360,18 @@ impl Reply<'_> {
             Value::Array(items) => items
                 .iter_mut()
                 .fold(false, |changed, item| self.shorten_value(item) | changed),
-            Value::Object(fields) => fields
-                .values_mut()
-                .fold(false, |changed, field| self.shorten_value(field) | changed),
+            Value::Object(fields) => {
+                fields
+                    .iter_mut()
+                    .fold(false, |changed, (key, field)| match field {
+                        // Where a repository is that code on a page comes from.
+                        Value::String(root) if key == "repo_root" => {
+                            *root = format!("{FOLDER}{}", last_step(root));
+                            true
+                        }
+                        field => self.shorten_value(field) | changed,
+                    })
+            }
             _ => false,
         }
     }
@@ -548,6 +575,34 @@ mod tests {
             content
         );
         assert!(read.get("file_names").is_none());
+    }
+
+    #[test]
+    fn code_a_page_relies_on_is_named_without_the_folder_of_its_repository() {
+        for (root, name) in [
+            ("/Users/me/Repos/app", "…/app"),
+            ("C:\\Repos\\app", "…/app"),
+        ] {
+            let reply = for_another_computer(
+                "read_page",
+                CallToolResult::structured(serde_json::json!({
+                    "okf": {}, "page": { "content": "Text." },
+                    "code_basis": [{ "repo_root": root, "path": "src/lib.rs" }],
+                })),
+            );
+            let read = reply.structured_content.as_ref().unwrap();
+            assert_eq!(read["code_basis"][0]["repo_root"], name);
+            assert_eq!(read["code_basis"][0]["path"], "src/lib.rs");
+            assert!(!reply.content[0].as_text().unwrap().text.contains("Repos"));
+        }
+        // A write reply lists the page's rows after a name, on one line.
+        assert_eq!(
+            reply_text(
+                "write_page",
+                "Refreshed page p\ncode_basis: [{\"repo_root\":\"/Users/me/app\"}]\nnext_step: none"
+            ),
+            "Refreshed page p\ncode_basis: [{\"repo_root\":\"…/app\"}]\nnext_step: none"
+        );
     }
 
     #[test]
