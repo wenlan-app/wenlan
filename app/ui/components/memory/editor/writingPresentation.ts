@@ -25,6 +25,7 @@ import {
   WidgetType,
 } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
+import i18next from "i18next";
 import { hiddenUrlPrefixLength } from "../../../lib/displayUrl";
 import { SourceLinkCardWidget, SourceLinkIconWidget, sourceLinkInfo, sourceLinkPlaceAt, sourceLinkUrls } from "./sourcePaste";
 import {
@@ -49,6 +50,9 @@ export const writingPageId = Facet.define<string | null, string | null>({
   combine: (values) => values.find((value) => value) ?? null,
 });
 const refreshWritingPresentation = StateEffect.define<null>();
+
+/** Files of the pages folder that did not load in this view. */
+const unshownFiles = new WeakMap<EditorView, Set<string>>();
 
 const writingCompositionActive = StateField.define<boolean>({
   create: () => false,
@@ -193,6 +197,8 @@ class ImageWidget extends WidgetType {
     readonly open = false,
     /** An Obsidian embed's `|300` width. */
     readonly width?: number,
+    /** Its name in the pages folder; empty for one from the web. */
+    readonly file = "",
   ) {
     super();
   }
@@ -207,7 +213,21 @@ class ImageWidget extends WidgetType {
     return this.kind !== "image" || event.type !== "mousedown";
   }
 
-  toDOM(): HTMLElement {
+  toDOM(view: EditorView): HTMLElement {
+    const element = this.draw();
+    // `error` does not bubble, so a sound's player is caught on the way down.
+    if (this.file) element.addEventListener("error", () => this.didNotLoad(view), { capture: true, once: true });
+    return element;
+  }
+
+  private didNotLoad(view: EditorView): void {
+    const files = unshownFiles.get(view) ?? new Set<string>();
+    if (!view.dom.isConnected || files.has(this.file)) return;
+    unshownFiles.set(view, files.add(this.file));
+    view.dispatch({ effects: refreshWritingPresentation.of(null) });
+  }
+
+  private draw(): HTMLElement {
     if (this.kind === "audio") {
       const sound = document.createElement("span");
       sound.className = `page-attachment-audio${this.open ? " cm-writing-image-open" : ""}`;
@@ -241,6 +261,28 @@ class ImageWidget extends WidgetType {
     image.draggable = false;
     if (this.width) image.style.width = `${this.width}px`;
     return image;
+  }
+}
+
+/** Says that a file of the pages folder is not here, in place of a broken picture. */
+class UnshownFileWidget extends WidgetType {
+  constructor(readonly name: string) {
+    super();
+  }
+
+  eq(other: UnshownFileWidget): boolean {
+    return other.name === this.name;
+  }
+
+  toDOM(): HTMLElement {
+    const note = document.createElement("span");
+    note.className = "page-attachment-unshown";
+    note.textContent = i18next.t("pageAttachments.unshown", { name: this.name });
+    return note;
+  }
+
+  ignoreEvent(event: Event): boolean {
+    return event.type !== "mousedown";
   }
 }
 
@@ -822,13 +864,19 @@ function buildWritingRanges(view: EditorView): WritingRanges {
           const file = attachmentName(target) ?? "";
           const kind = attachmentKind(file) ?? "image";
           const alt = kind === "audio" ? soundName(written, file) : written;
+          if (file && unshownFiles.get(view)?.has(file)) {
+            if (!mediaIsRevealed(state, node.from, node.to, contentFocused)) {
+              addConcealment(node.from, node.to, new UnshownFileWidget(soundName(written, file)));
+            }
+            return;
+          }
           if (!mediaIsRevealed(state, node.from, node.to, contentFocused)) {
-            addConcealment(node.from, node.to, new ImageWidget(source, alt, kind));
+            addConcealment(node.from, node.to, new ImageWidget(source, alt, kind, false, undefined, file));
             return;
           }
           // The image stays in view, its Markdown a quiet line beneath it.
           decorations.push(
-            Decoration.widget({ widget: new ImageWidget(source, alt, kind, true), side: -1 }).range(node.from),
+            Decoration.widget({ widget: new ImageWidget(source, alt, kind, true, undefined, file), side: -1 }).range(node.from),
           );
           addMarkClass(node.from, node.to, "cm-writing-media-source");
           return;

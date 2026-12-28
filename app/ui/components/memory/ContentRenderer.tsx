@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createContext, useContext, useState } from "react";
+import { useTranslation } from "react-i18next";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
@@ -74,14 +75,20 @@ function PageSound({ url, name, onError }: { url: string; name: string; onError?
 }
 
 function AttachmentMedia({ src, name, alt }: { src: string; name: string; alt: string }) {
+  const { t } = useTranslation();
   const url = attachmentUrl(src, useAttachmentsDir());
+  const [failed, setFailed] = useState<string | null>(null);
   if (!url) return <span className="page-attachment-pending">{alt}</span>;
+  if (failed === url) {
+    return <span className="page-attachment-unshown">{t("pageAttachments.unshown", { name: soundName(alt, name) })}</span>;
+  }
   const kind = attachmentKind(name);
-  if (kind === "audio") return <PageSound url={url} name={soundName(alt, name)} />;
+  const onError = () => setFailed(url);
+  if (kind === "audio") return <PageSound url={url} name={soundName(alt, name)} onError={onError} />;
   return kind === "video" ? (
-    <video className="page-attachment page-attachment-video" src={videoSource(url)} controls preload="metadata" aria-label={alt || name} />
+    <video className="page-attachment page-attachment-video" src={videoSource(url)} controls preload="metadata" aria-label={alt || name} onError={onError} />
   ) : (
-    <img className="page-attachment" src={url} alt={alt} loading="lazy" decoding="async" />
+    <img className="page-attachment" src={url} alt={alt} loading="lazy" decoding="async" onError={onError} />
   );
 }
 
