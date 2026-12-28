@@ -1912,3 +1912,47 @@ async fn ux_chat_21_without_a_box_rule_reviews_are_not_called_empty() {
     );
     assert!(!said.contains("No rule change is waiting"), "{said}");
 }
+
+/// A yes to a review that Wenlan refuses while the same review still waits
+/// is not called another change.
+#[tokio::test]
+async fn ux_chat_23_a_review_answer_that_failed_for_now_says_so() {
+    let daemon = MockServer::start().await;
+    let review = "/api/rules/review/ai-tool";
+    Mock::given(method("GET"))
+        .and(path(WAITING))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&daemon)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("{review}/waiting")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "count": 1, "first_reason": "Codex changed a rule.", "first_askable": true,
+            "cards": [{
+                "id": "review-id", "token": "review-token",
+                "reason": "Codex changed a rule.", "tool": "Codex",
+                "before": "", "after": "New rule.\n",
+                "answers": ["all_tools", "dismiss"], "leaves_shared": false,
+                "only_changed_lines": false
+            }]
+        })))
+        .mount(&daemon)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!("{review}/answer")))
+        .respond_with(ResponseTemplate::new(409).set_body_json(json!({"error": "busy"})))
+        .expect(1)
+        .mount(&daemon)
+        .await;
+    let pick = json!({"action": "accept", "content": {"choice": "Use in all tools"}});
+    let (reply, shown) = go_through_waiting(&daemon, json!({}), vec![pick]).await;
+    assert_eq!(shown.len(), 1);
+    assert!(is_error(&reply), "{reply}");
+    let said = text_of(&reply);
+    assert!(
+        said.starts_with("Wenlan could not make the change"),
+        "{said}"
+    );
+    assert!(said.contains("1 rule question waits."), "{said}");
+    daemon.verify().await;
+}

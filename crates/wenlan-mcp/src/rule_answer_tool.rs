@@ -873,7 +873,7 @@ impl WenlanMcpServer {
                     said.push(SKILLS_UNCHECKED.to_string());
                 }
                 if with_reviews {
-                    said.extend(self.reviews_left(0).await);
+                    said.extend(self.reviews_left().await);
                 }
                 return Ok(text(&said.join("\n")));
             }
@@ -950,9 +950,10 @@ impl WenlanMcpServer {
             }
             return Some((words, false));
         };
+        let (shown_id, shown) = (card.id.clone(), card.token.clone());
         let request = AiToolRuleReviewAnswer {
-            id: card.id.clone(),
-            token: card.token.clone(),
+            id: shown_id.clone(),
+            token: shown.clone(),
             choice,
             source: AiToolAnswerSource::HostPrompt,
         };
@@ -971,19 +972,31 @@ impl WenlanMcpServer {
                 false,
             ),
             Ok(_) => ("Answered. Your rule review was applied.", false),
-            Err(WenlanError::Api { status: 409, .. }) => (CHANGED, true),
             Err(_) => (NOT_CHANGED, true),
         };
-        // The one just answered is off the list, unless it failed.
-        let left = self.reviews_left(usize::from(refused)).await;
+        let now = self.waiting_reviews().await;
+        let words = match &now {
+            // Wenlan refuses for a passing reason too; the list tells.
+            Ok(now) if refused => match now.cards.iter().find(|one| one.id == shown_id) {
+                None => GONE,
+                Some(one) if one.token != shown => CHANGED,
+                Some(_) => words,
+            },
+            _ => words,
+        };
+        let left = match &now {
+            Ok(now) if now.count == 0 => None,
+            Ok(now) => Some(review_not_asked(now)),
+            Err(_) => Some(REVIEWS_UNCHECKED.to_string()),
+        };
         let words = std::iter::once(words.to_string()).chain(left);
         Some((words.collect::<Vec<_>>().join("\n"), refused))
     }
 
-    /// The rule-file reviews nobody was asked about, after `asked` of them.
-    async fn reviews_left(&self, asked: usize) -> Option<String> {
+    /// The rule-file reviews nobody was asked about.
+    async fn reviews_left(&self) -> Option<String> {
         match self.waiting_reviews().await {
-            Ok(waiting) if waiting.count > asked => Some(review_not_asked(&waiting)),
+            Ok(waiting) if waiting.count > 0 => Some(review_not_asked(&waiting)),
             Ok(_) => None,
             Err(_) => Some(REVIEWS_UNCHECKED.to_string()),
         }

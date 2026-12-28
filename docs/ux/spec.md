@@ -1422,7 +1422,7 @@ and wait for evidence that people need them.
   now", and what the box would cut is not asked there (UX-CHAT-19). A no goes on to the next; closing the box
   stops, and the AI tool says how many still wait, rule-file reviews included.
   Only the first review is asked about; the rest are counted. A yes Wenlan
-  could not carry out for now says so and that the change still waits. A change the box can't show
+  could not carry out for now says so and where to answer. A change the box can't show
   whole is counted, and the AI tool says it waits on the Rules or Skills screen and in
   `wenlan rules review`. A yes to a change that no longer fits today's rules
   changes nothing and says so. Who may answer is unchanged: only the person, in the
@@ -1436,6 +1436,7 @@ and wait for evidence that people need them.
   `ux_chat_23_what_could_not_be_checked_is_said`,
   `ux_chat_23_a_yes_that_failed_for_now_says_it_still_waits`,
   `ux_chat_23_a_waiting_review_is_never_left_out`,
+  `ux_chat_23_a_review_answer_that_failed_for_now_says_so`,
   `ux_chat_23_a_proposed_change_is_not_counted_as_a_review_too`,
   `ux_chat_23_tool_sync_off_reads_as_no_skill_waiting`,
   `ux_chat_23_a_change_that_could_not_be_reached_still_counts`,
