@@ -150,6 +150,7 @@ async fn a_refused_brief_change_sends_the_ai_back_to_read() {
     let reply = result.structured_content.unwrap();
     let next = reply["next_step"].as_str().unwrap_or_default();
     assert!(next.contains("Call brief again"), "{reply}");
+    assert!(!reply.to_string().contains('6'), "{reply}");
 }
 
 #[tokio::test]

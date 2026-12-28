@@ -380,8 +380,9 @@ impl MemberOutput {
                 page_id,
                 expected_version,
             } => Ok(member_error_owned(format!(
-                "Page {page_id} changed after version {expected_version}; nothing was written. \
-                 Read it again and make your change in the text it returns."
+                "Page {page_id} was not saved with version {expected_version}. Read it again: if it \
+                 changed since, make your change in the text it returns; if it did not, tell the \
+                 person it was refused."
             ))),
             Self::Rename(receipt) => Ok(member_success(render_rename(&receipt))),
             Self::Archive(receipt) => Ok(member_success(render_archive(&receipt))),
