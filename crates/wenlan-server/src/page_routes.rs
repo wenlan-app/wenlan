@@ -3759,6 +3759,8 @@ async fn handle_refresh_page_inner(
     } else if result.outcome == WriteOutcome::Unchanged {
         if req.content != saved.content {
             "The page was left unchanged because the person's text was preserved. Read the page before proposing another change; no revision card was created."
+        } else if saved.summary != existing.summary {
+            wenlan_types::responses::ONLY_SUMMARY_SAVED
         } else {
             "The page already matches this content; no change was written."
         }
