@@ -765,7 +765,10 @@ pub async fn handle_library_shared_leave(
         crate::github_library_routes::stop()?;
         return Ok(Json(wenlan_types::responses::SuccessResponse { ok: true }));
     }
-    shared_leave(&wenlan_core::shared_space::Scope::Library)
+    let left = shared_leave(&wenlan_core::shared_space::Scope::Library)?;
+    // What the person stopped last does not send it back to GitHub.
+    crate::github_library_routes::remember(None);
+    Ok(left)
 }
 
 /// GET /api/shared — every Space and page this Wenlan shares, with their

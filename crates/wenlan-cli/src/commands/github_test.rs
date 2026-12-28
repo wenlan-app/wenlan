@@ -40,6 +40,7 @@ fn ux_sign_6_status_says_who_and_how_each_folder_stands() {
         sign_in: Some(signed_in()),
         folders: vec![folder(FolderSyncState::Synced, None)],
         library: None,
+        library_starting: false,
     };
     assert_eq!(
         for_a_person(&standing, 1_000 + 180),
@@ -56,6 +57,7 @@ fn ux_sign_6_status_says_who_and_how_each_folder_stands() {
             }),
         )],
         library: None,
+        library_starting: false,
     };
     let text = for_a_person(&for_a_tool, 1_000);
     assert!(!text.contains("Signed in"), "{text}");
@@ -72,6 +74,7 @@ fn ux_sign_6_status_says_who_and_how_each_folder_stands() {
             sign_in: None,
             folders: vec![settled],
             library: None,
+            library_starting: false,
         },
         1_000,
     );
@@ -83,11 +86,19 @@ fn ux_sign_6_status_says_who_and_how_each_folder_stands() {
         sign_in: Some(signed_in()),
         folders: vec![],
         library: None,
+        library_starting: false,
     };
     assert!(for_a_person(&empty, 0).contains("wenlan github connect <folder>"));
-    let kept = Standing {
-        library: folder(FolderSyncState::Synced, None).github,
+    let starting = Standing {
+        library_starting: true,
         ..empty
+    };
+    let text = for_a_person(&starting, 0);
+    assert!(text.ends_with("\nYour library is on its way to GitHub.\n"));
+    let kept = Standing {
+        library_starting: false,
+        library: folder(FolderSyncState::Synced, None).github,
+        ..starting
     };
     let text = for_a_person(&kept, 1_000);
     assert!(

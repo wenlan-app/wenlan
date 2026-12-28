@@ -25,6 +25,10 @@ pub(super) async fn keep(client: &WenlanClient, repository: Option<String>) -> R
         }
         return look(client).await;
     }
+    if now.starting {
+        println!("Your library is already on its way. See how it stands: `wenlan github`");
+        return Ok(());
+    }
     let repository = repository
         .or_else(|| now.suggested.clone())
         .context("GitHub did not say who you are. Sign out, then sign in again")?;
@@ -76,6 +80,20 @@ fn to_do(repository: &str, answer: &LibraryOnGithub) -> String {
         answer.create,
         answer.allow
     )
+}
+
+/// Signing in again brings the library back to where it was by itself.
+pub(super) async fn say_if_it_is_back(client: &WenlanClient) {
+    let Ok(now) = client.library_on_github().await else {
+        return;
+    };
+    let coming = now.suggested.filter(|_| now.starting);
+    if let Some(repository) = now.library.map(|library| library.repository).or(coming) {
+        println!(
+            "Your library syncs with github.com/{} again.",
+            one_line(&repository)
+        );
+    }
 }
 
 async fn look(client: &WenlanClient) -> Result<()> {

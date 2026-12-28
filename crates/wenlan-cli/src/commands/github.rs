@@ -106,6 +106,7 @@ pub async fn run(
                 return Ok(());
             }
             println!("{}", who(&sign_in(client).await?));
+            library::say_if_it_is_back(client).await;
             Ok(())
         }
         GithubCommand::SignOut => {
@@ -129,6 +130,9 @@ struct Standing {
     /// The library's repository.
     #[serde(skip_serializing_if = "Option::is_none")]
     library: Option<FolderSyncStatus>,
+    /// The library is on its way there, which can take minutes.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    library_starting: bool,
 }
 
 async fn status(client: &WenlanClient, format: ResolvedFormat, quiet: bool) -> Result<()> {
@@ -138,12 +142,15 @@ async fn status(client: &WenlanClient, format: ResolvedFormat, quiet: bool) -> R
         Some(without_the_code(client.github_sign_in().await?))
     };
     let library = library_stands(client).await?;
+    let library_starting =
+        sign_in.is_some() && library.is_none() && client.library_on_github().await?.starting;
     let mut folders = client.linked_vaults().await?.vaults;
     folders.retain(|link| link.github.is_some());
     let standing = Standing {
         sign_in,
         folders,
         library,
+        library_starting,
     };
     if quiet {
         return Ok(());
@@ -193,7 +200,9 @@ fn for_a_person(standing: &Standing, now: i64) -> String {
             ));
         }
     }
-    if standing.folders.is_empty() && standing.library.is_none() {
+    if standing.library_starting {
+        out.push_str("\nYour library is on its way to GitHub.\n");
+    } else if standing.folders.is_empty() && standing.library.is_none() {
         out.push_str(
             "Nothing is kept on GitHub yet. `wenlan github library` keeps your whole library in a \
              private repository, and `wenlan github connect <folder>` one notes folder.\n",
@@ -372,6 +381,7 @@ async fn signed_in(client: &WenlanClient) -> Result<()> {
     let mut status = client.github_sign_in().await?;
     if status.state != GithubSignInState::SignedIn {
         status = sign_in(client).await?;
+        library::say_if_it_is_back(client).await;
     }
     println!("{}\n", who(&status));
     Ok(())

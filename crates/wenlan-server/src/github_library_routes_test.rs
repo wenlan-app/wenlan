@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::github_folder_routes::github_folder_routes_test::send;
+use crate::github_sign_in_routes::github_sign_in_routes_test::{ask, daemon_of};
 use axum::http::StatusCode;
 use serde_json::{json, Value};
 
@@ -143,17 +144,111 @@ async fn ux_sign_2_only_the_person_keeps_the_library_on_github_and_signing_out_s
     // and forgotten once they stop.
     let problem =
         || async { send("GET", LIBRARY, Value::Null, None).await.1["problem"]["why"].clone() };
-    *ended_with() = worth_saying(&Ok(Some(FolderSyncProblem::HoldsOtherFiles)));
+    *ended_with() = worth_saying(&Ok(Some(FolderSyncProblem::HoldsOtherFiles)), By::ThePerson);
     assert_eq!(problem().await, "holds_other_files");
     let starting = Starting::now();
     assert_eq!(problem().await, Value::Null, "it is being tried again");
     drop(starting);
     stop().unwrap();
     assert_eq!(problem().await, Value::Null);
-    *ended_with() = worth_saying(&Err(ServerError::Upstream("no answer".into())));
+    *ended_with() = worth_saying(
+        &Err(ServerError::Upstream("no answer".into())),
+        By::ThePerson,
+    );
     assert_eq!(problem().await, "keeps_failing");
-    *ended_with() = worth_saying(&Err(ServerError::Internal("disk full".into())));
+    *ended_with() = worth_saying(
+        &Err(ServerError::Internal("disk full".into())),
+        By::ThePerson,
+    );
     assert_eq!(problem().await, "keeps_failing");
-    *ended_with() = worth_saying(&Ok(Some(FolderSyncProblem::NotAllowed)));
+    *ended_with() = worth_saying(&Ok(Some(FolderSyncProblem::NotAllowed)), By::ThePerson);
     assert_eq!(problem().await, Value::Null, "a step the person is taking");
+}
+
+/// Sign in, and say how the library stands once a first time that began with
+/// it has ended.
+async fn sign_in(state: &SharedState) -> Value {
+    for path in ["/api/github/sign-in/start", "/api/github/sign-in/check"] {
+        let (status, answer) = ask(state, ("POST", path), true, true, None).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+    }
+    while STARTING.load(Ordering::SeqCst) > 0 {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    ask(state, ("GET", LIBRARY), true, true, None).await.1
+}
+
+async fn sign_out(state: &SharedState) {
+    let sign_out = ("POST", "/api/github/sign-out");
+    let (status, _) = ask(state, sign_out, true, true, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(library_folder(), None);
+}
+
+#[tokio::test]
+async fn ux_sign_9_the_library_comes_back_when_the_same_person_signs_in_again() {
+    let scratch = tempfile::tempdir().unwrap();
+    if !crate::person_key::person_key_test::in_isolated_child(
+        "github_library_routes::github_library_routes_test::ux_sign_9_the_library_comes_back_when_the_same_person_signs_in_again",
+        &[("WENLAN_NO_AUTOSTART", "1")],
+        scratch.path(),
+    ) {
+        return;
+    }
+    let root = wenlan_core::config::data_root();
+    let copy = library::folder_for(&root, "alex/notes").unwrap();
+    // This GitHub opens no repository, so one that is tried says so.
+    let tried = |answer: &Value| answer["problem"]["why"] == "not_allowed";
+
+    let alex = daemon_of(scratch.path(), "alex").await;
+    let answer = sign_in(&alex).await;
+    assert_eq!(answer["suggested"], "alex/wenlan");
+    assert!(!tried(&answer), "nothing was kept there before: {answer}");
+    syncs_through(&copy);
+    sign_out(&alex).await;
+    // Signed out twice, or the daemon started again, it is still known.
+    sign_out(&alex).await;
+
+    let sam = daemon_of(scratch.path(), "sam").await;
+    let answer = sign_in(&sam).await;
+    assert_eq!(answer["suggested"], "sam/wenlan");
+    assert!(!tried(&answer), "someone else's library: {answer}");
+    sign_out(&sam).await;
+
+    let alex = daemon_of(scratch.path(), "Alex").await;
+    let answer = sign_in(&alex).await;
+    assert_eq!(answer["suggested"], "alex/notes");
+    assert!(tried(&answer), "{answer}");
+    sign_out(&alex).await;
+
+    // Another folder the person chose meanwhile stays, and stopping it does
+    // not bring this one back.
+    let drive = scratch.path().join("Drive");
+    syncs_through(&drive);
+    remember(Some(LibraryBefore {
+        login: "alex".into(),
+        repository: "alex/notes".into(),
+    }));
+    assert!(!tried(&sign_in(&alex).await));
+    assert_eq!(library_folder(), Some(drive));
+    let stop_it = ("DELETE", "/api/library/shared");
+    for folder in [None, Some(&copy)] {
+        if let Some(folder) = folder {
+            syncs_through(folder);
+        }
+        let (status, _) = ask(&alex, stop_it, true, true, None).await;
+        assert_eq!(status, StatusCode::OK);
+        sign_out(&alex).await;
+        let answer = sign_in(&alex).await;
+        assert!(!tried(&answer), "the person stopped it: {answer}");
+        assert_eq!(answer["suggested"], "Alex/wenlan");
+    }
+
+    // This computer was signed out from another one.
+    syncs_through(&copy);
+    let sign_in_here = alex.read().await.github_sign_in.clone().unwrap();
+    crate::github_sign_in_routes::forget(&sign_in_here)
+        .await
+        .unwrap();
+    assert!(!tried(&sign_in(&alex).await));
 }
