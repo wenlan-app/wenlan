@@ -183,7 +183,7 @@ ready() {
 check_setup() (
   unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME COPILOT_HOME \
     CLAUDE_CONFIG_DIR CODEX_HOME GEMINI_HOME CURSOR_HOME
-  local name="$1" dir="$2" port="$3" member="${4:-}"
+  local name="$1" dir="$2" port="$3" member="${4:-}" bare="${5:-}"
   # The daemons stop when this subshell does. One that has exited is only waited
   # for: its pid may be another program's by now. Not local: the trap reads them.
   daemon=""; mate_daemon=""
@@ -202,6 +202,7 @@ check_setup() (
   # The web walk uses Playwright from a checkout's node_modules, on the setup's
   # own daemon, which serves the built web screens.
   [[ -n $WEB_FROM ]] && web+=(--web-from "$WEB_FROM")
+  [[ -n $bare ]] && web+=(--no-model "$bare")
   # A teammate: a second fresh setup, joined to a scratch team this one starts.
   if [[ -n $member ]]; then
     start_daemon "$member" $((port + 2)); mate_daemon=$!
@@ -257,9 +258,15 @@ if ((FRESH)); then
   fi
   python3 "$REPO/scripts/real-data-copy-seal.py" seal "$mate" >>"$LOGF" 2>&1 \
     || log "fresh: the teammate was not sealed; see $LOGF"
-  run_step check_setup fresh "$dir" 17981 "$mate" || true
+  # An install whose search model is not there yet: nothing in it, and no model.
+  bare="$(mktemp -d "$SCRATCH/no-model.XXXXXX")"
+  new_setup "$bare"
+  python3 "$REPO/scripts/real-data-copy-seal.py" seal "$bare" >>"$LOGF" 2>&1 \
+    || log "fresh: the setup without a model was not sealed; see $LOGF"
+  run_step check_setup fresh "$dir" 17981 "$mate" "$bare" || true
   if [[ ${PRODUCT_CHECK_KEEP:-0} != 1 ]]; then
     remove_setup "$mate"
+    remove_setup "$bare"
     remove_setup "$dir"
   fi
 fi

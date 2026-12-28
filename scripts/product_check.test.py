@@ -313,6 +313,10 @@ class PageTest(unittest.TestCase):
         # A web-only past problem belongs to no promise.
         self.assertEqual(stops(runs(fresh={"web_back_once": partly}), runs()), ([], []))
 
+    def test_a_library_that_was_not_tried_is_no_pass(self):
+        s = mock.Mock(no_model=None)
+        self.assertEqual(pc.opens_again(s)[0], pc.UNCHECKED)
+
     def test_the_release_mark_fits_and_tells_long_lists_apart(self):
         self.assertEqual(pc.release_mark([], [], "v1.0.0"), (True, "nothing worse since v1.0.0"))
         self.assertEqual(pc.release_mark(["keys"], ["asks"], "v1.0.0"),
