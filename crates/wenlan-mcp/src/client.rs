@@ -374,7 +374,9 @@ impl WenlanClient {
                 tokio::time::sleep(BACKOFF_BASE * attempt).await;
             }
             match build().send().await {
-                Ok(resp) => return Ok(resp),
+                Ok(resp) => {
+                    return self.unless_another_program(resp).await;
+                }
                 Err(e) if e.is_connect() => {
                     tracing::debug!(attempt, "daemon unreachable, retrying");
                     last_err = Some(e);
@@ -393,6 +395,78 @@ impl WenlanClient {
         // The address tried, not the transport's wording: it is what a person
         // compares with `wenlan status`.
         Err(WenlanError::Unreachable(self.base_url.clone()))
+    }
+
+    /// The answer, unless it came from another program that took Wenlan's port
+    /// on this computer. Only what Wenlan never sends is looked into: a web
+    /// page, a plain-text "no such path", or a refusal in JSON without
+    /// Wenlan's shape. The health check then says who answers.
+    async fn unless_another_program(
+        &self,
+        answer: reqwest::Response,
+    ) -> Result<reqwest::Response, WenlanError> {
+        let status = answer.status();
+        let kind = answer
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|kind| kind.to_str().ok())
+            .unwrap_or_default();
+        let foreign = kind.starts_with("text/html")
+            || (kind.starts_with("text/plain") && matches!(status.as_u16(), 404 | 405 | 501));
+        let refused_in_json = kind.starts_with("application/json")
+            && !status.is_success()
+            && answer
+                .content_length()
+                .is_some_and(|length| length <= MAX_ERROR_RESPONSE_BYTES as u64);
+        let local = reqwest::Url::parse(&self.base_url)
+            .is_ok_and(|url| matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")));
+        if !local || !(foreign || refused_in_json) {
+            return Ok(answer);
+        }
+        let mut whole = http::Response::new(());
+        *whole.status_mut() = status;
+        *whole.headers_mut() = answer.headers().clone();
+        let answer = if refused_in_json {
+            let body = answer.bytes().await.map_err(|_| WenlanError::Deserialize)?;
+            let wenlans = serde_json::from_slice(&body)
+                .is_ok_and(|refusal| wenlan_types::responses::refused_as_wenlan(&refusal));
+            let answer = reqwest::Response::from(whole.map(|()| body));
+            if wenlans {
+                return Ok(answer);
+            }
+            answer
+        } else {
+            answer
+        };
+        if self.another_program_has_the_port().await {
+            return Err(WenlanError::Api {
+                status: status.as_u16(),
+                reason: Some(ANOTHER_PROGRAM.to_owned()),
+            });
+        }
+        Ok(answer)
+    }
+
+    async fn another_program_has_the_port(&self) -> bool {
+        // A proxy's own answer says nothing about this computer.
+        let Ok(client) = Client::builder()
+            .timeout(std::time::Duration::from_secs(2))
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+        else {
+            return false;
+        };
+        let health = client
+            .get(format!("{}/api/health", self.base_url))
+            .send()
+            .await;
+        let Ok(health) = health else {
+            return false;
+        };
+        health.bytes().await.is_ok_and(|body| {
+            !body.is_empty() && !wenlan_types::responses::health_is_wenlans(&body)
+        })
     }
 
     /// Parse a successful response body as JSON.
@@ -794,6 +868,10 @@ pub enum WenlanError {
     NoAnswer,
 }
 
+/// The reason this client gives when the refusal is not Wenlan's: another
+/// program took its port. No daemon sends it.
+pub(crate) const ANOTHER_PROGRAM: &str = "another_program_has_the_port";
+
 /// The refusals of `/api/knowledge/folders/rename` and `/delete`.
 const FOLDER_REFUSALS: [&str; 14] = [
     "folder_space_limited",
@@ -1064,6 +1142,76 @@ mod tests {
     }
 
     use super::*;
+
+    /// A tiny HTTP server that gives every request the same answer.
+    fn answering(kind: &'static str, body: &'static str) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming().take(2) {
+                let mut stream = stream.unwrap();
+                let _ = stream.read(&mut [0u8; 4096]);
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 404 Not Found\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        address
+    }
+
+    #[tokio::test]
+    async fn ux_cli_4_a_refusal_from_another_program_is_not_called_wenlans() {
+        for (kind, body, reason) in [
+            ("text/html", "<html>Not here</html>", Some(ANOTHER_PROGRAM)),
+            ("text/plain", "404 page not found", Some(ANOTHER_PROGRAM)),
+            (
+                "application/json",
+                r#"{"detail":"Not Found"}"#,
+                Some(ANOTHER_PROGRAM),
+            ),
+            (
+                "application/json",
+                r#"{"error":"Route not found"}"#,
+                Some(ANOTHER_PROGRAM),
+            ),
+            (
+                "text/html",
+                r#"{"status":"ok","db_initialized":true}"#,
+                None,
+            ),
+        ] {
+            let client = WenlanClient::new(answering(kind, body));
+            let refused = client.get::<serde_json::Value>("/api/spaces").await;
+            let Err(WenlanError::Api {
+                status: 404,
+                reason: said,
+            }) = refused
+            else {
+                panic!("{refused:?}");
+            };
+            assert_eq!(said.as_deref(), reason, "{body}");
+        }
+    }
+
+    /// A proxy that answers for everything is not a program on Wenlan's port.
+    #[tokio::test]
+    async fn ux_cli_4_a_proxys_page_is_not_called_another_program() {
+        let wenlan = answering("text/html", r#"{"status":"ok","db_initialized":true}"#);
+        let proxy = answering("text/html", "<html>Bad gateway</html>");
+        let through = Client::builder()
+            .proxy(reqwest::Proxy::http(&proxy).unwrap())
+            .build()
+            .unwrap();
+        let client = WenlanClient::with_http_client(wenlan, through);
+        let refused = client.get::<serde_json::Value>("/api/spaces").await;
+        assert!(
+            matches!(&refused, Err(WenlanError::Api { reason: None, .. })),
+            "{refused:?}"
+        );
+    }
 
     #[test]
     fn a_source_read_refusal_keeps_only_positions_and_target() {

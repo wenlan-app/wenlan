@@ -70,10 +70,15 @@ pub async fn run(
                         "path": path.display().to_string(),
                         "operation_id": operation_id,
                     }))?,
-                    ResolvedFormat::Table => println!(
-                        "saved locally, syncs when Wenlan starts: {}",
-                        path.display()
-                    ),
+                    ResolvedFormat::Table => {
+                        if crate::client::is_another_program(&error) {
+                            eprintln!("wenlan: {error}");
+                        }
+                        println!(
+                            "saved locally, syncs when Wenlan starts: {}",
+                            path.display()
+                        )
+                    }
                 }
             }
             return Ok(());
