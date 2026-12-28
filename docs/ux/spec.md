@@ -5585,7 +5585,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `To undo: wenlan rules restore`. When no rule and no skill was brought in
   it says so in one line and shows no undo line, and the share step says
   nothing; `wenlan rules adopt --dry-run` with nothing to adopt shows no plan
-  id. No paths or ids. `--format json` carries
+  id. The pointer to remembered facts an earlier Wenlan left in a rule file is
+  not brought in, so installing again never doubles it; test
+  `ux_cli_8_the_pointer_an_earlier_wenlan_left_is_not_brought_in`. No paths or ids. `--format json` carries
   the same counts. The shared rules count once, each tool's own overlay counts
   separately, and an absent rule file is not created for empty content. An
   already-adopted setup is skipped silently. After adoption and sync, setup
