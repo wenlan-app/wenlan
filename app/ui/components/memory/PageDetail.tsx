@@ -1752,12 +1752,19 @@ export default function PageDetail({
         openReviewAfterActionRef.current = { pageId: id, itemId: `revision:${id}` };
         return;
       }
+      if (!result.updated && result.suggested) {
+        // The sentences it disagrees with are the person's own: they decide.
+        setRedistillNotice({ kind: "success", message: t("sentenceProposals.waiting", { count: result.suggested }) });
+        return;
+      }
       if (!result.updated && result.reason) {
         // The daemon ran the rebuild and discarded it (citation gate);
         // saying "already up to date" here would hide the failure.
         setRedistillNotice({
           kind: "warning",
-          message: t("pageDetail.redistillBlocked", { reason: result.reason }),
+          message: waitsForAiTool(result.reason) || result.reason === "source_removed"
+            ? t("noteReview.waitsForAiTool")
+            : t("pageDetail.redistillBlocked", { reason: result.reason }),
         });
         return;
       }
@@ -1767,6 +1774,8 @@ export default function PageDetail({
       });
     },
     onError: (error, id) => {
+      // Part of it may have landed before the request failed.
+      void queryClient.invalidateQueries({ queryKey: ["page", id] });
       if (activePageIdRef.current !== id) return;
       setRedistillNotice({
         kind: "error",
@@ -2432,11 +2441,6 @@ export default function PageDetail({
           await archiveMutation.mutateAsync(current);
         } else await deleteMutation.mutateAsync(originPageId);
       } else {
-        if ((saved.user_edited || pageRevisions?.user_edited) &&
-            !await confirmAction(t("pageDetail.redistillEditedConfirm"), {
-              confirm: t("pageDetail.redistillPage"),
-              cancel: t("common.cancel"),
-            })) return;
         if (!ownsAction() || queryClient.getQueryData<Page | null>(["page", originPageId])?.status !== "active") return;
         setReviewNotice(null);
         setRedistillNotice(null);
