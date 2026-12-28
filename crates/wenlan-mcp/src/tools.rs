@@ -18760,7 +18760,7 @@ mod tests {
             assert_eq!(refresh_saved_page_change(&response), expected_change);
             let text = format_update_page_response("page_x", response);
             assert!(text.starts_with(first_line), "{text}");
-            if expected_change.is_none() {
+            if first_line.starts_with("Page unchanged") {
                 assert!(!text.contains("Refreshed"));
                 assert!(!text.contains("Nothing else is needed"));
             }
