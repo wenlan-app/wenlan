@@ -4,8 +4,8 @@ use rmcp::model::{CallToolResult, ContentBlock};
 use wenlan_mcp::{
     client::WenlanClient,
     tools::{
-        BriefItemStateParam, BriefMutationParam, BriefParams, TransportMode, UpdateBriefParams,
-        WenlanMcpServer,
+        BriefItemStateParam, BriefMutationParam, BriefParams, CaptureParams, TransportMode,
+        UpdateBriefParams, WenlanMcpServer,
     },
 };
 use wenlan_types::{
@@ -113,6 +113,83 @@ async fn handoff_tool_posts_the_shared_write_shape() {
         .expect("handoff succeeds");
 
     assert_eq!(result.structured_content.unwrap()["brief_version"], 1);
+}
+
+/// A first chat saves a fact before its work has a Space. The handoff that
+/// makes the Space names it; one into a Space that was there does not.
+#[tokio::test]
+async fn the_handoff_that_makes_a_space_names_what_was_saved_outside_it() {
+    let made = "Made a new Space \"Zeewind\", because none has that name.";
+    for (warnings, named) in [(vec![made], true), (vec![], false)] {
+        let mock = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/memory/store"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "source_id": "mem_loose", "chunks_created": 1, "memory_type": "fact",
+                "warnings": [], "extraction_method": "none", "write_outcome": "created"
+            })))
+            .mount(&mock)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/handoff"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "space": "Zeewind", "brief_version": 1, "applied": [], "conflicts": [],
+                "warnings": warnings
+            })))
+            .mount(&mock)
+            .await;
+        let server = make_server(&mock);
+        let saved = server
+            .capture_impl(CaptureParams {
+                content: "Joost makes the posters for the concert".into(),
+                memory_type: None,
+                space: None,
+                session: None,
+                confidence: None,
+                supersedes: None,
+                structured_fields: None,
+                retrieval_cue: None,
+                said: None,
+                entity: None,
+                entity_type: None,
+                entity_id: None,
+                unasked: None,
+            })
+            .await
+            .expect("capture succeeds");
+        assert_ne!(saved.is_error, Some(true), "{saved:?}");
+        let result = server
+            .handoff_impl(UpdateBriefParams {
+                space: Some("Zeewind".into()),
+                operation_id: None,
+                summary: None,
+                mutations: vec![BriefMutationParam::Add {
+                    text: "Make the posters".into(),
+                    details: None,
+                    state: BriefItemStateParam::Active,
+                    gate: None,
+                }],
+                session: None,
+            })
+            .await
+            .expect("handoff succeeds")
+            .structured_content
+            .unwrap();
+        let loose = &result["saved_in_no_space"];
+        if named {
+            assert_eq!(loose["memories"][0]["id"], "mem_loose");
+            assert_eq!(
+                loose["memories"][0]["text"],
+                "Joost makes the posters for the concert"
+            );
+            assert!(loose["next_step"]
+                .as_str()
+                .unwrap()
+                .contains("space \"Zeewind\""));
+        } else {
+            assert!(loose.is_null(), "{result}");
+        }
+    }
 }
 
 #[tokio::test]
