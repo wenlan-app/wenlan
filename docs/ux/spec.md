@@ -6202,7 +6202,10 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
   `ux_cli_12_connect_from_an_ai_session_does_not_sync_and_says_who_can`,
   `ux_cli_12_ai_run_setup_names_rules_sync_for_a_newly_connected_tool` and
   `ux_cli_12_connect_keeps_the_adopt_note_when_nothing_was_brought_in`.
-- **UX-CLI-13** `shipped` `wenlan lint` on a new library is clean. With no
+- **UX-CLI-13** `shipped` `wenlan lint` says in plain words what each check
+  that needs a look is about, how many, and what to do next; the check's id
+  comes last, for an AI tool or a bug report, and what is fine is only counted.
+  Test `ux_cli_13_a_finding_says_what_it_looked_at_and_what_to_do`. On a new library it is clean. With no
   pages folder yet and no page in the library, the pages check is complete
   and empty and the command exits zero. A missing pages folder with pages in
   the library, or a pages folder the person chose themselves, still reports

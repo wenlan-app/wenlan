@@ -211,15 +211,17 @@ impl LintRecommendationCode {
     /// One plain sentence saying what to do next. See [`LintSummaryCode::meaning`].
     pub const fn action(self) -> &'static str {
         match self {
-            Self::ReviewFinding => "Look at the listed records and fix or dismiss them.",
+            Self::ReviewFinding => {
+                "Ask your AI tool to run Wenlan's lint repair. It shows what it can fix, and changes no memory or page before you say so."
+            },
             Self::RestorePrerequisite => {
-                "Restore the missing piece this check needs, then run `wenlan lint` again."
+                "Run `wenlan doctor` to see what is missing, then run `wenlan lint` again."
             }
             Self::RerunAfterSnapshotStabilizes => {
-                "Run `wenlan lint` again once writes have settled."
+                "Run `wenlan lint` again in a minute."
             }
             Self::InspectRuntime => {
-                "Check the daemon logs for the error behind this, then run `wenlan lint` again."
+                "Run `wenlan doctor` to see how Wenlan itself is doing, then run `wenlan lint` again."
             }
         }
     }
