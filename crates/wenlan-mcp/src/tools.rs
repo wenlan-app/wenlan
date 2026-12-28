@@ -3090,6 +3090,10 @@ fn page_write_conflict_result(page_id: &str, sent_version: bool) -> CallToolResu
     CallToolResult::error(vec![ContentBlock::text(text)])
 }
 
+/// What a Brief write says when part of it was refused.
+const BRIEF_CHANGED_SINCE: &str = "What `conflicts` lists was not saved: the Brief changed after \
+    you read it. Call brief again, put your change into the words it shows now, and send that.";
+
 /// A refresh refused with 409 although the page is still at the version the
 /// caller read: reading it again would not help.
 fn page_write_run_refused_result(page_id: &str) -> CallToolResult {
@@ -8286,8 +8290,14 @@ impl WenlanMcpServer {
         } else {
             try_call!(client.patch(endpoint, &request), verb)
         };
-        let value = serde_json::to_value(receipt)
+        let changed_since = !receipt.conflicts.is_empty();
+        let mut value = serde_json::to_value(receipt)
             .map_err(|error| McpError::internal_error(error.to_string(), None))?;
+        // The conflicts carry the current version numbers; sent back with the
+        // old words, one takes out what the other AI tool just wrote.
+        if changed_since {
+            value["next_step"] = BRIEF_CHANGED_SINCE.into();
+        }
         Ok(CallToolResult::structured(value))
     }
 
