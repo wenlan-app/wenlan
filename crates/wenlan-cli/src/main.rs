@@ -460,10 +460,73 @@ fn without_hidden_tips(mut error: clap::Error, hidden: &[String]) -> clap::Error
         } else {
             error.insert(
                 ContextKind::SuggestedSubcommand,
-                ContextValue::Strings(shown),
+                // Clap lists the closest name last.
+                ContextValue::Strings(shown.into_iter().rev().collect()),
             );
         }
     }
+    error
+}
+
+/// What to do instead of a command other tools have and Wenlan does not. A
+/// similar spelling would send the person somewhere else ("update" is close
+/// to "curate").
+fn instead_of(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "update" | "upgrade" => {
+            "to update Wenlan, run `npx -y wenlan setup`, or `brew upgrade 7xuanlu/tap/wenlan` and `wenlan restart` if Homebrew installed it. Your settings and library stay. The desktop app looks for updates while it is open."
+        }
+        "uninstall" => {
+            "`wenlan stop` turns Wenlan off. Removing it for good: https://github.com/wenlan-app/wenlan/blob/main/docs/PRIVACY.md#data-deletion"
+        }
+        "logs" | "log" => "`wenlan doctor` shows what is wrong; `wenlan activity` shows what changed.",
+        "version" => "run `wenlan --version`.",
+        "config" | "settings" => {
+            "`wenlan doctor` shows the settings; `wenlan setup`, `wenlan models`, `wenlan keys` and `wenlan steep` change them."
+        }
+        "list" | "ls" => "`wenlan pages` lists pages and `wenlan memories` lists memories.",
+        "add" | "save" | "remember" | "store" => {
+            "`wenlan capture \"…\"` saves a memory; `wenlan sources add <folder>` brings a folder in."
+        }
+        "delete" | "remove" | "rm" | "forget" => {
+            "`wenlan pages delete <PAGE>` deletes a page; `wenlan memories forget <ID>` forgets a memory."
+        }
+        "disconnect" => {
+            "remove the `wenlan` entry in that AI tool's own MCP settings, for example `claude mcp remove wenlan`."
+        }
+        _ => return None,
+    })
+}
+
+/// The tip for a name in [`instead_of`], typed as the command itself.
+fn with_tip_instead(mut error: clap::Error, commands: &clap::Command) -> clap::Error {
+    use clap::error::{ContextKind, ContextValue};
+    let Some(ContextValue::String(name)) = error.get(ContextKind::InvalidSubcommand) else {
+        return error;
+    };
+    let under = std::env::args()
+        .skip(1)
+        .take_while(|arg| arg != name)
+        .find(|arg| commands.find_subcommand(arg).is_some());
+    let tip = match under.as_deref() {
+        None => instead_of(name).map(str::to_string),
+        // These list with no further word.
+        Some(command @ ("memories" | "rules" | "backup")) if matches!(name.as_str(), "list" | "ls") => {
+            Some(format!("`wenlan {command}` lists them."))
+        }
+        Some("backup") => Some(
+            "`wenlan backup` lists the daily backups; Wenlan makes them by itself. `wenlan backup restore <BACKUP>` goes back to one.".into(),
+        ),
+        Some(_) => None,
+    };
+    let Some(tip) = tip else {
+        return error;
+    };
+    error.remove(ContextKind::SuggestedSubcommand);
+    error.insert(
+        ContextKind::Suggested,
+        ContextValue::StyledStrs(vec![tip.into()]),
+    );
     error
 }
 
@@ -487,9 +550,10 @@ fn parse_cli() -> anyhow::Result<Option<Cli>> {
         .map(str::to_owned)
         .collect();
     let matches = cmd
+        .clone()
         .help_template(template)
         .try_get_matches()
-        .unwrap_or_else(|error| without_hidden_tips(error, &hidden).exit());
+        .unwrap_or_else(|error| with_tip_instead(without_hidden_tips(error, &hidden), &cmd).exit());
     Ok(Some(
         Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit()),
     ))
@@ -503,8 +567,29 @@ fn strict_space() -> Option<String> {
         .filter(|space| !space.is_empty())
 }
 
+/// `wenlan doctor | head` closes the pipe before everything is printed. That
+/// is the reader having enough, not a crash to report.
+fn stop_quietly_on_a_closed_pipe() {
+    let report = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic| {
+        let said = panic.payload().downcast_ref::<String>();
+        if said.is_some_and(|said| {
+            said.starts_with("failed printing to stdout")
+                // Unix, then the two Windows codes for a closed pipe.
+                && ["(os error 32)", "(os error 109)", "(os error 232)"]
+                    .iter()
+                    .any(|code| said.contains(code))
+        }) {
+            // The code a shell gives a program the closed pipe ended.
+            std::process::exit(141);
+        }
+        report(panic);
+    }));
+}
+
 fn main() -> anyhow::Result<ExitCode> {
     wenlan_types::this_computer::is_reached_without_a_proxy();
+    stop_quietly_on_a_closed_pipe();
     // Debug clap derive builders nest and grow with every subcommand
     // (measured 2026-11 on macOS debug: Commands::augment_subcommands 446 KB,
     // TeamCmd 315 KB, Cli::augment_args 61 KB; `--version` alone ~0.9 MiB).
@@ -1276,7 +1361,12 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
                     quiet: cli.quiet,
                     agent_name: agent_name.clone(),
                     explicit_session: cli.session.clone(),
-                    format,
+                    // Setup talks in sentences, also when an AI tool reads it
+                    // through a pipe; JSON only when asked for.
+                    format: match cli.format {
+                        OutputFormat::Auto => crate::output::ResolvedFormat::Table,
+                        _ => format,
+                    },
                 },
             )
             .await?

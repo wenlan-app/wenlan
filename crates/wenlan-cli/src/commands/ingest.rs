@@ -332,6 +332,15 @@ fn is_zip(path: &std::path::Path) -> bool {
 }
 
 /// Bring in the chats of a ChatGPT or Claude export.
+fn full_path(path: &std::path::Path) -> Result<PathBuf> {
+    std::fs::canonicalize(path).map_err(|error| match error.kind() {
+        std::io::ErrorKind::NotFound => {
+            anyhow::anyhow!("There is no file or folder at {}.", path.display())
+        }
+        _ => anyhow::Error::new(error).context(format!("Could not open {}", path.display())),
+    })
+}
+
 async fn import_chats(
     client: &WenlanClient,
     format: ResolvedFormat,
@@ -339,8 +348,7 @@ async fn import_chats(
     path: &std::path::Path,
     space: Option<&str>,
 ) -> Result<()> {
-    let abs = std::fs::canonicalize(path)
-        .with_context(|| format!("resolving path: {}", path.display()))?;
+    let abs = full_path(path)?;
     let result = client
         .import_chat_export(&abs.to_string_lossy())
         .await
@@ -431,8 +439,7 @@ async fn run_in_space(
 ) -> Result<()> {
     // Resolve to an absolute, canonical path so the daemon stores a stable key
     // and an idempotent re-run matches the existing registration.
-    let abs = std::fs::canonicalize(&path)
-        .with_context(|| format!("resolving path: {}", path.display()))?;
+    let abs = full_path(&path)?;
     let abs_str = plain_path(abs.to_string_lossy().into_owned());
 
     let source = register_source(client, registered, source_type, &abs_str).await?;

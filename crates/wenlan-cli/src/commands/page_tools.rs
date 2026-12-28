@@ -678,7 +678,15 @@ pub fn run_pages(
                     if title.is_some() {
                         bail!("--title names a new page. To change this page's title use: wenlan pages rename");
                     }
-                    let id = resolve_page(&mut session, caller, &page)?;
+                    let id = resolve_page(&mut session, caller, &page).map_err(|error| {
+                        if error.to_string().starts_with("No page is titled") {
+                            error.context(format!(
+                                "There is no page \"{page}\" to replace. For a new page: wenlan pages write --title \"{page}\""
+                            ))
+                        } else {
+                            error
+                        }
+                    })?;
                     let current = read_page(&mut session, &id)?;
                     arguments["page_id"] = json!(id);
                     arguments["expected_version"] = json!(version_of(&current)?);
@@ -1106,10 +1114,45 @@ pub fn run_memories(
             text
         }
         MemoryAction::History { id } => {
-            session.call_text("get_memory_revisions", json!({ "memory_id": id }))?
+            let text = session.call_text("get_memory_revisions", json!({ "memory_id": id }))?;
+            if !quiet && format == ResolvedFormat::Table {
+                if let Ok(history) = serde_json::from_value(super::tool::json_in(&text)?) {
+                    print!("{}", memory_history_as_text(&history));
+                    return Ok(());
+                }
+            }
+            text
         }
     };
     show(format, quiet, &text)
+}
+
+/// A memory's versions for a person, newest first.
+fn memory_history_as_text(
+    history: &wenlan_types::responses::ListMemoryRevisionsResponse,
+) -> String {
+    let mut out = String::new();
+    for entry in &history.entries {
+        let by = entry
+            .source_agent
+            .as_deref()
+            .map(|agent| format!(" · {agent}"))
+            .unwrap_or_default();
+        let text = if entry.content_preview.trim().is_empty() {
+            &entry.title
+        } else {
+            &entry.content_preview
+        };
+        out.push_str(&format!(
+            "{}{by}\n  {}\n",
+            super::backup::day(entry.last_modified),
+            text.split_whitespace().collect::<Vec<_>>().join(" "),
+        ));
+    }
+    if history.entries.len() < 2 {
+        out.push_str("It has no earlier versions.\n");
+    }
+    out
 }
 
 /// Walk every held memory. Only a person at their own terminal can decide.
