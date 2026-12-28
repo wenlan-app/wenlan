@@ -10186,8 +10186,11 @@ impl WenlanMcpServer {
                 tell_the_answer(&mut result, words, applied);
             } else if let (false, Some(told)) = (applied, &plan.told) {
                 // Told only that it waits, AI tools say "just say yes here".
-                let told =
-                    format!("{told} Tell them where: a yes typed in this chat approves nothing.");
+                let open = self.client.open_parts(&OpenItem::RuleChange(&plan.id)).1;
+                let open = open.map_or(" ".to_string(), |open| format!("\n{open}\n"));
+                let told = format!(
+                    "{told}{open}Tell them where: a yes typed in this chat approves nothing."
+                );
                 if let Some(serde_json::Value::Object(map)) = &mut result.structured_content {
                     map.insert("told".into(), told.into());
                 }

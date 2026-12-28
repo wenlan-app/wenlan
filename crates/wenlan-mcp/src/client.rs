@@ -1288,6 +1288,7 @@ mod open_item_tests {
             OpenItem::Memory("m-1"),
             OpenItem::Skill("write notes"),
             OpenItem::Rule("shared-h:你好, it's me"),
+            OpenItem::RuleChange("ab12"),
             OpenItem::Skills,
             OpenItem::Review,
         ] {

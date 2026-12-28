@@ -110,7 +110,7 @@ import QuickCapture from "../QuickCapture";
 import { usePersonReadRefused } from "../../web/NotConnectedNote";
 import { parseOpenTarget } from "../../web/openTarget";
 import { HELD_SKILLS_KEY, LOCAL_SKILLS_KEY } from "./skills/FindSkillsView";
-import { RULES_OVERVIEW_QUERY_KEY } from "./skills/useRulesSetup";
+import { RULES_OVERVIEW_QUERY_KEY, RULES_REVIEW_QUERY_KEY } from "./skills/useRulesSetup";
 import { useResponsiveSidebar } from "./navigation/useResponsiveSidebar";
 import { SidebarResizeHandle } from "./navigation/SidebarResizeHandle";
 import { useAutoCompactSidebar } from "./navigation/useAutoCompactSidebar";
@@ -1097,6 +1097,9 @@ export default function Main({
   // these. Stable, so the cards under it do not re-render with the shell.
   const addressRef = useRef<string | null>(null);
   const [addressVisit, setAddressVisit] = useState(0);
+  // The waiting rule change a link opened, until the Rules page has shown it.
+  const [openChange, setOpenChange] = useState<string | null>(null);
+  const changeOpened = useCallback(() => setOpenChange(null), []);
   const navigateToRef = useRef(navigateTo);
   navigateToRef.current = navigateTo;
   const organizeActions = useMemo<OrganizeActions>(() => ({
@@ -1894,17 +1897,21 @@ export default function Main({
       const target = parseOpenTarget(window.location.hash);
       if (!target) return;
       window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
-      const open = (destination: View, address: string | null = null, keys: readonly (readonly unknown[])[] = []) => {
+      const open = (destination: View, address: string | null = null, keys: readonly (readonly unknown[])[] = [], change: string | null = null) => {
         navigateToRef.current(destination, undefined, undefined, () => {
           addressRef.current = address;
           setAddressVisit(visit => visit + 1);
-          for (const queryKey of keys) void queryClient.resetQueries({ queryKey, exact: true });
+          setOpenChange(null);
+          const read = Promise.all(keys.map((queryKey) => queryClient.resetQueries({ queryKey, exact: true })));
+          // Looked for in the fresh list only: an older one may not hold it yet.
+          if (change) void read.then(() => setOpenChange(change));
         });
       };
       if (target.kind === "page") open({ kind: "page", pageId: target.pageId });
       else if (target.kind === "review") openReviewListRef.current();
       else if (target.kind === "search") focusSearch();
       else if (target.kind === "skills") open({ kind: "pages", section: "skills" });
+      else if (target.kind === "rule-change") open({ kind: "pages", section: "rules" }, null, [RULES_REVIEW_QUERY_KEY], target.planId);
       else if (target.kind === "activity") openBackgroundWorkRef.current();
       else if (target.kind === "memories") open({ kind: "settings", section: "memories" });
       else if (target.kind === "memory") {
@@ -2375,6 +2382,8 @@ export default function Main({
                 onArchiveOpenPage={archiveOpenPage}
                 onFindSkills={() => navigateTo({ kind: "skills" })}
                 onOpenSkills={() => navigateSection("skills")}
+                openChange={openChange}
+                onChangeOpened={changeOpened}
                 onOpenSkill={openSkillTile}
                 onOpenRule={openRuleTile}
                 onCreationFolderPathChange={setWikiCreationFolderPath}

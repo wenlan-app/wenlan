@@ -243,12 +243,15 @@ export function needRows(
 
 /** The one list of what waits for the person on the Rules page (UX-SKILL-19,
  *  UX-SKILL-25). One row per thing to answer; one row opens at a time, in place. */
-export function RulesNeedYou({ rows, review, focusTool, onFocused, skillTools, clearNote }: {
+export function RulesNeedYou({ rows, review, focusTool, onFocused, openChange, onChangeOpened, skillTools, clearNote }: {
   readonly rows: readonly NeedRow[];
   readonly review: RulesReviewList | undefined;
   /** A tool chip's Review: open the row that answers that tool. */
   readonly focusTool: string | null;
   readonly onFocused: () => void;
+  /** A link from an AI tool: the waiting change it opens. It answers nothing (UX-CHAT-25). */
+  readonly openChange?: string | null;
+  readonly onChangeOpened?: () => void;
   readonly onOpenPage: (pageId: string) => void;
   /** Rules page: tools a change skips until a skill is answered on Skills. */
   readonly skillTools?: ReadonlySet<string>;
@@ -291,6 +294,19 @@ export function RulesNeedYou({ rows, review, focusTool, onFocused, skillTools, c
     element?.focus({ preventScroll: true });
     onFocused();
   }, [focusTool, onFocused, rows]);
+  useEffect(() => {
+    // A list that could not be read can't say the change is gone.
+    if (!openChange || !review) return;
+    const row = rows.find((candidate) => candidate.kind === "plan" ? candidate.plan.id === openChange || candidate.same?.includes(openChange)
+      : candidate.kind === "move" && candidate.item.plan.id === openChange);
+    if (row) {
+      setOpen(row.key);
+      const element = listRef.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(row.key)}"]`);
+      element?.scrollIntoView?.({ block: "start" });
+      element?.focus({ preventScroll: true });
+    } else setNote({ failed: false, message: t("rulesSetup.need.changeGone") });
+    onChangeOpened?.();
+  }, [openChange, onChangeOpened, review, rows, t]);
   const toggle = (key: string) => { setNote(null); setOpen((current) => current === key ? null : key); };
   const onNote = (next: ReviewNote) => setNote(next);
   if (!rows.length) return note ? <p className="rules-setup-note" role={note.failed ? "alert" : "status"}>{note.message}</p> : null;

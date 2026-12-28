@@ -27,7 +27,7 @@ use wenlan_types::rulesync::{
 use wenlan_types::rulesync_skill::{AiToolSkillAnswerRequest, AiToolWaitingSkill, SaveSkillResult};
 
 use super::WenlanMcpServer;
-use crate::client::{WenlanError, TOOL_SYNC_OFF};
+use crate::client::{OpenItem, WenlanError, TOOL_SYNC_OFF};
 use crate::plan_answer::{
     plan_answer_source, AnswerSource, HostAnswer, AI_TOOL_MARKER, ASK_TOOL_NAME,
     CARD_ANSWER_TOOL_NAME,
@@ -877,6 +877,7 @@ impl WenlanMcpServer {
                 // Apart from those above: asking again would not show these.
                 if !unshown.is_empty() {
                     said.push(cannot_ask_here(unshown.len(), true));
+                    said.extend(self.open_lines(&unshown));
                 }
                 if unchecked {
                     said.push(SKILLS_UNCHECKED.to_string());
@@ -889,6 +890,7 @@ impl WenlanMcpServer {
         }
         if !unshown.is_empty() {
             said.push(cannot_ask_here(unshown.len(), !said.is_empty()));
+            said.extend(self.open_lines(&unshown));
         }
         if unchecked {
             said.push(SKILLS_UNCHECKED.to_string());
@@ -1002,6 +1004,32 @@ impl WenlanMcpServer {
         Some((words.collect::<Vec<_>>().join("\n"), refused))
     }
 
+    /// For each change nobody could be asked about here, what it does and the
+    /// address that opens it whole. The address answers nothing.
+    fn open_lines(&self, waiting: &[Waiting<'_>]) -> Vec<String> {
+        let mut lines: Vec<String> = Vec::new();
+        for one in waiting {
+            let (what, item) = match one {
+                Waiting::Offer(_) => continue,
+                Waiting::Change(plan) => (
+                    change_question(plan).map_or_else(
+                        || "A rule change.".to_string(),
+                        |asked| asked.ask.replace('\n', " "),
+                    ),
+                    OpenItem::RuleChange(&plan.id),
+                ),
+                Waiting::Skill(_) => ("Skills:".to_string(), OpenItem::Skills),
+            };
+            if let Some(open) = self.client.open_parts(&item).1 {
+                let line = format!("- {what} {open}");
+                if !lines.contains(&line) {
+                    lines.push(line);
+                }
+            }
+        }
+        lines
+    }
+
     /// The rule-file reviews nobody was asked about.
     async fn reviews_left(&self) -> Option<String> {
         match self.waiting_reviews().await {
@@ -1043,6 +1071,7 @@ impl WenlanMcpServer {
         let changes = waiting.len() - usize::from(offer.is_some());
         if changes > 0 {
             said.push(waits_in_wenlan(changes));
+            said.extend(self.open_lines(waiting));
         }
         if unchecked {
             said.push(SKILLS_UNCHECKED.to_string());

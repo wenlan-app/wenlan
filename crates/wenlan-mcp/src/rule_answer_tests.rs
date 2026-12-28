@@ -668,6 +668,7 @@ async fn ux_chat_19_a_change_the_box_would_cut_is_not_asked() {
             .as_str()
             .unwrap();
         assert!(told.contains("on the Rules page."), "{told}");
+        assert!(told.contains("/#/rule-change/"), "{told}");
         assert!(
             told.ends_with("a yes typed in this chat approves nothing."),
             "{told}"
@@ -962,10 +963,44 @@ async fn ux_chat_23_closing_the_box_asks_nothing_more() {
         said.contains("1 more change still waits that can't be shown whole here."),
         "{said}"
     );
+    assert!(
+        said.contains(&format!("{}/#/skills", daemon.uri())),
+        "{said}"
+    );
     daemon.verify().await;
 }
 
 /// What the box can't show is counted, never left out.
+#[tokio::test]
+async fn ux_chat_25_a_change_too_long_for_the_box_comes_with_its_link() {
+    let before = "- One.\n- Two.\n- Three.\n- Four.\n- Five.\n- Six.\n- Seven.\n";
+    let daemon = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(WAITING))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "id": CHANGE_ID, "expires_at": 4_102_444_800_i64, "rule_count": 1,
+            "tools": [], "fingerprint": FINGERPRINT, "kind": "change",
+            "proposed_by": "claude-code", "changes": [{
+                "layer": {"kind": "shared"}, "before": before, "after": "- Seven.\n",
+                "diff": "", "affected_tools": [],
+            }],
+        }])))
+        .mount(&daemon)
+        .await;
+    let link = format!(
+        "- Remove 6 shared rules? Claude Code asked for this. Every tool that uses your shared \
+         rules gets it. Open {}/#/rule-change/{CHANGE_ID}",
+        daemon.uri()
+    );
+    let (reply, shown) = go_through_waiting(&daemon, json!({}), vec![]).await;
+    assert!(shown.is_empty());
+    assert!(text_of(&reply).contains(&link), "{reply}");
+    // An AI tool with no question box gets the same link.
+    let (mut client, _, _task) = McpTestClient::connect(server(daemon.uri()), client_info()).await;
+    let said = text_of(&client.call_tool(ASK_TOOL_NAME, json!({})).await);
+    assert!(said.contains(&link), "{said}");
+}
+
 #[tokio::test]
 async fn ux_chat_23_a_change_the_box_cannot_show_is_told_as_waiting() {
     let daemon = MockServer::start().await;
