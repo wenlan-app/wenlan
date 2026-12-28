@@ -389,7 +389,12 @@ fn an_edit_keeps_its_place_beside_a_skill_that_never_was_the_same() {
         mac.once(true);
         pc.once(true);
     }
-    assert_eq!(mac.text("notes"), "a0\nb\nc2\n");
+    // Which line was there before is not known, so both texts stay.
+    let texts: BTreeSet<&str> = mac.skills.travel["notes"]
+        .values()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(texts, ["a0\nb\nc1\n", "a\nb\nc2\n"].into());
     assert_eq!(mac.skills.travel, pc.skills.travel);
 }
 
@@ -411,6 +416,25 @@ fn a_kept_text_never_takes_the_place_of_another() {
         let all = joined(&base, newest, other);
         for text in ["theirs", "mine", "edited since"] {
             assert!(all.values().any(|held| held == text), "{text}: {all:?}");
+        }
+    }
+}
+
+#[test]
+fn a_line_only_one_of_two_same_named_skills_had_is_no_line_taken_out() {
+    let skill = |text: &str| SkillTexts::from([("SKILL.md".to_owned(), text.to_owned())]);
+    let before = || {
+        files_before(vec![
+            skill("Ask first.\nRun tests.\n"),
+            skill("Ask first.\nTag it.\n"),
+        ])
+    };
+    let mac = skill("Ask Sam first.\nRun tests.\n");
+    let pc = skill("Ask first.\nTag and push it.\n");
+    for (newest, other) in [(&mac, &pc), (&pc, &mac)] {
+        let all = joined(&before(), newest, other);
+        for text in [&mac["SKILL.md"], &pc["SKILL.md"]] {
+            assert!(all.values().any(|held| held == text), "{all:?}");
         }
     }
 }
