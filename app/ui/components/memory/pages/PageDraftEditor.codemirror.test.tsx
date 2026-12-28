@@ -34,9 +34,11 @@ beforeEach(() => {
   }) as Page);
   vi.mocked(listShares).mockReset().mockResolvedValue([]);
   vi.mocked(getPage).mockReset();
+  vi.mocked(renamePage).mockReset();
   vi.mocked(updatePage).mockReset().mockResolvedValue({ outcome: "saved" });
   vi.mocked(updatePageDraft).mockReset().mockImplementation(async (input) => ({
-    ...input, version: input.expectedVersion + 1, status: "draft", creation_kind: "authored",
+    id: input.id, title: input.title, content: input.content, space: input.space,
+    version: input.expectedVersion + 1, status: "draft", creation_kind: "authored",
   }) as Page);
   vi.mocked(publishPageDraft).mockReset().mockImplementation(async (input) => ({
     id: input.id, title: "", content: "", version: 2, status: "active", creation_kind: "authored",
@@ -267,7 +269,7 @@ it("saves the last words and a new name when the person leaves meanwhile", async
   const { id, onPublished, page, publish, ref, view } = await publishing();
   act(() => replaceDocument(view, "Sow peas and beans"));
   typeTitle("Garden plan 2027");
-  vi.mocked(renamePage).mockResolvedValue({} as never);
+  vi.mocked(renamePage).mockResolvedValue({ id, title: "Garden plan 2027", version: 3 });
   vi.mocked(getPage).mockResolvedValue({ ...page, title: "Garden plan 2027", version: 3 });
   let left: Promise<boolean>;
   act(() => { left = ref.current!.flush(); });
@@ -316,4 +318,44 @@ it("keeps a page in a shared Space to the person until they leave it", async () 
   await pause();
   expect(createPageDraft).toHaveBeenCalled();
   expect(publishPageDraft).not.toHaveBeenCalled();
+});
+
+it("never saves over what another window wrote when leaving right after it", async () => {
+  const { body, onPublished, ref, view } = await renderEditor();
+  vi.useFakeTimers();
+  act(() => replaceDocument(view, "Sow peas"));
+  await pause();
+  const id = vi.mocked(createPageDraft).mock.calls[0][0].clientDraftId!;
+  vi.mocked(updatePageDraft).mockRejectedValue(new Error("not a draft"));
+  vi.mocked(getPage).mockResolvedValue({
+    id, title: "Garden plan", content: "Sow peas\n\nTen more lines", version: 4, status: "active", creation_kind: "authored",
+  } as Page);
+  vi.mocked(updatePage).mockResolvedValue({ outcome: "conflict", message: "changed" });
+  act(() => replaceDocument(view, "Sow peas and beans"));
+  screen.getByRole("textbox", { name: "Title" }).focus();
+  await pause();
+  expect(onPublished).not.toHaveBeenCalled();
+  await act(async () => { expect(await ref.current!.flush()).toBe(false); });
+  // Version 1 is what the words here began from, not the page as it is now.
+  expect(updatePage).toHaveBeenCalledWith(expect.objectContaining({ content: "Sow peas and beans", expectedVersion: 1 }));
+  body.focus();
+  await pause();
+  expect(takePageHandover(id)).toMatchObject({ document: "Sow peas and beans", base: { version: 1, content: "Sow peas" } });
+});
+
+it("opens the ordinary page once a refused name is corrected", async () => {
+  const { body, id, onPublished, page, publish } = await publishing();
+  vi.mocked(renamePage).mockRejectedValueOnce(Object.assign(new Error("taken"), { code: "page_title_conflict" }))
+    .mockResolvedValue({ id, title: "Garden plan 2027", version: 3 });
+  vi.mocked(getPage).mockResolvedValue({ ...page, title: "Garden plan 2027", version: 3 });
+  typeTitle("Taken");
+  await publish();
+  await pause();
+  expect(onPublished).not.toHaveBeenCalled();
+  expect(screen.getByRole("alert")).toBeVisible();
+  typeTitle("Garden plan 2027");
+  body.focus();
+  await pause();
+  expect(onPublished).toHaveBeenCalledTimes(1);
+  expect(takePageHandover(id)).toMatchObject({ base: { version: 3 } });
 });
