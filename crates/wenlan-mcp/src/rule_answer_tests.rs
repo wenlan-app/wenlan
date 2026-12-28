@@ -1958,6 +1958,8 @@ async fn ux_chat_21_without_a_box_rule_reviews_are_not_called_empty() {
         "{said}"
     );
     assert!(!said.contains("No rule change is waiting"), "{said}");
+    let link = format!("- Open {}/#/rule-change/review-id", daemon.uri());
+    assert!(said.contains(&link), "{said}");
 }
 
 /// A yes to a review that Wenlan refuses while the same review still waits

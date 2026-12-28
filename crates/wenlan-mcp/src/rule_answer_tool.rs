@@ -952,12 +952,12 @@ impl WenlanMcpServer {
             {
                 card
             }
-            _ => return Some((review_not_asked(&waiting), false)),
+            _ => return Some((self.review_waits(&waiting), false)),
         };
         let Some(choice) = ask_review(peer, card).await else {
             let mut words = CHANGE_LEFT_WAITING.to_string();
             if waiting.count > 1 {
-                words = format!("{words}\n{}", review_not_asked(&waiting));
+                words = format!("{words}\n{}", self.review_waits(&waiting));
             }
             return Some((words, false));
         };
@@ -997,7 +997,7 @@ impl WenlanMcpServer {
         };
         let left = match &now {
             Ok(now) if now.count == 0 => None,
-            Ok(now) => Some(review_not_asked(now)),
+            Ok(now) => Some(self.review_waits(now)),
             Err(_) => Some(REVIEWS_UNCHECKED.to_string()),
         };
         let words = std::iter::once(words.to_string()).chain(left);
@@ -1030,10 +1030,24 @@ impl WenlanMcpServer {
         lines
     }
 
+    /// The rule-file reviews nobody was asked about, with a link to the first
+    /// where its lines may be told. The link opens it and answers nothing.
+    fn review_waits(&self, waiting: &AiToolRuleReviews) -> String {
+        let said = review_not_asked(waiting);
+        let first = waiting
+            .cards
+            .first()
+            .map(|card| OpenItem::RuleChange(&card.id));
+        match first.and_then(|first| self.client.open_parts(&first).1) {
+            Some(open) => format!("{said}\n- {open}"),
+            None => said,
+        }
+    }
+
     /// The rule-file reviews nobody was asked about.
     async fn reviews_left(&self) -> Option<String> {
         match self.waiting_reviews().await {
-            Ok(waiting) if waiting.count > 0 => Some(review_not_asked(&waiting)),
+            Ok(waiting) if waiting.count > 0 => Some(self.review_waits(&waiting)),
             Ok(_) => None,
             Err(_) => Some(REVIEWS_UNCHECKED.to_string()),
         }
@@ -1078,7 +1092,7 @@ impl WenlanMcpServer {
         }
         if with_reviews {
             match self.waiting_reviews().await {
-                Ok(reviews) if reviews.count > 0 => said.push(review_not_asked(&reviews)),
+                Ok(reviews) if reviews.count > 0 => said.push(self.review_waits(&reviews)),
                 Ok(_) => {}
                 Err(_) if said.is_empty() && offer.is_none() => return Ok(refusal(NOT_REACHED)),
                 Err(_) => said.push(REVIEWS_UNCHECKED.to_string()),

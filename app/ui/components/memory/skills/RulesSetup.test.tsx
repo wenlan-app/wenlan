@@ -227,6 +227,18 @@ it("UX-CHAT-25: a link to a waiting change opens it on the Rules page and answer
   expect(mock.mock.calls.map(([command]) => command).filter((command) => /apply|decline|answer/u.test(command))).toEqual([]);
 });
 
+it("UX-CHAT-25: a link to a rule-file review opens it on the Rules page", async () => {
+  const edit: RulesReviewItem = { id: "e1", kind: "tool_edit", answers: ["all_tools", "tool_only"], card: { ...scope, id: "e1" } };
+  mock.mockImplementation(async (command) => {
+    if (command === "rules_setup_status") return status;
+    if (command === "rules_setup_review_list") return { items: [edit], review_tools: {} };
+    return undefined;
+  });
+  mount(<RulesSetupSettings openChange={edit.id} onChangeOpened={vi.fn()} />);
+  expect(await screen.findByRole("article")).toHaveTextContent("After");
+  expect(screen.queryByText("The change you opened is no longer waiting.")).toBeNull();
+});
+
 it("an AI-proposed rule change says what Apply does and goes away on No", async () => {
   const plan = {
     id: "ai-plan", kind: "personal_plan", answers: [], plan: {

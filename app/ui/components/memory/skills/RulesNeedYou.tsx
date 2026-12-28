@@ -298,7 +298,9 @@ export function RulesNeedYou({ rows, review, focusTool, onFocused, openChange, o
     // A list that could not be read can't say the change is gone.
     if (!openChange || !review) return;
     const row = rows.find((candidate) => candidate.kind === "plan" ? candidate.plan.id === openChange || candidate.same?.includes(openChange)
-      : candidate.kind === "move" && candidate.item.plan.id === openChange);
+      : candidate.kind === "move" ? candidate.item.plan.id === openChange
+      : candidate.kind === "updates" ? candidate.items.some((item) => item.id === openChange)
+      : candidate.kind === "item" && candidate.item.id === openChange);
     if (row) {
       setNote(null);
       setOpen(row.key);
