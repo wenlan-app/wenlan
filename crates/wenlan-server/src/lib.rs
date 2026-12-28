@@ -56,6 +56,7 @@ pub mod outbox_routes;
 mod page_ai_tool;
 pub mod page_basis_routes;
 pub mod page_export_routes;
+pub mod page_files_routes;
 pub mod page_look_routes;
 pub mod page_map_routes;
 pub mod page_routes;

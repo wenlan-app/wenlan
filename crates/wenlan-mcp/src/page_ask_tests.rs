@@ -9,17 +9,10 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 use crate::plan_answer::AI_TOOL_MARKER;
 use crate::updated_tool_tests::{server, McpTestClient};
 
-const QUESTION: &str = "You locked “Spring launch plan”. Change it?
-
-Change 1 of 2
-Now: “We launch in March.”
-New: “We launch on April 14.”
-
-Change 2 of 2
-Now: “The price is $12 a month.”
-New: “The price is $9 a month.”
-
-Only you can answer this.";
+const QUESTION: &str = "You locked “Spring launch plan”. \
+    Change “We launch in March.” to “We launch on April 14.”; \
+    change “The price is $12 a month.” to “The price is $9 a month.”? \
+    Only you can answer this.";
 
 /// A locked page: the write waits as a card with two changes. The daemon
 /// expects `answers` relayed yeses.
@@ -103,8 +96,7 @@ async fn ux_chat_24_a_yes_in_the_question_box_lands_the_page_change() {
     assert_eq!(shown["message"], QUESTION);
     let choice = &shown["requestedSchema"]["properties"]["answer"];
     assert_eq!(choice["enum"], json!(["Yes", "Not now"]), "{shown}");
-    // Neither is picked for the person.
-    assert!(choice.get("default").is_none(), "{shown}");
+    assert_eq!(choice["default"], "Not now", "{shown}");
     assert!(
         text.contains(
             "Done. Both changes are on the page. The old version is in the page's history."
@@ -171,36 +163,14 @@ async fn ux_chat_24_a_suggestion_that_already_waited_is_asked_about_too() {
         .await;
     let yes = json!({"action": "accept", "content": {"answer": "Yes"}});
     let (text, shown) = write_from("claude-code", &daemon, yes).await;
-    let message = shown["message"].as_str().unwrap();
-    assert!(
-        message.starts_with("This sentence in “Me” is yours. Change it?"),
-        "{message}"
+    assert_eq!(
+        shown["message"],
+        "This sentence in “Me” is yours. Change “I like tea.” to “I like coffee.”? \
+         Only you can answer this."
     );
     assert!(text.contains("Done. The change is on the page."), "{text}");
     for gone in ["sp_1", "wait"] {
         assert!(!text.contains(gone), "{gone}: {text}");
     }
     daemon.verify().await;
-}
-
-/// Codex scrolls its form, not the message above it, so the changes go in the
-/// form; a changed text there is not a yes to what waits.
-#[tokio::test]
-async fn ux_chat_24_codex_shows_the_changes_inside_its_form() {
-    let changes = QUESTION
-        .strip_prefix("You locked “Spring launch plan”. Change it?\n\n")
-        .and_then(|rest| rest.strip_suffix("\n\nOnly you can answer this."))
-        .unwrap();
-    for (sent, answers) in [(changes, 1), ("something else", 0)] {
-        let daemon = locked_page(answers).await;
-        let yes = json!({"action": "accept", "content": {"answer": "Yes", "changes": sent}});
-        let (_, shown) = write_from("codex-mcp-client", &daemon, yes).await;
-        assert_eq!(
-            shown["message"],
-            "You locked “Spring launch plan”. Change it? Only you can answer this."
-        );
-        let field = &shown["requestedSchema"]["properties"]["changes"];
-        assert_eq!(field["default"], changes);
-        daemon.verify().await;
-    }
 }

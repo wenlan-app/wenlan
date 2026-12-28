@@ -33,6 +33,7 @@ pub mod outbox;
 pub mod page_ask;
 pub mod page_basis;
 pub mod page_export;
+pub mod page_files;
 pub mod page_look;
 pub mod page_map;
 pub mod pages;

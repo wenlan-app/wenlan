@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The person's yes to a page change `write_page` left waiting, asked in
-//! their AI tool's own question box (UX-CHAT-24). The box shows every change;
-//! only its "Yes" is relayed, for exactly what it showed.
+//! their AI tool's own question box (UX-CHAT-24). The box shows every change,
+//! in one line that it wraps, or is not opened; only its "Yes" is relayed, for
+//! exactly what it showed.
 
 use rmcp::service::{Peer, RoleServer};
 use wenlan_types::page_ask::{
@@ -11,7 +12,7 @@ use wenlan_types::page_ask::{
 use wenlan_types::personal_rules::AiToolAnswerSource;
 use wenlan_types::responses::{PageWriteOutcome, PageWriteResponse};
 
-use super::rule_answer_tool::{ask_form, is_codex, ONLY_YOU};
+use super::rule_answer_tool::{ask_host, host_question, shows_whole};
 use super::WenlanMcpServer;
 use crate::client::{WenlanClient, WenlanError};
 use crate::plan_answer::{HostAnswer, AI_TOOL_MARKER};
@@ -21,43 +22,86 @@ const ANSWERED: &str = "The person said yes, but the change no longer waited: it
 const CHANGED: &str = "The person said yes, but the page changed meanwhile, so the change did not land. Tell them, read_page again and make the change on the current text.";
 const NOT_LANDED: &str = "The person said yes, but Wenlan did not confirm the change. read_page to see whether it is there, and tell them.";
 
-fn question(ask: &AiToolPageChange) -> String {
-    let one = ask.changes.len() == 1;
-    let title = &ask.title;
-    match ask.about {
-        AiToolPageAbout::Locked => format!("You locked “{title}”. Change it?"),
-        AiToolPageAbout::YourSentences if one => {
-            format!("This sentence in “{title}” is yours. Change it?")
-        }
-        AiToolPageAbout::YourSentences => {
-            format!("These sentences in “{title}” are yours. Change them?")
-        }
-        AiToolPageAbout::HoldsYourSentences => {
-            format!("“{title}” has sentences of your own. Change it?")
-        }
-        AiToolPageAbout::Page => format!("Change “{title}”?"),
-    }
+/// The whole question, or `None` when no box can show all of it.
+fn question(ask: &AiToolPageChange) -> Option<String> {
+    [false, true]
+        .into_iter()
+        .map(|shorten| worded(ask, shorten))
+        .find(|question| shows_whole(&host_question(question)))
 }
 
-fn shown_changes(ask: &AiToolPageChange) -> String {
-    let total = ask.changes.len();
-    let blocks = ask.changes.iter().enumerate().map(|(at, change)| {
-        let lines = match (&change.now, &change.new) {
-            (Some(now), Some(new)) => format!("Now: “{now}”\nNew: “{new}”"),
-            (Some(now), None) => format!("Take out: “{now}”"),
-            (None, new) => format!("Add: “{}”", new.as_deref().unwrap_or_default()),
-        };
-        if total == 1 {
-            lines
-        } else {
-            format!("Change {} of {total}\n{lines}", at + 1)
+fn worded(ask: &AiToolPageChange, shorten: bool) -> String {
+    let title = inner_quotes(&ask.title);
+    let opens = match ask.about {
+        AiToolPageAbout::Locked => format!("You locked “{title}”. "),
+        AiToolPageAbout::YourSentences if ask.changes.len() == 1 => {
+            format!("This sentence in “{title}” is yours. ")
         }
-    });
-    let mut blocks: Vec<String> = blocks.collect();
-    if ask.sources_change {
-        blocks.push("It also changes which sources other sentences name.".into());
+        AiToolPageAbout::YourSentences => format!("These sentences in “{title}” are yours. "),
+        AiToolPageAbout::HoldsYourSentences => {
+            format!("“{title}” has sentences of your own. ")
+        }
+        AiToolPageAbout::Page => format!("In “{title}”: "),
+    };
+    let mut asks: Vec<String> = Vec::new();
+    for change in &ask.changes {
+        asks.push(match (&change.now, &change.new) {
+            (Some(now), Some(new)) => {
+                let (now, new) = if shorten {
+                    around_the_change(now, new)
+                } else {
+                    (now.clone(), new.clone())
+                };
+                format!(
+                    "change “{}” to “{}”",
+                    inner_quotes(&now),
+                    inner_quotes(&new)
+                )
+            }
+            (Some(now), None) => format!("take out “{}”", inner_quotes(now)),
+            (None, new) => format!("add “{}”", inner_quotes(new.as_deref().unwrap_or_default())),
+        });
     }
-    blocks.join("\n\n")
+    if ask.sources_change {
+        asks.push("change which sources other sentences name".into());
+    }
+    let mut asks = asks.join("; ");
+    if let Some(first) = asks.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    format!("{opens}{asks}?")
+}
+
+/// A sentence's own quotes, as they read inside the question's.
+fn inner_quotes(text: &str) -> String {
+    text.replace('“', "‘").replace('”', "’")
+}
+
+/// Unchanged words kept on each side of what changes in a long sentence.
+const WORDS_AROUND: usize = 3;
+
+/// Both sentences without the words far from what changes, marked by "…".
+fn around_the_change(now: &str, new: &str) -> (String, String) {
+    let words = |text: &str| text.split(' ').map(String::from).collect::<Vec<_>>();
+    let (now, new) = (words(now), words(new));
+    let least = now.len().min(new.len());
+    let start = (0..least).take_while(|&i| now[i] == new[i]).count();
+    let end = (1..=least - start)
+        .take_while(|&i| now[now.len() - i] == new[new.len() - i])
+        .count();
+    let (skip, drop) = (
+        start.saturating_sub(WORDS_AROUND),
+        end.saturating_sub(WORDS_AROUND),
+    );
+    let cut = |words: &[String]| {
+        let kept = words[skip..words.len() - drop].join(" ");
+        let (before, after) = (
+            if skip > 0 { "… " } else { "" },
+            if drop > 0 { " …" } else { "" },
+        );
+        format!("{before}{kept}{after}")
+    };
+    (cut(&now), cut(&new))
 }
 
 /// What the AI tool tells the person once their yes landed.
@@ -107,16 +151,7 @@ impl WenlanMcpServer {
             .ok()?
             .into_iter()
             .find(|ask| ask.id == id)?;
-        let (question, changes) = (question(&ask), shown_changes(&ask));
-        // Codex puts the message above its scrolling form, so what may be long
-        // goes in the form.
-        let answer = if is_codex(peer) {
-            let review = Some(("Changes".to_string(), changes));
-            ask_form(peer, format!("{question} {ONLY_YOU}"), review, true).await
-        } else {
-            let message = format!("{question}\n\n{changes}\n\n{ONLY_YOU}");
-            ask_form(peer, message, None, true).await
-        };
+        let answer = ask_host(peer, &question(&ask)?).await;
         match answer {
             Some(HostAnswer::Accept) => {}
             Some(_) => return Some(LEFT_WAITING.into()),
@@ -173,4 +208,45 @@ fn now_on_the_page(response: &mut PageWriteResponse) {
     response.write_outcome = Some(PageWriteOutcome::Wrote);
     response.version = None;
     response.sentence_proposals.clear();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wenlan_types::page_ask::AiToolPageLine;
+
+    /// The box shows about four rows and hides the rest, so a long sentence is
+    /// shown around what changes, and what still does not fit is not asked.
+    #[test]
+    fn ux_chat_24_a_question_the_box_would_cut_is_shortened_or_not_asked() {
+        let ask = |now: &str, new: &str| {
+            question(&AiToolPageChange {
+                id: "sentences".into(),
+                title: "Plan".into(),
+                about: AiToolPageAbout::YourSentences,
+                changes: vec![AiToolPageLine {
+                    now: Some(now.into()),
+                    new: Some(new.into()),
+                }],
+                sources_change: true,
+                token: "t".into(),
+            })
+        };
+        let (before, after) = ("word ".repeat(40), " end".repeat(40));
+        let long = |month: &str| format!("{before}launch in “{month}”{after}");
+        assert_eq!(
+            ask(&long("March"), &long("April")).as_deref(),
+            Some(
+                "This sentence in “Plan” is yours. Change “… word launch in ‘March’ end end \
+                 end …” to “… word launch in ‘April’ end end end …”; change which sources \
+                 other sentences name?"
+            )
+        );
+        assert_eq!(ask(before.trim(), after.trim()), None);
+        // Repeated words are not counted from both ends.
+        assert_eq!(
+            around_the_change("a a", "a a a"),
+            ("a a".to_string(), "a a a".to_string())
+        );
+    }
 }

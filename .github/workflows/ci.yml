@@ -541,6 +541,8 @@ jobs:
               - '.github/workflows/ci.yml'
               - 'scripts/ci_test_plan.test.py'
             macos:
+              # Material cards must not download a file that is only in a cloud drive.
+              - 'crates/wenlan-core/src/page_files.rs'
               # The offline preview uses Unix mode 0700 for its private notes and rollback.
               - 'crates/wenlan-core/examples/preview-page-files.rs'
               # The daily backup keeps its folder private and swaps files per platform.
@@ -761,6 +763,8 @@ jobs:
               - '.github/workflows/ci.yml'
               - '.github/workflows/release.yml'
             windows:
+              # Material cards must not download a file that is only in a cloud drive.
+              - 'crates/wenlan-core/src/page_files.rs'
               # Exercise the non-Unix path of the private page-file preview.
               - 'crates/wenlan-core/examples/preview-page-files.rs'
               # The daily backup keeps its folder private and swaps files per platform.

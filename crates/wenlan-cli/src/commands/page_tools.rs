@@ -13,6 +13,8 @@ use anyhow::{anyhow, bail, Context, Result};
 use clap::Subcommand;
 use serde_json::{json, Value};
 
+use wenlan_types::page_files::{FindPageFileResponse, PageFile, PageFileState, PageFilesResponse};
+
 use super::tool::{Caller, Session};
 use crate::output::ResolvedFormat;
 
@@ -93,6 +95,20 @@ pub enum PageToolAction {
     Links {
         /// The page's title, part of it, or its id.
         page: String,
+    },
+    /// Check the original files a page's material cards name (the page_files tool).
+    Files {
+        /// The page's title, part of it, or its id.
+        page: String,
+        /// The card is still right for this changed file: its path or the card's title.
+        #[arg(long, value_name = "FILE", conflicts_with_all = ["stop", "find"])]
+        fine: Option<String>,
+        /// Do not follow this file any more.
+        #[arg(long, value_name = "FILE", conflicts_with = "find")]
+        stop: Option<String>,
+        /// Look for this missing file near where it was.
+        #[arg(long, value_name = "FILE")]
+        find: Option<String>,
     },
     /// Make a page follow another page, or check or stop it (the page_basis tool).
     /// `wenlan follow` is the short way.
@@ -424,6 +440,93 @@ fn basis_as_text(action: BasisAction, page: &str, basis: &str, text: &str) -> St
     }
 }
 
+/// The path of the one file `wanted` names, by its path or its card's title.
+fn pick_file(files: &[PageFile], wanted: &str) -> Result<String> {
+    if let Some(file) = files.iter().find(|file| file.path == wanted) {
+        return Ok(file.path.clone());
+    }
+    let needle = wanted.to_lowercase();
+    let of_card: Vec<&PageFile> = files
+        .iter()
+        .filter(|file| file.card.to_lowercase() == needle)
+        .collect();
+    match of_card.as_slice() {
+        [] => bail!("No material card on this page names '{wanted}'. See them with: wenlan pages files <page>"),
+        [one] => Ok(one.path.clone()),
+        many => bail!(
+            "'{wanted}' has {} files. Name one by its path:\n{}",
+            many.len(),
+            many.iter()
+                .map(|file| format!("  {}", file.path))
+                .collect::<Vec<_>>()
+                .join("\n")
+        ),
+    }
+}
+
+/// The files that need a look, and how many do not.
+fn files_as_text(files: &[PageFile]) -> String {
+    if files.is_empty() {
+        return "This page has no material cards with an original file.\n".into();
+    }
+    let mut out = String::new();
+    let mut fine = 0;
+    let (mut changed, mut missing, mut unseen) = (false, false, false);
+    for file in files {
+        let word = match file.state {
+            PageFileState::Ok => {
+                fine += 1;
+                continue;
+            }
+            PageFileState::Changed => "Changed",
+            PageFileState::Missing => "Missing",
+            PageFileState::NotHere => "Not on this computer",
+            PageFileState::Unreadable => "Could not be checked",
+            PageFileState::Stopped => "Not followed",
+        };
+        changed |= file.state == PageFileState::Changed;
+        missing |= file.state == PageFileState::Missing;
+        unseen |= matches!(
+            file.state,
+            PageFileState::NotHere | PageFileState::Unreadable
+        );
+        out.push_str(&format!("{word}: {}\n  {}\n", file.card, file.path));
+        if !file.changed_files.is_empty() {
+            out.push_str(&format!("  {}\n", file.changed_files.join(", ")));
+        }
+    }
+    out.push_str(&match (fine, out.is_empty()) {
+        (0, _) => String::new(),
+        (1, true) => "The file is fine.\n".into(),
+        (all, true) => format!("All {all} files are fine.\n"),
+        (1, false) => "1 other is fine.\n".into(),
+        (rest, false) => format!("{rest} others are fine.\n"),
+    });
+    if changed {
+        out.push_str("If a card is still right, say so with --fine <FILE>.\n");
+    }
+    if missing {
+        out.push_str("Look for a missing file with --find <FILE>, or stop following it with --stop <FILE>.\n");
+    }
+    if unseen {
+        out.push_str(
+            "If a file should be here, connect its disk or correct its path on the card.\n",
+        );
+    }
+    out
+}
+
+/// What `--fine` did: a stopped file that is still gone is followed, but not fine.
+fn followed_as_text(file: &PageFile) -> String {
+    if file.state == PageFileState::Ok {
+        return "Done. Wenlan follows the file as it is now.".into();
+    }
+    format!(
+        "Wenlan follows this file again.\n{}",
+        files_as_text(std::slice::from_ref(file)).trim_end()
+    )
+}
+
 fn show(format: ResolvedFormat, quiet: bool, text: &str) -> Result<()> {
     if quiet {
         return Ok(());
@@ -598,6 +701,58 @@ pub fn run_pages(
                 ResolvedFormat::Table => show(format, quiet, &write_receipt(&text, card))?,
                 ResolvedFormat::Json => show(format, quiet, &text)?,
             }
+        }
+        PageToolAction::Files {
+            page,
+            fine,
+            stop,
+            find,
+        } => {
+            let id = resolve_page(&mut session, caller, &page)?;
+            let listed =
+                session.call_text("page_files", json!({ "page_id": id, "action": "list" }))?;
+            let files: PageFilesResponse = serde_json::from_value(super::tool::json_in(&listed)?)?;
+            let asked = [("fine", fine), ("stop", stop), ("find", find)]
+                .into_iter()
+                .find_map(|(action, file)| file.map(|file| (action, file)));
+            let Some((action, wanted)) = asked else {
+                return match format {
+                    ResolvedFormat::Json => show(format, quiet, &listed),
+                    ResolvedFormat::Table => {
+                        show(format, quiet, files_as_text(&files.files).trim_end())
+                    }
+                };
+            };
+            let path = pick_file(&files.files, &wanted)?;
+            let text = session.call_text(
+                "page_files",
+                json!({ "page_id": id, "action": action, "path": path }),
+            )?;
+            if format == ResolvedFormat::Json {
+                return show(format, quiet, &text);
+            }
+            let line = match action {
+                "fine" => {
+                    let file: PageFile = serde_json::from_value(super::tool::json_in(&text)?)?;
+                    followed_as_text(&file)
+                }
+                "stop" => {
+                    "Wenlan no longer follows this file. To follow it again use --fine.".to_owned()
+                }
+                _ => {
+                    let found: FindPageFileResponse =
+                        serde_json::from_value(super::tool::json_in(&text)?)?;
+                    if found.found.is_empty() {
+                        "Not found near where it was. If you know where it is, put the new path in the card.".to_owned()
+                    } else {
+                        format!(
+                            "Found here. Put the new path in the card:\n  {}",
+                            found.found.join("\n  ")
+                        )
+                    }
+                }
+            };
+            show(format, quiet, &line)?;
         }
         PageToolAction::Rename { page, title } => {
             let id = resolve_page(&mut session, caller, &page)?;
@@ -1645,6 +1800,60 @@ fn pending_as_text(answer: &Value) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    fn original(card: &str, path: &str, state: PageFileState) -> PageFile {
+        PageFile {
+            card: card.into(),
+            path: path.into(),
+            kind: wenlan_types::page_files::PageFileKind::Video,
+            state,
+            changed_files: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn page_files_lead_with_the_ones_that_need_a_look() {
+        let files = [
+            original("Water glints", "/f/glints.mp4", PageFileState::Ok),
+            original("Gorge", "/f/gorge.mp4", PageFileState::Changed),
+            original("Hall", "/f/hall.png", PageFileState::Missing),
+        ];
+        assert_eq!(
+            files_as_text(&files),
+            "Changed: Gorge\n  /f/gorge.mp4\nMissing: Hall\n  /f/hall.png\n1 other is fine.\n\
+             If a card is still right, say so with --fine <FILE>.\n\
+             Look for a missing file with --find <FILE>, or stop following it with --stop <FILE>.\n"
+        );
+        assert_eq!(files_as_text(&files[..1]), "The file is fine.\n");
+        assert_eq!(
+            followed_as_text(&files[0]),
+            "Done. Wenlan follows the file as it is now."
+        );
+        let gone = files
+            .iter()
+            .find(|file| file.state == PageFileState::Missing)
+            .unwrap();
+        assert!(followed_as_text(gone)
+            .starts_with("Wenlan follows this file again.\nMissing: Hall\n  /f/hall.png\n"));
+        assert!(files_as_text(&[]).contains("no material cards"));
+    }
+
+    #[test]
+    fn a_file_is_named_by_its_path_or_its_cards_title_when_that_is_one_file() {
+        let files = [
+            original("Gorge", "/f/a.mp4", PageFileState::Ok),
+            original("Gorge", "/f/b.mp4", PageFileState::Ok),
+            original("Hall", "/f/hall.png", PageFileState::Ok),
+        ];
+        assert_eq!(pick_file(&files, "hall").unwrap(), "/f/hall.png");
+        assert_eq!(pick_file(&files, "/f/b.mp4").unwrap(), "/f/b.mp4");
+        let two = pick_file(&files, "Gorge").unwrap_err().to_string();
+        assert!(
+            two.contains("/f/a.mp4") && two.contains("/f/b.mp4"),
+            "{two}"
+        );
+        assert!(pick_file(&files, "Lake").is_err());
+    }
 
     #[test]
     fn a_write_whose_edits_were_all_held_back_never_says_the_text_is_the_same() {

@@ -1275,7 +1275,18 @@ and wait for evidence that people need them.
   plain list of lines, each after the kept line it follows (the only line that
   reads so) or at the very top. It ends with what each answer does ("Yes
   removes both. Decline keeps both for now."); the header and the button names
-  are the AI tool's own. A text sent
+  are the AI tool's own. The box never hides what it asks about (2026-12-27:
+  Claude Code showed three lines and folded the rest, and one Enter took out
+  six rules nobody saw): a change of one rule is asked in a few lines ("Change
+  1 shared rule? Claude Code asked for this.", then "Was:" and "Now:"), and a
+  question longer than four rows of an 80-column window is not asked in the box
+  but waits in Wenlan. So today only a change of one rule comes up there; the
+  longer form above is for an AI tool whose box shows it whole, and none is
+  known yet. This holds for every box: the sync offer, skills,
+  rule-file reviews and memories on hold. In every box the person picks the
+  answer in the form, and it starts on the one that changes nothing ("Not now",
+  "Leave it waiting" or "Later"), so Enter alone changes nothing. After a yes
+  the AI tool is told it was done. A text sent
   without its last line break changes no rule by that. A rule moved elsewhere shows as removed there
   and added here. A yes applies it and shows in history as "answered in the
   AI tool"; no, a closed box or no box leaves it waiting to be answered in
@@ -1291,6 +1302,11 @@ and wait for evidence that people need them.
   spot no single kept line names, or a character the box may not show as
   itself (only letters, digits, plain punctuation and common symbols pass).
   Tests `ux_chat_19_a_proposed_change_is_shown_whole_and_applied_on_the_persons_yes`,
+  `ux_chat_19_only_a_picked_yes_approves`,
+  `ux_chat_19_a_change_the_box_would_cut_is_not_asked`,
+  `ux_chat_19_the_box_shows_four_short_lines_or_one_that_wraps`,
+  `ux_chat_19_a_long_rule_is_asked_in_one_line`,
+  `ux_mem_7_a_memory_too_long_for_the_box_is_not_asked_about`,
   `ux_chat_19_a_local_proposal_goes_on_by_itself_and_undo_puts_it_back`,
   `ux_chat_19_what_needs_the_person_waits_and_says_why`,
   `ux_chat_19_a_few_lines_taken_out_go_on_and_are_told_with_undo`,
@@ -1326,8 +1342,9 @@ and wait for evidence that people need them.
   uiux when reviewing the changes?", then chose "Yes, both, box first"）。
   Test `ux_chat_19_a_local_proposal_goes_on_by_itself_and_undo_puts_it_back`.
 - **UX-CHAT-20** `shipped` When an AI tool on this computer saves a skill for
-  the person (`save_skill`) and that AI tool has its own question box, the box
-  asks "Add the skill run-tests to Claude Code and Codex?" (or "Change the
+  the person (`save_skill`) and that AI tool has its own question box that can
+  show it whole (none is known to: a skill is longer than the box, UX-CHAT-19,
+  so today it waits in Wenlan), the box asks "Add the skill run-tests to Claude Code and Codex?" (or "Change the
   skill … in …?"). A new file is shown whole, as it is: "SKILL.md (new):"
   and then every line after "  |", front matter, headings, blank lines and
   code blocks included. A changed file is shown by name and then every line
@@ -1353,8 +1370,7 @@ and wait for evidence that people need them.
   opened with more than one word; and in a changed file anything UX-CHAT-19
   cannot show safely (a heading, blank line or code fence among others).
   Tests
-  `ux_chat_20_a_proposed_skill_is_shown_whole_and_saved_on_the_persons_yes`,
-  `ux_chat_20_declining_a_proposed_skill_leaves_it_waiting`,
+  `ux_chat_20_a_skill_the_box_would_cut_is_not_asked`,
   `ux_chat_20_without_the_host_box_a_proposed_skill_waits_for_wenlan`,
   `ux_chat_20_a_skill_the_question_cannot_show_is_not_asked`,
   `ux_chat_20_ai_tool_lists_and_accepts_a_new_skill_md`,
@@ -1401,13 +1417,13 @@ and wait for evidence that people need them.
   their AI tool what is waiting, and it opens its own question box for each one
   in turn (`ask_to_sync_rules`): the sync offer, each rule change, each skill,
   then the first rule-file review; or for one of them by its id. With more than
-  one, the box opens with "2 of 3 waiting for you." Each box shows what
+  one, the box opens with "2 of 3." Each box shows what
   UX-CHAT-17, 19, 20 or 21 shows and is answered on its own; there is no
-  answer for all. For a rule change or skill the person also picks "Yes" or
-  "Not now" in the box, with neither picked for them, so pressing Enter as the
-  next box comes up approves nothing (Codex, which shows the rules in a form
-  field, keeps its own buttons). A no goes on to the next; closing the box
-  stops, and the AI tool says how many still wait. A change the box can't show
+  answer for all. The person picks "Yes" in the box, which starts on "Not
+  now", and what the box would cut is not asked there (UX-CHAT-19). A no goes on to the next; closing the box
+  stops, and the AI tool says how many still wait, rule-file reviews included.
+  Only the first review is asked about; the rest are counted. A yes Wenlan
+  could not carry out for now says so and that the change still waits. A change the box can't show
   whole is counted, and the AI tool says it waits on the Rules or Skills screen and in
   `wenlan rules review`. A yes to a change that no longer fits today's rules
   changes nothing and says so. Who may answer is unchanged: only the person, in the
@@ -1419,6 +1435,8 @@ and wait for evidence that people need them.
   `ux_chat_23_a_change_the_box_cannot_show_is_told_as_waiting`,
   `ux_chat_23_a_change_that_no_longer_fits_says_so`,
   `ux_chat_23_what_could_not_be_checked_is_said`,
+  `ux_chat_23_a_yes_that_failed_for_now_says_it_still_waits`,
+  `ux_chat_23_a_waiting_review_is_never_left_out`,
   `ux_chat_23_a_proposed_change_is_not_counted_as_a_review_too`,
   `ux_chat_23_tool_sync_off_reads_as_no_skill_waiting`,
   `ux_chat_23_a_change_that_could_not_be_reached_still_counts`,
@@ -1432,31 +1450,30 @@ and wait for evidence that people need them.
 - **UX-CHAT-24** `shipped` When an AI tool on this computer changes a page with
   `write_page` and the change needs your yes (a locked page, a page that holds
   your sentences, or one of your sentences), that tool's own question box asks
-  you right there, once for the whole page: "You locked “Spring launch plan”.
-  Change it?" or "This sentence in “…” is yours. Change it?" Under it, each
-  sentence that changes: "Now: “…”" and "New: “…”", "Add:" or "Take out:",
-  numbered when there are several, a line when other sentences get other
-  sources, and "Only you can answer this." You pick
-  "Yes" or "Not now"; neither is picked for you. A yes lands exactly what the
-  box showed, once, as accepting it on the page does, and the AI tool says so:
+  you right there, once for the whole page, in one line that names every change:
+  "You locked “Spring launch plan”. Change “We launch in March.” to “We launch on
+  April 14.”; take out “Anna writes it.”? Only you can answer this." The other
+  openings are "This sentence in “…” is yours." and "“…” has sentences of your
+  own." A long sentence is shown around what changes, with "…" for the words
+  that stay. The question says so when other sentences get other sources. You
+  pick "Yes" or "Not now", which is picked beforehand. A yes lands exactly what
+  waited, once, as accepting it on the page does, and the AI tool says so:
   "Done. Both changes are on the page. The old version is in the page's
-  history."
-  Anything else leaves it waiting on the page in Wenlan, and the AI tool does
-  not ask again by itself. Only the box's answer counts, relayed only from
+  history." "Not now" leaves it waiting on the page in Wenlan, and the AI tool
+  does not ask again by itself. Only the box's answer counts, relayed only from
   Wenlan's own connection on this computer, with the risk named in UX-CHAT-17.
-  Answered on the page only: a change too long to read whole (about 4,000
-  characters), one with hidden characters, a link or an HTML tag in a changed
-  sentence, one that also changes what no sentence shows (a sign, a code fence,
-  indentation) or only source numbers, a page that changed since, a page AI tools read
-  rules from, and a change made in the background or by an AI tool with no
-  question box. Tests
+  Answered on the page only: a question the box would cut (UX-CHAT-19), hidden
+  characters, a link or an HTML tag in a changed sentence, a change of what no
+  sentence shows (a sign, a code fence, indentation) or of source numbers only,
+  a page that changed since, a page AI tools read rules from, and a change made
+  in the background or by an AI tool with no question box. Tests
   `ux_chat_24_a_yes_in_the_chat_lands_the_whole_page_change_it_showed_once`,
   `ux_chat_24_a_yes_in_the_chat_lands_the_suggestions_on_the_persons_sentences`,
   `ux_chat_24_a_yes_in_the_ai_tools_question_box_lands_the_suggestion_it_showed`,
   `ux_chat_24_a_yes_in_the_question_box_lands_the_page_change`,
   `ux_chat_24_only_a_picked_yes_changes_the_page`,
   `ux_chat_24_a_suggestion_that_already_waited_is_asked_about_too` and
-  `ux_chat_24_codex_shows_the_changes_inside_its_form`.
+  `ux_chat_24_a_question_the_box_would_cut_is_shortened_or_not_asked`.
   原文：Qi-Xuan 2026-12-27（chose "Yes, all three" for the three sketches; this
   is the second, "yes in the chat"）。
 
@@ -1741,6 +1758,26 @@ Agreed together: 選擇卡「Yes, add the six lines」（2026-12-25 17:14Z，問
   conversation that kept a diagram always goes into a thing, so the diagram
   shows under it.
   原文：有用的图自己存：画出计划、流程、架构，或你接着用的图，AI 自己存；随手小草图不存。eli5 的 ASCII 图也算。（2026-11-08 22:26）
+
+## Material cards on a page
+
+The original pictures, videos and sounds stay where they are. A page names them
+in cards, and Wenlan tells you when one is no longer what its card describes.
+Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
+
+- **UX-MATERIAL-1** `shipped` A `> [!material] Title` block is drawn as a card:
+  its preview, its name and one line. Neighbouring cards sit side by side. The
+  file's path is never shown on the card, and the page stays plain Markdown.
+- **UX-MATERIAL-2** `shipped` When an original changed or is gone, its card says
+  so with one button, and one line above says how many need a look. Fine cards
+  say nothing. A file never seen on this computer is only said to be not here.
+- **UX-MATERIAL-3** `shipped` One dialog settles them one after another. Changed:
+  before and now, with "Still fine", "Edit the card" and "Stop tracking".
+  Missing: Wenlan looks nearby first and asks where it is only when it finds
+  nothing. No file is ever moved, copied or changed.
+- **UX-MATERIAL-4** `shipped` The same works from an AI tool and the terminal on
+  this computer (`page_files`, `wenlan pages files`). A tool connected from
+  elsewhere hears nothing about files on this computer.
 
 ## A page's look
 
