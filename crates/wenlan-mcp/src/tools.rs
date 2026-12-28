@@ -3116,7 +3116,8 @@ fn page_write_run_refused_result(page_id: &str) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(format!(
         "write_page refused, nothing was written: page {page_id} did not change since you read \
          it, so reading it again will not help. If this write belongs to an organizing run, that \
-         run ended, changed or waits for the person; otherwise tell the person it was refused."
+         run ended, changed or waits for the person, or a page listed in `basis` is archived, \
+         deleted or in another Space; otherwise tell the person it was refused."
     ))])
 }
 
