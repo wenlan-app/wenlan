@@ -2003,7 +2003,7 @@ Options:
 
 #### `wenlan sources add`
 
-Add a folder or file source and sync it now. A ChatGPT or Claude export (.zip) brings in its chats instead; chats already in get only their new messages.
+Add a folder or file source and sync it now. A ChatGPT or Claude export (.zip) brings in its chats instead; chats already in get only their new messages. A web link is saved with the page's text.
 
 ```text
 wenlan sources add [OPTIONS] <PATH>
@@ -2011,7 +2011,7 @@ wenlan sources add [OPTIONS] <PATH>
 
 Arguments:
 
-- `<PATH>`: Path to a directory or file to add as a source, or to a chat export ZIP.
+- `<PATH>`: Path to a directory or file to add as a source, or to a chat export ZIP; or an http(s) link to a public page.
 
 Options:
 
