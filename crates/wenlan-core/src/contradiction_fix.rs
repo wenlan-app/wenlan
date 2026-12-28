@@ -233,9 +233,7 @@ pub async fn check_next(
     model: &dyn LlmProvider,
     knowledge_path: Option<&std::path::Path>,
 ) -> Result<Option<FixReport>, WenlanError> {
-    // First: one that replaces another is settled, and its pages follow. The
-    // pass over settled ones starts before it, or would miss it.
-    decision_cursor(db).await?;
+    // First: one that replaces another is settled, and its pages follow.
     if let Some(report) = Box::pin(link_next_unnamed_decision(db, model)).await? {
         return Ok(Some(report));
     }
@@ -270,6 +268,8 @@ async fn link_next_unnamed_decision(
     let Some(id) = db.unnamed_decisions().await?.into_iter().next() else {
         return Ok(None);
     };
+    // The pass over settled ones starts before this one, or would miss it.
+    decision_cursor(db).await?;
     let facts = space_facts().await?;
     let mut earlier = Vec::new();
     let mut text = String::new();
