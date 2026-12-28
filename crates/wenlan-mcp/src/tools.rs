@@ -5945,7 +5945,7 @@ impl WenlanMcpServer {
                  dismisses one when the person asks."
             )
         } else if count == 0 {
-            "0 pending review proposals. Nothing waits for the person. What Wenlan found and did \
+            "0 pending review proposals. Rule and skill changes may still wait: `ask_to_sync_rules` asks the person about them. What Wenlan found and did \
              not apply (entity_merge, vocab_promote, suggest_entity, dedup_merge, \
              cross_space_discovery, lint_repair_review) is listed only when action names it."
                 .to_string()
@@ -6077,6 +6077,16 @@ impl WenlanMcpServer {
         &self,
         params: WritePageParams,
     ) -> Result<CallToolResult, McpError> {
+        self.write_page_asking(params, None).await
+    }
+
+    /// With `peer`, a change that waits for the person is put in front of them
+    /// in the AI tool's own question box first.
+    async fn write_page_asking(
+        &self,
+        params: WritePageParams,
+        peer: Option<&Peer<RoleServer>>,
+    ) -> Result<CallToolResult, McpError> {
         let client = self.session_client(params.session.as_deref()).await;
         // The daemon reads the named files from the machine it runs on, so a
         // remote connection may not ask it to.
@@ -6166,7 +6176,7 @@ impl WenlanMcpServer {
                 // Typed end-to-end: a wire-shape drift on the daemon side fails at
                 // deserialize instead of silently returning the no-op "Refreshed"
                 // line. Same discipline as the other typed page responses.
-                let resp: wenlan_types::responses::PageWriteResponse = match client
+                let mut resp: wenlan_types::responses::PageWriteResponse = match client
                     .put_save(&path, &req)
                     .await
                 {
@@ -6209,6 +6219,13 @@ impl WenlanMcpServer {
                         );
                     }
                 };
+                let answered = match peer {
+                    Some(peer) => {
+                        self.ask_about_page_change(peer, &client, &page_id, &mut resp)
+                            .await
+                    }
+                    None => None,
+                };
                 // Ownership gate (spec §5.2): a human-owned page is never overwritten
                 // in place; the daemon stages a revision card. Surface that so the
                 // caller does not believe the prose was rewritten.
@@ -6244,7 +6261,11 @@ impl WenlanMcpServer {
                 let held_back = !resp.gated
                     && (!resp.edits_not_applied.is_empty() || !resp.sentence_proposals.is_empty());
                 let mut msg = format_update_page_response(&page_id, resp);
-                if held_back && !sent_person_asked && self.transport == TransportMode::Stdio {
+                if let Some(answered) = answered {
+                    msg.push('\n');
+                    msg.push_str(&answered);
+                } else if held_back && !sent_person_asked && self.transport == TransportMode::Stdio
+                {
                     msg.push('\n');
                     msg.push_str(PERSON_ASKED_RETRY_HINT);
                 }
@@ -8730,6 +8751,8 @@ pub use personal_rule_tools::{
 };
 #[path = "ai_memory_tool.rs"]
 mod ai_memory_tool;
+#[path = "page_ask_tool.rs"]
+mod page_ask_tool;
 #[path = "sentence_check_tool.rs"]
 mod sentence_check_tool;
 use ai_memory_tool::{AiMemoryParams, DecideHeldMemoryParams};
@@ -9295,7 +9318,8 @@ impl WenlanMcpServer {
         // What the person asked for becomes their own text, which no undo
         // by code takes away.
         let persons_text = params.person_asked.is_some();
-        let (result, note) = crate::updated::with_card_note(self.write_page_impl(params)).await;
+        let (result, note) =
+            crate::updated::with_card_note(self.write_page_asking(params, Some(&peer))).await;
         let mut result = result?;
         if let Some(crate::updated::CardNote::Page {
             page_id,
@@ -9760,7 +9784,7 @@ impl WenlanMcpServer {
                 if let Some(answer) = self.ask_about_proposed_skill(&peer, &proposal.id).await {
                     saved = answer == Ok(rule_answer_tool::SKILL_SAVED);
                     let (Ok(words) | Err(words)) = answer;
-                    result.content.push(ContentBlock::text(words));
+                    tell_the_answer(&mut result, words, saved);
                 } else {
                     result
                         .content
@@ -10149,7 +10173,7 @@ impl WenlanMcpServer {
         self.read_personal_rules_impl(params).await
     }
     #[tool(
-        description = "Propose one plan for all edits. Name each shared, tool or read_when_needed layer; ask if unspecified. Put long, situational guidance (\"before X, read Y\") in read_when_needed, not the always-loaded rules: `When:` line, optional `Only:` tool ids, blank line, guidance; remove:true deletes. A plain change applies at once with Undo (see `told`); else the person says yes here or by `wenlan rules shared apply <plan-id>`. merge_pages alone previews the page move.",
+        description = "Propose one plan for all edits. Name each shared, tool or read_when_needed layer; ask if unspecified. Put long, situational guidance (\"before X, read Y\") in read_when_needed, not the always-loaded rules: `When:` line, optional `Only:` tool ids, blank line, guidance; remove:true deletes. A plain change applies at once with Undo (see `told`); else the person answers in a box here, or `told` says where. merge_pages alone previews the page move.",
         annotations(
             title = "Propose personal rules",
             read_only_hint = false,
@@ -10182,10 +10206,15 @@ impl WenlanMcpServer {
                 || matches!(answer, Some(Ok(message)) if message == rule_answer_tool::CHANGE_APPLIED
                     || message == rule_answer_tool::CHANGE_APPLIED_TEAM_LEFT);
             if let Some(answer) = answer {
-                let words = match answer {
-                    Ok(words) | Err(words) => words,
-                };
-                result.content.push(ContentBlock::text(words));
+                let (Ok(words) | Err(words)) = answer;
+                tell_the_answer(&mut result, words, applied);
+            } else if let (false, Some(told)) = (applied, &plan.told) {
+                // Told only that it waits, AI tools say "just say yes here".
+                let told =
+                    format!("{told} Tell them where: a yes typed in this chat approves nothing.");
+                if let Some(serde_json::Value::Object(map)) = &mut result.structured_content {
+                    map.insert("told".into(), told.into());
+                }
             }
             let from = self.updated_from(&peer);
             let kept = crate::updated::kept_tools_sentence(&plan.kept_tools);
@@ -10286,9 +10315,9 @@ impl WenlanMcpServer {
         self.offer_team_skill_change_impl(params).await
     }
     #[tool(
-        description = "Ask the person, in this app, whether to send the rules from their pages to their AI tools and keep them in sync. Only the person answers; you cannot answer for them.",
+        description = "Call when the person asks what waits for them: opens a box here for each waiting rule change and skill (or only `id`) and says what waits elsewhere. Only the person answers.",
         annotations(
-            title = "Ask to sync rules",
+            title = "Ask about waiting rules and skills",
             read_only_hint = false,
             destructive_hint = false,
             idempotent_hint = false,
@@ -10298,9 +10327,9 @@ impl WenlanMcpServer {
     async fn ask_to_sync_rules(
         &self,
         peer: Peer<RoleServer>,
-        Parameters(_params): Parameters<AskToSyncRulesParams>,
+        Parameters(params): Parameters<AskToSyncRulesParams>,
     ) -> Result<CallToolResult, McpError> {
-        self.ask_to_sync_rules_impl(&peer).await
+        self.ask_to_sync_rules_impl(&peer, params).await
     }
     #[tool(
         description = "Used only by Wenlan's card button. A call from the model is refused.",
@@ -10573,6 +10602,21 @@ fn strip_space_from_tool_schema(mut tool: Tool) -> Tool {
     tool
 }
 
+/// What the person answered in the question box. Claude Code and Codex hand the
+/// model only the structured part, so it is said there too, in place of "this
+/// waits for the person".
+fn tell_the_answer(result: &mut CallToolResult, words: &str, applied: bool) {
+    if let Some(serde_json::Value::Object(map)) = &mut result.structured_content {
+        map.insert("told".into(), words.into());
+        if applied {
+            map.insert("applied".into(), true.into());
+            // It asks for the change to be sent again, and the person said yes.
+            map.remove("warning");
+        }
+    }
+    result.content.push(ContentBlock::text(words));
+}
+
 /// A tool's own successful structured output read back as its typed shape.
 fn typed_structured<T: serde::de::DeserializeOwned>(result: &CallToolResult) -> Option<T> {
     if result.is_error == Some(true) {
@@ -10621,7 +10665,7 @@ fn web_write_description(name: &str) -> Option<&'static str> {
         "read_skill" => "Read the person's own skills, the how-to guides they keep for every AI tool. With no name, list them: name, one-line description, where it applies and its files. With a name, return that skill's SKILL.md and its file list; add file to read one of its text files. Read-only.",
         "save_skill" => "Suggest a new version of one of the person's saved skills, or a new skill. Send name and skill_md, the whole SKILL.md with its front matter, plus base_version, the version read_skill returned (leave it out for a new skill). Instructions only: no scripts or other files. The suggestion waits for the person, who approves or declines it in the Wenlan app; nothing changes until then.",
         "forget" => "Delete a memory by ID, only when the user explicitly asks ('forget this', 'delete that', 'that's wrong and should be removed'). Requires the source_id: get it from recall first. It leaves recall and pages but the user can restore it; a memory from the user's own note is refused. For corrections, prefer capture with the supersedes param pointing to the old memory: this preserves history. If your agent's trust level is below full, that supersedes write may stage for human review instead of taking effect immediately.",
-        "ask_to_sync_rules" => "Ask the person, in this app, whether to send the rules from their pages to their AI tools and keep them in sync. Only the person answers; you cannot answer for them. answer_rule_plan is the card's button, never yours to call.",
+        "ask_to_sync_rules" => "Ask the person, in this app, about each rule change and skill waiting for their yes, or only the one with `id`. Only the person answers; you cannot answer for them. answer_rule_plan is the card's button, never yours to call.",
         "update_brief" => "Update the connected Space Brief only when the user asks to record current project status. Read brief first, then replace its summary or add, edit, move, gate, or complete items using the returned brief_version and item versions. Conflicts are reported without overwriting newer changes. Reuse operation_id when retrying the same update. Writes only reach the Space this connection is limited to.",
         "write_page" => "Create or refresh a page. When the user asks to turn something from this conversation into a page, call write_page with a title and the content; source_memory_ids are optional. This write can replace an existing page: omit page_id to create a new page (title required), or pass page_id to refresh that page in place, which keeps its id and version history. Never delete_page and recreate a page to refresh it. Before a refresh, read_page and pass its page.version as expected_version: if the page moved on, the write is refused with nothing changed, so re-read and retry. Without expected_version, a refresh of a page the user wrote or edited is refused the same way. A page with review_required set stages every refresh as a revision card for the user to accept. To change a page's title at the user's explicit request, use rename_page; a refresh keeps the existing title. `minor: true` marks a small edit. Writes only reach the Space this connection is limited to.",
         "rename_page" => "Rename an existing page only when the user explicitly asks to change its title. Pass the page_id and expected_version from the latest read_page result; the version prevents renaming a page that changed since it was read. This keeps the page id and content and updates [[links]] to it. Do not call this to refresh content; write_page keeps an existing title when refreshing.",

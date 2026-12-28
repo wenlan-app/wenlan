@@ -42,7 +42,7 @@ fn checked_text(pages: &[CheckedPage]) -> Option<String> {
         }
         if page.suggested > 0 {
             did.push(format!(
-                "{} for the user to accept or refuse on the page, because it is their own sentence or a locked page",
+                "{} for the user's yes, because it is their own sentence or a locked page: they can answer on the page, or ask you here to make the change with write_page",
                 count(page.suggested, "suggestion waits", "suggestions wait")
             ));
         }

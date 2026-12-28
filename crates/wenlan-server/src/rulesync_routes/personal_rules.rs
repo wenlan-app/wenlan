@@ -6,7 +6,7 @@ pub(crate) mod applied;
 mod carry;
 mod pages;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 pub(crate) use pages::{
     merged_page_rules, page_change_ready, page_rules_merged, page_rules_unanswered, PageRule,
     PageRuleSnapshot, PageRulesState,

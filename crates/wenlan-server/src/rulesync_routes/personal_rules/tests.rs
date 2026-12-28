@@ -1507,7 +1507,7 @@ fn propose(fixture: &Fixture, edits: Vec<PersonalRuleEdit>) -> PersonalRulePlan 
     propose_with_origin(fixture, edits, Some("claude-code".into()), None)
 }
 
-fn propose_with_origin(
+pub(in crate::rulesync_routes) fn propose_with_origin(
     fixture: &Fixture,
     edits: Vec<PersonalRuleEdit>,
     proposer: Option<String>,
@@ -6526,6 +6526,7 @@ fn ux_skill_39_waiting_list_suits_an_older_wenlan_mcp() {
         with_also: true,
         with_kept_blanks: true,
         with_proposer: true,
+        with_unshown: false,
     };
     // A client from before `proposed_by` refuses it, so it is left out.
     let before_proposer = ai_tool::WaitingQuery {
@@ -6572,6 +6573,40 @@ fn ux_chat_19_only_clients_that_show_kept_blanks_get_the_whole_plan() {
         ..old
     };
     assert_eq!(ai_tool::for_caller(listed.clone(), &current), listed);
+}
+
+/// What the question box can't show is still told as waiting, with nothing an
+/// answer could use.
+#[test]
+fn ux_chat_23_a_change_the_box_cannot_show_is_listed_without_its_text() {
+    let fixture = adopted_fixture();
+    let whole = |text: &str| PersonalRuleEdit {
+        layer: PersonalRuleLayer::Shared,
+        text: text.into(),
+        remove: false,
+    };
+    let (edits, _, _) = shared_and_claude_edits(&fixture);
+    let small = propose(&fixture, edits);
+    assert!(ai_tool::unshown_plans(&fixture.setup).unwrap().is_empty());
+    let headed = propose_with_origin(
+        &fixture,
+        vec![whole("# New heading\n- Rule.\n")],
+        Some("codex".into()),
+        None,
+    );
+    let shown = ai_tool::relayable_plans(&fixture.setup).unwrap();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].id, small.id);
+    let unshown = ai_tool::unshown_plans(&fixture.setup).unwrap();
+    assert_eq!(unshown.len(), 1);
+    assert_eq!(unshown[0].id, headed.id);
+    assert!(unshown[0].changes.is_empty() && unshown[0].fingerprint.is_empty());
+    let answer = AiToolAnswerRequest {
+        plan_id: headed.id,
+        fingerprint: String::new(),
+        source: wenlan_types::personal_rules::AiToolAnswerSource::HostPrompt,
+    };
+    assert!(ai_tool::shown_plan(&fixture.setup, &answer).is_err());
 }
 
 /// A rules step held by another one refuses with a clear reason once the

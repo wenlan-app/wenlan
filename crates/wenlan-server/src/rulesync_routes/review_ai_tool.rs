@@ -14,9 +14,18 @@ use super::personal_rules::ai_tool::{
 };
 use super::*;
 
+/// `?tool_edits_only=true` leaves out proposed rule changes: a `wenlan-mcp`
+/// that already asked about them from their own list would count them twice.
+#[derive(Debug, Default, serde::Deserialize)]
+pub(super) struct WaitingQuery {
+    #[serde(default)]
+    tool_edits_only: bool,
+}
+
 pub(super) async fn waiting(
     peer: Peer,
     headers: HeaderMap,
+    axum::extract::Query(query): axum::extract::Query<WaitingQuery>,
 ) -> Result<Json<AiToolRuleReviews>, ServerError> {
     require_ai_tool(
         &headers,
@@ -28,7 +37,7 @@ pub(super) async fn waiting(
         return Ok(Json(AiToolRuleReviews::default()));
     }
     crate::rulesync_registry::require_personal_scope(&headers)?;
-    tokio::task::spawn_blocking(|| waiting_reviews(&Setup::system()?))
+    tokio::task::spawn_blocking(move || reviews(&Setup::system()?, query.tool_edits_only))
         .await
         .map_err(|error| ServerError::Internal(error.to_string()))?
         .map(Json)
@@ -342,6 +351,17 @@ fn snapshot(setup: &Setup, items: &[RulesReviewItem]) -> Result<Vec<AiToolRuleRe
 }
 
 pub(super) fn waiting_reviews(setup: &Setup) -> Result<AiToolRuleReviews> {
+    reviews(setup, false)
+}
+
+fn reviews(setup: &Setup, tool_edits_only: bool) -> Result<AiToolRuleReviews> {
+    let rule_items = |setup| -> Result<Vec<RulesReviewItem>> {
+        let mut items = rule_items(setup)?;
+        items.retain(|item| {
+            !tool_edits_only || !matches!(item.content, RulesReviewContent::PersonalPlan { .. })
+        });
+        Ok(items)
+    };
     // Status itself takes the setup lock. Two matching reads bind its card
     // and choices to the same locked state used to compute their tokens.
     let items = rule_items(setup)?;
@@ -374,6 +394,28 @@ mod tests {
         let pending = fixture.sync_with("");
         assert_eq!(pending.proposals.len(), 1);
         fixture
+    }
+
+    /// A proposed change has its own list, so it is not counted here again
+    /// and never hides a tool edit the box can ask about.
+    #[test]
+    fn ux_chat_23_a_proposed_change_is_not_counted_as_a_review_too() {
+        let fixture = waiting_scope();
+        let shared = fixture.setup.load().unwrap().unwrap().master.shared;
+        let edit = wenlan_types::personal_rules::PersonalRuleEdit {
+            layer: wenlan_types::personal_rules::PersonalRuleLayer::Shared,
+            text: format!("# New heading\n- Rule.\n\n{shared}"),
+            remove: false,
+        };
+        personal_rules::tests::propose_with_origin(
+            &fixture,
+            vec![edit],
+            Some("codex".into()),
+            None,
+        );
+        assert_eq!(waiting_reviews(&fixture.setup).unwrap().count, 2);
+        let edits = reviews(&fixture.setup, true).unwrap();
+        assert_eq!((edits.count, edits.first_askable), (1, true));
     }
 
     #[test]

@@ -780,6 +780,8 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `POST` | `/api/team/membership` | main | no | not_applicable | `none` | — | receipt only: who the invite link's key belongs to on its team, their Spaces and role; no page text |
 | `DELETE` | `/api/team/membership` | main | no | not_applicable | `none` | — | receipt only: that the team was forgotten here; no page text |
 | `POST` | `/api/steep/new/commit` | main | no | not_applicable | `none` | — | receipt only: outcome, new note id and title, citation counts; the token was issued by a Space-scoped claim |
+| `GET` | `/api/pages/{id}/ai-tool/waiting` | main | yes | automatic | `none` | `handle_page_changes_waiting` | AiToolPageLine.now, AiToolPageLine.new: the local AI tool only (require_ai_tool), require_visible_page under the mutation grant before any read |
+| `POST` | `/api/pages/{id}/ai-tool/answer` | main | no | not_applicable | `none` | — | receipt only: how many changes the person's yes landed, no prose |
 | `POST` | `/api/pages/{id}/code-basis/confirm` | main | no | not_applicable | `none` | — | receipt only: CodeBasisRef carries file path, lines and state, no note prose |
 | `DELETE` | `/api/pages/{id}/code-basis` | main | no | not_applicable | `none` | — | receipt only: removed flag, no prose |
 | `POST` | `/api/sessions` | main | no | not_applicable | `none` | — | AgentSession carries no page prose |
@@ -2016,6 +2018,7 @@ carrying the authority of agreement.
 | `core/kg_quality.rs::verify_entity` | `pub` | no | no | — | `core/kg_quality.rs::entity_self_retrieval` |
 | `core/lint/semantic.rs::run_agent_submit` | `private` | no | no | — | `core/truth_adapter.rs::verdicts` |
 | `core/maintenance/page_merge_order.rs::load_candidate` | `private` | no | no | — | `core/db.rs::get_page` |
+| `core/page_ask.rs::asks` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/post_write.rs::restore_page` | `pub` | yes | no | — | `core/post_write.rs::restore_page_for` |
 | `core/post_write/entity_graph.rs::add_observation` | `pub` | yes | no | — | `core/post_write/entity_graph.rs::add_observation_from` |
 | `core/post_write/page_create.rs::attach_page_sources_checked` | `pub(super)` | no | no | — | `core/db.rs::link_page_sources_with_citation_snapshot` |
@@ -2123,7 +2126,7 @@ carrying the authority of agreement.
 | `server/scheduler.rs::spawn_scheduler` | `pub` | no | **yes** | `server/main.rs::run_daemon` | `core/trust_scan.rs::run_and_store`, `server/scheduler.rs::fire_maintenance_stage_safe` |
 | `server/scheduler/ambient.rs::run_ambient_job` | `pub(super)` | no | no | `server/scheduler/ambient.rs::run_ambient_job_safe` | `core/post_ingest.rs::run_page_growth_slice` |
 | `server/sentence_routes.rs::handle_recheck_sentence` | `pub` | no | no | — | `core/sentences.rs::recheck_sentence` |
-| `server/sentence_routes.rs::require_visible_page` | `private` | no | no | `server/sentence_routes.rs::handle_accept_sentence_proposal`, `server/sentence_routes.rs::handle_flag_sentence`, `server/sentence_routes.rs::handle_get_page_sentences`, `server/sentence_routes.rs::handle_propose_sentence`, `server/sentence_routes.rs::handle_recheck_sentence`, `server/sentence_routes.rs::handle_reject_sentence_proposal`, `server/sentence_routes.rs::handle_revert_sentences` | `core/db.rs::get_page` |
+| `server/sentence_routes.rs::require_visible_page` | `pub(crate)` | no | no | `server/page_ai_tool.rs::askable_page`, `server/sentence_routes.rs::handle_accept_sentence_proposal`, `server/sentence_routes.rs::handle_flag_sentence`, `server/sentence_routes.rs::handle_get_page_sentences`, `server/sentence_routes.rs::handle_propose_sentence`, `server/sentence_routes.rs::handle_recheck_sentence`, `server/sentence_routes.rs::handle_reject_sentence_proposal`, `server/sentence_routes.rs::handle_revert_sentences` | `core/db.rs::get_page` |
 | `server/skill_grow.rs::handle_undo_space_rules` | `pub` | no | no | — | `core/db.rs::get_page` |
 | `server/skill_grow.rs::load_rules_folders` | `private` | no | no | `server/skill_grow.rs::load` | `core/db.rs::get_page` |
 | `server/skill_grow.rs::process_space` | `private` | no | no | `server/skill_grow.rs::refresh_unlocked` | `server/skill_grow.rs::accept_unseen_space` |

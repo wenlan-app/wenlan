@@ -714,8 +714,9 @@ and wait for evidence that people need them.
   sentences: it proposes, one sentence at a time, with accept or no under that
   sentence. When you ask for a whole page to be rebuilt and it holds a
   sentence you wrote, edited or accepted, the page stays as it is and the
-  rebuild waits as one card for that page; only you accept it, in the Wenlan
-  app, and an AI write that could not land on your sentences says which ones.
+  rebuild waits as one card for that page; only you accept it, on the page in
+  Wenlan or, right when an AI tool makes the change, in that tool (UX-CHAT-24).
+  An AI write that could not land on your sentences says which ones.
   When a source changes, the automatic update goes sentence by sentence
   instead, on a page you edited too: the AI's own sentences change in place
   and yours stay, with a proposal only when their facts changed. A page that
@@ -726,12 +727,13 @@ and wait for evidence that people need them.
   contradicts are touched (UX-HAND-7). Each page has one Lock switch, off by
   default; there is no "may edit directly" mode. The AI proposes a change to
   your sentence only when the facts changed: a source no longer supports it or
-  it has gone out of date. It never proposes a rewording. When you explicitly
+  it has gone out of date. It never proposes a rewording, except on a page
+  you locked (UX-CHAT-24). When you explicitly
   ask an AI tool to change or remove your sentence, the change lands directly:
   history lists it as asked by you, with your words, and restoring an earlier
   version undoes it. A restore is never refused because sources no longer back
   the old text; those citations are marked as weak. The Lock still holds: a
-  locked page still waits as a card.
+  locked page still waits for your yes.
   A page you set to follow another page is the same standing ask: when that
   page changes, the AI tool brings yours in line, your sentences included,
   and restoring an earlier version undoes it; a locked page waits as a card.
@@ -1274,7 +1276,18 @@ and wait for evidence that people need them.
   plain list of lines, each after the kept line it follows (the only line that
   reads so) or at the very top. It ends with what each answer does ("Yes
   removes both. Decline keeps both for now."); the header and the button names
-  are the AI tool's own. A text sent
+  are the AI tool's own. The box never hides what it asks about (2026-12-27:
+  Claude Code showed three lines and folded the rest, and one Enter took out
+  six rules nobody saw): a change of one rule is asked in a few lines ("Change
+  1 shared rule? Claude Code asked for this.", then "Was:" and "Now:"), and a
+  question longer than four rows of an 80-column window is not asked in the box
+  but waits in Wenlan. So today only a change of one rule comes up there; the
+  longer form above is for an AI tool whose box shows it whole, and none is
+  known yet. This holds for every box: the sync offer, skills,
+  rule-file reviews and memories on hold. In every box the person picks the
+  answer in the form, and it starts on the one that changes nothing ("Not now",
+  "Leave it waiting" or "Later"), so Enter alone changes nothing. After a yes
+  the AI tool is told it was done. A text sent
   without its last line break changes no rule by that. A rule moved elsewhere shows as removed there
   and added here. A yes applies it and shows in history as "answered in the
   AI tool"; no, a closed box or no box leaves it waiting to be answered in
@@ -1290,6 +1303,11 @@ and wait for evidence that people need them.
   spot no single kept line names, or a character the box may not show as
   itself (only letters, digits, plain punctuation and common symbols pass).
   Tests `ux_chat_19_a_proposed_change_is_shown_whole_and_applied_on_the_persons_yes`,
+  `ux_chat_19_only_a_picked_yes_approves`,
+  `ux_chat_19_a_change_the_box_would_cut_is_not_asked`,
+  `ux_chat_19_the_box_shows_four_short_lines_or_one_that_wraps`,
+  `ux_chat_19_a_long_rule_is_asked_in_one_line`,
+  `ux_mem_7_a_memory_too_long_for_the_box_is_not_asked_about`,
   `ux_chat_19_a_local_proposal_goes_on_by_itself_and_undo_puts_it_back`,
   `ux_chat_19_what_needs_the_person_waits_and_says_why`,
   `ux_chat_19_a_few_lines_taken_out_go_on_and_are_told_with_undo`,
@@ -1306,7 +1324,7 @@ and wait for evidence that people need them.
   `ux_chat_19_declining_a_proposed_change_leaves_it_waiting`,
   `ux_chat_19_without_the_host_box_a_proposed_change_waits_for_wenlan`,
   `ux_chat_19_the_card_button_never_answers_a_proposed_change`,
-  `ux_chat_19_the_sync_question_never_picks_a_proposed_change`,
+  `ux_chat_19_a_yes_to_the_sync_question_never_answers_a_proposed_change`,
   `ux_chat_19_ai_tool_lists_and_applies_a_small_proposed_change`,
   `ux_chat_19_ai_tool_cannot_answer_a_restore_a_conflict_or_a_long_change`,
   `ux_chat_19_a_line_moved_between_headings_is_shown_in_both_places`,
@@ -1325,8 +1343,9 @@ and wait for evidence that people need them.
   uiux when reviewing the changes?", then chose "Yes, both, box first"）。
   Test `ux_chat_19_a_local_proposal_goes_on_by_itself_and_undo_puts_it_back`.
 - **UX-CHAT-20** `shipped` When an AI tool on this computer saves a skill for
-  the person (`save_skill`) and that AI tool has its own question box, the box
-  asks "Add the skill run-tests to Claude Code and Codex?" (or "Change the
+  the person (`save_skill`) and that AI tool has its own question box that can
+  show it whole (none is known to: a skill is longer than the box, UX-CHAT-19,
+  so today it waits in Wenlan), the box asks "Add the skill run-tests to Claude Code and Codex?" (or "Change the
   skill … in …?"). A new file is shown whole, as it is: "SKILL.md (new):"
   and then every line after "  |", front matter, headings, blank lines and
   code blocks included. A changed file is shown by name and then every line
@@ -1352,8 +1371,7 @@ and wait for evidence that people need them.
   opened with more than one word; and in a changed file anything UX-CHAT-19
   cannot show safely (a heading, blank line or code fence among others).
   Tests
-  `ux_chat_20_a_proposed_skill_is_shown_whole_and_saved_on_the_persons_yes`,
-  `ux_chat_20_declining_a_proposed_skill_leaves_it_waiting`,
+  `ux_chat_20_a_skill_the_box_would_cut_is_not_asked`,
   `ux_chat_20_without_the_host_box_a_proposed_skill_waits_for_wenlan`,
   `ux_chat_20_a_skill_the_question_cannot_show_is_not_asked`,
   `ux_chat_20_ai_tool_lists_and_accepts_a_new_skill_md`,
@@ -1395,6 +1413,73 @@ and wait for evidence that people need them.
   The card links the item when there is a web address.
   The rule text was written by AI. Owner words: 「Sounds good, let's go build, you as the lead」(2026-12-16).
   Tests `ux_chat_22_open_item_addresses_match_core` and `ux_chat_16_updated_plain_text_describes_only_the_change`.
+- **UX-CHAT-23** `shipped` A rule change or skill that is already waiting can
+  be answered from the chat, not only when it is proposed. The person asks
+  their AI tool what is waiting, and it opens its own question box for each one
+  in turn (`ask_to_sync_rules`): the sync offer, each rule change, each skill,
+  then the first rule-file review; or for one of them by its id. With more than
+  one, the box opens with "2 of 3." Each box shows what
+  UX-CHAT-17, 19, 20 or 21 shows and is answered on its own; there is no
+  answer for all. The person picks "Yes" in the box, which starts on "Not
+  now", and what the box would cut is not asked there (UX-CHAT-19). A no goes on to the next; closing the box
+  stops, and the AI tool says how many still wait, rule-file reviews included.
+  Only the first review is asked about; the rest are counted. A yes Wenlan
+  could not carry out for now says so and that the change still waits. A change the box can't show
+  whole is counted, and the AI tool says it waits on the Rules or Skills screen and in
+  `wenlan rules review`. A yes to a change that no longer fits today's rules
+  changes nothing and says so. Who may answer is unchanged: only the person, in the
+  box. Tests
+  `ux_chat_23_each_waiting_change_is_asked_and_answered_on_its_own`,
+  `ux_chat_23_a_yes_must_be_picked_in_the_box`,
+  `ux_chat_23_one_waiting_change_can_be_asked_about_by_its_id`,
+  `ux_chat_23_closing_the_box_asks_nothing_more`,
+  `ux_chat_23_a_change_the_box_cannot_show_is_told_as_waiting`,
+  `ux_chat_23_a_change_that_no_longer_fits_says_so`,
+  `ux_chat_23_what_could_not_be_checked_is_said`,
+  `ux_chat_23_a_yes_that_failed_for_now_says_it_still_waits`,
+  `ux_chat_23_a_waiting_review_is_never_left_out`,
+  `ux_chat_23_a_proposed_change_is_not_counted_as_a_review_too`,
+  `ux_chat_23_tool_sync_off_reads_as_no_skill_waiting`,
+  `ux_chat_23_a_change_that_could_not_be_reached_still_counts`,
+  `ux_chat_23_a_change_answered_meanwhile_is_not_called_waiting`,
+  `ux_chat_23_a_change_the_box_cannot_show_is_listed_without_its_text`,
+  `ux_chat_23_a_skill_the_box_cannot_show_is_listed_without_its_files` and
+  `ux_chat_23_without_the_box_waiting_changes_are_counted`.
+  原文：Qi-Xuan 2026-12-27（"A rule or skill change that is already waiting
+  should be answerable from the chat card, not only at the moment it is
+  proposed."）。
+- **UX-CHAT-24** `shipped` When an AI tool on this computer changes a page with
+  `write_page` and the change needs your yes (a locked page, a page that holds
+  your sentences, or one of your sentences), that tool's own question box asks
+  you right there, once for the whole page, in one line that names every change:
+  "You locked “Spring launch plan”. Change “We launch in March.” to “We launch on
+  April 14.”; take out “Anna writes it.”? Only you can answer this." The other
+  openings are "This sentence in “…” is yours." and "“…” has sentences of your
+  own." A long sentence is shown around what changes, with "…" for the words
+  that stay. The question says so when a sentence gets other sources. You
+  pick "Yes" or "Not now", which is picked beforehand. A yes lands exactly what
+  waited, once, as accepting it on the page does, and the AI tool says so:
+  "Done. Both changes are on the page. The old version is in the page's
+  history." On a page you locked, whatever your own AI tools change in its text
+  waits for that yes, a rewording too; none of it is dropped.
+  "Not now" leaves it waiting on the page in Wenlan, and the AI tool
+  does not ask again by itself. Only the box's answer counts, relayed only from
+  Wenlan's own connection on this computer, with the risk named in UX-CHAT-17.
+  Answered on the page only: a question the box would cut (UX-CHAT-19), hidden
+  characters, a link or an HTML tag in a changed sentence, a change of what no
+  sentence shows (a sign, a code fence, indentation) or of source numbers only,
+  a page that changed since, a page AI tools read rules from, and a change made
+  in the background or by an AI tool with no question box. Tests
+  `ux_chat_24_a_yes_in_the_chat_lands_the_whole_page_change_it_showed_once`,
+  `ux_chat_24_a_yes_in_the_chat_lands_the_suggestions_on_the_persons_sentences`,
+  `ux_chat_24_a_yes_in_the_ai_tools_question_box_lands_the_suggestion_it_showed`,
+  `ux_chat_24_a_rewording_of_a_locked_page_waits_for_the_person`,
+  `ux_chat_24_a_yes_in_the_question_box_lands_the_page_change`,
+  `ux_chat_24_only_a_picked_yes_changes_the_page`,
+  `ux_chat_24_a_suggestion_that_already_waited_is_asked_about_too` and
+  `ux_chat_24_a_question_the_box_would_cut_is_shortened_or_not_asked`.
+  原文：Qi-Xuan 2026-12-27（chose "Yes, all three" for the three sketches; this
+  is the second, "yes in the chat"）。
 
 ## The big map
 

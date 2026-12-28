@@ -76,6 +76,7 @@ pub mod on_device_models;
 pub mod onboarding;
 pub mod origin;
 mod page_addition;
+pub mod page_ask;
 pub mod page_body;
 pub mod page_check;
 pub mod page_files;

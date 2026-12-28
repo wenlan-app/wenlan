@@ -188,7 +188,8 @@ result does not imply that a new row was created.
 4. A refusal saying the page moved means it changed after your read: read it
    again and redo the edit once. A refusal that the user wrote or edited the
    page, or a `gated` result, means it is protected: stop and tell the user it
-   is waiting for their review, not that it was saved.
+   is waiting for their review, not that it was saved. When the result says
+   the user answered in the question box, say what it says instead.
 5. Report the page's title and the path or id the result returns.
 
 ## What to capture, what to skip, how to write it

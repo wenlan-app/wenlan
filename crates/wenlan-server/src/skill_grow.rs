@@ -3649,7 +3649,7 @@ fn warn_rules_files_not_updated(error: &ServerError) {
 /// Whether a write to page `id` can change the rules AI tools are told: it
 /// is a Space's "How I work" page, or some folder above its file is named
 /// Rules. A cheap test, wider than the real one; the sync decides the rest.
-async fn may_hold_own_rules(db: &MemoryDB, page_root: Option<&Path>, id: &str) -> bool {
+pub(crate) async fn may_hold_own_rules(db: &MemoryDB, page_root: Option<&Path>, id: &str) -> bool {
     if let Some(root) = page_root {
         let writer = wenlan_core::export::knowledge::KnowledgeWriter::new(root.to_path_buf(), db);
         let page_id = id.to_string();
