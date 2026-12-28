@@ -34,13 +34,19 @@ does it.
    own words, layout and folders are kept as they made them: Wenlan may notice and
    suggest, but starts rearranging them by itself only when they ask, and they can turn
    that off. Where the UX spec lets a small change go ahead, they are told, with Undo.
+6. **Give the data and the places to show it, not one way to work.** Wenlan keeps the
+   data, gives agents tools to read and change it, and has places to show it: the AI tool
+   and Wenlan's own pages, as Markdown, HTML or whatever fits. How a task looks and works
+   there is for the person and their agent. A pattern, such as picking side by side, can
+   be supported, but is used when the person asks for it or it suits the task, and is
+   never the only way. The person's own confirms (`permission`) stay Wenlan's.
 
 | Step | The person | The agent, or Wenlan |
 |---|---|---|
 | Collect | Names a place once, if at all | Takes in what is there, and what arrives later |
 | Describe | Nothing | Reads the thing and fills in the facts |
 | Find | Says what they want | Brings the few that fit, with where each was used |
-| Choose | Picks | Lays the choices side by side |
+| Choose | Picks | Shows the choices in a way that suits them |
 | Remember why | Says it once, in passing | Saves it with the thing |
 | Keep it right | OKs what deletes for good | Notices what moved, changed or went out of date |
 
