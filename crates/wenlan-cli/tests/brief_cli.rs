@@ -383,9 +383,10 @@ fn brief_read_posts_topic_and_json_keeps_machine_ids() {
 /// An AI reads the JSON through a pipe: `space_not_resolved` alone told it nothing.
 #[test]
 fn a_piped_brief_without_a_space_says_what_to_do_beside_the_json() {
-    let (url, _) = spawn_stub(vec![response(
-        r#"{"state":"space_not_resolved","space":null,"brief":null,"warnings":[]}"#,
-    )]);
+    let (url, _) = spawn_stub(vec![
+        response(&space_list()),
+        response(r#"{"state":"space_not_resolved","space":null,"brief":null,"warnings":[]}"#),
+    ]);
     let output = cli()
         .args(["--format", "json", "brief"])
         .current_dir(std::env::temp_dir())
