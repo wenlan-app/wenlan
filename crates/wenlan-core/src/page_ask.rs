@@ -281,7 +281,7 @@ fn page_changes(before: &str, after: &str) -> Option<PageChanges> {
         let between = (&before[at.0..was.start], &after[at.1..is.start]);
         between_matches(between, (&units.0, &removed), (&units.1, &added))?;
         at = (was.end, is.end);
-        flush(&mut out.lines, (&old, &mut removed), (&new, &mut added));
+        flush(&mut out, (&units.0, &mut removed), (&units.1, &mut added));
         out.sources |= marks(&was.text) != marks(&is.text);
         let words = crate::citations::strip_markers;
         if matches!(op, AlignOp::Replace(..)) {
@@ -292,7 +292,7 @@ fn page_changes(before: &str, after: &str) -> Option<PageChanges> {
     }
     let between = (before[at.0..].trim_end(), after[at.1..].trim_end());
     between_matches(between, (&units.0, &removed), (&units.1, &added))?;
-    flush(&mut out.lines, (&old, &mut removed), (&new, &mut added));
+    flush(&mut out, (&units.0, &mut removed), (&units.1, &mut added));
     Some(out)
 }
 
@@ -333,13 +333,19 @@ fn between_matches(
 /// A sentence rewritten past recognition is one change, as in the page's
 /// history: removals and additions in one place pair up in order.
 fn flush(
-    out: &mut Vec<AiToolPageLine>,
-    (old, removed): (&[&str], &mut Vec<usize>),
-    (new, added): (&[&str], &mut Vec<usize>),
+    out: &mut PageChanges,
+    (old, removed): (&[SentenceUnit], &mut Vec<usize>),
+    (new, added): (&[SentenceUnit], &mut Vec<usize>),
 ) {
     for at in 0..removed.len().max(added.len()) {
-        let now = removed.get(at).map(|&o| old[o]);
-        out.push(line(now, added.get(at).map(|&n| new[n])));
+        let now = removed.get(at).map(|&o| &old[o]);
+        let then = added.get(at).map(|&n| &new[n]);
+        if let (Some(now), Some(then)) = (now, then) {
+            out.sources |= marks(&now.text) != marks(&then.text);
+        }
+        let norm = |unit: Option<&SentenceUnit>| unit.map(|unit| unit.norm.clone());
+        out.lines
+            .push(line(norm(now).as_deref(), norm(then).as_deref()));
     }
     removed.clear();
     added.clear();
