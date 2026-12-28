@@ -42,9 +42,9 @@ person with several AI tools comes first, then their team.
 **Not now:** new page and editing features before those hold (work already
 started still lands), and a personal cloud.
 
-**How we judge it** (written by the agents; Qi-Xuan approved the questions and their
-order 2026-12-28, "Approve the goal and intent", and the same day named three wins,
-below). Think of a helper who keeps your notebook. You would ask, in this order:
+**How we judge it** (written by the agents; Qi-Xuan approved five questions and their
+order 2026-12-28, "Approve the goal and intent"; 4 and 5 were reworded after they named
+three wins the same day, below). Think of a helper who keeps your notebook. You would ask, in this order:
 
 | # | The question | The bar | What measures it |
 |---|---|---|---|
@@ -52,18 +52,21 @@ below). Think of a helper who keeps your notebook. You would ask, in this order:
 | 2 | Is it still right after I change my mind, everywhere and not on one page? Can I see where it came from? | **We must win** against the folder | Nightly `page-catches-up` (one page, updated or flagged), `memory-private` (a correction reaches both tools), `weak-source`. Answers right after a change, across memories and pages, weeks later: no measure yet |
 | 3 | Do I get it when I need it, in any AI tool? | At least a tie with the folder | Nightly `real-answers`, `memory-private`; benchmark: questions answered right |
 | 4 | How much work is it for me, across my AI tools: seeing what changed, approving, syncing, fixing, repeating myself? | **We must win** against the AI tools without Wenlan | Nightly `asks-rarely` (rule and skill questions). The steps a person takes for the same job, with and without Wenlan: no measure yet |
-| 5 | What does it cost, in money and waiting, for an answer that is right? | **We must win**: lower cost and better answers | Benchmark: the price of the same chats. Price per right answer, repairs counted, and waiting: no measure yet |
+| 5 | What does it cost, in money and waiting, for an answer that is right? | **We must win** against the folder: much lower cost and better answers. On waiting, close is enough | Benchmark: the price of the same chats. Price per right answer, repairs counted, and waiting: no measure yet |
 
 The three wins in Qi-Xuan's words, 2026-12-28: "we got the answers right under changing
 decisions across memories and pages"; "we use way less cost to reach higher quality of
 the answers"; "the overall experiences across the surfaces is much better than the AI
-tool themselves […] approval, the sync".
+tool themselves […] approval, the sync". All three must show in the benchmark. How each
+is measured, and what it is compared with, is proposed by the agents, not yet confirmed
+by Qi-Xuan.
 
 A folder has no built-in way to notice an old fact, so you or your AI must. The work
-goes in this order: 1, then 5, then prove all three wins. It serves point 2 of "What
+goes in this order: fix 1, bring down the cost in 5, then prove all three wins. It serves point 2 of "What
 matters now": a fact nobody wrote down can't stay right. A question with no measure is
 not proven. The benchmark gives the same made-up chats to Wenlan and to a folder of
-notes that both AI tools read and write; it is run by hand, and [each paid run waits for
+notes that both AI tools read and write; it does not yet do the same jobs in the AI tools without
+Wenlan, and it measures none of the three wins in full. It is run by hand, and [each paid run waits for
 the maintainer's yes](../how-we-check.md#before-a-release).
 
 **What we promise**, and when it counts as kept. These are the goals; "Our
