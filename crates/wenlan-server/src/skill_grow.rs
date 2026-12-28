@@ -3771,7 +3771,7 @@ pub(crate) fn request_rules_sync(db: Arc<MemoryDB>, page_root: Option<PathBuf>) 
 fn in_no_space(space: &Option<String>) -> bool {
     space
         .as_deref()
-        .is_none_or(|space| space.is_empty() || space == UNFILED_SPACE_ID)
+        .is_none_or(|space| space.is_empty() || space == wenlan_core::db::UNFILED_SPACE_ID)
 }
 
 /// The id `wenlan-core` keeps unfiled rows under (its own constant is private to it).

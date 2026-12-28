@@ -1857,6 +1857,18 @@ async fn handle_search_memory_inner(
         }
     }
 
+    // A memory in no Space is stored under a reserved id. Handed out, an AI
+    // tool passes it back as a Space name and its save is refused.
+    let mut results = results;
+    let mut supplemental_pages = supplemental_pages;
+    for hit in results
+        .iter_mut()
+        .chain(supplemental_pages.iter_mut().flatten())
+    {
+        hit.space
+            .take_if(|space| space == wenlan_core::db::UNFILED_SPACE_ID);
+    }
+
     // Only a successful response counts as having handed these points out.
     if headers
         .get("x-wenlan-recall-probe")

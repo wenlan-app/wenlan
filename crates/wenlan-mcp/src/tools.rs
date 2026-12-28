@@ -5004,6 +5004,27 @@ impl WenlanMcpServer {
         other_spaces_message(space, &req.query, &found.results)
     }
 
+    /// The person's Space names, sorted. Empty for a locked or team
+    /// connection, which may not see every Space, and when the read fails.
+    async fn names_of_spaces(&self) -> Vec<String> {
+        if self.transport != TransportMode::Stdio
+            || crate::lock_state::is_locked()
+            || self.agent_identity.team_member().is_some()
+        {
+            return Vec::new();
+        }
+        let mut names: Vec<String> = self
+            .client
+            .space_names()
+            .await
+            .into_iter()
+            .flatten()
+            .filter(|name| !name.contains(char::is_control))
+            .collect();
+        names.sort_unstable();
+        names
+    }
+
     async fn space_read_error(
         &self,
         error: WenlanError,
@@ -5021,17 +5042,7 @@ impl WenlanMcpServer {
             ) if reason.as_deref() == Some("unknown Space") => name.replace(char::is_control, " "),
             _ => return tool_error(error, verb),
         };
-        let mut names = Vec::new();
-        // A locked or team connection may not see every Space: name none.
-        if self.transport == TransportMode::Stdio
-            && !crate::lock_state::is_locked()
-            && self.agent_identity.team_member().is_none()
-        {
-            if let Some(spaces) = self.client.space_names().await {
-                names.extend(spaces.into_iter().filter(|s| !s.contains(char::is_control)));
-                names.sort_unstable();
-            }
-        }
+        let names = self.names_of_spaces().await;
         let step = if !names.is_empty() {
             format!(
                 "Use the exact name of one of your Spaces: {}.",
@@ -5081,7 +5092,16 @@ impl WenlanMcpServer {
             wenlan_types::BriefReadState::SpaceNotResolved => {
                 // A new install has no Space yet: say that nothing is wrong
                 // and what makes one, so the tool does not report a failure.
-                "No Brief to show: this folder has no Space yet. Nothing is wrong. The user can run `wenlan init` inside their repository to make one, or pass `space` to read another Space's Brief.".to_string()
+                let names = self.names_of_spaces().await;
+                let next = if names.is_empty() {
+                    "The user can run `wenlan init` inside their repository to make one, or pass `space` to read another Space's Brief.".to_string()
+                } else {
+                    format!(
+                        "The user's Spaces: {}. If this chat is about one of them, call brief again with `space` set to it, and pass the same `space` when you save.",
+                        names.join(", ")
+                    )
+                };
+                format!("No Brief to show: this folder has no Space yet. Nothing is wrong. {next}")
             }
             wenlan_types::BriefReadState::BriefNotCreated => {
                 let mut output = format!(
@@ -8305,9 +8325,18 @@ impl WenlanMcpServer {
             return Ok(refusal);
         }
         let Some(space) = effective_space(&params.space) else {
-            return Ok(CallToolResult::error(vec![ContentBlock::text(
-                "Nothing was saved: this folder has no Space yet. Pass `space`, or have the user run `wenlan init` inside their repository to make one.".to_string(),
-            )]));
+            let names = self.names_of_spaces().await;
+            let step = if names.is_empty() {
+                "Pass `space`, or have the user run `wenlan init` inside their repository to make one.".to_string()
+            } else {
+                format!(
+                    "Pass `space`. The user's Spaces: {}. A name that is not there makes a new Space.",
+                    names.join(", ")
+                )
+            };
+            return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
+                "Nothing was saved: this folder has no Space yet. {step}"
+            ))]));
         };
         if params.summary.is_none() && params.mutations.is_empty() {
             return Err(McpError::invalid_params(
