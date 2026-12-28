@@ -227,6 +227,11 @@ async fn the_handoff_that_makes_a_space_names_what_was_saved_outside_it() {
                 .as_str()
                 .unwrap()
                 .contains("space \"Zeewind\""));
+            let moved = capture(Some("Zeewind")).await.expect("capture succeeds");
+            assert!(
+                text_of(&moved).starts_with("Moved mem_loose to Space Zeewind."),
+                "{moved:?}"
+            );
         } else {
             assert!(loose.is_null(), "{result}");
         }
