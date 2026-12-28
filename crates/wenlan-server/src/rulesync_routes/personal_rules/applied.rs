@@ -1082,6 +1082,15 @@ fn keeps_nothing(plan: &PersonalRulePlan) -> bool {
     })
 }
 
+/// The most lines one kept change may hold (`validate_personal_metadata`).
+pub(super) const MOST_LINES_KEPT: usize = 2_000;
+
+/// What a reader can't see in a line, or what can move a terminal's cursor.
+/// A tab is a plain part of a rule.
+fn hidden(c: char) -> bool {
+    wenlan_core::skill_registry::is_invisible(c) || (c.is_control() && c != '\t')
+}
+
 /// Stands in for the lines of a change that only took lines out, whose words
 /// `told_texts` shows and no line of the change stores.
 const TOOK_OUT_ONLY: &str = "Lines were taken out of your rules.";
@@ -1224,9 +1233,14 @@ impl Setup {
         }
         if put_in_lines(plan)
             .iter()
-            .any(|line| line.chars().any(wenlan_core::skill_registry::is_invisible))
+            .any(|line| line.chars().any(hidden))
         {
             return Ok(AiPlanOutcome::Waits("it holds hidden characters.".into()));
+        }
+        if put_in_lines(plan).len() > MOST_LINES_KEPT {
+            return Ok(AiPlanOutcome::Waits(
+                "it adds more lines than Wenlan can undo.".into(),
+            ));
         }
         let memory = format!("{}{}", rule_auto::AI_RULES_MEMORY, ai_change_hash(plan));
         let _lock = self.lock_quick()?;
