@@ -33,6 +33,7 @@ fn summary_body() -> Value {
         "proposer": null,
         "confirmer": null,
         "answered_via": "ai_tool",
+        "has_undo": true,
         "layers": [],
     })
 }
@@ -418,6 +419,8 @@ fn ux_chat_17_copy_has_no_ids_paths_json_or_host_talk() {
         copy::ONLY_THE_PERSON.to_string(),
         copy::CHANGE_APPLIED.to_string(),
         copy::CHANGE_APPLIED_TEAM_LEFT.to_string(),
+        copy::CHANGE_APPLIED_NO_UNDO.to_string(),
+        copy::CHANGE_APPLIED_NO_UNDO_TEAM_LEFT.to_string(),
         copy::TURNED_ON_TEAM_LEFT.to_string(),
         copy::CHANGE_LEFT_WAITING.to_string(),
     ];
@@ -777,6 +780,20 @@ async fn ux_chat_19_a_change_the_daemon_applied_is_not_asked_about_or_shown_as_w
         "{said}"
     );
     assert_eq!(said.matches("k7m2qx").count(), 1, "{said}");
+}
+
+/// A change that keeps no Undo of its own is not told as one that has it:
+/// `wenlan undo` would take back something else.
+#[tokio::test]
+async fn ux_chat_19_no_undo_is_promised_where_there_is_none() {
+    let mut reply = summary_body();
+    reply["has_undo"] = json!(false);
+    let daemon = daemon_with_proposed_change_replying(1, reply).await;
+    let (reply, _) = propose_answering(&daemon, Some("accept")).await;
+    let said = text_of(&reply);
+    assert!(!said.contains("wenlan undo"), "{said}");
+    assert!(said.contains("wenlan rules history restore"), "{said}");
+    assert!(!card_waits(&reply), "{reply}");
 }
 
 /// UX-RULE-SHARE-1: a yes in the AI tool changes the person's own rules
@@ -2272,11 +2289,8 @@ async fn ux_chat_19_a_reply_after_an_answer_says_one_thing() {
         read.as_object_mut().unwrap().remove("updated");
         assert_eq!(repeated, read);
         assert_eq!(repeated["warning"].is_null(), applied, "{reply}");
-        // Only the terminal takes back a change the person approved.
-        assert_eq!(
-            text_of(&reply).contains("wenlan rules history restore"),
-            applied
-        );
+        // A change the person approved has the same Undo as any other.
+        assert_eq!(text_of(&reply).contains("`wenlan undo`"), applied);
     }
 }
 
@@ -2290,6 +2304,8 @@ async fn ux_chat_19_only_a_picked_yes_is_told_as_the_persons_yes() {
     for told in [
         copy::CHANGE_APPLIED,
         copy::CHANGE_APPLIED_TEAM_LEFT,
+        copy::CHANGE_APPLIED_NO_UNDO,
+        copy::CHANGE_APPLIED_NO_UNDO_TEAM_LEFT,
         copy::SKILL_SAVED,
     ] {
         assert!(told.contains(yes), "{told}");

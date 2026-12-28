@@ -117,19 +117,39 @@ pub(crate) const SAID_YES: &str =
     "The person said yes in the question box, which only they see, not you.";
 pub(crate) const CHANGE_APPLIED: &str =
     "Changed: the person said yes in the question box, which only they see, not you. Your AI \
-     tools get the new rules. Undo on Wenlan's card, where one shows it, takes back only this \
-     change. The Rules page has no Undo for a change they said yes to; there they run `wenlan rules history list`, then `wenlan rules history restore` with the \
-     version just before this change, which also takes back any later rule changes.";
+     tools get the new rules. The person can take it back with Undo, on Wenlan's card where one \
+     shows it or on the Rules page, or with `wenlan undo` in a terminal.";
 /// [`CHANGE_APPLIED`] or [`TURNED_ON`] on a team's host when the
 /// change rewrote a rule the team has a copy of: a yes in an AI tool never
 /// changes the team's Rules (UX-RULE-SHARE-1), and the way to change it.
 pub(crate) const CHANGE_APPLIED_TEAM_LEFT: &str =
     "Changed: the person said yes in the question box, which only they see, not you. Your AI \
-     tools get the new rules. Undo on Wenlan's card, where one shows it, takes back only this \
-     change. The Rules page has no Undo for a change they said yes to; there they run `wenlan rules history list`, then `wenlan rules history restore` with the \
-     version just before this change, which also takes back any later rule changes. The team's copy of that rule was not changed: a \
+     tools get the new rules. The person can take it back with Undo, on Wenlan's card where one \
+     shows it or on the Rules page, or with `wenlan undo` in a terminal. The team's copy of that rule was not changed: a \
      yes in an AI tool never changes the team's Rules. To change it too, share the rule again \
      in the Wenlan app, or in a terminal with `wenlan team rules share`.";
+/// The two above for a change that keeps no Undo of its own.
+pub(crate) const CHANGE_APPLIED_NO_UNDO: &str =
+    "Changed: the person said yes in the question box, which only they see, not you. Your AI \
+     tools get the new rules. Undo on Wenlan's card, where one shows it, takes back only this \
+     change. The Rules page has no Undo for it; there they \
+     run `wenlan rules history list`, then `wenlan rules history restore` with the version just \
+     before it, which also takes back any later rule changes.";
+pub(crate) const CHANGE_APPLIED_NO_UNDO_TEAM_LEFT: &str =
+    "Changed: the person said yes in the question box, which only they see, not you. Your AI \
+     tools get the new rules. Undo on Wenlan's card, where one shows it, takes back only this \
+     change. The Rules page has no Undo for it; there they \
+     run `wenlan rules history list`, then `wenlan rules history restore` with the version just \
+     before it, which also takes back any later rule changes. The team's copy of that rule was not changed: a \
+     yes in an AI tool never changes the team's Rules. To change it too, share the rule again \
+     in the Wenlan app, or in a terminal with `wenlan team rules share`.";
+/// Every reply that says the change went on.
+pub(crate) const CHANGE_APPLIED_WORDS: [&str; 4] = [
+    CHANGE_APPLIED,
+    CHANGE_APPLIED_TEAM_LEFT,
+    CHANGE_APPLIED_NO_UNDO,
+    CHANGE_APPLIED_NO_UNDO_TEAM_LEFT,
+];
 pub(crate) const TURNED_ON_TEAM_LEFT: &str =
     "Turned on. Your rules now go to your tools and stay in sync. The team's copy of that rule \
      was not changed: a yes in an AI tool never changes the team's Rules. To change it too, \
@@ -894,10 +914,11 @@ impl WenlanMcpServer {
         let answered = self.relay_answer(source, plan.id, plan.fingerprint).await;
         Some(match answered {
             Ok(reply) => Asked::Done(
-                if reply.team_copy_left {
-                    CHANGE_APPLIED_TEAM_LEFT
-                } else {
-                    CHANGE_APPLIED
+                match (reply.has_undo, reply.team_copy_left) {
+                    (true, false) => CHANGE_APPLIED,
+                    (true, true) => CHANGE_APPLIED_TEAM_LEFT,
+                    (false, false) => CHANGE_APPLIED_NO_UNDO,
+                    (false, true) => CHANGE_APPLIED_NO_UNDO_TEAM_LEFT,
                 },
                 Some(Accepted::Rules(reply.summary.id)),
             ),
