@@ -24901,7 +24901,8 @@ impl MemoryDB {
     /// Dual-write (M2 PR-1) for a `pages.citations` blob write: reasserts
     /// one `cites` edge per citation in the new blob, mirroring
     /// `backfill_edges_from_page_citations`'s classification exactly, and
-    /// retracts a citation dropped from the blob.
+    /// retracts a citation dropped from the blob. One still in it, but marked
+    /// historical because its memory is in another Space, keeps its edge.
     ///
     /// G6 Stage 2 PR 2b (item 4): the D7 refcount check that used to gate
     /// this retraction on whether `page_sources`/`page_evidence` still
@@ -24950,6 +24951,16 @@ impl MemoryDB {
             .iter()
             .filter(|c| !new_keys.contains(&(c.source_kind.as_str(), c.locator.as_str())))
         {
+            // Still cited, only not one this page's readers can open: a memory
+            // of another Space. It stays one of the page's sources, or the next
+            // write would leave it out for good.
+            if citations.iter().any(|kept| kept.locator == dropped.locator)
+                && Self::resolve_memory_space(conn, &dropped.locator)
+                    .await?
+                    .is_some_and(|other| other != space)
+            {
+                continue;
+            }
             let dst_kind = if dropped.source_kind == "memory" {
                 "memory"
             } else {
