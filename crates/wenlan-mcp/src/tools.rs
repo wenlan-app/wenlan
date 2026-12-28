@@ -11352,8 +11352,7 @@ impl ServerHandler for WenlanMcpServer {
         .with_instructions(
             "Wenlan holds the user's docs, skills and working rules, kept current by their AI tools and shared across all of them. \
              What you write here, their other AI tools read later. \
-             It is cumulative: write for any future reader. \
-             When they ask what waits for their answer, call ask_to_sync_rules.\n\n\
+             It is cumulative: write for any future reader.\n\n\
              How the pieces fit:\n\
              - Pages are the result: each cites its sources. list_pages shows what exists; \
                read_page returns one page in full.\n\
@@ -11371,6 +11370,12 @@ impl ServerHandler for WenlanMcpServer {
              demand, distill hands you clusters and steep hands you out of date pages. Either way, add what only you know: \
              context, why it matters, what the user cares about."
         );
+        // Over HTTP that tool is not there to call.
+        if self.transport == TransportMode::Stdio {
+            info.instructions = info
+                .instructions
+                .map(|text| text.replacen("\n\n", &format!(" {ASK_WHAT_WAITS}\n\n"), 1));
+        }
         let note = match self.tool_profile {
             ToolProfile::Daily => Some(DAILY_INSTRUCTIONS_NOTE),
             ToolProfile::Plugin => Some(PLUGIN_INSTRUCTIONS_NOTE),
@@ -11388,6 +11393,9 @@ impl ServerHandler for WenlanMcpServer {
         info
     }
 }
+
+/// Where the questions that wait for the person are (UX-CHAT-23).
+const ASK_WHAT_WAITS: &str = "When they ask what waits for their answer, call ask_to_sync_rules.";
 
 /// A plain reply for a read tool called without the one argument it needs.
 fn missing_argument_reply(
@@ -19935,7 +19943,10 @@ mod tests {
         }
         // Nothing else tells an AI tool where the person's waiting questions
         // are, so without it the answer was "nothing" (UX-CHAT-23).
-        assert!(i.contains("When they ask what waits for their answer, call ask_to_sync_rules."));
+        assert!(i.contains(ASK_WHAT_WAITS));
+        let remote = make_server(TransportMode::Http, "test", None);
+        let remote = remote.get_info().instructions.unwrap();
+        assert!(!remote.contains("ask_to_sync_rules"));
         assert!(
             i.contains("capture tool description"),
             "with_instructions must point at the capture description for the storing policy"

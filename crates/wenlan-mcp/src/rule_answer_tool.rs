@@ -300,6 +300,10 @@ fn review_question(card: &AiToolRuleReview) -> Option<String> {
         .filter(|question| shows_whole(question))
 }
 
+/// Said where the box has no choice that puts a hand edit back.
+const PUT_BACK_ELSEWHERE: &str =
+    "To put it back instead: `wenlan rules review`, or the Rules screen.";
+
 fn review_said(card: &AiToolRuleReview, change: Vec<String>) -> String {
     let mut lines = vec![card.reason.clone()];
     lines.extend(change);
@@ -310,7 +314,7 @@ fn review_said(card: &AiToolRuleReview, change: Vec<String>) -> String {
         ));
     }
     if card.only_changed_lines {
-        lines.push("To put it back instead, answer on the Rules screen in Wenlan or run `wenlan rules review`.".to_string());
+        lines.push(PUT_BACK_ELSEWHERE.to_string());
     }
     if card.tool_only_moves {
         lines.push(format!(
@@ -339,11 +343,16 @@ fn review_left_waiting(card: &AiToolRuleReview) -> String {
         .into_iter()
         .map(|(label, _)| format!("“{label}”"))
         .collect();
+    let elsewhere = if card.only_changed_lines {
+        format!(" {PUT_BACK_ELSEWHERE}")
+    } else {
+        String::new()
+    };
     CHANGE_LEFT_WAITING.replacen(
         "Nothing changed.",
         &format!(
             "Nothing changed. The question: {} Only the person can \
-             answer, and picks {}.",
+             answer, and picks {}.{elsewhere}",
             card.reason,
             choices.join(" or ")
         ),
