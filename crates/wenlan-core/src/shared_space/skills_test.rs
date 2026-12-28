@@ -199,3 +199,38 @@ fn both_changed_comes_to_rest_on_one() {
     assert_eq!(mac.skills.travel, pc.skills.travel);
     assert_eq!((mac.sync(true), pc.sync(true)), (0, 0));
 }
+
+#[test]
+fn a_change_lost_before_it_was_sent_is_written_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut mac = Computer::new(dir.path(), "mac");
+    let mut pc = Computer::new(dir.path(), "pc");
+    mac.save("notes", "one");
+    mac.save("other", "one");
+    mac.sync(true);
+    pc.sync(true);
+    pc.save("notes", "two");
+    pc.sync(true);
+    mac.sync(true);
+
+    mac.save("notes", "three");
+    mac.sync(true);
+    let file = dir
+        .path()
+        .join("members/mac/skills/notes")
+        .join(format!("{}.wlv", mac.seen["notes"].there));
+    std::fs::remove_file(file).unwrap();
+    assert_eq!((mac.sync(true), pc.sync(true)), (0, 1));
+    assert_eq!((mac.text("notes"), pc.text("notes")), ("three", "three"));
+
+    // Taken out right after: it does not come back.
+    mac.save("other", "two");
+    mac.sync(true);
+    let file = dir
+        .path()
+        .join("members/mac/skills/other")
+        .join(format!("{}.wlv", mac.seen["other"].there));
+    mac.skills.travel.remove("other");
+    std::fs::remove_file(file).unwrap();
+    assert_eq!(mac.sync(true), 0);
+}

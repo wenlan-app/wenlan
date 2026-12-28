@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use wenlan_types::personal_rules::PersonalRuleLayer;
 
 use super::version::{
-    head_of, invalid, sha256_hex, sub_dirs, version_sha, write_version_under, Versioned,
+    head_of, invalid, is_lost, sha256_hex, sub_dirs, version_sha, write_version_under, Versioned,
     MEMBERS_DIR, RULES_DIR,
 };
 use super::{now_ts, share_settings_at, Scope, ShareSettings, LIBRARY_KEY};
@@ -257,6 +257,32 @@ pub(super) fn read_versions<K: Ord + Clone>(
         }
     }
     Ok(read)
+}
+
+/// The most versions remembered as replaced: more than anyone writes before
+/// one of them is sent.
+const MAX_BEFORE: usize = 200;
+
+/// `shas` and every version they replaced, the newest first.
+pub(super) fn and_replaced(versions: &[RuleVersion], shas: &[String]) -> Vec<String> {
+    let mut found = shas.to_vec();
+    let mut at = 0;
+    while let Some(sha) = found.get(at).filter(|_| found.len() < MAX_BEFORE) {
+        let one = versions.iter().find(|version| version.sha == *sha);
+        for parent in one.map(|one| one.file.parents.clone()).unwrap_or_default() {
+            if !found.contains(&parent) {
+                found.push(parent);
+            }
+        }
+        at += 1;
+    }
+    found
+}
+
+/// The versions among `shas` that are in the folder.
+pub(super) fn still_there(versions: &[RuleVersion], shas: &[String]) -> Vec<RuleVersion> {
+    let named = |version: &&RuleVersion| shas.contains(&version.sha);
+    versions.iter().filter(named).cloned().collect()
 }
 
 /// Write one text of `kind` that the person changed on this computer. `None`
@@ -511,6 +537,10 @@ fn ended(text: &str) -> String {
 struct RHeld {
     sha: String,
     text: String,
+    /// The versions `sha` replaced, the newest first. Were `sha` lost before
+    /// it was sent, as in a power cut, these say what the person has changed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    before: Vec<String>,
 }
 
 type AllHeld = BTreeMap<String, RHeld>;
@@ -540,11 +570,11 @@ struct Step {
     take: Option<String>,
 }
 
-fn step(part: &Part, mine: &str, versions: &[RuleVersion], held: Option<&RHeld>) -> Step {
+/// The newest versions, and their text put together the same way on every
+/// computer.
+fn tip_of<'a>(part: &Part, versions: &'a [RuleVersion]) -> (Vec<&'a RuleVersion>, String) {
     let head = head_of(versions);
     let leaves: Vec<&RuleVersion> = head.map(|head| head.leaves).unwrap_or_default();
-    // Versions written at the same time, put together the same way on every
-    // computer.
     let mut tip = leaves
         .first()
         .map(|version| version.file.text.clone())
@@ -557,18 +587,26 @@ fn step(part: &Part, mine: &str, versions: &[RuleVersion], held: Option<&RHeld>)
             tip = joined(part, base, &tip, &other.file.text);
         }
     }
+    (leaves, tip)
+}
+
+fn step(part: &Part, mine: &str, versions: &[RuleVersion], held: Option<&RHeld>) -> Step {
+    let (leaves, tip) = tip_of(part, versions);
     let one = leaves.iter().all(|leaf| leaf.file.text == tip);
-    // A version that is gone from the folder says nothing about what changed.
-    let held = held.filter(|held| {
-        versions
-            .iter()
-            .any(|version| version.sha == held.sha || version.file.parents.contains(&held.sha))
+    // What both sides said last. A version that is gone from the folder says
+    // nothing about that; the ones it replaced do.
+    let base = held.and_then(|held| {
+        if !is_lost(versions, &held.sha) {
+            return Some(held.text.clone());
+        }
+        let earlier = still_there(versions, &held.before);
+        (!earlier.is_empty()).then(|| tip_of(part, &earlier).1)
     });
-    let want = match held {
+    let want = match base {
         _ if leaves.is_empty() => mine.to_owned(),
-        Some(held) if held.text == mine => tip.clone(),
-        Some(held) if held.text == tip => mine.to_owned(),
-        Some(held) => joined(part, &held.text, &tip, mine),
+        Some(base) if base == mine => tip.clone(),
+        Some(base) if base == tip => mine.to_owned(),
+        Some(base) => joined(part, &base, &tip, mine),
         None if mine.is_empty() => tip.clone(),
         None => joined(part, "", &tip, mine),
     };
@@ -687,6 +725,7 @@ fn pass(
             continue;
         }
         let mut written = None;
+        let mut before = Vec::new();
         if let Some(Write {
             parents,
             text,
@@ -704,6 +743,7 @@ fn pass(
             } else {
                 settings.device_id.clone()
             };
+            before = and_replaced(versions, &parents);
             let file = serde_json::to_string(&Written {
                 parents,
                 text,
@@ -714,11 +754,15 @@ fn pass(
                 Some(write_version_under(folder, RULES_DIR, &settings.member_id, &id, &file)?.0);
         }
         if let Some(sha) = next.in_step.and_then(|sha| sha.or(written)) {
+            if let Some(there) = versions.iter().find(|version| version.sha == sha) {
+                before = and_replaced(versions, &there.file.parents);
+            }
             held.insert(
                 id,
                 RHeld {
                     sha,
                     text: text.to_owned(),
+                    before,
                 },
             );
         }
