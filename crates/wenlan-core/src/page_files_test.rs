@@ -284,6 +284,13 @@ async fn a_new_file_in_a_very_big_folder_pushes_no_remembered_one_out() {
     assert_eq!((over[0].state, over[0].not_checked), (PageFileState::Ok, 1));
     let first_seen = look_at_page_files(&db, "page_2", &page).await.unwrap();
     assert_eq!(first_seen[0].not_checked, 1);
+    let path = folder.path().to_str().unwrap();
+    let fine = settle_page_file(&db, "page_2", &page, path, PageFileAction::Fine).await;
+    assert_eq!(
+        fine.unwrap().not_checked,
+        1,
+        "and saying it is fine tells so"
+    );
     std::fs::remove_file(folder.path().join("f04999.png")).unwrap();
     assert_eq!(states(&db, &page).await[0].0, PageFileState::Changed);
 }
