@@ -106,6 +106,11 @@ const NOT_TURNED_ON: &str =
     "Wenlan could not turn it on, so nothing changed. Answer it on the Rules screen in the \
      Wenlan app, or in a terminal with `wenlan rules review`.";
 const NOT_REACHED: &str = "Wenlan could not be reached, so nothing changed.";
+/// The yes was sent, and nothing says whether it went through.
+const MAY_HAVE_CHANGED: &str =
+    "Wenlan stopped answering after the person said yes, so the change may or may not be in \
+     place. Check with read_personal_rules or read_skill before you say which, and before you \
+     propose it again.";
 /// Without it an AI tool that never saw the box takes the change for one
 /// nobody approved, and tells the person so.
 pub(crate) const SAID_YES: &str =
@@ -317,10 +322,6 @@ fn review_question(card: &AiToolRuleReview) -> Option<String> {
     })
 }
 
-/// Said where the box has no choice that puts a hand edit back.
-const PUT_BACK_ELSEWHERE: &str =
-    "To put it back instead: `wenlan rules review`, or the Rules screen.";
-
 /// The box holds four rows, so the words around the change are few: only the
 /// person sees it, and it need not say that only they can answer.
 fn review_said(card: &AiToolRuleReview, change: Vec<String>, put_back: bool) -> String {
@@ -356,6 +357,17 @@ fn review_not_asked(waiting: &AiToolRuleReviews) -> String {
 
 /// Why the box did not come up. `scripts/product_check.py` looks for it.
 const TOO_LONG_HERE: &str = "This question can't be shown whole here.";
+
+/// Why a yes did not go through: `refused` when Wenlan said no to it.
+fn yes_failed(error: &WenlanError, refused: &'static str) -> &'static str {
+    match error {
+        WenlanError::Unreachable(_) => NOT_REACHED,
+        WenlanError::NoAnswer | WenlanError::Deserialize | WenlanError::ResponseTooLarge => {
+            MAY_HAVE_CHANGED
+        }
+        _ => refused,
+    }
+}
 
 /// The AI tool never sees the box, so it is told what the question was and
 /// that it is a choice, not a yes: else it makes one up for the person.
@@ -834,7 +846,7 @@ impl WenlanMcpServer {
                 },
                 Err(_) => NOT_TURNED_ON,
             }),
-            Err(_) => Err(NOT_TURNED_ON),
+            Err(error) => Err(yes_failed(&error, NOT_TURNED_ON)),
         }
     }
 
@@ -970,7 +982,7 @@ impl WenlanMcpServer {
                 status: 404 | 422, ..
             }) => Asked::Refused(GONE),
             Err(WenlanError::Api { status: 409, .. }) => Asked::Refused(CHANGED),
-            Err(_) => Asked::Refused(SKILL_NOT_SAVED),
+            Err(error) => Asked::Refused(yes_failed(&error, SKILL_NOT_SAVED)),
         })
     }
 
@@ -1312,7 +1324,7 @@ impl WenlanMcpServer {
                 false,
             ),
             Ok(_) => ("Answered. Your rule review was applied.", false),
-            Err(_) => (NOT_CHANGED, true),
+            Err(error) => (yes_failed(&error, NOT_CHANGED), true),
         };
         let now = self.waiting_reviews().await;
         let words = match &now {
