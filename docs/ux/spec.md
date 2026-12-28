@@ -5575,7 +5575,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `ux_cli_6_setup_does_not_ask_for_a_folder_again`), and says what to try; the one thing left by hand is restarting the
   AI tools. A tool that already has Wenlan, through its plugin or an earlier
   run, is left as it is. Running it again keeps a saved key, local model and
-  Steep choice; `keys clear`, `models clear` and `steep disable` drop them. Test
+  Steep choice; `keys clear`, `models clear` and `steep disable` drop them. A
+  key Anthropic refuses is not saved, and a key it could not be asked about is
+  saved and says so, test `ux_cli_6_a_key_anthropic_refuses_is_not_saved`. Test
   `ux_cli_6_running_setup_again_keeps_saved_settings`. It ends with Wenlan
   running: a stopped one is started, and one still running the version from
   before an update is restarted and says so; after `wenlan stop` it stays off
