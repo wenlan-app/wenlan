@@ -750,6 +750,24 @@ async fn ux_sign_4_folders_wenlan_must_not_touch_say_why() {
     assert_eq!(inside.sync().await, Pass::Stopped(NotARepository));
 }
 
+/// The notes would become part of the library's own files.
+#[tokio::test]
+async fn ux_sign_9_a_notes_folder_is_not_kept_where_the_library_is() {
+    let world = World::new(&[("README.md", "notes")]).await;
+    let (laptop, desktop) = (world.computer("laptop"), world.computer("desktop"));
+    let library = format!("{}/{}", library::SYNC_DATA, crate::shared_space::SPACE_FILE);
+    desktop.put(&library, "{}");
+    git(desktop.dir(), &["add", "."]);
+    git(desktop.dir(), &["commit", "-qm", "library"]);
+    git(desktop.dir(), &["push", "-q", &world.url(), "main"]);
+    let head = world.head();
+
+    laptop.put("plan.md", "April");
+    assert_eq!(laptop.stopped().await, FolderSyncProblem::HoldsLibrary);
+    assert_eq!(laptop.read(&library), None);
+    assert_eq!(world.head(), head);
+}
+
 #[tokio::test]
 async fn offline_or_mid_edit_waits_and_changes_nothing() {
     let world = World::new(&[("a.md", "one")]).await;

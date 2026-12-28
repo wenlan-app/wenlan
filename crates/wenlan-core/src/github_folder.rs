@@ -636,6 +636,12 @@ impl Here {
     fn plan(&self, github: &GitHub, may_delete: MayDelete) -> Result<Plan, End> {
         self.goes_only_to(github)?;
         let theirs = self.fetch(github)?;
+        if let (Holds::Notes, Some(theirs)) = (self.holds, &theirs) {
+            let library = format!("{}/{}", library::SYNC_DATA, crate::shared_space::SPACE_FILE);
+            if self.names_of(theirs)?.contains(&library) {
+                return Err(FolderSyncProblem::HoldsLibrary.into());
+            }
+        }
         self.pick_up(theirs.as_deref())?;
         self.only_plain_git()?;
         self.nothing_staged()?;
