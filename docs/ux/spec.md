@@ -570,12 +570,14 @@ and wait for evidence that people need them.
   `a_page_with_a_forgotten_source_stays_as_it_is_and_marked` and
   `grow_page_keeps_every_byte_the_page_had`.
 - **UX-HAND-15** `shipped` One short new fact goes into the page it belongs to:
-  the person's AI tool may add it to a page that exists, by that page's title,
-  but never makes a page of it alone. One that fits no page waits, and is not
-  offered again until a page or another new item comes, so nobody pays each night
-  for the same refusal. Automatic Steep leaves such a fact to the AI tool. Tests
+  the person's AI tool reads the page and may add the fact to it, by that page's
+  exact title and in the fact's own Space, but never makes a page of it alone.
+  When an AI tool has seen the short facts that wait and left them, they start no
+  other run until a new or changed fact or page comes, so nobody pays each night
+  for the same answer; asked for, the list still shows them. Automatic Steep
+  leaves such a fact to the AI tool. Tests
   `ux_hand_15_one_short_item_joins_its_page_but_makes_none` and
-  `ux_hand_15_a_refused_item_is_offered_again_only_with_something_new`.
+  `ux_hand_15_short_items_a_run_left_start_no_run_until_something_is_new`.
 
 ## Home
 

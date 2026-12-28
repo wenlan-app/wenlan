@@ -6535,7 +6535,7 @@ impl WenlanMcpServer {
             }
             SteepAction::New => {
                 let mut path = format!(
-                    "/api/steep/new?limit={}",
+                    "/api/steep/new?run=true&limit={}",
                     params.limit.unwrap_or(STEEP_NEW_DEFAULT_LIMIT)
                 );
                 if let Some(cursor) = params.cursor.as_deref().filter(|c| !c.is_empty()) {

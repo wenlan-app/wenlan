@@ -64,13 +64,15 @@ Do not write a second page. Commit with action \"attach\" and the token: the sou
 into that page, which then waits to be rewritten with all its sources.";
 
 /// The whole note for a claim too short for a page of its own.
-pub const JOINS_ONLY_NOTE: &str = "This is too little for a page of its own, but it may belong \
-on existing_page. If it does, commit with action \"attach\" and the token; otherwise commit with \
+pub const JOINS_ONLY_NOTE: &str = "This is too little for a page of its own. Read existing_page \
+first. If it belongs there, commit with action \"attach\" and the token; otherwise commit with \
 action \"release\".";
 
 const NEXT_LIST: &str =
     "Call steep with action \"claim_new\" for one coherent group of related item_ids.";
 const NEXT_ORGANIZE_TASKS: &str = "Call steep with action \"organize_tasks\" and this token; answer the returned tasks, then call action \"organize\".";
+const NEXT_JOIN: &str =
+    "Read existing_page, then call steep with action \"attach\" or \"release\" and this token.";
 const NEXT_LINKS: &str =
     "Call steep with action \"links\" and this token immediately before writing.";
 const NEXT_GROUP: &str =
@@ -84,9 +86,12 @@ pub struct SteepNewListQuery {
     limit: Option<usize>,
     #[serde(default)]
     cursor: Option<String>,
+    /// An AI tool reads the list to write from it.
+    #[serde(default)]
+    run: bool,
 }
 
-/// GET /api/steep/new?space=&limit=&cursor=
+/// GET /api/steep/new?space=&limit=&cursor=&run=
 ///
 /// Material no note uses yet, one item per note, chat, file or capture,
 /// newest first, with the full count. Needs no model.
@@ -112,6 +117,7 @@ pub async fn handle_steep_new_list(
         &scope,
         query.limit.unwrap_or(100),
         query.cursor.as_deref(),
+        query.run,
     )
     .await?;
     Ok(Json(SteepNewListResponse {
@@ -226,7 +232,9 @@ pub async fn handle_steep_new_claim(
             claim.sources.len()
         )
     });
-    let next_step = if claim.organize.is_some() {
+    let next_step = if claim.joins_only {
+        NEXT_JOIN
+    } else if claim.organize.is_some() {
         NEXT_ORGANIZE_TASKS
     } else {
         NEXT_LINKS

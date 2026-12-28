@@ -438,8 +438,18 @@ async fn page(db: &MemoryDB, id: &str, title: &str) {
 async fn ux_hand_15_one_short_item_joins_its_page_but_makes_none() {
     let (db, _dir) = test_db().await;
     page(&db, "p_bread", "Sourdough starter").await;
+    let conn = db.test_primary_session().await;
+    conn.execute("UPDATE pages SET space = 'test', workspace = 'test'", ())
+        .await
+        .unwrap();
+    drop(conn);
     capture(&db, "j_a", BREAD_1).await;
     let item = ["j_a".to_string()];
+    let unattended = claim_unattended(&db, &ReadScope::Global, &item, Some("Sourdough starter"));
+    assert!(
+        unattended.await.is_err(),
+        "Automatic leaves it to an AI tool"
+    );
     let claim = claim_new_on(
         &db,
         &ReadScope::Global,
@@ -450,6 +460,14 @@ async fn ux_hand_15_one_short_item_joins_its_page_but_makes_none() {
     .await
     .unwrap();
     assert!(claim.joins_only);
+    let near = claim_new_on(
+        &db,
+        &ReadScope::Global,
+        &item,
+        None,
+        Some("Sourdough starters and bread"),
+    );
+    assert!(near.await.is_err(), "only the exact title");
     let own = commit_new(&db, &claim.token, "Feeding times", BODY, "test", None).await;
     assert!(matches!(own, Err(SteepError::Invalid(_))));
     attach_new(&db, &claim.token, "test").await.unwrap();
@@ -458,24 +476,31 @@ async fn ux_hand_15_one_short_item_joins_its_page_but_makes_none() {
 }
 
 #[tokio::test]
-async fn ux_hand_15_a_refused_item_is_offered_again_only_with_something_new() {
+async fn ux_hand_15_short_items_a_run_left_start_no_run_until_something_is_new() {
     let (db, _dir) = test_db().await;
     let scope = ReadScope::Global;
-    let refuse = || async {
-        let claim = claim_new(&db, &scope, &["r_a".to_string()], None).await;
-        assert!(matches!(claim, Err(SteepError::Invalid(_))));
+    let worth = || async { worth_a_run(&db, &scope).await.unwrap() };
+    let run_reads_list = || async {
+        let list = list_new(&db, &scope, 50, None, true).await.unwrap();
+        assert!(list.total > 0, "asked for, the list always shows them");
     };
-    let offered = || async { list_new(&db, &scope, 50, None).await.unwrap().total };
     capture(&db, "r_a", BREAD_1).await;
-    assert_eq!(offered().await, 1);
-    refuse().await;
-    assert_eq!(offered().await, 0);
+    list_new(&db, &scope, 50, None, false).await.unwrap();
+    assert_eq!(worth().await, 1, "a person looking at the list is no run");
+    run_reads_list().await;
+    assert_eq!(worth().await, 0);
+    let space = ReadScope::Space("test".into());
+    assert_eq!(worth_a_run(&db, &space).await.unwrap(), 1);
     page(&db, "p_tax", "Tax return").await;
-    assert_eq!(offered().await, 1, "a new page may be where it belongs");
-    refuse().await;
-    assert_eq!(offered().await, 0);
+    assert_eq!(worth().await, 1, "a new page may be where it belongs");
+    run_reads_list().await;
     capture(&db, "r_b", BREAD_2).await;
-    assert_eq!(offered().await, 2, "a new item may go with it");
+    assert_eq!(worth().await, 2, "a new item may go with it");
+    run_reads_list().await;
+    assert_eq!(worth().await, 0);
+    capture(&db, "r_long", &BREAD_1.repeat(20)).await;
+    run_reads_list().await;
+    assert_eq!(worth().await, 3, "a long one can stand alone");
 }
 
 #[tokio::test]
@@ -606,7 +631,9 @@ async fn a_limited_list_is_the_newest_items_with_short_snippets() {
         )
         .await;
     }
-    let list = list_new(&db, &ReadScope::Global, 2, None).await.unwrap();
+    let list = list_new(&db, &ReadScope::Global, 2, None, false)
+        .await
+        .unwrap();
     assert_eq!(list.total, 5);
     let got: Vec<&str> = list.items.iter().map(|i| i.item_id.as_str()).collect();
     assert_eq!(got, vec!["lim_4", "lim_3"], "newest first");
