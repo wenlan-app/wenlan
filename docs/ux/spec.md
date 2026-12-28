@@ -5991,6 +5991,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   saved here yet. It asks nothing, and goes away when it no longer holds. A
   skill meant for only some tools, or installed from an author, is not listed.
   原文：（尚無本人原話；2026-12-28 夜間由協調者提出「Nothing stays behind silently」，待本人看過）
+- **UX-SIGN-15** `shipped` When Wenlan cannot read whether the library syncs, or
+  which team this computer is on, Settings says so and keeps trying. It never
+  shows that as off or as no team, and offers nothing to start over it.
+  原文：（尚無本人原話；2026-12-28 夜間檢查發現，待本人看過）
 
 ## History
 
