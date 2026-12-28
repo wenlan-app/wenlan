@@ -283,11 +283,13 @@ pub async fn run(
     // An empty/whitespace query (e.g. a skill passing "" for no-arg) means "list".
     let query = query.filter(|q| !q.trim().is_empty());
     let query = query_or_list(query, resolve_id, print);
+    let mut stopped = None;
     let dir = match client.knowledge_path().await {
         Ok(response) => PathBuf::from(response.path),
         // The default daemon keeps its pages where the local config says, so
         // its pages stay listable while it is stopped, as before.
         Err(error) if client.is_default_host() && is_connect_failure(&error) => {
+            stopped = Some(error);
             wenlan_core::config::load_config().knowledge_path_or_default()
         }
         Err(error) => return Err(error),
@@ -307,6 +309,10 @@ pub async fn run(
         None
     };
     let pages = read_pages(&dir, allowed.as_ref());
+    // Nothing on disk while Wenlan is stopped is not "no pages": say it is off.
+    if let Some(error) = stopped.filter(|_| pages.is_empty()) {
+        return Err(error);
+    }
 
     match query {
         // No arg -> list distinct topics (same-title revisions collapsed),
