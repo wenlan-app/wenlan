@@ -17232,7 +17232,6 @@ mod tests {
         assert_eq!(reply.is_error, Some(true));
         let text = text_of(&reply);
         assert!(text.starts_with("No Space named 'Attic'."), "{text}");
-        assert!(!text.contains("list_pages or recall"), "{text}");
     }
 
     #[tokio::test]

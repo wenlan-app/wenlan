@@ -85,17 +85,29 @@ const EXCERPT_TRAIL_CHARS: usize = 100;
 /// Most query words an excerpt is placed by, rarest first.
 const EXCERPT_WORDS: usize = 24;
 
+/// A character of a script written without spaces between words.
+fn is_wide(c: char) -> bool {
+    c >= '\u{2E80}'
+}
+
+/// `c` in lower case, one character for one, so positions stay the same.
+fn lower_char(c: char) -> char {
+    c.to_lowercase().next().unwrap_or(c)
+}
+
 /// The words of `query` an excerpt is placed by. Text written without spaces
-/// (Chinese, Japanese) gives each pair of neighbouring characters.
+/// (Chinese, Japanese) gives each pair of neighbouring characters. A two-letter
+/// word counts only as a name ("AI", "Q3"), not as "of" or "to".
 fn excerpt_words(query: &[char]) -> Vec<Vec<char>> {
-    let wide = |c: &char| *c >= '\u{2E80}';
+    let wide = |c: &char| is_wide(*c);
     let mut words: Vec<Vec<char>> = Vec::new();
     for run in query.split(|c| !c.is_alphanumeric()) {
         for part in run.chunk_by(|a, b| wide(a) == wide(b)) {
             if wide(&part[0]) {
                 words.extend(part.windows(2).map(<[char]>::to_vec));
-            } else if part.len() > 2 {
-                words.push(part.to_vec());
+            } else if part.len() > 2 || (part.len() == 2 && !part.iter().any(|c| c.is_lowercase()))
+            {
+                words.push(part.iter().copied().map(lower_char).collect());
             }
         }
     }
@@ -108,10 +120,8 @@ fn excerpt_words(query: &[char]) -> Vec<Vec<char>> {
 /// query's words, rare words counting more. The opening when it holds as much,
 /// or when no word is found.
 fn best_excerpt_start(chars: &[char], query: &str) -> usize {
-    // One character for one, so positions stay those of `chars`.
-    let lower = |c: char| c.to_lowercase().next().unwrap_or(c);
-    let text: Vec<char> = chars.iter().copied().map(lower).collect();
-    let query: Vec<char> = query.chars().take(400).map(lower).collect();
+    let text: Vec<char> = chars.iter().copied().map(lower_char).collect();
+    let query: Vec<char> = query.chars().take(400).collect();
 
     // Each word with the places it starts at, the rarest words first.
     let mut places: Vec<(usize, Vec<usize>)> = excerpt_words(&query)
@@ -122,7 +132,10 @@ fn best_excerpt_start(chars: &[char], query: &str) -> usize {
                     text[at] == word[0]
                         && text[at..].starts_with(&word)
                         // A Latin word starts where a word starts.
-                        && (word[0] >= '\u{2E80}' || at == 0 || !text[at - 1].is_alphanumeric())
+                        && (is_wide(word[0])
+                            || at == 0
+                            || !text[at - 1].is_alphanumeric()
+                            || is_wide(text[at - 1]))
                 })
                 .collect::<Vec<_>>();
             (word.len(), starts)
@@ -137,9 +150,9 @@ fn best_excerpt_start(chars: &[char], query: &str) -> usize {
             .iter()
             .filter(|(len, starts)| {
                 let next = starts.partition_point(|&at| at < from);
-                starts
-                    .get(next)
-                    .is_some_and(|at| at + len + EXCERPT_TRAIL_CHARS <= from + EXCERPT_CHARS)
+                starts.get(next).is_some_and(|at| {
+                    (at + len + EXCERPT_TRAIL_CHARS).min(text.len()) <= from + EXCERPT_CHARS
+                })
             })
             .map(|(_, starts)| 1.0 / (starts.len() as f64).sqrt())
             .sum::<f64>()
@@ -153,12 +166,22 @@ fn best_excerpt_start(chars: &[char], query: &str) -> usize {
     candidates.sort_unstable();
     for at in candidates {
         // Start at the line the word is in, or at a word a little before it.
-        let earliest = at.saturating_sub(EXCERPT_LEAD_CHARS).min(last);
+        let earliest = at.saturating_sub(EXCERPT_LEAD_CHARS);
         let start = (earliest..at)
             .rev()
             .find(|&i| chars[i] == '\n')
-            .or_else(|| (earliest..at).find(|&i| chars[i].is_whitespace()))
+            .or_else(|| {
+                (earliest..earliest + (at - earliest) / 2).find(|&i| chars[i].is_whitespace())
+            })
             .map_or(earliest, |i| i + 1);
+        // Near the end, start early enough to fill the excerpt.
+        let start = if start > last {
+            (last..start)
+                .find(|&i| i == 0 || chars[i - 1].is_whitespace())
+                .unwrap_or(last)
+        } else {
+            start
+        };
         let here = score(start);
         if here > best.1 + 1e-9 {
             best = (start, here);
@@ -822,18 +845,29 @@ fn a_long_hit_shows_the_part_with_the_words() {
         "\u{98A8}\u{901F}\u{9650}\u{5236}\u{662F}\u{591A}\u{5C11}\u{FF1F}",
     );
     assert!(text.contains("\u{98A8}\u{901F}"), "{text}");
-    // A long question keeps its rare words, and what follows the found word
-    // is shown even when another word stands well before it.
+    // What follows a found word is shown even when another word stands well
+    // before it, and a long question keeps its rare words.
     hit.content = format!(
         "{filler}\n\nMost children come in June. {}\n\n## Wind limits\n\nThey stay ashore from force 4.\n\n{filler}",
-        "They like the boats. ".repeat(24)
+        "They like the boats. ".repeat(26)
     );
     for query in [
         "wind limit for children",
-        "at bay can do every for guide have in jetty kayak log morning note old people quiet rope should tours under very wind",
+        "ask bay can day eel fog gin hat ink jar key lid map net oar pea quay rye strong wind",
     ] {
         let (text, _) = hit_excerpt(&hit, query);
         assert!(text.contains("ashore from force 4"), "{query}: {text}");
+    }
+    // The last words of one long paragraph.
+    hit.content = format!("{}The harbour master is Priya.", filler.repeat(2));
+    let (text, _) = hit_excerpt(&hit, "Who is the harbour master?");
+    assert!(text.ends_with("harbour master is Priya."), "{text}");
+    assert!(text.chars().count() > EXCERPT_CHARS - 30, "{text}");
+    // A Latin name inside Chinese text, and a two-letter name.
+    let hills = "\u{5C71}".repeat(900);
+    hit.content = format!("{hills}\u{7528}Tailscale\u{9023}\u{5230} Q3{hills}");
+    for query in ["tailscale", "Q3"] {
+        assert!(hit_excerpt(&hit, query).0.contains("Tailscale"), "{query}");
     }
     // A short text is whole.
     hit.content = "Wind stops tours.".into();
