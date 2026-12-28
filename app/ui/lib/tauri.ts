@@ -1503,6 +1503,15 @@ export interface RulesReviewList {
   removed?: SkillRemovedLine[];
   /** Rule lines added in one tool that Wenlan shared with every tool by itself: nothing to answer, each can be undone. */
   shared_lines?: RuleLinesSharedLine[];
+  /** Permissions tools changed in their own files (UX-SKILL-17): told in Activity, never asked. */
+  own_permissions?: OwnPermissionsLine[];
+}
+export interface OwnPermissionsLine {
+  tool: string;
+  /** In plain words, such as "allow git push". No `after`: removed. No `before`: new. */
+  changes: { before?: string; after?: string }[];
+  /** Seconds since 1970. */
+  at: number;
 }
 /** `<name> removed from <tools>`, with Undo (undo-update takes the id). */
 export interface SkillRemovedLine {

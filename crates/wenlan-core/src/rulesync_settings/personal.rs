@@ -450,8 +450,16 @@ impl Entry {
     }
 
     /// A permission in plain words, e.g. `allow git push` for a Codex command
-    /// rule. Anything else shows as `preview` does.
+    /// rule or `deny Bash(git push)` for a line in an allow, ask or deny list.
+    /// Anything else shows as `preview` does.
     pub fn permission_summary(&self) -> Result<String> {
+        if let (Permission, Some(member), Some(list)) =
+            (self.key.feature, &self.key.member, self.container.last())
+        {
+            if matches!(list.as_str(), "allow" | "ask" | "deny") {
+                return Ok(printable(&format!("{list} {member}")));
+            }
+        }
         let words = |part: &Value| match part {
             Value::String(word) => Some(word.clone()),
             // One of several words may stand here.

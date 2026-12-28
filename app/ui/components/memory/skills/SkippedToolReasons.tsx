@@ -16,7 +16,6 @@ const CARD = new Set([
   "read_when_needed_edit",
   "rule_file_removed",
   "personal_file_edit",
-  "own_permissions_changed",
   "competing_personal_files",
 ]);
 

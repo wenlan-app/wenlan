@@ -3494,6 +3494,9 @@ struct Manifest<Content = Vec<u8>> {
     /// Rule lines a tool added that Wenlan shared by itself, for Undo.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     shared_rule_lines: Vec<rule_line_share::Shared>,
+    /// Permissions tools changed in their own files, told once.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    own_permissions: Vec<personal_settings::OwnPermissions>,
     /// Rule lines the person chose to keep in their existing overlays.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     kept_share_rules: BTreeSet<String>,
@@ -3631,6 +3634,7 @@ impl Manifest {
             flowed_skill_updates: Vec::new(),
             sent_tool_changes: Vec::new(),
             shared_rule_lines: Vec::new(),
+            own_permissions: Vec::new(),
             kept_share_rules: BTreeSet::new(),
             kept_shared_duplicates: BTreeMap::new(),
             auto_changes: Vec::new(),
@@ -13970,22 +13974,15 @@ mod tests {
         )
         .unwrap();
         let pull = f.sync_with("");
-        let permission = pull
-            .proposals
-            .iter()
-            .find(|card| card.diff.contains("defaultMode"))
-            .unwrap();
-        assert_eq!(permission.reason_code, Some(Code::OwnPermissionsChanged));
-        f.setup
-            .review_using(
-                &PullbackDecision {
-                    id: permission.id.clone(),
-                    action: PullbackAction::ToolOnly,
-                    file: None,
-                },
-                |root, manifest| f.sync_review(root, manifest),
-            )
-            .unwrap();
+        // Permissions stay in their tool, so a changed one is told, not asked.
+        assert!(pull.proposals.is_empty(), "{pull:?}");
+        let told =
+            personal_settings::own_permission_lines(&f.setup.load_if_present().unwrap().unwrap());
+        assert!(
+            matches!(told.as_slice(), [line] if line.tool == "Claude Code"
+                && line.changes[0].after.as_deref().is_some_and(|text| text.contains("plan"))),
+            "{told:?}"
+        );
         let clean = f.sync_with("");
         assert!(
             clean.proposals.is_empty() && clean.written.is_empty() && clean.blocked.is_empty(),
@@ -14497,28 +14494,16 @@ mod tests {
 
         let reordered = policy(format!("{deny},{broad}"));
         fs::write(&opencode, &reordered).unwrap();
-        review(
-            ".config/opencode/opencode.jsonc",
-            "permissions",
-            PullbackAction::Dismiss,
-        );
+        assert!(f.sync_with("").proposals.is_empty());
         assert_eq!(fs::read_to_string(&opencode).unwrap(), reordered);
         let narrowed = policy(deny.to_owned());
         fs::write(&opencode, &narrowed).unwrap();
-        review(
-            ".config/opencode/opencode.jsonc",
-            "permissions",
-            PullbackAction::Dismiss,
-        );
+        assert!(f.sync_with("").proposals.is_empty());
         assert_eq!(fs::read_to_string(&opencode).unwrap(), narrowed);
 
         let restricted = r#"{"permission":{"bash":{"*":"deny","git status":"ask"}}}"#;
         fs::write(&legacy, restricted).unwrap();
-        review(
-            ".config/opencode/opencode.json",
-            "permission",
-            PullbackAction::Dismiss,
-        );
+        assert!(f.sync_with("").proposals.is_empty());
         assert_eq!(fs::read_to_string(&legacy).unwrap(), restricted);
 
         let after = hooks.replace("before-approval", "after-approval");

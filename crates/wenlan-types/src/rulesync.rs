@@ -76,9 +76,6 @@ pub enum RulesSetupCode {
     /// A skill's change for this tool waits for an answer.
     SkillWaiting,
     PersonalFileEdit,
-    /// A tool changed permissions in its own file. Wenlan neither copies them
-    /// nor puts them back: the one answer, `tool_only`, marks them as seen.
-    OwnPermissionsChanged,
     CompetingPersonalFiles,
     RestoreReview,
     ShareRule,
@@ -752,6 +749,30 @@ pub struct RulesReviewList {
     /// itself. They need nothing from the person; each can be undone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shared_lines: Vec<RuleLinesSharedLine>,
+    /// Permissions tools changed in their own files lately. Wenlan neither
+    /// copies nor puts back a permission, so these are only told (UX-SKILL-17).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub own_permissions: Vec<OwnPermissionsLine>,
+}
+
+/// `<tool> removed 25 of its own permissions`, each one in plain words.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnPermissionsLine {
+    /// The tool, by display name.
+    pub tool: String,
+    pub changes: Vec<OwnPermissionChange>,
+    /// Seconds since 1970.
+    pub at: u64,
+}
+
+/// One permission before and after, such as `allow git push`. Without
+/// `after` the tool removed it; without `before` it is new.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnPermissionChange {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

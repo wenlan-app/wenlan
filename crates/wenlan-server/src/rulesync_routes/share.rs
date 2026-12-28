@@ -5424,68 +5424,94 @@ mod tests {
     }
 
     #[test]
-    fn ux_skill_17_a_tools_own_permissions_wait_as_one_question() {
+    fn ux_skill_17_a_tools_own_permissions_are_told_and_never_asked() {
+        use super::super::personal_settings::own_permission_lines;
         use super::super::review_list::local_queue;
-        use wenlan_types::rulesync::{PullbackAction, PullbackDecision, RulesReviewContent};
 
         const RULES: &str = ".codex/rules/default.rules";
         let f = Fixture::new();
-        let rule = |command: &str| {
-            format!("prefix_rule(pattern = [\"{command}\", \"run\"], decision = \"allow\")\n")
+        let rule = |command: &str, decision: &str| {
+            format!("prefix_rule(pattern = [\"{command}\", \"run\"], decision = \"{decision}\")\n")
         };
+        let allow = |commands: &[&str]| {
+            commands
+                .iter()
+                .map(|command| rule(command, "allow"))
+                .collect::<String>()
+        };
+        const CLAUDE: &str = ".claude/settings.json";
         write(
             &f,
-            &[(RULES, &["one", "two", "three", "four"].map(rule).concat())],
+            &[
+                (RULES, &allow(&["one", "two", "three", "four"])),
+                (CLAUDE, r#"{"permissions":{"deny":["Bash(git push)"]}}"#),
+            ],
         );
         adopt(&f);
-        let waiting = || {
-            let items = local_queue(&f.setup).unwrap().items;
-            items
+        let told = || {
+            let manifest = f.setup.load().unwrap().unwrap();
+            own_permission_lines(&manifest)
                 .into_iter()
-                .filter(|item| item.id.starts_with("setting-"))
-                .map(|item| match item.content {
-                    RulesReviewContent::ToolEdit { card } => (item.answers, card),
-                    content => panic!("{content:?}"),
+                .map(|line| {
+                    let changes = line
+                        .changes
+                        .into_iter()
+                        .map(|change| (change.before, change.after))
+                        .collect::<Vec<_>>();
+                    (line.tool, changes)
                 })
                 .collect::<Vec<_>>()
         };
-        assert!(waiting().is_empty());
+        let some = |text: &str| Some(text.to_owned());
 
-        // Two removed and one added are one question that names all three.
-        let edited = ["one", "four", "five"].map(rule).concat();
+        // Two removed at once are one line that names both, and no question,
+        // before the next sync as after it.
+        let edited = allow(&["one", "four"]);
         write(&f, &[(RULES, &edited)]);
-        let [(answers, card)] = waiting().try_into().unwrap();
-        assert_eq!(answers, [PullbackAction::ToolOnly]);
-        assert_eq!(card.reason_code, Some(Code::OwnPermissionsChanged));
-        assert!(card.diff.contains("-allow two run\n"), "{}", card.diff);
-        assert!(card.diff.contains("-allow three run\n"), "{}", card.diff);
-        assert!(!card.diff.contains("one run"), "{}", card.diff);
+        assert!(local_queue(&f.setup).unwrap().items.is_empty());
+        let report = f.sync_with("");
+        assert!(
+            report.proposals.is_empty() && report.blocked.is_empty(),
+            "{report:?}"
+        );
+        let [(tool, mut changes)] = <[_; 1]>::try_from(told()).unwrap();
+        changes.sort();
+        assert_eq!(tool, "Codex");
+        assert_eq!(
+            changes,
+            [
+                (some("allow three run"), None),
+                (some("allow two run"), None)
+            ]
+        );
+        assert_eq!(f.text(RULES), edited);
 
-        // Putting a permission back is refused, because Wenlan never does it.
-        let answer = |id: &str, action| {
-            f.setup.review_using(
-                &PullbackDecision {
-                    id: id.into(),
-                    action,
-                    file: None,
-                },
-                |root, manifest| f.sync_review(root, manifest),
-            )
-        };
-        let refused = answer(&card.id, PullbackAction::Revert).unwrap_err();
-        assert!(refused.to_string().contains("Codex"), "{refused:#}");
+        // Told once: another sync adds nothing.
+        f.sync_with("");
+        assert_eq!(told().len(), 1);
 
-        // One more removal after the list was read is a new question, so the
-        // answer to the old one settles nothing.
-        let later = ["one", "five"].map(rule).concat();
-        write(&f, &[(RULES, &later)]);
-        answer(&card.id, PullbackAction::ToolOnly).unwrap_err();
-        let [(_, card)] = waiting().try_into().unwrap();
-        assert!(card.diff.contains("-allow four run\n"), "{}", card.diff);
+        // One that comes back is told too, newest first.
+        write(&f, &[(RULES, &allow(&["one", "two", "four"]))]);
+        f.sync_with("");
+        assert_eq!(told()[0].1, [(None, some("allow two run"))]);
+        assert_eq!(told().len(), 2);
+        assert!(local_queue(&f.setup).unwrap().items.is_empty());
 
-        answer(&card.id, PullbackAction::ToolOnly).unwrap();
-        assert!(waiting().is_empty());
-        assert_eq!(f.text(RULES), later);
+        // One that was blocked and is now allowed says so.
+        let loosened = r#"{"permissions":{"allow":["Bash(git push)"]}}"#;
+        write(&f, &[(CLAUDE, loosened)]);
+        f.sync_with("");
+        assert_eq!(
+            told()[0].1,
+            [(some("deny Bash(git push)"), some("allow Bash(git push)"))]
+        );
+        assert_eq!(f.text(CLAUDE), loosened);
+
+        // The person sees the lines; an AI tool that reads the list does not.
+        let mut queue = local_queue(&f.setup).unwrap();
+        assert_eq!(queue.own_permissions.len(), 3);
+        super::super::review_list::for_an_ai_tool(&mut queue);
+        assert!(queue.own_permissions.is_empty());
     }
 
     #[test]

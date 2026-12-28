@@ -22,6 +22,7 @@ vi.mock("../../lib/tauri", () => ({
   listAgentActivity: activityMock,
   listAgents: agentsMock,
   listSetAsideMaterial: vi.fn().mockResolvedValue({ groups: [] }),
+  getRulesSetupReview: vi.fn().mockResolvedValue({ items: [], review_tools: {} }),
   releaseSetAsideMaterial: vi.fn().mockResolvedValue({ released: 0 }),
 }));
 

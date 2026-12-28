@@ -338,6 +338,7 @@ pub(super) async fn list(
                 queue.sent = super::tool_change::sent_lines(&manifest);
                 queue.applied = super::personal_rules::applied::result_lines(&manifest);
                 queue.shared_lines = super::rule_line_share::listed(&setup, &manifest);
+                queue.own_permissions = super::personal_settings::own_permission_lines(&manifest);
                 (manifest.master.skills, manifest.dismissed_skill_updates)
             })
             .unwrap_or_default();
@@ -415,6 +416,7 @@ pub(super) fn for_an_ai_tool(queue: &mut RulesReviewList) {
     queue.removed.clear();
     queue.shared_lines.clear();
     queue.set_aside.clear();
+    queue.own_permissions.clear();
 }
 
 pub(super) fn local_queue(setup: &Setup) -> Result<RulesReviewList> {
@@ -426,8 +428,7 @@ pub(super) fn local_queue(setup: &Setup) -> Result<RulesReviewList> {
             // A read-when-needed rule has one text for every tool.
             let mut answers = if card.reason_code == Some(RulesSetupCode::ReadWhenNeededEdit) {
                 vec![PullbackAction::AllTools]
-            } else if card.reason_code == Some(RulesSetupCode::OwnPermissionsChanged)
-                || card.reason_code == Some(RulesSetupCode::RuleFileRemoved)
+            } else if card.reason_code == Some(RulesSetupCode::RuleFileRemoved)
                 || !card.files.is_empty()
                     && card.files.iter().all(|file| {
                         card.removed.contains(file) && card.only_in_its_tool.contains(file)
@@ -505,6 +506,7 @@ pub(super) fn local_queue(setup: &Setup) -> Result<RulesReviewList> {
         set_aside: Vec::new(),
         applied: Vec::new(),
         removed: Vec::new(),
+        own_permissions: Vec::new(),
     })
 }
 

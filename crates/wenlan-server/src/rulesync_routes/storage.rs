@@ -907,6 +907,7 @@ fn map_contents<From, To>(
         flowed_skill_updates,
         sent_tool_changes,
         shared_rule_lines: manifest.shared_rule_lines.clone(),
+        own_permissions: manifest.own_permissions.clone(),
         kept_share_rules: manifest.kept_share_rules.clone(),
         kept_shared_duplicates: manifest.kept_shared_duplicates.clone(),
         auto_changes: manifest.auto_changes.clone(),

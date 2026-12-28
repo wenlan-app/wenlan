@@ -3830,6 +3830,29 @@ fn review_list_for_a_person(
     out.push_str(&applied_section(&review.applied));
     out.push_str(&removed_skills_for_a_person(review));
     out.push_str(&shared_for_a_person(review));
+    out.push_str(&own_permissions_for_a_person(review));
+    out
+}
+
+/// Permissions a tool changed in its own file: told, never asked.
+fn own_permissions_for_a_person(review: &RulesReviewList) -> String {
+    let mut out = String::new();
+    for line in &review.own_permissions {
+        writeln!(
+            out,
+            "\n  {} changed its own permissions. Nothing to answer.",
+            one_line(&line.tool)
+        )
+        .unwrap();
+        for change in &line.changes {
+            let (word, text) = match (&change.before, &change.after) {
+                (Some(before), Some(after)) => ("changed", format!("{before} -> {after}")),
+                (None, Some(after)) => ("added", after.clone()),
+                (before, None) => ("removed", before.clone().unwrap_or_default()),
+            };
+            writeln!(out, "    {word}: {}", one_line(&text)).unwrap();
+        }
+    }
     out
 }
 

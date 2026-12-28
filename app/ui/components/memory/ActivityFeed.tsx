@@ -21,6 +21,7 @@ import { relativeTime } from "../../lib/relativeTime";
 import { displayTitle } from "../../lib/displayTitle";
 import ActivityNow, { useActivityLine } from "./activity/ActivityNow";
 import ActivityDiscoveries from "./activity/ActivityDiscoveries";
+import ActivityOwnPermissions from "./activity/ActivityOwnPermissions";
 import ActivitySetAside from "./activity/ActivitySetAside";
 import "./activity/activityVisual.css";
 import "./activity/KnowledgeCheck.css";
@@ -1031,7 +1032,8 @@ export default function ActivityFeed({
       <ArrowRight aria-hidden="true" size={16} />
     </button>
   );
-  const pageHeader = <><header className="mem-activity-page-header">{pageTitle}<div className="mem-activity-page-actions">{pageReview}{knowledgeEntry}</div></header>{lead}</>;
+  // Not in the fold of background work: a tool did this, so it reads with what tools did.
+  const pageHeader = <><header className="mem-activity-page-header">{pageTitle}<div className="mem-activity-page-actions">{pageReview}{knowledgeEntry}</div></header>{lead}{!spaces && <ActivityOwnPermissions />}</>;
   // The background work is the whole library's: a team's side leaves it out.
   const background = spaces ? null : <div className="mem-activity-background"><ActivityNow onOpenIntelligence={onOpenIntelligence} /><ActivitySetAside /><ActivityDiscoveries /></div>;
   // The heading parts the list from the background work; with none above it, the list follows Activity as on Private.
