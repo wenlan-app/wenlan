@@ -44,7 +44,8 @@ started still lands), and a personal cloud.
 
 **How we judge it** (written by the agents; Qi-Xuan approved five questions and their
 order 2026-12-28, "Approve the goal and intent"; 4 and 5 were reworded after they named
-three wins the same day, below). Think of a helper who keeps your notebook. You would ask, in this order:
+three wins the same day, below). Think of a helper who keeps your notebook. You would
+ask, in this order:
 
 | # | The question | The bar | What measures it |
 |---|---|---|---|
@@ -62,12 +63,13 @@ is measured, and what it is compared with, is proposed by the agents, not yet co
 by Qi-Xuan.
 
 A folder has no built-in way to notice an old fact, so you or your AI must. The work
-goes in this order: fix 1, bring down the cost in 5, then prove all three wins. It serves point 2 of "What
-matters now": a fact nobody wrote down can't stay right. A question with no measure is
-not proven. The benchmark gives the same made-up chats to Wenlan and to a folder of
-notes that both AI tools read and write; it does not yet do the same jobs in the AI tools without
-Wenlan, and it measures none of the three wins in full. It is run by hand, and [each paid run waits for
-the maintainer's yes](../how-we-check.md#before-a-release).
+goes in this order: fix 1, bring down the cost in 5, then prove all three wins. It
+serves point 2 of "What matters now": a fact nobody wrote down can't stay right. A
+question with no measure is not proven. The benchmark gives the same made-up chats to
+Wenlan and to a folder of notes that both AI tools read and write; it does not yet do
+the same jobs in the AI tools without Wenlan, and it measures none of the three wins in
+full. It is run by hand, and [each paid run waits for the maintainer's
+yes](../how-we-check.md#before-a-release).
 
 **What we promise**, and when it counts as kept. These are the goals; "Our
 promises in detail" says where today's product falls short.
