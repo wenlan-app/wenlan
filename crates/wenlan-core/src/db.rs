@@ -62216,13 +62216,15 @@ impl MemoryDB {
 
             // G6 Stage 2 PR 2b: recomputed from `edges` -- the frozen
             // `page_sources` table can no longer be trusted to reflect a fresh
-            // link.
+            // link. A file's edge is `external`, as the page's code locations
+            // are, so of those only what is or was just made a source counts:
+            // left out, the page's files dropped off its list.
             let source_ids = {
                 let mut rows = conn
                     .query(
-                        "SELECT dst_id FROM edges \
+                        "SELECT dst_id, dst_kind FROM edges \
                      WHERE edge_type = 'cites' AND src_kind = 'page' AND src_id = ?1 \
-                       AND dst_kind = 'memory' AND valid_until IS NULL \
+                       AND dst_kind IN ('memory', 'external') AND valid_until IS NULL \
                      ORDER BY json_extract(payload, '$.linked_at') ASC, dst_id ASC",
                         libsql::params![page_id],
                     )
@@ -62234,11 +62236,29 @@ impl MemoryDB {
                 while let Some(row) = rows.next().await.map_err(|e| {
                     WenlanError::VectorDb(format!("link_page_source source list row: {e}"))
                 })? {
-                    ids.push(row.get::<String>(0).map_err(|e| {
-                        WenlanError::VectorDb(format!("link_page_source source id: {e}"))
-                    })?);
+                    let read = |at| {
+                        row.get::<String>(at).map_err(|e| {
+                            WenlanError::VectorDb(format!("link_page_source source id: {e}"))
+                        })
+                    };
+                    let id = read(0)?;
+                    if read(1)? == "memory"
+                        || source_ids.contains(&id)
+                        || legacy_source_ids.contains(&id)
+                    {
+                        ids.push(id);
+                    }
                 }
-                ids
+                // A page without citation records reads "[1]" as the first of
+                // this list, so what it has stays in its order.
+                let mut kept = legacy_source_ids.clone();
+                kept.retain(|id| ids.contains(id));
+                for id in ids {
+                    if !kept.contains(&id) {
+                        kept.push(id);
+                    }
+                }
+                kept
             };
             if source_ids != legacy_source_ids {
                 let source_ids_json = serde_json::to_string(&source_ids).map_err(|e| {
