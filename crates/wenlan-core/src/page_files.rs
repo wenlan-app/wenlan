@@ -659,10 +659,14 @@ pub async fn settle_page_file(
     }
     let asked = path.to_owned();
     let look = off_thread(LOOK_TIMEOUT, move || look(&asked, None)).await;
+    let not_checked = look.as_ref().map_or(0, |look| look.not_checked);
     match look.and_then(|look| look.remember) {
         Some(now) => {
             db.settle_page_file_as(page_id, path, &now).await?;
-            Ok(answer(kind_of(path, Some(&now)), PageFileState::Ok))
+            Ok(PageFile {
+                not_checked,
+                ..answer(kind_of(path, Some(&now)), PageFileState::Ok)
+            })
         }
         // A stopped file that is still gone is followed again, and says it is gone.
         None if db.follow_page_file(page_id, path).await? => {
