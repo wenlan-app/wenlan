@@ -94,6 +94,13 @@ pub struct PageFile {
     /// Files of a changed folder that changed or are gone, by name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changed_files: Vec<String>,
+    /// How many files of a very big folder are not followed.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub not_checked: usize,
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 /// Reply of `GET /api/pages/{id}/files`: every original, in page order.
