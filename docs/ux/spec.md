@@ -574,8 +574,9 @@ and wait for evidence that people need them.
   `a_page_with_a_forgotten_source_stays_as_it_is_and_marked` and
   `grow_page_keeps_every_byte_the_page_had`.
 - **UX-HAND-16** `shipped` Pages and facts that wait for Steep are the AI tool's
-  work: after a save it brings them up to date or leaves them for a later run,
-  and never tells the person to run Steep. Test
+  work: it brings them up to date and names the pages in one line, or leaves
+  them for a later run and says so only when asked. It never tells the person to
+  run Steep, except in the first steps of a new library. Test
   `ux_hand_16_what_waits_for_steep_is_never_handed_to_the_person`.
 
 ## Home

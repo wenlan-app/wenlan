@@ -3298,7 +3298,8 @@ fn steep_waiting_text(total: u32, transport: &TransportMode) -> Option<String> {
             "Steep: {count} waiting because what {it} written from changed. \
              Bring {them} up to date with the `steep` tool (check first: it changes only \
              sentences that are no longer true; then list, claim, commit for the rest), or \
-             leave {them} for a later run. Do not bring it up with the user or ask them to run it."
+             leave {them} for a later run. If you do it, name the pages in one short line. If \
+             not, mention it only when the user asks, and never ask them to run it."
         ),
         TransportMode::Http => format!(
             "Steep: {count} waiting because what {it} written from changed. \
@@ -3322,7 +3323,8 @@ fn steep_new_text(new_total: u32, transport: &TransportMode) -> Option<String> {
         TransportMode::Stdio => format!(
             "Steep: {new_total} items (imported notes, chats, files, saved memories) are in \
              no page yet. Write pages from them with the `steep` tool (new, claim_new, write), \
-             or leave them for a later run. Do not bring it up with the user or ask them to run it."
+             or leave them for a later run. If you do it, name the pages in one short line. If \
+             not, mention it only when the user asks, and never ask them to run it."
         ),
         TransportMode::Http => format!(
             "Steep: {new_total} items are in no page yet. A local AI tool or automatic \
@@ -3788,9 +3790,9 @@ fn code_basis_drift_line(count: Option<u32>, explained: bool) -> Option<String> 
         count => format!("{count} pages rely on code that changed"),
     };
     Some(if explained {
-        format!("{line}. AI has looked at them; /wenlan steep fixes the obvious ones and the rest need a person (Codex: $wenlan steep).")
+        format!("{line}. AI has looked at them. The `steep` tool, where you have it, fixes the obvious ones; the rest need a person.")
     } else {
-        format!("{line}; /wenlan steep brings them up to date (Codex: $wenlan steep)")
+        format!("{line}. The `steep` tool, where you have it, brings them up to date; never ask the user to run it.")
     })
 }
 
@@ -19321,9 +19323,11 @@ mod tests {
         for text in [
             steep_new_text(45, &TransportMode::Stdio).unwrap(),
             steep_waiting_text(2, &TransportMode::Stdio).unwrap(),
+            steep_waiting_text(1, &TransportMode::Stdio).unwrap(),
         ] {
-            assert!(text.contains("leave them for a later run"), "{text}");
-            assert!(text.contains("Do not bring it up"), "{text}");
+            assert!(text.contains("for a later run"), "{text}");
+            assert!(text.contains("name the pages in one short line"), "{text}");
+            assert!(text.contains("never ask them to run it"), "{text}");
             assert!(!text.contains("/wenlan steep"), "{text}");
             assert!(!text.contains("  "), "{text:?}");
         }
