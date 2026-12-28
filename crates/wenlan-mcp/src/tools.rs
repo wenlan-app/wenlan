@@ -8466,8 +8466,10 @@ impl WenlanMcpServer {
         } else {
             try_call!(client.patch(endpoint, &request), verb)
         };
+        // Bound first, so the lock is not held while the daemon is asked.
+        let ids = self.loose_saves().made_space(&receipt);
         let mut gone = Vec::new();
-        for id in self.loose_saves().made_space(&receipt) {
+        for id in ids {
             if !Self::still_stands(&client, &id).await {
                 gone.push(id);
             }
