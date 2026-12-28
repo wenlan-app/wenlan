@@ -1212,13 +1212,14 @@ and wait for evidence that people need them.
   Check: on a test library, in Claude Code's command line and again in the
   Code tab, have the AI tool propose one of each: a change to a locked page, a
   rule change that must wait (one that takes out more than five lines), a skill
-  that must wait and is longer than the box (a plain new skill goes on by itself
-  and proves nothing), a rule file, a memory on hold and the sync offer. Before
+  longer than the box that must wait but runs nothing (saved again with the same
+  text after you undid it; a plain new skill goes on by itself and proves nothing), a rule file, a memory on hold and the sync offer. Before
   you answer, after a no and after closing the box, nothing has changed and it
   still waits. Leave several waiting, the first one that can't be asked in the
   box, open a new chat and ask what is waiting: the others are still asked. Say yes
   to each one asked: each change is in place, and nothing else was typed or
-  opened. Test to write:
+  opened. Once more with the long skill, open the link first: all of it is there, and
+  when you come back the question still is. Test to write:
   `ux_chat_26_a_yes_in_the_chat_is_the_only_step_for_every_kind`.
   原文：Qi-Xuan 2026-12-28（"we could just say and approve the changes here, and
   I don't need to do another round of reviewer, like running commands or in the
@@ -1234,7 +1235,7 @@ and wait for evidence that people need them.
   until you have chosen. In a terminal, where one choice is always highlighted, it
   starts on the no, so a stray Enter never says yes, and that no only leaves the
   change waiting. The box's own button names can't be changed, so the last line of
-  the question says what they do. A Claude Code whose box can only show a closed list
+  the question says what they do. As an exception, a Claude Code whose box can only show a closed list
   (2.1.337 and older, and any version not tried) keeps the list, with nothing
   picked, and nothing is sent until you pick. Codex in the terminal shows both,
   starting on "Not now". Each change stands on a line of its own ("old →
@@ -1259,7 +1260,8 @@ and wait for evidence that people need them.
   A link that would open nothing there is not shown. A long change never makes
   the card long: it shows at most two changes, then a count ("and 6 more
   changes"), and Undo where that change has one (UX-CLI-19). What is done, what
-  waits for you and what was not done are told apart, also on one page.
+  waits for you and what was not done, with the real reason, are told apart, also on one page. How one
+  card shows several items is a rule of its own.
   Proposed by the agents, not yet confirmed by Qi-Xuan: the number two; a long sentence is cut to
   the words around what changed; when most of the page is new, only the counts show
   ("9 sentences changed, 2 added"); and where Wenlan can't tell whether a card was
@@ -1267,9 +1269,11 @@ and wait for evidence that people need them.
   This narrows UX-CHAT-22, whose receipt and card each carry the link, and on a
   card the "Took out: …" lines of UX-CHAT-19, which count as changes.
   Check: from Claude Code's command line and from the Code tab, change a page in 2
-  places, in 8, and rewrite most of it. Press every link: the page has one on the
-  card, and it opens; a second one in the reply is a miss wherever Wenlan can tell a
-  card was shown. With 8, the card shows exactly two changes, "and 6 more changes" and Undo.
+  places, in 8, and rewrite most of it. Press every link: it opens the page. Where a
+  card shows, the card has the one link, a second in the reply is a miss wherever
+  Wenlan can tell, and with 8 changes it shows exactly two, "and 6 more changes" and
+  Undo. Where none shows, the reply has the one link, tells the result once and keeps
+  to the same length.
   Change a page so that one sentence lands and one waits for you: the chat says which
   is which. Beside a card, the reply lists no change. Test to write:
   `ux_chat_28_one_result_with_one_link_that_opens`.

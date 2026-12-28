@@ -41,7 +41,7 @@ Rules in full: [UX-SKILL](../ux/spec.md#ai-tools-follow-how-you-work),
 | 10 | A project has its own rule | It applies in that project's folder only | nightly `project` |
 | 11 | You look at your rules and skills | Each says who set it, and no rule comes from an AI's own page | nightly `layer-who`, nightly `your-words` |
 | 12 | A server's settings hold a key | The key stays in that tool, and only references are shared | test `ux_skill_27_rulesync_share_leaves_literal_keys_on_yes_and_shares_references`, nightly `keys` |
-| 13 | An AI tool proposes a rule change and a new skill longer than its question box, and you say yes to both in the chat | Both are in every tool; you ran no command and opened nothing in Wenlan (`UX-CHAT-26`) | Not checked |
+| 13 | An AI tool proposes a rule change and a skill that both must wait, the skill longer than its question box, and you say yes to both in the chat | Both are in every tool; you ran no command and opened nothing in Wenlan (`UX-CHAT-26`) | Not checked |
 | 14 | A question comes up and you press the button that stands out | It does what the question says it does; in a terminal, Enter leaves the change waiting (`UX-CHAT-27`) | Not checked |
 
 ## Where it falls short today
