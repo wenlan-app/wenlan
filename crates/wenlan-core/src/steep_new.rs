@@ -135,7 +135,9 @@ impl Holds {
         for token in gone {
             self.drop_token(&token);
         }
-        self.saves.retain(|_, save| save.until > now);
+        // A save still running (someone else holds its `done`) stays.
+        self.saves
+            .retain(|_, save| save.until > now || Arc::strong_count(&save.done) > 1);
     }
 
     fn drop_token(&mut self, token: &str) -> Option<NewClaim> {
@@ -1749,15 +1751,15 @@ async fn save_once(
         if !holds.by_token.contains_key(token) && !holds.saves.contains_key(token) {
             return Err(SteepError::TokenGone);
         }
-        holds
+        let save = holds
             .saves
             .entry(token.to_string())
             .or_insert_with(|| Save {
                 done: Arc::default(),
-                until: now + NEW_PAGE_HOLD,
-            })
-            .done
-            .clone()
+                until: now,
+            });
+        save.until = now + NEW_PAGE_HOLD;
+        save.done.clone()
     };
     let mut done = done.lock().await;
     match done.as_ref() {

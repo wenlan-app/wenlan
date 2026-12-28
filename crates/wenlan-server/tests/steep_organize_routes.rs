@@ -261,3 +261,61 @@ async fn a_group_named_after_an_existing_page_attaches_to_it() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "the claim ended: {body}");
 }
+
+/// The caller stops waiting in the middle of a save and sends it again: the
+/// save finished without it, and the second answer names what was saved.
+#[tokio::test]
+async fn a_save_whose_caller_hung_up_is_not_made_twice() {
+    let (app, _dir, db) = common::test_app().await;
+    let now = chrono::Utc::now().timestamp();
+    for (id, text) in [("hang_mira", MIRA), ("hang_kiln", KILN)] {
+        common::insert_memory(&db, id, text, "memory", Some("obsidian"), None, false, now).await;
+    }
+    let (status, body) = send(
+        &app,
+        Method::POST,
+        "/api/steep/new/claim",
+        Some(json!({"item_ids": ["hang_mira", "hang_kiln"]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let claim: SteepNewClaimResponse = serde_json::from_value(body).unwrap();
+    let text: Vec<String> = claim
+        .sources
+        .iter()
+        .map(|s| format!("{} [{}].", s.text.trim_end_matches('.'), s.n))
+        .collect();
+    let page = json!({
+        "token": claim.token,
+        "action": "write",
+        "title": "Mira's kiln",
+        "content": text.join("\n\n"),
+    });
+    let memory = json!({"content": "The studio closes on the first Friday of every month"});
+
+    let saves = [
+        ("/api/steep/new/commit", page),
+        ("/api/memory/store", memory),
+    ];
+    let mut again = Vec::new();
+    for (uri, body) in saves {
+        let first = send(&app, Method::POST, uri, Some(body.clone()));
+        tokio::time::timeout(std::time::Duration::from_millis(5), first)
+            .await
+            .expect_err("the caller hangs up before the answer");
+        again.push(send(&app, Method::POST, uri, Some(body)).await);
+    }
+    let (status, body) = &again[0];
+    assert_eq!(*status, StatusCode::OK, "{body}");
+    assert_eq!(body["outcome"], "created", "{body}");
+    let pages = db.list_pages("active", 10, 0).await.unwrap();
+    assert_eq!(pages.len(), 1);
+    assert_eq!(body["page_id"], pages[0].id.as_str());
+    let (status, body) = &again[1];
+    assert_eq!(*status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(
+        body.to_string()
+            .contains(wenlan_types::save_refusal::DUPLICATE),
+        "{body}"
+    );
+}

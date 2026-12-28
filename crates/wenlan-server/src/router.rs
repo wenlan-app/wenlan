@@ -153,7 +153,7 @@ pub fn build_router_with_shutdown(state: SharedState, shutdown: ShutdownHandle) 
         // The person marker counts only next to the person key; the key
         // itself never reaches a handler.
         .layer(axum::middleware::from_fn(crate::person_key::gate))
-        .layer(axum::middleware::from_fn(finish_page_writes))
+        .layer(axum::middleware::from_fn(finish_saves))
         .layer(cors)
         // Outermost: reject cross-origin browser traffic before CORS/handlers.
         .layer(axum::middleware::from_fn(security::guard_local_only))
@@ -174,19 +174,22 @@ fn allow_wenlan_origin() -> AllowOrigin {
     })
 }
 
-/// Runs a page write in its own task, so it finishes when the client goes
-/// away (a reload during a save). Stopped halfway, the database could hold
-/// the new text while the page's file was put back to the old.
-async fn finish_page_writes(
+/// Runs a save in its own task, so it finishes when the client goes away (a
+/// reload during a save, an AI tool that stops waiting). Stopped halfway, the
+/// database could hold a page's new text while its file was put back to the
+/// old, and the same save sent again would not find the first one.
+async fn finish_saves(
     req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
     let path = req.uri().path();
-    let writes_page = !req.method().is_safe()
+    let saves = !req.method().is_safe()
         && (path.starts_with("/api/pages")
             || path.ends_with("/update-page")
+            || path.starts_with("/api/steep/")
+            || path == "/api/memory/store"
             || path.starts_with("/api/memory/revision/"));
-    if !writes_page {
+    if !saves {
         return next.run(req).await;
     }
     match tokio::spawn(next.run(req)).await {
