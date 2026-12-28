@@ -10179,8 +10179,8 @@ impl WenlanMcpServer {
                 self.ask_about_proposed_change(&peer, &plan.id).await
             };
             let applied = plan.applied
-                || matches!(answer, Some(Ok(message)) if message == rule_answer_tool::CHANGE_APPLIED
-                    || message == rule_answer_tool::CHANGE_APPLIED_TEAM_LEFT);
+                || matches!(answer, Some(Ok(message))
+                    if rule_answer_tool::CHANGE_APPLIED_WORDS.contains(&message));
             if let Some(answer) = answer {
                 let (Ok(words) | Err(words)) = answer;
                 tell_the_answer(&mut result, words, applied);

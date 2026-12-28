@@ -1294,8 +1294,10 @@ and wait for evidence that people need them.
   answer in the form, and it starts on the one that changes nothing ("Not now",
   "Leave it waiting" or "Later"), so Enter alone changes nothing. After a yes
   the AI tool is told it was done and that the person said yes in the box, which only
-  they see, and for a rule how to take it back (`wenlan rules history restore`; the
-  Rules page has no Undo for it). Nothing else is told that way, and no part of a rule
+  they see, and for a rule how to take it back: a change an AI tool proposed and the
+  person said yes to has the same Undo as one that went on by itself, on the
+  Rules page and with `wenlan undo` (not one that also settled a tool's file, or changed
+  a team's copy; then `wenlan rules history restore`). Nothing else is told that way, and no part of a rule
   change's reply still says it waits. A text sent
   without its last line break changes no rule by that. A rule moved elsewhere shows as removed there
   and added here. A yes applies it and shows in history as "answered in the
@@ -1320,6 +1322,7 @@ and wait for evidence that people need them.
   `ux_mem_7_a_memory_too_long_for_the_box_is_not_asked_about`,
   `ux_chat_19_a_local_proposal_goes_on_by_itself_and_undo_puts_it_back`,
   `ux_chat_19_an_odd_line_never_breaks_the_saved_rules`,
+  `ux_chat_19_a_change_the_person_said_yes_to_can_be_undone`,
   `ux_chat_19_a_change_that_goes_on_by_itself_keeps_the_one_that_waits`,
   `ux_chat_19_an_undone_or_declined_change_asks_again_after_other_rules_changed`,
   `ux_chat_19_what_needs_the_person_waits_and_says_why`,

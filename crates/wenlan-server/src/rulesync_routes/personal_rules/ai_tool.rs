@@ -171,15 +171,19 @@ pub(crate) async fn answer(
     };
     // The team's copies stay as they are (UX-RULE-SHARE-1); the reply says
     // so, and the AI tool tells the person how to update them.
-    apply_waiting(&state, id, Some(shown), answer)
-        .await
-        .map(|version| {
-            Json(wenlan_types::personal_rules::AiToolAnswerReply {
-                team_copy_left: !version.team.is_empty(),
-                mcp_key_notices,
-                summary: version.summary,
-            })
-        })
+    let version = apply_waiting(&state, id.clone(), Some(shown), answer).await?;
+    // Not read: no Undo is promised.
+    let has_undo = tokio::task::spawn_blocking(move || {
+        pages_setup().and_then(|setup| super::applied::has_undo(&setup, &id))
+    })
+    .await
+    .is_ok_and(|read| read.unwrap_or(false));
+    Ok(Json(wenlan_types::personal_rules::AiToolAnswerReply {
+        team_copy_left: !version.team.is_empty(),
+        has_undo,
+        mcp_key_notices,
+        summary: version.summary,
+    }))
 }
 
 pub(crate) fn peer_address(peer: Peer) -> Option<SocketAddr> {

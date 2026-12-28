@@ -1200,6 +1200,9 @@ pub struct AiToolAnswerReply {
     /// changes the team's Rules; the person shares the rule again in Wenlan.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub team_copy_left: bool,
+    /// The change can be taken back on the Rules page and with `wenlan undo`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_undo: bool,
     /// Servers that stay local when the person turns on sync.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mcp_key_notices: Vec<String>,

@@ -1917,6 +1917,56 @@ fn a_full_list_of_turned_down_changes_drops_only_old_ai_ones() {
     assert!(!undone.contains("ai-rules:00001"));
 }
 
+/// UX-CHAT-19: a change the person said yes to has the same Undo as one that
+/// went on by itself, and asks again after it.
+#[test]
+fn ux_chat_19_a_change_the_person_said_yes_to_can_be_undone() {
+    let f = adopted_fixture();
+    let before = shared(&f);
+    let plan = ai_edit(&f, "Only this.\n".into());
+    assert!(matches!(
+        ai_apply(&f, &plan),
+        applied::AiPlanOutcome::Waits(_)
+    ));
+    // A yes in Wenlan itself on a team's host also changes the team's copy,
+    // which an Undo here would leave behind. A yes in an AI tool never does.
+    let held = super::super::find_plan(&f.setup, &plan.id, false).unwrap();
+    let yes = |via| super::super::Answer {
+        with_also: true,
+        via,
+    };
+    let in_chat = yes(Some(wenlan_types::personal_rules::AnsweredVia::AiTool));
+    assert!(applied::approved_change(&held, &yes(None), true).is_none());
+    assert!(applied::approved_change(&held, &in_chat, true).is_some());
+    super::apply(&f, &plan).unwrap();
+    assert!(applied::has_undo(&f.setup, &plan.id).unwrap());
+    assert_eq!(shared(&f), "Only this.\n");
+    let lines = applied::changes_of(&manifest(&f)).changes;
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].kind, AppliedChangeKind::Changed);
+    // The person said yes, so the new line is theirs, not Wenlan's.
+    let origins = &manifest(&f).personal_rule_origins;
+    let line = origins
+        .iter()
+        .find(|origins| origins.layer == wenlan_types::personal_rules::PersonalRuleLayer::Shared)
+        .and_then(|origins| origins.lines[0].clone())
+        .unwrap();
+    assert_eq!(
+        line.confirmer.as_deref(),
+        Some(wenlan_core::rule_auto::PERSON)
+    );
+
+    f.setup
+        .undo_applied_blocking(
+            &lines[0].id,
+            &crate::skill_grow::tfl(&[]),
+            &fixture_rule_renderer,
+        )
+        .unwrap();
+    assert_eq!(shared(&f), before);
+    assert!(applied::changes_of(&manifest(&f)).changes.is_empty());
+}
+
 fn ai_edit(f: &Fixture, text: String) -> wenlan_types::personal_rules::PersonalRulePlan {
     super::propose(
         f,
@@ -2119,10 +2169,10 @@ fn ux_chat_19_undo_keeps_a_later_edit_to_another_layer_and_refuses_the_same_laye
     assert!(error.contains("Rules page"), "{error}");
     assert!(error.contains("wenlan rules history restore"), "{error}");
     assert_eq!(shared(&f), mine);
-    assert_eq!(
-        applied::changes_of(&manifest(&f)).changes[0].id,
-        *id,
-        "a refused Undo leaves the change as it was"
+    let kept = applied::changes_of(&manifest(&f)).changes;
+    assert!(
+        kept.iter().any(|change| change.id == *id),
+        "a refused Undo leaves the change as it was: {kept:?}"
     );
 }
 
