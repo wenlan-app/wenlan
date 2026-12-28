@@ -4535,6 +4535,7 @@ mod tests {
                         empties_shared: vec![],
                         changes_own_lines: vec![],
                         only_in_its_tool: vec![],
+                        cannot_put_back: false,
                         removed: vec![],
                     },
                 },
@@ -5506,6 +5507,7 @@ mod tests {
                     empties_shared: Vec::new(),
                     changes_own_lines: Vec::new(),
                     only_in_its_tool: Vec::new(),
+                    cannot_put_back: false,
                     removed: Vec::new(),
                 },
             },
@@ -5545,6 +5547,7 @@ mod tests {
             empties_shared: Vec::new(),
             changes_own_lines: Vec::new(),
             only_in_its_tool: Vec::new(),
+            cannot_put_back: false,
             removed: Vec::new(),
         };
         let item = RulesReviewItem {
@@ -6253,6 +6256,7 @@ mod tests {
             empties_shared: Vec::new(),
             changes_own_lines: Vec::new(),
             only_in_its_tool: Vec::new(),
+            cannot_put_back: false,
             removed: Vec::new(),
         };
         let target = review_target(&card, None, &tools);
@@ -6306,6 +6310,7 @@ mod tests {
                     empties_shared: Vec::new(),
                     changes_own_lines: Vec::new(),
                     only_in_its_tool: Vec::new(),
+                    cannot_put_back: false,
                     removed: Vec::new(),
                 },
             },

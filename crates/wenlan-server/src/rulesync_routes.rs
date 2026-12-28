@@ -10743,6 +10743,7 @@ fn inspect(home: &Path, data: &Path, root: &FileRoot, manifest: &Manifest) -> Re
                 empties_shared: Vec::new(),
                 changes_own_lines: Vec::new(),
                 only_in_its_tool: Vec::new(),
+                cannot_put_back: false,
                 // A file the tool deleted: gone, not emptied or cut.
                 removed: entries
                     .iter()
@@ -11222,6 +11223,7 @@ fn record_scope_review(manifest: &mut Manifest, draft: &Draft) -> Result<()> {
                 empties_shared: Vec::new(),
                 changes_own_lines: Vec::new(),
                 only_in_its_tool: Vec::new(),
+                cannot_put_back: false,
                 removed: Vec::new(),
             },
         });
@@ -14511,7 +14513,7 @@ mod tests {
         review(
             ".claude/settings.json",
             "after-approval",
-            PullbackAction::AllTools,
+            PullbackAction::ToolOnly,
         );
         assert_eq!(fs::read_to_string(&codex).unwrap(), "{}");
 

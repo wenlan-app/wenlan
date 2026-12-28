@@ -613,6 +613,10 @@ pub struct PullbackCard {
     /// "all tools" means only their own tool, so the card does not offer it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub only_in_its_tool: Vec<String>,
+    /// Wenlan has no exact copy of the earlier setting, so putting it back is
+    /// not offered.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cannot_put_back: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

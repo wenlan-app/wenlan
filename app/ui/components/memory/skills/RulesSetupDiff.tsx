@@ -139,6 +139,11 @@ function shortenHome(path: string): string {
     .replace(/[A-Za-z]:\\Users\\[^\\]+/gu, "~");
 }
 
+/** A tool's settings file: what it holds can run, so a row of it is always
+ *  shown letter by letter, paths included. A Codex
+ *  agent is a .toml too, but holds instructions. */
+export const isSettings = (file = "") => /\.(?:jsonc?|toml)$/iu.test(file) && !/[\\/]agents[\\/]/u.test(file);
+
 function exactFileLabel(path: string): string {
   const shortened = shortenHome(path.replace(/\\/gu, "/"));
   return shortened.slice(shortened.lastIndexOf("/") + 1) || shortened;
@@ -238,7 +243,9 @@ export function plainRulesSetupDiff(diff: string, filteredRows?: readonly Row[])
   const cells = (text: string) => !/^\s*\|.*\|\s*$/u.test(text) ? text
     : (text.trim().slice(1, -1).match(/(?:`[^`]*`|\\.|[^|`\\]|`|\\)*/gu) ?? []).filter((cell, at, all) => cell || !all[at - 1])
       .map((cell) => cell.trim().replace(/\\\|/gu, "|") || "—").join(" · ");
-  const plainText = (text: string) => tidy(cleanPlainLine(removePlainPaths(cells(text)), true));
+  const whole = (row: Row) => tidy(cleanPlainLine(shortenHome(cells(row.text)), true));
+  const plainText = (row: Row) => isSettings(row.file) ? row.text.trim()
+    : tidy(cleanPlainLine(removePlainPaths(cells(row.text)), true));
   // A run of removed lines then a run of added lines in one hunk is an edit: pair each
   // removed line with the added line most like it, never two unrelated lines.
   for (let index = 0; index < source.length;) {
@@ -254,14 +261,18 @@ export function plainRulesSetupDiff(diff: string, filteredRows?: readonly Row[])
     for (const { at, to } of scores) if (!pairs.has(at) && !used.has(to)) { pairs.set(at, to); used.add(to); }
     removed.forEach((row, at) => {
       const to = pairs.get(at);
-      const before = plainText(row.text);
-      if (to === undefined) { if (before) rows.push({ text: before, change: "removed", file: row.file }); return; }
-      const after = plainText(added[to].text);
+      let before = plainText(row);
+      if (to === undefined) { before ||= whole(row); if (before) rows.push({ text: before, change: "removed", file: row.file }); return; }
+      let after = plainText(added[to]);
+      // Only a path changed: without it the change would not show at all.
+      if (before === after) {
+        before = whole(row); after = whole(added[to]);
+      }
       if ((before || after) && before !== after) rows.push({ text: `${before} → ${after}`.trim(), change: "changed", before, after, file: row.file });
     });
     added.forEach((row, to) => {
       if (used.has(to)) return;
-      const text = plainText(row.text);
+      const text = plainText(row) || whole(row);
       if (text) rows.push({ text, change: "added", file: row.file });
     });
   }
@@ -502,14 +513,16 @@ export function RulesSetupDiff({ diff, codes = [], skipBlank = false, hide, exac
               const label = inherited?.hypothetical ? (kind === "added" ? t("rulesSetup.diffWouldAdd") : kind === "removed" ? t("rulesSetup.diffWouldRemove") : t("rulesSetup.diffWouldChange")) : (kind === "added" ? t("rulesSetup.diffAdditions") : kind === "removed" ? t("rulesSetup.diffRemovals") : t("rulesSetup.diffChanges"));
               return <div key={kind} className="rules-setup-diff-group"><strong>{label}</strong><ul>{matching.map((row, index) => {
                 const name = "name" in row ? row.name : undefined;
+                // What a setting runs is shown letter by letter, nothing left out.
+                if (isSettings(row.file)) return <li key={index} data-change={kind} dir="auto">{row.text}</li>;
                 return <li key={index} data-change={kind} data-whole={name ? true : undefined} dir="auto">
                   {name ? <><s>{name}</s>{row.text.slice(name.length)}</> : kind === "changed" ? <ChangedLine row={row} /> : <PlainInline text={row.text} />}</li>;
               })}</ul></div>;
-            }) : fileRows.map(({ text, change }, index) => (
+            }) : fileRows.map(({ text, change, file }, index) => (
               <div key={index} data-change={change} data-code={view === "exact" && isExactCodeRow(text, fileRows, index, path) || undefined} dir="auto">
-                {view === "exact" && inherited ? <><span className="rules-setup-diff-mark" aria-hidden="true">{change === "added" ? "+" : "−"}</span><span>{shortenHome(text)}</span></>
+                {view === "exact" && inherited ? <><span className="rules-setup-diff-mark" aria-hidden="true">{change === "added" ? "+" : "−"}</span><span>{isSettings(file) ? text : shortenHome(text)}</span></>
                   : change === "added" ? "+ " : "− "}{view === "exact" && inherited ? null
-                  : !inherited ? exact ? <RulesSetupPathText text={text} fileNames={fileNames} /> : <RulesSetupPathText text={withoutBullet(text)} fileNames={fileNames} />
+                  : !inherited ? isSettings(file) ? text : exact ? <RulesSetupPathText text={text} fileNames={fileNames} /> : <RulesSetupPathText text={withoutBullet(text)} fileNames={fileNames} />
                       : text}
               </div>
             ))}

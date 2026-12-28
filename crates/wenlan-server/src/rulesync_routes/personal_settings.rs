@@ -616,8 +616,13 @@ fn proposal(
             leaves_shared: Vec::new(),
             empties_shared: Vec::new(),
             changes_own_lines: Vec::new(),
-            only_in_its_tool: Vec::new(),
+            only_in_its_tool: if destinations.is_empty() {
+                vec![shown]
+            } else {
+                Vec::new()
+            },
             removed: Vec::new(),
+            cannot_put_back: !can_put_back(state),
         },
         observed: observed.cloned(),
         destinations,
@@ -653,6 +658,13 @@ fn awaits_review(
             .chain(state.before.iter())
             .chain(state.wanted.iter())
             .any(|entry| !reviewable(location.tool, entry)))
+}
+
+/// Whether Wenlan can put this setting back as it was. That needs the exact
+/// fragment Wenlan recorded; without one, sync could never finish it.
+fn can_put_back(state: &Managed) -> bool {
+    state.wanted.as_ref().is_some_and(Entry::can_reapply)
+        && (state.before.is_none() || state.receipt.is_some())
 }
 
 /// Permissions one tool changed in its own file, told once in Activity.
@@ -1579,12 +1591,15 @@ impl Setup {
                 let dismiss_write = matches!(
                     request.action,
                     PullbackAction::Dismiss | PullbackAction::Revert
-                ) && state.wanted.as_ref().is_some_and(Entry::can_reapply);
-                // Putting the old setting back needs the exact fragment Wenlan
-                // recorded; without one, sync could never finish the revert.
+                );
                 ensure!(
-                    !(dismiss_write && state.before.is_some() && state.receipt.is_none()),
+                    !dismiss_write || can_put_back(state),
                     "Wenlan has no exact copy of the earlier {} to put back. Keep the change, or change it back in the tool.",
+                    label(state)
+                );
+                ensure!(
+                    request.action != PullbackAction::AllTools || !proposed.destinations.is_empty(),
+                    "No other tool can use this {}. Keep it in its own tool, or change it back there.",
                     label(state)
                 );
                 let receipt = kept_receipt(location, file, state, current);

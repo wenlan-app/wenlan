@@ -430,13 +430,14 @@ pub(super) fn local_queue(setup: &Setup) -> Result<RulesReviewList> {
                 vec![PullbackAction::AllTools]
             } else if card.reason_code == Some(RulesSetupCode::RuleFileRemoved)
                 || !card.files.is_empty()
-                    && card.files.iter().all(|file| {
-                        card.removed.contains(file) && card.only_in_its_tool.contains(file)
-                    })
+                    && card
+                        .files
+                        .iter()
+                        .all(|file| card.only_in_its_tool.contains(file))
             {
                 // Keep it removed for this tool; `revert` below puts it back.
-                // A command or subagent only its own tool had: removing it
-                // from all tools would mean the same, so only that is offered.
+                // A command, subagent or setting no other tool would get:
+                // "all tools" would mean the same, so only that is offered.
                 vec![PullbackAction::ToolOnly]
             } else if !card.changes_own_lines.is_empty()
                 || !card.files.is_empty()
@@ -452,7 +453,9 @@ pub(super) fn local_queue(setup: &Setup) -> Result<RulesReviewList> {
                 vec![PullbackAction::ToolOnly, PullbackAction::AllTools]
             };
             // A file that would leave Wenlan can also take the shared rules back.
-            if card.kind == PullbackKind::Conflict || !card.leaves_shared.is_empty() {
+            if !card.cannot_put_back
+                && (card.kind == PullbackKind::Conflict || !card.leaves_shared.is_empty())
+            {
                 answers.push(PullbackAction::Revert);
             }
             RulesReviewItem {

@@ -12,7 +12,7 @@ import {
 import { ConfirmDialog } from "../../ConfirmDialog";
 import { Button } from "../settings/primitives";
 import { dropAnswered, isRulesBusy, refreshRulesSetup } from "./useRulesSetup";
-import { RulesSetupDiff, RulesSetupDiffArea, RulesSetupPathText } from "./RulesSetupDiff";
+import { isSettings, RulesSetupDiff, RulesSetupDiffArea, RulesSetupPathText } from "./RulesSetupDiff";
 import { SkippedToolReasons } from "./SkippedToolReasons";
 import { targetAgentId, targetDisplayName, toolDisplayName } from "./RulesToolsHeader";
 import { humanName, rulesSetupFileLabel, rulesSetupMessage, rulesSetupName, rulesSetupNotice, skillPathTool, toolItemKind, toolList, toolListsToFit } from "./rulesSetupText";
@@ -617,6 +617,11 @@ export function reviewItemWhy(t: TFunction, item: RulesReviewItem, review: Rules
   if (answers.includes("all_tools") && answers.includes("tool_only")) {
     return [...(tool ? [t("rulesSetup.need.whyShareOrKeep", { tool })] : []), t("rulesSetup.need.whyShareOrKeepShort")];
   }
+  // No other tool could take it: keep it here, or No.
+  if (answers.includes("tool_only") && answers.includes("revert") && item.card.kind !== "scope") {
+    if (removesSetting(item.card)) return [t("rulesSetup.need.whyDeletedKeepShort")];
+    return [...(tool ? [t("rulesSetup.need.whyKeepOrUndo", { tool })] : []), t("rulesSetup.need.whyKeepOrUndoShort")];
+  }
   return [tool ? t("rulesSetup.need.whyToolEdit", { tool }) : t("rulesSetup.need.whyToolEditAny")];
 }
 
@@ -642,6 +647,13 @@ export function reviewItemTitles(t: TFunction, item: RulesReviewItem, review: Ru
 export function removesFile(card: Pick<PullbackCard, "files" | "removed">): boolean {
   const removed = card.removed ?? [];
   return removed.length > 0 && card.files.every((file) => removed.includes(file));
+}
+
+/** A setting taken out of a tool's file: only its old lines show. Not a hook:
+ *  one with another matcher reads as gone too, though it still runs. */
+export function removesSetting(card: Pick<PullbackCard, "files" | "diff">): boolean {
+  return card.files.length > 0 && card.files.every((file) => isSettings(file))
+    && /^-(?!--)/mu.test(card.diff) && !/^\+(?!\+\+)|^-\s*Hook /mu.test(card.diff);
 }
 
 /** A deletion of a command or subagent no other tool had: Wenlan only
@@ -825,11 +837,14 @@ function ReviewCard({ card, answers, tools, toolIds, busy, onChoice, labelledBy 
   const overview = useRulesOverview(edited);
   const rule = edited ? overview.data?.read_when_needed?.find(({ name }) => name === /([^\\/]+)\.md$/u.exec(file)?.[1]) : undefined;
   const all = edited ? t("rulesSetup.keepEdit") : deleted ? t("rulesSetup.removeEverywhere") : t("rulesSetup.allTools");
-  const only = removed || onlyHere ? t("rulesSetup.keepRemoved") : deleted ? t("rulesSetup.removeToolOnly", { tool })
+  const gone = !removed && !deleted && card.kind !== "scope" && !answers.includes("all_tools") && removesSetting(card);
+  // A hook that reads as removed may only match something else now, so it is not called gone.
+  const settingOnly = !gone && !answers.includes("all_tools") && card.files.length > 0 && card.files.every((file) => isSettings(file));
+  const only = removed || onlyHere || gone ? t("rulesSetup.keepRemoved") : settingOnly ? t("rulesSetup.keepChange") : deleted ? t("rulesSetup.removeToolOnly", { tool })
     : leaving ? t("rulesSetup.keepOwnVersion", { tool }) : t("rulesSetup.toolOnly", { tool });
-  const no = edited ? t("rulesSetup.useWenlansText") : removed || deleted ? t("rulesSetup.putBack") : leaving ? t("rulesSetup.putSharedBack") : t("rulesSetup.no");
+  const no = edited ? t("rulesSetup.useWenlansText") : removed || deleted || gone ? t("rulesSetup.putBack") : leaving ? t("rulesSetup.putSharedBack") : t("rulesSetup.no");
   // Keeping a change in one tool leaves the screen looking much the same, so it says what happened.
-  const done = (action: PullbackAction) => action !== "tool_only" || removed || onlyHere || same ? undefined
+  const done = (action: PullbackAction) => action !== "tool_only" || removed || onlyHere || gone || settingOnly || same ? undefined
     : t(deleted ? "rulesSetup.removedInTool" : leaving ? "rulesSetup.keptOwnVersion" : "rulesSetup.keptInTool", { tool });
   const choice = (action: PullbackAction, label: string) =>
     onChoice({ id: card.id, action, ...((action === "tool_only" || action === "all_tools") && choosing ? { file: source } : {}) }, label, done(action));
@@ -860,7 +875,7 @@ function ReviewCard({ card, answers, tools, toolIds, busy, onChoice, labelledBy 
         {answers.includes("tool_only") && <Button type="button" disabled={busy} onClick={() => choice("tool_only", only)}>{only}</Button>}
         {!removed && (!scope || leaving) && answers.includes("revert") && <Button type="button" variant="ghost" disabled={busy} onClick={() => choice("revert", no)}>{no}</Button>}
       </div>
-      {!edited && !removed && !deleted && !scope && !leaving && <p className="rules-setup-note">{names.length > 1
+      {!edited && !removed && !deleted && !scope && !leaving && answers.includes("revert") && <p className="rules-setup-note">{names.length > 1
         ? t("rulesSetup.noEffectMany", { tools: toolList(i18n.resolvedLanguage, names) })
         : t("rulesSetup.noEffect", { tool })}</p>}
     </article>

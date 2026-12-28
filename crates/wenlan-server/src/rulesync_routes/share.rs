@@ -5515,6 +5515,62 @@ mod tests {
         assert!(queue.own_permissions.is_empty());
     }
 
+    /// Every answer offered about a tool's setting does something of its own:
+    /// none that means the same as another, and no "No" that keeps the change.
+    #[test]
+    fn ux_skill_17_a_setting_question_offers_only_answers_that_do_something() {
+        use super::super::review_list::local_queue;
+        use PullbackAction::{Revert, ToolOnly};
+
+        const CLAUDE: &str = ".claude.json";
+        let docs =
+            |package: &str| format!(r#""docs":{{"command":"npx","args":["-y","{package}"]}}"#);
+        let servers = |inner: &str| format!(r#"{{"mcpServers":{{{inner}}}}}"#);
+        let asked = |f: &Fixture| {
+            f.sync_with("");
+            let [item] = <[_; 1]>::try_from(local_queue(&f.setup).unwrap().items).unwrap();
+            item
+        };
+        let answer = |f: &Fixture, id: &str, action| {
+            f.setup.review_using(
+                &PullbackDecision {
+                    id: id.into(),
+                    action,
+                    file: None,
+                },
+                |root, manifest| f.sync_review(root, manifest),
+            )
+        };
+
+        // Removed, so no other tool can receive it: keep it removed, or not.
+        let f = Fixture::new();
+        write(&f, &[(CLAUDE, &servers(&docs("docs-a")))]);
+        adopt(&f);
+        write(&f, &[(CLAUDE, &servers(""))]);
+        let item = asked(&f);
+        assert_eq!(item.answers, [ToolOnly, Revert]);
+        answer(&f, &item.id, Revert).unwrap();
+        assert!(f.text(CLAUDE).contains("docs-a"));
+
+        // Beside a key Wenlan keeps no copy of the file, so it can't put one back.
+        let keyed =
+            r#""paid":{"command":"paid","env":{"API_KEY":"sk-live-0123456789abcdefghijklmn"}}"#;
+        let f = Fixture::new();
+        write(
+            &f,
+            &[(CLAUDE, &servers(&format!("{keyed},{}", docs("docs-a"))))],
+        );
+        adopt(&f);
+        let edited = servers(&format!("{keyed},{}", docs("docs-b")));
+        write(&f, &[(CLAUDE, &edited)]);
+        let item = asked(&f);
+        assert!(!item.answers.contains(&Revert), "{item:?}");
+        assert!(item.answers.contains(&ToolOnly), "{item:?}");
+        assert!(answer(&f, &item.id, Revert).is_err());
+        assert_eq!(f.text(CLAUDE), edited);
+        assert_eq!(asked(&f).id, item.id);
+    }
+
     #[test]
     fn rulesync_share_backs_up_no_codex_file_with_a_literal_password() {
         const SECRET: &str = "hunter2codexpw";

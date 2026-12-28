@@ -3643,7 +3643,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   A hand edit to a managed entry waits in To review and `wenlan rules review`
   without a sync. The person keeps it in the originating tool, shares it
   with the enrolled tools listed in the proposal, or answers No to put the
-  managed entry back. Plain MCP definitions and
+  managed entry back. An answer that would do nothing of its own is not offered: no
+  "all tools" when no other tool can take it, no No when Wenlan has no exact copy to
+  put back. Plain MCP definitions and
   compatible session-start command hooks can travel. Permission entries and
   hooks that decide approvals stay local. Wenlan neither copies nor puts
   back a permission, so one a tool changed in its own file is never a
@@ -3694,6 +3696,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `rulesync_settings_changes_wait_in_to_review_without_sync`,
   `ux_skill_17_rulesync_settings_merges_servers_and_only_previews_staged_additions`,
   `ux_skill_17_a_tools_own_permissions_are_told_and_never_asked`,
+  `ux_skill_17_a_setting_question_offers_only_answers_that_do_something`,
   `UX-SKILL-17: permissions a tool changed for itself are one quiet line that names them`
   and `UX-SKILL-22`.
 
@@ -3948,7 +3951,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Plain / Exact switch applies to the whole opened area; Exact shows each file
   under its tool and base file name, with home paths shortened. Plain omits
   front matter, headings, markup and paths, and shows description changes as
-  a sentence; a one-line description keeps the paths written in it, home as "~". A long changed line shows only its changed words in
+  a sentence; a one-line description keeps the paths written in it, home as "~". A setting
+  that changed is always shown whole, since it can run, and a line keeps its paths when
+  without them its change would not show. A long changed line shows only its changed words in
   place, the old ones struck through, with the unchanged words far from them
   left out; a table row reads as its cells, an empty cell as a dash, a pipe inside code kept. An opened
   card reads on the page, not in a box that scrolls inside it. If no readable text remains, localized notes explain the change.
