@@ -355,6 +355,28 @@ async fn restore_version_puts_back_an_ai_only_change_and_refuses_what_it_should(
         "{restored:?}"
     );
     assert_eq!(after.version, changed.version + 1);
+    // What the warning asks for is saved, and the reply doesn't deny it.
+    let (status, body) = call(
+        &router,
+        Method::PUT,
+        &format!("/api/pages/{id}"),
+        Some(json!({
+            "content": after.content,
+            "source_memory_ids": SOURCES,
+            "summary": "Tokio runs tasks.",
+            "expected_version": after.version,
+        })),
+        Caller::Agent,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["next_step"],
+        wenlan_types::responses::ONLY_SUMMARY_SAVED
+    );
+    let after = db.get_page(&id).await.unwrap().unwrap();
+    assert_eq!(after.summary.as_deref(), Some("Tokio runs tasks."));
+    assert_eq!(after.version, changed.version + 1);
     let mut sources = after.source_memory_ids.clone();
     sources.sort();
     assert_eq!(sources, SOURCES.map(String::from).to_vec());

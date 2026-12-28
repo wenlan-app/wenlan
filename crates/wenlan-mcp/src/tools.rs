@@ -8480,6 +8480,11 @@ fn format_update_page_response(
         }
     } else {
         match resp.write_outcome {
+            Some(wenlan_types::responses::PageWriteOutcome::Unchanged)
+                if resp.next_step == wenlan_types::responses::ONLY_SUMMARY_SAVED =>
+            {
+                format!("Refreshed page {page_id}: only its summary changed")
+            }
             Some(wenlan_types::responses::PageWriteOutcome::Unchanged) => {
                 format!("Page unchanged: {page_id}")
             }
@@ -18723,6 +18728,11 @@ mod tests {
             (
                 serde_json::json!({"ok":true,"write_outcome":"unchanged","next_step":"The page already matches this content; no change was written."}),
                 "Page unchanged: page_x",
+                None,
+            ),
+            (
+                serde_json::json!({"ok":true,"write_outcome":"unchanged","next_step":wenlan_types::responses::ONLY_SUMMARY_SAVED}),
+                "Refreshed page page_x: only its summary changed",
                 None,
             ),
             (
