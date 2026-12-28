@@ -303,7 +303,7 @@ if ((PUBLISH)); then
 p=json.load(sys.stdin).get("page") or {}
 if p.get("title") != "Nightly product check" or p.get("space") != "wenlan-app": sys.exit(1)
 print(p["version"])')"; then
-    set -- "$page_id" --version "$page_version"
+    set -- "$page_id" --from-version "$page_version"
   else
     # Several pages match, or the one match is another page: write nothing rather
     # than add a second page or replace the wrong one.

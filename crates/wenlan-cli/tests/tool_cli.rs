@@ -262,7 +262,7 @@ fn pages_write_on_an_existing_page_keeps_its_sources_and_version() {
         ],
     );
     cli(&mcp)
-        .args(["--format", "table", "pages", "write", "page_a", "--version", "3"])
+        .args(["--format", "table", "pages", "write", "page_a", "--from-version", "3"])
         .write_stdin("New text.\n")
         .assert()
         .success()
@@ -292,7 +292,7 @@ fn pages_write_replaces_the_whole_text_only_with_the_version_it_was_made_from() 
         .failure()
         .stderr(
             predicate::str::contains("wenlan pages read \"page_a\"")
-                .and(predicate::str::contains("--version"))
+                .and(predicate::str::contains("--from-version"))
                 .and(predicate::str::contains("Nothing was written")),
         );
     assert!(calls(dir.path()).is_empty());

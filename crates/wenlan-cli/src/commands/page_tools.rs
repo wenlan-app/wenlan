@@ -43,7 +43,7 @@ pub enum PageToolAction {
         sources: Vec<String>,
         /// The version of the page your text was made from, as `wenlan pages read` shows it. Needed to replace the whole text; nothing is written if the page changed since.
         #[arg(long, value_name = "N", requires = "page")]
-        version: Option<i64>,
+        from_version: Option<i64>,
         /// Change only these words of the page, copied exactly; they must be there once. Needs --with.
         #[arg(long, value_name = "WORDS", requires_all = ["page", "with"], conflicts_with_all = ["file", "sources"], allow_hyphen_values = true)]
         replace: Option<String>,
@@ -644,7 +644,7 @@ fn write_receipt(text: &str, card: Option<wenlan_types::receipt::UpdatedCard>) -
                     } else {
                         "To add one"
                     };
-                    format!("{links} {when}, write the whole page again with --version, --file and --source.")
+                    format!("{links} {when}, write the whole page again with --from-version, --file and --source.")
                 }
                 None => warning.to_owned(),
             };
@@ -695,7 +695,7 @@ pub fn run_pages(
                     print!("{}", page_as_text(&answer));
                     // Beside the text, so a saved copy of it stays the page's text.
                     if let Some(version) = answer["page"]["version"].as_i64() {
-                        eprintln!("Version {version}. To replace the whole text, add --version {version} to: wenlan pages write");
+                        eprintln!("Version {version}. To replace the whole text, add --from-version {version} to: wenlan pages write");
                     }
                 }
             }
@@ -706,15 +706,15 @@ pub fn run_pages(
             file,
             summary,
             sources,
-            version,
+            from_version,
             replace,
             with,
         } => {
             // Before the text is read, so nobody types a page to be refused.
-            if let (Some(page), None, None) = (&page, version, &replace) {
+            if let (Some(page), None, None) = (&page, from_version, &replace) {
                 bail!(
                     "Which version of the page is your text made from? Someone may have changed it \
-                     since. See it with: wenlan pages read \"{page}\". Then add --version. To \
+                     since. See it with: wenlan pages read \"{page}\". Then add --from-version. To \
                      change only some words, use --replace \"old words\" --with \"new words\". \
                      Nothing was written."
                 );
@@ -734,7 +734,7 @@ pub fn run_pages(
                     let id = resolve_page(&mut session, caller, &page)?;
                     let current = read_page(&mut session, &id)?;
                     let now = version_of(&current)?;
-                    if let Some(read) = version.filter(|read| *read != now) {
+                    if let Some(read) = from_version.filter(|read| *read != now) {
                         bail!(
                             "The page is no longer at version {read}, so your text may miss what \
                              changed. Read it again with: wenlan pages read \"{page}\". Nothing \
@@ -1952,7 +1952,7 @@ pub(crate) mod tests {
         let text = "Created page page_1\nspace: Films\nwarning: this page links to 1 saved source(s) that are not listed as its sources: \"CC0\" (https://a.example/cc0). If the page relies on them, write it again with those ids in source_memory_ids. A [n] in the text then means the n-th id.";
         assert_eq!(
             write_receipt(text, None),
-            "Created the page in Films.\nWarning: this page links to 1 saved source(s) that are not listed as its sources: \"CC0\" (https://a.example/cc0). To add one, write the whole page again with --version, --file and --source."
+            "Created the page in Films.\nWarning: this page links to 1 saved source(s) that are not listed as its sources: \"CC0\" (https://a.example/cc0). To add one, write the whole page again with --from-version, --file and --source."
         );
         assert_eq!(
             with_sources(
