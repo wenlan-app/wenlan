@@ -1434,6 +1434,56 @@ and wait for evidence that people need them.
   The card links the item when there is a web address.
   The rule text was written by AI. Owner words: 「Sounds good, let's go build, you as the lead」(2026-12-16).
   Tests `ux_chat_22_open_item_addresses_match_core` and `ux_chat_16_updated_plain_text_describes_only_the_change`.
+- **UX-CHAT-26** `planned` Whatever waits for your yes is answered in the chat
+  of the AI tool that asked, and that answer is the only step: no command to run
+  and no screen in Wenlan to open afterwards. It holds for a page, a rule, a
+  skill, a rule file, a memory on hold and the offer to keep rules in sync,
+  short or long, and for something that was already waiting. A change too long
+  for the question box says so, with its size and where to read all of it;
+  reading there is your choice, and the answer still counts in the chat. It
+  comes first to Claude Code's command line and the Claude app's Code tab. Wenlan
+  and the terminal keep the same questions, as a second way.
+  Only you answer: an AI tool never gives the yes (UX-CHAT-17).
+  Proposed by the agents, not yet confirmed by Qi-Xuan: still answered in Wenlan
+  are deleting for good, saved keys, sign-in, web and team access, and anything
+  that runs code. Until this ships, UX-CHAT-19, 20 and 21 say what waits in
+  Wenlan instead.
+  Check: on a test library, in Claude Code's command line and again in the
+  Code tab, have the AI tool propose one of each kind, one of them longer than
+  the box, and say yes in the chat to each. Each change is in place, and nothing
+  else was typed or opened. Test to write:
+  `ux_chat_26_a_yes_in_the_chat_is_the_only_step_for_every_kind`.
+  原文：Qi-Xuan 2026-12-28（"we could just say and approve the changes here, and
+  I don't need to do another round of reviewer, like running commands or in the
+  app UI"; "that includes the skills rule and everything, should be able to be
+  approved here"）。
+- **UX-CHAT-27** `planned` A question in the chat shows its yes and its no side by
+  side, with nothing to open first. Each button or choice says what it does, and
+  the button that stands out never sends a no you did not pick: either it is the
+  yes, or it can't be pressed until you have chosen. Enter pressed as
+  the question comes up never sends a yes. Several changes are listed one under the other, each with "Was:" and
+  "Now:", never run together in one sentence. If an AI tool's own box can't do
+  this, the question is put another way in that chat. This replaces the answer
+  that starts on "Not now" in UX-CHAT-19 once it ships.
+  Check: propose two changes to a locked page, take a picture of the question in
+  Claude Code's command line and in the Code tab, and press the button that
+  stands out without choosing. Yes and no are both in the picture, both changes
+  stand on lines of their own, and the press answered nothing by surprise. Test to
+  write: `ux_chat_27_yes_and_no_are_both_in_view_and_nothing_is_picked_for_you`.
+  原文：Qi-Xuan 2026-12-28（on a picture of the Code tab's box, where "Not now"
+  was picked beforehand, the yes sat in a closed list and Submit meant no:
+  "What u think about the uiux"; "Probably not"）。
+- **UX-CHAT-28** `planned` After a change, the chat tells the result once, with one
+  link, and that link opens the changed item. Where the AI tool shows Wenlan's
+  card, the card is the result: the AI's own reply adds no second link and does
+  not say again what changed. Where it shows no card, the reply says it, once.
+  A link that would open nothing there is not shown. This narrows UX-CHAT-22,
+  whose receipt and card each carry the link.
+  Check: change a page from Claude Code's command line and from the Code tab, and
+  press every link shown. There is one, and the page opens. Test to write:
+  `ux_chat_28_one_result_with_one_link_that_opens`.
+  原文：Qi-Xuan 2026-12-28（"there's some duplicated open the page link down
+  there … when I click the page … nothing open things up. … It's a bad UI UX."）。
 
 ## The big map
 

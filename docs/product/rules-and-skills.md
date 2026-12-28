@@ -18,8 +18,11 @@ others have it. **Promises:** `set-once`, `by-itself`, `go-back`.
 6. A key is never copied between tools.
 7. A change to a rule or skill you already have that could run a command, or
    hides text, waits for your yes.
+8. A yes is given in the AI tool's chat, and that is the only step. The question
+   shows its yes and no together, and the result is told once.
 
-Rules in full: [UX-SKILL](../ux/spec.md#ai-tools-follow-how-you-work).
+Rules in full: [UX-SKILL](../ux/spec.md#ai-tools-follow-how-you-work),
+[UX-CHAT-26 to 28](../ux/spec.md#while-you-chat-in-your-own-ai-tool).
 
 ## Examples
 
@@ -37,9 +40,13 @@ Rules in full: [UX-SKILL](../ux/spec.md#ai-tools-follow-how-you-work).
 | 10 | A project has its own rule | It applies in that project's folder only | nightly `project` |
 | 11 | You look at your rules and skills | Each says who set it, and no rule comes from an AI's own page | nightly `layer-who`, nightly `your-words` |
 | 12 | A server's settings hold a key | The key stays in that tool, and only references are shared | test `ux_skill_27_rulesync_share_leaves_literal_keys_on_yes_and_shares_references`, nightly `keys` |
+| 13 | An AI tool proposes a rule change and a new skill longer than its question box, and you say yes to both in the chat | Both are in every tool; you ran no command and opened nothing in Wenlan (`UX-CHAT-26`) | Not checked |
+| 14 | You press the button that stands out before choosing an answer | Nothing is turned down or let through (`UX-CHAT-27`) | Not checked |
 
 ## Where it falls short today
 
+- Examples 13 and 14: a skill, a long rule change and most rule files still wait
+  in Wenlan, and the question starts on "Not now" with the yes in a closed list.
 - When two tools already had different skills under the same name, Wenlan leaves
   both and you choose. The newest does not win there.
 - A new skill you put in one tool yourself goes to the others even if it holds a
