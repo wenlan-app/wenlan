@@ -537,12 +537,12 @@ const OWNER_ONLY_WEB_TOOL_NAMES: &[&str] = &[
 /// then by `ask_to_sync_rules`'s (165) and `answer_rule_plan`'s (68),
 /// then by `offer_team_rule_change`'s (403),
 /// then by `offer_team_skill_change`'s (363), `ai_memory`'s (84),
-/// and `decide_held_memory`'s (61), then by `withdraw_skill`'s (214),
+/// and `decide_held_memory`'s (108), then by `withdraw_skill`'s (214),
 /// then by `read_memory`'s (101),
 /// then by `rename_folder`'s (76) and `delete_folder`'s (140),
 /// then by `page_files`'s (399) and the material card sentence on `write_page` (236).
 #[cfg(test)]
-const DESCRIPTION_BUDGET_CHARS: usize = 26033;
+const DESCRIPTION_BUDGET_CHARS: usize = 26080;
 const QUERY_ONLY_REFUSAL_MESSAGE: &str =
     "This tool is not available in the query-only profile. Allowed tools: brief, recall, get_page_sources, read_space_rules.";
 const WEB_WRITE_REFUSAL_MESSAGE: &str =
@@ -2979,9 +2979,10 @@ fn format_capture_success(resp: &StoreMemoryResponse) -> String {
     if !resp.gated && resp.memory_type == "preference" && resp.space.is_none() {
         msg.push_str(&format!(
             "\nwaiting_for_person: other AI tools get this preference only after the person \
-             says yes, so tell them it is waiting. They confirm it on its card in the Wenlan \
-             app, or in their own terminal with `wenlan memories confirm {}`, typing yes \
-             themselves; you cannot confirm it for them.",
+             says yes. Where decide_held_memory is listed, call it now with memory_id {0}: it \
+             asks them right here. Otherwise tell them it is waiting: they confirm it on its \
+             card in the Wenlan app, or in their own terminal with `wenlan memories confirm \
+             {0}`, typing yes themselves; you cannot confirm it for them.",
             resp.source_id
         ));
     }
@@ -9186,8 +9187,16 @@ impl WenlanMcpServer {
     )]
     async fn confirm_memory(
         &self,
+        peer: Peer<RoleServer>,
         Parameters(params): Parameters<ConfirmMemoryParams>,
     ) -> Result<CallToolResult, McpError> {
+        // One only the person may confirm is asked about right here.
+        if self.can_ask_about_memories(&peer)
+            && self.waiting_memory(&params.memory_id).await.is_some()
+        {
+            let said = self.ask_about_waiting(&peer, vec![params.memory_id]).await;
+            return Ok(CallToolResult::success(vec![ContentBlock::text(said)]));
+        }
         self.confirm_memory_impl(&params.memory_id).await
     }
 
@@ -10340,7 +10349,7 @@ impl WenlanMcpServer {
         self.ai_memory_impl(&peer, params).await
     }
     #[tool(
-        description = "Ask the person to decide a held memory. Only they can choose.",
+        description = "Ask the person about memories on hold or waiting for their yes, or only about memory_id. Only they can choose.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -10350,9 +10359,9 @@ impl WenlanMcpServer {
     async fn decide_held_memory(
         &self,
         peer: Peer<RoleServer>,
-        Parameters(_params): Parameters<DecideHeldMemoryParams>,
+        Parameters(params): Parameters<DecideHeldMemoryParams>,
     ) -> Result<CallToolResult, McpError> {
-        self.decide_held_memory_impl(&peer).await
+        self.decide_held_memory_impl(&peer, params).await
     }
     #[tool(
         description = "Read the Sources handoff run's frozen rules, selection, target and coverage. Do not broaden its scope.",

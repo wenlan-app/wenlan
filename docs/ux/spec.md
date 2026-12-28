@@ -1471,6 +1471,22 @@ and wait for evidence that people need them.
   原文：Qi-Xuan 2026-12-27（"A rule or skill change that is already waiting
   should be answerable from the chat card, not only at the moment it is
   proposed."）。
+- **UX-CHAT-29** `shipped` A memory that waits for the person's yes (a
+  preference, tool problem or lesson, UX-CHAT-5) is asked about in the AI tool
+  on this computer, in its own question box: right after a preference is saved,
+  when the person wants to confirm one, or one after the other when they ask
+  what waits (`decide_held_memory`, `confirm_memory`), at most 5 at a time and
+  after memories on hold (UX-MEM-7). The box shows all of the memory, and the yes
+  counts only for those words: if they changed meanwhile, nothing is confirmed.
+  It starts on "Not now", which leaves the memory waiting; closing the box stops.
+  One the box would cut, or with hidden letters, is not asked there and is said
+  to wait. An AI tool still can't confirm one itself, and over the web nothing
+  changes. Tests
+  `ux_chat_29_each_waiting_memory_is_asked_and_answered_on_its_own`,
+  `ux_chat_29_confirming_one_asks_the_person_there_and_then` and
+  `ux_chat_29_a_yes_in_the_box_confirms_only_the_memory_it_showed`.
+  原文：Qi-Xuan 2026-12-28（"And that includes the skills rule and everything,
+  should be able to be approved here, making our life easier."）。
 
 ## The big map
 

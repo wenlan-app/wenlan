@@ -2029,6 +2029,7 @@ pub(crate) async fn refuse_memory_outside_space(
 #[serde(untagged)]
 pub enum ConfirmBody {
     Held(wenlan_types::requests::HeldMemoryAnswer),
+    Waiting(wenlan_types::requests::WaitingMemoryYes),
     Confirm(ConfirmRequest),
 }
 
@@ -2043,6 +2044,9 @@ pub async fn handle_confirm_memory(
     refuse_memory_outside_space(&state, &headers, &id).await?;
     let answer = match body.map(|b| b.0) {
         Some(ConfirmBody::Held(answer)) => answer,
+        Some(ConfirmBody::Waiting(yes)) => {
+            return confirm_waiting_memory(state, headers, peer, id, yes).await;
+        }
         Some(ConfirmBody::Confirm(req)) => {
             return confirm_memory(State(state), headers, Path(id), Some(Json(req))).await;
         }
@@ -2069,11 +2073,7 @@ pub async fn handle_confirm_memory(
 
     // The local host relayed the person's choice about this pair. Invoke
     // the same actions as the person's UI with only the data shown here.
-    let mut person = HeaderMap::new();
-    person.insert(
-        wenlan_types::requests::CALLER_HEADER,
-        axum::http::HeaderValue::from_static(wenlan_types::requests::PERSON_CALLER_VALUE),
-    );
+    let person = person_headers();
     let updated = match answer.choice {
         HeldMemoryChoice::Keep => {
             return confirm_memory(State(state), person, Path(id), None).await
@@ -2113,6 +2113,47 @@ pub async fn handle_confirm_memory(
         updated,
         rule_plan: None,
     }))
+}
+
+/// What the person's own UI sends, for an answer their AI tool relayed.
+fn person_headers() -> HeaderMap {
+    let mut person = HeaderMap::new();
+    person.insert(
+        wenlan_types::requests::CALLER_HEADER,
+        axum::http::HeaderValue::from_static(wenlan_types::requests::PERSON_CALLER_VALUE),
+    );
+    person
+}
+
+/// The person's yes in their AI tool's question box (UX-CHAT-29). It covers
+/// only the text the box showed.
+async fn confirm_waiting_memory(
+    state: SharedState,
+    headers: HeaderMap,
+    peer: crate::rulesync_routes::personal_rules::ai_tool::Peer,
+    id: String,
+    yes: wenlan_types::requests::WaitingMemoryYes,
+) -> Result<Json<ConfirmResponse>, ServerError> {
+    crate::ai_memory_import::require_memory_answer(&headers, peer, yes.source)?;
+    let db = state
+        .read()
+        .await
+        .db
+        .clone()
+        .ok_or(ServerError::DbNotInitialized)?;
+    let still_waits = db.get_memory_detail(&id).await?.is_some_and(|memory| {
+        memory.content == yes.shown_content
+            && !memory.confirmed
+            && memory.on_hold.is_none()
+            && !memory.is_archived
+            && memory.supersede_mode != "evicted"
+    });
+    if !still_waits {
+        return Err(ServerError::Conflict(
+            "This memory changed or no longer waits. Ask again to see it as it is now.".into(),
+        ));
+    }
+    confirm_memory(State(state), person_headers(), Path(id), None).await
 }
 
 /// POST /api/memory/confirm/{source_id}

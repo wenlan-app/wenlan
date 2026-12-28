@@ -183,6 +183,14 @@ pub struct HeldMemoryAnswer {
     pub shown_reason: String,
 }
 
+/// The person's yes in their AI tool to a memory that waited for it.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WaitingMemoryYes {
+    pub source: crate::personal_rules::AiToolAnswerSource,
+    pub shown_content: String,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ReclassifyMemoryRequest {
     pub memory_type: String,
