@@ -80,13 +80,7 @@ impl MemoryDB {
                 linked_from: linked_from.remove(&page.id).unwrap_or_default(),
                 point: page_point(&page.content),
                 confirmed: crate::pages::page_is_trusted(&page),
-                updated: chrono::DateTime::parse_from_rfc3339(&page.last_modified)
-                    .ok()
-                    .map(|at| {
-                        at.with_timezone(&chrono::Local)
-                            .format("%Y-%m-%d")
-                            .to_string()
-                    }),
+                updated: updated_day(&page.last_modified),
                 waiting_for_update: page.stale_reason.is_some(),
                 id: page.id,
                 title: page.title,
@@ -98,6 +92,16 @@ impl MemoryDB {
         }
         linked
     }
+}
+
+/// The day of a page's last change, where the library is.
+pub(super) fn updated_day(last_modified: &str) -> Option<String> {
+    let at = chrono::DateTime::parse_from_rfc3339(last_modified).ok()?;
+    Some(
+        at.with_timezone(&chrono::Local)
+            .format("%Y-%m-%d")
+            .to_string(),
+    )
 }
 
 /// A page's first paragraph, its point (UX-VIEW-5): the first run of text

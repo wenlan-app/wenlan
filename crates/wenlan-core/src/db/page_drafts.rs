@@ -27,7 +27,7 @@ fn ensure_meaningful_draft_snapshot(title: &str, content: &str) -> Result<(), We
 }
 
 // A body-first note gets a readable name without requiring a separate naming step.
-fn initial_note_title(title: &str, content: &str) -> String {
+pub(super) fn initial_note_title(title: &str, content: &str) -> String {
     if !title.trim().is_empty() {
         return title.trim().to_string();
     }

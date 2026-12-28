@@ -122,6 +122,7 @@ pub mod revision_cards;
 mod scoped_entities;
 mod scoped_pages;
 pub mod sentence_history;
+mod unfinished_pages;
 pub use citation_sources::{CitationSource, CitationSourceSnapshot};
 
 pub(crate) struct PageSpaceWriteContext<'a> {
