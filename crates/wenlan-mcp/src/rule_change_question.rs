@@ -9,7 +9,7 @@
 //! [`ShownRuleLine::asked`]; one that list cannot show is never asked here.
 
 use wenlan_types::personal_rules::{
-    AiToolWaitingPlan, PersonalRuleLayer, PersonalRulePlanChange, ShownRuleLine,
+    names_a_path, AiToolWaitingPlan, PersonalRuleLayer, PersonalRulePlanChange, ShownRuleLine,
 };
 
 use super::{join_names, push_also_does, shows_whole, OTHERS_GET_IT};
@@ -47,6 +47,43 @@ impl ChangeQuestion {
             .flatten()
             .find(|question| shows_whole(question))
     }
+}
+
+/// A hand edit of one rule, said in one line: "It adds “…”, after “…”." The
+/// box wraps one line instead of cutting it. `None` when there is more than
+/// one edit, or when a line, its spot or a quote mark in it can't be said
+/// that way without a doubt.
+pub(crate) fn one_hand_edit(before: &str, after: &str) -> Option<String> {
+    let change = PersonalRulePlanChange {
+        layer: PersonalRuleLayer::Shared,
+        before: before.into(),
+        after: after.into(),
+        diff: String::new(),
+        affected_tools: Vec::new(),
+    };
+    let lines = change.shown_lines()?;
+    let edits = edits(&change, &lines)?;
+    let [placed] = edits.as_slice() else {
+        return None;
+    };
+    let place = match placed.place {
+        "" => String::new(),
+        place => format!(", under {place}"),
+    };
+    let said = match &placed.edit {
+        Edit::Remove(text) => format!("It removes{place}: “{text}”"),
+        // The line above it can be long, so the last one is named by that.
+        Edit::Add { text, .. } if last_line(after) == Some(text) => {
+            format!("It adds at the end{place}: “{text}”")
+        }
+        Edit::Add { text, spot } => format!("It adds{place}, {spot}: “{text}”"),
+        Edit::Reword { was, now } => format!("It changes{place}: “{was}” to “{now}”"),
+    };
+    (!placed.holds_quotes() && !names_a_path(&said)).then_some(said)
+}
+
+fn last_line(text: &str) -> Option<&str> {
+    text.lines().rfind(|line| !line.trim().is_empty())
 }
 
 /// One rule as the person decides on it.

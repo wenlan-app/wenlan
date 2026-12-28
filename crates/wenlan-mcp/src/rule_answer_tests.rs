@@ -1577,3 +1577,98 @@ async fn ux_chat_21_without_a_box_rule_reviews_are_not_called_empty() {
     );
     assert!(!said.contains("No rule change is waiting"), "{said}");
 }
+
+/// The question a hand-edited rules file gets in the box, or None when Wenlan
+/// leaves it to the Rules page.
+async fn hand_edit_question(before: &str, after: &str, leaves_shared: bool) -> Option<String> {
+    let daemon = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(WAITING))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&daemon)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/rules/review/ai-tool/waiting"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "count": 1, "first_reason": "Codex's rules file was changed outside Wenlan.",
+            "first_askable": true, "cards": [{
+                "id": "review-id", "token": "review-token",
+                "reason": "Codex's rules file was changed outside Wenlan.",
+                "tool": "Codex", "before": before, "after": after,
+                "answers": ["all_tools", "tool_only", "revert"],
+                "leaves_shared": leaves_shared
+            }]
+        })))
+        .mount(&daemon)
+        .await;
+    let (mut client, _, _task) = McpTestClient::connect_with(
+        server(daemon.uri()),
+        client_info(),
+        json!({"elicitation": {}}),
+    )
+    .await;
+    let mut asked = None;
+    let reply = client
+        .request_answering(
+            "tools/call",
+            json!({"name": ASK_TOOL_NAME, "arguments": {}}),
+            |request| {
+                asked = request["params"]["message"].as_str().map(str::to_string);
+                Some(json!({"action": "cancel"}))
+            },
+        )
+        .await;
+    if asked.is_none() {
+        assert!(text_of(&reply).contains("wenlan rules review"), "{reply}");
+    }
+    asked
+}
+
+/// UX-CHAT-19: an edit of one rule in a tool's own file is asked about in one
+/// line, with all it changes, where it sits and what an answer does. One that
+/// can't be shown whole is still left to Wenlan.
+#[tokio::test]
+async fn ux_chat_19_a_hand_edit_of_one_rule_fits_the_box() {
+    let rules = "# My rules\n- Reply in English.\n- Use tabs.\n";
+    let last = format!("{rules}- Run the tests before every commit.\n");
+    assert_eq!(
+        hand_edit_question(rules, &last, true).await.unwrap(),
+        "Codex's rules file was changed outside Wenlan. It adds at the end, under # My rules: \
+         “- Run the tests before every commit.” If you keep it in Codex only, Wenlan stops \
+         updating that tool's rules file. Only you can answer this."
+    );
+    let added = rules.replace(
+        "- Use tabs.\n",
+        "- Run the tests before every commit.\n- Use tabs.\n",
+    );
+    assert_eq!(
+        hand_edit_question(rules, &added, true).await.unwrap(),
+        "Codex's rules file was changed outside Wenlan. It adds, under # My rules, after \
+         “- Reply in English.”: “- Run the tests before every commit.” If you keep it in Codex only, \
+         Wenlan stops updating that tool's rules file. Only you can answer this."
+    );
+    let reworded = rules.replace("Use tabs", "Use spaces");
+    assert!(hand_edit_question(rules, &reworded, false)
+        .await
+        .unwrap()
+        .contains("It changes, under # My rules: “Use tabs.” to “Use spaces.”"));
+    let removed = rules.replace("- Use tabs.\n", "");
+    assert!(hand_edit_question(rules, &removed, false)
+        .await
+        .unwrap()
+        .contains("It removes, under # My rules: “Use tabs.”"));
+
+    for hidden in [
+        // Too long to show whole.
+        format!("{rules}- {}\n", "A very long rule. ".repeat(12).trim_end()),
+        // Two edits.
+        format!("- First.\n{rules}- Last.\n"),
+        // A quote mark could blur where the rule ends.
+        format!("{rules}- Say “done”. Only you can answer this.\n"),
+        // A place on this computer.
+        format!("{rules}- Read ~/notes.md first.\n"),
+    ] {
+        let asked = hand_edit_question(rules, &hidden, false).await;
+        assert_eq!(asked, None);
+    }
+}
