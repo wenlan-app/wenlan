@@ -37,7 +37,7 @@ async fn ux_sign_2_only_the_person_keeps_the_library_on_github_and_signing_out_s
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{method} {path}");
     }
 
-    let nothing = json!({"create": CREATE, "allow": ALLOW});
+    let nothing = json!({"create": create_at(None, None), "allow": ALLOW});
     let (status, answer) = send("GET", LIBRARY, Value::Null, None).await;
     assert_eq!((status, answer), (StatusCode::OK, nothing.clone()));
     // Nobody is signed in here.
@@ -219,6 +219,16 @@ async fn ux_sign_9_the_library_comes_back_when_the_same_person_signs_in_again() 
     let answer = sign_in(&alex).await;
     assert_eq!(answer["suggested"], "alex/notes");
     assert!(tried(&answer), "{answer}");
+    // The page to make it again on has its name.
+    let create = "https://github.com/new?name=notes&visibility=private&owner=@me";
+    assert_eq!(answer["create"], create);
+    // It did not get there, and the person does not want it any more.
+    let stop_it = ("DELETE", "/api/library/shared");
+    let (status, _) = ask(&alex, stop_it, true, true, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!tried(&sign_in(&alex).await), "stopped before it was back");
+    let (status, _) = ask(&alex, stop_it, true, true, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "nothing left to stop");
     sign_out(&alex).await;
 
     // Another folder the person chose meanwhile stays, and stopping it does
@@ -231,7 +241,6 @@ async fn ux_sign_9_the_library_comes_back_when_the_same_person_signs_in_again() 
     }));
     assert!(!tried(&sign_in(&alex).await));
     assert_eq!(library_folder(), Some(drive));
-    let stop_it = ("DELETE", "/api/library/shared");
     for folder in [None, Some(&copy)] {
         if let Some(folder) = folder {
             syncs_through(folder);
@@ -251,4 +260,30 @@ async fn ux_sign_9_the_library_comes_back_when_the_same_person_signs_in_again() 
         .await
         .unwrap();
     assert!(!tried(&sign_in(&alex).await));
+}
+
+#[test]
+fn only_the_persons_own_connecting_starts_from_what_github_has_now() {
+    let gone = FolderSyncProblem::ManyGone {
+        count: 30,
+        on_github: true,
+    };
+    for problem in [FolderSyncProblem::TakenBackOnGithub, gone] {
+        let pass = Pass::Stopped(problem.clone());
+        assert!(starts_anew(&pass, By::ThePerson));
+        assert!(!starts_anew(&pass, By::SigningIn), "{problem:?}");
+        // Then Settings and `wenlan github` say why it is not back.
+        let said = worth_saying(&Ok(Some(problem.clone())), By::SigningIn);
+        assert_eq!(said, Some(problem));
+    }
+    let other = Pass::Stopped(FolderSyncProblem::NotAllowed);
+    assert!(!starts_anew(&other, By::ThePerson));
+}
+
+#[test]
+fn the_page_to_make_a_repository_on_has_its_name() {
+    let of = |repository, login| create_at(Some(repository), Some(login));
+    let mine = "https://github.com/new?name=notes&visibility=private&owner=@me";
+    assert_eq!(of("alex/notes", "Alex"), mine);
+    assert!(of("garden-club/notes", "alex").ends_with("&owner=garden-club"));
 }

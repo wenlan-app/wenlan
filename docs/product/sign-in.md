@@ -113,7 +113,11 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
   that library is on this computer. Elsewhere each keeps to its own branch.
 - The library is kept in a repository with another name only from the terminal.
 - After signing in again the library is tried once. When that ends early, as
-  without a connection, Settings says why and offers the same repository.
+  without a connection or after something was taken back on GitHub, Settings and
+  `wenlan github` say why, and the person connects it again.
+- When the person moved the library to another repository from a second computer
+  meanwhile, the first one still goes back to the old one, and the two are apart
+  until it is stopped there and connected to the new one.
 - Right after connecting, the library says Synced when the pages are there. Rules
   and skills follow within a few minutes.
 - Taken back on GitHub (example 12), the person must bring the folder to it with

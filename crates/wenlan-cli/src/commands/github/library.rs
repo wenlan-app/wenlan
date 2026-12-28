@@ -25,8 +25,16 @@ pub(super) async fn keep(client: &WenlanClient, repository: Option<String>) -> R
         }
         return look(client).await;
     }
-    if now.starting {
-        println!("Your library is already on its way. See how it stands: `wenlan github`");
+    if let Some(under_way) = now.suggested.as_deref().filter(|_| now.starting) {
+        let other = repository.filter(|asked| !asked.eq_ignore_ascii_case(under_way));
+        if other.is_some() {
+            bail!(
+                "your library is on its way to github.com/{}. Stop that first: `wenlan github \
+                 library --stop`",
+                one_line(under_way)
+            );
+        }
+        println!("{}", on_its_way(under_way));
         return Ok(());
     }
     let repository = repository
@@ -82,17 +90,55 @@ fn to_do(repository: &str, answer: &LibraryOnGithub) -> String {
     )
 }
 
+fn on_its_way(repository: &str) -> String {
+    format!(
+        "Your library is on its way to github.com/{}. See how it stands: `wenlan github`",
+        one_line(repository)
+    )
+}
+
 /// Signing in again brings the library back to where it was by itself.
-pub(super) async fn say_if_it_is_back(client: &WenlanClient) {
+pub(super) async fn say_if_it_comes_back(client: &WenlanClient) {
     let Ok(now) = client.library_on_github().await else {
         return;
     };
-    let coming = now.suggested.filter(|_| now.starting);
-    if let Some(repository) = now.library.map(|library| library.repository).or(coming) {
+    if let Some(library) = &now.library {
         println!(
             "Your library syncs with github.com/{} again.",
-            one_line(&repository)
+            one_line(&library.repository)
         );
+    } else if let Some(Coming {
+        repository,
+        problem,
+    }) = Coming::of(now)
+    {
+        match problem {
+            None => println!("{}", on_its_way(&repository)),
+            Some(problem) => println!(
+                "Your library is not back in github.com/{} yet. {}",
+                one_line(&repository),
+                why(&problem, &repository)
+            ),
+        }
+    }
+}
+
+/// A library that is not on GitHub yet: on its way, or why it did not get
+/// there.
+#[derive(Serialize)]
+pub(super) struct Coming {
+    pub(super) repository: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) problem: Option<FolderSyncProblem>,
+}
+
+impl Coming {
+    pub(super) fn of(now: LibraryOnGithub) -> Option<Self> {
+        let coming = now.library.is_none() && (now.starting || now.problem.is_some());
+        Some(Self {
+            repository: now.suggested.filter(|_| coming)?,
+            problem: now.problem.filter(|_| !now.starting),
+        })
     }
 }
 
