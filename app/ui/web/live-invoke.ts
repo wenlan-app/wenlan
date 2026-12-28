@@ -1685,7 +1685,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   delete_space: (a) => http("DELETE", `/api/spaces/${encodeURIComponent(a.name)}`, undefined, AS_PERSON).then(() => undefined),
   confirm_space: (a) => post(`/api/spaces/${encodeURIComponent(a.name)}/confirm`, {}).then(() => undefined),
   get_about_you: () => get("/api/about-you", AS_PERSON),
-  save_about_you: (a) => put("/api/about-you", { text: a.text, version: a.version }, AS_PERSON),
+  save_about_you: (a) => put("/api/about-you", { text: a.text, base: a.base, id: a.id }, AS_PERSON),
   undo_about_you: (a) => post("/api/about-you/undo", { id: a.id }, AS_PERSON),
   get_sidebar_order: () => get("/api/sidebar/order"),
   set_sidebar_order: (a) => put("/api/sidebar/order", a.order),

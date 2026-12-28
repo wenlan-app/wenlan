@@ -37,3 +37,6 @@
   outline: 2px solid var(--mem-accent-page);
   outline-offset: 2px;
 }
+
+.about-you .page-draft-notice { margin-top: 16px; }
+.about-you .page-draft-notice button { white-space: nowrap; }

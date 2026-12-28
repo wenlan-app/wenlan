@@ -5534,9 +5534,10 @@ pub async fn get_about_you(
 pub async fn save_about_you(
     state: tauri::State<'_, State>,
     text: String,
-    version: String,
+    base: String,
+    id: String,
 ) -> Result<wenlan_types::about_you::AboutYouChanged, String> {
-    let request = wenlan_types::about_you::AboutYouSaveRequest { text, version };
+    let request = wenlan_types::about_you::AboutYouSaveRequest { text, base, id };
     daemon_client(&state)
         .await
         .put_json_as_person("/api/about-you", &request)

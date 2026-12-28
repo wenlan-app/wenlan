@@ -27,6 +27,11 @@ pub const WENLAN: &str = "wenlan";
 const MAX_FILE_BYTES: u64 = 64 * 1024;
 /// A fact is one sentence. Longer than this, it is a paragraph.
 const MAX_FACT_CHARS: usize = 300;
+/// Changes kept whole, so Undo can take them back. Of older ones only the
+/// lines they took off are kept.
+const KEPT_STEPS: usize = 50;
+/// Saves remembered, so one sent again is not made twice.
+const KEPT_SAVES: usize = 8;
 /// The person's saves while they type are one change.
 const TYPING_SECS: i64 = 600;
 
@@ -43,6 +48,12 @@ struct Record {
     /// Changes made in the night that no AI tool has passed on yet.
     #[serde(default)]
     untold: BTreeSet<String>,
+    /// Lines taken off by changes no longer in `history`, by [`key`].
+    #[serde(default)]
+    off: BTreeMap<String, String>,
+    /// The person's last saves, by the editor's own name for each.
+    #[serde(default)]
+    saves: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -90,10 +101,11 @@ fn invalid(message: impl Into<String>) -> WenlanError {
     WenlanError::Validation(message.into())
 }
 
-/// The same fact, however it is cased, spaced or ended.
+/// The same fact, however it is cased, spaced or ended. `+` and `#` count:
+/// C, C++ and C# are three facts.
 fn key(line: &str) -> String {
-    line.split(|c: char| !c.is_alphanumeric())
-        .filter(|word| !word.is_empty())
+    line.split(|c: char| !c.is_alphanumeric() && !matches!(c, '+' | '#'))
+        .filter(|word| word.contains(char::is_alphanumeric))
         .collect::<Vec<_>>()
         .join(" ")
         .to_lowercase()
@@ -147,7 +159,10 @@ impl Store {
     pub fn open_in(dir: &Path, now: i64, today: NaiveDate) -> Result<Self, WenlanError> {
         let writer = WRITER.lock().unwrap_or_else(|held| held.into_inner());
         let record = match std::fs::read(dir.join(RECORD_NAME)) {
-            Ok(bytes) => serde_json::from_slice(&bytes)?,
+            // The parser's own words could repeat a line, so they stay here.
+            Ok(bytes) => {
+                serde_json::from_slice(&bytes).map_err(|_| invalid(refusal::RECORD_BROKEN))?
+            }
             Err(error) if error.kind() == ErrorKind::NotFound => Record::default(),
             Err(error) => return Err(error.into()),
         };
@@ -167,12 +182,18 @@ impl Store {
         AboutYou {
             lines: facts(&self.text),
             version: version(&self.text),
-            last_change: self.last_open().map(Step::change),
+            last_change: self
+                .record
+                .history
+                .iter()
+                .rev()
+                .find(|step| step.by.is_some() && self.stands(step))
+                .map(Step::change),
             untold: self
                 .record
                 .history
                 .iter()
-                .filter(|step| self.record.untold.contains(&step.id))
+                .filter(|step| self.record.untold.contains(&step.id) && self.stands(step))
                 .map(Step::change)
                 .collect(),
             text: self.text.clone(),
@@ -182,17 +203,41 @@ impl Store {
     /// Lines that were on the page and were taken off, by the person, a newer
     /// fact or the end of a plan.
     pub fn taken_off(&self) -> Vec<String> {
-        let mut off: BTreeMap<String, String> = BTreeMap::new();
+        let mut off = self.record.off.clone();
         for step in &self.record.history {
-            let change = step.change();
-            for line in change.added {
-                off.remove(&key(&line));
-            }
-            for line in change.removed {
-                off.insert(key(&line), line);
-            }
+            note_off(&mut off, step);
         }
         off.into_values().collect()
+    }
+
+    /// When each line on the page was written, top to bottom. A line older
+    /// than the kept changes counts as written with the oldest of them.
+    pub fn written_at(&self) -> Vec<i64> {
+        let oldest = self.record.history.first().map_or(0, |step| step.at);
+        let mut at = BTreeMap::new();
+        for step in &self.record.history {
+            for line in step.change().added {
+                at.insert(key(&line), step.at);
+            }
+        }
+        facts(&self.text)
+            .iter()
+            .map(|line| at.get(&key(line)).copied().unwrap_or(oldest))
+            .collect()
+    }
+
+    /// Whether what a change did is still so on the page, so telling of it
+    /// and offering Undo makes sense.
+    fn stands(&self, step: &Step) -> bool {
+        let now: BTreeSet<String> = facts(&self.text).iter().map(|line| key(line)).collect();
+        let on = |line: &String| now.contains(&key(line));
+        let change = step.change();
+        !step.settled
+            && if change.added.is_empty() {
+                change.removed.iter().any(|line| !on(line))
+            } else {
+                change.added.iter().any(on)
+            }
     }
 
     /// Whether the page was ever written, by anyone.
@@ -200,29 +245,32 @@ impl Store {
         self.record.history.is_empty()
     }
 
-    /// The person's own edit of the page.
-    pub fn save(&mut self, text: &str, from: &str) -> Result<AboutYouChanged, WenlanError> {
-        if text.len() as u64 > MAX_FILE_BYTES {
-            return Err(invalid(refusal::TOO_LONG_PAGE));
+    /// [`Self::save`], made once however often the editor sends it.
+    pub fn save_once(
+        &mut self,
+        id: &str,
+        text: &str,
+        base: &str,
+    ) -> Result<AboutYouChanged, WenlanError> {
+        if self.record.saves.iter().any(|made| made == id) {
+            return Ok(self.changed(None));
         }
-        let mut text = tidy(text);
-        if from != version(&self.text) {
-            // An AI tool changed the page while the person typed: both stay
-            // when they changed different lines.
-            let opened = self
-                .record
-                .history
-                .iter()
-                .rev()
-                .map(|step| step.after.as_str())
-                .chain([""])
-                .find(|after| version(after) == from);
-            text = opened
-                .and_then(|opened| {
-                    crate::rulesync_personal::merge_rule_text(opened, &self.text, &text).ok()
-                })
-                .ok_or_else(|| WenlanError::Conflict(refusal::CHANGED_SINCE.into()))?;
+        if !id.is_empty() {
+            self.record.saves.push(id.to_owned());
+            let old = self.record.saves.len().saturating_sub(KEPT_SAVES);
+            self.record.saves.drain(..old);
         }
+        let changed = self.save(text, base)?;
+        self.write_record()?;
+        Ok(changed)
+    }
+
+    /// The person's own edit of the page. `base` is the page as their editor
+    /// last had it: what an AI tool changed since stays, except in a line the
+    /// person changed too, where theirs stands.
+    pub fn save(&mut self, text: &str, base: &str) -> Result<AboutYouChanged, WenlanError> {
+        let text = merge(&tidy(base), &self.text, &tidy(text)).0;
+        fits(&text)?;
         // A save while the person types is part of the same change.
         let typing = self.record.history.last().is_some_and(|step| {
             step.by.is_none() && !step.settled && self.now - step.at < TYPING_SECS
@@ -321,18 +369,21 @@ impl Store {
                 .history
                 .iter()
                 .position(|step| step.id == id && !step.settled),
-            None => self.record.history.iter().rposition(|step| !step.settled),
+            // "Undo" said to an AI tool means what a tool did last, not what
+            // the person typed since, and never that a plan's last day passed.
+            None => self.record.history.iter().rposition(|step| {
+                let plan_over = step.by.as_deref() == Some(WENLAN) && step.said.is_empty();
+                self.stands(step) && !plan_over && (by.is_none() || step.by.is_some())
+            }),
         };
         let Some(at) = at else {
             return Err(invalid(refusal::NOTHING_TO_UNDO));
         };
         let step = self.record.history[at].clone();
-        let text = if step.after == self.text {
-            step.before.clone()
-        } else {
-            crate::rulesync_personal::merge_rule_text(&step.after, &self.text, &step.before)
-                .map_err(|_| WenlanError::Conflict(refusal::CHANGED_AGAIN.into()))?
-        };
+        let (text, clash) = merge(&step.after, &self.text, &step.before);
+        if clash || !self.stands(&step) {
+            return Err(WenlanError::Conflict(refusal::CHANGED_AGAIN.into()));
+        }
         self.record.history[at].settled = true;
         self.record.untold.remove(&step.id);
         let change = self.step(tidy(&text), by.map(str::to_owned), Vec::new(), true)?;
@@ -348,10 +399,6 @@ impl Store {
             self.write_record()?;
         }
         Ok(())
-    }
-
-    fn last_open(&self) -> Option<&Step> {
-        self.record.history.iter().rev().find(|step| !step.settled)
     }
 
     fn changed(&self, change: Option<AboutYouChange>) -> AboutYouChanged {
@@ -375,6 +422,7 @@ impl Store {
         if after == self.text {
             return Ok(None);
         }
+        fits(&after)?;
         let step = Step {
             id: uuid::Uuid::new_v4().simple().to_string()[..12].to_owned(),
             at: self.now,
@@ -386,6 +434,11 @@ impl Store {
         };
         let change = step.change();
         self.record.history.push(step);
+        while self.record.history.len() > KEPT_STEPS {
+            let old = self.record.history.remove(0);
+            note_off(&mut self.record.off, &old);
+            self.record.untold.remove(&old.id);
+        }
         self.write(after)?;
         Ok(Some(change))
     }
@@ -441,6 +494,9 @@ impl Store {
             format!("{TITLE}\n\n{text}\n")
         };
         write_private(&self.dir, FILE_NAME, page.as_bytes())?;
+        // A plan the person reworded or took off has no last day any more.
+        let on: BTreeSet<String> = facts(&text).iter().map(|line| key(line)).collect();
+        self.record.until.retain(|line, _| on.contains(line));
         self.text = text;
         self.write_record()
     }
@@ -465,12 +521,110 @@ fn read_page(path: &Path) -> Result<String, WenlanError> {
     }
     let text = String::from_utf8(std::fs::read(path)?).map_err(|_| invalid(refusal::NOT_TEXT))?;
     let text = text.replace("\r\n", "\n");
-    let body = match text.trim_start_matches('\u{feff}').split_once('\n') {
+    let text = text.trim_start_matches('\u{feff}');
+    let body = match text.split_once('\n') {
         Some((first, rest)) if first.trim_end() == TITLE => rest,
         None if text.trim_end() == TITLE => "",
-        _ => &text,
+        _ => text,
     };
     Ok(tidy(body))
+}
+
+/// The lines a change took off, and none it put back.
+fn note_off(off: &mut BTreeMap<String, String>, step: &Step) {
+    let change = step.change();
+    for line in change.added {
+        off.remove(&key(&line));
+    }
+    for line in change.removed {
+        off.insert(key(&line), line);
+    }
+}
+
+/// The page must stay small enough to be read again, title included.
+fn fits(text: &str) -> Result<(), WenlanError> {
+    if text.len() as u64 + 100 > MAX_FILE_BYTES {
+        return Err(invalid(refusal::TOO_LONG_PAGE));
+    }
+    Ok(())
+}
+
+/// One line of the base changed, taken off, or lines put in before it.
+#[derive(PartialEq)]
+struct Edit {
+    at: usize,
+    takes_line: bool,
+    lines: Vec<String>,
+}
+
+/// `None` when the two are too different to compare line by line.
+fn edits(base: &str, after: &str) -> Option<Vec<Edit>> {
+    let ended = |text: &str| match text {
+        "" => String::new(),
+        _ => format!("{text}\n"),
+    };
+    let changes = crate::rulesync_personal::line_changes(&ended(base), &ended(after)).ok()?;
+    let mut edits = Vec::new();
+    for change in changes {
+        let (old, new) = (change.removed.len(), change.added.len());
+        for n in 0..old {
+            edits.push(Edit {
+                at: change.start + n,
+                takes_line: true,
+                lines: change.added.get(n).cloned().into_iter().collect(),
+            });
+        }
+        if new > old {
+            edits.push(Edit {
+                at: change.start + old,
+                takes_line: false,
+                lines: change.added[old..].to_vec(),
+            });
+        }
+    }
+    Some(edits)
+}
+
+/// `base` with what changed in `now` and in `mine`. A line changed in both
+/// reads as in `mine`, and the second value says that happened. Lines put in
+/// at the same place are all kept.
+fn merge(base: &str, now: &str, mine: &str) -> (String, bool) {
+    if now == base || now == mine {
+        return (mine.to_owned(), false);
+    }
+    let (Some(theirs), Some(mine)) = (edits(base, now), edits(base, mine)) else {
+        return (mine.to_owned(), true);
+    };
+    let mut clash = false;
+    let mut all = Vec::new();
+    for mut edit in theirs {
+        let same_place = |other: &&Edit| other.at == edit.at && other.takes_line == edit.takes_line;
+        if let Some(other) = mine.iter().find(same_place) {
+            if edit.takes_line {
+                clash |= *other != edit;
+                continue;
+            }
+            edit.lines.retain(|line| !other.lines.contains(line));
+        }
+        all.push(edit);
+    }
+    all.extend(mine);
+    all.sort_by_key(|edit| (edit.at, edit.takes_line));
+    let mut all = all.into_iter().peekable();
+    let mut text = String::new();
+    let lines: Vec<&str> = base.lines().collect();
+    for at in 0..=lines.len() {
+        let mut kept = at < lines.len();
+        while let Some(edit) = all.next_if(|edit| edit.at == at) {
+            kept &= !edit.takes_line;
+            text.extend(edit.lines);
+        }
+        if kept {
+            text.push_str(lines[at]);
+            text.push('\n');
+        }
+    }
+    (tidy(&text), clash)
 }
 
 /// Written whole beside the old file and swapped in, readable by this user

@@ -89,7 +89,7 @@ pub async fn handle_save(
             "Only the person writes the whole page. Change single facts instead.".into(),
         ));
     }
-    with_page(move |store| store.save(&request.text, &request.version)).await
+    with_page(move |store| store.save_once(&request.id, &request.text, &request.base)).await
 }
 
 /// POST /api/about-you/change
@@ -108,8 +108,10 @@ pub async fn handle_undo(
     Json(request): Json<AboutYouUndoRequest>,
 ) -> Result<Json<AboutYouChanged>, ServerError> {
     require_owner(&headers)?;
-    let by =
-        (!is_person(&headers)).then(|| crate::memory_routes::extract_agent_name(&headers, None));
+    // In a terminal no tool is named: there, the last change is anyone's.
+    let named = crate::agent_presence::agent_name_header(&headers).is_some();
+    let by = (named && !is_person(&headers))
+        .then(|| crate::memory_routes::extract_agent_name(&headers, None));
     with_page(move |store| store.undo(request.id.as_deref(), by.as_deref())).await
 }
 

@@ -47,6 +47,8 @@ pub async fn run(
     quiet: bool,
     cmd: Option<AboutYouCmd>,
 ) -> Result<()> {
+    // An Undo is not itself undone.
+    let undoing = matches!(cmd, Some(AboutYouCmd::Undo { .. }));
     let changed = match cmd {
         None => {
             let page = client.about_you().await?;
@@ -94,18 +96,18 @@ pub async fn run(
     match format {
         ResolvedFormat::Json => print_json(&changed),
         ResolvedFormat::Table => {
-            println!("{}", said_back(&changed));
+            println!("{}", said_back(&changed, undoing));
             Ok(())
         }
     }
 }
 
-fn said_back(changed: &AboutYouChanged) -> String {
+fn said_back(changed: &AboutYouChanged, undoing: bool) -> String {
     match &changed.change {
-        Some(change) => format!(
+        Some(change) if !undoing => format!(
             "{}\nTo take it back: wenlan about-you undo {}",
             changed.told, change.id
         ),
-        None => changed.told.clone(),
+        _ => changed.told.clone(),
     }
 }
