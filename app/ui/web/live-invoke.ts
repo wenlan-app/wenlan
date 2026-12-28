@@ -1245,6 +1245,11 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   },
   remove_page_code_basis: (a) => http("DELETE", `/api/pages/${enc(a.pageId)}/code-basis`, a.locator),
   get_page_code_basis_lines: (a) => post(`/api/pages/${enc(a.pageId)}/code-basis/lines`, { locator: a.locator, extra: a.extra }),
+  // The original files a page's material cards name.
+  list_page_files: (a) => get(`/api/pages/${enc(a.pageId)}/files`),
+  settle_page_file: (a) => post(`/api/pages/${enc(a.pageId)}/files`, { path: a.path, action: a.action }),
+  find_page_file: (a) => post(`/api/pages/${enc(a.pageId)}/files/find`, { path: a.path, ...(a.at ? { at: a.at } : {}) }),
+  show_page_file: async (a) => `/api/pages/${enc(a.pageId)}/files/show${qs({ path: a.path, name: a.name })}`,
   get_page_revisions: (a) => get(`/api/pages/${enc(a.pageId)}/revisions${a.includeText ? "?include=text" : ""}`),
   get_page_version: (a) => get(`/api/pages/${enc(a.page_id)}/revisions?include=text&version=${enc(a.version)}`),
   redistill_page: (a) => post(`/api/distill/${enc(a.pageId)}`, {}),
@@ -1497,7 +1502,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     await http("DELETE", `/api/notes/proposals/${enc(a.id)}`, undefined, AS_PERSON);
   },
   count_knowledge_files: () => get("/api/knowledge/count").then((r) => r.total ?? r.count ?? 0),
-  // Images and videos in pages. The daemon copies a file it can read by path;
+  // Images, videos and sounds in pages. The daemon copies a file it can read by path;
   // WEB_HANDLERS sends pasted bytes instead.
   page_attachments_dir: () =>
     get("/api/knowledge/path").then((r) => (r?.path ? `${String(r.path).replace(/\/+$/, "")}/_attachments` : null)),
@@ -1508,7 +1513,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
       .catch(() => null),
   attach_file_to_page: (a) => post("/api/attachments", { source_path: a?.path, alt: a?.alt ?? null }),
   attach_bytes_to_page: async (): Promise<never> => {
-    throw new Error("Pasting images and videos requires the native Wenlan app.");
+    throw new Error("Pasting pictures, videos and sounds requires the native Wenlan app.");
   },
   attach_image_url_to_page: async (): Promise<never> => {
     throw new Error("Pasting web images requires the native Wenlan app.");

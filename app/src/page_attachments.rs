@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Images and videos placed in pages. The daemon copies each file into the
+//! Images, videos and sounds placed in pages. The daemon copies each file into the
 //! pages folder's `_attachments/` (`crates/wenlan-core/src/attachments.rs`);
 //! this module hands it files and lets the webview load that one folder.
 
@@ -8,6 +8,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::ipc::{InvokeBody, Request};
 use tokio::sync::RwLock;
+use wenlan_types::page_files::{
+    FindPageFileRequest, FindPageFileResponse, PageFile, PageFileAction, PageFilesResponse,
+    SettlePageFileRequest,
+};
 use wenlan_types::requests::AttachFileRequest;
 use wenlan_types::responses::{AttachFileResponse, KnowledgePathResponse};
 
@@ -41,13 +45,14 @@ struct ResolvedEmbed {
     path: String,
 }
 
-/// Image and video extensions a page may show, the same set the webview
+/// Image, video and sound extensions a page may show, the same set the webview
 /// accepts in `app/ui/lib/pageAttachments.ts`.
 const MEDIA_EXTENSIONS: &[&str] = &[
-    "png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "heic", "mp4", "m4v", "mov", "webm",
+    "png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "heic", "mp4", "m4v", "mov", "webm", "mp3",
+    "m4a", "wav", "flac", "ogg", "aac",
 ];
 
-/// Whether `path` is an image or video inside `root` and outside any hidden
+/// Whether `path` is an image, video or sound inside `root` and outside any hidden
 /// folder such as `.obsidian/`.
 fn is_showable_embed(path: &std::path::Path, root: &std::path::Path) -> bool {
     let Ok(relative) = path.strip_prefix(root) else {
@@ -96,6 +101,89 @@ pub async fn resolve_page_embed(
         return Ok(None);
     };
     if !is_showable_embed(&file, &root) {
+        return Ok(None);
+    }
+    tauri::Manager::asset_protocol_scope(&app)
+        .allow_file(&file)
+        .map_err(|error| error.to_string())?;
+    Ok(Some(file.to_string_lossy().into_owned()))
+}
+
+fn page_files_path(page_id: &str) -> String {
+    format!(
+        "/api/pages/{}/files",
+        crate::api::percent_encode_path_segment(page_id)
+    )
+}
+
+/// The original files a page's material cards name, looked at now.
+#[tauri::command]
+pub async fn list_page_files(
+    state: tauri::State<'_, State>,
+    page_id: String,
+) -> Result<PageFilesResponse, String> {
+    client(&state)
+        .await
+        .get_json(&page_files_path(&page_id))
+        .await
+}
+
+/// The card still holds for the file as it is now, or it is not followed any more.
+#[tauri::command]
+pub async fn settle_page_file(
+    state: tauri::State<'_, State>,
+    page_id: String,
+    path: String,
+    action: PageFileAction,
+) -> Result<PageFile, String> {
+    client(&state)
+        .await
+        .post_json(
+            &page_files_path(&page_id),
+            &SettlePageFileRequest { path, action },
+        )
+        .await
+}
+
+/// Where a missing original is now, best match first; with `at`, whether it is there.
+#[tauri::command]
+pub async fn find_page_file(
+    state: tauri::State<'_, State>,
+    page_id: String,
+    path: String,
+    at: Option<String>,
+) -> Result<FindPageFileResponse, String> {
+    client(&state)
+        .await
+        .post_json(
+            &format!("{}/find", page_files_path(&page_id)),
+            &FindPageFileRequest { path, at },
+        )
+        .await
+}
+
+/// Let the webview load one original a page's card names (or, with `name`, one
+/// file of a folder it names). `None` when the daemon says no card names it, or
+/// it is not a picture, a video or a sound.
+#[tauri::command]
+pub async fn show_page_file(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, State>,
+    page_id: String,
+    path: String,
+    name: Option<String>,
+) -> Result<Option<String>, String> {
+    let named: PageFilesResponse = client(&state)
+        .await
+        .get_json(&page_files_path(&page_id))
+        .await?;
+    if !named.files.iter().any(|file| file.path == path) {
+        return Ok(None);
+    }
+    let Some((file, _)) = wenlan_core::page_files::shown_file(&path, name.as_deref()) else {
+        return Ok(None);
+    };
+    if !wenlan_core::page_files::is_plain_file(&file).await {
         return Ok(None);
     }
     tauri::Manager::asset_protocol_scope(&app)

@@ -15,7 +15,7 @@ import { cellAtSelection, findTables, type TableModel } from "./tableModel";
 
 const focusChanged = StateEffect.define<boolean>();
 
-const editorFocused = StateField.define<boolean>({
+export const editorFocused = StateField.define<boolean>({
   create: () => false,
   update(value, transaction) {
     for (const effect of transaction.effects) if (effect.is(focusChanged)) value = effect.value;

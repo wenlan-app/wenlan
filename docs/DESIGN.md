@@ -28,13 +28,26 @@ does it.
 4. **An agent gets the thing, its state and past decisions about it in one call, and
    records what came of it without being told.** It is sent what this step needs, not
    everything there is.
+5. **Help, don't force.** Offer specific, useful help, and never assume one way of
+   working. Each step is useful by itself, in any order, and a layout is an offer, not a
+   requirement. The person can change or undo any result by hand where they see it. Their
+   own words, layout and folders are kept as they made them: Wenlan may notice and
+   suggest, but starts rearranging them by itself only when they ask, and they can turn
+   that off. Where the UX spec lets a small change go ahead, they are told, with Undo.
+6. **Give the data and the places to show it, not one way to work.** Wenlan keeps the
+   data, gives agents tools to read and change it, and has places to show it: the AI tool
+   and Wenlan's own pages, as Markdown, HTML or whatever fits. How a task looks and works
+   there is for the person and their agent; where the UX spec sets a screen, it wins. A
+   pattern, such as picking side by side, can be supported. It is used when the person
+   asks for it or it suits the task, never as the only way. Steps that need the person's
+   own yes (`permission`) stay as they are, wherever they are shown.
 
 | Step | The person | The agent, or Wenlan |
 |---|---|---|
 | Collect | Names a place once, if at all | Takes in what is there, and what arrives later |
 | Describe | Nothing | Reads the thing and fills in the facts |
 | Find | Says what they want | Brings the few that fit, with where each was used |
-| Choose | Picks | Lays the choices side by side |
+| Choose | Picks | Shows the choices in whatever way fits |
 | Remember why | Says it once, in passing | Saves it with the thing |
 | Keep it right | OKs what deletes for good | Notices what moved, changed or went out of date |
 
@@ -46,7 +59,8 @@ So a step left to a person needs one of four reasons:
 - `look`: they are opening, searching or filtering what they read, or undoing.
 
 "The agent might get it wrong" is not one: go ahead, say so and offer Undo. A step with
-no reason moves to the agent or goes away.
+no reason moves to the agent or goes away. That is about what a design asks for: a way
+to change the result by hand stays (rule 5), out of the way of those who don't need it.
 
 What checks this: the pull request's "Person and agent" section, which CI compares with
 the change (`scripts/person_agent_check.py`), and the independent reviewer's question of the

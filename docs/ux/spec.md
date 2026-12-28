@@ -536,10 +536,13 @@ and wait for evidence that people need them.
 - **UX-HAND-12** `shipped` When a new memory joins a page Wenlan wrote, Wenlan
   only adds text: a short passage that cites that memory, after the paragraph it
   fits best. Every sentence, heading and source mark the page had stays as it
-  was, whichever AI writes. The passage is in the memory's language. A memory the page already covers changes nothing,
-  and an answer the memory does not back is not used. A newer decision that
-  contradicts a sentence is UX-HAND-7's work. Tests
-  `ux_hand_12_a_new_memory_only_adds_text_and_every_citation_keeps_its_source` and
+  was, whichever AI writes. The passage is in the memory's language. A
+  memory the page already covers, or one that is about something else, should
+  change nothing (a small model still lets one in now and then, with its
+  source), and an answer the memory does not back is not used. A newer
+  decision that contradicts a sentence is UX-HAND-7's work. Tests
+  `ux_hand_12_a_new_memory_only_adds_text_and_every_citation_keeps_its_source`,
+  `ux_hand_12_a_memory_with_nothing_new_or_off_the_subject_leaves_the_page` and
   `grow_page_keeps_every_byte_the_page_had`.
 
 ## Home
@@ -615,8 +618,9 @@ and wait for evidence that people need them.
   last night's steep with Replay, an AI's suggested note edit, the linked-vault
   question, the writing-pages line and the "how I work" line; when one of them
   waits for you, Activity's sidebar row carries a small amber dot. The notes a
-  linked vault kept because many went at once show there too, without a dot. The way
-  back to archived pages sits at the foot of the Docs folder tree.
+  linked vault kept because many went at once, and those Git left a conflict
+  in, show there too, without a dot, also while Home stays. The way back
+  to archived pages sits at the foot of the Docs folder tree.
   原文：選擇卡「No home: open where you left off」（2026-12-04 06:22Z，問：看過 GitHub、Linear、Granola、Notion、Obsidian 的首頁後，首頁往哪走）；「I don't see the value of this... can u see how others design round it?」（06:14Z）；「But we both have personal and team usese」（06:28Z）：個人那邊回到上次的地方，團隊那邊保留首頁。選擇卡「Yes, update them」（2026-12-23 19:46Z，問：把規則改成新左欄的樣子）
 
 ## Sorting conversations into things
@@ -1282,7 +1286,23 @@ and wait for evidence that people need them.
   plain list of lines, each after the kept line it follows (the only line that
   reads so) or at the very top. It ends with what each answer does ("Yes
   removes both. Decline keeps both for now."); the header and the button names
-  are the AI tool's own. A text sent
+  are the AI tool's own. The box never hides what it asks about (2026-12-27:
+  Claude Code showed three lines and folded the rest, and one Enter took out
+  six rules nobody saw): a change of one rule is asked in a few lines ("Change
+  1 shared rule? Claude Code asked for this.", then "Was:" and "Now:"), and a
+  question longer than four rows of an 80-column window is not asked in the box
+  but waits in Wenlan. So today only a change of one rule comes up there; the
+  longer form above is for an AI tool whose box shows it whole, and none is
+  known yet. This holds for every box: the sync offer, skills,
+  rule-file reviews and memories on hold. A hand edit of one rule in a tool's own
+  file whose line by line form is too long is said in one line, which the box wraps ("Codex's rules file was changed
+  outside Wenlan. It adds at the end: “…”"). In every box the person picks the
+  answer in the form, and it starts on the one that changes nothing ("Not now",
+  "Leave it waiting" or "Later"), so Enter alone changes nothing. After a yes
+  the AI tool is told it was done and that the person said yes in the box, which only
+  they see, and for a rule how to take it back (`wenlan rules history restore`; the
+  Rules page has no Undo for it). Nothing else is told that way, and no part of a rule
+  change's reply still says it waits. A text sent
   without its last line break changes no rule by that. A rule moved elsewhere shows as removed there
   and added here. A yes applies it and shows in history as "answered in the
   AI tool"; no, a closed box or no box leaves it waiting to be answered in
@@ -1298,7 +1318,14 @@ and wait for evidence that people need them.
   spot no single kept line names, or a character the box may not show as
   itself (only letters, digits, plain punctuation and common symbols pass).
   Tests `ux_chat_19_a_proposed_change_is_shown_whole_and_applied_on_the_persons_yes`,
+  `ux_chat_19_only_a_picked_yes_approves`,
+  `ux_chat_19_a_change_the_box_would_cut_is_not_asked`,
+  `ux_chat_19_the_box_shows_four_short_lines_or_one_that_wraps`,
+  `ux_chat_19_a_long_rule_is_asked_in_one_line`,
+  `ux_chat_19_a_hand_edit_of_one_rule_fits_the_box`,
+  `ux_mem_7_a_memory_too_long_for_the_box_is_not_asked_about`,
   `ux_chat_19_a_local_proposal_goes_on_by_itself_and_undo_puts_it_back`,
+  `ux_chat_19_an_odd_line_never_breaks_the_saved_rules`,
   `ux_chat_19_what_needs_the_person_waits_and_says_why`,
   `ux_chat_19_a_few_lines_taken_out_go_on_and_are_told_with_undo`,
   `ux_chat_19_a_change_that_keeps_none_of_the_lines_waits`,
@@ -1324,7 +1351,9 @@ and wait for evidence that people need them.
   `ux_chat_19_nested_places_are_shown_whole_or_refused`,
   `ux_chat_19_lists_that_read_alike_are_told_apart_or_refused`,
   `ux_chat_19_each_change_names_the_line_it_follows`,
-  `ux_chat_19_no_two_results_read_as_the_same_question` and
+  `ux_chat_19_no_two_results_read_as_the_same_question`,
+  `ux_chat_19_only_a_picked_yes_is_told_as_the_persons_yes`,
+  `ux_chat_19_a_reply_after_an_answer_says_one_thing` and
   `ux_chat_19_what_a_question_cannot_show_is_refused`.
   原文：Qi-Xuan 2026-12-01（"what's the blockers to be fixed"; design review
   gap 1: OK each rule inside the AI tool）；Qi-Xuan 2026-12-11（"Isn't that I
@@ -1333,8 +1362,9 @@ and wait for evidence that people need them.
   uiux when reviewing the changes?", then chose "Yes, both, box first"）。
   Test `ux_chat_19_a_local_proposal_goes_on_by_itself_and_undo_puts_it_back`.
 - **UX-CHAT-20** `shipped` When an AI tool on this computer saves a skill for
-  the person (`save_skill`) and that AI tool has its own question box, the box
-  asks "Add the skill run-tests to Claude Code and Codex?" (or "Change the
+  the person (`save_skill`) and that AI tool has its own question box that can
+  show it whole (none is known to: a skill is longer than the box, UX-CHAT-19,
+  so today it waits in Wenlan), the box asks "Add the skill run-tests to Claude Code and Codex?" (or "Change the
   skill … in …?"). A new file is shown whole, as it is: "SKILL.md (new):"
   and then every line after "  |", front matter, headings, blank lines and
   code blocks included. A changed file is shown by name and then every line
@@ -1360,8 +1390,7 @@ and wait for evidence that people need them.
   opened with more than one word; and in a changed file anything UX-CHAT-19
   cannot show safely (a heading, blank line or code fence among others).
   Tests
-  `ux_chat_20_a_proposed_skill_is_shown_whole_and_saved_on_the_persons_yes`,
-  `ux_chat_20_declining_a_proposed_skill_leaves_it_waiting`,
+  `ux_chat_20_a_skill_the_box_would_cut_is_not_asked`,
   `ux_chat_20_without_the_host_box_a_proposed_skill_waits_for_wenlan`,
   `ux_chat_20_a_skill_the_question_cannot_show_is_not_asked`,
   `ux_chat_20_ai_tool_lists_and_accepts_a_new_skill_md`,
@@ -1685,6 +1714,26 @@ Agreed together: 選擇卡「Yes, add the six lines」（2026-12-25 17:14Z，問
   conversation that kept a diagram always goes into a thing, so the diagram
   shows under it.
   原文：有用的图自己存：画出计划、流程、架构，或你接着用的图，AI 自己存；随手小草图不存。eli5 的 ASCII 图也算。（2026-11-08 22:26）
+
+## Material cards on a page
+
+The original pictures, videos and sounds stay where they are. A page names them
+in cards, and Wenlan tells you when one is no longer what its card describes.
+Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
+
+- **UX-MATERIAL-1** `shipped` A `> [!material] Title` block is drawn as a card:
+  its preview, its name and one line. Neighbouring cards sit side by side. The
+  file's path is never shown on the card, and the page stays plain Markdown.
+- **UX-MATERIAL-2** `shipped` When an original changed or is gone, its card says
+  so with one button, and one line above says how many need a look. Fine cards
+  say nothing. A file never seen on this computer is only said to be not here.
+- **UX-MATERIAL-3** `shipped` One dialog settles them one after another. Changed:
+  before and now, with "Still fine", "Edit the card" and "Stop tracking".
+  Missing: Wenlan looks nearby first and asks where it is only when it finds
+  nothing. No file is ever moved, copied or changed.
+- **UX-MATERIAL-4** `shipped` The same works from an AI tool and the terminal on
+  this computer (`page_files`, `wenlan pages files`). A tool connected from
+  elsewhere hears nothing about files on this computer.
 
 ## A page's look
 
@@ -4390,7 +4439,14 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   refused, as is a text the person declined or undid: on the web it is refused
   with the reason, never filed as a card. A plain skill suggestion goes on
   by itself as in UX-SKILL-50; other skill suggestions wait as cards. The AI never approves a card, and there
-  is no approve-all. Approved, a card reaches every connected AI tool and the
+  is no approve-all. Approving one card does not void the next: a waiting
+  rule change is put onto today's rules when it still takes out, adds and
+  rewords exactly the lines the person was shown, in the same places, under the
+  same headings and labels and for the same tools, and every other line keeps
+  its place (a tool's own rules read on from the shared ones above them in its
+  file, so a change on either side that could alter what the other means does
+  not go on, unless the tool's own rules open with their own heading);
+  otherwise the answer is refused and it must be proposed again. Approved, a card reaches every connected AI tool and the
   web app's next read shows the new version. Cards do not expire. While one
   waits, the web app keeps its copy and the person's files stay as they are.
   The web app replaces its edited copy only after the person declined that
@@ -4415,7 +4471,13 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   edit was replaced after a decline. A
   teammate's AI tool, a web connection limited to one Space and the
   query-only connection never read or suggest.
-  Tests `ux_skill_36_a_declined_rules_suggestion_is_not_sent_again`,
+  Tests `ux_skill_36_approving_one_waiting_change_does_not_void_the_next`,
+  `ux_skill_36_a_change_to_one_tool_still_applies_after_a_shared_one`,
+  `ux_skill_36_a_rule_added_since_never_moves_under_another_parent`,
+  `ux_skill_36_a_rule_never_goes_on_beside_words_that_change_its_meaning`,
+  `ux_skill_36_a_shared_change_never_puts_a_tools_own_rules_under_a_new_heading`,
+  `ux_skill_36_a_change_that_would_not_do_what_was_shown_is_still_refused`,
+  `ux_skill_36_a_declined_rules_suggestion_is_not_sent_again`,
   `ux_skill_36_a_card_on_wenlans_newer_lines_says_apply_replaces_them`,
   `ux_skill_36_a_rules_edit_against_an_older_version_keeps_wenlans_newer_lines`,
   `ux_skill_36_a_rules_edit_checked_against_text_that_changed_since_is_refused`,

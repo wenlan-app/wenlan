@@ -4800,6 +4800,39 @@ export async function removePageCodeBasis(
   return invoke("remove_page_code_basis", { pageId, locator: codeBasisLocator(locator) });
 }
 
+export type PageFileState = "ok" | "changed" | "missing" | "not_here" | "unreadable" | "stopped";
+
+/** One original file a page's material card names, as it is on this computer now. */
+export interface PageFile {
+  /** The card's title. */
+  card: string;
+  /** The path exactly as the page writes it. */
+  path: string;
+  kind: "image" | "video" | "audio" | "folder" | "other";
+  state: PageFileState;
+  /** Files of a changed folder that changed or are gone, by name. */
+  changed_files?: string[];
+}
+
+export async function listPageFiles(pageId: string): Promise<PageFile[]> {
+  return (await invoke<{ files: PageFile[] }>("list_page_files", { pageId })).files;
+}
+
+/** The card still holds for the file as it is now, or it is not followed any more. */
+export async function settlePageFile(pageId: string, path: string, action: "fine" | "stop"): Promise<PageFile> {
+  return invoke("settle_page_file", { pageId, path, action });
+}
+
+/** Where a missing original is now, best match first; with `at`, that place when a file is there. */
+export async function findPageFile(pageId: string, path: string, at: string | null = null): Promise<string[]> {
+  return (await invoke<{ found: string[] }>("find_page_file", { pageId, path, at })).found;
+}
+
+/** What the webview can load for an original, or null; `name` picks one file of a folder. */
+export async function showPageFile(pageId: string, path: string, name: string | null = null): Promise<string | null> {
+  return invoke("show_page_file", { pageId, path, name });
+}
+
 /**
  * A code basis' lines then and now, for the before and after view. The daemon
  * reads them, so a browser sees the same view as the app; `extra` lines past
@@ -6236,6 +6269,8 @@ export interface LinkedVault {
   kept_pages?: KeptNotes;
   /** Notes whose pages are gone, kept in the vault for the same reason. */
   kept_notes?: KeptNotes;
+  /** Notes Git left a conflict in, which wait until the person settles it. */
+  conflicts?: KeptNotes;
 }
 
 export interface LinkedVaults {
@@ -6325,7 +6360,7 @@ export interface AttachedFile {
   /** Root-relative link target, `_attachments/<name>`. */
   path: string;
   absolute_path: string;
-  kind: "image" | "video";
+  kind: "image" | "video" | "audio";
   bytes: number;
   /** The Markdown line that shows the file in a page. */
   markdown: string;
@@ -6339,7 +6374,7 @@ export async function pageAttachmentsDir(): Promise<string> {
 
 /** Where an Obsidian embed's file is, found anywhere in the pages folder;
  *  with the page it is on, a file in that page's own folder wins. Null when no
- *  image or video by that name exists. The app lets the webview load that one
+ *  image, video or sound by that name exists. The app lets the webview load that one
  *  file. */
 export async function resolvePageEmbed(name: string, pageId?: string | null): Promise<string | null> {
   return invoke("resolve_page_embed", { name, pageId: pageId ?? null });

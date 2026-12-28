@@ -62,7 +62,7 @@ wenlan-mcp --origin-url http://127.0.0.1:7879
 
 ## Tools
 
-The local stdio surface is locked at exactly 78 tools. The table below calls
+The local stdio surface is locked at exactly 79 tools. The table below calls
 out the wiki loop, the primary memory loop, and the unique refinement-review
 queue.
 
@@ -82,7 +82,7 @@ queue.
 | `read_page` | Read one wiki page in full, including its version and review lock, together with the source memories it cites, the notes it relies on (`basis`), the code it relies on (`code_basis`), plain links that changed (`linked_changed`), and, with `map: true`, its mind map as a small text tree with a link that opens it in Wenlan. |
 | `read_space_rules` | Read the working rules for one Space, with source page titles and rule ids. A rule the person asked to be saved says which tool it was saved from. |
 | `read_personal_rules` | Read shared personal rules, one named tool's overlay, or the read-when-needed rules (list them, or read one by name) from the Wenlan store. Choose the layer explicitly; local stdio only. |
-| `propose_personal_rules` | Propose one plan and diff containing one or more edits to explicitly named shared, tool or read-when-needed layers. Use a read-when-needed rule for long, situational guidance ("before X, read Y") instead of growing the always-loaded rules. Changes nothing; after the person confirms the exact plan, they apply it with `wenlan rules shared apply <plan-id>`. Local stdio only. |
+| `propose_personal_rules` | Propose one plan and diff containing one or more edits to explicitly named shared, tool or read-when-needed layers. Use a read-when-needed rule for long, situational guidance ("before X, read Y") instead of growing the always-loaded rules. A plain change applies at once with Undo; any other waits for the person, who answers in the question box when it shows the whole change, on the Rules page or with `wenlan rules review`. Local stdio only. |
 | `ask_to_sync_rules` | Ask the person, through the host's own prompt or the card, whether to send the rules from their pages to their AI tools and keep them in sync. Only the person's answer counts; the model cannot answer it. |
 | `answer_rule_plan` | Called only by the card's "Turn on" button (listed for the app, not the model). A plain call is refused. |
 | `ai_memory` | Read what your AI tools have brought in, or ask to turn sharing off or take back one tool's memories. Changes require your answer in the host prompt. |
@@ -101,6 +101,7 @@ queue.
 | `restore_page_version` | Put an earlier version of a page back, as a new version, when the user asks. Pass the `version`, `expected_version` from `read_page`, and `person_asked` (their exact words) when it changes the person's own sentences. Local stdio only. |
 | `page_basis` | Mark, diff, confirm or remove what one page relies on another page for. `mark` and `confirm` take the basis note's `version` and are refused if it moved on. Changes are local stdio only. |
 | `page_code_basis` | Confirm or remove a line span of code a page relies on. `confirm` re-reads the file and re-anchors the row as `ok` after you have looked at the change. Pass the row's `repo_root`, `path`, `line_start` and `line_end` as `read_page` shows them. Local stdio only. |
+| `page_files` | Check the original files a page's material cards (`> [!material] Title`) name: `list` them, say a changed one is `fine`, `find` a missing one nearby, or `stop` following one. Local stdio only. |
 | `steep` | Steep on demand: `check` hands you one question at a time about sentences a changed decision may contradict, and Wenlan changes only those you name. `list` the notes waiting because their sources changed or were removed, `claim` one (its surviving sources numbered, a token, and a plan), then `commit` the rewrite citing `[n]`, say `still_accurate`, or `release` it. A commit is refused with nothing written when the note or its sources moved since the claim; a note the user wrote becomes a revision card. Claim and commit are local stdio only. |
 | `doc_fix` | For a Space connected to a repository: record a fix to a sentence of the repository's own docs (README, `docs/`, `AGENTS.md`, `CLAUDE.md`, `SKILL.md`) that the code no longer agrees with. The old text must occur once in the file; the fix goes into the wiki pull request for the user to review, and a fix the user declined is refused. `checked` records how many docs were read. Local stdio only. |
 | `thing_map` | Read or change the map of what a conversation is working through (questions, options, reasons, decided or dropped; or a topic tree). Changes name the revision read; points the person wrote change only as proposals. Says nothing to the person. |
@@ -109,7 +110,7 @@ queue.
 | `update_brief` | Hand off to the next session: replace the summary and add, edit, move, gate, or complete items. Local stdio only. |
 | `capture` | Save one durable memory and return its explicit `source_memory_id`. |
 | `save_source` | Save a document read in another app or on the web (email, Notion or Drive page, Slack thread, article) with its link, so notes cite the original. Saving the same link again replaces the copy; a connection limited to one Space is refused when the link is saved outside it. |
-| `attach_file` | Copy an image or video on this computer into the pages folder's `_attachments/` and return the Markdown line (`![alt](_attachments/name.png)`) to place in a page. `read_page` lists the files a page shows under `attachments`. Local stdio only. |
+| `attach_file` | Copy an image, video or sound on this computer into the pages folder's `_attachments/` and return the Markdown line (`![alt](_attachments/name.png)`) to place in a page. `read_page` lists the files a page shows under `attachments`. Local stdio only. |
 | `keep_original` | Keep an HTML page, SVG or Markdown document the AI made in this conversation exactly as it is, as its own page with the conversation as its source. Pass `structure` (an outline or ASCII drawing of what it shows): it is kept as a memory of the conversation, so later sessions and the nightly tidy read it instead of the HTML. Wenlan never rewrites it; a later fact is a note added after it. Local stdio only. |
 | `propose_note_change` | Propose a change to one of the person's own Obsidian notes. Nothing is written until the person accepts it in Wenlan; a note set to Never takes no proposal. Local stdio only. |
 | `check_reply` | Check a reply against the person's earlier decisions, for AI tools without hooks. Returns a dated reminder with a `wenlan://` link for each decision the reply goes against (at most five a day), or says nothing conflicts. |

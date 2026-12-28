@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Images and videos placed in pages.
+//! Images, videos and sounds placed in pages.
 //!
 //! A page shows a file by plain Markdown, `![alt](_attachments/name.png)`, the
 //! same link Obsidian resolves from the vault root. The file itself is copied
@@ -27,11 +27,11 @@ const HASH_PREFIX_CHARS: usize = 10;
 fn max_bytes(kind: AttachmentKind) -> u64 {
     match kind {
         AttachmentKind::Image => MAX_IMAGE_BYTES,
-        AttachmentKind::Video => MAX_VIDEO_BYTES,
+        AttachmentKind::Video | AttachmentKind::Audio => MAX_VIDEO_BYTES,
     }
 }
 
-/// The most bytes a page's image or video called `name` may have; `None` when
+/// The most bytes a page's image, video or sound called `name` may have; `None` when
 /// a page cannot show that kind of file.
 pub fn max_bytes_for_name(name: &str) -> Option<u64> {
     kind_for_name(name).map(max_bytes)
@@ -136,11 +136,27 @@ fn content_matches(extension: &str, head: &[u8]) -> bool {
         "jpg" | "jpeg" => head.starts_with(&[0xFF, 0xD8, 0xFF]),
         "gif" => head.starts_with(b"GIF87a") || head.starts_with(b"GIF89a"),
         "webp" => head.len() >= 12 && head.starts_with(b"RIFF") && &head[8..12] == b"WEBP",
-        "avif" | "heic" | "mp4" | "m4v" | "mov" => {
+        "avif" | "heic" | "mp4" | "m4v" | "mov" | "m4a" => {
             ftyp || (extension == "mov"
                 && head.len() >= 8
                 && matches!(&head[4..8], b"moov" | b"wide" | b"mdat" | b"free"))
         }
+        // An MPEG frame starts with eleven set bits; two bits on, its layer is
+        // 0 for AAC, 1 for layer three and 2 for layer two.
+        "mp3" | "aac" => {
+            let layer = head
+                .first_chunk::<2>()
+                .filter(|start| start[0] == 0xFF && start[1] & 0xE0 == 0xE0)
+                .map(|start| start[1] >> 1 & 0b11);
+            head.starts_with(b"ID3")
+                || match extension {
+                    "mp3" => matches!(layer, Some(1 | 2)),
+                    _ => layer == Some(0),
+                }
+        }
+        "wav" => head.len() >= 12 && head.starts_with(b"RIFF") && &head[8..12] == b"WAVE",
+        "flac" => head.starts_with(b"fLaC") || head.starts_with(b"ID3"),
+        "ogg" => head.starts_with(b"OggS"),
         "webm" => head.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]),
         "svg" => {
             let text = String::from_utf8_lossy(head);
@@ -352,5 +368,38 @@ mod tests {
             store_attachment(pages.path(), &webm).unwrap().kind,
             AttachmentKind::Video
         );
+    }
+
+    #[test]
+    fn accepts_sounds_by_what_they_hold() {
+        let source = tempfile::tempdir().unwrap();
+        let pages = tempfile::tempdir().unwrap();
+        let sounds: [(&str, &[u8]); 8] = [
+            ("tagged.mp3", b"ID3\x04\0\0"),
+            ("bare.mp3", &[0xFF, 0xFB, 0x90, 0x64]),
+            ("voice.m4a", b"\0\0\0\x18ftypM4A \0\0\0\0"),
+            ("lake.wav", b"RIFF\x24\0\0\0WAVEfmt "),
+            ("lake.flac", b"fLaC\0\0\0\x22"),
+            ("lake.ogg", b"OggS\0\x02"),
+            ("lake.aac", &[0xFF, 0xF1, 0x50, 0x80]),
+            ("LAKE.MP3", b"ID3\x03\0\0"),
+        ];
+        for (name, bytes) in sounds {
+            let file = write(source.path(), name, bytes);
+            let stored = store_attachment(pages.path(), &file).unwrap();
+            assert_eq!(stored.kind, AttachmentKind::Audio, "{name}");
+        }
+        for (name, bytes) in [
+            ("page.mp3", b"<html>not a sound".as_slice()),
+            ("utf16.mp3", b"\xFF\xFEh\0i\0"),
+            ("aac.mp3", &[0xFF, 0xF1, 0x50, 0x80]),
+            ("picture.wav", b"RIFF\x24\0\0\0WEBPVP8 "),
+        ] {
+            let file = write(source.path(), name, bytes);
+            assert!(
+                matches!(store_attachment(pages.path(), &file), Err(WenlanError::Validation(r)) if r == "attachment_content_mismatch"),
+                "{name}"
+            );
+        }
     }
 }
