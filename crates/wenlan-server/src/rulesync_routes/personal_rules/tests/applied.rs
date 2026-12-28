@@ -1800,6 +1800,86 @@ fn ux_chat_19_an_odd_line_never_breaks_the_saved_rules() {
     assert_eq!(shared(&f), before);
 }
 
+/// UX-CHAT-19: an AI tool sends the whole text back. What changed since it
+/// read the rules stays; where both touch the same rule, the person decides.
+#[test]
+fn ux_chat_19_a_change_made_on_older_rules_keeps_the_newer_ones() {
+    let f = adopted_fixture();
+    let first = shared(&f);
+    let first = first.trim_end();
+    ai_apply(&f, &ai_edit(&f, format!("{first}\n- A rule for all.\n")));
+    let read = shared(&f);
+    let rule = "- A rule for all.";
+    let reworded = read.replacen(rule, "- Another tool reworded this.", 1);
+    let try_send = |read: &str, text: String| {
+        super::super::build_plan_with_render(
+            &f.setup,
+            vec![wenlan_types::personal_rules::PersonalRuleEdit {
+                layer: wenlan_types::personal_rules::PersonalRuleLayer::Shared,
+                text,
+                remove: false,
+            }],
+            Some(read),
+            &crate::skill_grow::tfl(&[]),
+            Some("claude-code".into()),
+            None,
+            super::super::AlsoQuery { with_also: true },
+            &fixture_rule_renderer,
+        )
+    };
+    let send = |read: &str, text| try_send(read, text).unwrap();
+    // Two tools read the same rules, then each adds one.
+    for line in ["- From one tool.", "- From another tool."] {
+        let outcome = ai_apply(&f, &send(&read, format!("{read}{line}\n")));
+        assert!(
+            matches!(&outcome, applied::AiPlanOutcome::Applied { took_out, .. } if took_out.is_empty()),
+            "{outcome:?}"
+        );
+    }
+    let both = format!("{read}- From one tool.\n- From another tool.\n");
+    assert_eq!(shared(&f), both);
+    // The older text sent again as it was takes nothing out: it is refused.
+    let refused = try_send(&read, read.clone()).unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        wenlan_types::personal_rules::refusal::RULES_CHANGED_SINCE_READ
+    );
+
+    // A newer rule would land under the heading this edit adds: ask.
+    let first = shared(&f);
+    ai_apply(
+        &f,
+        &send(&first, format!("{first}\nNever push on Friday.\n")),
+    );
+    let now = shared(&f);
+    assert!(now.contains("Never push on Friday."), "{now}");
+    let plan = send(&first, format!("{first}## Testing\n- Run them all.\n"));
+    assert!(plan.base_conflict);
+    assert_eq!(
+        waits_because(&ai_apply(&f, &plan)),
+        "it would replace newer lines Wenlan has."
+    );
+    assert_eq!(shared(&f), now);
+    let both = now;
+
+    // The same rule reworded by both: the newer words are the person's to drop.
+    ai_apply(
+        &f,
+        &send(
+            &both,
+            both.replacen(rule, "- Another tool reworded this.", 1),
+        ),
+    );
+    let now = shared(&f);
+    let plan = send(&read, reworded.replacen("- Another tool", "- This tool", 1));
+    assert!(plan.base_conflict);
+    assert_eq!(
+        waits_because(&ai_apply(&f, &plan)),
+        "it would replace newer lines Wenlan has."
+    );
+    assert_eq!(shared(&f), now);
+}
+
 fn ai_edit(f: &Fixture, text: String) -> wenlan_types::personal_rules::PersonalRulePlan {
     super::propose(
         f,

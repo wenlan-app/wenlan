@@ -870,6 +870,8 @@ pub struct WenlanMcpServer {
     /// Stdio only: the working rules read once at start, put into the
     /// instructions so a tool with no rule file still follows them.
     startup_rules: Option<String>,
+    /// The shared working rules as this AI tool knows them (local stdio).
+    shared_rules_known: personal_rule_tools::SharedRulesKnown,
 }
 
 // ===== Parameter Structs =====
@@ -8800,6 +8802,7 @@ impl WenlanMcpServer {
             folder_space: None,
             team_library: None,
             startup_rules: None,
+            shared_rules_known: Default::default(),
         }
     }
 
@@ -10164,6 +10167,7 @@ impl WenlanMcpServer {
         Parameters(params): Parameters<ProposePersonalRulesParams>,
         extensions: rmcp::model::Extensions,
     ) -> Result<CallToolResult, McpError> {
+        let sent = personal_rule_tools::shared_text(&params);
         let mut result = self
             .propose_personal_rules_from(params, &extensions)
             .await?;
@@ -10181,6 +10185,9 @@ impl WenlanMcpServer {
             let applied = plan.applied
                 || matches!(answer, Some(Ok(message)) if message == rule_answer_tool::CHANGE_APPLIED
                     || message == rule_answer_tool::CHANGE_APPLIED_TEAM_LEFT);
+            if applied {
+                self.knows_shared_rules(sent);
+            }
             if let Some(answer) = answer {
                 let (Ok(words) | Err(words)) = answer;
                 tell_the_answer(&mut result, words, applied);

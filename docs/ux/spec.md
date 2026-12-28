@@ -1256,7 +1256,8 @@ and wait for evidence that people need them.
   when it is one line, because the rules under it would mean something else, and so
   does any line taken out when Wenlan cannot tell (tabs, two headings that read
   the same); a line with hidden
-  characters, also at a line's edge, a change that would replace newer lines, a text
+  characters, also at a line's edge, a change that would replace newer lines (rules that
+  changed since the tool read them stay, and two rules added in one place are both kept), a text
   the person undid or declined before, a tool's file that needs review first,
   a restore, an edit to page rules, a team's copies); a reworded line shows what it was
   ("was: …") in the result line; the old line is not kept as a line of the change,
@@ -1318,6 +1319,7 @@ and wait for evidence that people need them.
   `ux_mem_7_a_memory_too_long_for_the_box_is_not_asked_about`,
   `ux_chat_19_a_local_proposal_goes_on_by_itself_and_undo_puts_it_back`,
   `ux_chat_19_an_odd_line_never_breaks_the_saved_rules`,
+  `ux_chat_19_a_change_made_on_older_rules_keeps_the_newer_ones`,
   `ux_chat_19_what_needs_the_person_waits_and_says_why`,
   `ux_chat_19_a_few_lines_taken_out_go_on_and_are_told_with_undo`,
   `ux_chat_19_a_change_that_keeps_none_of_the_lines_waits`,

@@ -1506,35 +1506,57 @@ pub(super) async fn propose(
     let result = tokio::task::spawn_blocking(move || {
         let result = rendering_setup()
             .and_then(|setup| {
-                let mut plan = build_plan(
-                    &setup,
-                    keep_last_line_break(&setup, canonical_edits(request.edits)?)?,
-                    &generated,
-                    tool.clone(),
-                    None,
-                    also,
-                )?;
+                let edits = keep_last_line_break(&setup, canonical_edits(request.edits)?)?;
+                let build = || {
+                    build_plan(
+                        &setup,
+                        edits.clone(),
+                        request.shared_read.as_deref(),
+                        &generated,
+                        tool.clone(),
+                        None,
+                        also,
+                    )
+                };
                 let mut shared = (None, None);
                 if by_ai {
-                    let session = RenderSession::new(&setup.binary);
                     shared.0 = shared_now(&setup);
-                    let outcome = setup
-                        .apply_ai_plan_blocking(
-                            &plan,
-                            tool.as_deref(),
-                            &generated,
-                            &|name, text| setup.render_member_rule(&session, name, text),
-                        )
-                        .inspect_err(|_| {
-                            // Without its answer to the tool the card would wait unseen.
-                            if let Err(error) = discard_plan(&setup, &plan.id) {
-                                tracing::warn!(%error, "[rules] could not withdraw an unanswered AI change");
-                            }
-                        })?;
+                }
+                let mut plan = build()?;
+                if by_ai {
+                    let session = RenderSession::new(&setup.binary);
+                    let apply = |plan: &PersonalRulePlan| {
+                        setup
+                            .apply_ai_plan_blocking(
+                                plan,
+                                tool.as_deref(),
+                                &generated,
+                                &|name, text| setup.render_member_rule(&session, name, text),
+                            )
+                            .inspect_err(|_| {
+                                // Without its answer to the tool the card would wait unseen.
+                                if let Err(error) = discard_plan(&setup, &plan.id) {
+                                    tracing::warn!(%error, "[rules] could not withdraw an unanswered AI change");
+                                }
+                            })
+                    };
+                    let mut outcome = apply(&plan);
+                    // Another tool's change landed in between: go onto that text.
+                    if outcome.is_err()
+                        && request.shared_read.is_some()
+                        && shared_now(&setup) != shared.0
+                    {
+                        plan = build()?;
+                        outcome = apply(&plan);
+                    }
+                    let outcome = outcome?;
                     plan.told = Some(outcome.told());
                     if let applied::AiPlanOutcome::Applied { id, .. } = &outcome {
                         plan.applied = true;
                         plan.undo_code = Some(wenlan_types::undo::undo_code("rules", id, 0));
+                        if plan.base_changed {
+                            plan.told = plan.told.map(|told| format!("{told} {KEPT_NEWER}"));
+                        }
                     }
                     shared.1 = shared_now(&setup);
                 }
@@ -2091,7 +2113,7 @@ pub(crate) async fn propose_shared_line(
             remove: false,
         }];
         let also = AlsoQuery { with_also: true };
-        Ok(build_plan(&setup, edits, &generated, tool, None, also)?.id)
+        Ok(build_plan(&setup, edits, None, &generated, tool, None, also)?.id)
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?
@@ -2389,7 +2411,7 @@ pub(super) async fn propose_restore(
         let manifest = setup.load_if_present()?.unwrap_or_else(empty_manifest);
         let version = read_version(&setup, &manifest, &id)?;
         let edits = restore_edits(&manifest, &version)?;
-        build_plan(&setup, edits, &generated, tool, Some(version), also)
+        build_plan(&setup, edits, None, &generated, tool, Some(version), also)
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?
@@ -2445,6 +2467,7 @@ fn perform_bring_in_undo(
     let plan = build_plan_with_render(
         setup,
         edits,
+        None,
         generated,
         None,
         Some(version),
@@ -2659,6 +2682,7 @@ fn drop_offers_like(plans: &mut BTreeMap<String, HeldPlan>, pages: &PagePlan, ke
 fn build_plan(
     setup: &Setup,
     edits: Vec<PersonalRuleEdit>,
+    shared_read: Option<&str>,
     generated: &crate::skill_grow::ToolFileLines,
     proposer: Option<String>,
     restore: Option<PersonalRuleVersion>,
@@ -2666,12 +2690,95 @@ fn build_plan(
 ) -> Result<PersonalRulePlan> {
     let session = RenderSession::new(&setup.binary);
     let render = |tool: &str, text: &str| setup.render_member_rule(&session, tool, text);
-    build_plan_with_render(setup, edits, generated, proposer, restore, also, &render)
+    build_plan_with_render(
+        setup,
+        edits,
+        shared_read,
+        generated,
+        proposer,
+        restore,
+        also,
+        &render,
+    )
 }
 
+/// Said to an AI tool whose edit went onto rules it had not all read.
+const KEPT_NEWER: &str = "Other rules changed since you read them and stayed as they are. Call read_personal_rules before your next change.";
+
+/// What became of an AI tool's edit of rules that changed since it read them.
+#[derive(Default)]
+struct Onto {
+    /// Its text was older than today's.
+    changed: bool,
+    /// Its edit and the newer lines touch the same place.
+    conflict: bool,
+}
+
+/// An AI tool sends the whole text back, so one that read the shared rules
+/// before another change would take that change out unseen. Its edit goes onto
+/// today's text instead. Where both touch the same lines its text stays as
+/// sent: only the person may replace newer lines.
+fn onto_todays_rules(today: &str, read: &str, edits: &mut Vec<PersonalRuleEdit>) -> Result<Onto> {
+    let lines = |text: &str| {
+        let text = text.replace("\r\n", "\n");
+        match text.trim_end_matches('\n') {
+            "" => String::new(),
+            text => format!("{text}\n"),
+        }
+    };
+    let (now, read) = (lines(today), lines(read));
+    let Some(at) = edits
+        .iter()
+        .position(|edit| edit.layer == PersonalRuleLayer::Shared && now != read)
+    else {
+        return Ok(Onto::default());
+    };
+    let sent = lines(&edits[at].text);
+    // A line that would land under another heading says something else.
+    let placed = |merged: &String| {
+        use wenlan_types::personal_rules::keeps_places;
+        *merged == now || keeps_places(&now, merged) && keeps_places(&sent, merged)
+    };
+    let Some(mut merged) =
+        wenlan_core::shared_space::merge::merge3_rules(&read, &now, &sent).filter(placed)
+    else {
+        return Ok(Onto {
+            changed: true,
+            conflict: true,
+        });
+    };
+    let changed = merged != sent;
+    if merged == now {
+        // Nothing of it is left: any other layer in the same change goes on.
+        ensure!(
+            edits.len() > 1,
+            wenlan_types::personal_rules::refusal::RULES_CHANGED_SINCE_READ
+        );
+        edits.remove(at);
+        return Ok(Onto {
+            changed,
+            conflict: false,
+        });
+    }
+    // Written the way today's text is.
+    if !today.is_empty() && !today.ends_with('\n') {
+        merged.truncate(merged.trim_end_matches('\n').len());
+    }
+    if today.contains("\r\n") {
+        merged = merged.replace('\n', "\r\n");
+    }
+    edits[at].text = merged;
+    Ok(Onto {
+        changed,
+        conflict: false,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
 fn build_plan_with_render(
     setup: &Setup,
-    edits: Vec<PersonalRuleEdit>,
+    mut edits: Vec<PersonalRuleEdit>,
+    shared_read: Option<&str>,
     generated: &crate::skill_grow::ToolFileLines,
     proposer: Option<String>,
     restore: Option<PersonalRuleVersion>,
@@ -2680,6 +2787,10 @@ fn build_plan_with_render(
 ) -> Result<PersonalRulePlan> {
     let _lock = setup.lock_quick()?;
     let manifest = setup.load_if_present()?.unwrap_or_else(empty_manifest);
+    let onto = match shared_read {
+        Some(read) => onto_todays_rules(&manifest.master.shared, read, &mut edits)?,
+        None => Onto::default(),
+    };
     let prepare = |skip_also| {
         setup.prepare_plan(
             &manifest,
@@ -2695,7 +2806,9 @@ fn build_plan_with_render(
             render,
         )
     };
-    let prepared = prepare(false)?;
+    let mut prepared = prepare(false)?;
+    prepared.plan.base_changed = onto.changed;
+    prepared.plan.base_conflict = onto.conflict;
     // A client that does not show the steps is refused as it was before
     // them, and no card is left that it could never apply.
     if !also.with_also && prepared.plan.needs_steps {
