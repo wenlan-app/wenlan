@@ -907,7 +907,7 @@ async fn ux_chat_23_each_waiting_change_is_asked_and_answered_on_its_own() {
     );
     // The box would cut a skill, so it is counted and not asked about.
     assert!(
-        said.contains("1 change still waits that can't be shown whole here."),
+        said.contains("1 more change still waits that can't be shown whole here."),
         "{said}"
     );
     daemon.verify().await;
@@ -953,8 +953,13 @@ async fn ux_chat_23_closing_the_box_asks_nothing_more() {
         go_through_waiting(&daemon, json!({}), vec![json!({"action": "cancel"})]).await;
     assert_eq!(shown.len(), 1);
     let said = text_of(&reply);
+    // Asking again opens two boxes; the skill has none, so it is told apart.
     assert!(
-        said.contains("3 changes still wait for the person's yes."),
+        said.contains("2 changes still wait for the person's yes."),
+        "{said}"
+    );
+    assert!(
+        said.contains("1 more change still waits that can't be shown whole here."),
         "{said}"
     );
     daemon.verify().await;
@@ -1061,7 +1066,7 @@ async fn ux_chat_23_a_waiting_review_is_never_left_out() {
     let (reply, _) =
         go_through_waiting(&daemon, json!({}), vec![json!({"action": "cancel"})]).await;
     let said = text_of(&reply);
-    assert!(said.contains("3 changes still wait"), "{said}");
+    assert!(said.contains("2 changes still wait"), "{said}");
     assert!(said.contains("2 rule questions wait."), "{said}");
     let (mut client, _, _task) = McpTestClient::connect(server(daemon.uri()), client_info()).await;
     let said = text_of(&client.call_tool(ASK_TOOL_NAME, json!({})).await);

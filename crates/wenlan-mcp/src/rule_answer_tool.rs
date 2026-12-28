@@ -481,11 +481,16 @@ fn still_waiting(count: usize) -> String {
     )
 }
 
-fn cannot_ask_here(count: usize) -> String {
+/// `besides` the changes the reply already spoke of.
+fn cannot_ask_here(count: usize, besides: bool) -> String {
+    let waits = match (besides, count) {
+        (false, _) => waits(count),
+        (true, 1) => "1 more change still waits".to_string(),
+        (true, _) => format!("{count} more changes still wait"),
+    };
     format!(
-        "{} that can't be shown whole here. {ONLY_YOU} Answer on the Rules or Skills \
-         screen in the Wenlan app or in a terminal with `wenlan rules review`.",
-        waits(count)
+        "{waits} that can't be shown whole here. {ONLY_YOU} Answer on the Rules or Skills \
+         screen in the Wenlan app or in a terminal with `wenlan rules review`."
     )
 }
 
@@ -838,7 +843,7 @@ impl WenlanMcpServer {
             .into_iter()
             .partition(|one| one.fits_the_box(&this_tool));
         let total = askable.len();
-        let mut open = total + unshown.len();
+        let mut open = total;
         let (mut said, mut any_done, mut any_refused) = (Vec::new(), false, false);
         for (at, one) in askable.iter().enumerate() {
             let turn = Turn { nth: at + 1, total };
@@ -869,6 +874,10 @@ impl WenlanMcpServer {
                 if open > 1 {
                     said.push(still_waiting(open));
                 }
+                // Apart from those above: asking again would not show these.
+                if !unshown.is_empty() {
+                    said.push(cannot_ask_here(unshown.len(), true));
+                }
                 if unchecked {
                     said.push(SKILLS_UNCHECKED.to_string());
                 }
@@ -879,7 +888,7 @@ impl WenlanMcpServer {
             }
         }
         if !unshown.is_empty() {
-            said.push(cannot_ask_here(unshown.len()));
+            said.push(cannot_ask_here(unshown.len(), !said.is_empty()));
         }
         if unchecked {
             said.push(SKILLS_UNCHECKED.to_string());

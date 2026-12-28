@@ -1420,7 +1420,8 @@ and wait for evidence that people need them.
   UX-CHAT-17, 19, 20 or 21 shows and is answered on its own; there is no
   answer for all. The person picks "Yes" in the box, which starts on "Not
   now", and what the box would cut is not asked there (UX-CHAT-19). A no goes on to the next; closing the box
-  stops, and the AI tool says how many still wait, rule-file reviews included.
+  stops, and the AI tool says how many still wait, rule-file reviews included,
+  with those the box can't show told apart from those it can ask about again.
   Only the first review is asked about; the rest are counted. A yes Wenlan
   could not carry out for now says so and where to answer. A change the box can't show
   whole is counted, and the AI tool says it waits on the Rules or Skills screen and in
