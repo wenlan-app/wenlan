@@ -43,7 +43,9 @@ through `write_page`; the claim's `write` or `attach` action is the guarded
 write path. Respect existing page identity and don't create a duplicate when
 the claim identifies a matching page.
 
-When sources were attached, call `steep(action="list", space=...)` again:
+If you were told to work without helpers, stop here: a page that got sources
+waits for the next steep. Otherwise, when
+sources were attached, call `steep(action="list", space=...)` again:
 those pages were not waiting in the initial worklist. Load
 [refresh-pages.md](refresh-pages.md) even when the initial `total` was zero,
 and process relevant pages in the fresh worklist, retaining the goal's scope
