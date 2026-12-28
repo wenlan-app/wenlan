@@ -87,7 +87,7 @@ impl MemoryDB {
                          WHERE m.source = 'memory' AND m.pending_revision = 0
                      )
                      SELECT id, old FROM newer
-                     WHERE old IS NOT NULL AND id NOT IN (SELECT value FROM json_each(?1))
+                     WHERE old IS NOT NULL
                      ORDER BY id",
                     libsql::params![serde_json::to_string(ids)?],
                 )
@@ -112,7 +112,7 @@ impl MemoryDB {
                 at = old;
             }
         }
-        facts.retain(|fact| !replaced.contains(&fact.source_id));
+        facts.retain(|fact| !replaced.contains(&fact.source_id) && !ids.contains(&fact.source_id));
         facts.sort_by(|a, b| a.source_id.cmp(&b.source_id));
         Ok(facts)
     }
