@@ -343,7 +343,7 @@ pub async fn handle_steep_commit(
     };
     let next_step = match done.outcome {
         "review_card" => "The page did not change: the revision card waits for the person. Continue with the next waiting page of your list; call steep with action \"list\" only when you have none.",
-        "judged" => "If something is still stale or not checked, claim this page again. Otherwise continue with the next waiting page of your list.",
+        "judged" => "If your answers settled something and more is still stale or not checked, claim this page again. Otherwise continue with the next waiting page of your list.",
         _ => "Continue with the next waiting page of your list; call steep with action \"list\" only when you have none.",
     };
     Ok(Json(SteepCommitResponse {

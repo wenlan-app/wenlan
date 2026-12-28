@@ -141,7 +141,8 @@ material establishes them; otherwise unknown. A deleted post remains deleted;
 a plan stays planned until verified as executed.
 
 Before reporting, if this run captured, replaced or attached any source,
-make one final check: call `steep(action="list", limit=100, space=...)` again after the last such
+make one final check:
+call `steep(action="list", limit=100, space=...)` again after the last such
 change (a child operation's equally fresh list counts). Handle or report
 newly relevant waiting pages within the remaining run budget; leave unrelated
 work alone. The initial worklist cannot establish the final waiting state.

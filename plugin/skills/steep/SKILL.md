@@ -31,8 +31,8 @@ approval rule.
 Every tool you load and every page you open stays in the conversation and is
 paid for again on each reply. If your tool loads tool descriptions on
 request, load `steep` first, and any other tool only when a step calls for it.
-Read references and make all `claim_new` calls in one reply, then finish
-those claims one at a time, so that each write can link the pages written
+Read references together in one reply. Make all `claim_new` calls together in
+a later one, then finish those claims one at a time, so that each write can link the pages written
 before it. Claim pages to refresh one at a time.
 
 For an explicit reorganization goal with no named Space, skip the project
