@@ -176,10 +176,13 @@ describe("NoteReviewNotice", () => {
     expect(onUpdateFromSources).toHaveBeenCalledOnce();
   });
 
-  it("UX-HAND-12: a page only an AI tool can update says so, and is not called failed", async () => {
+  it.each([
+    { stale_reason: "source_updated", refresh_blocked_reason: "waits_for_ai_tool" },
+    { stale_reason: "source_removed" },
+  ])("UX-HAND-12: a page only an AI tool can update says so, and is not called failed", async (stale) => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
     render(<QueryClientProvider client={client}><NoteReviewNotice
-      page={{ ...basePage, stale_reason: "source_updated", refresh_blocked_reason: "waits_for_ai_tool" }}
+      page={{ ...basePage, ...stale }}
       onReview={vi.fn()} onShowSources={vi.fn()}
       basis={{ actions: {} as never, onEditToConfirm: vi.fn(), onUpdateFromSources: vi.fn() }}
     /></QueryClientProvider>);

@@ -507,8 +507,24 @@ async fn ux_hand_12_update_from_sources_keeps_every_sentence() {
         assert!(!outcome.wrote && outcome.acknowledged, "{outcome:?}");
     }
 
-    // What a deleted memory said is still on the page: the mark stays.
+    // What a deleted memory said is still on the page: the mark stays, also
+    // when another source changes or joins later.
     db.set_page_stale("page_a", "source_removed").await.unwrap();
+    db.update_memory("old", "The banner says one brain, in white.")
+        .await
+        .unwrap();
+    save(
+        &db,
+        "three",
+        "The new banner is blue in print.",
+        "fact",
+        None,
+    )
+    .await;
+    db.link_page_source("page_a", "three", "steep_attach")
+        .await
+        .unwrap();
+    refresh(&db, NOTHING).await;
     let outcome = press(model()).await;
     assert!(!outcome.wrote && !outcome.acknowledged, "{outcome:?}");
     assert!(outcome.discard_reason.is_some());
@@ -516,6 +532,7 @@ async fn ux_hand_12_update_from_sources_keeps_every_sentence() {
     assert_eq!(after.stale_reason.as_deref(), Some("source_removed"));
 
     // While an AI tool or the background is at it, the press says so.
+    db.clear_page_staleness("page_a").await.unwrap();
     db.set_page_stale("page_a", "source_updated").await.unwrap();
     let _hold = crate::steep::hold_for_automatic(&db, "page_a").unwrap();
     let llm: Arc<dyn LlmProvider> = model();
