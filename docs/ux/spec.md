@@ -6011,7 +6011,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   shared ones, the ones for one tool, the ones read when needed, and what they
   took back. A change on one computer reaches the other's AI tools by itself,
   only where Wenlan writes their rules. When both sides changed, both changes
-  stay. While a text of rules holds what looks like a key or hidden characters,
+  stay. When the two sides keep a rule to different AI tools, each computer
+  keeps its own until the person makes them the same, so a sync never gives a
+  rule to more AI tools. While a text of rules holds what looks like a key or hidden characters,
   that text is not sent or taken, and a computer that suddenly has no rules
   deletes none elsewhere.
   原文：「Yes, but I mean, pages/skills/rules, if they sync the gdrive, how is it different than wenlan's account」（2026-12-27 16:44Z）；「We'll still need to handle the integration of accounts and metadata and logic beyond pages/memories/and all the data」（2026-12-27 16:59Z）
