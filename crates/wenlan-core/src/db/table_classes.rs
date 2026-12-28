@@ -139,6 +139,8 @@ pub const TABLE_CLASSES: &[(&str, TableClass)] = {
         ("memories_vec_idx_shadow", Cache),
         ("memory_enrichment_summary", Cache),
         ("conversation_labels", Cache),
+        // How the originals named by material cards looked on this computer.
+        ("page_files", Cache),
         ("thing_lines", Cache),
         // The latest nightly trust scan; the next scan writes it again.
         ("trust_scan_reports", Cache),

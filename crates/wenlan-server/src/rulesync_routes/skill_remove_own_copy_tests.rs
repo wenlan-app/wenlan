@@ -58,6 +58,33 @@ fn remove_saved(f: &Fixture) -> Vec<String> {
     sync_removed_skill_in(&f.setup, NAME, fixture_skill_renderer, || auto_share(f)).unwrap()
 }
 
+#[test]
+fn removed_saved_skill_can_be_saved_again() {
+    let f = three_tools();
+    f.adopt_from_plan();
+    write_own(&f, ".claude");
+    assert!(f.sync_with("").blocked.is_empty());
+    let (shared, _) =
+        rulesync_registry::share_tool_skills(&f.setup, vec![NAME.into()], fixture_skill_renderer);
+    assert_eq!(shared.imported, [NAME], "{shared:?}");
+    assert!(f.sync_with("").blocked.is_empty());
+    assert!(copy(&f, ".agents").join("SKILL.md").is_file());
+    remove_saved(&f);
+    let manifest = f.setup.load().unwrap().unwrap();
+    let folder = Path::new(".agents/skills/spec");
+    assert!(!copy(&f, ".agents").exists());
+    assert!(!manifest.backup.keys().any(|p| p.starts_with(folder)));
+    assert!(!manifest.delivered.keys().any(|p| p.starts_with(folder)));
+    // Editing the kept original makes it a new tool skill to share again.
+    f.write(".claude/skills/spec/SKILL.md", &format!("{OWN}\nAgain.\n"));
+    assert!(f.sync_with("").blocked.is_empty());
+    let (result, elsewhere) =
+        rulesync_registry::share_tool_skills(&f.setup, vec![NAME.into()], fixture_skill_renderer);
+    let (shared, _) = share_held_skills(&f.setup, result, elsewhere, &fixture_skill_renderer);
+    assert_eq!(shared.imported, [NAME], "{shared:?}");
+    assert!(copy(&f, ".agents").join("SKILL.md").is_file());
+}
+
 /// Tools whose folder has the skill.
 fn in_tools(f: &Fixture) -> Vec<&'static str> {
     [".claude", ".agents", ".cursor"]

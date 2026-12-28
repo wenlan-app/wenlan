@@ -487,6 +487,8 @@ jobs:
               - 'scripts/check-agents-budget.test.py'
               - 'scripts/pr_body_check.py'
               - 'scripts/pr_body_check.test.py'
+              - 'scripts/person_agent_check.py'
+              - 'scripts/person_agent_check.test.py'
               - 'scripts/pr_open_overlaps.py'
               - 'scripts/pr_open_overlaps.test.py'
               - 'scripts/release_files_check.py'
@@ -539,6 +541,8 @@ jobs:
               - '.github/workflows/ci.yml'
               - 'scripts/ci_test_plan.test.py'
             macos:
+              # Material cards must not download a file that is only in a cloud drive.
+              - 'crates/wenlan-core/src/page_files.rs'
               # The offline preview uses Unix mode 0700 for its private notes and rollback.
               - 'crates/wenlan-core/examples/preview-page-files.rs'
               # The daily backup keeps its folder private and swaps files per platform.
@@ -759,6 +763,8 @@ jobs:
               - '.github/workflows/ci.yml'
               - '.github/workflows/release.yml'
             windows:
+              # Material cards must not download a file that is only in a cloud drive.
+              - 'crates/wenlan-core/src/page_files.rs'
               # Exercise the non-Unix path of the private page-file preview.
               - 'crates/wenlan-core/examples/preview-page-files.rs'
               # The daily backup keeps its folder private and swaps files per platform.
@@ -3376,6 +3382,7 @@ jobs:
       - name: PR description check
         run: |
           python3 scripts/pr_body_check.test.py
+          python3 scripts/person_agent_check.test.py
           python3 scripts/pr_open_overlaps.test.py
       - name: Release-please files check
         run: python3 scripts/release_files_check.test.py
@@ -3557,6 +3564,10 @@ jobs:
         run: |
           gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}/files?per_page=100" --paginate --slurp > "$RUNNER_TEMP/pr-files.json"
           python3 scripts/release_files_check.py "$RUNNER_TEMP/pr-files.json"
+      - name: Each step left to a person has a reason
+        if: github.event_name == 'pull_request' && github.event.pull_request.number >= 2115 && !startsWith(github.head_ref, 'release-please--') && !startsWith(github.head_ref, 'dependabot/')
+        # Older PRs keep their descriptions. Reads the two files the steps above saved.
+        run: python3 scripts/person_agent_check.py "$RUNNER_TEMP/pr-body.md" "$RUNNER_TEMP/pr-files.json"
       # Runs here, not in `docs`, because a stray root file matches no path filter.
       - name: Nothing new sits in the repository root
         if: github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release-please--') && !startsWith(github.head_ref, 'dependabot/')

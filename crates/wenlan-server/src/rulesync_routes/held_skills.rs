@@ -1392,7 +1392,8 @@ pub(super) fn held_for_team_in(setup: &Setup, registry: &Path) -> anyhow::Result
                     .any(|record| record.name == *name && record.targets.contains(target.id))
                     || manifest.as_ref().is_some_and(|manifest| {
                         super::path_blocked(&manifest.unmanaged_skills, &folder)
-                            || super::share::owned_by_setup(root, manifest, &folder).unwrap_or(true)
+                            || super::share::owned_by_setup(root, manifest, &folder, true)
+                                .unwrap_or(true)
                     })
             };
             let (other, apart) = match root.read(&folder, false) {

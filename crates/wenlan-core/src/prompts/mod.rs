@@ -26,7 +26,7 @@ pub struct PromptRegistry {
     pub extract_structured_fields: String, // template with {memory_type}, {fields_json}, {required}, {optional}
     pub correct_memory: String,            // template with {original}, {correction}
     pub distill_page: String,
-    pub update_page: String,
+    pub add_to_page: String,
     pub annotate_citations: String,
     pub refine_clusters: String,
     pub compress_context: String,
@@ -58,7 +58,7 @@ impl Default for PromptRegistry {
             extract_structured_fields: defaults::EXTRACT_STRUCTURED_FIELDS.to_string(),
             correct_memory: defaults::CORRECT_MEMORY.to_string(),
             distill_page: defaults::DISTILL_PAGE.to_string(),
-            update_page: defaults::UPDATE_PAGE.to_string(),
+            add_to_page: defaults::ADD_TO_PAGE.to_string(),
             annotate_citations: defaults::ANNOTATE_CITATIONS.to_string(),
             refine_clusters: defaults::REFINE_CLUSTERS.to_string(),
             compress_context: defaults::COMPRESS_CONTEXT.to_string(),
@@ -98,7 +98,7 @@ impl PromptRegistry {
             ),
             ("correct_memory", &mut reg.correct_memory),
             ("distill_page", &mut reg.distill_page),
-            ("update_page", &mut reg.update_page),
+            ("add_to_page", &mut reg.add_to_page),
             ("annotate_citations", &mut reg.annotate_citations),
             ("refine_clusters", &mut reg.refine_clusters),
             ("compress_context", &mut reg.compress_context),
@@ -108,10 +108,7 @@ impl PromptRegistry {
         // Legacy filename fallbacks for the Phase 0 (Page) taxonomy refactor.
         // Existing user prompt overrides are likely still under the old names;
         // load them if the new-name file is absent. Drop in next minor release.
-        const LEGACY_ALIASES: &[(&str, &[&str])] = &[
-            ("distill_page", &["distill_concept"]),
-            ("update_page", &["update_concept"]),
-        ];
+        const LEGACY_ALIASES: &[(&str, &[&str])] = &[("distill_page", &["distill_concept"])];
         for (name, value) in fields {
             let canonical = override_dir.join(format!("{name}.txt"));
             let mut loaded = false;
@@ -189,7 +186,7 @@ mod tests {
         assert!(!reg.extract_structured_fields.is_empty());
         assert!(!reg.correct_memory.is_empty());
         assert!(!reg.distill_page.is_empty());
-        assert!(!reg.update_page.is_empty());
+        assert!(!reg.add_to_page.is_empty());
         assert!(!reg.annotate_citations.is_empty());
         assert!(!reg.compress_context.is_empty());
         assert!(!reg.code_basis_recheck.is_empty());

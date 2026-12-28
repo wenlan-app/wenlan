@@ -74,6 +74,7 @@ mod page_basis;
 pub mod page_chunks;
 mod page_drafts;
 pub mod page_export;
+mod page_files;
 pub mod page_history_actor;
 pub mod page_looks;
 pub mod page_map;
@@ -1937,6 +1938,7 @@ pub const EMBEDDING_DIM: usize = 768;
 /// Migration 160 adds `memory_entities.writer` / `created_at` and
 /// `memory_topic_changes` (db/topic_filing.rs).
 /// Migration 161 adds `entity_alias_sources` (db/entity_alias_sources.rs).
+/// Migration 178 adds `page_files` (db/page_files.rs).
 ///
 /// This constant is also the **downgrade barrier**. `run_migrations` refuses
 /// to open a database whose `user_version` exceeds it, so a build that
@@ -1944,7 +1946,7 @@ pub const EMBEDDING_DIM: usize = 768;
 /// `entities` table, skip every `version < N` branch, and quietly operate
 /// against a schema it cannot see. Refusing to open is recoverable; writing is
 /// not.
-pub const SCHEMA_VERSION: u32 = 177;
+pub const SCHEMA_VERSION: u32 = 178;
 
 /// Largest `memories` table a whole-library search compares row by row.
 const EXACT_VECTOR_SCAN_ROWS: i64 = 30_000;
@@ -11636,6 +11638,12 @@ impl MemoryDB {
             }
             if version < 177 {
                 self.migrate_177_deletion_records(version).await?;
+            }
+            if ceiling < 178 {
+                return Ok(());
+            }
+            if version < 178 {
+                self.migrate_178_page_files(version).await?;
             }
         }
 
@@ -35624,6 +35632,12 @@ impl MemoryDB {
         code_basis::retarget_code_basis(conn, old_page_id, new_page_id)
             .await
             .map_err(|e| WenlanError::VectorDb(format!("rebind SOURCE Page code basis: {e}")))?;
+        page_files::carry_into_survivor(conn, old_page_id, new_page_id)
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("rebind SOURCE Page files: {e}")))?;
+        page_files::delete_for_page(conn, old_page_id)
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("rebind SOURCE Page files: {e}")))?;
         // The renamed page is a new generation; the old one's stored copies go.
         page_export::purge_on(conn, old_page_id).await?;
         conn.execute(
@@ -57975,10 +57989,14 @@ impl MemoryDB {
             .await
             .map_err(|e| WenlanError::VectorDb(format!("update_page_content begin: {e}")))?;
 
-        // A person's own edit, a renamed link and a Fix now read no sources, so
-        // a page that waits for one still does, as it did before.
+        // A person's own edit, a renamed link, a Fix now and a new memory added
+        // to the page read none of its older sources, so a page that waits for
+        // one still does, as it did before.
         let keeps_waiting = basis.person_fix
-            || matches!(link_reason, "manual_edit" | "fs_edit" | "link_rename")
+            || matches!(
+                link_reason,
+                "manual_edit" | "fs_edit" | "link_rename" | "page_growth"
+            )
             || link_reason.starts_with("shared_person:");
         // Selection loss can arrive after the Page ownership gate without
         // changing its version. Recheck the durable review fact in this
@@ -60076,6 +60094,9 @@ impl MemoryDB {
             code_basis::carry_code_basis_into_survivor(&conn, absorbed_id, survivor_id)
                 .await
                 .map_err(|e| WenlanError::VectorDb(format!("accept_page_merge code basis: {e}")))?;
+            page_files::carry_into_survivor(&conn, absorbed_id, survivor_id)
+                .await
+                .map_err(|e| WenlanError::VectorDb(format!("accept_page_merge files: {e}")))?;
 
             let absorbed_title_key = absorbed.title.to_lowercase();
             // Dual-write (G6 Stage 0): the repoint below moves inbound and
@@ -60531,6 +60552,9 @@ impl MemoryDB {
             code_basis::delete_code_basis_for_page(&conn, id)
                 .await
                 .map_err(|e| WenlanError::VectorDb(format!("delete_page code basis: {e}")))?;
+            page_files::delete_for_page(&conn, id)
+                .await
+                .map_err(|e| WenlanError::VectorDb(format!("delete_page files: {e}")))?;
             // `page_maps.page_id` references `pages(id)` without ON DELETE
             // CASCADE, so a page whose map was ever opened fails the FK check
             // below. Its nodes and edges cascade from the map row.

@@ -279,8 +279,10 @@ pub async fn run_page_growth_slice(
         return terminal_no_match(db, &input.source_id, input.version).await;
     }
 
-    // Growing it would rewrite the whole page.
-    if crate::contradiction_fix::waits_for_an_ai_tool(db, &page, llm.as_ref()).await? {
+    // A page that still says what a decision replaced is corrected first.
+    if crate::contradiction_fix::waits_for_an_ai_tool(db, &page, llm.as_ref()).await?
+        || crate::contradiction_fix::waits_for_this_memory(db, &page, &input.source_id).await?
+    {
         return terminal_no_match(db, &input.source_id, input.version).await;
     }
 
@@ -296,8 +298,7 @@ pub async fn run_page_growth_slice(
             ..Default::default()
         });
     }
-    let clean_current = crate::citations::strip_markers(&page.content);
-    let Some(numbered) = growth_sources(
+    let Some(source) = growth_source(
         db,
         &page,
         &input.source_id,
@@ -320,10 +321,7 @@ pub async fn run_page_growth_slice(
         }
         return terminal_no_match(db, &input.source_id, input.version).await;
     };
-    if numbered
-        .last()
-        .is_none_or(|source| source.locator != input.source_id)
-    {
+    let Some(source) = source else {
         let committed = record_stage_failure(
             db,
             &input.source_id,
@@ -340,7 +338,7 @@ pub async fn run_page_growth_slice(
             committed,
             llm_calls: 0,
         });
-    }
+    };
     if db.get_page_source_revision(&page.id).await? != expected_source_revision {
         return Ok(PageGrowthSliceReport {
             selected: true,
@@ -350,23 +348,15 @@ pub async fn run_page_growth_slice(
             llm_calls: 0,
         });
     }
-    let numbered = pick_growth_sources(numbered, &input.content);
-    let existing_sources = &numbered[..numbered.len() - 1];
-    let user_prompt = format!(
-        "## Current Concept\n{}\n\n## Numbered Sources\n{}\n\n## New Memory\n[{}] {}",
-        clean_current,
-        crate::citations::build_numbered_block(existing_sources),
-        numbered.len(),
-        input.content,
-    );
+    let user_prompt = growth_prompt(&page, &input.content);
 
     let response = match llm
         .generate(crate::llm_provider::LlmRequest {
-            system_prompt: Some(prompts.update_page.clone()),
+            system_prompt: Some(prompts.add_to_page.clone()),
             user_prompt,
             max_tokens: PAGE_GROWTH_MAX_TOKENS,
             temperature: 0.1,
-            label: Some("update_page".to_string()),
+            label: Some("add_to_page".to_string()),
             timeout_secs: Some(PAGE_GROWTH_TIMEOUT_SECS),
         })
         .await
@@ -402,79 +392,23 @@ pub async fn run_page_growth_slice(
             ..Default::default()
         });
     }
-    let updated = crate::llm_provider::strip_think_tags(&response);
-    let updated = updated.trim();
-    if updated.is_empty() {
-        let committed = record_stage_failure(
-            db,
-            &input.source_id,
-            "page_growth",
-            input.prior_attempts,
-            input.version,
-            "page growth output was empty",
-        )
-        .await?;
-        return Ok(PageGrowthSliceReport {
-            selected: true,
-            matched: true,
-            terminal_no_match: false,
-            committed,
-            llm_calls: 1,
-        });
-    }
-
-    let (updated_body, citations, stats) =
-        crate::citations::process_citation_output(updated, &numbered);
-    if stats.insufficient_support() {
-        let committed = record_stage_failure(
-            db,
-            &input.source_id,
-            "page_growth",
-            input.prior_attempts,
-            input.version,
-            &format!(
-                "page growth citation verification failed ({})",
-                stats.summary()
-            ),
-        )
-        .await?;
-        return Ok(PageGrowthSliceReport {
-            selected: true,
-            matched: true,
-            terminal_no_match: false,
-            committed,
-            llm_calls: 1,
-        });
-    }
-    if looks_cut_off(&updated_body) {
-        let committed = record_stage_failure(
-            db,
-            &input.source_id,
-            "page_growth",
-            input.prior_attempts,
-            input.version,
-            "page growth output stops mid-sentence",
-        )
-        .await?;
-        return Ok(PageGrowthSliceReport {
-            selected: true,
-            matched: true,
-            terminal_no_match: false,
-            committed,
-            llm_calls: 1,
-        });
-    }
-    {
-        let threshold = page_growth_shrink_threshold();
-        let reference = page_growth_reference_len(db, &page).await;
-        if !page_growth_keeps_enough(reference, &updated_body, threshold) {
+    let (content, citations) = match crate::page_addition::add_to_page(&page, &source, &response) {
+        crate::page_addition::Addition::Adds { content, citations } => (content, citations),
+        crate::page_addition::Addition::Nothing => {
+            return Ok(PageGrowthSliceReport {
+                matched: true,
+                llm_calls: 1,
+                ..terminal_no_match(db, &input.source_id, input.version).await?
+            });
+        }
+        crate::page_addition::Addition::Refused(why) => {
             let committed = record_stage_failure(
                 db,
                 &input.source_id,
                 "page_growth",
                 input.prior_attempts,
                 input.version,
-                "page growth shrink guard rejected output",
+                &format!("page growth: {why}"),
             )
             .await?;
             return Ok(PageGrowthSliceReport {
@@ -485,18 +419,17 @@ pub async fn run_page_growth_slice(
                 llm_calls: 1,
             });
         }
-    }
+    };
 
     let mut source_ids = page.source_memory_ids.clone();
     if !source_ids.contains(&input.source_id) {
         source_ids.push(input.source_id.clone());
     }
-    let citations_json = serde_json::to_string(&citations).unwrap_or_else(|_| "[]".to_string());
     let write = crate::post_write::update_page_growth_at_versions(
         db,
         &page.id,
         UpdatePageRequest {
-            content: updated_body,
+            content,
             source_memory_ids: source_ids,
             expected_version: None,
             caller_id: None,
@@ -507,7 +440,7 @@ pub async fn run_page_growth_slice(
         &input.source_id,
         input.version,
         knowledge_path,
-        Some((citations_json, stats.summary())),
+        citations,
     )
     .await?;
     if write.wrote {
@@ -962,119 +895,19 @@ pub(crate) async fn enrich_title(
 
 /// The smallest share of a page's length a page-growth rewrite may keep.
 ///
-/// Page growth adds one memory to a page, so a much shorter result is a
-/// failed rewrite, not an edit: a 9B model on the dev app shrank one page
-/// 2522 -> 2375 -> 1964 -> 209 chars over four rewrites (2026-11-04). The
-/// guard used to be off unless `WENLAN_MERGE_SHRINK_GUARD` was set; page
-/// growth now uses 0.7 by default, and the variable still overrides it
-/// (`0` turns it off).
-const PAGE_GROWTH_MIN_KEPT: f64 = 0.7;
-
-fn page_growth_shrink_threshold() -> f64 {
-    crate::post_write::merge_shrink_threshold().unwrap_or(PAGE_GROWTH_MIN_KEPT)
-}
-
-/// How long one page-growth rewrite may run. The default on-device cap is
+/// How long one page-growth answer may take. The default on-device cap is
 /// 30 s including the prompt read, and a 9B model reading a full 8K prompt
-/// used most of it, so rewrites of big pages were cut off.
+/// used most of it.
 const PAGE_GROWTH_TIMEOUT_SECS: u64 = 120;
 
-/// The longest rewrite page growth asks for. At 1024 tokens a page of about
-/// 5,000 English characters (or 1,000 Chinese ones) could never be written
-/// out whole, so the rewrite stopped mid-sentence.
-const PAGE_GROWTH_MAX_TOKENS: u32 = 2048;
+/// The longest passage one new memory adds.
+const PAGE_GROWTH_MAX_TOKENS: u32 = 1024;
 
-use crate::retrieval::integrity::looks_cut_off;
-
-/// The length a page-growth rewrite is measured against: the longest body
-/// among the page's recent machine-written versions, back to (and including)
-/// the latest version a person or anything else wrote. Measuring against
-/// only the current version let one bad rewrite lower the bar for the next:
-/// after a page fell to 209 chars, a cut-off 714-char rewrite passed.
-async fn page_growth_reference_len(db: &MemoryDB, page: &crate::pages::Page) -> usize {
-    let mut longest = page.content.chars().count();
-    let history = db
-        .list_page_history(&page.id, PAGE_GROWTH_HISTORY_DEPTH)
-        .await
-        .unwrap_or_default();
-    for entry in history {
-        longest = longest.max(entry.content.chars().count());
-        if !is_machine_rewrite(&entry.edited_by) {
-            break;
-        }
-    }
-    longest
-}
-
-const PAGE_GROWTH_HISTORY_DEPTH: i64 = 10;
-
-fn is_machine_rewrite(edited_by: &str) -> bool {
-    matches!(
-        edited_by,
-        "page_growth" | "agent_refresh" | "re_distill" | "distill" | "refinery_merge"
+fn growth_prompt(page: &crate::pages::Page, memory: &str) -> String {
+    format!(
+        "## Page\n{}\n\n## New memory\n{memory}",
+        crate::citations::strip_markers(&page.content),
     )
-}
-
-fn page_growth_keeps_enough(reference_chars: usize, new_body: &str, threshold: f64) -> bool {
-    reference_chars == 0 || new_body.chars().count() as f64 >= reference_chars as f64 * threshold
-}
-
-/// How much source text one page-growth prompt carries, in characters.
-/// With the page itself and the instructions this stays inside an 8K
-/// on-device context, so nothing has to be dropped from the middle.
-const GROWTH_SOURCE_CHAR_BUDGET: usize = 12_000;
-
-/// Choose which of a page's sources go into a growth prompt.
-///
-/// `numbered` is the page's sources in linked order with the new memory
-/// last. A page can cite hundreds of sources (588 on one real page), far
-/// more than fit; sending them all meant the middle was dropped and the
-/// rewrite drifted to whatever unrelated sources survived. This keeps the
-/// new memory and the existing sources that share the most words with it
-/// (Chinese, Japanese and Korean text compared by character pairs), up to
-/// [`GROWTH_SOURCE_CHAR_BUDGET`], in their original order, numbered from 1.
-fn pick_growth_sources(
-    numbered: Vec<crate::citations::NumberedSource>,
-    new_content: &str,
-) -> Vec<crate::citations::NumberedSource> {
-    let total: usize = numbered.iter().map(|s| s.text.chars().count()).sum();
-    if total <= GROWTH_SOURCE_CHAR_BUDGET || numbered.len() < 2 {
-        return numbered;
-    }
-    let target = overlap_terms(new_content);
-    let last = numbered.len() - 1;
-    let mut ranked: Vec<(usize, f64)> = numbered[..last]
-        .iter()
-        .enumerate()
-        .map(|(i, s)| {
-            let terms = overlap_terms(&s.text);
-            let shared = terms.intersection(&target).count() as f64;
-            let norm = ((terms.len().max(1) * target.len().max(1)) as f64).sqrt();
-            (i, shared / norm)
-        })
-        .collect();
-    // Higher score first; among equals the newer (later linked) source wins.
-    ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then(b.0.cmp(&a.0)));
-    let mut budget = GROWTH_SOURCE_CHAR_BUDGET.saturating_sub(numbered[last].text.chars().count());
-    let mut keep = vec![false; numbered.len()];
-    keep[last] = true;
-    for (i, _) in ranked {
-        let len = numbered[i].text.chars().count();
-        if len <= budget {
-            budget -= len;
-            keep[i] = true;
-        }
-    }
-    numbered
-        .into_iter()
-        .zip(keep)
-        .filter(|(_, kept)| *kept)
-        .enumerate()
-        .map(|(i, (mut source, _))| {
-            source.index = (i + 1) as u32;
-            source
-        })
-        .collect()
 }
 
 /// Lowercased words of two or more letters or digits, plus each pair of
@@ -1113,15 +946,16 @@ fn source_already_cited(linked_at: i64, last_modified: i64) -> bool {
     linked_at > 0 && last_modified > 0 && linked_at > last_modified
 }
 
-/// None means the matching page already cites this input. A missing trigger
-/// stays a failed lookup so the caller can use its existing retry path.
-async fn growth_sources(
+/// The new memory as a source to cite. None means the matching page already
+/// cites it. A missing one is `Some(None)`, a failed lookup, so the caller can
+/// use its existing retry path.
+async fn growth_source(
     db: &MemoryDB,
     page: &crate::pages::Page,
     source_id: &str,
     content: &str,
     expected_version: Option<i64>,
-) -> Result<Option<Vec<crate::citations::NumberedSource>>, WenlanError> {
+) -> Result<Option<Option<crate::citations::NumberedSource>>, WenlanError> {
     use crate::read_scope::ReadScope;
     let scope = match page.space.as_deref() {
         None | Some(crate::db::UNFILED_SPACE_ID) => ReadScope::Uncategorized,
@@ -1134,7 +968,7 @@ async fn growth_sources(
         .await?
         .pop()
     else {
-        return Ok(Some(Vec::new()));
+        return Ok(Some(None));
     };
     let evidence = db.get_page_evidence(&page.id).await?;
     let current =
@@ -1167,7 +1001,7 @@ async fn growth_sources(
             .pop()
             .flatten()
         else {
-            return Ok(Some(Vec::new()));
+            return Ok(Some(None));
         };
         let snapshot = &source.snapshot;
         if source.source_kind == "memory"
@@ -1190,34 +1024,18 @@ async fn growth_sources(
         }
     }
 
-    // Keep prior references in the page's own source list. Only number the
-    // inputs readable in this Space, in link order, with the trigger last.
-    let locators: Vec<_> = evidence
-        .into_iter()
-        .filter(|edge| edge.source_kind == "memory")
-        .filter_map(|edge| edge.locator)
-        .filter(|s| s != source_id)
-        .collect();
-    // A hold or retirement can leave a historical link in place. Use
-    // the same current-source checks as the trigger before building a prompt.
-    let mut memories = db.citation_source_metadata(&locators, &scope).await?;
-    memories.push(trigger);
-    let ids: Vec<_> = memories.iter().map(|m| m.source_id.clone()).collect();
-    let kinds = db.resolve_source_kinds(&ids).await?;
-    let numbered = memories
-        .into_iter()
-        .enumerate()
-        .map(|(index, memory)| crate::citations::NumberedSource {
-            index: (index + 1) as u32,
-            source_kind: kinds
-                .get(&memory.source_id)
-                .cloned()
-                .unwrap_or_else(|| "memory".to_string()),
-            locator: memory.source_id,
-            text: memory.content.chars().take(800).collect(),
-        })
-        .collect();
-    Ok(Some(numbered))
+    let kinds = db
+        .resolve_source_kinds(std::slice::from_ref(&trigger.source_id))
+        .await?;
+    Ok(Some(Some(crate::citations::NumberedSource {
+        index: 1,
+        source_kind: kinds
+            .get(&trigger.source_id)
+            .cloned()
+            .unwrap_or_else(|| "memory".to_string()),
+        locator: trigger.source_id,
+        text: trigger.content,
+    })))
 }
 
 /// Check if new memory matches an existing page; if so, update it.
@@ -1275,111 +1093,43 @@ pub(crate) async fn grow_page(
         return Ok(false);
     }
 
-    // (a) Input hygiene — strip stale [N] markers from the current body before
-    // it goes into the prompt (⚖ §4). The old markers pointed at a numbered
-    // list that no longer exists once we rebuild it below.
-    let clean_current = crate::citations::strip_markers(&page.content);
-
-    // (b) Numbered source list = this page's memory-kind evidence (linked
-    // order), with the triggering new memory appended last.
-    let Some(numbered) = growth_sources(db, &page, source_id, content, None).await? else {
+    // Already cited, or the memory could not be read.
+    let Some(Some(source)) = growth_source(db, &page, source_id, content, None).await? else {
         return Ok(false);
     };
-    if numbered
-        .last()
-        .is_none_or(|s| s.locator.as_str() != source_id)
-    {
-        // The triggering memory failed to resolve (or the list shifted) —
-        // nothing to cite against.
-        return Ok(false);
-    }
-    let numbered = pick_growth_sources(numbered, content);
-    let existing_sources = &numbered[..numbered.len() - 1];
-
-    // LLM: update page with new memory
-    let user_prompt = format!(
-        "## Current Concept\n{}\n\n## Numbered Sources\n{}\n\n## New Memory\n[{}] {}",
-        clean_current,
-        crate::citations::build_numbered_block(existing_sources),
-        numbered.len(),
-        content
-    );
+    let user_prompt = growth_prompt(&page, content);
 
     let response = llm
         .generate(crate::llm_provider::LlmRequest {
-            system_prompt: Some(prompts.update_page.clone()),
+            system_prompt: Some(prompts.add_to_page.clone()),
             user_prompt,
             max_tokens: PAGE_GROWTH_MAX_TOKENS,
             temperature: 0.1,
-            label: Some("update_page".to_string()),
+            label: Some("add_to_page".to_string()),
             timeout_secs: Some(PAGE_GROWTH_TIMEOUT_SECS),
         })
         .await
         .map_err(|e| WenlanError::Llm(format!("page growth LLM: {e}")))?;
 
-    let updated = crate::llm_provider::strip_think_tags(&response);
-    let updated = updated.trim();
-
-    if updated.is_empty() {
-        return Ok(false);
-    }
-
-    // (c) Verify [N] markers against the numbered sources; out-of-range
-    // markers are stripped from the body before it is saved.
-    let (updated_body, cites, stats) =
-        crate::citations::process_citation_output(updated, &numbered);
-    log::info!(
-        "[grow_page] page '{}' citations: {}",
-        page.title,
-        stats.summary()
-    );
-
-    if stats.insufficient_support() {
-        log::warn!(
-            "[grow_page] citation verification failed for page {}: {}",
-            page.id,
-            stats.summary()
-        );
-        return Ok(false);
-    }
-
-    // Shrink-guard pre-check (T17): early-exit before calling update_page.
-    // update_page has its own shrink-guard backstop, but this early-exit
-    // preserves the Ok(false) contract (skipped-growth) rather than Err.
-    // Matches the is_empty() early-return contract at line 572.
-    if looks_cut_off(&updated_body) {
-        log::warn!(
-            "[grow_page] skipped growth for page {}: the rewrite stops mid-sentence",
-            page.id
-        );
-        return Ok(false);
-    }
-    {
-        let threshold = page_growth_shrink_threshold();
-        let reference = page_growth_reference_len(db, &page).await;
-        if !page_growth_keeps_enough(reference, &updated_body, threshold) {
-            log::warn!(
-                "[grow_page] shrink-guard skipped growth for page {}: new body ({} chars) < {}% of {} chars",
-                page.id,
-                updated_body.chars().count(),
-                (threshold * 100.0) as u32,
-                reference,
-            );
+    let (updated, citations) = match crate::page_addition::add_to_page(&page, &source, &response) {
+        crate::page_addition::Addition::Adds { content, citations } => (content, citations),
+        crate::page_addition::Addition::Nothing => return Ok(false),
+        crate::page_addition::Addition::Refused(why) => {
+            log::warn!("[grow_page] page {} did not grow: {why}", page.id);
             return Ok(false);
         }
-    }
+    };
 
     // Update page with new content + add source memory
     let mut source_ids = page.source_memory_ids.clone();
     if !source_ids.contains(&source_id.to_string()) {
         source_ids.push(source_id.to_string());
     }
-    let citations_json = serde_json::to_string(&cites).unwrap_or_else(|_| "[]".to_string());
     let write_result = crate::post_write::update_page_at_source_revision(
         db,
         &page.id,
         UpdatePageRequest {
-            content: updated_body,
+            content: updated,
             source_memory_ids: source_ids,
             expected_version: None,
             caller_id: None,
@@ -1389,7 +1139,7 @@ pub(crate) async fn grow_page(
         false,
         expected_source_revision,
         None,
-        Some((citations_json, stats.summary())),
+        citations,
     )
     .await?;
     if write_result.gated || !write_result.wrote {
@@ -2279,7 +2029,7 @@ mod tests {
             .unwrap();
 
         let mut page = db.get_page("page").await.unwrap().unwrap();
-        assert!(growth_sources(&db, &page, id, text, Some(1))
+        assert!(growth_source(&db, &page, id, text, Some(1))
             .await
             .unwrap()
             .is_some());
@@ -2304,24 +2054,24 @@ mod tests {
         page.content = body;
         page.citations = serde_json::from_str(&citations_json).unwrap();
         assert!(page.citations[0].shares_words());
-        assert!(growth_sources(&db, &page, id, text, Some(1))
+        assert!(growth_source(&db, &page, id, text, Some(1))
             .await
             .unwrap()
             .is_none());
-        assert!(growth_sources(&db, &page, id, text, None)
+        assert!(growth_source(&db, &page, id, text, None)
             .await
             .unwrap()
             .is_none());
 
         let cited = page.citations[0].clone();
         page.citations[0].historical = true;
-        assert!(growth_sources(&db, &page, id, text, Some(1))
+        assert!(growth_source(&db, &page, id, text, Some(1))
             .await
             .unwrap()
             .is_some());
         page.citations[0] = cited;
         page.citations[0].cited_digest = Some("stale".into());
-        assert!(growth_sources(&db, &page, id, text, Some(1))
+        assert!(growth_source(&db, &page, id, text, Some(1))
             .await
             .unwrap()
             .is_some());
@@ -2423,9 +2173,8 @@ mod tests {
         assert_eq!(report.llm_calls, 1);
         let prompt = stub.captured_prompt.lock().unwrap().clone().unwrap();
         assert!(!prompt.contains("unusable evidence"), "{prompt}");
-        assert!(prompt.contains("[1] already incorporated"), "{prompt}");
         assert!(
-            prompt.contains("## New Memory\n[2] fresh work evidence"),
+            prompt.contains("## New memory\nfresh work evidence"),
             "{prompt}"
         );
         expected.push("added".into());
@@ -2449,7 +2198,7 @@ mod tests {
         assert_eq!(report.llm_calls, 1);
         let prompt = stub.captured_prompt.lock().unwrap().clone().unwrap();
         assert!(
-            prompt.contains("## New Memory\n[2] Revised work evidence."),
+            prompt.contains("## New memory\nRevised work evidence."),
             "{prompt}"
         );
     }
@@ -2463,7 +2212,7 @@ mod tests {
             ("A claim with no citation marker.".to_string(), false),
             (
                 format!("{supported}.[1]\n\n{unsupported}.[1]\n\nAnother invented claim.[1]"),
-                false,
+                true,
             ),
             (format!("{supported}.[1]\n\n{unsupported}.[1]"), true),
         ];
@@ -2522,20 +2271,12 @@ mod tests {
                 }
                 let after = db.get_page("citation-gate-page").await.unwrap().unwrap();
                 if *accepted {
-                    assert_eq!(&after.content, response);
+                    assert_eq!(after.content, format!("Original page.\n\n{supported} [1]."));
                     assert!(after
                         .source_memory_ids
                         .contains(&"citation-gate-memory".to_string()));
                     assert_eq!(
                         after.citations.iter().filter(|c| c.shares_words()).count(),
-                        1
-                    );
-                    assert_eq!(
-                        after
-                            .citations
-                            .iter()
-                            .filter(|c| c.status == "unverified")
-                            .count(),
                         1
                     );
                 } else {
@@ -3532,7 +3273,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn grow_page_strips_stale_markers_and_persists_citations() {
+    async fn grow_page_leaves_marks_it_cannot_explain_to_the_background_pass() {
         let (db, _dir) = test_db().await;
 
         // Seed the source memory behind the existing page, then create the
@@ -3604,52 +3345,88 @@ mod tests {
             "stale marker leaked into prompt: {captured}"
         );
 
-        // Output: page.citations populated, changelog carries a citations_summary.
+        // Nothing says what the page's own [3] means, so no records are saved:
+        // the background pass works them all out.
         let page = db.get_page(&page_id).await.unwrap().unwrap();
-        assert!(!page.citations.is_empty(), "citations should be populated");
-
-        let log: Vec<wenlan_types::responses::PageChangelogEntry> =
-            serde_json::from_str(&db.get_page_changelog(&page_id).await.unwrap()).unwrap();
-        assert!(log.last().unwrap().citations_summary.is_some());
+        assert_eq!(
+            page.content,
+            format!(
+                "{v1_content}.[3]\n\nIt also provides zero-cost abstractions for \
+                 high-performance systems programming [2]."
+            )
+        );
+        assert!(page.citations.is_empty());
     }
 
-    #[test]
-    fn growth_keeps_the_sources_related_to_the_new_memory() {
-        let source = |index: u32, text: String| crate::citations::NumberedSource {
-            index,
-            source_kind: "memory".to_string(),
-            locator: format!("m{index}"),
+    /// The page says `text` and cites `source` for it, with its record.
+    async fn cite_one_source(db: &MemoryDB, page_id: &str, text: &str, source: &str) {
+        let numbered = [crate::citations::NumberedSource {
+            index: 1,
+            source_kind: "memory".into(),
+            locator: source.into(),
+            text: text.into(),
+        }];
+        let (content, records, stats) =
+            crate::citations::process_citation_output(&format!("{text} [1]."), &numbered);
+        crate::post_write::update_page(
+            db,
+            page_id,
+            UpdatePageRequest {
+                content,
+                source_memory_ids: vec![source.to_string()],
+                expected_version: None,
+                caller_id: None,
+                operation_id: None,
+            },
+            "distill",
+            false,
+            None,
+            Some((serde_json::to_string(&records).unwrap(), stats.summary())),
+        )
+        .await
+        .unwrap();
+    }
+
+    /// A source joined by hand clears the page's citation records until a background
+    /// pass puts them back. A page that grows before that keeps them all.
+    #[tokio::test]
+    async fn a_page_with_cleared_citation_records_grows_with_all_of_them() {
+        let (db, _dir) = test_db().await;
+        let (page_id, body) = seed_growth_page(&db).await;
+        let said = body.trim_end_matches(". ");
+        cite_one_source(&db, &page_id, said, "mem_shrink_v1").await;
+        let text = "Hybrid search caches its reranker scores for one hour.";
+        db.upsert_documents(vec![make_doc("mem_third", text)])
+            .await
+            .unwrap();
+        db.link_page_source(&page_id, "mem_third", "steep_attach")
+            .await
+            .unwrap();
+        let llm: Arc<dyn LlmProvider> = Arc::new(CapturingStubProvider {
+            response: text.to_string(),
+            captured_prompt: std::sync::Mutex::new(None),
+        });
+        let prompts = PromptRegistry::default();
+        assert!(grow_page(
+            &db,
+            "mem_third",
             text,
-        };
-        let filler = |topic: &str| format!("{topic} ").repeat(150);
-        let mut numbered: Vec<_> = (1..=40)
-            .map(|i| source(i, filler(&format!("relay lease renewal step{i}"))))
-            .collect();
-        numbered[9] = source(10, filler("reranker cross encoder graph_stream ablation"));
-        numbered.push(source(
-            41,
-            "graph_stream stays off after the reranker ablation".to_string(),
+            None,
+            None,
+            Some(&llm),
+            &prompts,
+            0.0
+        )
+        .await
+        .unwrap());
+        let page = db.get_page(&page_id).await.unwrap().unwrap();
+        assert!(crate::citations::citations_line_up(
+            &page.content,
+            &page.citations
         ));
-
-        let picked = pick_growth_sources(
-            numbered,
-            "graph_stream stays off after the reranker ablation",
-        );
-
-        let total: usize = picked.iter().map(|s| s.text.chars().count()).sum();
-        assert!(total <= GROWTH_SOURCE_CHAR_BUDGET);
-        assert_eq!(
-            picked.last().unwrap().locator,
-            "m41",
-            "the new memory stays last"
-        );
-        assert!(
-            picked.iter().any(|s| s.locator == "m10"),
-            "the related source is kept"
-        );
-        assert!(picked.len() < 41);
-        let indexes: Vec<u32> = picked.iter().map(|s| s.index).collect();
-        assert_eq!(indexes, (1..=picked.len() as u32).collect::<Vec<_>>());
+        let mut cited: Vec<_> = page.citations.iter().map(|c| c.locator.as_str()).collect();
+        cited.sort_unstable();
+        assert_eq!(cited, ["mem_shrink_v1", "mem_third"]);
     }
 
     #[test]
@@ -3660,6 +3437,7 @@ mod tests {
 
     #[test]
     fn a_rewrite_that_stops_mid_sentence_is_cut_off() {
+        use crate::retrieval::integrity::looks_cut_off;
         assert!(looks_cut_off(
             "Hybrid search fuses results.\n\nIt ranks with fusion for quality gate"
         ));
@@ -3733,77 +3511,30 @@ mod tests {
         .unwrap()
     }
 
-    /// A rewrite that keeps only a fragment of the page is a failed rewrite:
-    /// with no shrink variable set, page growth still refuses it and the page
-    /// keeps its body.
+    /// Whatever the model answers, the page keeps every byte it had. A
+    /// fragment used to replace the page (2522 to 209 characters over four
+    /// rewrites, 2026-11-04).
     #[tokio::test]
-    async fn grow_page_refuses_a_rewrite_that_loses_most_of_the_page() {
-        std::env::remove_var("WENLAN_MERGE_SHRINK_GUARD");
+    async fn grow_page_keeps_every_byte_the_page_had() {
         let (db, _dir) = test_db().await;
         let (page_id, body) = seed_growth_page(&db).await;
 
-        let grew = grow_with(&db, "0, p<1e-5), graph_stream OFF is firm.[2]").await;
-
-        assert!(!grew, "a fragment must not replace the page");
-        let page = db.get_page(&page_id).await.unwrap().unwrap();
-        assert_eq!(page.content, body);
-    }
-
-    /// One bad machine rewrite must not lower the bar for the next one: the
-    /// guard measures against the longest recent machine version.
-    #[tokio::test]
-    async fn grow_page_measures_against_the_last_good_length() {
-        std::env::remove_var("WENLAN_MERGE_SHRINK_GUARD");
-        let (db, _dir) = test_db().await;
-        let (page_id, body) = seed_growth_page(&db).await;
-        let broken = "graph_stream OFF is firm.";
-        // Walk the page down to the broken body the way a run of bad machine
-        // rewrites would, each step small enough to pass the general
-        // shrink-guard on its own.
-        let mut len = body.chars().count();
-        let mut steps = Vec::new();
-        while len > 48 {
-            len = len * 3 / 5;
-            steps.push(format!(
-                "graph_stream OFF is firm {}.",
-                "x".repeat(len.saturating_sub(26))
-            ));
-        }
-        steps.push(broken.to_string());
-        for content in steps {
-            crate::post_write::update_page(
-                &db,
-                &page_id,
-                UpdatePageRequest {
-                    content,
-                    source_memory_ids: vec!["mem_shrink_v1".to_string()],
-                    expected_version: None,
-                    caller_id: None,
-                    operation_id: None,
-                },
-                "page_growth",
-                false,
-                None,
-                None,
-            )
-            .await
-            .unwrap();
-        }
-
-        // Three times the broken body, still far short of the good one.
-        let grew = grow_with(
-            &db,
-            "graph_stream OFF is firm.[1] Hybrid search keeps it off by default.[2] \
-             It ranks with fusion.",
-        )
-        .await;
+        assert!(!grow_with(&db, "0, p<1e-5), bananas are yellow.").await);
+        assert_eq!(db.get_page(&page_id).await.unwrap().unwrap().content, body);
 
         assert!(
-            !grew,
-            "a cut-off rewrite must not pass because the last one was worse"
+            grow_with(
+                &db,
+                "It keeps graph_stream off by default after the ablation."
+            )
+            .await
         );
-        let page = db.get_page(&page_id).await.unwrap().unwrap();
-        assert_eq!(page.content, broken);
+        let content = db.get_page(&page_id).await.unwrap().unwrap().content;
+        assert!(content.starts_with(body.trim_end()), "{content}");
+        assert!(
+            content.contains("off by default after the ablation [2]."),
+            "{content}"
+        );
     }
 
     /// G2(b): same class of bug as G1's `run_page_growth_slice` seam, but for
@@ -4049,6 +3780,8 @@ mod tests {
             .await
             .unwrap();
 
+        cite_one_source(&db, &page_id, v1_content, mem_v1).await;
+
         // The NEW triggering source is a folder document: source_agent='folder'
         // + the `{source_id}::{provenance}` id shape stamped by
         // `sources::directory::document_source_id` (directory.rs:372).
@@ -4134,9 +3867,9 @@ mod tests {
             .await
             .unwrap();
 
-        let proposed = format!("{v1_content}.[1] {new_content}.[2]");
+        let proposed = format!("{v1_content}\n\n{new_content} [2].");
         let stub = std::sync::Arc::new(CapturingStubProvider {
-            response: proposed.clone(),
+            response: format!("{new_content}."),
             captured_prompt: std::sync::Mutex::new(None),
         });
         let llm: std::sync::Arc<dyn LlmProvider> = stub;

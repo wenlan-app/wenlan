@@ -1216,3 +1216,108 @@ async fn restore_version_puts_back_text_its_sources_no_longer_back() {
         assert!(landed.citations.iter().all(|c| c.status != "verified"));
     }
 }
+
+#[tokio::test]
+async fn a_write_names_the_saved_links_its_source_list_leaves_out() {
+    let _guard = data_dir_lock().lock().await;
+    let _vault = ScratchVault::new();
+    let (router, _tmp, db) = common::test_app_no_gate().await;
+    for (url, title, space) in [
+        ("https://a.example/cc0/", "CC0\nterms", "films"),
+        ("https://a.example/江/(1)", "River poem", "films"),
+        ("https://a.example/private", "Salary notes", "personal"),
+    ] {
+        db.create_space(space, None, false).await.ok();
+        let (status, body) = call(
+            &router,
+            Method::POST,
+            "/api/ingest/webpage",
+            Some(json!({ "url": url, "title": title, "content": title, "space": space })),
+            Caller::Agent,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let content = "Lake sound, [CC0](https://a.example/cc0/).\n\n\
+        Poem: [text](https://a.example/%E6%B1%9F/(1)). Also https://a.example/private and \
+        https://a.example/not-saved.";
+    let warnings = |body: &Value| body["warnings"].as_array().cloned().unwrap_or_default();
+
+    let (status, body) = call(
+        &router,
+        Method::POST,
+        "/api/pages",
+        Some(
+            json!({ "title": "Materials", "content": content, "space": "films",
+                     "source_memory_ids": [] }),
+        ),
+        Caller::Agent,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let found = warnings(&body);
+    assert_eq!(found.len(), 1, "{body}");
+    let found = found[0].as_str().unwrap();
+    assert!(found.contains("2 saved source(s)"), "{found}");
+    assert!(
+        found.contains("\"CC0 terms\" (https://a.example/cc0/)"),
+        "{found}"
+    );
+    assert!(
+        found.contains("\"River poem\" (https://a.example/江/(1))"),
+        "{found}"
+    );
+    // A source saved in another Space is not this page's to know about.
+    assert!(
+        !found.contains("private") && !found.contains("Salary"),
+        "{found}"
+    );
+
+    // Nor is this Space's to a caller held to another one.
+    let (status, elsewhere) = call(
+        &router,
+        Method::POST,
+        "/api/pages",
+        Some(
+            json!({ "title": "Elsewhere", "content": content, "space": "films",
+                     "source_memory_ids": [] }),
+        ),
+        Caller::AgentInSpace("personal"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{elsewhere}");
+    assert!(warnings(&elsewhere).is_empty(), "{elsewhere}");
+
+    let id = body["id"].as_str().unwrap().to_string();
+    let refresh = |sources: Value, version: i64| json!({ "content": content, "source_memory_ids": sources, "expected_version": version });
+    let version = db.get_page(&id).await.unwrap().unwrap().version;
+    let uri = format!("/api/pages/{id}");
+    let one = refresh(json!(["https://a.example/cc0/"]), version);
+    let (status, body) = call(&router, Method::PUT, &uri, Some(one), Caller::Agent).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let found = warnings(&body);
+    assert_eq!(found.len(), 1, "{body}");
+    assert!(!found[0].as_str().unwrap().contains("CC0 terms"), "{body}");
+
+    let version = db.get_page(&id).await.unwrap().unwrap().version;
+    let both = refresh(
+        json!(["https://a.example/cc0/", "https://a.example/江/(1)"]),
+        version,
+    );
+    let (status, body) = call(&router, Method::PUT, &uri, Some(both), Caller::Agent).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(warnings(&body).is_empty(), "{body}");
+
+    // On a locked page the text waits for the person, and the note says so.
+    let page = db.get_page(&id).await.unwrap().unwrap();
+    db.set_page_review_required(&id, true).await.unwrap();
+    let reworded = json!({ "content": format!("New opening.\n\n{content}\n\nNew ending."),
+        "source_memory_ids": ["https://a.example/cc0/"], "expected_version": page.version });
+    let (status, body) = call(&router, Method::PUT, &uri, Some(reworded), Caller::Agent).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["gated"], true, "{body}");
+    let found = warnings(&body);
+    assert_eq!(found.len(), 1, "{body}");
+    let found = found[0].as_str().unwrap();
+    assert!(found.contains("wait until the person accepts"), "{found}");
+}
