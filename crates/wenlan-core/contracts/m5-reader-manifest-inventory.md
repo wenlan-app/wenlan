@@ -606,6 +606,8 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `GET` | `/api/attachments/resolve` | main | no | not_applicable | `none` | — | path receipt only: the media file one embed names, no prose; a named page is checked visible under the truth view first |
 | `GET` | `/api/attachments/file` | main | no | not_applicable | `none` | — | one image or video file, no prose; a named page is checked visible under the truth view first |
 | `POST` | `/api/attachments/upload` | main | no | not_applicable | `none` | — | keeps one sent media file; returns its path and a Markdown line |
+| `POST` | `/api/uploads` | main | no | not_applicable | `none` | — | keeps one dropped document; returns file names and a skip reason, no prose |
+| `DELETE` | `/api/uploads` | main | no | not_applicable | `none` | — | deletes one uploaded file; returns whether it went |
 | `GET` | `/api/knowledge/path` | main | no | not_applicable | `none` | — | no prose fields |
 | `POST` | `/api/knowledge/path` | main | no | not_applicable | `none` | — | asks to move the pages folder; returns folder paths only |
 | `GET` | `/api/linked-vaults` | main | no | not_applicable | `none` | — | linked vault folders only |

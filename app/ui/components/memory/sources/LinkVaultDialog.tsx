@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { detectObsidianVaults, linkObsidianVault } from "../../../lib/tauri";
+import { isWebBuild } from "../../../web/runtime";
 import SourceDialog from "./SourceDialog";
 import { LINKED_VAULTS_QUERY_KEY } from "./LinkedVaultAsk";
 import { KNOWLEDGE_FOLDERS_QUERY_KEY } from "../pages/useKnowledgeFolders";
@@ -85,9 +86,10 @@ export default function LinkVaultDialog({ onClose, initialPath }: {
               {folderName(picked ?? "")}
             </button>
           )}
-          <button type="button" className="link-vault-choice link-vault-other" onClick={() => void browse()}>
+          {/* A browser has no folder picker; there the vault's path was pasted. */}
+          {!isWebBuild() && <button type="button" className="link-vault-choice link-vault-other" onClick={() => void browse()}>
             {t("sourceAccess.linkOther")}
-          </button>
+          </button>}
         </div>
         <div className="link-vault-lines">
           <p>{t("sourceAccess.linkLine1")}</p>

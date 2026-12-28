@@ -5851,8 +5851,14 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
 - **UX-ADD-1** `planned` There is one "Add to Wenlan" in the app; the shortcut,
   the menu bar and Settings all open the same one.
   原文：app 裡只有一個「加進文瀾」，其他地方（快捷鍵、選單列、設定）都打開同一個。
-- **UX-ADD-2** `planned` Files, folders, chat exports and links can all be
-  dropped in without first asking what kind they are.
+- **UX-ADD-2** `shipped` Files, folders, chat exports and links can all be
+  dropped in without first asking what kind they are. "Add to Wenlan" is one box:
+  paste a link or a path, drop files, or choose them. It says under the box what
+  came in and what did not, each with a way back. A link comes with its page's
+  text; when the page can't be read or needs a sign-in, only the link is kept and
+  the row says so. A dropped folder is asked for by its path, because a window is
+  never told where a dropped folder is. The same works in the app, the browser and
+  the command line (`wenlan sources add`).
   原文：檔案、資料夾、對話匯出、連結拖進去都收，不先問你是哪一類。
 - **UX-ADD-3** `shipped` An Obsidian folder that has never used Wenlan works
   when connected, without installing a plugin.

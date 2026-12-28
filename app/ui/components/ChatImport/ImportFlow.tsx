@@ -29,6 +29,8 @@ export interface ImportFlowProps {
   /** Called when the finish's "turn them into pages" sends the user to
    *  another screen, so a dialog holding this flow can close. */
   onLeave?: () => void;
+  /** An export the person already gave, by file or by path: read at once. */
+  initial?: File | string;
 }
 
 const POLL_INTERVAL_MS = 5_000;
@@ -61,7 +63,7 @@ async function maybeNotify(title: string, body: string) {
   }
 }
 
-export function ImportFlow({ onBusyChange, onImportAccepted, onLeave }: ImportFlowProps = {}) {
+export function ImportFlow({ onBusyChange, onImportAccepted, onLeave, initial }: ImportFlowProps = {}) {
   const { t } = useTranslation();
   const organize = useOrganizeActions() !== null;
   const [localAction, setLocalAction] = useState<LocalAction>(null);
@@ -197,6 +199,13 @@ export function ImportFlow({ onBusyChange, onImportAccepted, onLeave }: ImportFl
   const handlePathSelected = useCallback(async (path: string) => {
     await runImport(path);
   }, [runImport]);
+
+  const startedRef = useRef(false);
+  useEffect(() => {
+    if (initial === undefined || startedRef.current) return;
+    startedRef.current = true;
+    void (typeof initial === "string" ? runImport(initial) : handleFileSelected(initial));
+  }, [handleFileSelected, initial, runImport]);
 
   const handleRetry = useCallback(() => {
     if (pollLost) {

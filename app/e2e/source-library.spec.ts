@@ -38,9 +38,11 @@ async function setup(page: Page, empty = false, dark = false) {
   let unavailable = false;
   let concurrentCreate = false;
   let dialogPick: unknown = null;
-  let uploadResult = { added: [] as string[], already: [] as string[], skipped: [] as { name: string; reason: string }[], chatExports: [] as string[] };
+  let uploadResult = { added: [] as string[], already: [] as string[], skipped: [] as { name: string; reason: string }[], chatExports: [] as string[], paths: [] as string[] };
   const uploads: string[][] = [];
   const deleted: string[] = [];
+  const added: unknown[] = [];
+  const pages = new Map<string, { title: string; content: string; sign_in?: boolean }>();
   await page.exposeBinding("__sourceFixtureInvoke", async (_source, command: string, args: Record<string, unknown> = {}) => {
     if (command === "list_registered_sources") return [];
     if (command === "list_indexed_files") {
@@ -61,6 +63,19 @@ async function setup(page: Page, empty = false, dark = false) {
       return { source: "webpage", source_id: req.source_id, ...next, updated_at: 2, pages: [] };
     }
     if (command === "plugin:dialog|open") { nativeDialogCalls.push(args); return dialogPick; }
+    if (command === "fetch_webpage") {
+      const fetched = pages.get(String(args.url));
+      if (!fetched) throw new Error("Could not read this page");
+      return { url: args.url, ...fetched };
+    }
+    if (command === "delete_file_chunks") {
+      files = files.filter(file => !(file.source === args.source && file.source_id === args.sourceId));
+      return null;
+    }
+    if (command === "check_folder") return { exists: true, is_dir: true, readable: true, path: args.path };
+    if (command === "add_source") { added.push(args); return { id: "followed", source_type: args.sourceType, path: args.path, status: "active", file_count: 0, memory_count: 0 }; }
+    if (command === "sync_registered_source") return { files_found: 1, ingested: 1, skipped: 0, errors: 0 };
+    if (command === "list_zotero_collections") throw new Error("Zotero is not running");
     if (command === "uploads_folder") return "/Users/me/.wenlan/sources";
     if (command === "upload_source_files") {
       uploads.push(args.paths as string[]);
@@ -96,7 +111,7 @@ async function setup(page: Page, empty = false, dark = false) {
     const bridge = window.__TAURI_INTERNALS__!;
     const original = bridge.invoke;
     bridge.invoke = (command, args) => {
-      if (["list_registered_sources", "list_indexed_files", "get_chunks", "get_source_annotation", "update_source_annotation", "ingest_webpage", "open_search_result", "plugin:dialog|open", "uploads_folder", "upload_source_files", "delete_uploaded_file"].includes(command)) {
+      if (["list_registered_sources", "list_indexed_files", "get_chunks", "get_source_annotation", "update_source_annotation", "ingest_webpage", "fetch_webpage", "delete_file_chunks", "check_folder", "add_source", "sync_registered_source", "list_zotero_collections", "open_search_result", "plugin:dialog|open", "uploads_folder", "upload_source_files", "delete_uploaded_file"].includes(command)) {
         return (window as unknown as { __sourceFixtureInvoke: (name: string, args?: unknown) => Promise<unknown> }).__sourceFixtureInvoke(command, args) as ReturnType<typeof original>;
       }
       return original(command, args);
@@ -105,7 +120,7 @@ async function setup(page: Page, empty = false, dark = false) {
   await openSourceLibrary(page, HANT_SOURCE_LIBRARY);
   await expect(page.getByRole("heading", { name: "來源", exact: true })).toBeVisible();
   const pickFiles = (paths: string[], result: typeof uploadResult) => { dialogPick = paths; uploadResult = result; };
-  return { errors, writes, opens, nativeDialogCalls, uploads, deleted, pickFiles, fail: () => { unavailable = true; }, raceNextCreate: () => { concurrentCreate = true; }, savedText: (url: string) => documents.get(url) };
+  return { errors, writes, added, pages, opens, nativeDialogCalls, uploads, deleted, pickFiles, fail: () => { unavailable = true; }, raceNextCreate: () => { concurrentCreate = true; }, savedText: (url: string) => documents.get(url) };
 }
 
 const HANT_SOURCE_LIBRARY = sourceLibraryLabels("zh-Hant");
@@ -150,87 +165,86 @@ test("empty sources retains its library shell and offers clear localized add cho
   await expect(page.getByRole("searchbox", { name: "篩選來源" })).toBeVisible();
   await capture(page, "sources-after-empty-light.png");
   await page.getByRole("button", { name: "新增", exact: true }).first().click();
-  const menu = page.getByRole("dialog", { name: "加入你的資料", exact: true });
-  // Four ways in; an Obsidian vault comes in as a folder, a link is the small link under them.
-  await expect(menu.locator(".source-add-option")).toHaveCount(4);
-  await expect(menu.getByRole("button", { name: /^資料夾/ })).toContainText("Obsidian");
-  await expect(menu.getByRole("button", { name: /^檔案/ })).toBeVisible();
-  await expect(menu.getByTestId("source-add-link")).toBeVisible();
+  const menu = page.getByRole("dialog", { name: "加進文瀾", exact: true });
+  // One box, never a question about what kind of thing it is (UX-ADD-2).
+  await expect(menu.getByTestId("source-add-input")).toBeFocused();
+  await expect(menu.getByRole("button", { name: "檔案", exact: true })).toBeVisible();
   await capture(page, "sources-after-add-light.png");
-  await menu.getByRole("button", { name: /^資料夾/ }).click();
+  await menu.getByRole("button", { name: "資料夾", exact: true }).click();
   await expect.poll(() => state.nativeDialogCalls.length).toBe(1);
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(state.errors.pageErrors).toEqual([]); expect(state.errors.consoleErrors).toEqual([]);
 });
 
-test("a web excerpt can be saved then reopened at 375px in dark mode", async ({ page }) => {
+const pasteInto = (page: Page, text: string) => page.getByTestId("source-add-input").evaluate((input, value) => {
+  const data = new DataTransfer();
+  data.setData("text/plain", value);
+  input.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+}, text);
+
+test("UX-ADD-2 a pasted link is saved with its text, can be changed by hand, and reopens at 375px in dark mode", async ({ page }) => {
   const state = await setup(page, false, true);
+  const url = "https://example.org/book?chapter=2";
+  state.pages.set(url, { title: "書中的一段話", content: "# 摘錄\n\n知識需要被反覆閱讀。" });
   await page.setViewportSize({ width: 375, height: 812 });
-  await capture(page, "sources-after-library-dark-narrow.png");
   await page.getByRole("button", { name: "新增", exact: true }).click();
-  await page.getByTestId("source-add-link").click();
-  const form = page.getByRole("dialog", { name: "加入連結與文字", exact: true });
-  await form.getByLabel("連結", { exact: true }).fill("https://example.org/book?chapter=2");
-  await form.getByLabel("標題（選填）", { exact: true }).fill("書中的一段話");
-  await form.getByLabel("要保留的文字", { exact: true }).fill("# 摘錄\n\n知識需要被反覆閱讀，而不只是收藏。");
-  await capture(page, "sources-after-excerpt-dark-narrow.png");
-  await form.getByRole("button", { name: "保存連結", exact: true }).click();
-  await expect(form).toHaveCount(0);
-  await page.getByRole("list", { name: "來源庫" }).locator(".source-library-row", { hasText: "書中的一段話" }).click();
-  const saved = page.locator(".source-document-page");
-  await expect(saved.getByRole("heading", { name: "書中的一段話", exact: true })).toBeVisible();
-  await expect(saved.locator(".source-document-reader-url")).toContainText("https://example.org/book?chapter=2");
-  await expect(saved.getByRole("textbox", { name: "來源描述", exact: true })).toBeVisible();
-  await expect(saved.getByRole("alert")).toHaveCount(0);
-  expect(state.savedText("https://example.org/book?chapter=2")).toBe("# 摘錄\n\n知識需要被反覆閱讀，而不只是收藏。");
-  expect(state.writes).toEqual([{ url: "https://example.org/book?chapter=2", title: "書中的一段話", content: "# 摘錄\n\n知識需要被反覆閱讀，而不只是收藏。", create_only: true }]);
-  await capture(page, "sources-after-preview-dark-narrow.png");
+  await pasteInto(page, url);
+  const row = page.getByTestId("source-added-row");
+  await expect(row).toContainText("書中的一段話");
+  await expect(row).toContainText("example.org，已連同文字保存。");
+  await row.getByRole("button", { name: "改文字", exact: true }).click();
+  await row.getByRole("textbox").fill("只留這一段。");
+  await capture(page, "add-link-edit-dark-narrow.png");
+  await row.getByRole("button", { name: "保存文字", exact: true }).click();
+  await expect(row).toContainText("已用你寫的文字保存。");
+  await capture(page, "add-link-dark-narrow.png");
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  await page.keyboard.press("Escape");
+  await page.getByRole("list", { name: "來源庫" }).locator(".source-library-row", { hasText: "書中的一段話" }).click();
+  await expect(page.locator(".source-document-page").getByRole("heading", { name: "書中的一段話", exact: true })).toBeVisible();
+  expect(state.savedText(url)).toBe("只留這一段。");
   expect(state.errors.pageErrors).toEqual([]); expect(state.errors.consoleErrors).toEqual([]);
 });
 
-test("another excerpt from the same URL requires explicit replacement", async ({ page }) => {
+test("a link saved before, or saved by another tool at the same moment, keeps the text it has", async ({ page }) => {
   const state = await setup(page);
-  await page.getByRole("button", { name: "新增", exact: true }).click();
-  await page.getByTestId("source-add-link").click();
-  const dialog = page.getByRole("dialog", { name: "加入連結與文字", exact: true });
-  await dialog.getByLabel("連結", { exact: true }).fill("https://example.org/article");
-  await dialog.getByLabel("標題（選填）", { exact: true }).fill("新的摘錄");
-  await dialog.getByLabel("要保留的文字", { exact: true }).fill("保留新的這一段。");
-  await dialog.getByRole("button", { name: "保存連結", exact: true }).click();
-  await expect(dialog.getByRole("alert")).toContainText("取代後會移除先前的文字");
-  expect(state.writes).toEqual([]);
-  await dialog.getByRole("button", { name: "取代已保存的文字", exact: true }).click();
-  await expect(dialog).toHaveCount(0);
-  expect(state.writes).toHaveLength(1);
-  await page.getByRole("list", { name: "來源庫" }).locator(".source-library-row", { hasText: "新的摘錄" }).click();
-  await expect(page.locator(".source-document-page").getByRole("heading", { name: "新的摘錄", exact: true })).toBeVisible();
-  expect(state.savedText("https://example.org/article")).toBe("保留新的這一段。");
-});
-
-test("a concurrent first save preserves the winning excerpt until explicit replacement", async ({ page }) => {
-  const state = await setup(page);
-  await page.getByRole("button", { name: "新增", exact: true }).click();
-  await page.getByTestId("source-add-link").click();
-  const dialog = page.getByRole("dialog", { name: "加入連結與文字", exact: true });
   const url = "https://example.org/concurrent";
-  await dialog.getByLabel("連結", { exact: true }).fill(url);
-  await dialog.getByLabel("標題（選填）", { exact: true }).fill("我的待保存摘錄");
-  await dialog.getByRole("textbox", { name: "要保留的文字", exact: true }).fill("這段草稿必須保留。");
+  state.pages.set("https://example.org/article", { title: "新的標題", content: "新的文字。" });
+  state.pages.set(url, { title: "我的", content: "這一版。" });
+  await page.getByRole("button", { name: "新增", exact: true }).click();
+  await pasteInto(page, "https://example.org/article");
+  await expect(page.getByTestId("source-added-row").first()).toContainText("已經在文瀾裡了");
   state.raceNextCreate();
-  await dialog.getByRole("button", { name: "保存連結", exact: true }).click();
-  await expect(dialog.getByRole("alert")).toContainText("取代後會移除先前的文字");
-  await expect(dialog.getByRole("textbox", { name: "要保留的文字", exact: true })).toHaveValue("這段草稿必須保留。");
+  await pasteInto(page, url);
+  await expect(page.getByTestId("source-added-row")).toHaveCount(2);
+  await expect(page.getByTestId("source-added-row").first()).toContainText("已經在文瀾裡了");
+  await expect(page.getByRole("button", { name: "復原", exact: true })).toHaveCount(0);
   expect(state.writes).toEqual([]);
   expect(state.savedText(url)).toBe("另一個工具剛保存的內容。");
-  await capture(page, "sources-concurrent-replace-confirmation.png");
-  await dialog.getByRole("button", { name: "取代已保存的文字", exact: true }).click();
-  await expect(dialog).toHaveCount(0);
-  expect(state.writes).toEqual([{ url, title: "我的待保存摘錄", content: "這段草稿必須保留。", create_only: false }]);
-  expect(state.savedText(url)).toBe("這段草稿必須保留。");
-  expect(state.errors.pageErrors).toEqual([]);
-  expect(state.errors.consoleErrors).toEqual([]);
+  expect(state.errors.pageErrors).toEqual([]); expect(state.errors.consoleErrors).toEqual([]);
+});
+
+test("UX-ADD-2 a link, a folder's path and a page behind a sign-in go in one after another, and Undo takes one back", async ({ page }) => {
+  const state = await setup(page);
+  state.pages.set("https://example.org/plan", { title: "計畫", content: "三個步驟。" });
+  state.pages.set("https://example.org/board", { title: "登入", content: "密碼", sign_in: true });
+  await page.getByRole("button", { name: "新增", exact: true }).click();
+  const rows = page.getByTestId("source-added-row");
+  await pasteInto(page, "https://example.org/plan\nhttps://example.org/board");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.filter({ hasText: "這個網頁要登入" })).toHaveCount(1);
+  await pasteInto(page, "/Users/me/Research");
+  await expect(rows.first()).toContainText("已連接資料夾");
+  expect(state.added).toEqual([{ sourceType: "directory", path: "/Users/me/Research", followChanges: true }]);
+  await capture(page, "add-three-light.png");
+  await rows.filter({ hasText: "計畫" }).getByRole("button", { name: "復原", exact: true }).click();
+  await expect(rows).toHaveCount(2);
+  await page.keyboard.press("Escape");
+  const library = page.getByRole("list", { name: "來源庫" });
+  await expect(library.locator(".source-library-row", { hasText: "example.org/board" })).toBeVisible();
+  await expect(library.locator(".source-library-row", { hasText: "計畫" })).toHaveCount(0);
+  expect(state.errors.pageErrors).toEqual([]); expect(state.errors.consoleErrors).toEqual([]);
 });
 
 test("navigation destinations keep one primary workspace and restore page context", async ({ page }) => {
@@ -337,13 +351,13 @@ test("several PDFs, a Word file and a zip come in from one pick; one that cannot
     already: [],
     skipped: [{ name: "掃描.pdf", reason: "noText" }],
     chatExports: [],
+    paths: ["a.pdf", "b.pdf", "報告.docx", "課堂筆記/第一週.md"],
   });
   await page.getByRole("button", { name: "新增", exact: true }).first().click();
-  const menu = page.getByRole("dialog", { name: "加入你的資料", exact: true });
-  await expect(menu.getByRole("button", { name: /^檔案/ })).toContainText("Word");
+  const menu = page.getByRole("dialog", { name: "加進文瀾", exact: true });
   await capture(page, "upload-menu.png");
-  await menu.getByRole("button", { name: /^檔案/ }).click();
-  const report = menu.getByTestId("source-upload-report");
+  await menu.getByRole("button", { name: "檔案", exact: true }).click();
+  const report = menu.getByTestId("source-added-row");
   await expect(report).toContainText("這 1 個沒收：");
   await expect(report).toContainText("掃描.pdf · 讀不到文字，可能是掃描檔");
   expect(state.uploads).toEqual([["/Users/me/a.pdf", "/Users/me/b.pdf", "/Users/me/掃描.pdf", "/Users/me/報告.docx", "/Users/me/課堂筆記.zip"]]);

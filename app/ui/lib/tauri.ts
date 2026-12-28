@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
+import { isWebBuild } from "../web/runtime";
 import { daemonStartupWait } from "./daemonStartup";
 import { exampleWikiActive } from "./exampleWiki/mode";
 import { exampleInvoke } from "./exampleWiki/invoke";
@@ -417,6 +418,8 @@ export interface UploadOutcome {
   already: string[];
   skipped: { name: string; reason: UploadSkipReason }[];
   chatExports: string[];
+  /** Where each new file went in the uploads folder, for taking it back out. */
+  paths: string[];
 }
 
 /** Stage every picked file (documents and zips) and register the uploads
@@ -425,7 +428,30 @@ export async function uploadSourceFiles(paths: string[]): Promise<UploadOutcome>
   return invoke("upload_source_files", { paths });
 }
 
-/** The folder that files added with "Add your material" are copied into. */
+/** Keep one dropped file: a window gets its bytes, never its path. */
+export async function uploadDroppedFile(file: File): Promise<UploadOutcome> {
+  if (isWebBuild()) return invoke("upload_dropped_file", { file });
+  const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
+  return invoke("upload_dropped_file", { name: file.name, bytes });
+}
+
+/** Take back files that were just added, by `UploadOutcome.paths`. */
+export async function takeBackUploads(paths: string[]): Promise<void> {
+  const folder = isWebBuild() ? null : await uploadsFolder();
+  const failures: unknown[] = [];
+  for (const path of paths) {
+    try {
+      if (folder === null) await invoke("take_back_upload", { path });
+      else await deleteUploadedFile(`${folder.replace(/[\\/]+$/, "")}/${path}`);
+    } catch (error) {
+      // The others still go; trying again takes only what is left.
+      failures.push(error);
+    }
+  }
+  if (failures.length > 0) throw failures[0];
+}
+
+/** The folder that files added to Wenlan are copied into. */
 export async function uploadsFolder(): Promise<string> {
   return invoke("uploads_folder");
 }
@@ -652,6 +678,8 @@ export interface FetchWebpageResponse {
   description?: string | null;
   /** Who made the page, such as an article's byline or a video's channel. */
   author?: string | null;
+  /** The site sent the reader to a sign-in page, so the text is not the page's. */
+  sign_in?: boolean;
   untrusted: boolean;
 }
 
@@ -2634,14 +2662,16 @@ export async function lookInSharedFolder(folder: string): Promise<SharedFolder |
   return response.shared;
 }
 
-/** What is at a folder path typed on the owner's web build (no folder dialog
- *  there). The daemon answers the person only; `path` is the full path with
+/** What is at a path the person typed or pasted. In a browser the daemon
+ *  answers, the person only; `path` is the full path with
  *  `~` expanded, or null when nothing is there. */
 export interface FolderCheck {
   exists: boolean;
   is_dir: boolean;
   path: string | null;
   readable: boolean;
+  /** The kind of notes folder it is, when Wenlan knows it. */
+  notes_app?: "obsidian" | "logseq";
 }
 
 export function checkFolder(path: string): Promise<FolderCheck> {

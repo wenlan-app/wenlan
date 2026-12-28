@@ -543,7 +543,7 @@ describe("PagesOverview reading workspace", () => {
       // With a tool connected, the card's one step is writing pages.
       vi.mocked(listAgents).mockResolvedValue([{ id: "agent-claude-code", name: "claude-code", display_name: null, agent_type: "", description: null, enabled: true, trust_level: "full", last_seen_at: 1_790_000_000, memory_count: 0, created_at: 1_790_000_000, updated_at: 1_790_000_000 } as never]);
       renderOverview({ checklist: true });
-      fireEvent.click(await screen.findByRole("button", { name: /Add your material/ }));
+      fireEvent.click(await screen.findByRole("button", { name: /Add to Wenlan/ }));
       expect(await screen.findByRole("dialog")).toBeInTheDocument();
       expect(screen.getByRole("heading", { level: 1, name: "Open a page" })).toBeInTheDocument();
     });
@@ -553,8 +553,8 @@ describe("PagesOverview reading workspace", () => {
       vi.mocked(listAgents).mockResolvedValue([{ id: "agent-claude-code", name: "claude-code", display_name: null, agent_type: "", description: null, enabled: true, trust_level: "full", last_seen_at: 1_790_000_000, memory_count: 0, created_at: 1_790_000_000, updated_at: 1_790_000_000 } as never]);
       renderOverview({ checklist: true });
       expect(screen.queryByTestId("getting-started-pages-chats")).toBeNull();
-      fireEvent.click(await screen.findByRole("button", { name: /Add your material/ }));
-      fireEvent.click(await screen.findByRole("button", { name: /Past AI chats/ }));
+      fireEvent.click(await screen.findByRole("button", { name: /Add to Wenlan/ }));
+      fireEvent.click(await screen.findByRole("button", { name: "Get your past ChatGPT or Claude chats" }));
       expect(await screen.findByRole("dialog", { name: "Past AI chats" })).toBeInTheDocument();
     });
   });
@@ -603,7 +603,7 @@ describe("PagesOverview arriving from the welcome", () => {
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
   });
 
-  it("opens Add your material when the example wiki is left from a home already on screen", async () => {
+  it("opens Add to Wenlan when the example wiki is left from a home already on screen", async () => {
     renderOverview();
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();

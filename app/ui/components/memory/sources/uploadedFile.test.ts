@@ -3,7 +3,7 @@ import { uploadedFilePath } from "./uploadedFile";
 
 describe("uploadedFilePath", () => {
   const folder = "/Users/me/.wenlan/sources";
-  it("finds a file added with Add your material, named absolutely or under the knowledge home", () => {
+  it("finds a file added with Add to Wenlan, named absolutely or under the knowledge home", () => {
     expect(uploadedFilePath("dir-1::/Users/me/.wenlan/sources/paper.pdf", folder)).toBe("/Users/me/.wenlan/sources/paper.pdf");
     expect(uploadedFilePath("dir-1::sources/Notes/week1/intro.md", folder)).toBe("sources/Notes/week1/intro.md");
     expect(uploadedFilePath("dir-1::C:\\Users\\me\\.wenlan\\sources\\a.docx", "C:\\Users\\me\\.wenlan\\sources")).toBe("C:/Users/me/.wenlan/sources/a.docx");

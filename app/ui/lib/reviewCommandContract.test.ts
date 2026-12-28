@@ -311,6 +311,8 @@ const OUTSIDE_THE_REVIEW_SURFACE: readonly string[] = [
   "update_profile",
   "delete_uploaded_file",
   "disconnect_client",
+  "take_back_upload",
+  "upload_dropped_file",
   "upload_source_files",
   "uploads_folder",
   "wire_state",

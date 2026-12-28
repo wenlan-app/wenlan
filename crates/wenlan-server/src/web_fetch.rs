@@ -309,6 +309,27 @@ fn clean(text: &str) -> String {
         .to_owned()
 }
 
+/// Whether a redirect ended on a sign-in page the link did not ask for.
+fn sent_to_sign_in(original: &str, final_url: &str) -> bool {
+    let is_sign_in = |url: &str| {
+        Url::parse(url).is_ok_and(|url| {
+            let is_word = |part: &str| {
+                matches!(
+                    part.to_ascii_lowercase().as_str(),
+                    "login" | "log-in" | "signin" | "sign-in" | "sign_in" | "sso"
+                )
+            };
+            url.host_str()
+                .and_then(|host| host.split('.').next())
+                .is_some_and(|label| label == "accounts" || is_word(label))
+                || url
+                    .path_segments()
+                    .is_some_and(|mut parts| parts.any(is_word))
+        })
+    };
+    is_sign_in(final_url) && !is_sign_in(original)
+}
+
 pub(crate) fn extract(
     text: &str,
     mime: &str,
@@ -411,6 +432,7 @@ pub(crate) fn extract(
         extraction,
         description: description.map(|text| text.chars().take(MAX_DESCRIPTION_CHARS).collect()),
         author: author.map(|text| text.chars().take(MAX_AUTHOR_CHARS).collect()),
+        sign_in: sent_to_sign_in(original, final_url),
         untrusted: true,
     })
 }
