@@ -1509,14 +1509,22 @@ pub(crate) async fn re_distill_stale_pages(
     let mut recompiled = 0usize;
     // A changed decision does not wait behind whole rewrites, which can take
     // a long time (UX-HAND-7).
-    while let Some(report) = Box::pin(crate::contradiction_fix::fix_pages_for_next_decision(
-        db,
-        llm_ref.as_ref(),
-        knowledge_path,
-    ))
-    .await?
-    {
-        recompiled += usize::from(report.did_something());
+    loop {
+        let next = crate::contradiction_fix::fix_pages_for_next_decision(
+            db,
+            llm_ref.as_ref(),
+            knowledge_path,
+        );
+        match Box::pin(next).await {
+            Ok(Some(report)) => recompiled += usize::from(report.did_something()),
+            Ok(None) => break,
+            // Without the search model it waits; the pages below do not.
+            Err(WenlanError::Embedding(error)) => {
+                log::warn!("[re-distill-stale] settled decisions wait: {error}");
+                break;
+            }
+            Err(error) => return Err(error),
+        }
     }
     while let Some(report) = Box::pin(crate::contradiction_fix::settle_next_replaced_page(
         db,

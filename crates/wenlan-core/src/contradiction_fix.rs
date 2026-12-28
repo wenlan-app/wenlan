@@ -141,6 +141,10 @@ pub struct SettledPoint {
 struct Contradiction<'a> {
     sentence: &'a PageSentence,
     point: &'a SettledPoint,
+    /// The words of the sentence that are now wrong.
+    was: String,
+    /// The words that take their place, when the replacement changes only those.
+    now: Option<String>,
     /// The replacement sentence, never empty; `None` when the model gave nothing to put in its place.
     text: Option<String>,
 }
@@ -226,13 +230,21 @@ pub async fn check_next(
     model: &dyn LlmProvider,
     knowledge_path: Option<&std::path::Path>,
 ) -> Result<Option<FixReport>, WenlanError> {
-    if let Some(report) = Box::pin(fix_pages_for_next_decision(db, model, knowledge_path)).await? {
-        return Ok(Some(report));
-    }
+    // Finding the closest pages needs the search model. Without it the pages
+    // that cite a replaced decision are still brought up to date.
+    let closest = match Box::pin(fix_pages_for_next_decision(db, model, knowledge_path)).await {
+        Ok(Some(report)) => return Ok(Some(report)),
+        Ok(None) => Ok(None),
+        Err(error @ WenlanError::Embedding(_)) => Err(error),
+        Err(error) => return Err(error),
+    };
     if let Some(report) = Box::pin(settle_next_replaced_page(db, model, knowledge_path)).await? {
         return Ok(Some(report));
     }
-    Box::pin(settle_next_unfinished_page(db, model, knowledge_path)).await
+    match Box::pin(settle_next_unfinished_page(db, model, knowledge_path)).await? {
+        Some(report) => Ok(Some(report)),
+        None => closest,
+    }
 }
 
 /// Bring a page up to date sentence by sentence instead of rewriting it
@@ -1054,6 +1066,7 @@ async fn check_page(
     let mut in_place = Vec::new();
     for item in found {
         let (sentence, point) = (item.sentence, item.point);
+        let swap = (item.was, item.now);
         let new_text = item.text;
         let stands = match standing.get(point.memory_id.as_str()) {
             Some(stands) => *stands,
@@ -1080,7 +1093,7 @@ async fn check_page(
         let ai_unlocked =
             sentence.author == SentenceAuthor::Ai && !sentence.protected && !page.review_required;
         if ai_unlocked {
-            in_place.push((sentence, point, text));
+            in_place.push((sentence, point, swap, text));
             continue;
         }
         let request = SentenceProposeRequest {
@@ -1119,8 +1132,9 @@ async fn check_page(
     let unchecked = shown.len().saturating_sub(so_far.to_check);
     let unchecked = shown.get(unchecked).map_or(u32::MAX, |s| s.idx);
     let mut written: Vec<&String> = Vec::new();
+    let mut swaps: Vec<(String, Option<String>)> = Vec::new();
     let mut waiting = in_place.len();
-    for (sentence, point, text) in in_place {
+    for (sentence, point, swap, text) in in_place {
         match change_in_place(
             db,
             page,
@@ -1135,6 +1149,7 @@ async fn check_page(
             Ok(InPlace::Wrote(next)) => {
                 version = next;
                 report.changed += 1;
+                swaps.push(swap);
                 waiting -= 1;
                 // The count from the end no longer holds.
                 if sentence.idx >= unchecked {
@@ -1203,6 +1218,12 @@ async fn check_page(
         });
     }
     if report.changed > 0 {
+        if let Err(error) = summary_follows(db, page, &swaps, knowledge_path).await {
+            log::warn!(
+                "[contradiction-fix] the summary of page {} was not looked at: {error}",
+                page.id
+            );
+        }
         // A sentence changed is not the page brought up to date: one that
         // waited for a source, or waits now, still does.
         let now = db
@@ -1215,6 +1236,72 @@ async fn check_page(
         }
     }
     Ok(report)
+}
+
+/// The page's summary after its sentences were corrected: lists, search and
+/// the page's file show it without the page. One taken from the page is taken
+/// again. In any other the wrong words are swapped as they were in the
+/// sentence; where that would not read, the page's own first sentence takes
+/// its place. A summary without the wrong words stays.
+async fn summary_follows(
+    db: &MemoryDB,
+    before: &Page,
+    swaps: &[(String, Option<String>)],
+    knowledge_path: Option<&std::path::Path>,
+) -> Result<(), WenlanError> {
+    let from_page = crate::synthesis::distill::extract_page_summary;
+    let Some(summary) = before.summary.as_deref() else {
+        return Ok(());
+    };
+    let mut again = from_page(&before.content).as_deref() == Some(summary);
+    let mut swapped = summary.to_string();
+    for (was, now) in swaps {
+        // "5" or "no" may stand for something else there.
+        if was.chars().filter(|c| c.is_alphanumeric()).count() < 4 && !was.contains(is_cjk) {
+            continue;
+        }
+        let Some(at) = whole_words(&swapped, was) else {
+            continue;
+        };
+        match now {
+            Some(now) => swapped.replace_range(at..at + was.len(), now),
+            None => again = true,
+        }
+    }
+    if !again && swapped == summary {
+        return Ok(());
+    }
+    let Some(now) = db.get_page(&before.id).await? else {
+        return Ok(());
+    };
+    let new = if again {
+        from_page(&now.content).filter(|text| {
+            text.starts_with(char::is_alphanumeric)
+                && text.ends_with(['.', '!', '?', '。', '！', '？'])
+        })
+    } else {
+        Some(swapped)
+    };
+    if now.summary.as_deref() != Some(summary) || new.is_none() || new == now.summary {
+        return Ok(());
+    }
+    db.update_page_summary(&before.id, new.as_deref()).await?;
+    if let Some(path) = knowledge_path {
+        crate::post_write::project_latest_page(db, &before.id, path).await;
+    }
+    Ok(())
+}
+
+fn is_cjk(c: char) -> bool {
+    crate::faithfulness::is_cjk_piece(c.encode_utf8(&mut [0; 4]))
+}
+
+/// Where `words` stand in `text`, not inside a longer word.
+fn whole_words(text: &str, words: &str) -> Option<usize> {
+    let open = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric() || is_cjk(c));
+    text.match_indices(words).map(|(at, _)| at).find(|at| {
+        open(text[..*at].chars().next_back()) && open(text[at + words.len()..].chars().next())
+    })
 }
 
 /// What a point says, so one whose memory was edited is checked again.
@@ -1489,10 +1576,16 @@ fn parse<'a>(
         // The number is the sentence's own `idx`, as the prompt printed it.
         let wanted = number(&item.sentence)?;
         let sentence = *shown.iter().find(|s| s.idx as usize == wanted)?;
-        let text = crate::citations::strip_markers(&item.text.unwrap_or_default());
-        if !quotes(&sentence.text, &item.was.unwrap_or_default())
-            || !quotes(&point.text, &item.now.unwrap_or_default())
-        {
+        let given = item.text.unwrap_or_default();
+        let mut text = crate::citations::strip_markers(&given);
+        if text != given.trim() {
+            // A marker taken out before the full stop leaves its space.
+            let words = text.trim_end_matches(['.', '!', '?', '。', '！', '？']);
+            text = format!("{}{}", words.trim_end(), &text[words.len()..]);
+        }
+        let was = item.was.unwrap_or_default();
+        let now = item.now.unwrap_or_default();
+        if !quotes(&sentence.text, &was) || !quotes(&point.text, &now) {
             log::info!(
                 "[contradiction-fix] sentence {wanted} stays: the model did not quote what it corrects"
             );
@@ -1502,7 +1595,7 @@ fn parse<'a>(
             continue;
         }
         if !text.contains(char::is_alphanumeric) {
-            unanswered.push((sentence, point));
+            unanswered.push((sentence, point, was));
             continue;
         }
         if crate::authorship::normalize_sentence(&text)
@@ -1511,17 +1604,25 @@ fn parse<'a>(
         {
             continue;
         }
+        let plain = |text: &str| {
+            crate::authorship::normalize_sentence(&crate::citations::strip_markers(text))
+        };
+        let only_those = plain(&sentence.text.replacen(&was, &now, 1)) == plain(&text);
         out.push(Contradiction {
             sentence,
             point,
+            was,
+            now: only_those.then_some(now),
             text: Some(text),
         });
     }
-    for (sentence, point) in unanswered {
+    for (sentence, point, was) in unanswered {
         if taken.insert(sentence.idx) {
             out.push(Contradiction {
                 sentence,
                 point,
+                was,
+                now: None,
                 text: None,
             });
         }

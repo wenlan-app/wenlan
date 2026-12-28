@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 
+use super::check_next;
 use crate::db::derived_space::SpaceFacts;
 use crate::db::tests::test_db;
 use crate::db::MemoryDB;
@@ -1295,7 +1296,7 @@ async fn ux_hand_7_a_corrected_sentence_cites_the_decision_and_its_file_is_curre
     db.insert_page(
         "page_a",
         "Banner",
-        None,
+        Some("Our banner says the living library."),
         body,
         None,
         Some("wenlan"),
@@ -1338,11 +1339,17 @@ async fn ux_hand_7_a_corrected_sentence_cites_the_decision_and_its_file_is_curre
         "Teams come second [2].\n\nOur banner says one brain for you [1]. It is blue [1].\n";
     assert_eq!((after.content.as_str(), after.stale_reason), (fixed, None));
     assert_eq!(after.source_memory_ids, ["new", "teams"]);
+    // Lists, search and the file show the summary without the page.
+    assert_eq!(after.summary.as_deref(), Some("Teams come second."));
     // The other sentence still cites what the decision replaced.
     let cited: Vec<_> = after.citations.iter().map(|c| c.locator.as_str()).collect();
     assert_eq!(cited, ["teams", "new", "old"]);
     let file = walk(pages.path());
     assert!(file.contains("one brain for you [1]"), "{file}");
+    for name in ["banner.md", "index.md"] {
+        let file = std::fs::read_to_string(pages.path().join(name)).unwrap();
+        assert!(!file.contains("living library"), "{name}: {file}");
+    }
     assert!(file.contains("status: stable"), "{file}");
 }
 
@@ -1358,4 +1365,73 @@ fn walk(dir: &std::path::Path) -> String {
         }
     }
     out
+}
+
+/// Without the search model nobody knows which other pages are close, but the
+/// page that cites the replaced decision is corrected all the same.
+#[tokio::test]
+async fn a_page_that_cites_a_replaced_decision_does_not_wait_for_the_search_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = MemoryDB::new_with_embedding_recovery(
+        dir.path(),
+        Arc::new(crate::events::NoopEmitter),
+        crate::db::MemoryEmbeddingRecovery::Deferred,
+    )
+    .await
+    .unwrap();
+    page(&db).await;
+    let model = Model {
+        reply: r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "living library", "now": "one brain", "text": "Our banner says one brain for you."}]}"#,
+        checks: Mutex::default(),
+    };
+    // Marks where to start.
+    assert!(check_next(&db, &model, None).await.unwrap().is_none());
+    let text = "The banner says one brain for you.";
+    save(&db, "new", text, "decision", Some("old")).await;
+
+    let report = check_next(&db, &model, None).await.unwrap().unwrap();
+    assert_eq!(report.changed, 1);
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert!(after
+        .content
+        .starts_with("Our banner says one brain for you"));
+    // The decision itself still waits for the model, and says so.
+    assert!(check_next(&db, &model, None).await.is_err());
+    assert_eq!(super::waiting(&db).await.unwrap().decisions, 1);
+}
+
+/// Someone's own summary keeps its words; only the wrong ones are swapped, and
+/// a short one that may mean something else is left alone.
+#[tokio::test]
+async fn a_summary_of_its_own_only_swaps_the_wrong_words() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    let before = db.get_page("page_a").await.unwrap().unwrap();
+    let follow = |summary: &'static str, was: &'static str, now: Option<&'static str>| {
+        let (db, mut before) = (&db, before.clone());
+        async move {
+            db.update_page_summary("page_a", Some(summary))
+                .await
+                .unwrap();
+            before.summary = Some(summary.into());
+            let swaps = [(was.to_string(), now.map(str::to_string))];
+            super::summary_follows(db, &before, &swaps, None)
+                .await
+                .unwrap();
+            db.get_page("page_a")
+                .await
+                .unwrap()
+                .unwrap()
+                .summary
+                .unwrap()
+        }
+    };
+    let own = "Notes for the March fair of 2025: stalls and fees.";
+    assert_eq!(
+        follow(own, "March", Some("April")).await,
+        "Notes for the April fair of 2025: stalls and fees."
+    );
+    assert_eq!(follow(own, "5", Some("6")).await, own);
+    assert!(!follow(own, "fees", None).await.contains("fees"));
+    assert_eq!(follow(own, "stall", Some("tent")).await, own);
 }
