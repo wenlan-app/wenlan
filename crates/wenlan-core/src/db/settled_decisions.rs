@@ -240,6 +240,19 @@ impl MemoryDB {
         Ok(rows.next().await.map_err(err)?.is_some())
     }
 
+    #[cfg(test)]
+    pub(crate) async fn set_created_at_for_test(&self, id: &str, at: i64) {
+        self.conn
+            .lock()
+            .await
+            .execute(
+                "UPDATE memories SET created_at = ?2 WHERE source_id = ?1",
+                libsql::params![id, at],
+            )
+            .await
+            .unwrap();
+    }
+
     pub(crate) async fn checked_unnamed_decision(&self, saved: &str) -> Result<(), WenlanError> {
         let conn = self.conn.lock().await;
         forget_unnamed(&conn, saved)

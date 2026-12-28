@@ -1462,15 +1462,7 @@ async fn ux_who_15_a_decision_nobody_named_is_asked_about_once() {
 
     let text = "The banner says one brain for you.";
     save(&db, "new", text, "decision", None).await;
-    let created = |id: &'static str, at: i64| {
-        let conn = &db.conn;
-        async move {
-            let sql = "UPDATE memories SET created_at = ?2 WHERE source_id = ?1";
-            let conn = conn.lock().await;
-            conn.execute(sql, libsql::params![id, at]).await.unwrap();
-        }
-    };
-    created("old", 1).await;
+    db.set_created_at_for_test("old", 1).await;
     let near = |text: &str| {
         MemoryDB::reads_like(
             text,
@@ -1503,11 +1495,11 @@ async fn ux_who_15_a_decision_nobody_named_is_asked_about_once() {
     let yes =
         model(r#"{"replaced": [{"decision": "D0", "was": "living library", "now": "one brain"}]}"#);
     // One saved since is never the one replaced.
-    created("old", i64::MAX).await;
+    db.set_created_at_for_test("old", i64::MAX).await;
     db.note_unnamed_decision("new").await.unwrap();
     super::check_next(&db, &yes, None).await.unwrap().unwrap();
     assert!(yes.checks.lock().unwrap().is_empty());
-    created("old", 1).await;
+    db.set_created_at_for_test("old", 1).await;
 
     db.note_unnamed_decision("new").await.unwrap();
     super::check_next(&db, &yes, None).await.unwrap().unwrap();
