@@ -2925,11 +2925,6 @@ fn safe_page_origins(origin: &PersonalRuleOrigin) -> bool {
 /// The most entries of what the person undid.
 const MAX_UNDONE: usize = 20_000;
 
-/// Text a record of a change may hold.
-fn plain_entry(text: &str) -> bool {
-    text.len() <= 4_000 && !text.chars().any(char::is_control)
-}
-
 /// Personal metadata is persisted alongside the master. Reject invented or
 /// unsafe journal contents before they can be displayed or used in recovery.
 pub(super) fn validate_personal_metadata(manifest: &Manifest) -> Result<()> {
@@ -2973,7 +2968,10 @@ pub(super) fn validate_personal_metadata(manifest: &Manifest) -> Result<()> {
             && manifest.auto_undone.len() <= MAX_UNDONE,
         "Invalid saved rule changes."
     );
-    let plain = plain_entry;
+    let plain = |text: &str| text.len() <= 4_000 && !text.chars().any(char::is_control);
+    // A rule's own words: a tab or a very long line is a rule like any other.
+    // Refusing one already saved would leave all saved rules unreadable.
+    let one_line = |text: &str| !text.contains('\n');
     let mut change_ids = BTreeSet::new();
     for change in &manifest.auto_changes {
         ensure!(
@@ -2983,11 +2981,11 @@ pub(super) fn validate_personal_metadata(manifest: &Manifest) -> Result<()> {
                     .bytes()
                     .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
                 && change_ids.insert(&change.id)
-                && change.lines.len() <= 2_000
+                && change.lines.len() <= applied::MOST_LINES_KEPT
                 && change.skipped_tools.iter().all(|tool| plain(tool))
                 && change.lines.iter().all(|line| {
-                    plain(&line.text)
-                        && plain(&line.source_text)
+                    one_line(&line.text)
+                        && one_line(&line.source_text)
                         && line.memory_ids.iter().all(|id| plain(id))
                         && line.session_ids.iter().all(|id| plain(id))
                 }),
@@ -2995,7 +2993,7 @@ pub(super) fn validate_personal_metadata(manifest: &Manifest) -> Result<()> {
         );
     }
     ensure!(
-        manifest.auto_undone.iter().all(|entry| plain(entry)),
+        manifest.auto_undone.iter().all(|entry| one_line(entry)),
         "Invalid saved rule changes."
     );
     let mut ids = BTreeSet::new();

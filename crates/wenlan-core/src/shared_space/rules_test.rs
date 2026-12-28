@@ -270,6 +270,7 @@ fn an_emoji_travels_and_hidden_characters_do_not() {
         "1\u{200D}",
         "⚠\u{FE0F}\u{FE0F}",
         "x\u{200B}",
+        "x\u{1B}[2K",
     ] {
         assert!(has_hidden_character(text), "{text:?}");
     }

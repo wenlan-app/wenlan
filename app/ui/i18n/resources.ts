@@ -2199,7 +2199,7 @@ const en = {
     playVideo: "Play video",
   },
   pageAttachments: {
-    failed: "Couldn't add {{name}}. Only images and videos can go in a page.",
+    failed: "Couldn't add {{name}}. Only pictures, videos and sounds can go in a page.",
     adding: "Adding {{name}}…",
     addingImage: "Adding image…",
     imageFailed: "Couldn't add the image. Try copying it again, or save it and drag it in.",
@@ -7073,7 +7073,7 @@ const zhHans = {
     playVideo: "播放视频",
   },
   pageAttachments: {
-    failed: "无法加入 {{name}}。页面里只能放图片和视频。",
+    failed: "无法加入 {{name}}。页面里只能放图片、视频和声音。",
     adding: "正在加入 {{name}}…",
     addingImage: "正在加入图片…",
     imageFailed: "无法加入这张图片。请再复制一次，或先存下来再拖进来。",
@@ -11899,7 +11899,7 @@ const zhHant = {
     playVideo: "播放影片",
   },
   pageAttachments: {
-    failed: "無法加入 {{name}}。頁面裡只能放圖片和影片。",
+    failed: "無法加入 {{name}}。頁面裡只能放圖片、影片和聲音。",
     adding: "正在加入 {{name}}…",
     addingImage: "正在加入圖片…",
     imageFailed: "無法加入這張圖片。請再複製一次，或先存下來再拖進來。",

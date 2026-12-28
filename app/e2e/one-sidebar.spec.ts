@@ -49,6 +49,54 @@ test("one sidebar lists Spaces and folders together, and More holds the rest (UX
   expect(errors.consoleErrors).toEqual([]);
 });
 
+for (const height of [700, 760, 900]) {
+  test(`at ${height} high the list fits the window, and opening More brings what it holds into view`, async ({ page }) => {
+    const { tree } = await open(page, { width: 1440, height });
+    await expect(tree.locator(".notes-inventory-more")).toBeInViewport({ ratio: 1 });
+    expect(await tree.locator(".notes-inventory-more").evaluate((more) => {
+      const nav = more.closest(".notes-rail-nav")!;
+      return nav.scrollHeight - nav.clientHeight;
+    })).toBe(0);
+    await tree.locator(".notes-inventory-more").click();
+    await expect(tree.getByRole("searchbox")).toBeInViewport({ ratio: 1 });
+    await expect(tree.locator("[data-sidebar-more] li[data-row]").nth(2)).toBeInViewport({ ratio: 1 });
+  });
+}
+
+test("the list makes room as Recent fills, and folding Recent moves nothing", async ({ page }) => {
+  const { tree } = await open(page, { width: 1440, height: 900 });
+  const over = () => tree.locator(".notes-inventory-more").evaluate((more) => {
+    const nav = more.closest(".notes-rail-nav")!;
+    return nav.scrollHeight - nav.clientHeight;
+  });
+  const recent = page.locator(".notes-recent-pages");
+  const before = (await names(tree)).length;
+  await openMore(tree);
+  for (const title of ["Another loose thought", "Loose thought"]) await tree.getByRole("button", { name: `Open ${title}`, exact: true }).click();
+  await tree.locator(".notes-inventory-more").click();
+  await expect(recent.locator(".notes-recent-page")).not.toHaveCount(0);
+  await expect.poll(over).toBe(0);
+  const shown = await names(tree);
+  expect(shown.length).toBeLessThan(before);
+  await recent.getByRole("button", { name: "Recent", exact: true }).click();
+  await expect(recent.locator(".notes-recent-page")).toHaveCount(0);
+  expect(await names(tree)).toEqual(shown);
+});
+
+test("a new folder with no room in the list opens More and is brought into view", async ({ page }) => {
+  const { tree, errors } = await open(page, { width: 1440, height: 700 });
+  // In an order of the person's own, a new row joins at the end.
+  await tree.getByRole("button", { name: "cooking", exact: true }).focus();
+  await page.keyboard.press("Alt+ArrowUp");
+  await expect.poll(async () => (await names(tree))[0]).toBe("cooking");
+  await page.getByRole("button", { name: "New page or folder", exact: true }).click();
+  await page.getByRole("menuitem", { name: /^New folder/ }).click();
+  await tree.locator("form").getByRole("textbox").fill("zz last of all");
+  await page.keyboard.press("Enter");
+  await expect(tree.locator("[data-sidebar-more]").getByRole("button", { name: "zz last of all", exact: true })).toBeInViewport({ ratio: 1 });
+  expect(errors.pageErrors).toEqual([]);
+});
+
 test("rows are dragged and moved by keyboard into an order that is kept", async ({ page }) => {
   const { tree, errors } = await open(page);
   const before = (await names(tree)) as string[];

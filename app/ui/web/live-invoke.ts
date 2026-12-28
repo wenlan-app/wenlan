@@ -1515,7 +1515,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     await http("DELETE", `/api/notes/proposals/${enc(a.id)}`, undefined, AS_PERSON);
   },
   count_knowledge_files: () => get("/api/knowledge/count").then((r) => r.total ?? r.count ?? 0),
-  // Images and videos in pages. The daemon copies a file it can read by path;
+  // Images, videos and sounds in pages. The daemon copies a file it can read by path;
   // WEB_HANDLERS sends pasted bytes instead.
   page_attachments_dir: () =>
     get("/api/knowledge/path").then((r) => (r?.path ? `${String(r.path).replace(/\/+$/, "")}/_attachments` : null)),
@@ -1526,7 +1526,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
       .catch(() => null),
   attach_file_to_page: (a) => post("/api/attachments", { source_path: a?.path, alt: a?.alt ?? null }),
   attach_bytes_to_page: async (): Promise<never> => {
-    throw new Error("Pasting images and videos requires the native Wenlan app.");
+    throw new Error("Pasting pictures, videos and sounds requires the native Wenlan app.");
   },
   attach_image_url_to_page: async (): Promise<never> => {
     throw new Error("Pasting web images requires the native Wenlan app.");
