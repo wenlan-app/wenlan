@@ -1933,7 +1933,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   more. Before writing a new page, the writer reads the sources in full and keeps to one
   subject; an item about something else is left out and keeps waiting. Copies
   of one line count once. Items with too little to say are set aside instead of
-  becoming a page, and are tried again next to the next new item. A text that is much
+  becoming a page, and are tried again next to the next new item; an AI tool
+  working on them can add one to the page on its topic. A text that is much
   longer than its few sources without citing them throughout, names no source for most
   sentences, shows internal ids, stops mid-sentence, or has a title that says
   nothing ("Overview", an id, a path) is not saved: the refusal says what to

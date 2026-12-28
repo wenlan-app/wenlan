@@ -12,8 +12,10 @@ exclusions: leave unrelated groups alone even in the same Space.
 1. Call `steep(action="new", limit=110, space=...)` once. Use the returned
    IDs, titles, snippets and existing `page_titles` to group material by a
    real topic. Do not fetch another page of results. Leave items out when
-   there is not enough support for a coherent page; one long source can stand
-   alone. A group may use an existing page's title when it belongs there.
+   there is not enough support for a coherent page. One source stands alone
+   only from 800 characters (`n`); a shorter one joins a group, or an existing
+   page by using that page's title. When nothing fits, stop: read no pages and
+   report that the material waits for more.
 2. Claim at most eight useful groups with `claim_new`, each using its exact
    source IDs and topic title. Make all claims together. Skip a refused claim.
    Claims reserve their source items; only use tokens returned by your own

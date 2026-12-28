@@ -655,7 +655,7 @@ pub async fn write_one_new_page(
             .any(|m| !taken.iter().any(|t| std::ptr::eq(*t, *m)))
     };
     let ids: Vec<String> = group.iter().map(|m| m.item.item_id.clone()).collect();
-    let claim = match claim_new_on(db, &scope, &ids, None, Some(&topic)).await {
+    let claim = match claim_group(db, &scope, &ids, &topic).await {
         Ok(claim) => claim,
         Err(SteepError::Db(error)) => return Err(error),
         Err(error) => {
@@ -725,6 +725,22 @@ pub async fn write_one_new_page(
     Ok(Some(NewPageTurn { outcome, more }))
 }
 
+/// [`claim_new_on`], without one short item on the topic of an existing page:
+/// a small model names a known title too easily to put one there unread.
+async fn claim_group(
+    db: &MemoryDB,
+    scope: &ReadScope,
+    ids: &[String],
+    topic: &str,
+) -> Result<NewPageClaim, SteepError> {
+    let claim = claim_new_on(db, scope, ids, None, Some(topic)).await?;
+    if claim.only_adds {
+        let _ = release_new(&claim.token);
+        return Err(SteepError::Invalid("one short item".into()));
+    }
+    Ok(claim)
+}
+
 /// What a failed group sets aside: only the items on its subject, because the
 /// ones that were in the wrong group are still to be placed. When no new item
 /// is among them it is the `whole` group, so the next turn moves on.
@@ -786,7 +802,7 @@ async fn keep_on_subject<'a>(
         return Err((error, group.to_vec()));
     }
     let ids: Vec<String> = belongs.iter().map(|m| m.item.item_id.clone()).collect();
-    match claim_new_on(db, scope, &ids, None, Some(topic)).await {
+    match claim_group(db, scope, &ids, topic).await {
         Ok(claim) => Ok((claim, belongs)),
         Err(error) => Err((error, belongs)),
     }

@@ -499,6 +499,8 @@ pub struct NewPageClaim {
     /// An existing page on this subject: the sources go into it
     /// ([`attach_new`]) instead of a second page.
     pub existing_page: Option<SteepExistingPage>,
+    /// Too little for a page of its own: it can only go into `existing_page`.
+    pub only_adds: bool,
     /// The group is small even though enough unclaimed material remains to
     /// reconsider it. Advisory only.
     pub thin_group: bool,
@@ -537,6 +539,20 @@ async fn scoped_source_snapshots(
         snapshots.push(current.snapshot);
     }
     Ok(snapshots)
+}
+
+/// A page needs something to say: two sources, or one long enough to stand
+/// alone (a long chat, a full vault note). Copies of one sentence are one source.
+fn enough_for_a_page(sources: &[(String, String)]) -> Result<(), SteepError> {
+    let texts: Vec<&str> = sources.iter().map(|(_, text)| text.as_str()).collect();
+    let distinct = crate::page_check::distinct_sources(&texts);
+    let chars: usize = distinct.iter().map(|text| text.chars().count()).sum();
+    if distinct.len() < MIN_SOURCES && chars < MIN_SINGLE_SOURCE_CHARS {
+        return Err(SteepError::Invalid(format!(
+            "too little to make a note from ({chars} characters from one source; copies count once). Group it with related items, name an existing page's title as the topic when it belongs there, or leave it for later"
+        )));
+    }
+    Ok(())
 }
 
 /// Hold `item_ids` (one topic) for one note and number their text.
@@ -681,18 +697,6 @@ pub async fn claim_new_on(
             "these items have no text left. List again".into(),
         ));
     }
-    // A note needs something to say: two sources, or one long enough to
-    // stand alone (a long chat, a full vault note). Copies of one sentence are
-    // one source.
-    let texts: Vec<&str> = sources.iter().map(|(_, text)| text.as_str()).collect();
-    let distinct = crate::page_check::distinct_sources(&texts);
-    let distinct_chars: usize = distinct.iter().map(|text| text.chars().count()).sum();
-    if distinct.len() < MIN_SOURCES && distinct_chars < MIN_SINGLE_SOURCE_CHARS {
-        return Err(SteepError::Invalid(format!(
-            "too little to make a note from ({distinct_chars} characters from one source; copies count once). Group it with related items, or leave it for later"
-        )));
-    }
-
     let snapshots = scoped_source_snapshots(db, &sources, scope).await?;
     // The note goes to the items' Space when they share one, else unfiled.
     let mut spaces = taken
@@ -705,6 +709,16 @@ pub async fn claim_new_on(
     } else {
         None
     };
+    // Too little for a page of its own can still add to the page on its topic.
+    let enough = enough_for_a_page(&sources);
+    let only_adds = enough.is_err();
+    if let Err(too_little) = enough {
+        let ids: Vec<String> = sources.iter().map(|(id, _)| id.clone()).collect();
+        let page = existing_page(db, scope, space.as_deref(), &ids, topic.as_deref()).await;
+        if page.is_none() {
+            return Err(too_little);
+        }
+    }
     let waiting_after_claim = new_material_count(db, scope)
         .await?
         .saturating_sub(claimed_items.len());
@@ -817,6 +831,7 @@ pub async fn claim_new_on(
         organize: organize_work,
         link_targets,
         existing_page,
+        only_adds,
         thin_group,
     })
 }
@@ -1746,6 +1761,7 @@ pub async fn attach_new(
     )
     .await
     else {
+        enough_for_a_page(&claim.sources)?;
         return Err(SteepError::Invalid(
             "no page on this subject exists in this Space: write the page with action \
              \"write\" and the same token"
@@ -1881,6 +1897,8 @@ pub async fn commit_new(
         )
         .await;
     }
+
+    enough_for_a_page(&claim.sources)?;
 
     let kinds = db.resolve_source_kinds(&ids).await.unwrap_or_default();
     let numbered: Vec<crate::citations::NumberedSource> = claim

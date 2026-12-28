@@ -64,7 +64,7 @@ Do not write a second page. Commit with action \"attach\" and the token: the sou
 into that page, which then waits to be rewritten with all its sources.";
 
 const NEXT_LIST: &str =
-    "Call steep with action \"claim_new\" for one coherent group of related item_ids.";
+    "Call steep with action \"claim_new\" for one coherent group of related item_ids. One item under 800 characters makes no page by itself: claim it with others, or under the title in page_titles it belongs to. When nothing fits, stop here.";
 const NEXT_ORGANIZE_TASKS: &str = "Call steep with action \"organize_tasks\" and this token; answer the returned tasks, then call action \"organize\".";
 const NEXT_LINKS: &str =
     "Call steep with action \"links\" and this token immediately before writing.";
