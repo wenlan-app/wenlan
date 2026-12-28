@@ -48,6 +48,7 @@ const EMPTY: Record<string, unknown> = {
   list_shares: { shares: [] }, team_status: { team: null, members: [], spaces: [] }, team_memberships: [], team_joined_library: { teams: [] },
   active_import_batches_cmd: { batches: [] },
   list_refinements: { proposals: [] },
+  list_linked_vaults: { vaults: [] },
   list_communities: { schema_version: "1", communities: [], next_cursor: null },
   list_all_tags: { tags: [], document_tags: {}, categories: [], document_categories: {} },
   list_orphan_links: { min_count: 2, orphan_labels: [] },

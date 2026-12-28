@@ -246,6 +246,8 @@ wenlan status
 wenlan status --format json
 ```
 
+The JSON lists what Wenlan holds back under `waiting` (`text`, `files`, `folder`), left out when nothing is. `waiting_unknown` means it could not check everything.
+
 **`wenlan setup`**
 
 Configure Wenlan's runtime mode.
@@ -1061,6 +1063,24 @@ wenlan pages links [OPTIONS] <PAGE>
 Arguments:
 
 - `<PAGE>`: The page's title, part of it, or its id.
+
+#### `wenlan pages files`
+
+Check the original files a page's material cards name (the page_files tool).
+
+```text
+wenlan pages files [OPTIONS] <PAGE>
+```
+
+Arguments:
+
+- `<PAGE>`: The page's title, part of it, or its id.
+
+Options:
+
+- `--fine <FILE>`: The card is still right for this changed file: its path or the card's title.
+- `--stop <FILE>`: Do not follow this file any more.
+- `--find <FILE>`: Look for this missing file near where it was.
 
 **Start**
 

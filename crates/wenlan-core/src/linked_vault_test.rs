@@ -269,10 +269,13 @@ fn a_note_git_left_a_conflict_in_waits_until_it_is_settled() {
         conflict,
         "the conflict is the person's to settle"
     );
+    let waiting = || held_notes(&s.link, &s.pages, &s.state).unwrap().conflicts;
+    assert_eq!(waiting().unwrap().notes, ["new.md", "plan.md"]);
 
     s.put_vault("plan.md", "Launch in May.\n");
     let example = format!("How a conflict looks:\n```\n{conflict}```\n");
     s.put_vault("new.md", &example);
+    assert_eq!(waiting(), None, "settled, also before the next pass");
     s.pass();
     assert_eq!(
         std::fs::read_to_string(s.wiki("plan.md")).unwrap(),
@@ -404,9 +407,9 @@ fn a_held_note_stays_held_when_fewer_are_gone() {
     }
     let stats = s.pass();
     assert_eq!((stats.held_gone, stats.removed_from_wiki), (Some(20), 0));
-    let (kept_pages, kept_notes) = held_notes(&s.link, &s.pages, &s.state).unwrap();
-    let kept_pages = kept_pages.unwrap().notes;
-    assert_eq!((kept_pages.len(), kept_notes), (20, None));
+    let held = held_notes(&s.link, &s.pages, &s.state).unwrap();
+    let kept_pages = held.kept_pages.unwrap().notes;
+    assert_eq!((kept_pages.len(), held.kept_notes), (20, None));
     assert!(kept_pages.contains(&name(10)));
     // The rest come back and nothing is held any more: one delete is a delete.
     for n in 10..30 {
