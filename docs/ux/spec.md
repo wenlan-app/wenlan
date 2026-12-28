@@ -1291,8 +1291,8 @@ and wait for evidence that people need them.
   "Leave it waiting" or "Later"), so Enter alone changes nothing. After a yes
   the AI tool is told it was done and that the person said yes in the box, which only
   they see, and for a rule how to take it back (`wenlan rules history restore`; the
-  Rules page has no Undo for it). Nothing else is told that way, and no part of the
-  reply still says the change waits. A text sent
+  Rules page has no Undo for it). Nothing else is told that way, and no part of a rule
+  change's reply still says it waits. A text sent
   without its last line break changes no rule by that. A rule moved elsewhere shows as removed there
   and added here. A yes applies it and shows in history as "answered in the
   AI tool"; no, a closed box or no box leaves it waiting to be answered in

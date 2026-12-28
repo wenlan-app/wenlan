@@ -98,7 +98,7 @@ pub(crate) const CHANGE_APPLIED: &str =
     "Changed: the person said yes in the question box, which only they see, not you. Your AI \
      tools get the new rules. The Rules page has no Undo for a change they said yes to; to take \
      it back they run `wenlan rules history list`, then `wenlan rules history restore` with the \
-     version they want.";
+     version just before this change, which also takes back any later rule changes.";
 /// [`CHANGE_APPLIED`] or [`TURNED_ON`] on a team's host when the
 /// change rewrote a rule the team has a copy of: a yes in an AI tool never
 /// changes the team's Rules (UX-RULE-SHARE-1), and the way to change it.
@@ -106,7 +106,7 @@ pub(crate) const CHANGE_APPLIED_TEAM_LEFT: &str =
     "Changed: the person said yes in the question box, which only they see, not you. Your AI \
      tools get the new rules. The Rules page has no Undo for a change they said yes to; to take \
      it back they run `wenlan rules history list`, then `wenlan rules history restore` with the \
-     version they want. The team's copy of that rule was not changed: a \
+     version just before this change, which also takes back any later rule changes. The team's copy of that rule was not changed: a \
      yes in an AI tool never changes the team's Rules. To change it too, share the rule again \
      in the Wenlan app, or in a terminal with `wenlan team rules share`.";
 pub(crate) const TURNED_ON_TEAM_LEFT: &str =
