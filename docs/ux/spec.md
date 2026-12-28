@@ -1492,7 +1492,7 @@ and wait for evidence that people need them.
   A link that would open nothing there is not shown. A long change never makes
   the card long: it shows at most two changes, then a count ("and 6 more
   changes"), and Undo where that change has one (UX-CLI-19).
-  Proposed by the agents, not yet confirmed by Qi-Xuan: a long sentence is cut to
+  Proposed by the agents, not yet confirmed by Qi-Xuan: the number two; a long sentence is cut to
   the words around what changed; when most of the page is new, only the counts show
   ("9 sentences changed, 2 added"); and where Wenlan can't tell whether a card was
   shown, the reply keeps its link, because none is worse than two.
@@ -1505,7 +1505,8 @@ and wait for evidence that people need them.
   `ux_chat_28_one_result_with_one_link_that_opens`.
   原文：Qi-Xuan 2026-12-28（"there's some duplicated open the page link down
   there … when I click the page … nothing open things up. … It's a bad UI UX.";
-  "I'm just afraid if the change is too much, then it becomes really long"）。
+  "I'm just afraid if the change is too much, then it becomes really long", then "Sounds good" to going on with
+  the card）。
 
 ## The big map
 

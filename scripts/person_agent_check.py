@@ -118,13 +118,13 @@ def added_lines(files, only=None):
                      for line in (f.get("patch") or "").splitlines() if line.startswith("+"))
 
 
-def proves(check, ids, known, nightly):
-    """The named check exists: a nightly line, or a test the docs or this PR hold that is not another rule's."""
+def proves(check, ids, known, listed, nightly):
+    """The named check exists: a nightly line, or a test the rule lists, or one in the docs or this PR that is not another rule's."""
     check = " ".join(check.split())
     for name in [check, *re.findall(r"\w+(?:_\w+){2,}", check)]:
         rule = re.match(r"ux_([a-z_]+)_(\d+)_", name)
         own = {f"UX-{rule[1].upper().replace('_', '-')}-{rule[2]}"} if rule else set(RULE.findall(name))
-        if RULE.fullmatch(name) or (len(name) < 12 and name not in nightly) or (own and not own & set(ids)):
+        if RULE.fullmatch(name) or (len(name) < 12 and name not in nightly) or (own and not own & set(ids) and name not in listed.replace("`", " ").replace(",", " ").split()):
             continue
         if name in nightly or re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", known):
             return True
@@ -148,8 +148,8 @@ def spec_problems(body, files, spec, product=""):
         return [f"No Spec line: this changes what a person or their AI tool sees ({seen[0]['filename']}). {how}"]
     out, rules = [], set(re.findall(r"^- \*\*(UX-[A-Z-]+-\d+)\*\*", spec, re.M))
     # A test still to write proves nothing.
-    known = re.sub(r"Test to write:\s*`[^`]*`", "", spec) + product + "\n" + added_lines(files)
-    known = " ".join(re.sub(r"\n\+?", " ", known).split())
+    known, rule_text = ("".join(re.split(r"Test to write: `[^`]*`", " ".join(re.sub(r"\n\+?", " ", text).split())))
+                        for text in ("\n".join([spec, product, added_lines(files)]), spec))
     nightly = {line["id"] for line in LINES if line["checks"]}
     moved = [line for line in (section(body, "Person and agent") or "").splitlines() if "(moved)" in line.lower()]
     for line in lines:
@@ -165,7 +165,8 @@ def spec_problems(body, files, spec, product=""):
             continue
         out += [f"{i} is not a rule in docs/ux/spec.md. {how}" for i in ids if i not in rules]
         checks = re.findall(r"`([^`]+)`", re.split(r"\bchecked by\b", line + " checked by ", maxsplit=1, flags=re.I)[1])
-        if not any(proves(c, ids, known, nightly) for c in checks):
+        own = "".join(part for part in re.split(r"(?=- \*\*UX-)", rule_text) if RULE.search(part) and RULE.search(part)[0] in ids)
+        if not any(proves(c, ids, known, own, nightly) for c in checks):
             out.append(f"The Spec line for {ids[0]} names no check that is there: a test named in that rule or added in this "
                        f"PR, or a nightly line. An older test? Add its name to the rule. {how}")
     return out

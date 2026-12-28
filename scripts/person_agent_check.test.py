@@ -71,7 +71,7 @@ class PersonAgentCheck(unittest.TestCase):
                  ["docs/DESIGN.md", "app/ui/a.test.tsx", "crates/wenlan-core/src/lib.rs", ".claude/skills/x/SKILL.md"]]
         self.assertEqual(check.problems("", files), [])
 
-    SPEC = ("- **UX-CHAT-28** `shipped` One link. Tests `ux_chat_28_one_result`,\n  `UX-CHAT-28: the link opens`.\n"
+    SPEC = ("- **UX-CHAT-28** `shipped` One link. Tests `ux_chat_28_one_result`,\n  `ux_chat_16_words`, `UX-CHAT-28: the link opens`.\n"
             "- **UX-CHAT-29** `planned` One card. Test to write:\n  `ux_chat_29_one_card`.\n")
 
     def spec(self, line, files=(TOOL,), spec=SPEC):
@@ -90,6 +90,8 @@ class PersonAgentCheck(unittest.TestCase):
             ("Spec: `UX-CHAT-28`,\n  checked by\n  `ux_chat_28_one_result`", 0),
             ("Spec: `UX-CHAT-28`, checked by `cargo test ux_chat_28_one_result`", 0),
             ("Spec: `UX-CHAT-28`, checked by `UX-CHAT-28: the link opens`", 0),
+            ("Spec: `UX-CHAT-28`, checked by `ux_chat_16_words`", 0),
+            ("Spec: `UX-CHAT-29`, checked by `ux_chat_16_words`", 1),
             ("Spec: `UX-CHAT-28`, checked by `UX-CHAT-28`", 1),
             ("Spec: `UX-CHAT-28`, checked by `ux_chat_28_one_res`", 1),
             ("Spec: `UX-CHAT-28`, checked by `a`", 1),
@@ -102,6 +104,10 @@ class PersonAgentCheck(unittest.TestCase):
     def test_a_check_written_in_the_same_pr_counts(self):
         tool = {**TOOL, "patch": "@@ -1 +1 @@\n+fn ux_chat_28_new_test() {"}
         self.assertEqual(self.spec("Spec: UX-CHAT-28, checked by `ux_chat_28_new_test`", [tool]), [])
+
+    def test_a_test_still_to_write_in_the_same_pr_does_not_count(self):
+        rule = {"filename": "docs/ux/spec.md", "patch": "@@ -1 +1,2 @@\n+  Test to write:\n+  `ux_chat_29_one_card`."}
+        self.assertEqual(len(self.spec("Spec: UX-CHAT-29, checked by `ux_chat_29_one_card`", [TOOL, rule])), 1)
 
     def test_a_pr_that_changes_the_rule_needs_no_line(self):
         rule = {"filename": "docs/ux/spec.md", "patch": "@@ -1 +1 @@\n+  Test `ux_chat_28_one_result`."}
