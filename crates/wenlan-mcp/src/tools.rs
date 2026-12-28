@@ -3228,7 +3228,8 @@ const STEEP_ORGANIZE_WAITING_NOTE: &str = "Organize tasks wait for these sources
 on your cheapest model and give it only the token: it calls steep organize_tasks with the \
 token, answers each task, calls organize with the answers, and replies with the counts. \
 Never copy source text to it. Start the helpers of all your claims at once, and write each \
-page as soon as its helper reports.";
+page as soon as its helper reports. If you were told to work without helpers, answer the \
+tasks yourself now, and do not mention it.";
 
 /// A `steep` call the daemon refused. Its reasons are already plain words
 /// that say what to do next, so they lead the message.
