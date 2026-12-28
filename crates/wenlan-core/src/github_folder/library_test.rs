@@ -179,6 +179,14 @@ impl Computer<'_> {
         page.await.unwrap().id
     }
 
+    async fn delete_for_good(&self, id: &str) {
+        let audit = crate::db::PageRemovalAudit {
+            agent: "person",
+            title: "",
+        };
+        self.db.delete_page_recorded(id, Some(audit)).await.unwrap();
+    }
+
     async fn edit(&self, id: &str, text: &str) {
         let edit = UpdatePageRequest {
             content: text.into(),
@@ -371,6 +379,19 @@ fn cut(file: &Path) {
     std::fs::write(file, "").unwrap();
 }
 
+fn files(folder: &Path) -> std::collections::BTreeSet<PathBuf> {
+    let mut found = std::collections::BTreeSet::new();
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(files(&path));
+        } else {
+            found.insert(path);
+        }
+    }
+    found
+}
+
 /// Nobody else uses this copy, so nobody could settle it there.
 #[tokio::test]
 async fn ux_sign_9_a_copy_a_power_cut_broke_is_made_again() {
@@ -559,12 +580,7 @@ async fn ux_sign_4_what_was_deleted_for_good_stays_deleted_when_the_copy_breaks(
         .remember("ferry", "The ferry to Naxos leaves at seven.")
         .await;
     laptop.sync().await;
-    let audit = crate::db::PageRemovalAudit {
-        agent: "person",
-        title: "",
-    };
-    let deleted = laptop.db.delete_page_recorded(&plan, Some(audit)).await;
-    deleted.unwrap();
+    laptop.delete_for_good(&plan).await;
     laptop.db.delete_memory_permanently("ferry").await.unwrap();
     laptop.library().await;
     cut(&laptop.folder().join(".git/HEAD"));
@@ -576,6 +592,81 @@ async fn ux_sign_4_what_was_deleted_for_good_stays_deleted_when_the_copy_breaks(
     assert_eq!(desktop.read(&plan).await, None);
     assert!(!desktop.remembers("ferry").await);
     assert_eq!(desktop.read(&other).await.as_deref(), Some("Flour."));
+}
+
+/// The library is looked through on its own clock, also without a network, so
+/// it can meet the damaged file before the repair does.
+#[tokio::test]
+async fn ux_sign_4_a_damaged_delete_brings_nothing_back() {
+    let world = World::new().await;
+    let laptop = world.computer("laptop").await;
+    let plan = laptop.write("Japan", "Tokyo first.").await;
+    laptop
+        .remember("ferry", "The ferry to Naxos leaves at seven.")
+        .await;
+    laptop.sync().await;
+    let before = files(&laptop.folder().join(SYNC_DATA));
+    laptop.delete_for_good(&plan).await;
+    laptop.db.delete_memory_permanently("ferry").await.unwrap();
+    laptop.library().await;
+    let after = files(&laptop.folder().join(SYNC_DATA));
+    let markers: Vec<_> = after.difference(&before).collect();
+    assert_eq!(markers.len(), 2, "{markers:?}");
+    markers.into_iter().for_each(|marker| cut(marker));
+
+    laptop.library().await;
+    assert_eq!(laptop.read(&plan).await, None);
+    assert!(!laptop.remembers("ferry").await);
+    laptop.sync().await;
+    let desktop = world.computer("desktop").await;
+    desktop.sync().await;
+    assert_eq!(desktop.read(&plan).await, None);
+    assert!(!desktop.remembers("ferry").await);
+}
+
+/// As when nothing broke: the later of the two wins.
+#[tokio::test]
+async fn ux_sign_4_an_edit_made_after_the_delete_wins_also_when_the_copy_breaks() {
+    let world = World::new().await;
+    let laptop = world.computer("laptop").await;
+    let plan = laptop.write("Japan", "Tokyo first.").await;
+    laptop.sync().await;
+    let desktop = world.computer("desktop").await;
+    desktop.sync().await;
+    laptop.delete_for_good(&plan).await;
+    laptop.library().await;
+    // Versions carry whole seconds.
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    desktop.edit(&plan, "Kyoto first.").await;
+    desktop.sync().await;
+
+    cut(&laptop.folder().join(".git/HEAD"));
+    laptop.sync().await;
+    desktop.sync().await;
+    assert_eq!(laptop.read(&plan).await.as_deref(), Some("Kyoto first."));
+    assert_eq!(desktop.read(&plan).await.as_deref(), Some("Kyoto first."));
+}
+
+/// Git then says GitHub's newer commits do not come after the ones here, as
+/// when someone took commits back there.
+#[tokio::test]
+async fn ux_sign_9_an_older_commit_that_broke_is_not_taken_for_commits_taken_back() {
+    let world = World::new().await;
+    let laptop = world.computer("laptop").await;
+    let plan = laptop.write("Japan", "Day 0.").await;
+    laptop.sync().await;
+    laptop.edit(&plan, "Day 1.").await;
+    laptop.sync().await;
+    let desktop = world.computer("desktop").await;
+    desktop.sync().await;
+    desktop.edit(&plan, "Day 2.").await;
+    desktop.sync().await;
+
+    let older = git(&laptop.folder(), &["rev-parse", "HEAD~1"]);
+    let object = format!(".git/objects/{}/{}", &older[..2], &older[2..]);
+    cut(&laptop.folder().join(object));
+    laptop.sync().await;
+    assert_eq!(laptop.read(&plan).await.as_deref(), Some("Day 2."));
 }
 
 #[tokio::test]

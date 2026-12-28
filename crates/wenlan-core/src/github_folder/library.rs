@@ -136,15 +136,26 @@ fn only_in_pieces(problem: &FolderSyncProblem) -> bool {
 /// power cut.
 fn is_broken(folder: &Path, end: &End) -> bool {
     match end {
+        // An older commit that is damaged makes GitHub's newer ones look as if
+        // they did not come after it. Only the commits decide that, so only
+        // they are read.
+        End::Stopped(FolderSyncProblem::TakenBackOnGithub) => {
+            finds_damage(folder, &["rev-list", "--count", "--all"])
+        }
         End::Stopped(problem) => only_in_pieces(problem),
         // GitHub did not answer, before anything here was read.
         End::Failed(said) if said.starts_with("git ls-remote") => false,
-        // Git reads all it has here, which takes a moment. A full disk is no
-        // damage, nor is a look that was cut off itself.
-        End::Failed(_) => plain_git_output(folder, &["fsck", "--no-dangling", "--no-progress"])
-            .is_ok_and(|output| output.status.code().is_some_and(|code| code != 0)),
+        // Git reads all it has here, which takes a moment.
+        End::Failed(_) => finds_damage(folder, &["fsck", "--no-dangling", "--no-progress"]),
         End::Later(_) | End::Busy(_) => false,
     }
+}
+
+/// Whether Git ends this look with an error. A full disk is no damage, nor is
+/// a look that was cut off itself.
+fn finds_damage(folder: &Path, look: &[&str]) -> bool {
+    plain_git_output(folder, look)
+        .is_ok_and(|output| output.status.code().is_some_and(|code| code != 0))
 }
 
 /// Sends nothing.
