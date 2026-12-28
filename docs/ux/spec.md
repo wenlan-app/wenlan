@@ -1693,6 +1693,26 @@ Agreed together: 選擇卡「Yes, add the six lines」（2026-12-25 17:14Z，問
   shows under it.
   原文：有用的图自己存：画出计划、流程、架构，或你接着用的图，AI 自己存；随手小草图不存。eli5 的 ASCII 图也算。（2026-11-08 22:26）
 
+## Material cards on a page
+
+The original pictures, videos and sounds stay where they are. A page names them
+in cards, and Wenlan tells you when one is no longer what its card describes.
+Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
+
+- **UX-MATERIAL-1** `shipped` A `> [!material] Title` block is drawn as a card:
+  its preview, its name and one line. Neighbouring cards sit side by side. The
+  file's path is never shown on the card, and the page stays plain Markdown.
+- **UX-MATERIAL-2** `shipped` When an original changed or is gone, its card says
+  so with one button, and one line above says how many need a look. Fine cards
+  say nothing. A file never seen on this computer is only said to be not here.
+- **UX-MATERIAL-3** `shipped` One dialog settles them one after another. Changed:
+  before and now, with "Still fine", "Edit the card" and "Stop tracking".
+  Missing: Wenlan looks nearby first and asks where it is only when it finds
+  nothing. No file is ever moved, copied or changed.
+- **UX-MATERIAL-4** `shipped` The same works from an AI tool and the terminal on
+  this computer (`page_files`, `wenlan pages files`). A tool connected from
+  elsewhere hears nothing about files on this computer.
+
 ## A page's look
 
 - **UX-LOOK-1** `shipped` A page can have a look an AI tool drew. It shows the
@@ -4397,7 +4417,14 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   refused, as is a text the person declined or undid: on the web it is refused
   with the reason, never filed as a card. A plain skill suggestion goes on
   by itself as in UX-SKILL-50; other skill suggestions wait as cards. The AI never approves a card, and there
-  is no approve-all. Approved, a card reaches every connected AI tool and the
+  is no approve-all. Approving one card does not void the next: a waiting
+  rule change is put onto today's rules when it still takes out, adds and
+  rewords exactly the lines the person was shown, in the same places, under the
+  same headings and labels and for the same tools, and every other line keeps
+  its place (a tool's own rules read on from the shared ones above them in its
+  file, so a change on either side that could alter what the other means does
+  not go on, unless the tool's own rules open with their own heading);
+  otherwise the answer is refused and it must be proposed again. Approved, a card reaches every connected AI tool and the
   web app's next read shows the new version. Cards do not expire. While one
   waits, the web app keeps its copy and the person's files stay as they are.
   The web app replaces its edited copy only after the person declined that
@@ -4422,7 +4449,13 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   edit was replaced after a decline. A
   teammate's AI tool, a web connection limited to one Space and the
   query-only connection never read or suggest.
-  Tests `ux_skill_36_a_declined_rules_suggestion_is_not_sent_again`,
+  Tests `ux_skill_36_approving_one_waiting_change_does_not_void_the_next`,
+  `ux_skill_36_a_change_to_one_tool_still_applies_after_a_shared_one`,
+  `ux_skill_36_a_rule_added_since_never_moves_under_another_parent`,
+  `ux_skill_36_a_rule_never_goes_on_beside_words_that_change_its_meaning`,
+  `ux_skill_36_a_shared_change_never_puts_a_tools_own_rules_under_a_new_heading`,
+  `ux_skill_36_a_change_that_would_not_do_what_was_shown_is_still_refused`,
+  `ux_skill_36_a_declined_rules_suggestion_is_not_sent_again`,
   `ux_skill_36_a_card_on_wenlans_newer_lines_says_apply_replaces_them`,
   `ux_skill_36_a_rules_edit_against_an_older_version_keeps_wenlans_newer_lines`,
   `ux_skill_36_a_rules_edit_checked_against_text_that_changed_since_is_refused`,

@@ -3,6 +3,7 @@
 
 pub(crate) mod ai_tool;
 pub(crate) mod applied;
+mod carry;
 mod pages;
 #[cfg(test)]
 mod tests;
@@ -3802,6 +3803,8 @@ impl Setup {
                 current_merge.context("Preview the page rules again.")?,
             ));
         }
+        // Another change approved since this one was shown does not void it.
+        let held = self.carried_over(held, generated, render)?;
         let result = self.commit_rule_plan(&held, generated, answer, render);
         self.settle_plan(id, true, result)
     }

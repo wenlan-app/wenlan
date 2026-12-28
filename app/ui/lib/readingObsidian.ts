@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { groupMaterialCards, materialCard } from "./materialCards";
 import { MEDIA_EMBED, parseMediaEmbed } from "./pageAttachments";
 
 /**
@@ -59,15 +60,22 @@ export function calloutLabel(type: string): string {
   return type.split(/[-_]+/).filter(Boolean).map((part) => part[0].toUpperCase() + part.slice(1)).join(" ");
 }
 
-/** Marks `> [!type] Title` blockquotes as callout boxes with a type badge. */
+/**
+ * Marks `> [!type] Title` blockquotes as callout boxes with a type badge, and
+ * draws `> [!material] Title` ones as material cards.
+ */
 export function remarkCallouts() {
   const visit = (node: MarkdownNode) => {
-    for (const child of node.children ?? []) {
-      if (child.type === "blockquote") markCallout(child);
+    if (!node.children) return;
+    node.children = node.children.map((child) => {
+      const card = child.type === "blockquote" ? markCallout(child) : undefined;
+      if (card) return card;
       visit(child);
-    }
+      return child;
+    });
+    node.children = groupMaterialCards(node.children);
   };
-  const markCallout = (quote: MarkdownNode) => {
+  const markCallout = (quote: MarkdownNode): MarkdownNode | undefined => {
     const paragraph = quote.children?.[0];
     const first = paragraph?.type === "paragraph" ? paragraph.children?.[0] : undefined;
     if (!paragraph || first?.type !== "text") return;
@@ -79,6 +87,15 @@ export function remarkCallouts() {
     const title = newline < 0 ? rest : rest.slice(0, newline);
     const bodyStart = newline < 0 ? "" : rest.slice(newline + 1);
     const others = (paragraph.children ?? []).slice(1);
+    if (type === "material") {
+      return materialCard(
+        [...(title.trim() ? [{ type: "text", value: title.trim() }] : []), ...(newline < 0 ? others : [])],
+        [
+          ...(newline < 0 ? [] : [{ type: "paragraph", children: [{ type: "text", value: bodyStart }, ...others] }]),
+          ...(quote.children ?? []).slice(1),
+        ],
+      );
+    }
     // The first line is the box's heading: its type, then any title.
     const heading: MarkdownNode = {
       type: "paragraph",

@@ -155,6 +155,8 @@ import { loadCodeMirrorEditor } from "./editor/loadCodeMirrorEditor";
 import { PageAutosave } from "./editor/pageAutosave";
 import { NoteReviewNotice } from "./page/NoteReviewNotice";
 import { useBasisActions } from "./page/useBasisActions";
+import { headingOf } from "../../lib/materialCards";
+import { createMaterialGridStore, PageFiles } from "./page/PageFiles";
 import { useCodeBasisActions } from "./page/useCodeBasisActions";
 import { basisCountLabel } from "./page/format";
 import PageExportDialog from "./page/PageExportDialog";
@@ -548,6 +550,7 @@ export default function PageDetail({
   const [reviewNotice, setReviewNotice] = useState<PageReviewNotice | null>(null);
   const basisActions = useBasisActions();
   const codeBasisActions = useCodeBasisActions();
+  const [materialGrids] = useState(createMaterialGridStore);
   // "Edit it yourself" on a changed basis: the next save also confirms it. The
   // ref is what the (once-built) autosave writer reads; the state drives the UI.
   const confirmIntentRef = useRef<{ pageId: string; basis: BasisRef } | null>(null);
@@ -3232,6 +3235,14 @@ export default function PageDetail({
   const readModeEditable = !howIWorkPage && page.status === "active" && !editing && !showCanvas && !exampleWiki &&
     (!teamAccess.member || teamAccess.canEdit(page.space));
   const readModeEditDisabled = storedActionPending || renaming || renameMutation.isPending;
+  // Cards can be settled with the editor open too, which is how a page opens.
+  const cardsEditable = !howIWorkPage && page.status === "active" && !exampleWiki && !readModeEditDisabled &&
+    (!teamAccess.member || teamAccess.canEdit(page.space));
+  const editMaterialCard = (path: string) => {
+    const heading = headingOf(page.content, path);
+    if (editing && heading && editorRef.current?.selectText(heading)) return;
+    void beginEditing();
+  };
   const editFromReading = (event: React.MouseEvent) => {
     if (!readModeEditable || readModeEditDisabled) return;
     const target = event.target as HTMLElement;
@@ -3546,6 +3557,19 @@ export default function PageDetail({
         {!howIWorkPage && page.status === "active" && (
           <RulesFolderPageHead page={page} onOpenPage={(id) => onPageClick?.(id)} />
         )}
+        <EmbedPageContext.Provider value={page.id}>
+        <PageFiles
+          page={page}
+          onEdit={cardsEditable ? editMaterialCard : undefined}
+          beforeChange={editing ? flushEditor : undefined}
+          grids={materialGrids}
+          renderCards={(markdown) => <ContentRenderer
+            content={markdown}
+            variant="detail"
+            preserveMarkdown
+            resolveWikilink={resolveReadingWikilink}
+          />}
+        >
         {howIWorkPage ? (
           <HowIWorkPage page={page} onOpenPage={(id) => onPageClick?.(id)} titleActionsHost={!pageLook.shown && !hideOuterTitleWhileEditing && !renaming ? howIWorkActionsHost : undefined} />
         ) : editing ? (
@@ -3778,6 +3802,7 @@ export default function PageDetail({
                 <MarkdownEditor
                   ref={editorRef}
                   pageLayers={editorPageLayers}
+                  materialGrids={materialGrids}
                   sentenceProposals={editorSentenceProposals}
                   fixNow={!personHere || exampleWiki || page.status !== "active" || autosave.snapshot().readOnly ? null : editorFixNow}
                   pageId={page.id}
@@ -3869,7 +3894,6 @@ export default function PageDetail({
                 event.preventDefault();
                 void beginEditing();
               }}>
-            <EmbedPageContext.Provider value={page.id}>
               {page.creation_kind === "original" ? (
                 <OriginalPageView
                   pageId={page.id}
@@ -3910,11 +3934,12 @@ export default function PageDetail({
                 )}
               />
               </>}
-            </EmbedPageContext.Provider>
             </div>
             </ReferenceNavigationProvider>
           </div>
         )}
+        </PageFiles>
+        </EmbedPageContext.Provider>
         </div>
       </DetailReadingFrame>
 
