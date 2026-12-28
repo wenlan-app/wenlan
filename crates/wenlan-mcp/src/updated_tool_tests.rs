@@ -1182,6 +1182,9 @@ async fn ux_chat_22_only_the_key_on_a_card_opens_that_cards_page() {
     for guess in ["", "page_1", url.as_str(), "https://example.com"] {
         let refused = client.call_tool("card_click", json!({"key": guess})).await;
         assert_eq!(refused["result"]["isError"], true, "{refused}");
+        // The card reads these words to know nobody said no.
+        let words = refused["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(UPDATED_CARD_HTML.contains(words), "{words}");
     }
     assert!(opened.lock().unwrap().is_empty());
 

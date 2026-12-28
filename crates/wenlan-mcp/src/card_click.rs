@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-//! A click on the card's link, when the AI app will not open it itself.
+//! A click on the card's link, opened by Wenlan itself.
 //!
 //! The Claude app's Code tab opens only `https:` links from a card, and a page
 //! of this Wenlan lives at `http://127.0.0.1:…`. The card then calls the
-//! card-only tool below, and this server, which runs on the person's own
-//! computer, hands the address to their browser.
+//! card-only tool below in every app that lets it, and this server, which runs
+//! on the person's own computer, hands the address to their browser.
 //!
 //! The call names no address. Each card carries one random key per link, in
-//! result metadata the model is not shown, and only that key opens the
-//! address Wenlan itself put on that card. So a call can open nothing but a
-//! page of this Wenlan that a card already links. A program running as the
+//! result metadata, which Claude Code and Codex do not show the model, and
+//! only that key opens the address Wenlan itself put on that card. So a call can open nothing but a
+//! page of this Wenlan that a card already links, in any AI tool. A program running as the
 //! person could read a key from an AI tool's own chat log; the same program
 //! could open the address without us.
 
@@ -26,6 +26,11 @@ use crate::updated::UPDATED_RESULT_META_KEY;
 pub const CARD_CLICK_TOOL_NAME: &str = "card_click";
 /// `{address: key}` for the links of the card in the same result.
 pub const CARD_KEYS_META_KEY: &str = "wenlan/card-keys";
+
+/// The card reads these words: nobody refused anything, so it may still ask
+/// the app to open the link.
+pub(crate) const KEY_NOT_KNOWN: &str =
+    "This card is from an earlier connection. Nothing was opened.";
 
 const KEPT_LINKS: usize = 200;
 
@@ -89,7 +94,7 @@ impl CardLinks {
     }
 
     /// Open the address behind `key`. A key from another connection, or one
-    /// too old to be kept, opens nothing; the card then shows the address.
+    /// too old to be kept, opens nothing.
     pub(crate) fn click(&self, key: &str) -> CallToolResult {
         let url = self
             .links
@@ -100,14 +105,12 @@ impl CardLinks {
             .map(|(_, url)| url.clone());
         match url {
             Some(url) if (self.open)(&url).is_ok() => {
-                CallToolResult::success(vec![ContentBlock::text("Opened in the browser.")])
+                CallToolResult::success(vec![ContentBlock::text("Asked the browser to open it.")])
             }
             Some(_) => CallToolResult::error(vec![ContentBlock::text(
                 "The browser did not open. Nothing changed.",
             )]),
-            None => CallToolResult::error(vec![ContentBlock::text(
-                "Only a click on Wenlan's card opens a page. Nothing was opened.",
-            )]),
+            None => CallToolResult::error(vec![ContentBlock::text(KEY_NOT_KNOWN)]),
         }
     }
 }

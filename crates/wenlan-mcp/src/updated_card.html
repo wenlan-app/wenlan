@@ -409,6 +409,13 @@
     });
   }
 
+  var KEY_NOT_KNOWN = "This card is from an earlier connection. Nothing was opened.";
+
+  function says(reply, words) {
+    var content = reply.result && reply.result.content;
+    return Array.isArray(content) && content.some(function (block) { return block && block.text === words; });
+  }
+
   function failed(reply) {
     return !!reply.error || !!(reply.result && reply.result.isError);
   }
@@ -425,13 +432,20 @@
   // Wenlan runs on this computer and opens its own page in the browser. Asked
   // first, since the Claude app's Code tab refuses every link that is not
   // https. The key stands for this card's link; the call names no address.
+  // A card from before Wenlan last started has an old key: nobody said no, so
+  // the app may still open the link.
   function openLink(link) {
-    var key = clickKeys[link.href];
-    (key && callsTools
-      ? askHost("tools/call", { name: "card_click", arguments: { key: key } })
-      : askHost("ui/open-link", { url: link.href })
-    ).then(function (reply) {
-      if (failed(reply)) showAddress(link);
+    function askApp() {
+      askHost("ui/open-link", { url: link.href }).then(function (reply) {
+        if (failed(reply)) showAddress(link);
+      });
+    }
+    var key = callsTools && clickKeys[link.href];
+    if (!key) return askApp();
+    askHost("tools/call", { name: "card_click", arguments: { key: key } }).then(function (reply) {
+      if (!failed(reply)) return;
+      if (opensLinks && says(reply, KEY_NOT_KNOWN)) askApp();
+      else showAddress(link);
     });
   }
 
@@ -441,7 +455,7 @@
     if (!link) return;
     if (window.openai && typeof window.openai.openExternal === "function") {
       event.preventDefault();
-      window.openai.openExternal({ href: link.href });
+      Promise.resolve(window.openai.openExternal({ href: link.href })).catch(function () { showAddress(link); });
     } else if (opensLinks || (callsTools && clickKeys[link.href])) {
       event.preventDefault();
       if (event.isTrusted) openLink(link);
@@ -634,7 +648,10 @@
 
   function keysFrom(meta) {
     var keys = meta && meta["wenlan/card-keys"];
-    if (keys) clickKeys = keys;
+    if (!keys) return;
+    clickKeys = {};
+    // As the browser writes them, which leaves out a default port.
+    Object.keys(keys).forEach(function (url) { clickKeys[safeOpen(url)] = keys[url]; });
   }
 
   function tryOpenAiToolOutput() {

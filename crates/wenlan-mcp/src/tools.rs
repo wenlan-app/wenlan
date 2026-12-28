@@ -536,15 +536,16 @@ const OWNER_ONLY_WEB_TOOL_NAMES: &[&str] = &[
 /// then by `add_rule`'s (611), `remove_rule`'s (435) and `save_skill`'s (196),
 /// then by the read-when-needed layer in the two personal-rules tools (268),
 /// then by `read_skill`'s (232),
-/// then by `ask_to_sync_rules`'s (165), `answer_rule_plan`'s (68) and `card_click`'s (59),
+/// then by `ask_to_sync_rules`'s (165),
 /// then by `offer_team_rule_change`'s (403),
 /// then by `offer_team_skill_change`'s (363), `ai_memory`'s (84),
 /// and `decide_held_memory`'s (61), then by `withdraw_skill`'s (214),
 /// then by `read_memory`'s (101),
 /// then by `rename_folder`'s (76) and `delete_folder`'s (140),
 /// then by `page_files`'s (399) and the material card sentence on `write_page` (236).
+/// Tools only the card calls do not count: the model is not shown them.
 #[cfg(test)]
-const DESCRIPTION_BUDGET_CHARS: usize = 26033;
+const DESCRIPTION_BUDGET_CHARS: usize = 25965;
 const QUERY_ONLY_REFUSAL_MESSAGE: &str =
     "This tool is not available in the query-only profile. Allowed tools: brief, recall, get_page_sources, read_space_rules.";
 const WEB_WRITE_REFUSAL_MESSAGE: &str =
@@ -10340,7 +10341,7 @@ impl WenlanMcpServer {
             title = "Open the page you clicked in your browser",
             read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = true,
+            idempotent_hint = false,
             open_world_hint = false
         )
     )]
@@ -20034,6 +20035,7 @@ mod tests {
         let total: usize = make_server(TransportMode::Stdio, "test", None)
             .visible_tools()
             .iter()
+            .filter(|tool| !crate::updated::APP_ONLY_TOOL_NAMES.contains(&tool.name.as_ref()))
             .map(|tool| {
                 tool.description
                     .as_ref()

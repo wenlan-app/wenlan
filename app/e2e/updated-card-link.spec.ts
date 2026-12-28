@@ -14,6 +14,8 @@ type Host = {
   /** The key Wenlan gave this card's link, where it runs on this computer. */
   key?: string;
   answer: Record<string, unknown>;
+  /** What the app itself answers when asked to open the link. */
+  appAnswer?: Record<string, unknown>;
 };
 
 async function show(page: Page, host: Host) {
@@ -46,7 +48,7 @@ async function show(page: Page, host: Host) {
           });
         } else if (data.id !== undefined) {
           asked.push({ method: data.method, params: data.params });
-          send({ id: data.id, result: host.answer });
+          send({ id: data.id, result: (data.method === "ui/open-link" && host.appAnswer) || host.answer });
         }
       });
       frame.src = "/card";
@@ -87,4 +89,18 @@ test("ux_chat_22 a refused click names the address and tries no other way", asyn
     await expect(card.getByText(`To see it, open this in your browser: ${LINK}`)).toHaveCount(1);
     expect((await asked(page)).map((call) => (call as { method: string }).method)).toEqual([method, method]);
   }
+});
+
+test("ux_chat_22 a card from before Wenlan last started still asks the app", async ({ page }) => {
+  const card = await show(page, {
+    capabilities: { openLinks: {}, serverTools: {} },
+    key: KEY,
+    answer: { isError: true, content: [{ type: "text", text: "This card is from an earlier connection. Nothing was opened." }] },
+    appAnswer: {},
+  });
+  await card.getByRole("link", { name: "Spring launch plan" }).click();
+  await expect
+    .poll(async () => (await asked(page)).map((call) => (call as { method: string }).method))
+    .toEqual(["tools/call", "ui/open-link"]);
+  await expect(card.getByText("open this in your browser")).toHaveCount(0);
 });
