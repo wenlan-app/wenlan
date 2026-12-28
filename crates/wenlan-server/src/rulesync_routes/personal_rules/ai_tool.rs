@@ -248,6 +248,11 @@ fn relayable(held: &HeldPlan) -> Option<(AiToolPlanKind, usize)> {
     // line, must fit in one question box.
     let mut text = 0;
     for change in &plan.changes {
+        // Alone in a plan, this has its own two-line question; its rule's
+        // lines all stay and are not in it.
+        if plan.changes.len() == 1 && change.only_reaches_more_tools() {
+            continue;
+        }
         let lines = change.shown_lines()?;
         if !lines.iter().any(ShownRuleLine::is_change) {
             return None;
