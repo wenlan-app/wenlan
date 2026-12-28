@@ -1730,6 +1730,28 @@ pub async fn restart() -> Result<()> {
         shut_down_daemon(false).await?;
         return start(icon::icon_off(&wenlan_core::config::data_root())).await;
     }
+    let base_url = restart_service().await?;
+    println!(
+        "Restarted {}; daemon healthy at {}.",
+        SERVICE_LABEL, base_url
+    );
+    Ok(())
+}
+
+/// [`restart`] without its report, for a command that says its own.
+async fn restart_quietly() -> Result<()> {
+    #[cfg(target_os = "linux")]
+    if no_service_manager()? {
+        shut_down_daemon(false).await?;
+        start_background().await?;
+        return Ok(());
+    }
+    restart_service().await?;
+    Ok(())
+}
+
+/// Restart the registered service; the address it answers at.
+async fn restart_service() -> Result<String> {
     if !is_installed() {
         anyhow::bail!("Wenlan background process is not set up. Run `wenlan start` first.");
     }
@@ -1758,11 +1780,111 @@ pub async fn restart() -> Result<()> {
     )
     .await?;
     remove_autostart_off_marker()?;
-    println!(
-        "Restarted {}; daemon healthy at {}.",
-        SERVICE_LABEL, base_url
-    );
-    Ok(())
+    Ok(base_url)
+}
+
+/// What [`ready_after_setup`] found or did.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum AfterSetup {
+    /// Wenlan runs and is not older than this command.
+    Running,
+    /// It was off; it runs now.
+    Started,
+    /// It still ran the version from before an update; it runs this one now.
+    Updated,
+    /// It still runs that older version, even after a restart.
+    StillOlder(String),
+    /// It is not running, and the reason with the next command, if there is
+    /// one to say.
+    NotRunning(Option<String>),
+}
+
+/// Setup is done only when the Wenlan it set up is the one running: a stopped
+/// one is started, and one still running from before an update is restarted.
+/// Turned off with `wenlan stop`, another host, or `WENLAN_NO_AUTOSTART`
+/// leaves it as it is.
+pub(crate) async fn ready_after_setup(base_url: &str) -> AfterSetup {
+    let running = running_version(base_url).await;
+    let ours = wenlan_core::home_bin::Version::parse(env!("CARGO_PKG_VERSION")).ok();
+    let older = matches!((&running, &ours), (Some(Some(running)), Some(ours)) if running < ours);
+    if running.is_some() && !older {
+        return AfterSetup::Running;
+    }
+    if !is_service_url(base_url)
+        || !crate::client::recovery::autostart_allowed_from_env(true)
+        || wenlan_core::config::isolated_data_root().is_some()
+    {
+        return if running.is_some() {
+            AfterSetup::Running
+        } else {
+            AfterSetup::NotRunning(None)
+        };
+    }
+    if older {
+        if let Err(error) = restart_quietly().await {
+            eprintln!("wenlan: could not restart Wenlan: {error:#}");
+        }
+        // The service can run another copy, such as the desktop app's own.
+        return match running_version(base_url).await {
+            Some(Some(running)) if Some(&running) < ours.as_ref() => {
+                AfterSetup::StillOlder(running.to_string())
+            }
+            Some(_) => AfterSetup::Updated,
+            None if super::web::listens(base_url).await => still_starting(),
+            None => AfterSetup::NotRunning(Some(
+                "Wenlan is not running after its update. Run `wenlan start`.".into(),
+            )),
+        };
+    }
+    if autostart_off_marker_exists() {
+        return AfterSetup::NotRunning(Some(
+            "Wenlan is stopped (`wenlan stop`). `wenlan open` turns it back on.".into(),
+        ));
+    }
+    if let Some(another) = crate::client::recovery::another_program_at(base_url).await {
+        return AfterSetup::NotRunning(Some(another.to_string()));
+    }
+    println!("Starting Wenlan…");
+    // One started a moment ago holds its address before it answers, and
+    // starting it again would be refused.
+    if super::web::listens(base_url).await {
+        let health = format!("{base_url}/api/health");
+        return match poll_health(&health, std::time::Duration::from_secs(30)).await {
+            Ok(()) => AfterSetup::Started,
+            Err(_) => still_starting(),
+        };
+    }
+    match start_background().await {
+        Ok(Started::Pending { .. }) => still_starting(),
+        Ok(_) => AfterSetup::Started,
+        Err(_) if super::web::listens(base_url).await => still_starting(),
+        Err(error) => AfterSetup::NotRunning(Some(format!(
+            "Wenlan did not start. {error:#} Run `wenlan start` to try again."
+        ))),
+    }
+}
+
+fn still_starting() -> AfterSetup {
+    AfterSetup::NotRunning(Some(
+        "Wenlan is still starting; a first start downloads a 210 MB search model. `wenlan status` says when it is ready.".into(),
+    ))
+}
+
+/// The version of the Wenlan answering at `base_url`: `None` when none
+/// answers, `Some(None)` when it does not say one this command can read.
+async fn running_version(base_url: &str) -> Option<Option<wenlan_core::home_bin::Version>> {
+    let health = lifecycle_http_client(std::time::Duration::from_secs(5))
+        .ok()?
+        .get(format!("{base_url}/api/health"))
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?
+        .json::<wenlan_types::responses::HealthResponse>()
+        .await
+        .ok()?;
+    Some(wenlan_core::home_bin::Version::parse(&health.version).ok())
 }
 
 /// Start the already-registered Wenlan service without stopping or replacing it.
