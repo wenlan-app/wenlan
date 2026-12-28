@@ -95,6 +95,9 @@ pub struct UpdatedItem {
     /// Which of its sentences changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<TextChanges>,
+    /// The rest of the change, which waits for the person or stayed out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_out: Option<String>,
     /// Why it did not happen. `action` then names what was asked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_done: Option<String>,
@@ -146,6 +149,7 @@ impl UpdatedItem {
             not_for_ai_tools: false,
             said: None,
             text: None,
+            left_out: None,
             not_done: None,
             undo: None,
         }
@@ -712,6 +716,50 @@ pub fn memory_stored(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn changed(kind: UpdatedKind, title: &str, action: &str) -> UpdatedItem {
+        let mut item = UpdatedItem::new(kind, title, "Claude Code chat");
+        item.action = Some(action.into());
+        item
+    }
+
+    #[test]
+    fn ux_chat_30_several_changes_share_one_headline() {
+        use UpdatedKind::{Memory, Page, Skill};
+        let headline = |items| UpdatedCard::new(items).headline;
+        assert_eq!(headline(vec![changed(Page, "A", "updated")]), None);
+        assert_eq!(
+            headline(vec![
+                changed(Page, "A", "updated"),
+                changed(Page, "B", "updated")
+            ])
+            .unwrap(),
+            "2 pages updated"
+        );
+        assert_eq!(
+            headline(vec![
+                changed(Memory, "A", "created"),
+                changed(Skill, "B", "created")
+            ])
+            .unwrap(),
+            "2 changes"
+        );
+    }
+
+    #[test]
+    fn ux_chat_31_what_did_not_happen_comes_first_and_counts_as_not_done() {
+        let mut refused = changed(UpdatedKind::Page, "Pricing", "archived");
+        refused.not_done = Some("You edited it".into());
+        let card = UpdatedCard::new(vec![
+            changed(UpdatedKind::Page, "Office move", "archived"),
+            changed(UpdatedKind::Page, "Press list", "archived"),
+            refused,
+        ]);
+        assert_eq!(card.headline.as_deref(), Some("2 of 3 pages archived"));
+        assert_eq!(card.items[0].title, "Pricing");
+        assert_eq!(card.items[0].said.as_deref(), Some("Not archived"));
+        assert_eq!(card.items[1].said.as_deref(), Some("Page archived"));
+    }
 
     #[test]
     fn ux_cli_19_receipt_shows_undo_only_when_available() {

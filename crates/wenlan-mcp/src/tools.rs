@@ -3497,6 +3497,17 @@ fn page_write_citations_refused_result(
     ))]))
 }
 
+/// The changes a write kept back from the person's own sentences: how many
+/// wait for the person, and how many were dropped.
+fn held_changes(resp: &wenlan_types::responses::PageWriteResponse) -> (usize, usize) {
+    let dropped = resp
+        .edits_not_applied
+        .iter()
+        .filter(|edit| edit.proposal_id.is_none())
+        .count();
+    (resp.sentence_proposals.len(), dropped)
+}
+
 /// `delete_page` refused because the page holds the person's work, or the
 /// removal is the person's alone: a plain sentence, no code, and the one
 /// place the person can do it (the page's "Archive page" menu item).
@@ -5743,7 +5754,7 @@ impl WenlanMcpServer {
         .to_string();
         if resp.deleted {
             crate::updated::note_change(crate::updated::CardNote::Forgotten {
-                restorable: resp.restorable,
+                version: resp.forgotten_version,
             });
         }
         if resp.deleted && resp.restorable {
@@ -6249,6 +6260,7 @@ impl WenlanMcpServer {
                         change,
                         space: None,
                         version: resp.version,
+                        held: held_changes(&resp),
                     });
                 }
                 let held_back = !resp.gated
@@ -6339,6 +6351,7 @@ impl WenlanMcpServer {
                         change,
                         space: resp.space.clone(),
                         version: None,
+                        held: (0, 0),
                     });
                 }
                 let text = format_create_page_response(resp);
@@ -7070,6 +7083,9 @@ impl WenlanMcpServer {
         let client = self.session_client(None).await;
         let resp: wenlan_types::responses::RenamePageResponse =
             try_call!(client.post(&path, &req), "rename_page");
+        crate::updated::note_change(crate::updated::CardNote::Renamed {
+            links_waiting: resp.links_pending_review,
+        });
         let mut text = format!(
             "Renamed page to \"{}\" (version {}).",
             resp.title, resp.version
@@ -7350,8 +7366,11 @@ impl WenlanMcpServer {
         let resp: PageRemovalResponse = match client.delete(&path).await {
             Ok(resp) => resp,
             Err(error) => {
-                return Ok(page_removal_refused_result(&error)
-                    .unwrap_or_else(|| tool_error(error, "delete_page")));
+                let Some(refused) = page_removal_refused_result(&error) else {
+                    return Ok(tool_error(error, "delete_page"));
+                };
+                crate::updated::note_change(crate::updated::CardNote::NotArchived);
+                return Ok(refused);
             }
         };
         let mut text = match (resp.status, resp.restorable) {
@@ -8716,7 +8735,10 @@ fn format_relation_ready_response(resp: CreateRelationResponse) -> String {
 }
 
 fn folder_name(path: &str) -> &str {
-    path.trim_end_matches('/').rsplit('/').next().unwrap_or(path)
+    path.trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or(path)
 }
 
 fn url_encode_simple(value: &str) -> String {
@@ -9187,8 +9209,8 @@ impl WenlanMcpServer {
         let (result, note) =
             crate::updated::with_card_note(self.forget_impl(&params.memory_id)).await;
         let mut result = result?;
-        if let Some(crate::updated::CardNote::Forgotten { restorable }) = note {
-            self.show_forgotten(&peer, &mut result, params.memory_id, content, restorable)?;
+        if let Some(crate::updated::CardNote::Forgotten { version }) = note {
+            self.show_forgotten(&peer, &mut result, params.memory_id, content, version)?;
         }
         Ok(result)
     }
@@ -9359,6 +9381,7 @@ impl WenlanMcpServer {
             change,
             space,
             version,
+            held,
         }) = note
         {
             let title = match title.filter(|title| !title.trim().is_empty()) {
@@ -9393,6 +9416,7 @@ impl WenlanMcpServer {
             if change == wenlan_types::SavedPageChange::Updated {
                 self.describe_page_change(&mut item, before, session.as_deref(), !persons_text)
                     .await;
+                item.left_out = change_card::left_out(held.0, held.1);
             }
             let card = crate::updated::UpdatedCard::new(vec![item]);
             crate::updated::attach_updated(&mut result, &card)?;
@@ -9502,8 +9526,14 @@ impl WenlanMcpServer {
         Parameters(params): Parameters<RenamePageParams>,
     ) -> Result<CallToolResult, McpError> {
         let before = self.page_for_card(&params.page_id, None).await;
-        let mut result = self.rename_page_impl(params).await?;
-        self.show_page_call(&peer, &mut result, PageCall::Rename, before, None)
+        let (result, note) = crate::updated::with_card_note(self.rename_page_impl(params)).await;
+        let mut result = result?;
+        let links_waiting = match note {
+            Some(crate::updated::CardNote::Renamed { links_waiting }) => links_waiting,
+            _ => 0,
+        };
+        let call = PageCall::Rename { links_waiting };
+        self.show_page_call(&peer, &mut result, call, before, None)
             .await?;
         Ok(result)
     }
@@ -9566,11 +9596,7 @@ impl WenlanMcpServer {
         let (result, note) =
             crate::updated::with_card_note(self.delete_page_impl(&params.page_id)).await;
         let mut result = result?;
-        let archived = match note {
-            Some(crate::updated::CardNote::Archived { version }) => Some(version),
-            _ => None,
-        };
-        self.show_archive(&peer, &mut result, page, archived)?;
+        self.show_archive(&peer, &mut result, page, note)?;
         Ok(result)
     }
 
@@ -10095,8 +10121,14 @@ impl WenlanMcpServer {
         let before = self.page_for_card(&params.page_id, None).await;
         let folder = params.folder_path.clone();
         let mut result = self.move_page_impl(params).await?;
-        self.show_page_call(&peer, &mut result, PageCall::Folder, before, Some(folder.as_str()))
-            .await?;
+        self.show_page_call(
+            &peer,
+            &mut result,
+            PageCall::Folder,
+            before,
+            Some(folder.as_str()),
+        )
+        .await?;
         Ok(result)
     }
 
@@ -11691,8 +11723,13 @@ mod tests {
                 .into_iter()
                 .map(|tool| tool.name.to_string())
                 .collect();
-        // UX-CLI-19: `wenlan undo` is the person's, so no AI tool gets it.
-        assert!(all.iter().all(|name| !name.contains("undo")), "{all:?}");
+        // UX-CLI-19: undo is the person's: no AI tool gets it, and the card's
+        // own tool needs the key that only the card holds.
+        assert!(
+            all.iter().all(|name| !name.contains("undo")
+                || crate::updated::APP_ONLY_TOOL_NAMES.contains(&name.as_str())),
+            "{all:?}"
+        );
         let plugin = make_server_with_profile(
             TransportMode::Stdio,
             "claude-code",

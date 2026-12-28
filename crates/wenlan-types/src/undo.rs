@@ -26,8 +26,10 @@ pub enum UndoStep {
         id: String,
         version: i64,
     },
+    /// `version` names that one forgetting, not a later one.
     ForgottenMemory {
         id: String,
+        version: i64,
     },
 }
 

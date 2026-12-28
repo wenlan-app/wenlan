@@ -16,7 +16,15 @@ type Host = {
   answer: Record<string, unknown>;
   /** What the app itself answers when asked to open the link. */
   appAnswer?: Record<string, unknown>;
+  /** The changes on the card. One updated page unless given. */
+  items?: Record<string, unknown>[];
+  headline?: string;
+  /** How many of them the card's Undo takes back. */
+  undo?: number;
 };
+
+const pageItem = (title: string, more: Record<string, unknown> = {}) =>
+  ({ kind: "page", title, said: "Page updated", open_url: LINK, from: "Claude Code chat", sent_to: [], ...more });
 
 async function show(page: Page, host: Host) {
   await page.route("http://ai-app.test/", (route) =>
@@ -38,10 +46,8 @@ async function show(page: Page, host: Host) {
             method: "ui/notifications/tool-result",
             params: {
               _meta: {
-                "wenlan/updated": {
-                  count: 1,
-                  items: [{ kind: "page", title: "Spring launch plan", open_url: link, from: "Claude Code chat", sent_to: [] }],
-                },
+                "wenlan/updated": { count: host.items!.length, headline: host.headline, items: host.items },
+                ...(host.undo ? { "wenlan/card-undo": { key: host.key, count: host.undo } } : {}),
                 ...(host.key ? { "wenlan/card-keys": { [link]: host.key } } : {}),
               },
             },
@@ -53,10 +59,10 @@ async function show(page: Page, host: Host) {
       });
       frame.src = "/card";
     },
-    { link: LINK, host },
+    { link: LINK, host: { ...host, items: host.items ?? [pageItem("Spring launch plan")] } },
   );
   const card = page.frameLocator("iframe");
-  await expect(card.getByRole("link", { name: "Spring launch plan" })).toBeVisible();
+  await expect(card.locator("#card")).toBeVisible();
   return card;
 }
 
@@ -103,4 +109,85 @@ test("ux_chat_22 a card from before Wenlan last started still asks the app", asy
     .poll(async () => (await asked(page)).map((call) => (call as { method: string }).method))
     .toEqual(["tools/call", "ui/open-link"]);
   await expect(card.getByText("open this in your browser")).toHaveCount(0);
+});
+
+const APP = { capabilities: { openLinks: {}, serverTools: {} }, key: KEY, answer: {} };
+const height = (page: Page) => page.frameLocator("iframe").locator("#card").evaluate((card) => card.getBoundingClientRect().height);
+
+test("ux_chat_29 one page shows two changes, the count of the rest, and one link", async ({ page }) => {
+  const card = await show(page, {
+    ...APP,
+    undo: 1,
+    items: [pageItem("Spring launch plan", {
+      text: { count: 8, shown: [{ old: "We launch on March 3.", new: "We launch on April 14." }, { old: "It costs $12.", new: "It costs $9." }] },
+      left_out: "1 change waits for your OK",
+    })],
+  });
+  for (const words of ["Page updated", "We launch on March 3.", "We launch on April 14.", "It costs $9.", "and 6 more changes", "1 change waits for your OK"]) {
+    await expect(card.getByText(words, { exact: true })).toBeVisible();
+  }
+  await expect(card.getByRole("link")).toHaveCount(1);
+  await expect(card.getByText("Claude Code chat")).toHaveCount(0);
+  await expect(card.locator("hr")).toHaveCount(0);
+});
+
+test("ux_chat_29 Undo works only from the person's press, and says when it did not", async ({ page }) => {
+  const card = await show(page, { ...APP, undo: 1 });
+  const undo = card.getByRole("button", { name: "Undo" });
+  await undo.evaluate((button: HTMLElement) => button.click());
+  expect(await asked(page)).toEqual([]);
+  await undo.click();
+  await expect(card.getByText("Undone.")).toBeVisible();
+  await expect(undo).toHaveCount(0);
+  expect(await asked(page)).toEqual([
+    { method: "tools/call", params: { name: "card_undo", arguments: { key: KEY } } },
+  ]);
+
+  const why = "“Spring launch plan” changed again since, so it stayed.";
+  const late = await show(page, { ...APP, undo: 1, answer: { isError: true, content: [{ type: "text", text: why }] } });
+  await late.getByRole("button", { name: "Undo" }).click();
+  await expect(late.getByText(why)).toBeVisible();
+  await expect(late.getByText("Undone.")).toHaveCount(0);
+});
+
+test("ux_chat_30 many pages make one short card, and the rest come on a press", async ({ page }) => {
+  await show(page, {
+    ...APP,
+    undo: 1,
+    items: [pageItem("Spring launch plan", {
+      text: { count: 8, shown: [1, 2].map(() => ({ old: "We launch on March 3 with the whole team.", new: "We launch on April 14 with the whole team." })) },
+    })],
+  });
+  const tallest = await height(page);
+  const items = Array.from({ length: 30 }, (_, i) =>
+    pageItem(`Page ${i + 1}`, { action: "updated", text: { count: 1, brief: "March → April" } }));
+  const card = await show(page, { ...APP, undo: 30, headline: "30 pages updated", items });
+  await expect(card.getByText("30 pages updated")).toBeVisible();
+  await expect(card.getByRole("link")).toHaveCount(4);
+  await expect(card.getByText("March → April").first()).toBeVisible();
+  await expect(card.getByRole("button", { name: "Undo all 30" })).toBeVisible();
+  expect(await height(page)).toBeLessThan(tallest + 1);
+  await card.getByRole("button", { name: "Show 26 more" }).click();
+  await expect(card.getByRole("link")).toHaveCount(30);
+  // All of them scroll inside the card instead of filling the chat.
+  expect(await height(page)).toBeLessThan(400);
+});
+
+test("ux_chat_31 what did not happen comes with its reason, and nothing is never an empty card", async ({ page }) => {
+  const card = await show(page, {
+    ...APP,
+    undo: 2,
+    headline: "2 of 3 pages archived",
+    items: [
+      pageItem("Pricing", { action: "archived", said: "Not archived", not_done: "You edited it" }),
+      pageItem("Office move", { action: "archived", said: "Page archived", open_url: undefined }),
+      pageItem("Press list", { action: "archived", said: "Page archived", open_url: undefined }),
+    ],
+  });
+  await expect(card.getByText("Not archived: you edited it")).toBeVisible();
+  await expect(card.getByRole("link")).toHaveCount(1);
+  await expect(card.getByRole("button", { name: "Undo both" })).toBeVisible();
+
+  const quiet = await show(page, { ...APP, headline: "No change to show", items: [] });
+  await expect(quiet.getByText("No change to show")).toBeVisible();
 });

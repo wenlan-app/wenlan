@@ -91,7 +91,8 @@
   .line { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
   .line[hidden] { display: none; }
   .heading:has(+ .items:empty) { margin-bottom: 0; }
-  .line + .line { margin-top: 5px; }
+  .line + .line { margin-top: 4px; }
+  .list.open { max-height: 260px; overflow-y: auto; padding-right: 6px; }
   .line .title { min-width: 0; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .line .said { flex: none; max-width: 62%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .said { font-size: 12px; color: var(--muted); font-weight: 400; }
@@ -99,7 +100,7 @@
   .header .title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
   .header:has(.title) { flex-wrap: nowrap; }
   .header .said { flex: none; font-family: "Instrument Sans", -apple-system, sans-serif; }
-  .more { margin-top: 5px; font-size: 12px; color: var(--muted); }
+  .more { margin-top: 4px; font-size: 12px; color: var(--muted); }
   .foot { margin-top: 10px; font-size: 12px; color: var(--muted); }
   .undo { font-weight: 600; }
   .undo:disabled { cursor: default; opacity: 0.6; }
@@ -539,6 +540,7 @@
     } else if (text && text.counts) {
       body.appendChild(element("p", "note", text.counts));
     }
+    if (item.left_out) body.appendChild(element("div", "more", item.left_out));
     var to = (item.sent_to || []).filter(function (tool) { return tool.state !== "needs_review"; })
       .map(function (tool) { return tool.tool; });
     var review = reviewNames(item);
@@ -555,6 +557,8 @@
     });
     var renames = items.every(function (item) { return /^(Renamed|Moved) /.test(item.said || ""); });
     var hidden = [];
+    var list = element("div", "list");
+    if (items.length) body.appendChild(list);
     items.forEach(function (item, i) {
       var line = element("div", "line");
       line.appendChild(nameOf(item));
@@ -562,6 +566,7 @@
       var text = item.text;
       var said = item.not_done ? item.said + ": " + item.not_done.charAt(0).toLowerCase() + item.not_done.slice(1) :
         review.length ? joined(review) + (review.length === 1 ? " needs" : " need") + " your review" :
+        item.left_out ? item.said + ", " + item.left_out :
         alike && !renames ? (text ? text.brief || changeCount(text.count) : "") : item.said;
       if (said) {
         var end = element("span", "said" + (item.not_done ? " said-no" : ""), said);
@@ -570,13 +575,14 @@
       }
       // A line of its own is never spent on hiding a single one.
       if (i >= LINES && items.length > LINES + 1) { line.hidden = true; hidden.push(line); }
-      body.appendChild(line);
+      list.appendChild(line);
     });
     if (!hidden.length) return;
     var more = element("button", "text-button more", "Show " + hidden.length + " more");
     more.type = "button";
     more.addEventListener("click", function () {
       hidden.forEach(function (line) { line.hidden = false; });
+      list.classList.add("open");
       more.remove();
       reportSize();
     });

@@ -64,6 +64,12 @@ pub enum CardNote {
         space: Option<String>,
         /// The version this change wrote, when an undo of it exists.
         version: Option<i64>,
+        /// Changes to the person's own sentences: waiting for them, dropped.
+        held: (usize, usize),
+    },
+    Renamed {
+        /// Locked pages whose link to this one waits for the person.
+        links_waiting: u32,
     },
     Memory {
         gated: bool,
@@ -74,8 +80,10 @@ pub enum CardNote {
     Archived {
         version: i64,
     },
+    /// Refused, since the page may hold the person's work.
+    NotArchived,
     Forgotten {
-        restorable: bool,
+        version: Option<i64>,
     },
 }
 

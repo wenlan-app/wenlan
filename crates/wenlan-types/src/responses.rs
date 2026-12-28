@@ -763,6 +763,10 @@ pub struct ForgetMemoryResponse {
     /// False from an older daemon, which destroyed the memory.
     #[serde(default)]
     pub restorable: bool,
+    /// Names this one forgetting, for `?forgotten_version=` on the restore.
+    /// `None` when the memory was already forgotten.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forgotten_version: Option<i64>,
 }
 
 /// Result of `POST /api/memory/restore/{source_id}`.

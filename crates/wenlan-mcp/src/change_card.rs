@@ -10,17 +10,53 @@ use wenlan_types::receipt::{OpenItem, UpdatedItem, UpdatedKind};
 use wenlan_types::text_change::text_changes;
 use wenlan_types::undo::UndoStep;
 
-use super::{url_encode_simple, TransportMode, WenlanMcpServer, OPTIONAL_LINE_DEADLINE};
+use super::{
+    held_changes, url_encode_simple, TransportMode, WenlanMcpServer, OPTIONAL_LINE_DEADLINE,
+};
 use crate::client::WenlanError;
-use crate::updated::{attach_card, UpdatedCard};
+use crate::updated::{attach_card, CardNote, UpdatedCard};
 
 /// How a call left one page, for the word on the card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PageCall {
-    Rename,
+    Rename { links_waiting: u32 },
     Space,
     Folder,
     PutBack,
+}
+
+/// What a write kept back from the person's own sentences, as the card says it.
+pub(super) fn left_out(waiting: usize, dropped: usize) -> Option<String> {
+    let said = [
+        (waiting, "waits for your OK", "wait for your OK"),
+        (
+            dropped,
+            "to your own words not made",
+            "to your own words not made",
+        ),
+    ]
+    .into_iter()
+    .filter(|(count, ..)| *count > 0)
+    .map(|(count, one, many)| match count {
+        1 => format!("1 change {one}"),
+        _ => format!("{count} changes {many}"),
+    })
+    .collect::<Vec<_>>()
+    .join(", ");
+    (!said.is_empty()).then_some(said)
+}
+
+/// Why an AI tool may not archive `page`, as far as the page itself tells.
+fn only_the_persons(page: &Page) -> &'static str {
+    if page.review_required {
+        "It is locked"
+    } else if page.user_edited || page.human_edited_at.is_some() {
+        "You edited it"
+    } else if page.creation_kind == "original" {
+        "You brought it in"
+    } else {
+        "Only you can"
+    }
 }
 
 impl WenlanMcpServer {
@@ -148,7 +184,7 @@ impl WenlanMcpServer {
         let Some(before) = before else { return Ok(()) };
         if result.is_error == Some(true) {
             let action = match call {
-                PageCall::Rename => "renamed",
+                PageCall::Rename { .. } => "renamed",
                 PageCall::PutBack => "put back",
                 PageCall::Space | PageCall::Folder => "moved",
             };
@@ -165,12 +201,17 @@ impl WenlanMcpServer {
         );
         let id = before.id.clone();
         match call {
-            PageCall::Rename => {
+            PageCall::Rename { links_waiting } => {
                 if after.title == before.title {
                     return Ok(());
                 }
                 item.action = Some("renamed".into());
                 item.said = Some(format!("Renamed from {}", before.title));
+                item.left_out = match links_waiting {
+                    0 => None,
+                    1 => Some("1 page that links here waits for your OK".into()),
+                    n => Some(format!("{n} pages that link here wait for your OK")),
+                };
                 item.undo = Some(UndoStep::PageTitle {
                     id,
                     version: after.version,
@@ -231,17 +272,16 @@ impl WenlanMcpServer {
         item
     }
 
-    /// `archived` is the version the archive wrote, when this call archived it.
     pub(super) fn show_archive(
         &self,
         peer: &Peer<RoleServer>,
         result: &mut CallToolResult,
         page: Option<Page>,
-        archived: Option<i64>,
+        note: Option<CardNote>,
     ) -> Result<(), McpError> {
         let Some(page) = page else { return Ok(()) };
-        let item = match archived {
-            Some(version) => {
+        let item = match note {
+            Some(CardNote::Archived { version }) => {
                 let mut item =
                     UpdatedItem::new(UpdatedKind::Page, page.title, self.updated_from(peer));
                 item.action = Some("archived".into());
@@ -251,15 +291,11 @@ impl WenlanMcpServer {
                 });
                 item
             }
-            None if result.is_error == Some(true) => {
-                let why = if page.review_required {
-                    "Locked"
-                } else {
-                    "May hold your writing"
-                };
+            Some(CardNote::NotArchived) => {
+                let why = only_the_persons(&page);
                 self.page_not_done(peer, page, "archived", why)
             }
-            None => return Ok(()),
+            _ => return Ok(()),
         };
         self.show_on_card(result, vec![item])
     }
@@ -270,15 +306,14 @@ impl WenlanMcpServer {
         result: &mut CallToolResult,
         id: String,
         content: Option<String>,
-        restorable: bool,
+        forgotten: Option<i64>,
     ) -> Result<(), McpError> {
-        let title = content.as_deref().map_or_else(
-            || "A memory".into(),
-            wenlan_types::receipt::memory_title,
-        );
+        let title = content
+            .as_deref()
+            .map_or_else(|| "A memory".into(), wenlan_types::receipt::memory_title);
         let mut item = UpdatedItem::new(UpdatedKind::Memory, title, self.updated_from(peer));
         item.action = Some("forgotten".into());
-        item.undo = restorable.then_some(UndoStep::ForgottenMemory { id });
+        item.undo = forgotten.map(|version| UndoStep::ForgottenMemory { id, version });
         self.show_on_card(result, vec![item])
     }
 
@@ -335,58 +370,83 @@ impl WenlanMcpServer {
     }
 
     async fn undo_step(&self, step: &UndoStep) -> Result<(), &'static str> {
-        use serde_json::json;
+        use wenlan_types::requests::{
+            RenamePageRequest, RestorePageRequest, RestorePageVersionRequest, SetPageSpaceRequest,
+        };
+        use wenlan_types::responses::{
+            RenamePageResponse, RestoreMemoryResponse, RestorePageResponse,
+            RestorePageVersionResponse, SetPageSpaceResponse,
+        };
         let client = self.session_client(None).await;
         let page = |id: &str, what: &str| format!("/api/pages/{}/{what}", url_encode_simple(id));
-        let (path, body) = match step {
+        let undone = match step {
             UndoStep::PageText {
                 id,
                 version,
                 back_to,
-            } => (
-                page(id, "restore-version"),
-                json!({ "version": back_to, "expected_version": version }),
-            ),
-            UndoStep::PageTitle { id, version, title } => (
-                page(id, "rename"),
-                json!({ "title": title, "expected_version": version }),
-            ),
-            UndoStep::PageSpace { id, version, space } => (
-                page(id, "space"),
-                json!({ "space": space, "expected_version": version }),
-            ),
-            UndoStep::ArchivedPage { id, version } => {
-                (page(id, "restore"), json!({ "expected_version": version }))
-            }
-            UndoStep::ForgottenMemory { id } => (
-                format!("/api/memory/restore/{}", url_encode_simple(id)),
-                json!({}),
-            ),
+            } => client
+                .post(
+                    &page(id, "restore-version"),
+                    &RestorePageVersionRequest {
+                        version: *back_to,
+                        expected_version: *version,
+                        person_asked: None,
+                    },
+                )
+                .await
+                // The daemon can hold a put back for the person instead.
+                .map(|reply: RestorePageVersionResponse| {
+                    !reply.write.gated && held_changes(&reply.write) == (0, 0)
+                }),
+            UndoStep::PageTitle { id, version, title } => client
+                .post(
+                    &page(id, "rename"),
+                    &RenamePageRequest {
+                        title: title.clone(),
+                        expected_version: *version,
+                    },
+                )
+                .await
+                .map(|_: RenamePageResponse| true),
+            UndoStep::PageSpace { id, version, space } => client
+                .post(
+                    &page(id, "space"),
+                    &SetPageSpaceRequest {
+                        space: space.clone(),
+                        expected_version: *version,
+                    },
+                )
+                .await
+                .map(|_: SetPageSpaceResponse| true),
+            UndoStep::ArchivedPage { id, version } => client
+                .post(
+                    &page(id, "restore"),
+                    &RestorePageRequest {
+                        expected_version: *version,
+                        title: None,
+                    },
+                )
+                .await
+                .map(|_: RestorePageResponse| true),
+            UndoStep::ForgottenMemory { id, version } => client
+                .post_empty(&format!(
+                    "/api/memory/restore/{}?forgotten_version={version}",
+                    url_encode_simple(id)
+                ))
+                .await
+                .map(|reply: RestoreMemoryResponse| reply.restored),
         };
-        let reply: serde_json::Value = client.post(&path, &body).await.map_err(|error| {
-            match error {
-                WenlanError::Api {
-                    reason: Some(reason),
-                    ..
-                } if reason.contains("title_taken") => "stayed: its old name is taken now.",
-                WenlanError::Api { status: 409, .. } => "changed again since, so it stayed.",
-                WenlanError::Api { status: 404, .. } => "is not there any more.",
-                WenlanError::Api { .. } => "could not be undone here. Undo it in Wenlan.",
-                _ => "was not undone: Wenlan did not answer.",
-            }
-        })?;
-        let done = match step {
-            UndoStep::ForgottenMemory { .. } => reply["restored"] == true,
-            // The daemon can hold a put back for the person instead.
-            UndoStep::PageText { .. } => {
-                reply["write"]["gated"] != true
-                    && reply["write"]["sentence_proposals"]
-                        .as_array()
-                        .is_none_or(Vec::is_empty)
-            }
-            _ => true,
-        };
-        done.then_some(())
-            .ok_or("could not be undone here. Undo it in Wenlan.")
+        match undone {
+            Ok(true) => Ok(()),
+            Ok(false) => Err("could not be undone here. Undo it in Wenlan."),
+            Err(WenlanError::Api {
+                reason: Some(reason),
+                ..
+            }) if reason.contains("title_taken") => Err("stayed: its old name is taken now."),
+            Err(WenlanError::Api { status: 409, .. }) => Err("changed again since, so it stayed."),
+            Err(WenlanError::Api { status: 404, .. }) => Err("is not there any more."),
+            Err(WenlanError::Api { .. }) => Err("could not be undone here. Undo it in Wenlan."),
+            Err(_) => Err("may not be undone: Wenlan gave no clear answer."),
+        }
     }
 }
