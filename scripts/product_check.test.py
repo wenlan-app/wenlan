@@ -324,6 +324,8 @@ class PageTest(unittest.TestCase):
         self.assertEqual(stops(runs()[:1] + gone, runs()[:1], nights, (gone, gone)), ([], ["asks-rarely"]))
         # A build that could not try that library either is no comparison, and one that opens today's needs none.
         self.assertEqual(stops(now, runs()[:1], nights, ([], flawed)), (["asks-rarely"], []))
+        # But this build not opening a library the last release opens is never a pass.
+        self.assertIn("keys", stops(runs(), runs()[:1], nights, (fixed, []))[1])
         self.assertEqual(stops(now, runs(), nights, (flawed, flawed)), (["asks-rarely"], []))
         # The background waits while the computer is in use: no result stops nothing, a lost page does.
         busy = dict(unchecked, summary="Not tried: the background waits while the computer is in use")

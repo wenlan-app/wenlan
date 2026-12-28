@@ -884,6 +884,10 @@ check "a release that cannot open today's library is compared on one it can" \
    && sed -n 2p "$log" | grep -q -- "--bin .*/last$" && sed -n 3p "$log" | grep -Eq -- "/builds/[0-9a-f]+$" \
    && ! sed -n 2,3p "$log" | grep -q -- --publish \
    && tail -1 "$log" | grep -Eq -- "--since .* --same-library $root/state/results\\.[^ ]+ $root/state/results\\.[^ ]+$"'
+sed -i.bak 's/"--data"\*)/"--data"*last)/' "$src/scripts/product-check.sh"
+rm -f "$log"; run "$root" release-check >/dev/null 2>&1 || true
+check "main's build giving no result on it is told, not left out" \
+  'tail -1 "$log" | grep -Eq -- "--same-library $root/state/results\\.[^ ]+ .*/no-result$"'
 rm -rf "${backups:?}"/2026010[12]-000000-1
 rm -f "$log"; got="$(run "$root" release-check 2>&1)" || true
 check "with no such backup it says so and goes by earlier nights" \

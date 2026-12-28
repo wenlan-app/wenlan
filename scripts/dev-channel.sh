@@ -1451,18 +1451,22 @@ PY
 # both it and main's build ($3) are tried on the newest backup in an older format: a change in the
 # library is then not taken for a worse build. Sets `same` for the check of main.
 same_library() {
-  local out=$1 before=$2 bin=$3 check="$1/check/scripts/product-check.sh" data which found=()
+  local out=$1 before=$2 bin=$3 check="$1/check/scripts/product-check.sh" data which results found=()
   same=()
   [[ -d $before && ! -f $before/your-setup.json ]] || return 0
   data=$(older_library 2>/dev/null) || data=""
   [[ -n $data ]] || { say "no backup from before the library's new format; comparing with earlier nights"; return 0; }
   for which in "$out/last" "$bin"; do
     # As long as cmd_nightly_check gives the last release.
-    limited 5400 /bin/bash "$check" --your-setup --data "$data" --bin "$which" >"$out/same-${#found[@]}.log" 2>&1 \
-      || { say "the older library could not be checked ($out/same-${#found[@]}.log); comparing with earlier nights"; return 0; }
-    found+=("$(sed -n 's/^results: //p' "$out/same-${#found[@]}.log")")
-    [[ -f ${found[${#found[@]} - 1]}/your-setup.json ]] \
-      || { say "the older library did not open; comparing with earlier nights"; return 0; }
+    limited 5400 /bin/bash "$check" --your-setup --data "$data" --bin "$which" >"$out/same-${#found[@]}.log" 2>&1 || true
+    results=$(sed -n 's/^results: //p' "$out/same-${#found[@]}.log")
+    if [[ -z $results || ! -f $results/your-setup.json ]]; then
+      say "${which##*/}: no result on the older library; see $out/same-${#found[@]}.log"
+      # Main's build giving none there is passed on: it stops a release.
+      [[ ${#found[@]} -eq 1 ]] || { say "comparing with earlier nights"; return 0; }
+      results="$out/no-result"
+    fi
+    found+=("$results")
   done
   same=(--same-library "${found[@]}")
 }

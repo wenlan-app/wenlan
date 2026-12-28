@@ -2295,9 +2295,9 @@ def since_release(runs, expected, before, nights, same=None):
     worse, not_run = set(), set()
     for setup in expected:
         old, new = then.get(setup), now.get(setup, {})
-        older = not old and same and all(tried(x, setup) for x in same)
-        if older:
-            old, new = (tried(x, setup) for x in same)
+        older = not old and same and tried(same[0], setup)
+        if older:  # a build that could not open that library either has no results: never a pass
+            old, new = older, tried(same[1], setup) or {}
         old = old or nights.get(setup, {})
         for c in {c for x in LINES for c in x["checks"]}:
             if ONE_SETUP.get(c, setup) != setup or (c in TEAM_ONLY and setup != "fresh"):
