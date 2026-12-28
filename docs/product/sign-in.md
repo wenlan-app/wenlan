@@ -68,6 +68,8 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
 | 32 | Someone else signs in, or Alex had pressed Stop | The library stays off GitHub until the person connects it | test `ux_sign_9_the_library_comes_back_when_the_same_person_signs_in_again` |
 | 33 | The power goes out while the library is being saved | Syncing goes on by itself afterwards, and nothing damaged is sent to GitHub | test `ux_sign_9_a_damaged_file_is_not_sent_and_the_page_still_syncs` |
 | 34 | Alex puts a picture in a page on the laptop | The page shows it on the desktop too | test `ux_sign_9_a_page_brings_its_pictures` |
+| 35 | Alex removes a rule, and the power goes out before it is sent | The rule stays removed, on both computers | test `ux_sign_12_a_removed_rule_stays_removed_when_the_removal_was_lost` |
+| 36 | Alex changes the same line of a skill on both computers | The newest is the skill, and the other text is kept beside it in the skill, on both | test `ux_sign_13_the_same_line_changed_on_both_computers_keeps_both_versions` |
 
 ## Where it falls short today
 
@@ -97,8 +99,8 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
   when it changes there.
 - A library that ever held more than 500 skills, or 500 sets of rules, stops
   taking them along.
-- When two computers changed the same skill, the change that reached the library
-  last stays, also when it was made earlier on a computer that was offline.
+- When two computers changed the same line of a skill, the file named
+  "other version" stays in the skill until someone takes it out.
 - Rules and skills come along only where Wenlan writes your AI tools' rules (`wenlan rules
   on`). A tool that keeps its own version of its rules is left out.
 - Rules from another computer wait while a tool's rule file here has an edit you
