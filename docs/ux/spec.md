@@ -6075,8 +6075,12 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   when the computer is warm, short of memory, or low on battery. What you just
   asked for (an import, "steep now", a search, a save from your AI tool) runs
   at once and skips 2, 3 and 5, but still stops when the computer is warm or
-  short of memory. Where a condition cannot be read (today: 2 and 4 on Windows
-  and Linux, 3 on Windows and Linux) the others still apply, and the gap is
+  short of memory. Keeping your computers the same (the library, shared Spaces)
+  is not held back by heat or low memory: it copies changes, makes them
+  findable and runs no language model, and such a computer would otherwise fall
+  behind for hours without a word.
+  Where a condition cannot be read (today: 2 and 4 on Windows and Linux, 3 on
+  Windows and Linux) the others still apply, and the gap is
   named, never treated as fine.
   原文：「我们当时加是因为了要就是确保说它不是用占用整个电脑的资源，让用户的就是整个电脑很烫，然后导致它的体验很糟」（2026-11-04）；選擇卡「写规格并补上缺口」（2026-11-04 18:02）；「如果它的电够的话，跑本地模型也没有问题啊」「读 AI 对话的那部分工作，你打字它也会跑，这很正常啊」（2026-11-04 19:50）；「能不能一些數字不要自己猜，看別人有沒有實測過的基準」（21:02）「那不能看其他開源項目怎麼決定？」（21:34）；選擇卡「拿掉,跟开源项目一样」（22:15）；「memory 要是太多会抢到其他原本正在做的事情…就会变得很卡」（22:16）
 - **UX-QUIET-2** `shipped` An item an AI tool is working on is not listed as
