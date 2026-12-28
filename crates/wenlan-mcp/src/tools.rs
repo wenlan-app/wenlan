@@ -3071,11 +3071,7 @@ fn daemon_not_running_message(address: &str, verb: &str) -> String {
 /// the caller's `expected_version`. Say so plainly, with the recovery steps.
 /// Never hand over the number to retry with: an AI tool that sent it with its
 /// old text took out what another one had just added.
-fn page_write_conflict_result(
-    page_id: &str,
-    current_version: Option<i64>,
-    sent_version: bool,
-) -> CallToolResult {
+fn page_write_conflict_result(page_id: &str, sent_version: bool) -> CallToolResult {
     let text = if !sent_version {
         format!(
             "write_page refused, nothing was written: page {page_id} can hold writing that must \
@@ -3084,17 +3080,24 @@ fn page_write_conflict_result(
              expected_version."
         )
     } else {
-        let moved = current_version
-            .map(|version| format!("v{version}"))
-            .unwrap_or_else(|| "a newer version".to_string());
         format!(
-            "write_page refused, nothing was written: page {page_id} moved to {moved} after you \
-             read it, so your text misses what was written since. Call read_page again and make \
-             your change in the text it returns, then send that reply's page.version as \
+            "write_page refused, nothing was written: page {page_id} changed after you read it, \
+             so your text misses what was written since. Call read_page again and make your \
+             change in the text it returns, then send that reply's page.version as \
              expected_version."
         )
     };
     CallToolResult::error(vec![ContentBlock::text(text)])
+}
+
+/// A refresh refused with 409 although the page is still at the version the
+/// caller read: reading it again would not help.
+fn page_write_run_refused_result(page_id: &str) -> CallToolResult {
+    CallToolResult::error(vec![ContentBlock::text(format!(
+        "write_page refused, nothing was written: page {page_id} did not change since you read \
+         it, so reading it again will not help. If this write belongs to an organizing run, that \
+         run ended, changed or waits for the person; otherwise tell the person it was refused."
+    ))])
 }
 
 /// A `page_basis` call the daemon refused, in words that say what to do next.
@@ -6191,12 +6194,16 @@ impl WenlanMcpServer {
                             .map(|page| page.page.page.version);
                         // The page is still at the version the caller read,
                         // so the refusal came from a note listed in `basis`
-                        // (archived, deleted, in another Space), not from a
-                        // concurrent edit.
-                        if sent_basis && current.is_some() && current == params_expected {
-                            return Ok(page_write_basis_refused_result(&page_id));
+                        // (archived, deleted, in another Space) or from an
+                        // organizing run, not from a concurrent edit.
+                        if current.is_some() && current == params_expected {
+                            return Ok(if sent_basis {
+                                page_write_basis_refused_result(&page_id)
+                            } else {
+                                page_write_run_refused_result(&page_id)
+                            });
                         }
-                        return Ok(page_write_conflict_result(&page_id, current, sent_version));
+                        return Ok(page_write_conflict_result(&page_id, sent_version));
                     }
                     Err(e) if is_code_basis_refusal(&e, sent_code_basis) => {
                         return Ok(page_write_code_basis_refused_result(&e));
@@ -11974,15 +11981,13 @@ mod tests {
             rmcp::model::ContentBlock::Text(text) => text.text.clone(),
             other => panic!("unexpected tool error content: {other:?}"),
         };
-        let unversioned = text(page_write_conflict_result("page_a", Some(4), false));
+        let unversioned = text(page_write_conflict_result("page_a", false));
         assert!(unversioned.contains("must say which version it read"));
         assert!(unversioned.contains("Call read_page first"));
-        assert!(!unversioned.contains('4'));
-        assert!(!unversioned.contains("moved to"));
-        let stale = text(page_write_conflict_result("page_a", Some(4), true));
-        assert!(stale.contains("moved to v4"));
+        assert!(!unversioned.contains("changed after you read it"));
+        let stale = text(page_write_conflict_result("page_a", true));
+        assert!(stale.contains("changed after you read it"));
         assert!(stale.contains("Call read_page again"));
-        assert!(!stale.contains("expected_version 4"));
     }
 
     // ===== call_tool boundary: every LOCAL_ONLY_TOOL_NAMES entry is refused =====
@@ -16098,8 +16103,8 @@ mod tests {
     }
 
     /// A 409 from the refresh route means the page moved past
-    /// `expected_version`: the agent is told nothing was written, the page's
-    /// current version, and to re-read with read_page before retrying.
+    /// `expected_version`: the agent is told nothing was written, and to
+    /// re-read with read_page before retrying.
     #[tokio::test]
     async fn write_page_refresh_conflict_tells_the_agent_to_reread_and_retry() {
         use wiremock::matchers::{method, path};
@@ -16154,12 +16159,14 @@ mod tests {
         };
         for needle in [
             "nothing was written",
-            "moved to v5",
+            "changed after you read it",
             "read_page",
             "page.version as expected_version",
         ] {
             assert!(text.contains(needle), "missing {needle:?} in: {text}");
         }
+        // The number alone would let old text through.
+        assert!(!text.contains('5'), "{text}");
     }
 
     /// list_pages tells the agent what kind of page each one is, how many
