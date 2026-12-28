@@ -501,11 +501,8 @@ fn files_as_text(files: &[PageFile]) -> String {
         if !file.changed_files.is_empty() {
             out.push_str(&format!("  {}\n", file.changed_files.join(", ")));
         }
-        if file.not_checked > 0 {
-            out.push_str(&format!(
-                "  This folder is very big: changes to {} of its files are not noticed.\n",
-                file.not_checked
-            ));
+        if let Some(limit) = not_checked_text(file) {
+            out.push_str(&format!("  {limit}\n"));
         }
     }
     for file in files {
@@ -554,10 +551,24 @@ fn files_as_text(files: &[PageFile]) -> String {
     out
 }
 
+/// What a very big folder leaves unchecked.
+fn not_checked_text(file: &PageFile) -> Option<String> {
+    (file.not_checked > 0).then(|| {
+        format!(
+            "This folder is very big: changes to {} of its files are not noticed.",
+            file.not_checked
+        )
+    })
+}
+
 /// What `--fine` did: a stopped file that is still gone is followed, but not fine.
 fn followed_as_text(file: &PageFile) -> String {
     if file.state == PageFileState::Ok {
-        return "Done. Wenlan follows the file as it is now.".into();
+        let mut out = "Done. Wenlan follows the file as it is now.".to_owned();
+        if let Some(limit) = not_checked_text(file) {
+            out.push_str(&format!("\n{limit}"));
+        }
+        return out;
     }
     format!(
         "Wenlan follows this file again.\n{}",
@@ -1970,10 +1981,30 @@ pub(crate) mod tests {
         let mut frames = original("Frames", "/f/frames", PageFileState::Ok);
         frames.not_checked = 3214;
         assert_eq!(
+            followed_as_text(&frames),
+            "Done. Wenlan follows the file as it is now.\n\
+             This folder is very big: changes to 3214 of its files are not noticed."
+        );
+        assert_eq!(
             files_as_text(&[frames]),
             "Partly checked: Frames\n  /f/frames\n  \
              This folder is very big: changes to 3214 of its files are not noticed.\n"
         );
+        // What came into it and what the page says of it are told too.
+        let mut grown = original("Frames", "/f/frames", PageFileState::Ok);
+        grown.not_checked = 2;
+        grown.new_files = vec!["b.png".into()];
+        grown.said = Some("Picked: calmer".into());
+        let fine = original("Hall", "/f/hall.png", PageFileState::Ok);
+        let text = files_as_text(&[grown, fine]);
+        for line in [
+            "changes to 2 of its files are not noticed.\n",
+            "Frames: new since it was last fine: b.png\n",
+            "Frames: Picked: calmer\n",
+            "1 other is fine.\n",
+        ] {
+            assert!(text.contains(line), "{text}");
+        }
     }
 
     #[test]
