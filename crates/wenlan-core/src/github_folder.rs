@@ -63,6 +63,9 @@ const INDEX: &str = "wenlan-index";
 const INDEX_FROM: &str = "wenlan-index-from";
 /// The index a merge is worked out in.
 const MERGE_INDEX: &str = "wenlan-merge-index";
+/// No Git command holds a lock this long in a copy only Wenlan uses, or in
+/// Wenlan's own names: an older one is left from a power cut.
+const LEFT_LOCK: Duration = Duration::from_secs(60);
 /// A file changed more recently than this may still be being written.
 const SETTLE: Duration = Duration::from_secs(10);
 /// The largest file GitHub takes.
@@ -405,6 +408,8 @@ impl IndexLock {
             .map_err(|_| End::Later("another Git command is running".into()))?;
         let lock = Self(path);
         file.write_all(LOCKED.as_bytes())?;
+        // After a power cut, an empty lock would be anyone's.
+        file.sync_all()?;
         Ok(lock)
     }
 }
@@ -442,6 +447,13 @@ impl Here {
         let origin = repo_wiki::origin_url(&dir).and_then(|url| repo_wiki::github_slug(&url));
         if !origin.is_some_and(|slug| slug.eq_ignore_ascii_case(&folder.repository)) {
             return Err(FolderSyncProblem::PointsElsewhere.into());
+        }
+        clear_away(&git_dir.join("refs/wenlan"));
+        if folder.holds == Holds::Library {
+            clear_away(&git_dir.join("refs"));
+            for name in ["index.lock", "HEAD.lock", "packed-refs.lock", "config.lock"] {
+                remove_left_lock(&git_dir.join(name));
+            }
         }
         let lock = git_dir.join("index.lock");
         if std::fs::read_to_string(&lock).is_ok_and(|text| text == LOCKED) {
@@ -918,13 +930,19 @@ impl Here {
         const NOTES: [&str; 4] = ["--", ".", ":(exclude,glob)**/.*", ":(exclude,glob)**/.*/**"];
         let mut args = vec!["ls-files", "-m", "-o", "--exclude-standard", "-z"];
         args.extend(NOTES);
-        let changed = self.run(&args)?;
+        let changed = self.run(&args).inspect_err(|_| {
+            // Cut off while it was written: the next pass makes a new one.
+            let _ = std::fs::remove_file(self.git_dir.join(INDEX));
+        })?;
         let changed: BTreeSet<&str> = changed
             .split('\0')
             .filter(|name| !name.is_empty())
             .collect();
         if changed.is_empty() {
             return Ok(Vec::new());
+        }
+        if self.holds == Holds::Library {
+            self.mend(&changed, head)?;
         }
         self.can_be_sent(&changed)?;
         // From here on the index holds more than the commit. The next pass
@@ -1400,6 +1418,31 @@ impl Here {
             return Err(FolderSyncProblem::NotAllowed.into());
         }
         Err(End::Failed(text))
+    }
+}
+
+/// A Git command that was cut off leaves its lock, and every later one stops
+/// at it.
+fn remove_left_lock(lock: &Path) {
+    let changed = std::fs::metadata(lock).and_then(|file| file.modified());
+    // A time still to come says nothing.
+    if changed.is_ok_and(|at| at.elapsed().map_or(true, |age| age > LEFT_LOCK)) {
+        let _ = std::fs::remove_file(lock);
+    }
+}
+
+/// What a power cut left among these names: locks, and names that say nothing,
+/// which Git can neither read nor write over. Git never leaves one empty.
+fn clear_away(refs: &Path) {
+    for entry in std::fs::read_dir(refs).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if entry.file_type().is_ok_and(|it| it.is_dir()) {
+            clear_away(&path);
+        } else if path.extension().is_some_and(|ending| ending == "lock") {
+            remove_left_lock(&path);
+        } else if entry.metadata().is_ok_and(|file| file.len() == 0) {
+            let _ = std::fs::remove_file(&path);
+        }
     }
 }
 
