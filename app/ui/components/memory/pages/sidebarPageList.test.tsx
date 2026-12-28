@@ -91,8 +91,10 @@ describe("the sidebar's list of Spaces, folders and pages (UX-FIND-4)", () => {
     render(<QueryClientProvider client={client}><PageInventoryPanel fileTree onOpenPage={vi.fn()} onBrowse={vi.fn()} onOpenDraft={vi.fn()} onCreatePage={vi.fn()} sidebar={sidebar()}/></QueryClientProvider>);
     await waitFor(() => expect(rows()).toEqual(LIST));
     active.mockRejectedValue(new Error("offline"));
+    vi.mocked(knowledgeFoldersList).mockRejectedValueOnce(new Error("offline"));
     await act(() => client.invalidateQueries());
     expect(await screen.findByRole("alert")).toHaveTextContent("Pages couldn't be loaded.");
+    expect(screen.queryByText(/Folder browsing is unavailable/)).toBeNull();
     expect(rows()).toEqual(LIST);
     active.mockResolvedValue([page("Trip", "Travel/Trip.md", { space: "Travel" })]);
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));

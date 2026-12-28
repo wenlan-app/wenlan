@@ -746,7 +746,7 @@ function PageInventoryPanelBody({ place, side, sidebar, currentPageId = null, cu
           {treeFilter && !shownPages.length && <p className="notes-list-state">{t("pages.folders.filterNothing")}</p>}
           {fileTree && folderFormParentPath === "" && folderCreateForm}
         </>}
-        {folderUnavailable && <p className="notes-list-state" role="status">{t("pages.folders.unavailable")}</p>}
+        {folderUnavailable && !active.isError && !drafts.isError && <p className="notes-list-state" role="status">{t("pages.folders.unavailable")}</p>}
       </>}
     </div>
     {contextMenu && createPortal(<div className="mem-popover-surface notes-folder-context-menu" data-sidebar-escape-scope="true" role="menu" aria-label={t("pages.folders.title")} ref={contextMenuRef} style={{ left: contextMenu.x, top: contextMenu.y }} onKeyDown={event => {
