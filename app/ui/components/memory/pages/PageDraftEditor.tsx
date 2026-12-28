@@ -22,6 +22,7 @@ import { MarkdownEditor, type MarkdownEditorHandle } from "../editor/MarkdownEdi
 import { useEditorLinkNotes } from "../editor/useEditorLinkNotes";
 import { getPage, publishPageDraft, type Page } from "../../../lib/tauri";
 import { recordRecentPageVisit } from "../../../lib/recentPages";
+import { useSaveBeforeLeaving } from "../../../lib/useSaveBeforeLeaving";
 import {
   usePageDraftAutosave,
   type PageDraftSnapshot,
@@ -312,15 +313,10 @@ const HydratedPageDraftEditor = forwardRef<PageDraftEditorHandle, HydratedEditor
       requestBack,
     ]);
 
-    useEffect(() => {
-      const protectUnsavedDraft = (event: BeforeUnloadEvent) => {
-        if (publishedPageRef.current || !autosave.hasUnsaved(liveSnapshotRef.current)) return;
-        event.preventDefault();
-        event.returnValue = "";
-      };
-      window.addEventListener("beforeunload", protectUnsavedDraft);
-      return () => window.removeEventListener("beforeunload", protectUnsavedDraft);
-    }, [autosave.hasUnsaved]);
+    useSaveBeforeLeaving(
+      useCallback(() => !publishedPageRef.current && autosave.hasUnsaved(liveSnapshotRef.current), [autosave.hasUnsaved]),
+      useCallback(() => autosave.flush(liveSnapshotRef.current), [autosave.flush]),
+    );
 
     // Escape closes the inspector first, then leaves the draft.
     const escapeDraft = useCallback(() => {

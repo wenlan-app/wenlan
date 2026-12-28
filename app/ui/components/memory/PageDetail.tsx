@@ -156,6 +156,7 @@ import { PageAutosave } from "./editor/pageAutosave";
 import { NoteReviewNotice } from "./page/NoteReviewNotice";
 import { useBasisActions } from "./page/useBasisActions";
 import { headingOf } from "../../lib/materialCards";
+import { useSaveBeforeLeaving } from "../../lib/useSaveBeforeLeaving";
 import { createMaterialGridStore, PageFiles } from "./page/PageFiles";
 import { useCodeBasisActions } from "./page/useCodeBasisActions";
 import { basisCountLabel } from "./page/format";
@@ -1564,15 +1565,7 @@ export default function PageDetail({
     onRegisterFlush?.(flushEditor);
     return () => onRegisterFlush?.(null);
   }, [flushEditor, onRegisterFlush, pageId]);
-  useEffect(() => {
-    const protectUnsavedPage = (event: BeforeUnloadEvent) => {
-      if (!autosave.snapshot().dirty) return;
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", protectUnsavedPage);
-    return () => window.removeEventListener("beforeunload", protectUnsavedPage);
-  }, [autosave]);
+  useSaveBeforeLeaving(useCallback(() => autosave.snapshot().dirty, [autosave]), flushEditor);
 
   const fetchConflictLatest = useCallback(
     async (operationId: string): Promise<Page | null> => {

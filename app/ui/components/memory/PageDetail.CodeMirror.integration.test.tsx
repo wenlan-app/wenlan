@@ -773,6 +773,20 @@ describe("PageDetail with the real MarkdownEditor and CodeMirror", () => {
     expect(confirmedUnload.defaultPrevented).toBe(false);
   });
 
+  it("saves the last words at once when the tab is closed before the typing pause", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <PageDetail pageId={PAGE.id} initialMode="edit" onBack={vi.fn()} onMemoryClick={vi.fn()} onPageClick={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    const view = editorViewFromTextbox(await screen.findByRole("textbox", { name: "Page editor" }));
+    act(() => replaceDocument(view, "Last words."));
+    expect(tauriMocks.updatePage).not.toHaveBeenCalled();
+    await act(async () => { window.dispatchEvent(new Event("beforeunload", { cancelable: true })); });
+    expect(tauriMocks.updatePage).toHaveBeenCalledWith(expect.objectContaining({ content: "Last words." }));
+  });
+
   it("Back waits for canonical confirmation and leaves the editor intact until then", async () => {
     let finishRead!: (page: typeof PAGE) => void;
     const canonical = new Promise<typeof PAGE>((resolve) => { finishRead = resolve; });
