@@ -3572,7 +3572,7 @@ jobs:
         # Older PRs keep their descriptions. Reads the two files the steps above saved.
         env:
           # The spec rule and its check are asked for from this PR on.
-          DOCS: ${{ github.event.pull_request.number >= 2170 && 'docs' || '' }}
+          DOCS: ${{ github.event.pull_request.number >= 2168 && 'docs' || '' }}
         run: python3 scripts/person_agent_check.py "$RUNNER_TEMP/pr-body.md" "$RUNNER_TEMP/pr-files.json" ${DOCS:+"$DOCS"}
       # Runs here, not in `docs`, because a stray root file matches no path filter.
       - name: Nothing new sits in the repository root
