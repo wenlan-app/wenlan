@@ -339,9 +339,7 @@ impl Setup {
         request: AutoRequest,
         render: &impl Fn(&str, &str) -> Result<SkillFiles>,
     ) -> Result<AutoOutcome> {
-        if wenlan_core::shared_space::rules::left_to_main_at(
-            &wenlan_core::shared_space::settings_path(),
-        ) {
+        if super::library::left_to_main() {
             // The library's main computer does this, and its rules come here.
             if let Some(id) = &request.waiting_id {
                 self.drop_waiting(id)?;

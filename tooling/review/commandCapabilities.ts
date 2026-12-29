@@ -61,8 +61,10 @@ export const REVIEW_COMMAND_CAPABILITIES = {
     "skills_set_scope",
     "skills_remove",
     "skills_remove_preview",
-    // The foot of the sidebar asks who is signed in; nobody is here.
+    // The foot of the sidebar asks who is signed in, and whether anyone can
+    // sign in yet; nobody is and nobody can here.
     "github_sign_in",
+    "wenlan_account",
     // What this Wenlan shares with people; the fixture shares nothing.
     "list_shares",
     // Spaces lists the pages of teams this person joined; the fixture joined none.
