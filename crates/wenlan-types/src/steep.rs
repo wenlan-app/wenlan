@@ -234,7 +234,8 @@ pub struct SteepCommitResponse {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub replayed: bool,
     /// A problem in a ```mermaid block that would stop it drawing, one line
-    /// per diagram, so the agent fixes or drops it. The write still landed.
+    /// per diagram, so the agent fixes or drops it; and which of the person's
+    /// sentences the page kept against the rewrite. The write still landed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
     /// Related pages the committed page could still link but does not.

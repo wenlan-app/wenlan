@@ -37,6 +37,10 @@ test('offline CLI creates private separate files without disclosing credentials 
     assert.equal(account.generation, 0);
     assert.equal(account.space, 'atlas-review');
     assert.equal(account.resource, resource);
+    assert(!('access' in JSON.parse(accountText)), 'search only unless asked');
+    const writable = join(root, 'writable');
+    await exec(process.execPath, [...args.map(arg => arg === output ? writable : arg), '--write'], { timeout: 5000 });
+    assert.equal(JSON.parse(await readFile(join(writable, 'sample-account.json'), 'utf8')).access, 'write');
     assert(!accountText.includes(password));
     for (const value of [password, credential.managementToken, account.passwordHash, account.managementHash]) {
       assert(!result.stdout.includes(value));
