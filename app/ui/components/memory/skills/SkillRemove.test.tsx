@@ -130,27 +130,6 @@ describe("UX-SKILL-42: a skill only one tool has opens as a tab", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "orca-cli" })).toBeInTheDocument();
   });
 
-  it("UX-SKILL-42: a skill too long to show says why and which file to open; another failure stays short", async () => {
-    const owner = createOwnerRulesFixture();
-    const failing = (reason: string): Answer => async (command, args, clear) => {
-      if (command === "rules_setup_read_held_skill") throw new Error(reason);
-      return owner(command, args, clear);
-    };
-    const tooLong = "held_skill_file_too_long: That file is over 1 MB, too long to show here.";
-    // As the desktop app and as the browser get the daemon's words.
-    for (const reason of [`${tooLong} To read it, open SKILL.md in ~/.claude/skills/orca.cli.`, JSON.stringify({ error: `${tooLong} To read it, open SKILL.md in ~/.claude/skills/orca.cli.` })]) {
-      mountTab("orca-cli", failing(reason));
-      const said = await screen.findByText(/too long to show here/);
-      expect(said).toHaveTextContent("This skill is over 1 MB, too long to show here. Your AI tools still have it. To read it, open SKILL.md in ~/.claude/skills/orca.cli.");
-      cleanup();
-    }
-    mountTab("orca-cli", failing(`${tooLong} Open its SKILL.md on this computer to read it.`));
-    expect(await screen.findByText(/Open its SKILL\.md on this computer to read it\./)).toBeInTheDocument();
-    cleanup();
-    mountTab("orca-cli", failing("Wenlan could not read the held skills."));
-    expect(await screen.findByText("Couldn’t open this skill.")).toBeInTheDocument();
-  });
-
   it("UX-SKILL-42: Remove for a skill of any size, none for one with no known tool", async () => {
     const owner = createOwnerRulesFixture();
     mountTab("last30days", async (command, args, clear) => {

@@ -8,7 +8,6 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 pub const PINNED_VERSION: &str = "43.11.0";
 
@@ -166,33 +165,15 @@ pub fn new_stage(parent: &Path) -> Result<tempfile::TempDir> {
 /// Renders in one operation can execute the same verified private snapshot.
 /// The installed executable is opened on first use. Each invocation still
 /// uses fresh input, output, and writable scratch directories.
-///
-/// Operations that run at the same moment share that snapshot. Each copy is
-/// about 95 MB to write and hash, and macOS checks a new program file before
-/// its first run, so a page of waiting cards must not make one per card.
 pub struct RenderSession<'a> {
     source: &'a Path,
-    verified: OnceCell<Result<Arc<VerifiedBinary>, String>>,
+    verified: OnceCell<Result<VerifiedBinary, String>>,
 }
 
 struct VerifiedBinary {
     _dir: tempfile::TempDir,
     path: PathBuf,
 }
-
-/// Which snapshot another operation may join: made from this same installed
-/// file, unchanged since, and kept in the same private place.
-#[derive(PartialEq)]
-struct SnapshotOf {
-    source: PathBuf,
-    parent: PathBuf,
-    len: u64,
-    modified: std::time::SystemTime,
-}
-
-/// The snapshot in use now. It holds no copy alive: the last operation using
-/// one deletes it.
-static IN_USE: Mutex<Option<(SnapshotOf, Weak<VerifiedBinary>)>> = Mutex::new(None);
 
 impl<'a> RenderSession<'a> {
     pub fn new(source: &'a Path) -> Self {
@@ -240,33 +221,12 @@ impl<'a> RenderSession<'a> {
             .map_err(|error| anyhow::anyhow!(error.clone()))
     }
 
-    fn verify(&self, parent: &Path) -> Result<Arc<VerifiedBinary>> {
+    fn verify(&self, parent: &Path) -> Result<VerifiedBinary> {
         let pin = pin_for(std::env::consts::OS, std::env::consts::ARCH)?;
-        // Held while copying: operations that start together wait for the one
-        // copy. A panic in one leaves nothing half made behind the lock.
-        let mut in_use = IN_USE.lock().unwrap_or_else(PoisonError::into_inner);
-        // Read before the copy, so a file replaced meanwhile is not joined.
-        let wanted = fs::metadata(self.source).and_then(|installed| {
-            Ok(SnapshotOf {
-                source: self.source.to_owned(),
-                parent: parent.to_owned(),
-                len: installed.len(),
-                modified: installed.modified()?,
-            })
-        });
-        if let (Ok(wanted), Some((made_from, snapshot))) = (&wanted, &*in_use) {
-            if let Some(snapshot) = snapshot.upgrade().filter(|_| made_from == wanted) {
-                return Ok(snapshot);
-            }
-        }
         let dir = new_stage(parent)?;
         let path = dir.path().join(pin.name);
         copy_verified_binary(self.source, &path, &pin)?;
-        let snapshot = Arc::new(VerifiedBinary { _dir: dir, path });
-        if let Ok(wanted) = wanted {
-            *in_use = Some((wanted, Arc::downgrade(&snapshot)));
-        }
-        Ok(snapshot)
+        Ok(VerifiedBinary { _dir: dir, path })
     }
 }
 
@@ -1083,9 +1043,6 @@ mod tests {
         let session = RenderSession::new(&installed);
         let verified = session.binary(parent.path()).unwrap().to_owned();
         assert_ne!(verified, installed);
-        // Work at the same moment joins that copy.
-        let beside = RenderSession::new(&installed);
-        assert_eq!(beside.binary(parent.path()).unwrap(), verified);
 
         fs::remove_file(&installed).unwrap();
         fs::write(&installed, b"different executable").unwrap();
@@ -1097,17 +1054,8 @@ mod tests {
         let err = RenderSession::new(&installed)
             .binary(parent.path())
             .unwrap_err();
-        // A replaced file is checked itself, not joined to the older copy.
         assert!(err.to_string().contains("checksum mismatch"));
-        // Another place gets a copy of its own.
-        fs::copy(&binary, &installed).unwrap();
-        let elsewhere = new_stage(&std::env::temp_dir()).unwrap();
-        let apart = RenderSession::new(&installed);
-        assert_ne!(apart.binary(elsewhere.path()).unwrap(), verified);
-        drop(apart);
         drop(session);
-        assert!(verified.exists(), "still in use beside it");
-        drop(beside);
         assert!(!verified.exists());
     }
 

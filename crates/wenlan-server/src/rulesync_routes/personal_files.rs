@@ -105,7 +105,7 @@ impl Setup {
         spec: PersonalFileLocation,
         sources: &SkillFiles,
     ) -> Result<SkillFiles> {
-        self.render_tree(session, &[spec.tool], &[spec.feature.as_str()], |input| {
+        self.render_tree(session, spec.tool, &[spec.feature.as_str()], |input| {
             write_sources(input, sources)
         })
     }

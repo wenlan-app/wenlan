@@ -745,22 +745,12 @@ fn names(skills: &[HeldSkill]) -> Vec<(&str, HeldSkillStore)> {
 }
 
 fn read_one(skills: &[HeldSkill], name: &str, file: Option<&str>) -> Result<HeldSkillRead, String> {
-    read_as(skills, name, file, false)
-}
-
-fn read_as(
-    skills: &[HeldSkill],
-    name: &str,
-    file: Option<&str>,
-    person: bool,
-) -> Result<HeldSkillRead, String> {
     read_held(
         skills,
         HeldSkillReadRequest {
             name: name.into(),
             file: file.map(str::to_string),
         },
-        person,
     )
     .map_err(|error| match error {
         ServerError::ValidationError(text) => text,
@@ -972,8 +962,7 @@ fn held_skills_lists_all_three_stores_deduped_by_name() {
     assert_eq!(summaries[2].store, HeldSkillStore::Saved);
     assert!(summaries[2].reason.is_some());
     let both = &skills[0].summary;
-    // The person's own record, with the words the tools have (UX-SKILL-35).
-    assert_eq!(both.description.as_deref(), Some("Saved"));
+    assert_eq!(both.description.as_deref(), Some("Personal"));
     assert_eq!(both.scope, HeldSkillScope::Every);
     assert_eq!(
         skills[2].summary.scope,
@@ -1155,44 +1144,6 @@ fn held_skill_read_returns_skill_md_and_one_text_file_but_not_a_script() {
             "{refused}"
         );
         assert!(!refused.contains("echo"), "{refused}");
-    }
-}
-
-/// UX-SKILL-42: the person opens a skill longer than an AI tool is given, and
-/// one too long to show says so. A file that can run stays closed to both.
-#[test]
-fn ux_skill_42_the_person_opens_a_long_skill_an_ai_tool_is_not_given() {
-    let long = skill_md("guide", "A long guide.") + &"- One more line.\n".repeat(6000);
-    assert!(long.len() > HELD_SKILL_MAX_FILE_BYTES);
-    let endless = "x".repeat(PERSON_MAX_FILE_BYTES + 1);
-    let runs = format!("#!/bin/sh\n{long}");
-    let saved = vec![(
-        "guide".into(),
-        HeldSkillScope::Every,
-        files(&[
-            ("SKILL.md", &long),
-            ("endless.md", &endless),
-            ("notes.txt", &runs),
-        ]),
-    )];
-    let skills = held_skills(&[], saved, HeldRegistrySkills::default(), &BTreeMap::new());
-
-    assert_eq!(read_as(&skills, "guide", None, true).unwrap().text, long);
-    let too_long = read_as(&skills, "guide", Some("endless.md"), true).unwrap_err();
-    assert!(
-        too_long.starts_with("held_skill_file_too_long:"),
-        "{too_long}"
-    );
-    for (file, person) in [
-        (None, false),
-        (Some("endless.md"), false),
-        (Some("notes.txt"), true),
-    ] {
-        let refused = read_as(&skills, "guide", file, person).unwrap_err();
-        assert!(
-            refused.starts_with("held_skill_file_unreadable:"),
-            "{refused}"
-        );
     }
 }
 
@@ -2056,7 +2007,6 @@ fn held_for_a_team_share_prefers_the_copy_every_tool_holds() {
     let (held, _) = held_and_key_like(
         &personal,
         Vec::new(),
-        &BTreeSet::new(),
         HeldRegistrySkills::default(),
         &BTreeMap::new(),
         Some(&team),
@@ -2076,59 +2026,6 @@ fn held_for_a_team_share_prefers_the_copy_every_tool_holds() {
             tools: vec!["codexcli".into()]
         }
     );
-}
-
-/// UX-SKILL-35: a skill brought in from a tool and changed in Wenlan since is
-/// read with the words every tool now has, not the ones it was brought in with.
-#[test]
-fn ux_skill_35_a_skill_is_read_with_the_words_the_tools_have() {
-    let saved = |scope: HeldSkillScope| {
-        vec![(
-            "left".to_string(),
-            scope,
-            files(&[("SKILL.md", "Newer text.\n")]),
-        )]
-    };
-    let read = |personal: AdoptedSkill, scope| {
-        let mut held = held_skills(
-            &[personal],
-            saved(scope),
-            HeldRegistrySkills::default(),
-            &BTreeMap::new(),
-        );
-        assert_eq!(held.len(), 1);
-        let left = held.remove(0);
-        assert_eq!(left.summary.store, HeldSkillStore::Personal);
-        String::from_utf8(left.bytes["SKILL.md"].clone()).unwrap()
-    };
-    let brought_in = || adopted("left", true, &["claudecode"], "Older text.\n");
-    assert_eq!(read(brought_in(), HeldSkillScope::Every), "Newer text.\n");
-    // A copy saved for one tool is not what the others have.
-    let one = HeldSkillScope::Tools {
-        tools: vec!["codexcli".into()],
-    };
-    assert_eq!(read(brought_in(), one.clone()), "Older text.\n");
-    // Unless it is the only tool that has the skill.
-    let codex_only = adopted("left", false, &["codexcli"], "Older text.\n");
-    assert_eq!(read(codex_only, one), "Newer text.\n");
-    // After a restore no tool is known to have the saved copy.
-    let (held, _) = held_and_key_like(
-        &[brought_in()],
-        saved(HeldSkillScope::Every),
-        &BTreeSet::from(["left".to_string()]),
-        HeldRegistrySkills::default(),
-        &BTreeMap::new(),
-        None,
-    );
-    assert_eq!(held[0].bytes["SKILL.md"], b"Older text.\n");
-    // The person's own version of an author's skill is what the tools have.
-    let mut published = brought_in();
-    published.upstream = Some(wenlan_types::rulesync::SkillUpstream::Npm {
-        package: "left".into(),
-        version: "1.0.0".into(),
-        directory: String::new(),
-    });
-    assert_eq!(read(published, HeldSkillScope::Every), "Newer text.\n");
 }
 
 /// For a team share a saved copy is read first, and an adopted copy of the
@@ -2156,7 +2053,6 @@ fn held_for_a_team_share_reads_the_saved_copy_and_still_blocks_a_key() {
     let (held, key_like) = held_and_key_like(
         &personal,
         vec![saved("ship", "Saved text.\n"), saved("keyed", "Clean.\n")],
-        &BTreeSet::new(),
         HeldRegistrySkills::default(),
         &BTreeMap::new(),
         Some(&team),
@@ -2188,7 +2084,6 @@ fn held_for_a_team_share_blocks_a_key_in_any_copy_and_ignores_tool_state() {
     let (held, key_like) = held_and_key_like(
         &[keyed, claude.clone(), gemini],
         Vec::new(),
-        &BTreeSet::new(),
         HeldRegistrySkills::default(),
         &BTreeMap::new(),
         Some(&team),
@@ -2213,7 +2108,6 @@ fn held_for_a_team_share_blocks_a_key_in_any_copy_and_ignores_tool_state() {
         held_and_key_like(
             std::slice::from_ref(&claude),
             Vec::new(),
-            &BTreeSet::new(),
             HeldRegistrySkills::default(),
             &BTreeMap::new(),
             Some(&team),
@@ -2423,45 +2317,4 @@ fn ux_skill_12_a_skill_too_large_by_bytes_is_listed_once_as_not_held() {
     assert_eq!(listed, page);
     assert!(not_held[0].too_large && not_held[0].too_large_in == ["claudecode"]);
     assert!(!summaries.iter().any(|skill| skill.name == "big"));
-}
-
-/// UX-SKILL-42: the page reads the folder from the end of these words.
-#[test]
-fn ux_skill_42_a_skill_too_long_to_show_names_its_file() {
-    let named = too_long_words(Some(Path::new(".claude/skills/orca.cli")));
-    assert!(named.starts_with("held_skill_file_too_long:"), "{named}");
-    assert!(
-        named.ends_with(" To read it, open SKILL.md in ~/.claude/skills/orca.cli."),
-        "{named}"
-    );
-    let unnamed = too_long_words(None);
-    assert!(
-        unnamed.starts_with("held_skill_file_too_long:"),
-        "{unnamed}"
-    );
-    assert!(!unnamed.contains(" in ~/"), "{unnamed}");
-}
-
-/// UX-SKILL-42: the folder named is one that still holds the skill's file.
-#[test]
-fn ux_skill_42_a_long_skills_folder_is_one_that_still_has_it() {
-    let f = crate::rulesync_routes::tests::Fixture::new();
-    std::fs::create_dir_all(f.setup.home.join(".claude/skills/ship")).unwrap();
-    f.write(".claude/skills/ship/SKILL.md", &skill_md("ship", "Ship"));
-    f.adopt_from_plan();
-    let folder = tool_folder_of(&f.setup, "ship").unwrap().unwrap();
-    assert_eq!(folder.file_name().unwrap(), "ship");
-    assert!(f.setup.home.join(&folder).join("SKILL.md").is_file());
-
-    let manifest = f.setup.load().unwrap().unwrap();
-    let places = manifest
-        .master
-        .skills
-        .iter()
-        .flat_map(|skill| skill.locations.values().flatten());
-    for place in places {
-        let _ = std::fs::remove_file(f.setup.home.join(place).join("SKILL.md"));
-    }
-    assert_eq!(tool_folder_of(&f.setup, "ship").unwrap(), None);
-    assert_eq!(tool_folder_of(&f.setup, "another").unwrap(), None);
 }
