@@ -694,7 +694,7 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   argue for it, the page stays as it was and marked, and an AI tool brings it up to
   date with Steep. Wenlan puts the new words where the wrong ones stand and changes
   nothing else of a sentence. Where one of the sentences is the person's own, they are
-  asked about that one as before, and one they said no to keeps the page as it is. The first test on new pages (12-29) damaged 3 of the 10 pages this way
+  asked about that one as before, and one they said no to keeps the page as it is, still marked. The first test on new pages (12-29) damaged 3 of the 10 pages this way
   changed; these rules answer that and are not tested on new pages yet. Tests
   `ux_hand_17_all_that_rests_on_the_old_decision_changes_or_nothing_does`,
   `ux_hand_17_a_quotation_that_still_says_the_old_thing_keeps_the_page_as_it_is`,

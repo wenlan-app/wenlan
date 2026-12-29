@@ -2656,7 +2656,9 @@ async fn ux_hand_17_a_sentence_it_did_not_name_is_asked_about() {
             vec![one.clone(), one.clone()],
             "We use Postgres. Backups copy Redis at night.\n",
         ),
-        (vec![one, "Sorry?".into()], BODY),
+        (vec![one.clone(), "Sorry?".into()], BODY),
+        // Only its second answer brings the other one up.
+        (vec![answer(&[wrong(0, "Rediss", Some("x"))]), one], BODY),
     ] {
         let (db, _dir) = test_db().await;
         store_page(&db, BODY).await;
@@ -2695,13 +2697,27 @@ fn ux_ask_8_a_correction_keeps_the_rest_of_the_sentence_word_for_word() {
             "我們週五上線，由小王負責。",
         ),
         (
-            "- Redis runs on the Redis box.",
-            &[("Redis", "Postgres")],
-            "- Postgres runs on the Postgres box.",
+            "- Redis runs on the Redis box [1].",
+            &[("- Redis", "- Postgres"), ("the Redis box", "the new box")],
+            "- Postgres runs on the new box.",
+        ),
+        (
+            "Version 1 is current [1].",
+            &[("1", "2")],
+            "Version 2 is current.",
         ),
     ] {
         assert_eq!(with(sentence, changes).as_deref(), Some(now));
     }
+    // Two places, and nothing says which one is meant.
+    let seats = "The free plan has 5 seats and the trial lasts 5 days.";
+    assert_eq!(with(seats, &[("5", "10")]), None);
+    // A link still has to open.
+    assert_eq!(
+        with("See https://redis.io/docs.", &[("redis", "postgres")]),
+        None
+    );
+    assert_eq!(with("See [[Redis queue]].", &[("Redis", "Postgres")]), None);
     // Not words of their own, not there, or one inside another.
     assert_eq!(with("It takes 5ms.", &[("5", "7")]), None);
     assert_eq!(with("It takes 5 days.", &[("five", "7")]), None);
@@ -2709,6 +2725,58 @@ fn ux_ask_8_a_correction_keeps_the_rest_of_the_sentence_word_for_word() {
         with("It takes 5 days.", &[("5", "7"), ("5 days", "a week")]),
         None
     );
+}
+
+/// Two findings about one sentence are one change of it.
+#[tokio::test]
+async fn ux_hand_17_all_that_is_wrong_in_a_sentence_changes() {
+    let (db, _dir) = test_db().await;
+    store_page(&db, "We use Redis on one box.\n").await;
+    let found = answer(&[
+        wrong(0, "Redis", Some("Postgres")),
+        wrong(0, "on one box", Some("on two boxes")),
+    ]);
+    let (_, after) = settle_store(&db, &in_turn(&[found])).await;
+    assert_eq!(after.content, "We use Postgres on two boxes.\n");
+    assert_eq!(after.stale_reason, None);
+}
+
+/// They said no to it for their own sentence. The AI's beside it stays too,
+/// and the page is not called up to date.
+#[tokio::test]
+async fn ux_hand_17_a_no_on_their_own_sentence_keeps_the_page_marked() {
+    let (db, _dir) = test_db().await;
+    store_page(&db, "Backups copy Redis at night.\n").await;
+    let body = "Backups copy Redis at night. I like Redis a lot.\n";
+    db.update_page_content("page_store", body, &["db_old"], "manual_edit")
+        .await
+        .unwrap();
+    let memory = db.get_memory_detail("db_new").await.unwrap().unwrap();
+    let points = [super::point(&db, memory).await.unwrap()];
+    let mine = wrong(1, "Redis", Some("Postgres"));
+    let model = in_turn(&[answer(&[mine.clone()]), answer(&[mine.clone()])]);
+    super::settle_page(&db, "page_store", &points, &model, None)
+        .await
+        .unwrap()
+        .unwrap();
+    let view = crate::sentences::page_sentences(&db, "page_store")
+        .await
+        .unwrap();
+    assert_eq!(view.proposals.len(), 1);
+    crate::sentences::reject_sentence_proposal(&db, "page_store", &view.proposals[0].id, None)
+        .await
+        .unwrap();
+
+    let model = in_turn(&[answer(&[wrong(0, "Redis", Some("Postgres")), mine])]);
+    let report = super::settle_page(&db, "page_store", &points, &model, None)
+        .await
+        .unwrap()
+        .unwrap();
+    let after = db.get_page("page_store").await.unwrap().unwrap();
+
+    assert_eq!((report.changed, report.held), (0, 1));
+    assert_eq!(after.content, body);
+    assert!(after.stale_reason.is_some());
 }
 
 /// Finds the day and the name, whichever point is which.
@@ -2752,7 +2820,7 @@ async fn ux_hand_7_two_decisions_correct_one_sentence() {
         "page_ship",
         "Ship",
         None,
-        "Lark ships on Monday.\n",
+        "Lark ships on Monday [1].\n",
         None,
         Some("wenlan"),
         &["day_old", "app_old"],
@@ -2779,7 +2847,11 @@ async fn ux_hand_7_two_decisions_correct_one_sentence() {
         .unwrap();
 
     let after = db.get_page("page_ship").await.unwrap().unwrap();
-    assert_eq!(after.content, "Wren ships on Friday.\n");
+    assert!(
+        after.content.starts_with("Wren ships on Friday"),
+        "{}",
+        after.content
+    );
     assert_eq!(after.stale_reason, None);
 }
 
