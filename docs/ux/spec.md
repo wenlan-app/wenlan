@@ -5865,9 +5865,9 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
   原文：「if one day Muse have the local ways to access it, then can make things easier to just swap」（2026-12-29）
 
 - **UX-CLOUD-5** `planned` Setting up a web tool is easy to find and easy to do,
-  and then it just works, with nothing to look after. There are two ways in: add
-  Wenlan in the tool's connectors, or tell the AI tool to set it up and it does
-  what it can. Neither asks the person to copy or paste a sentence. Proposed by
+  and then it just works, with nothing to look after: for example by adding Wenlan
+  in the tool's connectors, or by telling the AI tool to do it. It never asks the
+  person to copy or paste a sentence. Proposed by
   the agents, not yet confirmed by Qi-Xuan: where a tool cannot do a part by
   itself, Wenlan says so plainly and keeps the person's part to one tap where that
   is possible; signing in and the tool's own allow screen stay the person's; and
@@ -5875,7 +5875,7 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
   Test to write:
   `ux_cloud_5_connect_or_ask_then_it_just_works`.
   原文：「if you ask users to do this, to pay something, imagine like I'm pissed off to do that. You should think about the user experiences.」（2026-12-29; the agents read "pay" as "paste"）
-  「when I set things up through the connectors, or, or some places that when I told them they could have done it … easy accessible and easy to use, and don't need to worry too much about it. It just worked. That's ideal UX.」（2026-12-29）
+  「Yes, something like, I don't know, when I set things up through the connectors, or, or some places that when I told them they could have done it … easy accessible and easy to use, and don't need to worry too much about it. It just worked. That's ideal UX.」（2026-12-29）
 
 ## From the terminal
 
