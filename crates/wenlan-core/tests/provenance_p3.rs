@@ -209,6 +209,11 @@ impl LlmProvider for DistillStubLlm {
         "distill-stub"
     }
 
+    // As Claude: it may put memories on a page that exists.
+    fn corrects_sentences(&self) -> bool {
+        true
+    }
+
     fn backend(&self) -> LlmBackend {
         LlmBackend::OnDevice
     }

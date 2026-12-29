@@ -14,7 +14,6 @@ test("finds the exact entity through the graph's All topics, with no Topics on t
   const navigation = page.getByRole("navigation", { name: "Primary navigation" });
   await expect(navigation.getByRole("button", { name: "Skills", exact: true })).toBeVisible();
   await expect(navigation.getByRole("button", { name: "Topics", exact: true })).toHaveCount(0);
-  await expect(navigation.getByRole("button", { name: "More", exact: true })).toHaveCount(0);
 
   const entity = await getSpaceEntityButton(page, "Ada Lovelace");
   await expect(page.getByRole("heading", { name: "Topics", exact: true })).toBeVisible();

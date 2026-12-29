@@ -115,7 +115,7 @@ pub(super) async fn zotero_scope_impact_on(
         )
         .await?;
         save(conn, page, &impacts).await?;
-        conn.execute("UPDATE pages SET stale_reason='source_updated',source_revision=COALESCE(source_revision,0)+1,sources_updated_count=COALESCE(sources_updated_count,0)+1,citations=NULL WHERE id=?1",[page.as_str()]).await.map_err(sql)?;
+        conn.execute("UPDATE pages SET stale_reason=CASE stale_reason WHEN 'source_removed' THEN stale_reason ELSE 'source_updated' END,source_revision=COALESCE(source_revision,0)+1,sources_updated_count=COALESCE(sources_updated_count,0)+1,citations=NULL WHERE id=?1",[page.as_str()]).await.map_err(sql)?;
     }
     Ok(pages)
 }
