@@ -48,6 +48,7 @@ function syncLine(share: SharedStatus, t: TFunction, locale: string): string {
   if (!last) return t("sharing.syncing");
   if (last.paused) return t("sharing.paused");
   if (last.counts.skipped > 0) return t("sharing.waiting", { count: last.counts.skipped });
+  if (last.counts.waiting) return `${cloudLabel} · ${t("sharing.syncing")}`;
   const when = relativeMs(Date.parse(last.at), locale);
   return `${cloudLabel} · ${t("librarySync.synced", { when })}`;
 }
