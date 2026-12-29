@@ -972,7 +972,8 @@ fn held_skills_lists_all_three_stores_deduped_by_name() {
     assert_eq!(summaries[2].store, HeldSkillStore::Saved);
     assert!(summaries[2].reason.is_some());
     let both = &skills[0].summary;
-    assert_eq!(both.description.as_deref(), Some("Personal"));
+    // The person's own record, with the words the tools have (UX-SKILL-35).
+    assert_eq!(both.description.as_deref(), Some("Saved"));
     assert_eq!(both.scope, HeldSkillScope::Every);
     assert_eq!(
         skills[2].summary.scope,
@@ -2055,6 +2056,7 @@ fn held_for_a_team_share_prefers_the_copy_every_tool_holds() {
     let (held, _) = held_and_key_like(
         &personal,
         Vec::new(),
+        &BTreeSet::new(),
         HeldRegistrySkills::default(),
         &BTreeMap::new(),
         Some(&team),
@@ -2074,6 +2076,59 @@ fn held_for_a_team_share_prefers_the_copy_every_tool_holds() {
             tools: vec!["codexcli".into()]
         }
     );
+}
+
+/// UX-SKILL-35: a skill brought in from a tool and changed in Wenlan since is
+/// read with the words every tool now has, not the ones it was brought in with.
+#[test]
+fn ux_skill_35_a_skill_is_read_with_the_words_the_tools_have() {
+    let saved = |scope: HeldSkillScope| {
+        vec![(
+            "left".to_string(),
+            scope,
+            files(&[("SKILL.md", "Newer text.\n")]),
+        )]
+    };
+    let read = |personal: AdoptedSkill, scope| {
+        let mut held = held_skills(
+            &[personal],
+            saved(scope),
+            HeldRegistrySkills::default(),
+            &BTreeMap::new(),
+        );
+        assert_eq!(held.len(), 1);
+        let left = held.remove(0);
+        assert_eq!(left.summary.store, HeldSkillStore::Personal);
+        String::from_utf8(left.bytes["SKILL.md"].clone()).unwrap()
+    };
+    let brought_in = || adopted("left", true, &["claudecode"], "Older text.\n");
+    assert_eq!(read(brought_in(), HeldSkillScope::Every), "Newer text.\n");
+    // A copy saved for one tool is not what the others have.
+    let one = HeldSkillScope::Tools {
+        tools: vec!["codexcli".into()],
+    };
+    assert_eq!(read(brought_in(), one.clone()), "Older text.\n");
+    // Unless it is the only tool that has the skill.
+    let codex_only = adopted("left", false, &["codexcli"], "Older text.\n");
+    assert_eq!(read(codex_only, one), "Newer text.\n");
+    // After a restore no tool is known to have the saved copy.
+    let (held, _) = held_and_key_like(
+        &[brought_in()],
+        saved(HeldSkillScope::Every),
+        &BTreeSet::from(["left".to_string()]),
+        HeldRegistrySkills::default(),
+        &BTreeMap::new(),
+        None,
+    );
+    assert_eq!(held[0].bytes["SKILL.md"], b"Older text.\n");
+    // The person's own version of an author's skill is what the tools have.
+    let mut published = brought_in();
+    published.upstream = Some(wenlan_types::rulesync::SkillUpstream::Npm {
+        package: "left".into(),
+        version: "1.0.0".into(),
+        directory: String::new(),
+    });
+    assert_eq!(read(published, HeldSkillScope::Every), "Newer text.\n");
 }
 
 /// For a team share a saved copy is read first, and an adopted copy of the
@@ -2101,6 +2156,7 @@ fn held_for_a_team_share_reads_the_saved_copy_and_still_blocks_a_key() {
     let (held, key_like) = held_and_key_like(
         &personal,
         vec![saved("ship", "Saved text.\n"), saved("keyed", "Clean.\n")],
+        &BTreeSet::new(),
         HeldRegistrySkills::default(),
         &BTreeMap::new(),
         Some(&team),
@@ -2132,6 +2188,7 @@ fn held_for_a_team_share_blocks_a_key_in_any_copy_and_ignores_tool_state() {
     let (held, key_like) = held_and_key_like(
         &[keyed, claude.clone(), gemini],
         Vec::new(),
+        &BTreeSet::new(),
         HeldRegistrySkills::default(),
         &BTreeMap::new(),
         Some(&team),
@@ -2156,6 +2213,7 @@ fn held_for_a_team_share_blocks_a_key_in_any_copy_and_ignores_tool_state() {
         held_and_key_like(
             std::slice::from_ref(&claude),
             Vec::new(),
+            &BTreeSet::new(),
             HeldRegistrySkills::default(),
             &BTreeMap::new(),
             Some(&team),

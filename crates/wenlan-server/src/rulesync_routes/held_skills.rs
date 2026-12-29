@@ -333,7 +333,7 @@ pub(super) fn held_skills(
     registry: HeldRegistrySkills,
     states: &BTreeMap<String, WebSuggestionState>,
 ) -> Vec<HeldSkill> {
-    held_and_key_like(personal, saved, registry, states, None).0
+    held_and_key_like(personal, saved, &BTreeSet::new(), registry, states, None).0
 }
 
 /// How a team share reads the person's skills.
@@ -353,6 +353,7 @@ pub(super) struct ForTeam<'a> {
 fn held_and_key_like(
     personal: &[AdoptedSkill],
     saved: Vec<(String, HeldSkillScope, SkillFiles)>,
+    restored: &BTreeSet<String>,
     registry: HeldRegistrySkills,
     states: &BTreeMap<String, WebSuggestionState>,
     team: Option<&ForTeam>,
@@ -360,6 +361,16 @@ fn held_and_key_like(
     let mut candidates: Vec<(String, HeldSkillStore, HeldSkillScope, SkillFiles, bool)> =
         Vec::new();
     let saved_names: BTreeSet<String> = saved.iter().map(|(name, ..)| name.clone()).collect();
+    // A change saved in Wenlan goes to every tool from the saved copy, and the
+    // adopted one stays as it was brought in. Whoever reads the skill gets the
+    // words the tools have, or an edit of the old ones would undo the change.
+    // After a restore the saved copy may be the older one, until it is given
+    // out again.
+    let in_the_tools: BTreeMap<String, (HeldSkillScope, SkillFiles)> = saved
+        .iter()
+        .filter(|(name, ..)| !restored.contains(name))
+        .map(|(name, scope, files)| (name.clone(), (scope.clone(), files.clone())))
+        .collect();
     let saved: Vec<_> = saved
         .into_iter()
         .map(|(name, scope, files)| (name, HeldSkillStore::Saved, scope, files, false))
@@ -455,7 +466,23 @@ fn held_and_key_like(
                 HeldSkillStore::Personal
             },
             scope,
-            skill.files.clone(),
+            in_the_tools
+                .get(&name)
+                .filter(|(kept_for, _)| {
+                    adopted_wenlan_copy(skill).is_none()
+                        && match kept_for {
+                            HeldSkillScope::Every => true,
+                            // Kept for the only tools that have it.
+                            HeldSkillScope::Tools { tools } => {
+                                !skill.shared
+                                    && !skill.targets.is_empty()
+                                    && skill.targets.iter().all(|tool| tools.contains(tool))
+                            }
+                            HeldSkillScope::Space { .. } => false,
+                        }
+                })
+                .map_or(&skill.files, |(_, files)| files)
+                .clone(),
             adopted_wenlan_copy(skill).is_some(),
         ));
     }
@@ -1546,6 +1573,7 @@ fn gather_in(
         .map(|manifest| manifest.master.skills.as_slice())
         .unwrap_or_default();
     let saved = crate::rulesync_registry::kept_skill_sources(&setup.data)?;
+    let restored = crate::rulesync_registry::restored_skills(&setup.data)?;
     let states = super::web_suggestions::skill_states(setup)?;
     let registry = skill_registry::held_ready_skills(registry)?;
     // A home Wenlan can't open holds no tool's copy.
@@ -1562,7 +1590,7 @@ fn gather_in(
         _ => None,
     };
     let (mut held, mut key_like) =
-        held_and_key_like(personal, saved, registry, &states, team.as_ref());
+        held_and_key_like(personal, saved, &restored, registry, &states, team.as_ref());
     // A key in any saved copy of a name keeps it out too, not only in the
     // copy listed.
     let saved_keys = crate::rulesync_registry::kept_skill_key_names(&setup.data)?;
