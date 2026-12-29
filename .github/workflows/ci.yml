@@ -59,6 +59,7 @@ jobs:
       rust:    ${{ steps.filter.outputs.rust }}
       docs:    ${{ steps.filter.outputs.docs }}
       ux-spec: ${{ steps.filter.outputs.ux-spec }}
+      script-suites: ${{ steps.filter.outputs.script-suites }}
       plugin:  ${{ steps.filter.outputs.plugin }}
       plugin-rust-contract: ${{ steps.filter.outputs.plugin-rust-contract }}
       plugin-version-contract: ${{ steps.filter.outputs.plugin-version-contract }}
@@ -506,6 +507,20 @@ jobs:
               # Without this entry a change to the truth table alone would be
               # measured only on the host that cannot measure that row.
               - 'scripts/release-workflow-contract.test.py'
+              # Read by the script suites below.
+              - 'scripts/ci_measure_plan.py'
+              - 'scripts/lib/smoke-common.sh'
+              - 'scripts/smoke-cli.sh'
+              - 'scripts/smoke-mcp.sh'
+              - 'scripts/validate-release-candidate.py'
+              - 'scripts/verify-release-merge.py'
+              - 'scripts/attest.sh'
+              - 'scripts/product-check.sh'
+              - 'scripts/real-data-copy.sh'
+              - 'scripts/real-data-copy-seal.py'
+              - 'scripts/real-data-daemon.sh'
+              - 'scripts/real-setup-shapes.py'
+              - 'scripts/run-tauri.mjs'
               # Named by the UX spec check below.
               - 'plugin/hooks/test-*.sh'
               - '.github/workflows/ci.yml'
@@ -515,6 +530,24 @@ jobs:
             ux-spec:
               - 'docs/ux/spec.md'
               - 'plugin/hooks/test-*.sh'
+            # Scripts whose Vitest suites run only in app-frontend. #2162 edited one
+            # of them alone, so its suite ran nowhere and went red on main.
+            script-suites:
+              - 'scripts/bump-version.sh'
+              - 'scripts/ci_measure_plan.py'
+              - 'scripts/lib/smoke-common.sh'
+              - 'scripts/product_check.py'
+              - 'scripts/smoke-cli.sh'
+              - 'scripts/smoke-mcp.sh'
+              - 'scripts/validate-release-candidate.py'
+              - 'scripts/verify-release-merge.py'
+              - 'scripts/attest.sh'
+              - 'scripts/product-check.sh'
+              - 'scripts/real-data-copy.sh'
+              - 'scripts/real-data-copy-seal.py'
+              - 'scripts/real-data-daemon.sh'
+              - 'scripts/real-setup-shapes.py'
+              - 'scripts/run-tauri.mjs'
             # The release workflow's shipped contracts. `docs` already routes
             # release.yml and ci.yml to the Ubuntu provenance lane, which runs
             # this suite -- but the Authenticode half of it needs a host that
@@ -3398,17 +3431,20 @@ jobs:
         run: python3 scripts/release_files_check.test.py
       - name: Root files check
         run: python3 scripts/root_files_check.test.py
-      # app-frontend runs this test when the app filter matches.
+      # app-frontend runs these tests when the app filter matches.
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
-        if: needs.detect-changes.outputs.ux-spec == 'true' && needs.detect-changes.outputs.app != 'true'
+        if: (needs.detect-changes.outputs.ux-spec == 'true' || needs.detect-changes.outputs.script-suites == 'true') && needs.detect-changes.outputs.app != 'true'
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        if: needs.detect-changes.outputs.ux-spec == 'true' && needs.detect-changes.outputs.app != 'true'
+        if: (needs.detect-changes.outputs.ux-spec == 'true' || needs.detect-changes.outputs.script-suites == 'true') && needs.detect-changes.outputs.app != 'true'
         with:
           node-version: "24"
           cache: pnpm
       - name: UX spec rules have tests
         if: needs.detect-changes.outputs.ux-spec == 'true' && needs.detect-changes.outputs.app != 'true'
         run: pnpm install && pnpm vitest run app/ui/uxSpec.test.ts
+      - name: Script suites pass
+        if: needs.detect-changes.outputs.script-suites == 'true' && needs.detect-changes.outputs.app != 'true'
+        run: pnpm install && pnpm vitest run scripts/attest.test.ts scripts/host-process.test.ts scripts/release-version-sync.test.ts scripts/real-data-copy.test.ts scripts/real-setup-shapes.test.ts scripts/run-tauri.test.ts
 
   # The Authenticode half of scripts/release-workflow-contract.test.py needs a
   # Windows host. No CI job ran that suite before this one; on an Ubuntu lane

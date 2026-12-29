@@ -101,6 +101,46 @@ fn heading_before(content: &str, byte_start: usize, chunk: &str) -> Option<Strin
     content[..end].lines().rev().find_map(as_heading)
 }
 
+/// A page's id and version with the rows to store for it.
+type PlannedPage = (String, i64, Vec<PageChunkRow>);
+
+/// Split each page into the rows to store, with the text each row is embedded
+/// from, in the same order.
+fn plan_page_chunks(
+    chunker: &crate::chunker::ChunkingEngine,
+    pages: &[(String, i64, String, String)],
+) -> (Vec<PlannedPage>, Vec<String>) {
+    let metadata = std::collections::HashMap::new();
+    let mut planned: Vec<PlannedPage> = Vec::new();
+    let mut texts: Vec<String> = Vec::new();
+    for (id, version, title, content) in pages {
+        let mut rows = Vec::new();
+        if !content.trim().is_empty() {
+            // A `.md` path selects the markdown strategy, the same one
+            // memory rows from Markdown files use.
+            let chunks = chunker.chunk(content, title, &format!("{id}.md"), &metadata);
+            for chunk in chunks {
+                if chunk.content.trim().is_empty() {
+                    continue;
+                }
+                let (start, end) = chunk.byte_range.unwrap_or((0, content.len()));
+                rows.push(PageChunkRow {
+                    index: rows.len(),
+                    heading: heading_before(content, start, &chunk.content),
+                    byte_start: i64::try_from(start).ok(),
+                    byte_end: i64::try_from(end).ok(),
+                    content: chunk.content,
+                });
+            }
+        }
+        for row in &rows {
+            texts.push(page_chunk_embedding_text(title, &row.content));
+        }
+        planned.push((id.clone(), *version, rows));
+    }
+    (planned, texts)
+}
+
 /// The text a page chunk is embedded from: the page title, then the chunk.
 pub(crate) fn page_chunk_embedding_text(title: &str, chunk: &str) -> String {
     if title.trim().is_empty() {
@@ -119,14 +159,22 @@ pub(crate) fn page_chunk_embedding_text(title: &str, chunk: &str) -> String {
 /// With a bare `MIN()` aggregate SQLite takes every other non-aggregated
 /// column (here the `pc.*` ones) from the row that holds the minimum, which is
 /// what makes columns 24-28 describe the winning chunk.
+///
+/// The page's own columns join only after the winners are cut to the limit.
+/// Selected beside the chunks, SQLite sorts one copy of the whole page per
+/// chunk: a page of 1 MB has over a thousand, so one search wrote a gigabyte.
 pub(crate) fn page_chunk_vector_sql(select: &str, where_clause: &str) -> String {
     format!(
-        "SELECT {select}, MIN(vector_distance_cos(pc.embedding, vector32(?1))) AS dist, \
-                pc.chunk_index, pc.heading, pc.byte_start, pc.byte_end, pc.page_version \
-         FROM page_chunks pc \
-         JOIN pages c ON c.id = pc.page_id AND pc.page_version = c.version \
-         WHERE pc.embedding IS NOT NULL AND {where_clause} \
-         GROUP BY c.id ORDER BY dist ASC LIMIT ?2"
+        "SELECT {select}, best.dist, \
+                best.chunk_index, best.heading, best.byte_start, best.byte_end, best.page_version \
+         FROM (SELECT pc.page_id, MIN(vector_distance_cos(pc.embedding, vector32(?1))) AS dist, \
+                      pc.chunk_index, pc.heading, pc.byte_start, pc.byte_end, pc.page_version \
+                 FROM pages c \
+                 CROSS JOIN page_chunks pc ON pc.page_id = c.id AND pc.page_version = c.version \
+                WHERE pc.embedding IS NOT NULL AND {where_clause} \
+                GROUP BY c.id ORDER BY dist ASC LIMIT ?2) best \
+         JOIN pages c ON c.id = best.page_id \
+         ORDER BY best.dist ASC"
     )
 }
 
@@ -319,36 +367,13 @@ impl MemoryDB {
             return Ok(PageChunkBatch::default());
         }
 
-        let metadata = std::collections::HashMap::new();
-        let mut planned: Vec<(String, i64, Vec<PageChunkRow>)> = Vec::new();
-        let mut texts: Vec<String> = Vec::new();
-        for (id, version, title, content) in &pages {
-            let mut rows = Vec::new();
-            if !content.trim().is_empty() {
-                // A `.md` path selects the markdown strategy, the same one
-                // memory rows from Markdown files use.
-                let chunks = self
-                    .chunker
-                    .chunk(content, title, &format!("{id}.md"), &metadata);
-                for chunk in chunks {
-                    if chunk.content.trim().is_empty() {
-                        continue;
-                    }
-                    let (start, end) = chunk.byte_range.unwrap_or((0, content.len()));
-                    rows.push(PageChunkRow {
-                        index: rows.len(),
-                        heading: heading_before(content, start, &chunk.content),
-                        byte_start: i64::try_from(start).ok(),
-                        byte_end: i64::try_from(end).ok(),
-                        content: chunk.content,
-                    });
-                }
-            }
-            for row in &rows {
-                texts.push(page_chunk_embedding_text(title, &row.content));
-            }
-            planned.push((id.clone(), *version, rows));
-        }
+        // Splitting a long page is seconds of work with nothing to wait for, so
+        // it runs beside the threads that answer requests.
+        let chunker = self.chunker.clone();
+        let (planned, texts) =
+            tokio::task::spawn_blocking(move || plan_page_chunks(&chunker, &pages))
+                .await
+                .map_err(|e| WenlanError::VectorDb(format!("page chunk split: {e}")))?;
         let embeddings = self.generate_embeddings_by_length(texts).await?;
 
         let conn = self.conn.lock().await;

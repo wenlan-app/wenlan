@@ -206,6 +206,15 @@ intent and spec"); every change is checked against these:
 - Done means visible on the real setup and checked by an independent agent;
   a merged PR alone is not done.
 
+Agreed with Qi-Xuan 2026-12-29 ("Yes, that makes sense. So let's do it." to the
+agents' wording of it): all of a person's AI tools feel like one assistant that
+knows them, wherever they open it, on their computer or on the web. They say
+something once in Muse, open ChatGPT the next day, and it already knows. It is
+not another place to look after. The web versions (claude.ai, chatgpt.com,
+grok.com, Muse) count as much as the tools on the computer. A small real test
+comes before a big build. Rules:
+[AI tools on the web](#ai-tools-on-the-web).
+
 ### Our promises in detail
 
 Qi-Xuan, 2026-12-25: "We should keep the promises somewhere in our product spec,
@@ -655,13 +664,21 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   fits best. Every sentence, heading and source mark the page had stays as it
   was. The passage is in the memory's language. A
   memory the page already covers, or one that is about something else, should
-  change nothing, and an answer the memory does not back is not used. A model
+  change nothing, and an answer the memory does not back is not used, nor a
+  sentence with a number the memory does not say. A model
   that is not Claude (on this computer, or at the person's own address) cannot
   tell well enough what belongs on a page, so by itself it adds nothing to one, puts no
   source on it and does not write one again whose code changed: it writes new pages, a page whose source changed stays whole and says that
   an AI tool can update it, one whose code changed is offered to the next AI
   tool that steeps, and what belongs on a page that exists is listed
-  under "Not written yet" and offered to the next AI tool that steeps. A newer
+  under "Not written yet" and offered to the next AI tool that steeps. A model
+  that may judge reads each memory that waits to join a page against that page
+  before it writes anything from it, and leaves it out unless it clearly belongs;
+  what is left out keeps waiting, or stays listed as a source if it already
+  was one. It has to name a line of the page the memory would
+  stand next to, and judges by what the page said before such additions, so one
+  that slips in does not let in more like it. (How this is judged is proposed
+  by the agents, not yet confirmed by Qi-Xuan.) A newer
   decision that contradicts a sentence is UX-HAND-7's work. The same holds for
   a memory put on a page later by Wenlan, an AI tool or a person, and for what
   an edited one says that is new, on a page the person edited too; every source
@@ -674,6 +691,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   one, where the result is only a card. Tests
   `ux_hand_12_a_new_memory_only_adds_text_and_every_citation_keeps_its_source`,
   `ux_hand_12_a_memory_with_nothing_new_or_off_the_subject_leaves_the_page`,
+  `ux_hand_12_only_what_belongs_on_a_page_of_that_name_is_put_on_it`,
+  `ux_hand_12_a_memory_that_does_not_belong_on_the_page_adds_nothing`,
+  `ux_hand_12_a_number_the_memory_does_not_say_is_not_added`,
+  `ux_hand_12_a_page_is_judged_without_what_was_added_to_it`,
   `ux_hand_12_memories_put_on_a_page_only_add_to_it`,
   `ux_hand_12_update_from_sources_keeps_every_sentence`,
   `ux_hand_12_closeness_puts_nothing_on_a_page_unless_the_model_may_judge`,
@@ -1533,9 +1554,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   are the AI tool's own. The box never hides what it asks about (2026-12-27:
   Claude Code showed three lines and folded the rest, and one Enter took out
   six rules nobody saw): a change of one rule is asked in a few lines ("Change
-  1 shared rule? Claude Code asked for this.", then "Was:" and "Now:"), and a
+  1 rule for all your AI tools? Claude Code asked for this.", then "Was:" and "Now:"), and a
   question longer than four rows of an 80-column window is not asked in the box
-  but waits in Wenlan. So today only a change of one rule comes up there; the
+  but waits in Wenlan. So today only a change of one rule comes up there whole; a
+  longer one comes as a summary (UX-CHAT-34). The
   longer form above is for an AI tool whose box shows it whole, and none is
   known yet. This holds for every box: the sync offer, skills,
   rule-file reviews and memories on hold. A hand edit of one rule in a tool's own
@@ -1543,8 +1565,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   outside Wenlan. It adds at the end: “…”"), with few words around it, so that a
   rule of about 60 characters fits in both wordings, below a short heading. When the rules
   changed after the edit, only its own lines are known: one reworded or removed rule is asked about with
-  those, an added one, or one the rules hold twice, waits in Wenlan because nothing says where it sits. In every box the person picks the
-  answer in the form, and it starts on the one that changes nothing ("Not now",
+  those, an added one, or one the rules hold twice, waits in Wenlan because nothing says where it sits. In every box with a form
+  (all but the two buttons of UX-CHAT-32) the person picks the answer, and it starts on the one that changes nothing ("Not now",
   "Leave it waiting" or "Later"), so Enter alone changes nothing. After a yes
   the AI tool is told it was done and that the person said yes in the box, which only
   they see, and for a rule how to take it back (`wenlan rules history restore`; the
@@ -1556,8 +1578,7 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   Wenlan, and the AI tool says so. The model cannot answer it, and the web
   card button never does: the daemon refuses any yes for it that did not come
   from the question box. Answered in Wenlan only: a restore, a change that
-  would replace newer lines, an edit to page rules, a change too long to read
-  whole in one box (about 4,000 characters), and a change a plain question
+  would replace newer lines, an edit to page rules, and a change a plain question
   cannot show safely: one that adds or removes a heading or a blank line,
   moves a kept line under another item, puts a line back differing only in
   trailing spaces, text holding a code fence, comment or underline line, tab
@@ -1590,7 +1611,7 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `ux_chat_19_the_card_button_never_answers_a_proposed_change`,
   `ux_chat_19_a_yes_to_the_sync_question_never_answers_a_proposed_change`,
   `ux_chat_19_ai_tool_lists_and_applies_a_small_proposed_change`,
-  `ux_chat_19_ai_tool_cannot_answer_a_restore_a_conflict_or_a_long_change`,
+  `ux_chat_19_ai_tool_cannot_answer_a_restore_or_a_conflict_and_sums_up_a_long_change`,
   `ux_chat_19_a_line_moved_between_headings_is_shown_in_both_places`,
   `ux_chat_19_a_heading_change_or_a_repeated_place_is_not_shown`,
   `ux_chat_19_indentation_and_parents_are_shown_and_an_unnamed_copy_is_not`,
@@ -1743,6 +1764,39 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `UX-CHAT-25: a link to a rule-file review opens it on the Rules page`,
   `UX-CHAT-25: a link to a waiting change opens it on the Rules page and answers nothing` and
   `UX-CHAT-25 a link to a waiting rule change opens Rules at that change`.
+- **UX-CHAT-34** `shipped` A rule change too long for the AI tool's question box
+  is asked there as a summary, not split up and not sent elsewhere. In at most
+  four lines the box names everything a yes does: how many rules it adds,
+  changes and removes, each by how it starts when there is room and always so
+  for the changed and removed ones (new words can turn a rule around), the heading each one sits under (without its "#", and not when it is the only one), who
+  gets it, tools it leaves out, and any extra step, then "Read all:" with the
+  address where all of it is read (UX-CHAT-25), short enough for one line. Who
+  gets a rule is said in the same words in every box: "all your AI tools", with
+  "except …" for any that does not. A rule put where a different one went out counts as one
+  added and one removed. If that would be cut, there is no such address, or the
+  change is to a read-when-needed rule or to more than one set of rules, or puts the
+  same rules in another order, it waits
+  in Wenlan as before. A yes counts only for the version the box summed up, and is taken back like any
+  other (UX-CHAT-19). A change the box can show whole is still shown whole (UX-CHAT-19). Tests
+  `ux_chat_34_a_long_change_is_asked_as_a_summary`,
+  `ux_chat_19_ai_tool_cannot_answer_a_restore_or_a_conflict_and_sums_up_a_long_change` and
+  `ux_chat_34_a_yes_to_the_summary_applies_that_change`.
+  原文：Qi-Xuan 2026-12-28（"I'm just afraid if the change is too much, then it
+  becomes really long. No one."；「may your yes count for a long change from a
+  summary? … only if the summary names everything your yes does」→ "Yes"）。
+- **UX-CHAT-32** `shipped` A yes-or-no question in an AI tool's own box has just
+  that tool's two buttons, no menu above them, and its last line says what each
+  does: "Accept makes this change. Decline changes nothing." This holds only
+  where the box was seen to start on the no, so that a stray Enter never says
+  yes: today Claude Code's terminal from 2.1.339. Everywhere else (Codex, older
+  versions, the Code tab of the Claude app, any tool not tried) the person picks
+  "Yes" in a choice that starts on "Not now". A question with more than two
+  answers keeps its named answers. Tests
+  `ux_chat_32_two_buttons_only_where_the_box_starts_on_no`,
+  `ux_chat_32_accept_is_the_yes_where_the_box_has_two_buttons` and
+  `ux_chat_34_a_long_change_is_asked_as_a_summary`.
+  原文：Qi-Xuan 2026-12-28（"What u think about the uiux" 附兩張問題框截圖；
+  "making our life easier"）。
 
 ## The big map
 
@@ -5444,7 +5498,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   原文：待 Qi-Xuan 確認。交辦內容（2026-12-09）：他核可了一個修正，讓他的規則在雲端工作階段開始時自動送達，工作階段被摘要之後也再送一次。這句話沒有說「系統提示」。細節待 Qi-Xuan 確認：字數上限（4,096，已在 Claude Code 2.1.332 量測，不是 8,000）、第一行的寫法與 170 字上限（Codex CLI 0.172.0 只傳第一行）、「這是把取回內容當資料的例外」的說法，以及哪些連線不送。
 - **UX-SKILL-50** `shipped` A skill has at most one waiting question, and a
   plain change an AI tool saved for a skill the person already holds asks
-  nothing. Every save an AI tool makes of one skill is the same item: the
+  nothing. A save that reads the same as the skill Wenlan already has, once what a
+  person never sees is left out (UX-SKILL-53), changes nothing and asks nothing, and
+  one that already waits goes away; another tool's different version still waits.
+  Every save an AI tool makes of one skill is the same item: the
   newest save replaces the older ones, also the ones stored before this rule,
   so the Skills page, `wenlan skills review`, `wenlan
   rules review` and what an AI tool can list show one item for the skill and
@@ -5842,6 +5899,56 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   self-improve in the app and declining its older names by hand), and "Weird"
   on a confirm that showed only "Create a copy. · 0700".
 
+## AI tools on the web
+
+The goal is in [Product goal](#product-goal), 2026-12-29. Qi-Xuan agreed to the
+goal and the order of work, not yet to a design: how each web tool is connected,
+and what the screens show, is still open. UX-SKILL-36 and UX-SKILL-49 say what
+Wenlan's side already does; on 2026-12-29 no real web tool had shown it both ways.
+
+- **UX-CLOUD-1** `planned` An AI tool on the web has the same setup as one on
+  the computer: the person's rules, skills and memory reach it, and none of them
+  is a special case. Muse is the first to be tried.
+  Test to write:
+  `ux_cloud_1_a_web_tool_gets_the_same_rules_and_skills_as_a_local_one`.
+  原文：「I want this Muse just like all the other AI tools that we have」（2026-12-29）
+- **UX-CLOUD-2** `planned` It works both ways. What the person says or changes
+  in a web tool comes back to Wenlan and reaches their other tools, and saving
+  back is checked, not assumed.
+  Test to write:
+  `ux_cloud_2_a_rule_changed_in_a_web_tool_reaches_the_other_tools`.
+  原文：「Saving things back […] should be verified as well」（2026-12-29）
+- **UX-CLOUD-3** `planned` Wenlan holds the main copy. When a web tool keeps a
+  copy of its own, the two are kept in step and doubles are tidied up. The person
+  is asked only when two versions truly disagree. Proposed by the agents, not yet
+  confirmed by Qi-Xuan: that means the same line changed on both sides
+  (UX-SKILL-36), and any other difference follows the newest, told once with Undo,
+  except where UX-SKILL-10 and UX-SKILL-36 already ask;
+  copies with the same words count as one; a copy only the person can change,
+  such as a skill they uploaded to claude.ai, is named and left to them.
+  Test to write:
+  `ux_cloud_3_copies_with_the_same_words_are_one_and_a_true_conflict_asks`.
+  原文：「how are there any duplicates between the local and the cloud? And how do we reconcile things? Like easy and way to see」（2026-12-29）
+- **UX-CLOUD-4** `planned` A way around a tool's limits is easy to swap: when
+  the tool offers a direct connection, the person moves to it without setting up
+  their rules, skills or memory again.
+  Test to write:
+  `ux_cloud_4_a_tool_moved_to_a_direct_connection_keeps_its_setup`.
+  原文：「if one day Muse have the local ways to access it, then can make things easier to just swap」（2026-12-29）
+
+- **UX-CLOUD-5** `planned` Setting up a web tool is easy to find and easy to do,
+  and then it just works, with nothing to look after: for example by adding Wenlan
+  in the tool's connectors, or by telling the AI tool to do it. It never asks the
+  person to copy or paste a sentence. Proposed by
+  the agents, not yet confirmed by Qi-Xuan: where a tool cannot do a part by
+  itself, Wenlan says so plainly and keeps the person's part to one tap where that
+  is possible; signing in and the tool's own allow screen stay the person's; and
+  the basics need no paid plan bought for Wenlan.
+  Test to write:
+  `ux_cloud_5_connect_or_ask_then_it_just_works`.
+  原文：「if you ask users to do this, to pay something, imagine like I'm pissed off to do that. You should think about the user experiences.」（2026-12-29; the agents read "pay" as "paste"）
+  「Yes, something like, I don't know, when I set things up through the connectors, or, or some places that when I told them they could have done it … easy accessible and easy to use, and don't need to worry too much about it. It just worked. That's ideal UX.」（2026-12-29）
+
 ## From the terminal
 
 - **UX-CLI-1** `shipped` Same things, two doors. Whatever an AI tool can do in
@@ -5867,10 +5974,15 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   running, at which local address when the command knows it, and `wenlan
   start`. The operating-system error under it is left out. For Wenlan on
   another host the cause stays, and the line does not say Wenlan is not
-  running. Tests `connect_errors_are_one_plain_line_across_cli_commands`,
+  running. When another program on this computer took Wenlan's address, the
+  terminal and the AI tools say that and what to do, never that program's own
+  answer, and a capture is kept as it is when Wenlan is off. `wenlan status`
+  names the command that starts a stopped Wenlan. Tests `connect_errors_are_one_plain_line_across_cli_commands`,
   `ux_cli_4_connect_failure_line_for_each_chain_send_builds`,
-  `ux_cli_4_a_bare_or_only_named_transport_error_gets_the_generic_line` and
-  `ux_cli_4_an_error_that_is_not_a_connect_failure_keeps_its_chain`.
+  `ux_cli_4_a_bare_or_only_named_transport_error_gets_the_generic_line`,
+  `ux_cli_4_an_error_that_is_not_a_connect_failure_keeps_its_chain`,
+  `ux_cli_4_another_program_on_the_port_is_named_and_a_capture_is_kept` and
+  `ux_cli_4_a_refusal_from_another_program_is_not_called_wenlans`.
   原文：「要讓體驗簡潔易懂」（2026-11-16 08:23Z）。
 - **UX-CLI-5** `shipped` The repository is the Space. Inside a git
   repository, `wenlan init` sets it up in one step: it makes a Space named

@@ -2124,7 +2124,7 @@ fn ux_chat_19_a_rule_kept_to_one_tool_never_reaches_more_unasked() {
     // When only that changes, the AI tool can ask about it, also for a list.
     let widened = before.replace("Only: codexcli\n", "");
     let plan = edit(&widened);
-    let listed = super::super::ai_tool::relayable_plans(&f.setup).unwrap();
+    let listed = super::super::ai_tool::relayable_plans(&f.setup, false).unwrap();
     assert!(listed.iter().any(|one| one.id == plan.id), "{listed:?}");
 
     // Its text still changes with no question, and so does keeping it to

@@ -208,11 +208,11 @@ it("UX-CHAT-25: a link to a waiting change opens it on the Rules page and answer
   mock.mockImplementation(async (command) => {
     if (command === "rules_setup_status") return status;
     // The third is the first one proposed again: one row stands for both.
-    if (command === "rules_setup_review_list") return { items: [item("a", "-- One."), item("b", "-- Two.\n-- Three."), item("c", "-- One.")], review_tools: {} };
+    if (command === "rules_setup_review_list") return { items: [item("a", "-- One."), item("b0123456789abcdef", "-- Two.\n-- Three."), item("c", "-- One.")], review_tools: {} };
     return undefined;
   });
   const opened = vi.fn();
-  const first = mount(<RulesSetupSettings openChange="b" onChangeOpened={opened} />);
+  const first = mount(<RulesSetupSettings openChange="b0123456789a" onChangeOpened={opened} />);
   const card = await screen.findByRole("article");
   expect(card).toHaveTextContent("Two.");
   expect(card).toHaveTextContent("Three.");

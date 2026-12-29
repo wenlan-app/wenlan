@@ -9,6 +9,28 @@ use crate::{Space, WriteOutcome, WriteSpaceSource};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+/// Whether a refusal in JSON has Wenlan's own shape: a machine reason, or an
+/// error that says something. Many servers answer with a bare "Not Found" or
+/// "Unauthorized", and that does not say who spoke.
+pub fn refused_as_wenlan(refusal: &serde_json::Value) -> bool {
+    let said = |key: &str| refusal.get(key).and_then(serde_json::Value::as_str);
+    said("reason").is_some()
+        || said("error").is_some_and(|error| {
+            let anyones = error.split_whitespace().count() < 3
+                || ["route not found", "method not allowed"]
+                    .iter()
+                    .any(|words| error.eq_ignore_ascii_case(words));
+            error.contains('_') || !anyones
+        })
+}
+
+/// Whether a health answer is Wenlan's: every Wenlan says there whether its
+/// library is open.
+pub fn health_is_wenlans(body: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(body)
+        .is_ok_and(|health| health.get("db_initialized").is_some())
+}
+
 // ===== Memory CRUD =====
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

@@ -11,6 +11,8 @@ TMP_ROOT=$(mktemp -d)
 # The product check refuses a home reached through a link, and macOS's temp folder is one.
 TMP_ROOT=$(cd "$TMP_ROOT" && pwd -P)
 trap 'chmod -R u+rwX "$TMP_ROOT" 2>/dev/null; rm -rf "$TMP_ROOT"' EXIT
+# Without this, a command that fails outside a check ends the run with no message.
+trap 'echo "STOPPED at line $LINENO: $BASH_COMMAND" >&2' ERR
 
 VERSION=0.22.10
 STABLE_EXE=/Applications/Wenlan.app/Contents/MacOS/wenlan-server
