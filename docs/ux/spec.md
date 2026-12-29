@@ -6107,7 +6107,8 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
   skips; not asked again once a folder is connected, test
   `ux_cli_6_setup_does_not_ask_for_a_folder_again`), and whether to add
   Wenlan's hooks to Codex (Enter means yes; not asked again once they are
-  there). Then it says what the person got and nothing else: the connected
+  there). A third comes only when hooks of the person's own would be copied
+  (UX-CLI-8). Then it says what the person got and nothing else: the connected
   tools, what each tool got from the others (UX-CLI-8), how to undo it, and
   the one thing left by hand, which is restarting the AI tools and trusting the
   hooks in Codex. It ends by naming `wenlan open`. On a system that cannot keep
