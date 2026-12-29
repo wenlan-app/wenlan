@@ -63322,15 +63322,15 @@ impl MemoryDB {
             // itself (item 4) -- the column is a pure render cache now, so
             // it no longer grants an edge cross-store immunity from retraction.
             for (page_id, removed_locators) in &affected_pages {
-                let links = removed_locators.iter().flat_map(|locator| {
+                let mut links = Vec::new();
+                for locator in removed_locators {
+                    links.push(("memory", locator));
                     // A folder file's link is an external one; a web page's
                     // needs no stored row.
-                    let file = !locator.starts_with("http://") && !locator.starts_with("https://");
-                    [Some("memory"), file.then_some("external")]
-                        .into_iter()
-                        .flatten()
-                        .map(move |kind| (kind, locator))
-                });
+                    if !locator.starts_with("http://") && !locator.starts_with("https://") {
+                        links.push(("external", locator));
+                    }
+                }
                 for (kind, locator) in links {
                     let edge_id = crate::provenance::compute_edge_id(
                         "cites", "page", page_id, kind, locator, locator,
