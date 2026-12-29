@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { expect, type Locator, type Page } from "@playwright/test";
-import { openWikiNote } from "./wikiWorkspace";
+import { expect, type Page } from "@playwright/test";
+import { openMore, openWikiNote, showDocsTree } from "./wikiWorkspace";
 import { resources } from "../../ui/i18n/resources";
 
 const LANGUAGES = Object.values(resources).map(({ translation: t }) => t);
@@ -8,15 +8,6 @@ const LANGUAGES = Object.values(resources).map(({ translation: t }) => t);
 /** Matches one of the labels a control has across the app's languages. */
 function anyOf(labels: readonly string[]): RegExp {
   return new RegExp(`^(${[...new Set(labels)].map(escapeRegExp).join("|")})$`, "u");
-}
-
-/** The sidebar row for a destination, by any name it goes by: "Docs" is the
- *  Pages row, and Spaces is the last row of the Spaces list. */
-function sidebarRow(navigation: Locator, name: string): Locator {
-  const t = LANGUAGES.find(({ sidebar }) => sidebar.pages === name || sidebar.spaces === name);
-  if (t?.sidebar.pages === name) return navigation.getByRole("button", { name: t.sidebar.notes, exact: true });
-  if (t) return navigation.locator(".notes-new-sidebar-space-list > button").last();
-  return navigation.getByRole("button", { name, exact: true });
 }
 
 /** Open Activity from its row, in any language and at any width. */
@@ -34,8 +25,10 @@ export async function openBackground(page: Page): Promise<void> {
   if ((await fold.getAttribute("open")) === null) await fold.locator("> summary").click();
 }
 
-/** Open a destination the way a person does, whatever the width. The graph
- *  opens from the top of the folder tree, and the list of topics from the graph. */
+/** Open a destination the way a person does, whatever the width. "Docs" is the
+ *  sidebar's list of pages, which has no row of its own; the graph opens from
+ *  beside its heading, the list of topics from the graph, and all Spaces from
+ *  the end of the list. */
 export async function openPrimaryDestination(page: Page, name: string): Promise<void> {
   const topics = LANGUAGES.find(({ sidebar }) => sidebar.entities === name);
   if (topics) {
@@ -45,9 +38,7 @@ export async function openPrimaryDestination(page: Page, name: string): Promise<
   }
   const graph = LANGUAGES.find(({ sidebar }) => sidebar.graph === name);
   if (graph) {
-    await openPrimaryDestination(page, graph.sidebar.pages);
-    // In a narrow window the tree, with the graph at its top, waits behind its button.
-    if (!await page.locator(".wiki-workspace-graph").isVisible()) await page.locator(".wiki-workspace-folders-toggle").click();
+    await showDocsTree(page);
     await page.locator(".wiki-workspace-graph").click();
     return;
   }
@@ -61,7 +52,12 @@ export async function openPrimaryDestination(page: Page, name: string): Promise<
     await showSidebar.click();
     await expect(navigation).toBeVisible();
   }
-  await sidebarRow(navigation, name).click();
+  const place = LANGUAGES.find(({ sidebar }) => sidebar.pages === name || sidebar.spaces === name);
+  if (!place) return navigation.getByRole("button", { name, exact: true }).click();
+  const tree = await showDocsTree(page);
+  if (place.sidebar.pages === name) return;
+  await openMore(tree);
+  await tree.getByRole("button", { name: place.sidebar.allSpaces, exact: true }).click();
 }
 
 /**

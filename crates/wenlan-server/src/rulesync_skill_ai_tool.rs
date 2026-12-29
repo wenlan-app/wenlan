@@ -44,9 +44,19 @@ use crate::rulesync_routes::personal_rules::ai_tool::{
     SHOWN_LAYER_WORDS, SHOWN_LINE_WORDS,
 };
 
+/// `?with_unshown=true` also lists each skill an AI tool proposed that the
+/// question can't show, with its name and no files: the person answers it in
+/// Wenlan, and the AI tool can say that it waits.
+#[derive(Debug, Default, serde::Deserialize)]
+pub(crate) struct WaitingQuery {
+    #[serde(default)]
+    with_unshown: bool,
+}
+
 pub(crate) async fn waiting(
     peer: Peer,
     headers: HeaderMap,
+    axum::extract::Query(query): axum::extract::Query<WaitingQuery>,
 ) -> Result<Json<Vec<AiToolWaitingSkill>>, ServerError> {
     require_ai_tool(
         &headers,
@@ -57,10 +67,15 @@ pub(crate) async fn waiting(
     work_on_disk(move || {
         let setup = Setup::system().map_err(validation)?;
         let session = RenderSession::new(&setup.binary);
-        waiting_skills(&setup, refuse_installed_name, |target, skills| {
+        let mut listed = waiting_skills(&setup, refuse_installed_name, |target, skills| {
             setup.render_skills(&session, target, skills)
         })
-        .map_err(failed_store)
+        .map_err(failed_store)?;
+        if query.with_unshown {
+            let unshown = unshown_skills(&setup, &listed).map_err(failed_store)?;
+            listed.extend(unshown);
+        }
+        Ok(listed)
     })
     .await
 }
@@ -109,6 +124,31 @@ pub(crate) fn waiting_skills(
     Ok(listed)
 }
 
+/// The other skills an AI tool proposed that wait for the person.
+pub(crate) fn unshown_skills(
+    setup: &Setup,
+    listed: &[AiToolWaitingSkill],
+) -> Result<Vec<AiToolWaitingSkill>> {
+    let _lock = setup.lock()?;
+    let state = SkillStore::open(&setup.data)?.state;
+    Ok(state
+        .proposals
+        .iter()
+        .filter(|(id, draft)| {
+            matches!(draft.source, Candidate::Agent { .. })
+                && !listed.iter().any(|skill| skill.id == **id)
+        })
+        .map(|(id, draft)| AiToolWaitingSkill {
+            id: id.clone(),
+            name: draft.name.clone(),
+            new_skill: false,
+            tools: Vec::new(),
+            token: String::new(),
+            files: Vec::new(),
+        })
+        .collect())
+}
+
 /// Accept the proposal the answer names, as the person's own review would,
 /// when the AI tool may relay a yes to it and its delivery is still the one
 /// that was shown.
@@ -136,21 +176,25 @@ pub(crate) fn answer_shown(
     if prepared.preview.token != request.token {
         return Err(ServerError::Conflict(NOT_SHOWN.into()));
     }
+    let mut undo = None;
     if let Some(mut receipt) = answer {
         if receipt.previous.is_none() {
             receipt.adopted = setup
                 .adopted_skill_folders(&prepared.proposal.name)
                 .map_err(failed_store)?;
         }
-        sent::record_answer(
-            &mut store.state,
-            receipt,
-            prepared.delivery.tools.iter().copied().collect(),
-        )
-        .map_err(failed_store)?;
+        undo = Some(
+            sent::record_answer(
+                &mut store.state,
+                receipt,
+                prepared.delivery.tools.iter().copied().collect(),
+            )
+            .map_err(failed_store)?,
+        );
     }
     let name = prepared.proposal.name.clone();
-    let result = accept_skill_review(setup, store, prepared, Some(&request.token));
+    let result = accept_skill_review(setup, store, prepared, Some(&request.token))
+        .map(|saved| with_undo(saved, undo));
     drop(lock);
     if result.is_ok() {
         tracing::info!(skill = %name, "A proposed skill was answered in the AI tool");

@@ -19,6 +19,12 @@ import { listPages, listShares, teamMemberships, teamStatus } from "../../lib/ta
 const archiveHarness = vi.hoisted(() => ({ enabled: true, action: vi.fn<(id:string)=>Promise<boolean>>(), handled: vi.fn() }));
 // These walk the Home row of a library that keeps its home (UX-HOME-8), unless a test retires it.
 const homeHarness = vi.hoisted(() => ({ retired: false }));
+const webTest = vi.hoisted(() => ({ web: false, openChanges: [] as (string | null | undefined)[] }));
+vi.mock("../../web/runtime", async (original) => ({ ...await original<typeof import("../../web/runtime")>(), isWebBuild: () => webTest.web }));
+vi.mock("./pages/SectionListPage", async (original) => {
+  const { SectionListPage } = await original<typeof import("./pages/SectionListPage")>();
+  return { SectionListPage: (props: Parameters<typeof SectionListPage>[0]) => { webTest.openChanges.push(props.openChange); return <SectionListPage {...props} />; } };
+});
 vi.mock("./pages/homeRetired", async original => ({ ...await original<typeof import("./pages/homeRetired")>(), useHomeRetired: () => homeHarness.retired }));
 vi.mock("sonner", async original => {
   const actual = await original<typeof import("sonner")>();
@@ -172,6 +178,8 @@ vi.mock("./Sidebar", () => ({
     searchDisabled?: boolean;
     searchOpen?: boolean;
     switcher?: (compact: boolean) => React.ReactNode;
+    /** The new sidebar's own list of pages, in place of a Pages row. */
+    pagesSection?: React.ReactElement<{ onBrowse: (scope: "all") => void }>;
   }) => (
     <aside>
       {props.switcher?.(false)}
@@ -186,7 +194,7 @@ vi.mock("./Sidebar", () => ({
       <button type="button" onClick={props.onNavigateHome}>
         Sidebar Home
       </button>
-      <button type="button" onClick={props.onNavigatePages}>
+      <button type="button" onClick={() => props.pagesSection ? props.pagesSection.props.onBrowse("all") : props.onNavigatePages()}>
         Sidebar Wiki
       </button>
       <button type="button" onClick={props.onActivityRow}>
@@ -441,11 +449,11 @@ describe("Main published PageDetail navigation guards", () => {
     await user.click(screen.getByRole("button", { name: "Sidebar Activity" }));
     expect(await feed()).toHaveAttribute("data-new-visit", "false");
 
-    await user.click(screen.getByRole("button", { name: "Sidebar Wiki" }));
-    await user.click(screen.getByRole("button", { name: "Sidebar Activity" }));
+    await user.click(screen.getByRole("button", { name: i18n.t("main.back") }));
+    await user.click(await screen.findByRole("button", { name: "Sidebar Activity" }));
     expect(await feed()).toHaveAttribute("data-new-visit", "true");
 
-    await user.click(screen.getByRole("button", { name: "Sidebar Wiki" }));
+    await user.click(screen.getByRole("button", { name: "Sidebar Settings" }));
     await user.click(screen.getByRole("button", { name: i18n.t("main.back") }));
     expect(await feed()).toHaveAttribute("data-new-visit", "false");
   });
@@ -929,6 +937,39 @@ describe("Main published PageDetail navigation guards", () => {
     act(() => eventListeners.get("tray-panel-navigate")?.({ payload: { kind: "activity" } }));
     await teamsArrive();
     await waitFor(() => expect(screen.getByTestId("activity-feed").dataset).toMatchObject({ private: "true", openBackground: "true" }));
+  }));
+
+  it.each(["already there", "arrives later"])("UX-CHAT-25 a link to a waiting rule change opens it on Private when the team's side %s", (when) => sideTest(async () => {
+    webTest.web = true;
+    webTest.openChanges = [];
+    localStorage.setItem("wenlan-scope", "team:t1");
+    let view: ReturnType<typeof renderMain>;
+    try {
+      const follow = () => { window.history.replaceState(null, "", "#/rule-change/ab12"); window.dispatchEvent(new HashChangeEvent("hashchange")); };
+      if (when === "already there") {
+        view = renderMain({});
+        await waitFor(() => expect(document.querySelector<HTMLElement>(".memory-shell")!.dataset.side).toBe("team"));
+        act(follow);
+      } else {
+        const teamsArrive = teamsLater();
+        follow();
+        view = renderMain({});
+        await teamsArrive();
+      }
+      await screen.findByRole("button", { name: /^Showing Private/ });
+      expect(await screen.findByRole("heading", { name: "Rules" })).toBeInTheDocument();
+      expect(webTest.openChanges).toContain("ab12");
+      // The list never loads here, so the change is still unopened: going to the
+      // team and back must not open it then, and the team keeps its own screen.
+      expect(webTest.openChanges[webTest.openChanges.length - 1]).toBe("ab12");
+      const { user } = view;
+      await pickSide(user, "Acme");
+      await waitFor(() => expect(document.querySelector<HTMLElement>(".memory-shell")!.dataset.side).toBe("team"));
+      expect(screen.queryByRole("heading", { name: "Rules" })).toBeNull();
+      await pickSide(user, "Private");
+      expect(await screen.findByRole("heading", { name: "Rules" })).toBeInTheDocument();
+      expect(webTest.openChanges[webTest.openChanges.length - 1]).toBeUndefined();
+    } finally { webTest.web = false; }
   }));
 
   it("the panel's See why opens the background work on Private", () => sideTest(async () => {

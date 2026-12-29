@@ -36,6 +36,72 @@ pub(super) fn unknown_shared_origins(manifest: &Manifest) -> bool {
         .any(|line| !line.trim().is_empty() && !recoverable.contains(line))
 }
 
+/// A shared rule reworded or removed since `before` is in no tool's record as
+/// a rule its file gave to every tool. One that moved into the tool's own
+/// rules with this change stays recorded.
+pub(super) fn forget_replaced_shared(manifest: &mut Manifest, before: &PersonalMaster) {
+    let after = manifest.master.overlays.clone();
+    let own = |overlays: &BTreeMap<String, String>, tool: &str, line: &str| {
+        overlays.get(tool).is_some_and(|text| holds(text, line))
+    };
+    forget_shared(manifest, |tool, _, line| {
+        holds(&before.shared, line)
+            && (own(&before.overlays, tool, line) || !own(&after, tool, line))
+    });
+}
+
+/// Up to 0.24.6, "Use in all tools" on a reworded rule left the old wording
+/// in the record of the tool that had added it, and every later change to the
+/// shared rules was refused. Such a leftover is no longer in what Wenlan last
+/// wrote to that tool. Anything less clear is kept, and refused as before.
+pub(super) fn forget_leftover_shared(manifest: &mut Manifest) {
+    forget_shared(manifest, |_, written, line| !holds(written, line));
+}
+
+/// Takes out of each tool's record the shared rules that the shared text no
+/// longer holds and `gone` (tool, what Wenlan last wrote there, line) says are
+/// gone, with the spacing above them.
+fn forget_shared(manifest: &mut Manifest, gone: impl Fn(&str, &str, &str) -> bool) {
+    let shared = &manifest.master.shared;
+    for (path, authored) in &mut manifest.authored_rules {
+        let Some(Kind::Rule { target, source, .. }) =
+            manifest.delivered.get(path).map(|receipt| &receipt.kind)
+        else {
+            continue;
+        };
+        let recorded_as_own: BTreeSet<_> = authored
+            .lines
+            .iter()
+            .filter(|line| !line.shared)
+            .map(|line| line_key(&line.text).to_owned())
+            .collect();
+        let mut kept: Vec<AuthoredLine> = Vec::new();
+        for line in std::mem::take(&mut authored.lines) {
+            let key = line_key(&line.text);
+            // The tool's own copy is recorded beside it, so this one is only
+            // the shared rule's.
+            if !line.shared_rule()
+                || holds(shared, key)
+                || !(recorded_as_own.contains(key) || gone(target, source, key))
+            {
+                kept.push(line);
+                continue;
+            }
+            while kept
+                .last()
+                .is_some_and(|above| above.shared && is_blank(&above.text))
+            {
+                kept.pop();
+            }
+        }
+        authored.lines = kept;
+    }
+}
+
+fn holds(text: &str, line: &str) -> bool {
+    text.lines().any(|item| item == line)
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(super) struct AuthoredRules {
     lines: Vec<AuthoredLine>,
@@ -535,9 +601,16 @@ fn retained_local_lines(
             );
             continue;
         }
-        // The shared copy was deleted and this line's own place was not:
-        // the line is followed by its place, so its origin is clear.
-        let own_place_kept = repeats_shared && !own_place_deleted;
+        // The shared copy was deleted, or reworded for every tool, and this
+        // line's own place was not: the line is followed by its place, so
+        // its origin is clear.
+        let only_own_copy = previous
+            .lines
+            .iter()
+            .filter(|other| !other.shared && line_key(&other.text) == key)
+            .count()
+            == 1;
+        let own_place_kept = (repeats_shared || only_own_copy) && !own_place_deleted;
         if !(blank
             || own_place_kept
             || !changed_occurrence
@@ -727,5 +800,16 @@ mod repeat_tests {
             .map(|(at, line)| (*at, line.text.as_str()))
             .collect();
         assert_eq!(placed, [(1, "# Codex\n"), (2, "- Reply in English.\n")]);
+
+        // Reworded for every tool: the record no longer names the shared one.
+        let mut reworded = previous;
+        reworded.lines.remove(0);
+        let live = "- Reply in plain English.\n- Be brief.\n# Codex\n- Reply in English.\n";
+        let kept = retained_local_lines(&reworded, live, "").unwrap();
+        let placed: Vec<_> = kept
+            .iter()
+            .map(|(at, line)| (*at, line.text.as_str()))
+            .collect();
+        assert_eq!(placed, [(2, "# Codex\n"), (3, "- Reply in English.\n")]);
     }
 }

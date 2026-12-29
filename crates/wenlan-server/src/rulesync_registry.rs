@@ -38,7 +38,7 @@ pub(crate) use saved_skills::{
 pub(crate) use saved_skills::{expire_outdated_for_test, forget_outdated_content_for_test};
 pub(crate) use saved_skills::{
     flow_agent_save, is_sent_edit, may_send_edit, send_tool_edits, send_tool_edits_left_for,
-    sent_edit_lines, undo_sent_edit,
+    sent_edit_lines, undo_saved_skill, undo_sent_edit,
 };
 pub(crate) use saved_skills::{outdated_skill_for, outdated_skill_lines, outdated_web_ids};
 #[cfg(test)]

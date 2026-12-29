@@ -736,14 +736,14 @@ pub async fn handle_create_knowledge_folder(
     let root = root
         .ok_or_else(|| ServerError::ValidationError("Wiki projection is not configured".into()))?;
     let projection_write = db.begin_page_projection_write();
-    let path = tokio::task::spawn_blocking(move || {
+    let (path, existed) = tokio::task::spawn_blocking(move || {
         let _projection_write = projection_write;
-        wenlan_core::export::knowledge::create_knowledge_folder(&root, &req.parent_path, &req.name)
+        wenlan_core::export::knowledge::add_knowledge_folder(&root, &req.parent_path, &req.name)
     })
     .await
     .map_err(|e| ServerError::Internal(e.to_string()))??;
     Ok(crate::member_view::PageResponse::Local(
-        wenlan_types::responses::CreateKnowledgeFolderResponse { path },
+        wenlan_types::responses::CreateKnowledgeFolderResponse { path, existed },
     ))
 }
 
@@ -860,6 +860,9 @@ pub async fn handle_rename_knowledge_folder(
     // missed it says on publishing that its folder is gone.
     if let Err(error) = db.rename_initial_folder_paths(&folder, &path).await {
         tracing::warn!("renamed a folder but its drafts keep the old path: {error}");
+    }
+    if let Err(error) = wenlan_core::sidebar_order::follow_folder(&db, &folder, Some(&path)).await {
+        tracing::warn!("renamed a folder but it lost its place in the list: {error}");
     }
     Ok(Json(
         wenlan_types::responses::RenameKnowledgeFolderResponse { path },
@@ -1019,6 +1022,9 @@ pub async fn handle_delete_knowledge_folder(
     })?;
     if let Err(error) = db.clear_initial_folder_paths(&folder).await {
         tracing::warn!("deleted a folder but its drafts keep the old path: {error}");
+    }
+    if let Err(error) = wenlan_core::sidebar_order::follow_folder(&db, &folder, None).await {
+        tracing::warn!("deleted a folder but the list's order still names it: {error}");
     }
     Ok(Json(
         wenlan_types::responses::DeleteKnowledgeFolderResponse {

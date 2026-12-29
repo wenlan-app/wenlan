@@ -234,6 +234,7 @@ async fn run_stdio(
         None,
     )
     .with_tool_profile(tool_profile)
+    .with_entrypoint(std::env::var("CLAUDE_CODE_ENTRYPOINT").ok().as_deref())
     .with_folder_space(folder)
     .with_startup_rules()
     .await;

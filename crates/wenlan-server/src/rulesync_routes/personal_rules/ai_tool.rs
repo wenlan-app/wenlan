@@ -12,6 +12,9 @@
 //!   fingerprint, through [`apply_waiting`], the same code the person's own
 //!   apply uses, and records `answered_via: ai_tool` in history.
 //!
+//! A third, `POST /api/rules/personal/ai-tool/undo` ([`undo`]), takes back one
+//! change an AI tool made, for the Undo on Wenlan's card in that tool.
+//!
 //! Why this is safe:
 //!
 //! - Two kinds of plan are relayed ([`relayable`]). Wenlan's own page-move
@@ -56,7 +59,10 @@ use std::net::SocketAddr;
 use axum::extract::connect_info::ConnectInfo;
 use axum::Extension;
 use sha2::{Digest, Sha256};
-use wenlan_types::personal_rules::{AiToolAnswerSource, ShownRuleLine};
+use wenlan_core::rule_auto::{AutoState, AutoTarget};
+use wenlan_types::personal_rules::{
+    AiToolAnswerSource, AiToolUndoReply, AiToolUndoRequest, ShownRuleLine,
+};
 
 use super::*;
 
@@ -110,6 +116,10 @@ pub(crate) struct WaitingQuery {
     /// An older client refuses the unknown `proposed_by` field.
     #[serde(default)]
     pub(super) with_proposer: bool,
+    /// Also list each waiting change the question can't show, with no text:
+    /// the AI tool says it waits and the person answers it in Wenlan.
+    #[serde(default)]
+    pub(super) with_unshown: bool,
 }
 
 pub(crate) async fn waiting(
@@ -128,11 +138,17 @@ pub(crate) async fn waiting(
     if let Err(error) = merge_preview(&state).await {
         tracing::debug!(%error, "Page-rule move preview is unavailable");
     }
-    tokio::task::spawn_blocking(|| relayable_plans(&pages_setup()?))
-        .await
-        .map_err(|error| ServerError::Internal(error.to_string()))?
-        .map(|plans| Json(for_caller(plans, &query)))
-        .map_err(server_error)
+    tokio::task::spawn_blocking(move || {
+        let setup = pages_setup()?;
+        let mut listed = for_caller(relayable_plans(&setup)?, &query);
+        if query.with_unshown {
+            listed.extend(unshown_plans(&setup)?);
+        }
+        anyhow::Ok(Json(listed))
+    })
+    .await
+    .map_err(|error| ServerError::Internal(error.to_string()))?
+    .map_err(server_error)
 }
 
 pub(crate) async fn answer(
@@ -180,6 +196,94 @@ pub(crate) async fn answer(
                 summary: version.summary,
             })
         })
+}
+
+/// Undo on Wenlan's card in the AI tool. `wenlan-mcp` calls this only with a
+/// key it put on the card, spent by the person's press. It takes back only
+/// what an AI tool changed, and only while nothing changed it since. As for a
+/// relayed yes, a program that writes the AI-tool marker itself could call it.
+pub(crate) async fn undo(
+    State(state): State<SharedState>,
+    peer: Peer,
+    headers: HeaderMap,
+    Json(request): Json<AiToolUndoRequest>,
+) -> Result<Json<AiToolUndoReply>, ServerError> {
+    require_ai_tool(
+        &headers,
+        peer_address(peer),
+        crate::security::bind_scope_from_env(),
+    )?;
+    let _serial = crate::skill_grow::SKILLS_MUTATION_LOCK.lock().await;
+    let generated = tool_lines_within(&state, LIBRARY_WAIT).await?;
+    tokio::task::spawn_blocking(move || {
+        let setup = rendering_setup().map_err(server_error)?;
+        let session = RenderSession::new(&setup.binary);
+        setup.undo_from_card(
+            &request,
+            &generated,
+            &|tool, text| setup.render_member_rule(&session, tool, text),
+            &|target, skills| setup.render_skills(&session, target, skills),
+        )
+    })
+    .await
+    .map_err(|error| ServerError::Internal(error.to_string()))??;
+    Ok(Json(AiToolUndoReply { undone: true }))
+}
+
+const CHANGED_SINCE: &str = "This changed again since, so it was left as it is.";
+
+impl Setup {
+    pub(super) fn undo_from_card(
+        &self,
+        request: &AiToolUndoRequest,
+        generated: &crate::skill_grow::ToolFileLines,
+        render: &impl Fn(&str, &str) -> Result<SkillFiles>,
+        render_skills: &impl Fn(&str, &crate::rulesync_routes::SkillPackages) -> Result<SkillFiles>,
+    ) -> Result<(), ServerError> {
+        let undone = match request {
+            AiToolUndoRequest::RuleChange { code } => {
+                self.ai_change_by_code(code).and_then(|id| match id {
+                    Some(id) => self
+                        .undo_applied_blocking(&id, generated, render)
+                        .map(|_| Some(())),
+                    None => Ok(None),
+                })
+            }
+            AiToolUndoRequest::RuleVersion { id } => {
+                self.undo_answered_blocking(id, generated, render).map(Some)
+            }
+            AiToolUndoRequest::Skill { code } => {
+                crate::rulesync_registry::undo_saved_skill(self, code, render_skills)
+            }
+        };
+        match undone {
+            Ok(Some(())) => Ok(()),
+            Ok(None) => Err(ServerError::Conflict(CHANGED_SINCE.into())),
+            // The undos behind the Rules and Skills pages say it in words.
+            Err(error)
+                if [" changed again after this", " since, so "]
+                    .iter()
+                    .any(|words| format!("{error:#}").contains(words)) =>
+            {
+                Err(ServerError::Conflict(CHANGED_SINCE.into()))
+            }
+            Err(error) => Err(server_error(error)),
+        }
+    }
+
+    /// The change an AI tool made that still stands under `code`.
+    fn ai_change_by_code(&self, code: &str) -> Result<Option<String>> {
+        let manifest = self.load_if_present()?.unwrap_or_else(empty_manifest);
+        Ok(manifest
+            .auto_changes
+            .iter()
+            .find(|change| {
+                matches!(change.target, AutoTarget::AiRules { .. })
+                    && change.state == AutoState::Applied
+                    && wenlan_types::undo::undo_code("rules", &change.id, 0) == code
+            })
+            .map(|change| change.id.clone()))
+    }
 }
 
 pub(crate) fn peer_address(peer: Peer) -> Option<SocketAddr> {
@@ -248,6 +352,11 @@ fn relayable(held: &HeldPlan) -> Option<(AiToolPlanKind, usize)> {
     // line, must fit in one question box.
     let mut text = 0;
     for change in &plan.changes {
+        // Alone in a plan, this has its own two-line question; its rule's
+        // lines all stay and are not in it.
+        if plan.changes.len() == 1 && change.only_reaches_more_tools() {
+            continue;
+        }
         let lines = change.shown_lines()?;
         if !lines.iter().any(ShownRuleLine::is_change) {
             return None;
@@ -317,6 +426,29 @@ pub(super) fn for_caller(
             plan
         })
         .collect()
+}
+
+/// The waiting changes the person answers in Wenlan only, as an id and an
+/// expiry: no text, and no fingerprint an answer could name.
+pub(super) fn unshown_plans(setup: &Setup) -> Result<Vec<AiToolWaitingPlan>> {
+    let _guard = PLANS_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let (plans, _) = load_plans(setup)?;
+    Ok(plans
+        .values()
+        .filter(|held| relayable(held).is_none())
+        .map(|held| AiToolWaitingPlan {
+            id: held.response.id.clone(),
+            expires_at: held.response.expires_at,
+            rule_count: held.response.changes.len(),
+            tools: Vec::new(),
+            fingerprint: String::new(),
+            kind: AiToolPlanKind::Change,
+            changes: Vec::new(),
+            skipped_tools: Vec::new(),
+            also_does: Vec::new(),
+            proposed_by: None,
+        })
+        .collect())
 }
 
 pub(super) fn relayable_plans(setup: &Setup) -> Result<Vec<AiToolWaitingPlan>> {

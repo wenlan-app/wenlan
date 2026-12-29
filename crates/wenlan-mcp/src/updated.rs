@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::future::Future;
 
-use rmcp::model::{CallToolResult, ContentBlock, InitializeRequestParams, Meta, Resource, Tool};
+use rmcp::model::{CallToolResult, InitializeRequestParams, Meta, Resource, Tool};
 use rmcp::ErrorData as McpError;
 use serde::Serialize;
 use serde_json::Value;
@@ -31,12 +31,26 @@ pub const UPDATED_CARD_TOOL_NAMES: &[&str] = &[
     "save_skill",
     "propose_personal_rules",
     "capture",
+    "save_source",
+    "forget",
+    "rename_page",
+    "restore_page_version",
+    "delete_page",
+    "move_page",
+    "set_page_space",
+    "create_folder",
+    "rename_folder",
+    "delete_folder",
     crate::plan_answer::ASK_TOOL_NAME,
 ];
 
-/// Tools only the card calls, never the model: the card's own button.
+/// Tools only the card calls, never the model: the card's own buttons and link.
 /// Listed with `ui.visibility: ["app"]` and no card of their own.
-pub const APP_ONLY_TOOL_NAMES: &[&str] = &[crate::plan_answer::CARD_ANSWER_TOOL_NAME];
+pub const APP_ONLY_TOOL_NAMES: &[&str] = &[
+    crate::plan_answer::CARD_ANSWER_TOOL_NAME,
+    crate::card_click::CARD_CLICK_TOOL_NAME,
+    crate::card_click::CARD_UNDO_TOOL_NAME,
+];
 
 /// What a write tool learned about its own change, noted from inside its
 /// impl where the typed daemon response is at hand, so the card never
@@ -48,14 +62,63 @@ pub enum CardNote {
         title: Option<String>,
         change: wenlan_types::SavedPageChange,
         space: Option<String>,
-        /// The version this change wrote, when an undo of it exists.
+        /// The version this change wrote.
         version: Option<i64>,
+        /// Changes to the person's own sentences: waiting for them, dropped.
+        held: (usize, usize),
+    },
+    /// An error that leaves open whether the change was made.
+    Unsure,
+    Renamed {
+        title: String,
+        version: i64,
+        /// Locked pages whose link to this one waits for the person.
+        links_waiting: u32,
     },
     Memory {
         gated: bool,
         source_id: String,
         space: Option<String>,
         updated: bool,
+        /// The same text was saved before, and that copy was kept.
+        existed: bool,
+    },
+    MovedToSpace {
+        space: Option<String>,
+        version: i64,
+    },
+    MovedToFolder {
+        folder: String,
+        /// Where the page's file is now and the folder it came from.
+        storage_path: String,
+        back_to: String,
+    },
+    PutBack {
+        version: Option<i64>,
+        /// The whole change waits for the person.
+        waits: bool,
+        /// Asked for in the person's own words.
+        persons: bool,
+        held: (usize, usize),
+    },
+    FolderCreated {
+        path: String,
+    },
+    FolderRenamed {
+        path: String,
+    },
+    /// Refused partway: pages already archived stay so.
+    FolderHalfDeleted,
+    FolderDeleted {
+        archived: usize,
+    },
+    Archived {
+        version: i64,
+    },
+    /// Refused, since the page may hold the person's work.
+    NotArchived,
+    Forgotten {
+        version: Option<i64>,
     },
 }
 
@@ -108,7 +171,9 @@ pub fn updated_card_resource() -> Resource {
     Resource::new(UPDATED_CARD_URI, UPDATED_CARD_NAME).with_mime_type(MCP_APP_MIME_TYPE)
 }
 
-pub fn attach_card_meta(mut tool: Tool) -> Tool {
+/// `one_card`: the tools that change something leave the card to the one call
+/// that shows them all.
+pub fn attach_card_meta(mut tool: Tool, one_card: bool) -> Tool {
     if APP_ONLY_TOOL_NAMES.contains(&tool.name.as_ref()) {
         let meta = tool.meta.get_or_insert_with(Meta::new);
         meta.0.insert(
@@ -119,7 +184,16 @@ pub fn attach_card_meta(mut tool: Tool) -> Tool {
             .insert("openai/widgetAccessible".to_string(), Value::Bool(true));
         return tool;
     }
-    if !UPDATED_CARD_TOOL_NAMES.contains(&tool.name.as_ref()) {
+    let name = tool.name.as_ref();
+    let shows_all = name == crate::tools::message_card::SHOW_CHANGES_TOOL_NAME;
+    let has_card = if one_card {
+        // Claude Code asks what waits in its own question box, which left a
+        // frame with nothing in it.
+        shows_all
+    } else {
+        UPDATED_CARD_TOOL_NAMES.contains(&name)
+    };
+    if !has_card {
         return tool;
     }
     let meta = tool.meta.get_or_insert_with(Meta::new);
@@ -132,6 +206,11 @@ pub fn attach_card_meta(mut tool: Tool) -> Tool {
         "openai/outputTemplate".to_string(),
         Value::String(UPDATED_CARD_URI.to_string()),
     );
+    if shows_all {
+        // Claude Code would otherwise make the AI search for it first.
+        meta.0
+            .insert("anthropic/alwaysLoad".to_string(), Value::Bool(true));
+    }
     tool
 }
 
@@ -293,6 +372,7 @@ pub fn attach_waiting_plan(
 ) -> Result<(), McpError> {
     let card = UpdatedCard {
         count: 0,
+        headline: None,
         items: Vec::new(),
         waiting_plan: Some(question),
     };
@@ -308,7 +388,8 @@ pub fn attach_waiting_plan(
     Ok(())
 }
 
-pub fn attach_updated(result: &mut CallToolResult, card: &UpdatedCard) -> Result<(), McpError> {
+/// The card for this result.
+pub fn attach_card(result: &mut CallToolResult, card: &UpdatedCard) -> Result<(), McpError> {
     let updated_value = serde_json::to_value(card)
         .map_err(|err| McpError::internal_error(err.to_string(), None))?;
     // A tool that already returns structured output carries the card in it.
@@ -322,10 +403,28 @@ pub fn attach_updated(result: &mut CallToolResult, card: &UpdatedCard) -> Result
         .meta
         .get_or_insert_with(Default::default)
         .insert(UPDATED_RESULT_META_KEY.to_string(), updated_value);
-    result
-        .content
-        .push(ContentBlock::text(format_updated_text(card)));
     Ok(())
+}
+
+/// A tool that has a card gets a frame in the chat for every call, so one that
+/// has nothing to show says so. The offer to sync rules asks in its own way.
+pub fn fill_empty_card(tool: &str, result: &mut CallToolResult) {
+    let filled = result
+        .meta
+        .as_ref()
+        .is_some_and(|meta| meta.0.contains_key(UPDATED_RESULT_META_KEY));
+    if filled
+        || !UPDATED_CARD_TOOL_NAMES.contains(&tool)
+        || tool == crate::plan_answer::ASK_TOOL_NAME
+    {
+        return;
+    }
+    if let Ok(card) = serde_json::to_value(UpdatedCard::nothing()) {
+        result
+            .meta
+            .get_or_insert_with(Default::default)
+            .insert(UPDATED_RESULT_META_KEY.to_string(), card);
+    }
 }
 
 #[cfg(test)]

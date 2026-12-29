@@ -242,6 +242,7 @@ pub async fn global_routes_enforce_scope_contracts() {
         ("/api/memory/stats", "/api/memory/stats"),
         ("/api/spaces", "/api/spaces"),
         ("/api/spaces/default", "/api/spaces/default"),
+        ("/api/sidebar/order", "/api/sidebar/order"),
         ("/api/profile/narrative", "/api/profile/narrative"),
         ("/api/knowledge/count", "/api/knowledge/count"),
         ("/api/onboarding/milestones", "/api/onboarding/milestones"),
@@ -698,6 +699,12 @@ pub async fn global_routes_enforce_scope_contracts() {
             "/api/rules/personal/ai-tool/answer",
             "/api/rules/personal/ai-tool/answer",
             Some(serde_json::json!({"plan_id":"missing","fingerprint":"missing"})),
+        ),
+        (
+            Method::Post,
+            "/api/rules/personal/ai-tool/undo",
+            "/api/rules/personal/ai-tool/undo",
+            Some(serde_json::json!({"kind":"skill","code":"missing"})),
         ),
         (
             Method::Get,

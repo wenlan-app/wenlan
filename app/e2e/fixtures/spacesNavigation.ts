@@ -30,7 +30,7 @@ export type SpacesNavigationFixture = {
 
 const NOW_SECONDS = 1_783_728_000;
 
-function makePage(
+export function makePage(
   id: string,
   title: string,
   lastModified: string,

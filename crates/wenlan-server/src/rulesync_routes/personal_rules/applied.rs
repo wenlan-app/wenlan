@@ -21,6 +21,7 @@ use wenlan_core::rule_auto::{
     self, AutoCaller, AutoChange, AutoLine, AutoOp, AutoState, AutoTarget,
 };
 use wenlan_core::rule_evidence::{Evidence, SentenceReads};
+use wenlan_core::rulesync_personal::ReadWhenNeeded;
 use wenlan_types::personal_rules::line_diff;
 use wenlan_types::rulesync::{
     AppliedChangeFrom, AppliedChangeKind, AppliedChangeLine, AppliedChangeUndone, AppliedChanges,
@@ -1022,6 +1023,18 @@ impl AiPlanOutcome {
     }
 }
 
+fn layer_text(master: &PersonalMaster, layer: &PersonalRuleLayer) -> String {
+    match layer {
+        PersonalRuleLayer::Shared => master.shared.clone(),
+        PersonalRuleLayer::Tool { tool } => master.overlays.get(tool).cloned().unwrap_or_default(),
+        PersonalRuleLayer::ReadWhenNeeded { name } => master
+            .read_when_needed
+            .get(name)
+            .map(ReadWhenNeeded::document)
+            .unwrap_or_default(),
+    }
+}
+
 /// A hash of the texts a plan would leave, so a change the person undid is
 /// not applied again.
 pub(super) fn ai_change_hash(plan: &PersonalRulePlan) -> String {
@@ -1072,6 +1085,30 @@ fn turns_other_rules(plan: &PersonalRulePlan) -> bool {
     })
 }
 
+/// Whether a read-when-needed rule kept to some AI tools would reach more of
+/// them: its `Only:` line goes, names another tool, or became plain text. Who
+/// a rule is for is the person's to say. A text that cannot be read counts.
+fn reaches_more_tools(plan: &PersonalRulePlan) -> bool {
+    plan.changes.iter().any(|change| {
+        if !matches!(change.layer, PersonalRuleLayer::ReadWhenNeeded { .. })
+            || change.before.is_empty()
+            || change.after.is_empty()
+        {
+            return false;
+        }
+        match (
+            ReadWhenNeeded::parse_document(&change.before),
+            ReadWhenNeeded::parse_document(&change.after),
+        ) {
+            (Ok(before), Ok(after)) => {
+                !before.only.is_empty()
+                    && (after.only.is_empty() || !after.only.is_subset(&before.only))
+            }
+            _ => true,
+        }
+    })
+}
+
 /// Whether a layer keeps none of the lines it had: most likely an AI tool that
 /// sent only its new rule instead of the whole text.
 fn keeps_nothing(plan: &PersonalRulePlan) -> bool {
@@ -1080,6 +1117,15 @@ fn keeps_nothing(plan: &PersonalRulePlan) -> bool {
         let gone = line_diff(&change.before, &change.after).removed.len();
         gone > 0 && gone == had.count()
     })
+}
+
+/// The most lines one kept change may hold (`validate_personal_metadata`).
+pub(super) const MOST_LINES_KEPT: usize = 2_000;
+
+/// What a reader can't see in a line, or what can move a terminal's cursor.
+/// A tab is a plain part of a rule.
+fn hidden(c: char) -> bool {
+    wenlan_core::skill_registry::is_invisible(c) || (c.is_control() && c != '\t')
 }
 
 /// Stands in for the lines of a change that only took lines out, whose words
@@ -1195,6 +1241,11 @@ impl Setup {
                 "a tool's rule file needs a review first.".into(),
             ));
         }
+        if reaches_more_tools(plan) {
+            return Ok(AiPlanOutcome::Waits(
+                "it would give a rule kept to some AI tools to more of them.".into(),
+            ));
+        }
         // A few lines taken out go on, told after with their words and Undo.
         // Many, all a rule had, or lines from pages are the person's to allow.
         let taken_out = plan.lines_taken_out();
@@ -1224,9 +1275,14 @@ impl Setup {
         }
         if put_in_lines(plan)
             .iter()
-            .any(|line| line.chars().any(wenlan_core::skill_registry::is_invisible))
+            .any(|line| line.chars().any(hidden))
         {
             return Ok(AiPlanOutcome::Waits("it holds hidden characters.".into()));
+        }
+        if put_in_lines(plan).len() > MOST_LINES_KEPT {
+            return Ok(AiPlanOutcome::Waits(
+                "it adds more lines than Wenlan can undo.".into(),
+            ));
         }
         let memory = format!("{}{}", rule_auto::AI_RULES_MEMORY, ai_change_hash(plan));
         let _lock = self.lock_quick()?;
@@ -1290,6 +1346,48 @@ impl Setup {
         })
     }
 
+    /// Take back the change a yes in the AI tool's question box made, while
+    /// the rules still read as it left them.
+    pub(super) fn undo_answered_blocking(
+        &self,
+        id: &str,
+        generated: &crate::skill_grow::ToolFileLines,
+        render: &impl Fn(&str, &str) -> Result<SkillFiles>,
+    ) -> Result<()> {
+        let manifest = self.load_if_present()?.unwrap_or_else(empty_manifest);
+        let made = read_version(self, &manifest, id)?;
+        ensure!(
+            made.summary.answered_via == Some(AnsweredVia::AiTool),
+            "Only a change answered in the AI tool is undone from its card."
+        );
+        let master = materialize_confirmed_tool_overrides(&manifest, &self.home);
+        ensure!(
+            restore_edits(&manifest, &made)?
+                .iter()
+                .all(|edit| !edit.remove && layer_text(&master, &edit.layer) == edit.text),
+            "These rules changed again after this, so Undo would also lose those changes."
+        );
+        let previous = manifest
+            .personal_rule_history
+            .iter()
+            .position(|known| known == id)
+            .and_then(|at| manifest.personal_rule_history.get(at.checked_sub(1)?))
+            .context("There is no earlier version of the rules to put back.")?;
+        let version = read_version(self, &manifest, previous)?;
+        let edits = restore_edits(&manifest, &version)?;
+        let plan = build_plan_with_render(
+            self,
+            edits,
+            generated,
+            None,
+            Some(version),
+            AlsoQuery { with_also: true },
+            render,
+        )?;
+        self.apply_plan_answered(&plan.id, None, generated, None, Answer::default(), render)?;
+        Ok(())
+    }
+
     /// Undo an AI tool's change: put back each layer it rewrote, while that
     /// layer still reads as the change left it. A layer the person or another
     /// change rewrote since is not touched, and then nothing is put back.
@@ -1311,20 +1409,9 @@ impl Setup {
             "That change was already undone."
         );
         let master = materialize_confirmed_tool_overrides(&manifest, &self.home);
-        let now_text = |layer: &PersonalRuleLayer| match layer {
-            PersonalRuleLayer::Shared => master.shared.clone(),
-            PersonalRuleLayer::Tool { tool } => {
-                master.overlays.get(tool).cloned().unwrap_or_default()
-            }
-            PersonalRuleLayer::ReadWhenNeeded { name } => master
-                .read_when_needed
-                .get(name)
-                .map(ReadWhenNeeded::document)
-                .unwrap_or_default(),
-        };
         let mut edits = Vec::new();
         for item in layers {
-            let now = now_text(&item.layer);
+            let now = layer_text(&master, &item.layer);
             if now == item.after {
                 edits.push(PersonalRuleEdit {
                     layer: item.layer.clone(),

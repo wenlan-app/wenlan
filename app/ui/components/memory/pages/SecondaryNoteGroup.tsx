@@ -40,6 +40,7 @@ export interface SecondaryNoteGroupHandle {
   reorder: (key: string, beforeKey: string | null) => void;
   move: (key: string, beforeKey: string | null) => Promise<void>;
   removePage: (pageId: string) => void;
+  renamePage: (pageId: string, title: string) => void;
   /** Archive a page this group shows, through its editor. "not-open" when it shows something else. */
   archiveOpenPage: (pageId: string) => Promise<"handled" | "busy" | "not-open">;
 }
@@ -218,6 +219,7 @@ export const SecondaryNoteGroup = forwardRef<SecondaryNoteGroupHandle, Props>(fu
     reorder: (key, beforeKey) => updateTabs(reorderNoteTab(tabsRef.current, key, beforeKey)),
     move: async (key, beforeKey) => { const tab = tabsRef.current.find(item => item.key === key); if (tab) await transfer(tab, beforeKey); },
     removePage,
+    renamePage: (pageId, title) => updateTabs(tabsRef.current.map(tab => tab.view.kind === "page" && tab.view.pageId === pageId ? { ...tab, title } : tab)),
     archiveOpenPage: async pageId => {
       if (viewRef.current?.kind !== "page" || viewRef.current.pageId !== pageId) return "not-open";
       const owner = pageArchive.current;
