@@ -47,6 +47,19 @@ pub(super) struct SentEdit<Content = Vec<u8>> {
     /// text, and Undo gives each of `tools` its own copy back.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub twin: bool,
+    /// With `twin`: the exact copy each of `tools` had, for Undo. Empty in a
+    /// record from before each tool's was kept; `before` is then every tool's.
+    #[serde(default = "BTreeMap::new", skip_serializing_if = "BTreeMap::is_empty")]
+    pub own: BTreeMap<SavedSkillTool, OwnText<Content>>,
+}
+
+/// One tool's copy of a skill as it was.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(bound(deserialize = "Content: Deserialize<'de>"))]
+pub(super) struct OwnText<Content = Vec<u8>> {
+    pub folder: PathBuf,
+    pub files: BTreeMap<PathBuf, Content>,
+    pub modes: SkillModes,
 }
 
 /// An AI tool's save of a skill Wenlan sent on by itself (UX-SKILL-50). One
@@ -653,6 +666,7 @@ fn send(
             after_modes,
             at,
             twin: false,
+            own: BTreeMap::new(),
         });
     }
     let token = prepared.preview.token.clone();
@@ -669,8 +683,8 @@ fn send(
 /// Copies of one skill that tools keep as their own differ (UX-SKILL-53):
 /// the newest is used in every tool that holds the skill, the Rules page
 /// says so once, and Undo gives each tool its own copy back. It stays a
-/// question when the copies could run something, the older copies differ
-/// from each other, or a tool would get a file it did not have.
+/// question when the copies could run something, two tools changed the skill
+/// differently, or a tool would get a file it did not have.
 fn use_the_newest(
     setup: &Setup,
     card: &str,
@@ -696,19 +710,46 @@ fn use_the_newest(
         bail!("not copies of one skill");
     };
     let name = draft.name.clone();
+    ensure!(!twin.asks, "the person says which text every tool gets");
     ensure!(
         draft.web.is_none() && !store.state.review_holds.contains_key(&name),
         "this skill is under review"
     );
+    // An AI tool's different version of it waits too: the person picks.
+    ensure!(
+        !store
+            .state
+            .proposals
+            .values()
+            .chain(store.state.parked.values())
+            .any(|other| other.name == name && matches!(other.source, Candidate::Agent { .. })),
+        "another suggestion for this skill is waiting"
+    );
     let after = snapshot.files();
     let after_modes = snapshot.modes();
+    let one_edit = twin.one_edit;
     let differing: BTreeSet<&Path> = twin
         .copies
         .iter()
         .filter(|copy| copy.differs)
         .map(|copy| copy.folder.as_path())
         .collect();
-    let older: Vec<ManagedSkill> = twin::unchanged_copies(&setup.home, twin)?
+    let copies = twin::unchanged_copies(&setup.home, twin)?;
+    // Every copy that is not already the newest byte for byte is rewritten,
+    // so Undo keeps each as it was.
+    let own: BTreeMap<SavedSkillTool, OwnText> = copies
+        .iter()
+        .filter(|(_, copy)| copy.files() != after)
+        .map(|(folder, copy)| {
+            let own = OwnText {
+                folder: folder.clone(),
+                files: copy.files(),
+                modes: copy.modes(),
+            };
+            (copy.tool, own)
+        })
+        .collect();
+    let older: Vec<ManagedSkill> = copies
         .into_iter()
         .filter(|(folder, _)| differing.contains(folder.as_path()))
         .map(|(_, copy)| copy)
@@ -716,9 +757,10 @@ fn use_the_newest(
     let first = older.first().context("no copy differs")?;
     let (before, before_modes) = (first.files(), first.modes());
     ensure!(
-        older
-            .iter()
-            .all(|copy| copy.files() == before && copy.modes() == before_modes),
+        one_edit
+            || older
+                .iter()
+                .all(|copy| copy.files() == before && copy.modes() == before_modes),
         "the older copies differ from each other"
     );
     let runs = |files: &BTreeMap<PathBuf, Vec<u8>>, modes: &SkillModes| {
@@ -729,11 +771,14 @@ fn use_the_newest(
     };
     ensure!(
         !runs(&after, &after_modes)
-            && !runs(&before, &before_modes)
-            && !crate::rulesync_routes::skill_text_adds_a_command(&before, &after),
+            && older.iter().all(|copy| {
+                let files = copy.files();
+                !runs(&files, &copy.modes())
+                    && !crate::rulesync_routes::skill_text_adds_a_command(&files, &after)
+            }),
         "a copy can run something"
     );
-    let tools: Vec<SavedSkillTool> = older.iter().map(|copy| copy.tool).collect();
+    let tools: Vec<SavedSkillTool> = own.keys().copied().collect();
     let prepared = prepare_skill_review(setup, &mut store, card, None, |_| Ok(()), &render, None)?;
     ensure!(
         prepared.preview.blocked.is_empty() && prepared.preview.cleared_overrides.is_empty(),
@@ -761,6 +806,7 @@ fn use_the_newest(
         after_modes,
         at,
         twin: true,
+        own,
     });
     let token = prepared.preview.token.clone();
     let result = accept_skill_review(setup, store, prepared, Some(&token))
@@ -789,11 +835,17 @@ fn undo_newest(
         "The skill changed since, so {NOT_UNDOABLE}"
     );
     for &tool in &sent.tools {
+        let (files, modes) = sent
+            .own
+            .get(&tool)
+            .map_or((&sent.before, &sent.before_modes), |own| {
+                (&own.files, &own.modes)
+            });
         store.state.keep(
             &sent.name,
             SavedSkillScope::Tool { tool },
-            sent.before.clone(),
-            sent.before_modes.clone(),
+            files.clone(),
+            modes.clone(),
         );
     }
     let sources = rulesync_personal::PERSONAL_TARGETS
@@ -806,12 +858,23 @@ fn undo_newest(
             )
         })
         .collect();
-    let delivery = setup.plan_skill_review(
+    let mut delivery = setup.plan_skill_review(
         &sources,
         &store.state.approved_local,
         &BTreeSet::new(),
         render,
     )?;
+    delivery.write_exactly(
+        &sent
+            .own
+            .values()
+            .flat_map(|own| {
+                let file =
+                    |(path, bytes): (&PathBuf, &Vec<u8>)| (own.folder.join(path), bytes.clone());
+                own.files.iter().map(file)
+            })
+            .collect(),
+    );
     ensure!(
         delivery.report.blocked.is_empty(),
         "A tool changed its copy since, so {NOT_UNDOABLE} ({})",
@@ -827,6 +890,13 @@ fn undo_newest(
             .mark_reviewed(&sent.name, SavedSkillScope::Tool { tool }, BTreeSet::new());
     }
     setup.apply_skill_review(delivery)?;
+    // Each copy is the person's again, down to how its header is laid out.
+    let home = SkillHome::open(&setup.home)?;
+    for (&tool, own) in &sent.own {
+        if let Some(copy) = home.package(&own.folder, tool)? {
+            store.state.approved_local.insert(own.folder.clone(), copy);
+        }
+    }
     store.save()?;
     Ok(SkillUpdateTaken {
         name: sent.name,

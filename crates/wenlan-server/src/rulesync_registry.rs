@@ -18,8 +18,8 @@ pub(crate) use saved_skills::require_personal_scope;
 #[cfg(test)]
 pub(crate) use saved_skills::{
     accept_only_tool_proposal, flow_agent_save_where, hold_for_test, ignore_for_test,
-    keep_for_test, propose_for_test, review_and_settle, review_only_tool_proposal, send_for_test,
-    stack_for_test, unfold_same_for_test,
+    keep_for_test, leave_out_for_test, propose_for_test, review_and_settle,
+    review_only_tool_proposal, send_for_test, stack_for_test, unfold_same_for_test,
 };
 pub(crate) use saved_skills::{
     accept_skill_review, authored_rows, check_skill_format, clear_delivery_state,
@@ -31,7 +31,7 @@ pub(crate) use saved_skills::{
     released_skill_folders, remove_saved_source, removed_by_hand_folders, removed_by_hand_times,
     retained_new_skill_folders, saved_skill_deliveries, settle_new_tool_skill, share_tool_skills,
     skill_proposal_ids, take_back_kept_copies, withdraw_ai_skills, ApprovedSkills, ManagedSkill,
-    NewToolSkill, SavedSkillDeliveries, SkillHome, SkillModes, SkillStore, WebSkillBase,
+    NewToolSkill, SavedSkillDeliveries, SkillHome, SkillModes, SkillStore, TakenIn, WebSkillBase,
     WebSkillCheck,
 };
 #[cfg(test)]
