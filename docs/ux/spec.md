@@ -872,7 +872,15 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   not go through, a notice stays in view above the text, says why, and saving
   is tried again; it goes away once the text is saved. When the page changed
   elsewhere, "Save mine" keeps your text and the other version stays in the
-  page's history. Tests: `pageAutosave.test.ts`, `PageDetail.test.tsx`.
+  page's history. When you and an AI tool changed different paragraphs, both
+  changes stay without a question; the same paragraph still asks (proposed by
+  an agent, 2026-12-29, not yet settled by the maintainer). Tests: `pageAutosave.test.ts`, `PageDetail.test.tsx`.
+- **UX-SAVE-3** `shipped` When a name typed in a page's title field is
+  refused, it says why and keeps the cursor there, with what you typed;
+  Escape puts the old name back. A name changed in the page's own first
+  heading is refused with a message on the page. Proposed by an agent
+  (2026-12-29), not yet settled by the maintainer. Test
+  `UX-SAVE-3 keeps the caret in the title after a refused rename, so Escape only cancels it`.
 - **UX-VIEW-3** `shipped` The first screen is only for people; the details for
   AI are one collapsed section.
   原文：第一屏只有給人看的，給 AI 的細節是一個收起來的展開。
@@ -4861,13 +4869,19 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   returns that skill's SKILL.md and file list; naming a file returns that file.
   The list holds the person's own skills, the ones they saved, and skills from
   skills.sh that passed every check; one name shows once, the person's own
-  first. A skill that has not passed its checks, or holds a key or password,
-  is never listed. Only text files of at most 64 KiB that cannot run are
-  returned; a script is listed by name only. Reading changes nothing. A
+  first. The text is the one Wenlan gives the person's tools, also when a skill was
+  brought in from a tool and changed in Wenlan since: an AI tool that edits what
+  it read does not put older words back. After a restore it is the text the skill was
+  brought in with, until the tools get the saved one again. A skill that has not
+  passed its checks, or holds a key or password, is never listed. Only text files of
+  at most 64 KiB that cannot run are returned to an AI tool (the person opens longer
+  ones, UX-SKILL-42); a script is listed by name only. Reading changes nothing. A
   teammate's AI tool, a web connection limited to one Space and the query-only
   connection never see or reach them. The web app is told to read the skill that
   fits before a task; its first read names them all (UX-HAND-14).
   Tests `ux_skill_35_the_owners_web_ai_app_lists_and_reads_held_skills`,
+  `ux_skill_35_a_skill_is_read_with_the_words_the_tools_have`,
+  `ux_skill_35_only_a_restore_sets_the_saved_copy_aside`,
   `ux_skill_35_other_remote_connections_never_read_held_skills`,
   `read_skill_is_listed_over_local_stdio_in_standard_daily_and_plugin`,
   `skills are read only through a whole-library write grant` (relay), and the
@@ -5378,7 +5392,13 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   and shared to every tool instead of removing it", Qi-Xuan, 2026-12-26).
   原文：從共用技能資料夾移除前，先說清楚資料夾和會受影響的工具。
   A tab whose skill is no longer held (removed, renamed) says so in one line
-  with a way back to the list, never a blank tab. At 400px no line is cut or scrolls sideways, also
+  with a way back to the list, never a blank tab. The person opens a skill
+  whose text is up to 1 MB, also one longer than an AI tool is given
+  (UX-SKILL-35); one longer than that says it is too long to show, that the
+  tools still have it, and which file to open. Waiting cards check what they
+  change side by side: checking a card renders its skill for every tool in
+  one run, or one per version of its source where tools need different ones.
+  At 400px no line is cut or scrolls sideways, also
   after the window narrows: a line too long for one line takes its shorter
   wording or wraps, and is never cut mid-word without "…".
   Qi-Xuan approved the Skills page sketch, 2026-12-02.
@@ -6033,6 +6053,12 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
   `ux_cloud_5_connect_or_ask_then_it_just_works`.
   原文：「if you ask users to do this, to pay something, imagine like I'm pissed off to do that. You should think about the user experiences.」（2026-12-29; the agents read "pay" as "paste"）
   「Yes, something like, I don't know, when I set things up through the connectors, or, or some places that when I told them they could have done it … easy accessible and easy to use, and don't need to worry too much about it. It just worked. That's ideal UX.」（2026-12-29）
+- **UX-CLOUD-6** `shipped` A person who starts from the AI tool may not have
+  Wenlan yet: a directory lists it, they press Connect, and the sign-in page is
+  the first thing of ours they see. That page says Wenlan is a free app, links to
+  it, and says to connect again from the same tool afterwards. Proposed by the
+  agents, not yet confirmed by Qi-Xuan.
+  Test: `relay/tests/pairing-page.test.ts` ("UX-CLOUD-6").
 
 ## Your library from anywhere
 

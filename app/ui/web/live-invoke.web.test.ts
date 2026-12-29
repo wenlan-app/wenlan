@@ -43,6 +43,23 @@ describe("production browser adapter", () => {
     await expect(invoke("attach_bytes_to_page", new Uint8Array([1]), { headers: { "x-file-name": "x.png" } })).rejects.toThrow("attachment_content_mismatch");
   });
 
+  it("sends typed text in one request that outlives a closing tab, unless it is too big for that", async () => {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    const fetch = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({ ok: true })));
+    vi.stubGlobal("fetch", fetch);
+    const save = (content: string) => liveInvoke("update_page", { id: "p", content, expectedVersion: 1, callerId: "c", operationId: "o" });
+    await expect(save("Last words.")).resolves.toEqual({ outcome: "saved" });
+    await save("字".repeat(30_000));
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/memory/p/update-page", "/api/memory/p/update-page"]);
+    expect(fetch.mock.calls.map(([, init]) => init?.keepalive)).toEqual([true, undefined]);
+
+    // The browser counts every request still on its way, so a second one waits its turn.
+    fetch.mockClear();
+    await Promise.all([save("a".repeat(40_000)), save("b".repeat(40_000))]);
+    await save("c".repeat(40_000));
+    expect(fetch.mock.calls.map(([, init]) => init?.keepalive)).toEqual([true, undefined, true]);
+  });
+
   it("calls the daemon at the same origin", async () => {
     vi.stubGlobal("__WENLAN_WEB__", true);
     const fetch = vi.fn(async () => new Response(JSON.stringify({ background_ai_enabled: true })));
