@@ -456,6 +456,37 @@ async fn ux_ask_8_a_page_that_says_what_its_source_took_back_stays_marked() {
     assert!(after.stale_reason.is_some());
 }
 
+/// A line that rests on two sources, and one of them changed its number.
+#[tokio::test]
+async fn ux_ask_8_a_line_from_two_sources_with_one_old_number_stays_marked() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    save(
+        &db,
+        "fee",
+        "Members pay a $12 fee by card.",
+        "decision",
+        None,
+    )
+    .await;
+    save(&db, "ship", "Orders ship within 30 days.", "decision", None).await;
+    db.age_memories(7200).await;
+    let body = "Members pay a $12 fee by card, and orders ship within 30 days.\n";
+    db.update_page_content("page_a", body, &["fee", "ship"], "re_distill")
+        .await
+        .unwrap();
+    db.update_memory("fee", "Members pay a $15 fee by card.")
+        .await
+        .unwrap();
+    db.age_memories(60).await;
+
+    refresh(&db, NOTHING).await;
+
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert!(after.content.contains("$12"), "{}", after.content);
+    assert!(after.stale_reason.is_some());
+}
+
 /// 2026-12-27, on a real library: seven memories were put on a page, and it was
 /// written anew from its sources. It came out a sixth shorter, without a single
 /// old sentence and without two of its sources.

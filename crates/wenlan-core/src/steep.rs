@@ -616,10 +616,15 @@ async fn cut_from_sources(
         (0..read.len()).filter(|at| cites(&read[*at])).collect()
     };
     // How much of it the sources say now.
+    let near = source_texts(&whole).into_iter().map(|text| text.joined());
+    let near: Vec<_> = near.collect();
     let said_now = |sentence: &wenlan_types::authorship::PageSentence| {
+        if noted.contains_key(&sentence.hash) {
+            return crate::db::source_lines::how_much(&near, &sentence.text);
+        }
         let together: Vec<_> = cited(sentence).iter().map(|at| &texts[*at]).collect();
         let together = (together.len() > 1)
-            .then(|| crate::db::source_lines::say_together(&together, &sentence.text))
+            .then(|| crate::db::source_lines::say_together(together, &sentence.text))
             .flatten();
         let alone = texts.iter().filter_map(|text| text.best(&sentence.text));
         alone.max().max(together)
@@ -1140,7 +1145,7 @@ async fn claim_as(
         let cut = cut_from_sources(db, &page, &sources, &links, removed).await?;
         if !cut.gone.is_empty() {
             note.push_str(&format!(
-                " No source says this in these words any more, so the page is not still \
+                " No source says all of this any more, so the page is not still \
                  accurate:{}\n{CUT_SENTENCE} A heading with nothing left under it goes too.\n",
                 shown(&cut.gone)
             ));
@@ -2477,7 +2482,7 @@ pub async fn commit_saying(
         let cut = cut.gone;
         if !cut.is_empty() {
             return Err(SteepError::Invalid(format!(
-                "not still accurate: no source of the page says this in these words any \
+                "not still accurate: no source of the page says all of this any \
                  more:{}\nRewrite the page. {CUT_SENTENCE}",
                 shown(&cut)
             )));
@@ -2657,7 +2662,7 @@ pub async fn commit_saying(
         kept.retain(|text| after.contains(&bare(text)));
         if !kept.is_empty() {
             return Err(SteepError::Invalid(format!(
-                "the rewrite was not saved: no source of the page says this in these words any \
+                "the rewrite was not saved: no source of the page says all of this any \
                  more:{}\n{CUT_SENTENCE}",
                 shown(&kept)
             )));

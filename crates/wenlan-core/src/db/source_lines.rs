@@ -15,14 +15,55 @@ fn sql(error: libsql::Error) -> WenlanError {
 }
 
 pub(super) fn key(page_id: &str) -> String {
-    format!("page_source_lines:{page_id}")
+    format!("page_said_lines:{page_id}")
 }
 
 /// A source's text, ready to be asked for one line after another.
 pub(crate) struct SourceText {
     lowered: String,
-    /// The words and the numbers of each.
-    passages: Vec<(HashSet<String>, HashSet<String>)>,
+    passages: Vec<Passage>,
+}
+
+/// What one passage, or a line, has.
+#[derive(Default)]
+struct Passage {
+    /// The words that carry it.
+    words: HashSet<String>,
+    /// The short ones, such as "AWS", without the commonest.
+    short: HashSet<String>,
+    numbers: HashSet<String>,
+}
+
+impl Passage {
+    fn new(text: &str) -> Self {
+        Self {
+            words: words(text),
+            short: short_words(text),
+            numbers: numbers(text),
+        }
+    }
+
+    fn join(&mut self, other: &Self) {
+        self.words.extend(other.words.iter().cloned());
+        self.short.extend(other.short.iter().cloned());
+        self.numbers.extend(other.numbers.iter().cloned());
+    }
+
+    fn len(&self) -> usize {
+        self.words.len() + self.short.len()
+    }
+
+    fn shares(&self, line: &Self) -> usize {
+        line.words.intersection(&self.words).count() + line.short.intersection(&self.short).count()
+    }
+
+    /// How many words of the line it has, when it has half of those that carry
+    /// it and every number.
+    fn says(&self, line: &Self) -> Option<usize> {
+        let carry = line.words.intersection(&self.words).count();
+        (carry > 0 && carry * 2 >= line.words.len() && line.numbers.is_subset(&self.numbers))
+            .then(|| self.shares(line))
+    }
 }
 
 impl SourceText {
@@ -30,11 +71,18 @@ impl SourceText {
         let text = text.replace('\r', "");
         Self {
             lowered: one_line(&text),
-            passages: text
-                .split("\n\n")
-                .map(|part| (words(part), numbers(part)))
-                .collect(),
+            passages: text.split("\n\n").map(Passage::new).collect(),
         }
+    }
+
+    /// The same text with each passage read together with the next, so that a
+    /// new blank line takes nothing away.
+    pub(crate) fn joined(mut self) -> Self {
+        for at in 1..self.passages.len() {
+            let (before, after) = self.passages.split_at_mut(at);
+            before[at - 1].join(&after[0]);
+        }
+        self
     }
 
     /// Whether one passage has the line, or half of its words and every number.
@@ -48,17 +96,19 @@ impl SourceText {
         let line = one_line(&crate::authorship::bare(line));
         let line = line.trim_start_matches('#').trim();
         let whole = line.trim_end_matches(['.', '!', '?', ':', ';', ',']);
-        let (words, numbers) = (words(line), numbers(line));
+        let words = Passage::new(line);
         if whole.is_empty() || stands_in(&self.lowered, whole) {
             return Some(words.len());
         }
         let passages = self.passages.iter();
-        passages
-            .filter(|(_, counted)| numbers.is_subset(counted))
-            .map(|(said, _)| words.intersection(said).count())
-            .max()
-            .filter(|count| *count > 0 && count * 2 >= words.len())
+        passages.filter_map(|said| said.says(&words)).max()
     }
+}
+
+/// How much of a line the sources say: one of them, or all together.
+pub(crate) fn how_much(texts: &[SourceText], line: &str) -> Option<usize> {
+    let alone = texts.iter().filter_map(|text| text.best(line)).max();
+    alone.max(say_together(texts, line))
 }
 
 /// Whether `text` has `line`, not as a piece of a longer word or number.
@@ -82,24 +132,21 @@ fn stands_in(text: &str, line: &str) -> bool {
     })
 }
 
-/// The same as [`SourceText::best`] for the sources a line cites together, each
-/// with the passage closest to it.
-pub(crate) fn say_together(texts: &[&SourceText], line: &str) -> Option<usize> {
-    let line = crate::authorship::bare(line);
-    let (words, numbers) = (words(&line), numbers(&line));
-    let (mut said, mut counted) = (HashSet::new(), HashSet::new());
+/// The same as [`SourceText::best`] for several sources together, each with the
+/// passage closest to the line.
+pub(crate) fn say_together<'a>(
+    texts: impl IntoIterator<Item = &'a SourceText>,
+    line: &str,
+) -> Option<usize> {
+    let line = Passage::new(&crate::authorship::bare(line));
+    let mut said = Passage::default();
     for text in texts {
-        let closest = text
-            .passages
-            .iter()
-            .max_by_key(|(has, _)| words.intersection(has).count());
-        if let Some((has, numbers)) = closest {
-            said.extend(words.intersection(has));
-            counted.extend(numbers.iter().cloned());
+        let passages = text.passages.iter();
+        if let Some(closest) = passages.max_by_key(|passage| passage.shares(&line)) {
+            said.join(closest);
         }
     }
-    (!said.is_empty() && said.len() * 2 >= words.len() && numbers.is_subset(&counted))
-        .then_some(said.len())
+    said.says(&line)
 }
 
 /// Whether a line has a word to be found in other words, not only as it is.
@@ -117,6 +164,20 @@ fn numbers(text: &str) -> HashSet<String> {
 fn words(text: &str) -> HashSet<String> {
     let words = crate::faithfulness::content_tokens(text);
     words.into_iter().collect()
+}
+
+fn short_words(text: &str) -> HashSet<String> {
+    const COMMON: [&str; 44] = [
+        "a", "i", "an", "the", "of", "to", "in", "on", "at", "by", "for", "and", "or", "is", "are",
+        "was", "be", "it", "its", "as", "we", "our", "us", "you", "he", "she", "his", "her", "do",
+        "so", "if", "but", "may", "can", "has", "had", "all", "any", "one", "up", "out", "now",
+        "per", "via",
+    ];
+    text.split(|c: char| !c.is_alphanumeric())
+        .map(str::to_lowercase)
+        .filter(|word| word.len() < 4 && word.chars().all(|c| c.is_ascii_alphabetic()))
+        .filter(|word| !word.is_empty() && !COMMON.contains(&word.as_str()))
+        .collect()
 }
 
 fn one_line(text: &str) -> String {
@@ -144,7 +205,7 @@ pub(super) async fn note_lines_on(
     let noted: BTreeMap<String, usize> = metadata_json::load(conn, &key, sql)
         .await?
         .unwrap_or_default();
-    // Only this page's own sources: one change can name many.
+    // All of this page's own sources: a line can rest on two of them.
     let mut rows = conn
         .query(
             "WITH linked(id) AS (
@@ -167,7 +228,9 @@ pub(super) async fn note_lines_on(
         own.push((row.get(0).map_err(sql)?, row.get(1).map_err(sql)?));
     }
     drop(rows);
-    own.retain(|one| sources.contains(one));
+    if !own.iter().any(|one| sources.contains(one)) {
+        return Ok(());
+    }
     let mut texts = Vec::new();
     for (source, source_id) in &own {
         let mut rows = conn
@@ -189,7 +252,7 @@ pub(super) async fn note_lines_on(
     let now: BTreeMap<String, usize> = units
         .into_iter()
         .filter_map(|unit| {
-            let now = texts.iter().filter_map(|text| text.best(&unit.text)).max();
+            let now = how_much(&texts, &unit.text);
             let most = noted.get(&unit.hash).copied().max(now)?;
             Some((unit.hash, most))
         })
@@ -249,7 +312,19 @@ mod tests {
         let two = SourceText::new("Orders ship within 30 days.");
         let line = "Members pay a $12 fee by card, and orders ship within 30 days [1][2].";
         assert!(!one.says(line) && !two.says(line));
-        assert_eq!(say_together(&[&one, &two], line), Some(6));
-        assert_eq!(say_together(&[&one, &two], &line.replace("30", "90")), None);
+        // Short words count, and a new blank line takes nothing away.
+        let line = "Billing jobs run every night on AWS.";
+        let aws = SourceText::new("The billing jobs run on AWS every night.");
+        let gcp = SourceText::new("The billing jobs run on GCP every night.");
+        assert!(gcp.best(line) < aws.best(line));
+        let line = "Billing charges members by card nightly and sends receipts.";
+        let text = "Billing runs nightly. It charges members by card and sends receipts.";
+        let split = text.replace(". It", ".\n\nIt");
+        let before = SourceText::new(text).best(line);
+        assert!(before.is_some());
+        assert_eq!(SourceText::new(&split).joined().best(line), before);
+        let line = "Members pay a $12 fee by card, and orders ship within 30 days [1][2].";
+        assert_eq!(say_together([&one, &two], line), Some(8));
+        assert_eq!(say_together([&one, &two], &line.replace("30", "90")), None);
     }
 }

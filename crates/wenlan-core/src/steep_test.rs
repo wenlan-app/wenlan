@@ -1839,7 +1839,7 @@ async fn ux_ask_8_each_line_of_what_went_is_named_and_no_other() {
             kettle.to_string(),
             "Retention: 30 days".to_string(),
             Some("Retention: 90 days".to_string()),
-            vec!["No source says this", "30 days"],
+            vec!["No source says all of this", "30 days"],
             vec!["Pebble"],
         ),
         // The new number starts with the old one.
@@ -1848,7 +1848,7 @@ async fn ux_ask_8_each_line_of_what_went_is_named_and_no_other() {
             kettle.to_string(),
             "timeout = 30".to_string(),
             Some("timeout = 300".to_string()),
-            vec!["No source says this", "timeout = 30"],
+            vec!["No source says all of this", "timeout = 30"],
             vec!["Pebble"],
         ),
         // Nothing to go by: said so, and they may stay.
@@ -1858,7 +1858,7 @@ async fn ux_ask_8_each_line_of_what_went_is_named_and_no_other() {
             "Its lid is made of steel.".to_string(),
             None,
             vec!["can't tell whether", chinese, "5 cm"],
-            vec!["No source says this", "Pebble", "$12"],
+            vec!["No source says all of this", "Pebble", "$12"],
         ),
     ] {
         let (db, _dir) = crate::db::tests::test_db().await;
