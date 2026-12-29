@@ -3201,16 +3201,23 @@ fn page_write_basis_refused_result(page_id: &str) -> CallToolResult {
 }
 
 /// What is wrong with a material card's original, for a person and an AI alike.
-pub fn page_file_problem(state: wenlan_types::page_files::PageFileState) -> &'static str {
+fn page_file_problem(file: &wenlan_types::page_files::PageFile) -> String {
     use wenlan_types::page_files::PageFileState;
-    match state {
+    let state = match file.state {
+        PageFileState::Ok | PageFileState::Stopped if file.dropped_elsewhere().is_some() => "",
         PageFileState::Ok => "the file is as the card describes it",
         PageFileState::Changed => "the file changed since the card was written",
         PageFileState::Missing => "the file is not where it was",
         PageFileState::NotHere => "there is no such file on this computer",
         PageFileState::Unreadable => "the file could not be looked at",
         PageFileState::Stopped => "the file is not followed",
-    }
+    };
+    let dropped = file.dropped_elsewhere().unwrap_or_default();
+    [state, &dropped]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 /// A `page_code_basis` call the daemon refused, in words that say what to do
@@ -7095,7 +7102,10 @@ impl WenlanMcpServer {
             .map(|answer| answer.files)
             .unwrap_or_default()
             .into_iter()
-            .filter(|file| !matches!(file.state, PageFileState::Ok | PageFileState::Stopped))
+            .filter(|file| {
+                !matches!(file.state, PageFileState::Ok | PageFileState::Stopped)
+                    || file.dropped_elsewhere().is_some()
+            })
             .collect()
     }
 
@@ -7111,7 +7121,7 @@ impl WenlanMcpServer {
             text.push_str(&format!(
                 "\nwarning: {}: {} ({})",
                 file.card,
-                page_file_problem(file.state),
+                page_file_problem(&file),
                 file.path
             ));
         }
@@ -7821,7 +7831,7 @@ impl WenlanMcpServer {
                     .iter()
                     .map(|file| {
                         let mut value = serde_json::to_value(file).unwrap_or_default();
-                        value["problem"] = page_file_problem(file.state).into();
+                        value["problem"] = page_file_problem(file).into();
                         value
                     })
                     .collect();
@@ -9608,7 +9618,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Create or refresh a page. To save conversation content, provide title and content; source_memory_ids are optional. Without page_id, create a new page: distilled with enough cited sources, otherwise authored. DB and Markdown projection commit atomically. With page_id, replace content, sources and optional summary; preserve id, title and created_at, and increment version so wikilinks remain stable. Never delete and recreate to refresh. Use rename_page only on explicit user request. Use steep, not write_page, for pages awaiting updates after sources changed or disappeared. Before refresh, read_page and pass page.version as expected_version; a stale version refuses the write unchanged, so reread. Without expected_version, refreshing human-written or edited pages is refused. review_required stages a revision card. basis [{page_id, version}] records relied-on pages; changed bases stage review (see page_basis). minor:true marks small edits. code_basis records relied-on code lines (see page_code_basis). Keep the page's own layout. Footage, pictures or sound can be a card: `> [!material] Title`, then `> ` lines with a detail, a preview image and the original's full path in backticks; Wenlan then tells when that file changes or goes missing. Refresh is local stdio only, never remote HTTP.",
+        description = "Create or refresh a page. To save conversation content, provide title and content; source_memory_ids are optional. Without page_id, create a new page: distilled with enough cited sources, otherwise authored. With page_id, replace content, sources and optional summary; preserve id, title and created_at, and increment version so wikilinks remain stable. Never delete and recreate to refresh. Use rename_page only on explicit user request. Use steep, not write_page, for pages awaiting updates after sources changed or disappeared. Before refresh, read_page and pass page.version as expected_version; a stale version refuses the write unchanged, so reread. Without expected_version, refreshing human-written or edited pages is refused. review_required stages a revision card. basis [{page_id, version}] records relied-on pages; changed bases stage review (see page_basis). minor:true marks small edits. code_basis records relied-on code lines (see page_code_basis). Keep the page's own layout. Footage, pictures or sound can be a card: `> [!material] Title`, then `> ` lines with a detail, a preview image and the original's full path in backticks; Wenlan watches it. If the user drops one, add `> Dropped`, ` for <card>` if they picked it instead, and `: why` if they said why. Refresh is local stdio only, never remote HTTP.",
         annotations(
             title = "Write page",
             read_only_hint = false,
@@ -9746,7 +9756,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "The original files a page's material cards name: `list` says which are ok, changed, missing or not_here. After looking at a changed file: `fine` when the card still holds, else correct the card with write_page, then `fine`. `find` looks for a missing one nearby. `stop`: no longer follow it, only when the user says so. Never use a missing or changed file without telling the user. Local stdio only.",
+        description = "The original files a page's material cards name: `list` says which are ok, changed, missing or not_here. Look at a changed file, correct the card if needed, then `fine`. `find` looks for a missing one nearby. `stop` only when the user says so. also_in: other pages using it. Never use a missing, changed or dropped file without telling the user. Local stdio only.",
         annotations(
             title = "Page files",
             read_only_hint = false,
