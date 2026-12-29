@@ -69,7 +69,7 @@ const NEXT_ORGANIZE_TASKS: &str = "Call steep with action \"organize_tasks\" and
 const NEXT_LINKS: &str =
     "Call steep with action \"links\" and this token immediately before writing.";
 const NEXT_GROUP: &str =
-    "Call steep with action \"new\", claim the next coherent group with action \"claim_new\", and repeat.";
+    "Finish your other claimed groups, one at a time. Call steep with action \"new\" only if you have no list.";
 
 const NEXT_TOOK_SOURCES: &str =
     "This page took the sources, not a new text. Finish your other groups first. Then, unless you were told to refresh no pages or to work without helpers, call steep with action \"claim\" and this page_id and rewrite it; no new list is needed.";

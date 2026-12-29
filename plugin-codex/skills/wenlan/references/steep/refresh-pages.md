@@ -70,6 +70,10 @@ names any sentence of the person's that the page kept. Report what the answer
 says was saved; don't read the page again. Do not bypass a review lock or the
 background job's claim.
 
+If this run rewrote a page, call `steep(action="list", space=...)` once at its
+end: a page that builds on a rewritten one may now wait too. Handle it within
+the run's ten pages, or report it as left waiting.
+
 Report updated page titles, pending review cards, pages left waiting, harmless
 code changes checked, and each `needs_you` reason. The run is bounded to ten
 pages; say another steep pass continues any remaining work.
