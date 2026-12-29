@@ -1,0 +1,19 @@
+---
+id: mem_c2ed710b1c58
+type: memory
+kind: decision
+space: Harbor Bakery
+agent: claude-code
+created: 2026-12-29T06:14:55Z
+supersede_mode: archive
+origin: generated
+title: From December 1 the sourdough loaf costs 7.50 dollars. The earlier plan of 6....
+shared:
+  author:
+    member: 1e4ca596b3b64015bf4b5e6a68e6e1f8
+    kind: ai
+    agent: claude-code
+  ts: 2026-12-29T06:14:55.000Z
+---
+
+From December 1 the sourdough loaf costs 7.50 dollars. The earlier plan of 6.90 dollars was dropped.

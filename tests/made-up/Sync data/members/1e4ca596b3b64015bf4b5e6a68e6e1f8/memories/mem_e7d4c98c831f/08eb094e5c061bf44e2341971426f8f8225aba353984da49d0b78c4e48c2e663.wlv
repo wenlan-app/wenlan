@@ -1,0 +1,18 @@
+---
+id: mem_e7d4c98c831f
+type: memory
+kind: fact
+space: Home
+agent: claude-code
+created: 2026-12-29T06:14:56Z
+origin: generated
+title: The boiler was last serviced on October 9. The next service is due in April.
+shared:
+  author:
+    member: 1e4ca596b3b64015bf4b5e6a68e6e1f8
+    kind: ai
+    agent: claude-code
+  ts: 2026-12-29T06:14:56.000Z
+---
+
+The boiler was last serviced on October 9. The next service is due in April.

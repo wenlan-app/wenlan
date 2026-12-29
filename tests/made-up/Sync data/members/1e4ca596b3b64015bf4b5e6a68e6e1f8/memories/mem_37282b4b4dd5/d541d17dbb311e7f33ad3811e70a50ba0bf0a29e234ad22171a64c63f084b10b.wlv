@@ -1,0 +1,19 @@
+---
+id: mem_37282b4b4dd5
+type: memory
+kind: decision
+space: Harbor Bakery
+agent: claude-code
+created: 2026-12-29T06:14:55Z
+supersede_mode: archive
+origin: generated
+title: Harbor Bakery switched its flour supplier to Millstone Farm on November 3, be...
+shared:
+  author:
+    member: 1e4ca596b3b64015bf4b5e6a68e6e1f8
+    kind: ai
+    agent: claude-code
+  ts: 2026-12-29T06:14:55.000Z
+---
+
+Harbor Bakery switched its flour supplier to Millstone Farm on November 3, because the old supplier raised prices by 18 percent.

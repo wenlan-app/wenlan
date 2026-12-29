@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "space": "Wenlan library",
+  "library": true,
+  "members": [
+    {
+      "id": "1e4ca596b3b64015bf4b5e6a68e6e1f8",
+      "name": "Alex"
+    }
+  ],
+  "devices": [
+    {
+      "id": "7907dda2139c4649830cc5e80dc52e74",
+      "name": "vm"
+    }
+  ],
+  "main_device": "7907dda2139c4649830cc5e80dc52e74"
+}

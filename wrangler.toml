@@ -1,0 +1,21 @@
+# A try on a made-up library. Never point this at a real one.
+name = "wenlan-online-try"
+account_id = "8ccecf6c1d98fc9b84533e55dec1b2ac"
+main = "src/hosts/cloudflare.js"
+compatibility_date = "2026-09-08"
+workers_dev = true
+preview_urls = false
+[[durable_objects.bindings]]
+name = "READER"
+class_name = "Reader"
+[[migrations]]
+tag = "try-v1"
+new_sqlite_classes = ["Reader"]
+[[rules]]
+type = "Data"
+globs = ["**/*.bin"]
+fallthrough = false
+[observability]
+enabled = true
+[observability.logs]
+invocation_logs = false

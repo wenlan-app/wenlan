@@ -1,0 +1,18 @@
+---
+id: mem_5048ee4a2026
+type: memory
+kind: fact
+space: Harbor Bakery
+agent: claude-code
+created: 2026-12-29T06:14:55Z
+origin: generated
+title: Rosa Lindqvist runs the morning shift at Harbor Bakery and holds the oven keys.
+shared:
+  author:
+    member: 1e4ca596b3b64015bf4b5e6a68e6e1f8
+    kind: ai
+    agent: claude-code
+  ts: 2026-12-29T06:14:55.000Z
+---
+
+Rosa Lindqvist runs the morning shift at Harbor Bakery and holds the oven keys.

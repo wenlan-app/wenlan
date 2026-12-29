@@ -1,0 +1,36 @@
+---
+id: page_cf65457b-5ce8-49e1-a099-63384ec5ae11
+title: Bakery opening plan
+type: page
+tags: []
+created: 2026-12-29T06:14:56.665358651+00:00
+modified: 2026-12-29T06:14:56.665358651+00:00
+space: Harbor Bakery
+shared:
+  body_digest: f57b3a22b7be38b4a488dc332a3f2d3b883eb37ca05c6f1f9fd374bb307d3205
+  author:
+    member: 1e4ca596b3b64015bf4b5e6a68e6e1f8
+    kind: ai
+  ts: 2026-12-29T06:14:56.665Z
+  device: 7907dda2139c4649830cc5e80dc52e74
+---
+
+# Bakery opening plan
+
+## Flour
+
+Harbor Bakery buys its flour from Millstone Farm since November 3. [1]
+
+## Prices
+
+The sourdough loaf costs 7.50 dollars from December 1. [2]
+
+## Hours
+
+The shop opens at 7:00 on weekdays and 8:00 on Saturdays. It stays closed on Sundays.
+
+<!-- origin:sources:start -->
+## Sources
+[1]:  · wenlan:mem_37282b4b4dd5@1
+[2]:  · wenlan:mem_c2ed710b1c58@1
+<!-- origin:sources:end -->

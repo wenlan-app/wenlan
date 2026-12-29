@@ -1,0 +1,18 @@
+---
+id: mem_4d4f3fbaf9fd
+type: memory
+kind: fact
+space: Trip to Porto
+agent: claude-code
+created: 2026-12-29T06:14:56Z
+origin: generated
+title: In Porto, dinner on March 16 is at Taberna Lua at 20:00 for four people.
+shared:
+  author:
+    member: 1e4ca596b3b64015bf4b5e6a68e6e1f8
+    kind: ai
+    agent: claude-code
+  ts: 2026-12-29T06:14:56.000Z
+---
+
+In Porto, dinner on March 16 is at Taberna Lua at 20:00 for four people.

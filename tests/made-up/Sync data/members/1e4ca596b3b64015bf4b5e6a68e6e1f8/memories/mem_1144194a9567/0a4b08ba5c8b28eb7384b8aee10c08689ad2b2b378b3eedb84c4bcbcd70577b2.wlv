@@ -1,0 +1,18 @@
+---
+id: mem_1144194a9567
+type: memory
+kind: fact
+space: Harbor Bakery
+agent: claude-code
+created: 2026-12-29T06:14:56Z
+origin: generated
+title: The oven repair contact is Tomas at Hearthline, phone extension 214.
+shared:
+  author:
+    member: 1e4ca596b3b64015bf4b5e6a68e6e1f8
+    kind: ai
+    agent: claude-code
+  ts: 2026-12-29T06:14:56.000Z
+---
+
+The oven repair contact is Tomas at Hearthline, phone extension 214.
