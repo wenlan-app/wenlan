@@ -327,6 +327,7 @@ fn web_app(headers: &HeaderMap) -> Result<String, ServerError> {
     let name = value.to_str().map_err(|_| invalid())?;
     let fits = !name.is_empty()
         && name.trim() == name
+        && name != wenlan_types::rulesync_skill::FROM_LIBRARY
         && name.chars().count() <= MAX_APP_NAME_CHARS
         && !name
             .chars()

@@ -1756,6 +1756,36 @@ async fn ux_chat_29_undo_of_own_words_and_rules_is_asked_the_way_wenlan_takes_it
     task.abort();
 }
 
+/// A skill the person already has under another name was not updated: nothing
+/// is told as a change (UX-SKILL-50).
+#[tokio::test]
+async fn ux_chat_29_a_skill_they_already_have_is_not_told_as_updated() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    for (held, told) in [("notes", true), ("meeting-notes", false)] {
+        let mock = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/skills/registry/save"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "status": "saved", "name": held, "delivery": null
+            })))
+            .mount(&mock)
+            .await;
+        let (mut client, task) = claude_code(&mock).await;
+        let saved = client
+            .call_tool(
+                "save_skill",
+                json!({
+                    "name": "notes", "description": "Take notes.",
+                    "body": "Record decisions.", "scope": {"kind": "shared"}
+                }),
+            )
+            .await;
+        let card = &saved["result"]["_meta"]["wenlan/updated"];
+        assert_eq!(card["count"], u64::from(told), "{saved}");
+        task.abort();
+    }
+}
+
 /// Undo of a saved memory forgets it only while it reads as saved and the
 /// person has not confirmed it since, and is not
 /// offered where an older memory took the replaced one's place. A folder that

@@ -70,7 +70,21 @@ export async function showDocsTree(page: Page): Promise<Locator> {
 /** Open More, where the rows the window has no room for wait. */
 export async function openMore(tree: Locator) {
   const more = tree.locator(".notes-inventory-more");
-  if (await more.getAttribute("aria-expanded") === "false") await more.click();
+  if (await more.getAttribute("aria-expanded") !== "false") return;
+  await more.click();
+  // The list slides to show what More holds, and a menu opened meanwhile
+  // closes again, as with any scroll: wait until it stands still.
+  await more.evaluate((row) => new Promise<void>((resolve) => {
+    let last = NaN, still = 0;
+    const look = () => {
+      const top = row.getBoundingClientRect().top;
+      still = top === last ? still + 1 : 0;
+      last = top;
+      if (still < 10) requestAnimationFrame(look);
+      else resolve();
+    };
+    look();
+  }));
 }
 
 /** A journey that browses pages from Home goes to Docs first. */

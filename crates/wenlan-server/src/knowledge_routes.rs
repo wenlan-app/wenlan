@@ -213,7 +213,7 @@ pub async fn handle_set_knowledge_path(
     Ok(Json(response))
 }
 
-fn linked_vaults_response(
+pub(crate) fn linked_vaults_response(
     cfg: &wenlan_core::config::Config,
     notes_added: Option<u64>,
 ) -> LinkedVaultsResponse {
@@ -237,6 +237,7 @@ fn linked_vaults_response(
                     kept_pages: held.kept_pages,
                     kept_notes: held.kept_notes,
                     conflicts: held.conflicts,
+                    github: crate::github_folder_routes::status_of(link),
                 }
             })
             .collect(),
@@ -284,6 +285,7 @@ pub async fn handle_link_vault(
                 folder,
                 ai_edits: None,
                 linked_at: Some(chrono::Utc::now().timestamp()),
+                github: None,
             };
             cfg.linked_vaults.push(link.clone());
             Ok(link)

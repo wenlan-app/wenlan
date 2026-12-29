@@ -37,6 +37,19 @@ fn lines_with_prefix<'a>(prompt: &'a str, prefix: &str) -> Vec<(String, &'a str)
         .collect()
 }
 
+/// The model's "conflict" on memory `m`, quoting its first line and the listed one.
+fn conflict_answer(prompt: &str, m: &str, text: &str, with: &str) -> String {
+    let listed = prompt
+        .lines()
+        .find_map(|l| l.trim_start().strip_prefix(with)?.split_once(") "))
+        .map_or("", |(_, rest)| rest);
+    serde_json::json!({
+        "m": m, "verdict": "conflict", "with": with,
+        "memory_says": text, "listed_says": listed,
+    })
+    .to_string()
+}
+
 #[async_trait]
 impl LlmProvider for Judge {
     async fn generate(&self, request: LlmRequest) -> Result<String, LlmError> {
@@ -87,9 +100,11 @@ impl LlmProvider for Judge {
                             } else {
                                 "conflict"
                             };
-                            answers.push(format!(
-                                r#"{{"m":"{m}","verdict":"{verdict}","with":"{with}"}}"#
-                            ));
+                            answers.push(if verdict == "conflict" {
+                                conflict_answer(&prompt, &m, text, with)
+                            } else {
+                                format!(r#"{{"m":"{m}","verdict":"same","with":"{with}"}}"#)
+                            });
                             continue;
                         }
                     }
@@ -110,9 +125,7 @@ impl LlmProvider for Judge {
                                 .then(|| label.to_string())
                         });
                         if let Some(with) = candidate {
-                            answers.push(format!(
-                                r#"{{"m": "{m}", "verdict": "conflict", "with": "{with}"}}"#
-                            ));
+                            answers.push(conflict_answer(&prompt, &m, text, &with));
                             continue;
                         }
                     }
@@ -3529,6 +3542,57 @@ async fn ux_mem_7_prompt_decides_only_the_hold_it_showed() {
     assert_eq!(db.held_memory_count().await.unwrap(), 0);
 }
 
+#[tokio::test]
+async fn ux_chat_33_a_yes_in_the_box_confirms_only_the_memory_it_showed() {
+    use crate::memory_routes::{handle_confirm_memory, ConfirmBody};
+    use axum::extract::{Path, State};
+    use wenlan_types::requests::WaitingMemoryYes;
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(db_with_a_point(dir.path()).await);
+    let state = State(state_with(&db));
+    let id = "mem_release";
+    let memory = db.get_memory_detail(id).await.unwrap().unwrap();
+    let shown = memory.content.clone();
+    let yes = |content: &str| {
+        Some(axum::Json(ConfirmBody::Waiting(WaitingMemoryYes {
+            source: AiToolAnswerSource::HostPrompt,
+            shown_content: content.into(),
+            shown_space: memory.space.clone(),
+            shown_type: memory.memory_type.clone(),
+        })))
+    };
+    let (peer, headers) = local_prompt();
+    let confirm = |headers, body| {
+        handle_confirm_memory(state.clone(), headers, peer, Path(id.to_owned()), body)
+    };
+    // Without the box's own marker, or for other words, nothing is confirmed.
+    assert!(confirm(as_ai_tool(), yes(&shown)).await.is_err());
+    assert!(confirm(headers.clone(), yes("Other words.")).await.is_err());
+    // Moved to a Space or made another kind since, it would do something else.
+    for (space, kind) in [
+        (Some("Design".to_string()), memory.memory_type.clone()),
+        (memory.space.clone(), Some("lesson".to_string())),
+    ] {
+        let Some(axum::Json(ConfirmBody::Waiting(mut other))) = yes(&shown) else {
+            unreachable!()
+        };
+        (other.shown_space, other.shown_type) = (space, kind);
+        let other = Some(axum::Json(ConfirmBody::Waiting(other)));
+        assert!(confirm(headers.clone(), other).await.is_err());
+    }
+    // One on hold is decided with both versions shown.
+    db.hold_memory(id, "Codex remembers it differently: Friday.", 100)
+        .await
+        .unwrap();
+    assert!(confirm(headers.clone(), yes(&shown)).await.is_err());
+    db.release_hold(id).await.unwrap();
+    assert!(!db.get_memory_detail(id).await.unwrap().unwrap().confirmed);
+    let reply = confirm(headers.clone(), yes(&shown)).await.unwrap();
+    assert!(reply.confirmed && reply.updated);
+    assert!(db.get_memory_detail(id).await.unwrap().unwrap().confirmed);
+    assert!(confirm(headers, yes(&shown)).await.is_err());
+}
+
 async fn following(db: &MemoryDB) -> wenlan_core::db::ai_memory_import::Following {
     db.ai_memory_following().await.unwrap()
 }
@@ -4250,7 +4314,7 @@ impl LlmProvider for RuleJudge {
                                 && text
                                     .contains("no longer go out only through the merge queue") =>
                         {
-                            format!(r#"{{"m": "{m}", "verdict": "conflict", "with": "{with}"}}"#)
+                            conflict_answer(&prompt, &m, text, &with)
                         }
                         _ => format!(r#"{{"m": "{m}", "verdict": "new"}}"#),
                     });
@@ -4481,7 +4545,7 @@ async fn old_rule_holds_are_rejudged() {
             _ => {
                 assert!(on_hold.unwrap().contains(note));
                 assert!(
-                    matches!(decided, Decided::Conflict { held: Some(id), rule: 3 } if id == "held")
+                    matches!(decided, Decided::Conflict { held: Some(id), rule } if id == "held" && *rule == wenlan_core::db::ai_memory_import::HOLD_RULE)
                 );
             }
         }

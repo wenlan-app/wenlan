@@ -2,9 +2,10 @@
 
 Use this when sources, memories, or cited code made pages stale, or when new
 material was attached to a page. Use a current `steep(action="list", space=...)`
-worklist for the operation's scope. If the caller has none, or captures,
-replacements or attachments since that list could have added stale pages,
-list again first. For explicit reshaping, retain its requested accessible
+worklist for the operation's scope. If the caller has none, or captures or
+replacements since that list could have added stale pages, list again first.
+Pages this run attached sources to need no new list: claim them by `page_id`.
+For explicit reshaping, retain its requested accessible
 scope and relevance/exclusion filter rather than silently reverting to a
 current-project default or processing unrelated waiting pages. Process
 at most ten pages per run, newest first. Skip leased pages and report pages
@@ -64,9 +65,14 @@ what they say; a locked one gets `plan="review_card"`.
 Commit with `steep(action="commit", token=..., content=...)`. A citation
 refusal may be fixed and retried once with the same token; otherwise release
 it. On a version conflict, reclaim once and redo the judgment. A `review_card`
-result means the saved page did not change; report it as pending. Never claim
-a change happened until readback confirms it. Do not bypass a review lock or
-the background job's claim.
+result means the saved page did not change; report it as pending. `warnings`
+names any sentence of the person's that the page kept. Report what the answer
+says was saved; don't read the page again. Do not bypass a review lock or the
+background job's claim.
+
+If this run rewrote a page, call `steep(action="list", space=...)` once at its
+end: a page that builds on a rewritten one may now wait too. Handle it within
+the run's ten pages, or report it as left waiting.
 
 Report updated page titles, pending review cards, pages left waiting, harmless
 code changes checked, and each `needs_you` reason. The run is bounded to ten

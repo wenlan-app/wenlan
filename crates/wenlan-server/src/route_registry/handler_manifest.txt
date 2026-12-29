@@ -527,3 +527,16 @@ main|post|/api/remote-link/stop|wenlan_server::remote_link_routes::stop
 main|post|/api/remote-link/test|wenlan_server::remote_link_routes::test_connection
 main|post|/api/remote-link/notice/take|wenlan_server::remote_link_routes::take_notice
 main|get|/api/fs/folder-check|wenlan_server::folder_check_routes::handle_folder_check
+main|get|/api/github/sign-in|wenlan_server::github_sign_in_routes::status
+main|post|/api/github/sign-in/start|wenlan_server::github_sign_in_routes::start
+main|post|/api/github/sign-in/check|wenlan_server::github_sign_in_routes::check
+main|post|/api/github/sign-out|wenlan_server::github_sign_in_routes::sign_out
+main|get|/api/linked-vaults/github|wenlan_server::github_folder_routes::on_github
+main|post|/api/linked-vaults/github|wenlan_server::github_folder_routes::connect
+main|post|/api/linked-vaults/github/sync|wenlan_server::github_folder_routes::sync_now
+main|get|/api/library/github|wenlan_server::github_library_routes::status
+main|post|/api/library/github|wenlan_server::github_library_routes::connect
+main|post|/api/library/github/sync|wenlan_server::github_library_routes::sync_now
+main|get|/api/account|wenlan_server::account_routes::status
+main|delete|/api/account|wenlan_server::account_routes::delete_account
+main|delete|/api/account/computers/{id}|wenlan_server::account_routes::remove_computer

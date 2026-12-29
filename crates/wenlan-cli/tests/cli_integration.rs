@@ -253,6 +253,88 @@ fn open_with_autostart_off_and_no_daemon_prints_one_hint_and_opens_nothing() {
     );
 }
 
+/// Another program on Wenlan's port: every connection gets `answer`.
+fn another_program(answer: &'static str) -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let _ = stream.read(&mut [0u8; 4096]);
+            let _ = stream.write_all(answer.as_bytes());
+        }
+    });
+    address
+}
+
+/// What another program says is never shown as Wenlan's, and what the person
+/// saves is kept until Wenlan is back.
+#[test]
+fn ux_cli_4_another_program_on_the_port_is_named_and_a_capture_is_kept() {
+    const WEB_APP: &str = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 13\r\nConnection: close\r\n\r\n<html></html>";
+    const NOT_FOUND: &str = "HTTP/1.1 404 Not Found\r\nContent-Type: text/html\r\nContent-Length: 13\r\nConnection: close\r\n\r\n<html></html>";
+    const NOT_HTTP: &str = "SSH-2.0-OpenSSH_9.6\r\n";
+    const JSON_API: &str = "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: 22\r\nConnection: close\r\n\r\n{\"detail\":\"Not Found\"}";
+    const JSON_ERROR: &str = "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: 21\r\nConnection: close\r\n\r\n{\"error\":\"Not Found\"}";
+    const JSON_LOCKED: &str = "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: 24\r\nConnection: close\r\n\r\n{\"error\":\"Unauthorized\"}";
+    const JSON_YES: &str = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}";
+    for answer in [
+        WEB_APP,
+        NOT_FOUND,
+        NOT_HTTP,
+        JSON_API,
+        JSON_ERROR,
+        JSON_LOCKED,
+        JSON_YES,
+    ] {
+        let runtime = IsolatedRuntime::new();
+        let address = another_program(answer);
+        let run = |args: &[&str]| {
+            let output = cli_with_isolated_runtime(&runtime)
+                .env("WENLAN_HOST", &address)
+                .args(["--format", "table"])
+                .args(args)
+                .output()
+                .unwrap();
+            let said = format!(
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(
+                said.contains("Another program is using Wenlan's address")
+                    && said.contains(&address)
+                    && said.contains("`wenlan start`"),
+                "{args:?} with {answer:?}: {said}"
+            );
+            assert!(!said.contains("<html>"), "{args:?}: {said}");
+            output.status.success()
+        };
+        for args in [
+            &["recall", "x"][..],
+            &["memories"],
+            &["open"],
+            &["setup", "--basic", "--config-only"],
+        ] {
+            // Writing the settings reads nothing back from a yes.
+            if answer == JSON_YES && args[0] == "setup" {
+                continue;
+            }
+            assert!(!run(args), "{args:?} with {answer:?} must fail");
+        }
+        for args in [&["status"][..], &["doctor"]] {
+            assert!(run(args), "{args:?} with {answer:?}");
+        }
+        assert!(run(&["capture", "Kept while the port was taken"]));
+        let queued = fs::read_dir(runtime.data.path().join("outbox"))
+            .unwrap()
+            .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())
+            .collect::<String>();
+        assert!(queued.contains("Kept while the port was taken"), "{queued}");
+    }
+}
+
 #[test]
 fn connect_errors_are_one_plain_line_across_cli_commands() {
     let runtime = IsolatedRuntime::new();
@@ -2295,8 +2377,9 @@ fn status_table_uses_origin_host_for_health_probe() {
         .args(["status", "--format", "table"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("Health: not reachable"))
-        .stdout(predicate::str::contains("http://127.0.0.1:9/api/health"))
+        .stdout(predicate::str::contains(
+            "Health: not running (http://127.0.0.1:9/api/health)",
+        ))
         .stdout(predicate::str::contains("holds back").not());
 }
 

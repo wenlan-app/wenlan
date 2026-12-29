@@ -541,13 +541,13 @@ const OWNER_ONLY_WEB_TOOL_NAMES: &[&str] = &[
 /// then by `ask_to_sync_rules`'s (165),
 /// then by `offer_team_rule_change`'s (403),
 /// then by `offer_team_skill_change`'s (363), `ai_memory`'s (84),
-/// and `decide_held_memory`'s (61), then by `withdraw_skill`'s (214),
+/// and `decide_held_memory`'s (108), then by `withdraw_skill`'s (214),
 /// then by `read_memory`'s (101),
 /// then by `rename_folder`'s (76) and `delete_folder`'s (140),
 /// then by `page_files`'s (399) and the material card sentence on `write_page` (236).
 /// Tools only the card calls do not count: the model is not shown them.
 #[cfg(test)]
-const DESCRIPTION_BUDGET_CHARS: usize = 25965;
+const DESCRIPTION_BUDGET_CHARS: usize = 26012;
 const QUERY_ONLY_REFUSAL_MESSAGE: &str =
     "This tool is not available in the query-only profile. Allowed tools: brief, recall, get_page_sources, read_space_rules.";
 const WEB_WRITE_REFUSAL_MESSAGE: &str =
@@ -2989,9 +2989,10 @@ fn format_capture_success(resp: &StoreMemoryResponse) -> String {
     if !resp.gated && resp.memory_type == "preference" && resp.space.is_none() {
         msg.push_str(&format!(
             "\nwaiting_for_person: other AI tools get this preference only after the person \
-             says yes, so tell them it is waiting. They confirm it on its card in the Wenlan \
-             app, or in their own terminal with `wenlan memories confirm {}`, typing yes \
-             themselves; you cannot confirm it for them.",
+             says yes. Where decide_held_memory is listed, call it now with memory_id {0}: it \
+             asks them right here. Otherwise tell them it is waiting: they confirm it on its \
+             card in the Wenlan app, or in their own terminal with `wenlan memories confirm \
+             {0}`, typing yes themselves; you cannot confirm it for them.",
             resp.source_id
         ));
     }
@@ -3630,6 +3631,14 @@ fn tool_error(e: WenlanError, verb: &str) -> CallToolResult {
     }
     let msg = match &e {
         WenlanError::Unreachable(address) => daemon_not_running_message(address, verb),
+        WenlanError::Api {
+            reason: Some(reason),
+            ..
+        } if reason == crate::client::ANOTHER_PROGRAM => format!(
+            "Wenlan is not running: another program on this computer is using its address. \
+             The {verb} was NOT done, so nothing was saved. Tell the person to stop that \
+             program, then run `wenlan start`; `wenlan status` names the address."
+        ),
         WenlanError::Api { status, reason } => {
             // A 4xx is a refusal: the daemon looked at the request and did
             // not do it. Only a server-side failure leaves the outcome open.
@@ -3722,6 +3731,9 @@ struct RecallHit<'a> {
     space: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     source_agent: Option<&'a str>,
+    /// Another AI tool that saved this memory, by the name people know.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    saved_from: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     confidence: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3766,8 +3778,15 @@ impl<'a> From<&'a wenlan_types::SearchResult> for RecallHit<'a> {
             memory_type: hit.memory_type.as_deref(),
             space: hit.space.as_deref(),
             source_agent: hit.source_agent.as_deref(),
+            saved_from: None,
             confidence: hit.confidence,
-            confirmed: hit.confirmed,
+            // A newly saved fact or decision waits for nobody's yes; "false" made
+            // answers tell the person to go and check it (UX-CHAT-36).
+            confirmed: hit.confirmed.filter(|confirmed| {
+                *confirmed
+                    || hit.source == "page"
+                    || !matches!(hit.memory_type.as_deref(), Some("fact" | "decision"))
+            }),
             entity_name: hit.entity_name.as_deref(),
             supersedes: hit.supersedes.as_deref(),
             version: hit.version,
@@ -4874,14 +4893,18 @@ impl WenlanMcpServer {
 
         let resp: SearchMemoryResponse =
             try_call!(client.post("/api/memory/search", &req), "search");
+        let caller = self.agent_identity.current();
 
         if self.tool_profile.projects_query_output() {
-            return query_success(query_output::project_recall(&resp));
+            return query_success(query_output::project_recall(&resp, &caller));
         }
 
         // Hits come best first; keep as many as fit the reply budget and say
         // how many were left out and how to get them.
-        let all_hits = recall_hits(&resp.results);
+        let mut all_hits = recall_hits(&resp.results);
+        for (hit, result) in all_hits.iter_mut().zip(&resp.results) {
+            hit.saved_from = query_output::saved_from(result, &caller);
+        }
         let (shown, hit_budget_left) =
             fit_to_budget(&all_hits, crate::query_output::REPLY_BUDGET_TOKENS / 2)?;
         let json = serde_json::to_string_pretty(&shown)
@@ -4900,6 +4923,12 @@ impl WenlanMcpServer {
             output.push_str(&format!(
                 "\n\n`open_question: true`: {}",
                 wenlan_types::memory::OPEN_QUESTION_NOTE
+            ));
+        }
+        if shown.iter().any(|hit| hit.saved_from.is_some()) {
+            output.push_str(&format!(
+                "\n\n`saved_from`: {}",
+                wenlan_types::saved_from::SAVED_FROM_NOTE
             ));
         }
         if shown.iter().any(|hit| hit.shortened) {
@@ -9354,8 +9383,16 @@ impl WenlanMcpServer {
     )]
     async fn confirm_memory(
         &self,
+        peer: Peer<RoleServer>,
         Parameters(params): Parameters<ConfirmMemoryParams>,
     ) -> Result<CallToolResult, McpError> {
+        // One only the person may confirm is asked about right here.
+        if self.can_ask_about_memories(&peer)
+            && self.waiting_memory(&params.memory_id).await.is_some()
+        {
+            let said = self.ask_about_waiting(&peer, vec![params.memory_id]).await;
+            return Ok(CallToolResult::success(vec![ContentBlock::text(said)]));
+        }
         self.confirm_memory_impl(&params.memory_id).await
     }
 
@@ -10021,10 +10058,10 @@ impl WenlanMcpServer {
             // their tools by itself (UX-SKILL-50).
             // The daemon says what happened: sent on, or already the same.
             Some(wenlan_types::rulesync_skill::SaveSkillResult::Saved {
+                name,
                 delivery,
                 outdated,
                 undo: back,
-                ..
             }) => {
                 undo = back;
                 if outdated {
@@ -10040,9 +10077,11 @@ impl WenlanMcpServer {
                 } else {
                     "updated"
                 };
-                unchanged = delivery.as_ref().is_some_and(|report| {
-                    report.message == wenlan_types::rulesync_skill::SKILL_UNCHANGED
-                });
+                // Told under another name, it is one the person already has.
+                unchanged = name != skill_name
+                    || delivery.as_ref().is_some_and(|report| {
+                        report.message == wenlan_types::rulesync_skill::SKILL_UNCHANGED
+                    });
                 let said = delivery
                     .map(|report| report.message)
                     .filter(|message| !message.is_empty())
@@ -10668,7 +10707,7 @@ impl WenlanMcpServer {
         self.ai_memory_impl(&peer, params).await
     }
     #[tool(
-        description = "Ask the person to decide a held memory. Only they can choose.",
+        description = "Ask the person about memories on hold or waiting for their yes, or only memory_id. Only they can choose.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -10678,9 +10717,9 @@ impl WenlanMcpServer {
     async fn decide_held_memory(
         &self,
         peer: Peer<RoleServer>,
-        Parameters(_params): Parameters<DecideHeldMemoryParams>,
+        Parameters(params): Parameters<DecideHeldMemoryParams>,
     ) -> Result<CallToolResult, McpError> {
-        self.decide_held_memory_impl(&peer).await
+        self.decide_held_memory_impl(&peer, params).await
     }
     #[tool(
         description = "Read the Sources handoff run's frozen rules, selection, target and coverage. Do not broaden its scope.",
@@ -12772,7 +12811,7 @@ mod tests {
                 "supplemental_pages": [], "took_ms": 1.0
             }))
             .unwrap();
-        let projected = crate::query_output::project_recall(&response);
+        let projected = crate::query_output::project_recall(&response, "test");
         assert_eq!(projected.results.len(), 1);
         assert_eq!(
             projected.results[0].source_id, "/notes/secret/plan.md",
@@ -13037,7 +13076,7 @@ mod tests {
     }
 
     fn not_found_json() -> serde_json::Value {
-        serde_json::json!({"error": "not found"})
+        serde_json::json!({"error": "page not found"})
     }
 
     /// `(method, path)` of every request the daemon mock received, in order.
@@ -14425,6 +14464,25 @@ mod tests {
     }
 
     #[test]
+    fn ux_chat_36_a_saved_fact_is_not_marked_unconfirmed() {
+        let shown = |source: &str, memory_type: &str, confirmed| {
+            let hit = wenlan_types::SearchResult {
+                source: source.into(),
+                memory_type: Some(memory_type.into()),
+                confirmed: Some(confirmed),
+                ..Default::default()
+            };
+            serde_json::to_value(RecallHit::from(&hit)).unwrap()["confirmed"].clone()
+        };
+        assert_eq!(shown("memory", "fact", false), serde_json::Value::Null);
+        assert_eq!(shown("memory", "decision", false), serde_json::Value::Null);
+        assert_eq!(shown("memory", "fact", true), true);
+        // These wait for the person's yes, and a page says who wrote it.
+        assert_eq!(shown("memory", "preference", false), false);
+        assert_eq!(shown("page", "fact", false), false);
+    }
+
+    #[test]
     fn lint_agent_work_cache_replaces_digest_and_evicts_oldest_above_capacity() {
         use wenlan_types::lint::LintDigest;
 
@@ -15741,6 +15799,63 @@ mod tests {
             "{text}"
         );
         assert!(!recall(false).await.contains("open_question"));
+    }
+
+    /// The same for an AI tool on this computer and for one on the web.
+    #[tokio::test]
+    async fn ux_chat_36_recall_names_the_other_ai_tool_a_memory_was_saved_from() {
+        let _guard = crate::lock_state::ENV_LOCK.lock().await;
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let recall = |source: &'static str, saved_by: &'static str, (caller, profile)| async move {
+            let caller: &str = caller;
+            let mock = MockServer::start().await;
+            let hit = wenlan_types::SearchResult {
+                source: source.into(),
+                source_id: "mem_1".into(),
+                source_agent: Some(saved_by.into()),
+                ..Default::default()
+            };
+            Mock::given(method("POST"))
+                .and(path("/api/memory/search"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(serde_json::json!({ "results": [hit], "took_ms": 1.0 })),
+                )
+                .mount(&mock)
+                .await;
+            let server = WenlanMcpServer::new(
+                WenlanClient::new(mock.uri()),
+                TransportMode::Stdio,
+                caller.into(),
+                None,
+            )
+            .with_tool_profile(profile);
+            let params = serde_json::from_value(serde_json::json!({ "query": "price" })).unwrap();
+            text_of(&server.recall_impl(params).await.unwrap())
+        };
+        // The web servers ask under these two names, whichever app is behind them.
+        for asking in [
+            ("codex", ToolProfile::Standard),
+            ("web-ai", ToolProfile::WebWrite),
+            ("remote-mcp", ToolProfile::QueryOnly),
+        ] {
+            let text = recall("memory", "claude-code", asking).await;
+            assert!(
+                text.contains("\"saved_from\":") && text.contains("Claude Code"),
+                "{text}"
+            );
+            assert!(text.contains("in just these words"), "{text}");
+            // Its own memory, one that no AI tool saved, and a page: nothing.
+            for (source, saved_by) in [
+                ("memory", asking.0),
+                ("memory", "folder"),
+                ("page", "claude-code"),
+            ] {
+                let text = recall(source, saved_by, asking).await;
+                assert!(!text.contains("saved_from"), "{text}");
+            }
+        }
     }
 
     #[test]
@@ -21071,6 +21186,8 @@ mod tests {
             vec![
                 ("GET".into(), "/api/memory/mem_evidence/detail".into()),
                 ("POST".into(), "/api/memory/relations/preserve".into()),
+                // A bare "not found" is asked about: is this Wenlan at all?
+                ("GET".into(), "/api/health".into()),
             ]
         );
     }

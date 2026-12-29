@@ -185,6 +185,10 @@ pub struct SharedSyncStatus {
     /// computer only). The sync itself is not affected.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reading_copy_error: Option<String>,
+    /// How the folder stands with the private GitHub repository it is the
+    /// copy of (library only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github: Option<crate::github_folder::FolderSyncStatus>,
     /// How far a pass that is running now has come; `None` between passes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<SharedSyncProgress>,

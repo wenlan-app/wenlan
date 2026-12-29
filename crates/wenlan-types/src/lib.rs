@@ -5,6 +5,7 @@
 //! wenlan-core, wenlan-server, and the Tauri app. Dependencies are
 //! limited to serde and serde_json -- no heavy runtime deps.
 
+pub mod account;
 pub mod activity;
 pub mod ai_memory_import;
 pub mod attachments;
@@ -19,6 +20,8 @@ pub mod conversations;
 pub mod entities;
 pub mod events;
 pub mod folder_space;
+pub mod github_folder;
+pub mod github_sign_in;
 pub mod held_skills;
 pub mod import;
 pub mod lint;
@@ -55,6 +58,7 @@ pub mod rulesync;
 pub mod rulesync_settings;
 pub mod rulesync_skill;
 pub mod save_refusal;
+pub mod saved_from;
 pub mod session_context;
 pub mod sessions;
 pub mod shared_space;

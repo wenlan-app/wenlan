@@ -327,7 +327,7 @@ fn shared_folder_path(folder: &str) -> Result<std::path::PathBuf, ServerError> {
     Ok(path)
 }
 
-async fn shared_sync(
+pub(crate) async fn shared_sync(
     state: &Arc<RwLock<ServerState>>,
     scope: wenlan_core::shared_space::Scope,
     req: wenlan_types::shared_space::SharedSyncRequest,
@@ -725,6 +725,7 @@ pub async fn handle_library_shared_sync(
     State(state): State<Arc<RwLock<ServerState>>>,
     Json(req): Json<wenlan_types::shared_space::SharedSyncRequest>,
 ) -> Result<Json<wenlan_types::shared_space::SharedSyncCounts>, ServerError> {
+    crate::github_library_routes::not_a_way_in(req.folder.trim())?;
     shared_sync(&state, wenlan_core::shared_space::Scope::Library, req).await
 }
 
@@ -754,9 +755,16 @@ pub async fn handle_library_shared_main(
 }
 
 /// DELETE /api/library/shared — stops sharing the library from here; the
-/// pages and the folder stay as they are.
+/// pages and the folder stay as they are. Only the person stops one that is
+/// kept on GitHub.
 pub async fn handle_library_shared_leave(
+    headers: axum::http::HeaderMap,
 ) -> Result<Json<wenlan_types::responses::SuccessResponse>, ServerError> {
+    if crate::github_library_routes::on_or_starting() {
+        crate::github_folder_routes::only_the_person(&headers)?;
+        crate::github_library_routes::stop()?;
+        return Ok(Json(wenlan_types::responses::SuccessResponse { ok: true }));
+    }
     shared_leave(&wenlan_core::shared_space::Scope::Library)
 }
 
@@ -767,7 +775,13 @@ pub async fn handle_shared_list(
     let settings = wenlan_core::shared_space::settings_path();
     // Off the async runtime: each share's `space.json` is read.
     let shares = tokio::task::spawn_blocking(move || {
-        wenlan_core::shared_space::share_statuses_at(&settings)
+        let mut shares = wenlan_core::shared_space::share_statuses_at(&settings)?;
+        for share in &mut shares {
+            if share.kind == wenlan_types::shared_space::SharedKind::Library {
+                share.github = crate::github_library_routes::stands();
+            }
+        }
+        Ok::<_, wenlan_core::error::WenlanError>(shares)
     })
     .await
     .map_err(|e| ServerError::Internal(e.to_string()))??;

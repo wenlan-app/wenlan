@@ -463,7 +463,6 @@
   .notes-rail-nav--new .notes-primary-link { min-height: 44px; }
 }
 .notes-new-sidebar-author { overflow: hidden; color: var(--mem-text-secondary); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
-.notes-settings-divider { width: 100%; border-top: 1px solid var(--mem-border); }
 .notes-new-sidebar-activity-icon { position: relative; display: inline-flex; }
 .notes-new-sidebar-activity-icon i { position: absolute; top: -2px; right: -3px; width: 7px; height: 7px; border: 1px solid var(--mem-sidebar); border-radius: 50%; background: var(--mem-accent-amber); }
 .notes-recent-page .notes-navigation-glyph { color: var(--mem-text-tertiary); }

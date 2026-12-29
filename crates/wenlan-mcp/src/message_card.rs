@@ -66,6 +66,16 @@ impl MessageChanges {
         self.add(made);
     }
 
+    /// The person said yes to the memory `id`: forgetting it would leave the
+    /// rule their yes made, so its line has no Undo (UX-CHAT-29).
+    pub(super) fn memory_confirmed(&self, id: &str) {
+        for item in &mut *self.0.lock().unwrap_or_else(PoisonError::into_inner) {
+            if matches!(&item.undo, Some(UndoStep::SavedMemory { id: saved, .. }) if saved == id) {
+                item.undo = None;
+            }
+        }
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.0
             .lock()
@@ -322,6 +332,26 @@ mod tests {
             .map(|item| item.not_done)
             .collect();
         assert_eq!(told, [Some(UNSURE.into()), Some("Nothing changed".into())]);
+    }
+
+    #[test]
+    fn ux_chat_29_a_memory_the_person_said_yes_to_has_no_undo() {
+        let changes = MessageChanges::default();
+        for id in ["mem_1", "mem_2"] {
+            let mut item = UpdatedItem::new(UpdatedKind::Memory, id, "Claude Code");
+            item.undo = Some(UndoStep::SavedMemory {
+                id: id.into(),
+                content: "Answer in short lines".into(),
+            });
+            changes.add(vec![item]);
+        }
+        changes.memory_confirmed("mem_1");
+        let undo: Vec<_> = changes
+            .take()
+            .iter()
+            .map(|item| item.undo.is_some())
+            .collect();
+        assert_eq!(undo, [false, true]);
     }
 
     #[test]
