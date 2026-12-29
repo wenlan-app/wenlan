@@ -10,6 +10,9 @@ How to change it:
 
 - Only Qi-Xuan changes what a rule says. An agent may flip `planned` to
   `shipped` in the same change that adds the rule's test.
+- An agent writes down what Qi-Xuan settled, as `planned`, with their words. What
+  they did not say is marked "Proposed by the agents, not yet confirmed by
+  Qi-Xuan". An agent never makes up a quote.
 - The text wins over the design boards. Boards illustrate; they do not decide.
 - A change that alters what the app shows needs real screenshots and Qi-Xuan's
   OK before merge.
@@ -1222,6 +1225,101 @@ and wait for evidence that people need them.
   It describes only the change and never mentions host drawing capability.
   Test `ux_chat_16_updated_plain_text_describes_only_the_change`.
   原文：Qi-Xuan 2026-11-29（in-chat proof card）。
+- **UX-CHAT-26** `planned` Whatever waits for your yes is answered in the chat
+  of the AI tool that asked, and that answer is the only step: no command to run
+  and no screen in Wenlan to open afterwards. It holds for a page, a rule, a
+  skill, a rule file, a memory on hold and the offer to keep rules in sync, and
+  for one that was already waiting. Only you answer: an AI tool never gives the
+  yes. Two risks stay: the one in UX-CHAT-17, and a hook you set up yourself in
+  Claude Code can answer its boxes for you.
+  A change too long for the question box is asked as a summary, and a yes in the
+  chat then counts for all of it, in exactly the version shown. The summary names
+  everything the yes does: its size, what it takes out, who gets the change, which
+  tools are left out and any extra step it runs, with a link to read all of it.
+  When that doesn't fit, or there is no place to read that waiting version, the
+  change stays in Wenlan. This replaces UX-CHAT-19's "a question that would be cut
+  is not asked" once it ships.
+  Proposed by the agents, not yet confirmed by Qi-Xuan: (1) still answered in
+  Wenlan are deleting for good, saved keys, sign-in, web and team access, and
+  anything that runs code; (2) it comes first to Claude Code's command line and the
+  Claude app's Code tab, and Wenlan and the terminal keep the same questions as a
+  second way. Codex in the terminal comes next; the ChatGPT desktop app has not been
+  tried.
+  Until this ships, what UX-WHO-2 and UX-CHAT-17, 19, 20 and 21 leave to Wenlan
+  stays there; the change that ships it corrects them.
+  Check: on a test library, in Claude Code's command line and again in the
+  Code tab, have the AI tool propose one of each: a change to a locked page, a
+  rule change that must wait (one that takes out more than five lines), a skill
+  longer than the box that must wait but runs nothing (saved again with the same
+  text after you undid it; a plain new skill goes on by itself and proves nothing), a rule file, a memory on hold and the sync offer. Before
+  you answer, after a no and after closing the box, nothing has changed and it
+  still waits. Leave several waiting, the first one that can't be asked in the
+  box, open a new chat and ask what is waiting: the others are still asked. Say yes
+  to each one asked: each change is in place, and nothing else was typed or
+  opened. Once more with the long skill, open the link first: all of it is there,
+  the summary left nothing out that the yes did, and when you come back the question still is. Test to write:
+  `ux_chat_26_a_yes_in_the_chat_is_the_only_step_for_every_kind`.
+  原文：Qi-Xuan 2026-12-28（"we could just say and approve the changes here, and
+  I don't need to do another round of reviewer, like running commands or in the
+  app UI"; "that includes the skills rule and everything, should be able to be
+  approved here"; "Yes" to "may your yes count for a long change from a summary?
+  … only if the summary names everything your yes does"）。
+- **UX-CHAT-27** `planned` A question in the chat never hides its yes, and the
+  button that stands out never means no by surprise. Yes and no are both in view
+  with nothing to open, and the question says what each one does. A question with
+  more than two answers (which of two memories, which tools a rule is for) keeps
+  each answer in view under its own name.
+  Proposed by the agents, not yet confirmed by Qi-Xuan, who has not seen the new
+  question: in an app the button that stands out is the yes, or can't be pressed
+  until you have chosen. In a terminal, where one choice is always highlighted, it
+  starts on the no, so a stray Enter never says yes, and that no only leaves the
+  change waiting. The box's own button names can't be changed, so the last line of
+  the question says what they do. As an exception, a Claude Code whose box can only show a closed list
+  (2.1.337 and older, and any version not tried) keeps the list, with nothing
+  picked, and nothing is sent until you pick. Codex in the terminal shows both,
+  starting on "Not now". Each change stands on a line of its own ("old →
+  new", or "Was:" and "Now:" when that is too wide). Once this ships it replaces
+  the closed list that starts on "Not now", "Leave it waiting" or "Later" in every
+  box (UX-CHAT-19).
+  Check: propose two changes to a locked page and take a picture of the question
+  in Claude Code's command line and in the Code tab: yes and no are both in it, and
+  each change has its own line. In the terminal, press Enter as it opens: nothing
+  changes and it still waits. Ask one question with three or more answers: each is in
+  view by name. In the Code tab, press the button that stands out: it
+  does what the question's last line says, or can't be pressed, and no "no" is
+  recorded. Test to write:
+  `ux_chat_27_yes_and_no_are_both_in_view_and_nothing_is_picked_for_you`.
+  原文：Qi-Xuan 2026-12-28（on a picture of the Code tab's box, where "Not now"
+  was picked beforehand, the yes sat in a closed list and Submit meant no:
+  "What u think about the uiux"; "Probably not"）。
+- **UX-CHAT-28** `planned` After a change, the chat tells the result once, with one
+  link for each item that can be opened, and that link opens it. Where the AI tool shows Wenlan's
+  card, the card is the result: the AI's own reply adds no link of its own and does
+  not say again what changed. Where it shows no card, the reply says it, once.
+  A link that would open nothing there is not shown. A long change never makes
+  the card long: it shows at most two changes, then a count ("and 6 more
+  changes"), and Undo where that change has one (UX-CLI-19). What is done, what
+  waits for you and what was not done, with the real reason, are told apart, also on one page. How one
+  card shows several items is a rule of its own.
+  Proposed by the agents, not yet confirmed by Qi-Xuan: the number two; a long sentence is cut to
+  the words around what changed; when most of the page is new, only the counts show
+  ("9 sentences changed, 2 added"); and where Wenlan can't tell whether a card was
+  shown, the reply keeps its link there, because none is worse than two.
+  This narrows UX-CHAT-22, whose receipt and card each carry the link, and on a
+  card the "Took out: …" lines of UX-CHAT-19, which count as changes.
+  Check: from Claude Code's command line and from the Code tab, change a page in 2
+  places, in 8, and rewrite most of it. Press every link: it opens the page. Where a
+  card shows, the card has the one link, a second in the reply is a miss wherever
+  Wenlan can tell, and with 8 changes it shows exactly two, "and 6 more changes" and
+  Undo. Where none shows, the reply has the one link, tells the result once and keeps
+  to the same length.
+  Change a page so that one sentence lands and one waits for you: the chat says which
+  is which. Beside a card, the reply lists no change. Test to write:
+  `ux_chat_28_one_result_with_one_link_that_opens`.
+  原文：Qi-Xuan 2026-12-28（"there's some duplicated open the page link down
+  there … when I click the page … nothing open things up. … It's a bad UI UX.";
+  "I'm just afraid if the change is too much, then it becomes really long", then "Sounds good" to going on with
+  the card）。
 - **UX-CHAT-17** `shipped` When Wenlan offers to send the rules from the
   person's pages to their AI tools and keep them in sync, and the offer waits
   for their yes, they can answer inside the AI tool. The AI tool asks "Send
