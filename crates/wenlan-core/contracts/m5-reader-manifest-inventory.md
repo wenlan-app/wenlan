@@ -1933,12 +1933,14 @@ carrying the authority of agreement.
 | `core/code_basis_recheck.rs::note_unchanged` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/code_basis_recheck.rs::prepare_recheck_input` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/contradiction_fix.rs::change_in_place` | `private` | no | no | — | `core/db.rs::get_page` |
-| `core/contradiction_fix.rs::check_next` | `pub` | no | no | — | `core/contradiction_fix.rs::settle_next_replaced_page` |
+| `core/contradiction_fix.rs::check_next` | `pub` | no | **yes** | `server/sentence_check.rs::check_all` | `core/contradiction_fix.rs::settle_next_replaced_page` |
 | `core/contradiction_fix.rs::check_page` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/contradiction_fix.rs::fix_closest_pages` | `private` | no | no | — | `core/db/scoped_pages.rs::search_pages_scoped` |
+| `core/contradiction_fix.rs::fix_pages_for_decision` | `pub` | no | **yes** | `server/sentence_check.rs::check_decisions` | `core/db.rs::get_page`, `core/db/scoped_pages.rs::search_pages_scoped` |
 | `core/contradiction_fix.rs::leave_for_an_ai_tool` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/contradiction_fix.rs::settle` | `private` | yes | no | — | `core/contradiction_fix.rs::decisions_close_to`, `core/db.rs::get_page` |
 | `core/contradiction_fix.rs::settle_next_unfinished_page` | `pub` | no | no | — | `core/contradiction_fix.rs::unfinished_pages` |
+| `core/contradiction_fix.rs::waiting_for` | `pub` | no | **yes** | `server/sentence_check.rs::handle_next` | `core/db.rs::get_page` |
 | `core/db.rs::archive_entity_in_transaction` | `private` | no | no | — | `core/db.rs::append_page_history` |
 | `core/db.rs::archive_legacy_overview_placeholder` | `pub(crate)` | no | no | — | `core/db.rs::append_page_history` |
 | `core/db.rs::archive_page_recorded` | `pub` | no | no | — | `core/db.rs::archive_page_on_conn` |

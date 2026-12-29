@@ -23,6 +23,10 @@ pub struct DecisionCursor {
 /// closest pages.
 const CONFIRMED_KEY: &str = "contradiction_fix_confirmed_v1:";
 
+/// Before the id of each decision a conversation checked ahead of the pass over
+/// them all, which skips it when it gets there.
+const AHEAD_KEY: &str = "contradiction_fix_ahead_v1:";
+
 /// Remember a decision that is about to be confirmed; no-op for any other
 /// memory and for one that already was.
 pub(super) async fn note_confirmation(
@@ -278,6 +282,7 @@ impl MemoryDB {
             "SELECT COUNT(*) FROM memories m
               WHERE (m.last_modified > ?1 OR (m.last_modified = ?1 AND m.source_id > ?2)
                      OR EXISTS (SELECT 1 FROM app_metadata WHERE key = ?3 || m.source_id))
+                AND NOT EXISTS (SELECT 1 FROM app_metadata WHERE key = ?4 || m.source_id)
                 AND {}",
             settled()
         );
@@ -286,7 +291,7 @@ impl MemoryDB {
         let mut rows = conn
             .query(
                 &sql,
-                libsql::params![cursor.at, cursor.id.as_str(), CONFIRMED_KEY],
+                libsql::params![cursor.at, cursor.id.as_str(), CONFIRMED_KEY, AHEAD_KEY],
             )
             .await
             .map_err(err)?;
@@ -338,6 +343,94 @@ impl MemoryDB {
         .await
         .map_err(|e| WenlanError::VectorDb(format!("checked confirmed decision: {e}")))?;
         Ok(())
+    }
+
+    /// Whether this decision took another one's place and nothing took its own.
+    pub async fn decision_replaced_one(&self, id: &str) -> Result<bool, WenlanError> {
+        let sql = format!(
+            "SELECT 1 FROM memories m
+              WHERE m.source_id = ?1 AND m.supersedes IS NOT NULL AND {} LIMIT 1",
+            settled()
+        );
+        let err = |e: libsql::Error| WenlanError::VectorDb(format!("replacing decision: {e}"));
+        let conn = self.conn.lock().await;
+        let mut rows = conn.query(&sql, libsql::params![id]).await.map_err(err)?;
+        Ok(rows.next().await.map_err(err)?.is_some())
+    }
+
+    /// A conversation checked this decision's pages before its turn came.
+    pub async fn checked_ahead(&self, id: &str) -> Result<(), WenlanError> {
+        self.checked_confirmed_decision(id).await?;
+        self.set_app_metadata(&format!("{AHEAD_KEY}{id}"), "").await
+    }
+
+    /// Whether it was, which is then forgotten: its turn came.
+    pub async fn take_checked_ahead(&self, id: &str) -> Result<bool, WenlanError> {
+        let conn = self.conn.lock().await;
+        let taken = conn
+            .execute(
+                "DELETE FROM app_metadata WHERE key = ?1 || ?2",
+                libsql::params![AHEAD_KEY, id],
+            )
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("checked ahead: {e}")))?;
+        Ok(taken > 0)
+    }
+
+    /// Record the decision one version of a page was changed for.
+    pub(crate) async fn note_page_decision(
+        &self,
+        page_id: &str,
+        version: i64,
+        decision: &str,
+    ) -> Result<(), WenlanError> {
+        let err = |e: libsql::Error| WenlanError::VectorDb(format!("note page decision: {e}"));
+        let conn = self.conn.lock().await;
+        conn.execute(
+            "UPDATE pages SET changelog = (
+                 SELECT json_group_array(json(CASE
+                            WHEN json_extract(value, '$.version') = ?2
+                            THEN json_set(value, '$.decision', ?3) ELSE value END))
+                   FROM (SELECT value FROM json_each(pages.changelog) ORDER BY key))
+              WHERE id = ?1 AND json_valid(changelog)",
+            libsql::params![page_id, version, decision],
+        )
+        .await
+        .map_err(err)?;
+        Ok(())
+    }
+
+    /// The active pages ever written from a memory this one replaced, itself or
+    /// through others, the latest changed first.
+    pub(crate) async fn pages_from_replaced(&self, id: &str) -> Result<Vec<String>, WenlanError> {
+        let err = |e: libsql::Error| WenlanError::VectorDb(format!("pages from replaced: {e}"));
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "WITH RECURSIVE replaced(id) AS (
+                   SELECT supersedes FROM memories
+                    WHERE source_id = ?1 AND chunk_index = 0 AND supersedes IS NOT NULL
+                   UNION
+                   SELECT m.supersedes FROM replaced
+                     JOIN memories m ON m.source_id = replaced.id AND m.chunk_index = 0
+                    WHERE m.supersedes IS NOT NULL
+                 )
+                 SELECT p.id FROM pages p
+                  WHERE p.status = 'active'
+                    AND EXISTS (SELECT 1 FROM edges
+                                 WHERE edge_type = 'cites' AND src_kind = 'page' AND src_id = p.id
+                                   AND dst_kind = 'memory'
+                                   AND dst_id IN (SELECT id FROM replaced))
+                  ORDER BY p.last_modified DESC, p.id",
+                libsql::params![id],
+            )
+            .await
+            .map_err(err)?;
+        let mut found = Vec::new();
+        while let Some(row) = rows.next().await.map_err(err)? {
+            found.push(row.get(0).map_err(err)?);
+        }
+        Ok(found)
     }
 
     /// How often a memory took another's place at or after `since`, from this

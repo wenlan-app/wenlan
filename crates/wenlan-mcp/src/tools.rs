@@ -4651,9 +4651,19 @@ impl WenlanMcpServer {
         if unasked {
             saved.push_str(unasked_save_line(&resp, req.supersedes.is_some()));
         }
-        let output = self
-            .with_steep_line(&client, space_arg.as_deref(), saved)
-            .await;
+        let pages = if req.supersedes.is_some() && !resp.gated {
+            self.decision_pages_line(&client, &resp.source_id).await
+        } else {
+            None
+        };
+        let output = match pages {
+            // This conversation is at it now; no second ask.
+            Some(line) => format!("{saved}\n\n{line}"),
+            None => {
+                self.with_steep_line(&client, space_arg.as_deref(), saved)
+                    .await
+            }
+        };
         let output = self.with_saved_in_line(&client, output, None).await;
         Ok(CallToolResult::success(vec![ContentBlock::text(output)]))
     }
@@ -19508,6 +19518,33 @@ mod tests {
         );
         let text = text_of(&server.capture_impl(params()).await.unwrap());
         assert!(text.contains("Steep: 2 pages are waiting"), "{text}");
+
+        // UX-HAND-17: the daemon gave this chat the page the change made wrong.
+        let now = MockServer::start().await;
+        store().mount(&now).await;
+        Mock::given(method("POST"))
+            .and(path("/api/steep/sentences/next"))
+            .and(wiremock::matchers::body_json(
+                serde_json::json!({"decision": "mem_new"}),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "state": "question", "question": {"id": "q1", "text": "S0: We deploy on Mondays."}
+            })))
+            .expect(1)
+            .mount(&now)
+            .await;
+        let server = WenlanMcpServer::new(
+            WenlanClient::new(now.uri()),
+            TransportMode::Stdio,
+            "claude".into(),
+            None,
+        );
+        let text = text_of(&server.capture_impl(params()).await.unwrap());
+        assert!(
+            text.contains("before you write your answer") && text.contains("token: q1"),
+            "{text}"
+        );
+        assert!(!text.contains("Steep:"), "asked once: {text}");
 
         // Nothing waiting, or the count failing, leaves the reply as it was.
         let quiet = MockServer::start().await;

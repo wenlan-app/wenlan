@@ -15,7 +15,7 @@ use crate::pages::Page;
 use crate::read_scope::ReadScope;
 use std::collections::{HashMap, HashSet};
 use wenlan_types::responses::{
-    PageChangelogEntry, PageHistoryItem, PageHistoryKind, PageHistorySource,
+    PageChangeDecision, PageChangelogEntry, PageHistoryItem, PageHistoryKind, PageHistorySource,
 };
 
 /// Versions read per page when texts or source updates are needed.
@@ -112,6 +112,7 @@ pub fn fold_version_changes(
             .map(|save| PageHistoryItem {
                 restored_from: restored.get(&(page_id.clone(), save.version)).copied(),
                 left_out: Vec::new(),
+                decision: None,
                 kind: kind_of_edit(&save.edited_by),
                 at: save.at,
                 version: Some(save.version),
@@ -265,6 +266,32 @@ pub async fn build_member_page_history(
     ))
 }
 
+/// The decisions the page changed for, by id, in the saved words. One forgotten
+/// since has none left to show.
+async fn decisions_of(
+    db: &MemoryDB,
+    entries: &[PageChangelogEntry],
+) -> Result<HashMap<String, PageChangeDecision>, WenlanError> {
+    let mut found = HashMap::new();
+    for id in entries.iter().filter_map(|entry| entry.decision.as_ref()) {
+        if found.contains_key(id) {
+            continue;
+        }
+        let Some(memory) = db.get_memory_detail(id).await? else {
+            continue;
+        };
+        found.insert(
+            id.clone(),
+            PageChangeDecision {
+                id: id.clone(),
+                text: memory.content,
+                typed: false,
+            },
+        );
+    }
+    Ok(found)
+}
+
 async fn build_page_history_inner(
     db: &MemoryDB,
     page: &Page,
@@ -297,6 +324,11 @@ async fn build_page_history_inner(
             entry.text = texts.get(&entry.version).map(|text| (*text).to_string());
         }
     }
+    let decisions = if shared_scope.is_some() {
+        HashMap::new()
+    } else {
+        decisions_of(db, entries).await?
+    };
     let mut items: Vec<PageHistoryItem> = entries
         .iter()
         .map(|entry| PageHistoryItem {
@@ -320,6 +352,18 @@ async fn build_page_history_inner(
             } else {
                 entry.left_out.clone()
             },
+            decision: entry
+                .decision
+                .as_ref()
+                .and_then(|id| decisions.get(id).cloned())
+                .map(|decision| match &entry.person_asked {
+                    Some(said) => PageChangeDecision {
+                        text: said.clone(),
+                        typed: true,
+                        ..decision
+                    },
+                    None => decision,
+                }),
             first_version: None,
         })
         .collect();
@@ -372,6 +416,7 @@ async fn build_page_history_inner(
             person_asked: None,
             restored_from: None,
             left_out: Vec::new(),
+            decision: None,
             first_version: None,
         });
     }
@@ -433,6 +478,7 @@ async fn build_page_history_inner(
             person_asked: None,
             restored_from: None,
             left_out: Vec::new(),
+            decision: None,
             first_version: None,
         });
     }
@@ -486,6 +532,7 @@ async fn build_page_history_inner(
                 person_asked: None,
                 restored_from: None,
                 left_out: Vec::new(),
+                decision: None,
                 first_version: None,
             });
         }

@@ -2117,7 +2117,7 @@ async fn check(
             for _ in 0..4 {
                 let told = told.clone();
                 let tell = move |page| told.lock().unwrap().push(page);
-                super::check_next_telling(db, &model, None, tell)
+                super::telling(tell, super::check_next(db, &model, None))
                     .await
                     .unwrap();
             }
@@ -2310,4 +2310,130 @@ async fn ux_ask_1_a_page_others_read_never_changes_what_the_person_wrote() {
     assert!(meanwhile.asked.contains(TYPED), "{}", meanwhile.asked);
     assert_eq!(meanwhile.content, theirs());
     assert!(meanwhile.told.iter().all(|page| page.own.is_empty()));
+}
+
+/// The conversation the person is in: nobody answers after `answers`.
+struct Chat {
+    answers: usize,
+    asked: Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl LlmProvider for Chat {
+    async fn generate(&self, request: LlmRequest) -> Result<String, LlmError> {
+        if !self.is_available() {
+            return Err(LlmError::NotAvailable);
+        }
+        self.asked.lock().unwrap().push(request.user_prompt);
+        Ok(ANSWER.into())
+    }
+    fn is_available(&self) -> bool {
+        self.asked.lock().unwrap().len() < self.answers
+    }
+    fn name(&self) -> &str {
+        "chat"
+    }
+    fn backend(&self) -> LlmBackend {
+        LlmBackend::Api
+    }
+    fn corrects_sentences(&self) -> bool {
+        true
+    }
+}
+
+fn chat(answers: usize) -> Chat {
+    Chat {
+        answers,
+        asked: Mutex::default(),
+    }
+}
+
+/// Four more pages that say the old decision without citing it.
+async fn more_pages(db: &MemoryDB) {
+    let then = (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339();
+    save(db, "other", "The banner has a colour.", "fact", None).await;
+    db.age_memories(7200).await;
+    for at in 0..4 {
+        let (id, title) = (format!("page_{at}"), format!("Banner {at}"));
+        db.insert_page(
+            &id,
+            &title,
+            None,
+            BODY,
+            None,
+            Some("wenlan"),
+            &["other"],
+            &then,
+        )
+        .await
+        .unwrap();
+        db.set_page_review_status(&id, "confirmed").await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn ux_hand_17_the_chat_that_changes_a_decision_fixes_its_pages_and_names_the_rest() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    more_pages(&db).await;
+    refresh(&db, NOTHING).await; // marks where to start
+    let text = "The banner says one brain for you.";
+    save(&db, "apart", text, "decision", None).await;
+    let chat_ = chat(9);
+    let fix = |id: &'static str| super::fix_pages_for_decision(&db, id, &chat_, None);
+    // It replaced nothing, so it costs the conversation nothing.
+    assert!(fix("apart").await.unwrap().is_none());
+
+    save(&db, "new", text, "decision", Some("old")).await;
+    let report = fix("new").await.unwrap().unwrap();
+
+    assert_eq!((report.changed, chat_.asked.lock().unwrap().len()), (3, 3));
+    let cites = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(cites.content, FIXED, "the page that rests on it goes first");
+    assert_eq!(cites.stale_reason, None);
+    let waits = super::waiting_for(&db, "new").await.unwrap();
+    assert_eq!(waits.len(), 2, "{waits:?}");
+    assert!(waits.iter().all(|page| !page.tried));
+    // Every page it changed carries the same decision in its history.
+    let mut same = 0;
+    for id in ["page_a", "page_0", "page_1", "page_2", "page_3"] {
+        let raw = db.get_page_changelog(id).await.unwrap();
+        same += usize::from(raw.contains(r#""decision":"new""#));
+    }
+    assert_eq!(same, 3);
+
+    // The next conversation takes the two that waited and nothing twice.
+    let next = chat(9);
+    while super::check_next(&db, &next, None).await.unwrap().is_some() {}
+    assert_eq!(next.asked.lock().unwrap().len(), 2);
+    assert!(super::waiting_for(&db, "new").await.unwrap().is_empty());
+    assert_eq!(super::waiting(&db).await.unwrap().decisions, 0);
+}
+
+#[tokio::test]
+async fn ux_hand_17_a_chat_that_ends_early_marks_nothing_done() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    more_pages(&db).await;
+    refresh(&db, NOTHING).await;
+    let text = "The banner says one brain for you.";
+    save(&db, "new", text, "decision", Some("old")).await;
+
+    let left = chat(1);
+    assert!(super::fix_pages_for_decision(&db, "new", &left, None)
+        .await
+        .is_err());
+    assert_eq!(super::waiting(&db).await.unwrap().decisions, 1);
+
+    // The next one finishes it.
+    let next = chat(9);
+    super::fix_pages_for_decision(&db, "new", &next, None)
+        .await
+        .unwrap()
+        .unwrap();
+    while super::check_next(&db, &next, None).await.unwrap().is_some() {}
+    for id in ["page_a", "page_0", "page_1", "page_2", "page_3"] {
+        let page = db.get_page(id).await.unwrap().unwrap();
+        assert_eq!(page.content, FIXED, "{id}");
+    }
 }

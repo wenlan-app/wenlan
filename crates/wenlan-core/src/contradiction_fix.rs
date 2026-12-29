@@ -8,6 +8,8 @@
 //! Codex conversation (`wenlan-server`'s `sentence_check`), in the order of
 //! [`check_next`]:
 //!
+//! - [`fix_pages_for_decision`]: the pages of a decision, in the conversation
+//!   that just changed it and ahead of all that waits.
 //! - [`settle_page`]: a page whose sources were replaced, instead of
 //!   rewriting it whole.
 //! - [`settle_next_replaced_page`]: the next such page, ahead of the ones to
@@ -75,6 +77,11 @@ const NIGHT_AGENT: &str = "wenlan";
 /// guards, not measured numbers.
 const CLOSEST_PAGES: usize = 3;
 const CLOSEST_DECISIONS: usize = 8;
+
+/// The same for the conversation that changed the decision (UX-HAND-17): how
+/// many pages it checks itself, and how many are looked at in all.
+const PAGES_IN_CHAT: usize = 3;
+const PAGES_IN_ALL: usize = 8;
 
 /// Where the pass over settled decisions stopped, as a [`DecisionCursor`].
 const DECISION_CURSOR_KEY: &str = "contradiction_fix_decision_cursor_v1";
@@ -234,19 +241,13 @@ tokio::task_local! {
     static TELL: Box<dyn Fn(CheckedPage) + Send + Sync>;
 }
 
-/// [`check_next`], telling `tell` of every page that changed or got a
-/// suggestion as soon as it did.
-pub async fn check_next_telling(
-    db: &MemoryDB,
-    model: &dyn LlmProvider,
-    knowledge_path: Option<&std::path::Path>,
+/// `check`, telling `tell` of every page that changed or got a suggestion as
+/// soon as it did.
+pub async fn telling<T>(
     tell: impl Fn(CheckedPage) + Send + Sync + 'static,
-) -> Result<Option<FixReport>, WenlanError> {
-    TELL.scope(
-        Box::new(tell),
-        Box::pin(check_next(db, model, knowledge_path)),
-    )
-    .await
+    check: impl std::future::Future<Output = T>,
+) -> T {
+    TELL.scope(Box::new(tell), Box::pin(check)).await
 }
 
 /// Check the next thing that waits: a settled decision against the pages
@@ -944,8 +945,17 @@ pub async fn fix_pages_for_next_decision(
         db.checked_confirmed_decision(&id).await?;
         return Ok(Some(report));
     }
-    let Some(next) = db.next_settled_decision(&cursor).await? else {
-        return Ok(None);
+    let mut cursor = cursor;
+    let next = loop {
+        let Some(next) = db.next_settled_decision(&cursor).await? else {
+            return Ok(None);
+        };
+        if !db.take_checked_ahead(&next.id).await? {
+            break next;
+        }
+        db.set_app_metadata(DECISION_CURSOR_KEY, &serde_json::to_string(&next)?)
+            .await?;
+        cursor = next;
     };
     let report = fix_closest_pages(db, &next.id, model, knowledge_path).await?;
     db.set_app_metadata(DECISION_CURSOR_KEY, &serde_json::to_string(&next)?)
@@ -980,22 +990,12 @@ async fn fix_closest_pages(
     let points = [point(db, memory).await?];
     for page in pages {
         // One that cites it already followed it, or waits to.
-        if page.source_memory_ids.iter().any(|id| id == decision)
-            || facts.shared_alone(&page.id)
-            || page.status != "active"
-            || crate::skill_grow::page_is_not_for_ai_tools(&page.content)
-        {
+        if page.source_memory_ids.iter().any(|id| id == decision) || not_for_it(&facts, &page) {
             continue;
         }
         let Some(_hold) = crate::steep::hold_for_automatic(db, &page.id) else {
             // Someone is writing it just now.
-            let mut waiting = all_unfinished(db)
-                .await?
-                .remove(&page.id)
-                .unwrap_or_default();
-            waiting.points.push(decision.to_string());
-            waiting.tries = 0;
-            try_again(db, &page.id, waiting).await?;
+            wait_for(db, &page.id, decision, false).await?;
             continue;
         };
         if let Some(done) =
@@ -1008,6 +1008,131 @@ async fn fix_closest_pages(
         }
     }
     Ok(report)
+}
+
+/// A page a decision it does not cite never reaches.
+fn not_for_it(facts: &SpaceFacts, page: &Page) -> bool {
+    facts.shared_alone(&page.id)
+        || page.status != "active"
+        || crate::skill_grow::page_is_not_for_ai_tools(&page.content)
+}
+
+/// Have the page checked against this decision too: `now`, or after a while.
+async fn wait_for(
+    db: &MemoryDB,
+    page_id: &str,
+    decision: &str,
+    now: bool,
+) -> Result<(), WenlanError> {
+    let mut waiting = all_unfinished(db)
+        .await?
+        .remove(page_id)
+        .unwrap_or_default();
+    if !waiting.points.iter().any(|id| id == decision) {
+        waiting.points.push(decision.to_string());
+    }
+    waiting.tries = 0;
+    if !now {
+        return try_again(db, page_id, waiting).await;
+    }
+    waiting.after = Some(0);
+    set_unfinished(db, page_id, Some(waiting)).await
+}
+
+/// Check the pages of a decision that just took another one's place, ahead of
+/// all that waits: the ones that rest on the earlier decision first, then the
+/// closest in its Space. The pages after the first few wait for the next check
+/// ([`waiting_for`]). `None` when it replaced nothing or no longer stands.
+///
+/// An error leaves the decision to the pass over them all: the conversation
+/// went away.
+pub async fn fix_pages_for_decision(
+    db: &MemoryDB,
+    decision: &str,
+    model: &dyn LlmProvider,
+    knowledge_path: Option<&std::path::Path>,
+) -> Result<Option<FixReport>, WenlanError> {
+    if !model.corrects_sentences() || !db.decision_replaced_one(decision).await? {
+        return Ok(None);
+    }
+    let facts = space_facts().await?;
+    let Some(memory) = db.get_memory_detail(decision).await? else {
+        return Ok(None);
+    };
+    let mut pages: Vec<Page> = Vec::new();
+    for id in db.pages_from_replaced(decision).await? {
+        if let Some(page) = db.get_page(&id).await? {
+            let its_own = page.source_memory_ids.iter().any(|id| id == decision);
+            if its_own || still_its_to_say(db, &page, &memory).await? {
+                pages.push(page);
+            }
+        }
+    }
+    if let Some(space) = own_space(&facts, memory.space.clone()) {
+        let close = db
+            .search_pages_scoped(
+                &memory.content,
+                PAGES_IN_ALL,
+                None,
+                &ReadScope::Space(space),
+            )
+            .await?;
+        for page in close {
+            if pages.len() < PAGES_IN_ALL && !pages.iter().any(|known| known.id == page.id) {
+                pages.push(page);
+            }
+        }
+    }
+    // One that cites it and is up to date followed it already.
+    pages.retain(|page| {
+        let followed =
+            page.stale_reason.is_none() && page.source_memory_ids.iter().any(|id| id == decision);
+        !followed && !not_for_it(&facts, page)
+    });
+    // Before anything is asked: the conversation may leave any time.
+    for page in pages.iter().skip(PAGES_IN_CHAT) {
+        wait_for(db, &page.id, decision, true).await?;
+    }
+    let points = [point(db, memory).await?];
+    let mut report = FixReport::default();
+    for page in pages.iter().take(PAGES_IN_CHAT) {
+        let Some(_hold) = crate::steep::hold_for_automatic(db, &page.id) else {
+            wait_for(db, &page.id, decision, false).await?;
+            continue;
+        };
+        match Box::pin(settle_page(db, &page.id, &points, model, knowledge_path)).await? {
+            Some(done) => {
+                report.changed += done.changed;
+                report.proposed += done.proposed;
+                report.staged += done.staged;
+                report.left += done.left;
+            }
+            None => {}
+        }
+    }
+    db.checked_ahead(decision).await?;
+    Ok(Some(report))
+}
+
+/// The pages still to be checked against this decision.
+pub async fn waiting_for(
+    db: &MemoryDB,
+    decision: &str,
+) -> Result<Vec<wenlan_types::steep::WaitingPage>, WenlanError> {
+    let mut waits = Vec::new();
+    for (page_id, unfinished) in all_unfinished(db).await? {
+        if !unfinished.points.iter().any(|id| id == decision) {
+            continue;
+        }
+        if let Some(page) = db.get_page(&page_id).await? {
+            waits.push(wenlan_types::steep::WaitingPage {
+                page_id,
+                title: page.title,
+                tried: unfinished.after != Some(0),
+            });
+        }
+    }
+    Ok(waits)
 }
 
 /// Whether the page may say what a memory of `space` says: its own Space, or
@@ -1679,6 +1804,10 @@ async fn change_in_place(
             .await
             .map_err(|e| e.to_string())?
             .map_or(expected_version + 1, |page| page.version);
+        // The change stands either way; only its history says less.
+        if let Err(error) = db.note_page_decision(page_id, now, memory_id).await {
+            log::warn!("[contradiction-fix] page {page_id}: {error}");
+        }
         return Ok(InPlace::Wrote(now));
     }
     if let Some(card) = result.revision_card_id {

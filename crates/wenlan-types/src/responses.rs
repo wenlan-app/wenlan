@@ -1891,6 +1891,10 @@ pub struct PageChangelogEntry {
     /// its reason (UX-ASK-8).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub left_out: Vec<crate::steep::SteepLeftOut>,
+    /// The saved decision this version was changed for (UX-HAND-17): the same
+    /// id on every page that changed for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<String>,
 }
 
 impl PageChangelogEntry {
@@ -2016,11 +2020,25 @@ pub struct PageHistoryItem {
     /// its reason (UX-ASK-8).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub left_out: Vec<crate::steep::SteepLeftOut>,
+    /// The decision this version was changed for (UX-HAND-17).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<PageChangeDecision>,
     /// For the person's saves listed as one change (UX-HIST-3): the first
     /// version of the run. `version` is its last; every version in between is
     /// still stored. None for an entry that is a single version.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_version: Option<i64>,
+}
+
+/// The decision a page changed for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageChangeDecision {
+    /// The saved item's id, the same on every page that changed for it.
+    pub id: String,
+    /// The line the person typed when there is one, or else the saved text.
+    pub text: String,
+    /// `text` is the person's own line, not the AI's wording.
+    pub typed: bool,
 }
 
 // ===== Sources =====

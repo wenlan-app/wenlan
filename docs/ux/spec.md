@@ -664,7 +664,7 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   on after it. `wenlan steep in-chat off` turns it off. Test (what it is told)
   `plugin/hooks/test-session-pages.sh`.
 - **UX-HAND-17** `planned` When a Claude Code or Codex chat saves a decision that
-  replaces an earlier one, or one the person typed, that same chat brings the pages
+  replaces an earlier one, that same chat brings the pages
   it made wrong up to date, before it writes its answer and without being asked. The
   save hands it the first page; it says which sentences no longer hold, and Wenlan
   writes the change. The answer then names each updated page with one Undo for all of
@@ -675,11 +675,19 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   same Space, up to eight in all; the ones it does not reach wait their turn, and the
   next chat takes them first. No page is marked done because a chat ended. A decision
   with no page to look at costs no extra step. From a web chat, the pages still wait
-  for a Claude Code or Codex chat. Who may be changed without asking follows UX-ASK-1
+  for a Claude Code or Codex chat, and where automatic Steep corrects sentences by
+  itself it does this instead. Who may be changed without asking follows UX-ASK-1
   to 8; the switches, locked pages, shared Spaces and private text follow UX-HAND-7,
   9 and 10. An open page updates in place (screens: their own rule). It stays off
   until the update test on at least 100 pages nobody built it with passes, and the
   added wait is measured then.
+  Built so far, switched off: the save in Claude Code and Codex, the pages that wait,
+  and the decision on each page version it changed. Undo takes back every page when
+  the person says undo in that chat; one button for all of them is not built. Tests
+  `ux_hand_17_the_chat_that_changes_a_decision_fixes_its_pages_and_names_the_rest`,
+  `ux_hand_17_a_chat_that_ends_early_marks_nothing_done`,
+  `ux_hand_17_a_saved_change_brings_its_page_to_the_same_chat` and
+  `ux_hand_17_a_check_says_which_pages_still_wait_and_why`.
   原文："Agree all and also consider the web UI experiences"（2026-12-29 04:21Z, on the journey list whose change 1 reads "Change your mind once, and see it finish. The chat where you say it also fixes the pages it made wrong", with "the answer comes a little later"）
 - **UX-HAND-10** `shipped` With automatic Steep on and an AI for pages that is
   not Claude (on this computer, or at the person's own address), or none

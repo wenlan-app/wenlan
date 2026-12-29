@@ -312,6 +312,30 @@ pub struct SentenceCheck {
     /// What this check changed so far.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checked: Vec<CheckedPage>,
+    /// Once a check of one decision is over: the pages it did not finish
+    /// (UX-HAND-17).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waits: Vec<WaitingPage>,
+}
+
+/// `POST /api/steep/sentences/next`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SentenceCheckRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<crate::ai_memory_import::AiMemoryAnswer>,
+    /// The id of a decision this conversation just saved: only its pages are
+    /// checked, now (UX-HAND-17).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<String>,
+}
+
+/// A page that still has to be checked against a decision.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitingPage {
+    pub page_id: String,
+    pub title: String,
+    /// A check was made and could not finish; otherwise none reached it yet.
+    pub tried: bool,
 }
 
 /// Why a conversation gets no sentence to check, in fixed words.

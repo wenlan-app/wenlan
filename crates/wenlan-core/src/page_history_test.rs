@@ -253,6 +253,7 @@ fn save(version: i64, at: i64, by: &str) -> PageHistoryItem {
         person_asked: None,
         restored_from: None,
         left_out: Vec::new(),
+        decision: None,
         first_version: None,
     }
 }
