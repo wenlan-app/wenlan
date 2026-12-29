@@ -1273,7 +1273,9 @@ fn flow_waiting_save(
             .get(card)
             .context("this skill proposal is no longer current")?;
         if let Candidate::Agent { files, .. } = &draft.source {
-            if let Some(hold) = waiting_hold(setup, &state, card, draft, files)? {
+            if already_saved(setup, &state, draft, files)? {
+                // Nothing to hold back: the card goes away below.
+            } else if let Some(hold) = waiting_hold(setup, &state, card, draft, files)? {
                 bail!("{}", hold.sentence());
             }
         }
@@ -1306,6 +1308,14 @@ pub(crate) fn flow_agent_save_where(
         files.clone(),
         draft.web.is_some(),
     );
+    if already_saved(setup, &store.state, draft, &files)? {
+        store.state.proposals.remove(card);
+        store.state.saved.remove(card);
+        // Another tool's different version beside it is the card now.
+        store.state.collapse_agent_drafts();
+        store.save()?;
+        return Ok(None);
+    }
     ensure!(
         draft.scope == SavedSkillScope::Shared,
         "not a save for every tool from this computer"
@@ -1430,6 +1440,31 @@ pub(crate) fn flow_agent_save_where(
         id,
         added,
         tools: count,
+    }))
+}
+
+/// Whether an AI tool's save reads the same as the skill Wenlan already has
+/// for the same tools, such as one saved again with its description wrapped
+/// differently: there is nothing to ask and nothing to write (UX-SKILL-50).
+fn already_saved(
+    setup: &Setup,
+    state: &SkillState,
+    draft: &Draft,
+    files: &SkillFiles,
+) -> anyhow::Result<bool> {
+    if draft.web.is_some() || state.review_holds.contains_key(&draft.name) {
+        return Ok(false);
+    }
+    let kept = state.kept.get(&draft.name);
+    let before = match (draft.scope, kept) {
+        (SavedSkillScope::Shared, Some(skill)) => skill.shared.clone(),
+        (SavedSkillScope::Shared, None) => setup.adopted_skill_source(&draft.name)?,
+        (SavedSkillScope::Tool { tool }, kept) => {
+            kept.and_then(|skill| skill.tools.get(&tool).cloned())
+        }
+    };
+    Ok(before.is_some_and(|before| {
+        wenlan_core::rulesync_skill::same_skill_reading(&before, files)
     }))
 }
 
