@@ -856,6 +856,10 @@ mod tests {
 
     const RENDERER_CHILD_MODE: &str = "WENLAN_TEST_RENDERER_CHILD_MODE";
 
+    /// `IN_USE` holds one snapshot for the whole process, so a test that
+    /// renders with the real binary would replace the one another looks at.
+    static ONE_SNAPSHOT_TEST: Mutex<()> = Mutex::new(());
+
     #[test]
     fn old_stages_go_and_everything_else_stays() {
         let root = tempfile::tempdir().unwrap();
@@ -1076,6 +1080,9 @@ mod tests {
     #[test]
     #[ignore = "requires the local pinned rulesync binary"]
     fn render_session_reuses_only_its_verified_snapshot() {
+        let _alone = ONE_SNAPSHOT_TEST
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let binary = PathBuf::from(std::env::var_os("WENLAN_TEST_RULESYNC_BINARY").unwrap());
         let parent = new_stage(&std::env::temp_dir()).unwrap();
         let installed = parent.path().join("test-rulesync");
@@ -1264,6 +1271,9 @@ mod tests {
     #[test]
     #[ignore = "requires a local verified rulesync release binary and a supported native launcher"]
     fn renders_rules_with_local_pinned_binary() {
+        let _alone = ONE_SNAPSHOT_TEST
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let binary = PathBuf::from(std::env::var_os("WENLAN_TEST_RULESYNC_BINARY").unwrap());
         let temp = new_stage(&std::env::temp_dir()).unwrap();
         let input = temp.path().join("input with spaces 測試");
