@@ -487,7 +487,9 @@ async fn a_page_that_lost_a_whole_file_can_be_rewritten() {
             "left behind" => {
                 let conn = db.test_primary_session().await;
                 conn.execute_batch(
-                    "DELETE FROM memories WHERE id='folder_chunk';
+                    "UPDATE edges SET payload=json_remove(payload, '$.link_reason')
+                       WHERE dst_id='folder::notes.md';
+                     DELETE FROM memories WHERE id='folder_chunk';
                      UPDATE pages SET source_memory_ids='[\"mem_a\"]' WHERE id='page_t';",
                 )
                 .await
