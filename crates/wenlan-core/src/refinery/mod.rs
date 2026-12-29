@@ -20,9 +20,10 @@ pub use crate::kg::reweave::reweave_entity_links;
 
 // Internal re-imports for refinery code that still calls into the moved
 // distillation helpers (distill_one_cluster + refine_clusters_with_llm).
+use crate::contradiction_fix::SOURCE_REMOVED;
 use crate::synthesis::detect::detect_page_candidates;
 use crate::synthesis::distill::{
-    automatic_refresh_exceeds_source_cap, distill_pages_scoped_gated, refresh_page, RefreshReason,
+    automatic_refresh_exceeds_source_cap, distill_pages_scoped_gated,
     AUTOMATIC_PAGE_REFRESH_SOURCE_CAP,
 };
 use crate::synthesis::refinement_queue::process_refinement_queue;
@@ -1076,12 +1077,23 @@ async fn run_periodic_steep_with_api_scope(
         phases.push(phase);
     }
 
+    // Background synthesis requires an explicit source pin; unavailable pins
+    // stay paused.
+    let compile_llm =
+        resolve_synthesis(synthesis_pin, synthesis_llm, api_llm, external_llm, llm).llm;
+
     // Phase 5c: DETECT — embedding/cosine-only page candidate pass. It runs
     // before compile/emergence so cheap attach-to-existing-page opportunities
     // are consumed through PageWrite before any LLM synthesis lane is touched.
+    // Closeness alone does not say what belongs on a page, so nothing
+    // is attached unless a model that may judge that writes.
     if runs_phase(Phase::Detect) {
         let phase = run_phase_checked(db_ref, Phase::Detect, || async {
-            let report = detect_page_candidates(db_ref, distillation).await?;
+            let report = if compile_llm.is_some_and(|model| model.corrects_sentences()) {
+                detect_page_candidates(db_ref, distillation).await?
+            } else {
+                Default::default()
+            };
             if report.candidates_processed > 0
                 || report.attached > 0
                 || report.skipped_unchanged > 0
@@ -1104,10 +1116,7 @@ async fn run_periodic_steep_with_api_scope(
         phases.push(phase);
     }
 
-    // Phase 6: Normal distill — create new concepts from clusters. Background
-    // synthesis requires an explicit source pin; unavailable pins stay paused.
-    let compile_llm =
-        resolve_synthesis(synthesis_pin, synthesis_llm, api_llm, external_llm, llm).llm;
+    // Phase 6: Normal distill — create new concepts from clusters.
     let kp_ref = knowledge_path;
     if runs_phase(Phase::Emergence) {
         let phase = run_phase_checked(db_ref, Phase::Emergence, || async {
@@ -1472,7 +1481,7 @@ pub(crate) async fn enqueue_changed_pages(db: &MemoryDB) -> Result<usize, Wenlan
 
     for page in &all_active {
         let changed = db.has_page_sources_changed(page).await.unwrap_or(false);
-        if !changed {
+        if !changed || page.stale_reason.as_deref() == Some(SOURCE_REMOVED) {
             continue;
         }
         db.set_page_stale(&page.id, "source_updated").await?;
@@ -1562,21 +1571,9 @@ pub(crate) async fn re_distill_stale_pages(
         {
             continue;
         }
-        // Synthesis, citation verification, the fail-closed guard, and the
-        // atomic content+citations+changelog write all live in the ONE
-        // re-distill op (`refresh_page`); this loop just owns the staleness
-        // lifecycle. `refresh_page` reads the page's current sources (join
-        // table first) itself, so no per-site source assembly here.
-        match refresh_page(
-            db,
-            llm_ref,
-            prompts,
-            &page.id,
-            RefreshReason::SourceChanged,
-            knowledge_path,
-        )
-        .await
-        {
+        // What is added or corrected, and when the page counts as up to date,
+        // is all decided there; this loop only goes through the pages.
+        match crate::page_catch_up::catch_up(db, llm_ref, prompts, &page.id, knowledge_path).await {
             Ok(outcome) => {
                 if outcome.wrote {
                     recompiled += 1;
@@ -1733,7 +1730,8 @@ fn over_cap_redistill_report() -> RedistillSliceReport {
 /// A decision that was just settled comes first, checked against the pages
 /// closest to it, then a page whose sources were replaced, which changes only
 /// the sentences that contradicts ([`crate::contradiction_fix`]). Then the
-/// other explicit stale work, which is rewritten whole. A persisted cursor rotates failures so a
+/// other explicit stale work, which gets what its sources add and is never
+/// written anew ([`crate::page_catch_up`]). A persisted cursor rotates failures so a
 /// citation-gated or otherwise retryable Page cannot pin every later Page.
 /// Next comes one note whose code changed and was judged `stale`
 /// ([`crate::steep::rewrite_one_code_page`]). When neither is waiting, exactly
@@ -1810,15 +1808,8 @@ pub async fn run_redistill_page_slice(
         // The write clears the staleness it settled, fenced on the source
         // revision read before generation, so a mark that lands meanwhile is
         // kept for the next turn.
-        let outcome = refresh_page(
-            db,
-            provider,
-            prompts,
-            &page.id,
-            RefreshReason::SourceChanged,
-            knowledge_path,
-        )
-        .await;
+        let outcome =
+            crate::page_catch_up::catch_up(db, provider, prompts, &page.id, knowledge_path).await;
         return match outcome {
             Ok(outcome) if outcome.wrote || outcome.gated => Ok(RedistillSliceReport {
                 selected: true,
@@ -1904,8 +1895,10 @@ pub async fn run_redistill_page_slice(
         return Ok(over_cap_redistill_report());
     }
     // One held back is brought up to date by sentence, above, never rewritten.
-    let changed =
-        page.refresh_blocked_reason.is_none() && db.has_page_sources_changed(page).await?;
+    // One that still says what a deleted source said waits for an AI tool.
+    let changed = page.refresh_blocked_reason.is_none()
+        && page.stale_reason.as_deref() != Some(SOURCE_REMOVED)
+        && db.has_page_sources_changed(page).await?;
     if !changed {
         persist_background_cursor(db, REDISTILL_SCAN_CURSOR_KEY, cursor.wrapping_add(1)).await?;
         return Ok(RedistillSliceReport {
@@ -1934,15 +1927,8 @@ pub async fn run_redistill_page_slice(
         persist_background_cursor(db, REDISTILL_SCAN_CURSOR_KEY, cursor.wrapping_add(1)).await?;
         return Ok(contradiction_fix_slice(&report));
     }
-    let outcome = refresh_page(
-        db,
-        provider,
-        prompts,
-        &page.id,
-        RefreshReason::SourceChanged,
-        knowledge_path,
-    )
-    .await;
+    let outcome =
+        crate::page_catch_up::catch_up(db, provider, prompts, &page.id, knowledge_path).await;
     persist_background_cursor(db, REDISTILL_SCAN_CURSOR_KEY, cursor.wrapping_add(1)).await?;
     match outcome {
         Ok(outcome) if outcome.wrote || outcome.gated => Ok(RedistillSliceReport {
@@ -2228,7 +2214,7 @@ pub struct SteepResult {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -3775,7 +3761,8 @@ mod tests {
         );
     }
 
-    static COMPILE_ROUTING_ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    pub(crate) static COMPILE_ROUTING_ENV_LOCK: tokio::sync::Mutex<()> =
+        tokio::sync::Mutex::const_new(());
 
     async fn seed_emergence_routing_fixture(db: &MemoryDB, prefix: &str) {
         for (i, content) in [
@@ -4716,8 +4703,8 @@ mod tests {
             let conn = db.test_primary_session().await;
             conn.execute(
                 "INSERT INTO memories (id, source_id, title, content, chunk_index, chunk_type, memory_type, space, source_agent, created_at, last_modified, confirmed, stability, source) \
-                 VALUES (?1, ?1, ?1, 'refreshed body reference material', 0, 'text', 'fact', ?3, 'claude-code', ?2, ?2, 1, 'confirmed', 'memory')",
-                libsql::params!["mem_seed".to_string(), now_ts, crate::db::UNFILED_SPACE_ID],
+                 VALUES (?1, ?1, ?1, 'refreshed body reference material', 0, 'text', 'fact', ?3, 'folder', ?2, ?2, 1, 'confirmed', 'memory')",
+                libsql::params!["docs::mem_seed".to_string(), now_ts, crate::db::UNFILED_SPACE_ID],
             )
             .await
             .unwrap();
@@ -4730,7 +4717,7 @@ mod tests {
             "original body",
             None,
             None,
-            &["mem_seed"],
+            &["docs::mem_seed"],
             &now,
         )
         .await
@@ -4786,8 +4773,8 @@ mod tests {
             let conn = db.test_primary_session().await;
             conn.execute(
                 "INSERT INTO memories (id, source_id, title, content, chunk_index, chunk_type, memory_type, space, source_agent, created_at, last_modified, confirmed, stability, source) \
-                 VALUES (?1, ?1, ?1, 'refreshed body reference material', 0, 'text', 'fact', 'test', 'claude-code', ?2, ?2, 1, 'confirmed', 'memory')",
-                libsql::params!["mem_owned".to_string(), now_ts],
+                 VALUES (?1, ?1, ?1, 'refreshed body reference material', 0, 'text', 'fact', 'test', 'folder', ?2, ?2, 1, 'confirmed', 'memory')",
+                libsql::params!["docs::mem_owned".to_string(), now_ts],
             )
             .await
             .unwrap();
@@ -4800,7 +4787,7 @@ mod tests {
             "original body",
             None,
             None,
-            &["mem_owned"],
+            &["docs::mem_owned"],
             &now,
         )
         .await
@@ -4809,9 +4796,14 @@ mod tests {
         // Human edits the page (sets user_edited=1); the source changes again
         // afterward, marking it stale -- exactly the scenario the sweep exists
         // to handle.
-        db.update_page_content("page_owned", "human-edited body", &["mem_owned"], "fs_edit")
-            .await
-            .unwrap();
+        db.update_page_content(
+            "page_owned",
+            "human-edited body",
+            &["docs::mem_owned"],
+            "fs_edit",
+        )
+        .await
+        .unwrap();
         db.set_page_stale("page_owned", "source_updated")
             .await
             .unwrap();
@@ -4912,8 +4904,8 @@ mod tests {
             let conn = db.test_primary_session().await;
             conn.execute(
                 "INSERT INTO memories (id, source_id, title, content, chunk_index, chunk_type, memory_type, space, source_agent, created_at, last_modified, confirmed, stability, source) \
-                 VALUES (?1, ?1, ?1, 'The target topic should retain the valid wikilink to Related Page when refreshed.', 0, 'text', 'fact', 'work', 'claude-code', ?2, ?2, 1, 'confirmed', 'memory')",
-                libsql::params!["mem_target".to_string(), now_ts],
+                 VALUES (?1, ?1, ?1, 'The target topic should retain the valid wikilink to Related Page when refreshed.', 0, 'text', 'fact', 'work', 'folder', ?2, ?2, 1, 'confirmed', 'memory')",
+                libsql::params!["docs::mem_target".to_string(), now_ts],
             )
             .await
             .unwrap();
@@ -4950,7 +4942,7 @@ mod tests {
             "Original body links to [[Related Page]].",
             None,
             Some("work"),
-            &["mem_target"],
+            &["docs::mem_target"],
             &now,
         )
         .await
@@ -5021,8 +5013,8 @@ mod tests {
             let conn = db.test_primary_session().await;
             conn.execute(
                 "INSERT INTO memories (id, source_id, title, content, chunk_index, chunk_type, memory_type, space, source_agent, created_at, last_modified, confirmed, stability, source) \
-                 VALUES (?1, ?1, ?1, 'Tokio is an async runtime for Rust', 0, 'text', 'fact', ?3, 'claude-code', ?2, ?2, 1, 'confirmed', 'memory')",
-                libsql::params!["mem_seed".to_string(), now_ts, crate::db::UNFILED_SPACE_ID],
+                 VALUES (?1, ?1, ?1, 'Tokio is an async runtime for Rust', 0, 'text', 'fact', ?3, 'folder', ?2, ?2, 1, 'confirmed', 'memory')",
+                libsql::params!["docs::mem_seed".to_string(), now_ts, crate::db::UNFILED_SPACE_ID],
             )
             .await
             .unwrap();
@@ -5035,7 +5027,7 @@ mod tests {
             "original body",
             None,
             None,
-            &["mem_seed"],
+            &["docs::mem_seed"],
             &now,
         )
         .await
@@ -5083,8 +5075,8 @@ mod tests {
         let now = chrono::Utc::now().to_rfc3339();
         let now_ts = chrono::Utc::now().timestamp();
         for (memory_id, page_id) in [
-            ("redistill_slice_mem_a", "redistill_slice_page_a"),
-            ("redistill_slice_mem_b", "redistill_slice_page_b"),
+            ("docs::redistill_slice_mem_a", "redistill_slice_page_a"),
+            ("docs::redistill_slice_mem_b", "redistill_slice_page_b"),
         ] {
             {
                 let conn = db.test_primary_session().await;
@@ -5094,7 +5086,7 @@ mod tests {
                           memory_type, source_agent, created_at, last_modified,
                           confirmed, stability, source)
                      VALUES (?1, ?1, ?1, 'bounded ambient source material', 0,
-                             'text', 'fact', 'test', ?2, ?2, 1, 'confirmed', 'memory')",
+                             'text', 'fact', 'folder', ?2, ?2, 1, 'confirmed', 'memory')",
                     libsql::params![memory_id, now_ts],
                 )
                 .await
@@ -5144,7 +5136,7 @@ mod tests {
             ("b", "2026-07-16T02:00:00+00:00"),
             ("c", "2026-07-16T01:00:00+00:00"),
         ] {
-            let memory_id = format!("redistill_shift_memory_{suffix}");
+            let memory_id = format!("docs::redistill_shift_memory_{suffix}");
             let page_id = format!("redistill_shift_page_{suffix}");
             {
                 let conn = db.test_primary_session().await;
@@ -5154,7 +5146,7 @@ mod tests {
                           memory_type, source_agent, created_at, last_modified,
                           confirmed, stability, source)
                      VALUES (?1, ?1, ?1, 'ordered redistill source material', 0,
-                             'text', 'fact', 'test', ?2, ?2, 1, 'confirmed', 'memory')",
+                             'text', 'fact', 'folder', ?2, ?2, 1, 'confirmed', 'memory')",
                     libsql::params![memory_id.as_str(), now_ts],
                 )
                 .await
@@ -5311,8 +5303,8 @@ mod tests {
         let now = chrono::Utc::now().to_rfc3339();
         let now_ts = chrono::Utc::now().timestamp();
         for (memory_id, page_id) in [
-            ("redistill_phase_mem_a", "redistill_phase_page_a"),
-            ("redistill_phase_mem_b", "redistill_phase_page_b"),
+            ("docs::redistill_phase_mem_a", "redistill_phase_page_a"),
+            ("docs::redistill_phase_mem_b", "redistill_phase_page_b"),
         ] {
             {
                 let conn = db.test_primary_session().await;
@@ -5322,7 +5314,7 @@ mod tests {
                           memory_type, source_agent, created_at, last_modified,
                           confirmed, stability, source)
                      VALUES (?1, ?1, ?1, 'bounded phase source material', 0,
-                             'text', 'fact', 'test', ?2, ?2, 1, 'confirmed', 'memory')",
+                             'text', 'fact', 'folder', ?2, ?2, 1, 'confirmed', 'memory')",
                     libsql::params![memory_id, now_ts],
                 )
                 .await
@@ -5471,9 +5463,9 @@ mod tests {
         for index in 0..11 {
             let is_good = index == 10;
             let memory_id = if is_good {
-                "good-eleventh-memory".to_string()
+                "docs::good-eleventh-memory".to_string()
             } else {
-                format!("poison-memory-{index:02}")
+                format!("docs::poison-memory-{index:02}")
             };
             let page_id = if is_good {
                 "good-eleventh-page".to_string()
@@ -5494,7 +5486,7 @@ mod tests {
                          (id, source_id, title, content, chunk_index, chunk_type,
                           memory_type, source_agent, created_at, last_modified,
                           confirmed, stability, source)
-                     VALUES (?1, ?1, ?1, ?2, 0, 'text', 'fact', 'test', ?3, ?3,
+                     VALUES (?1, ?1, ?1, ?2, 0, 'text', 'fact', 'folder', ?3, ?3,
                              1, 'confirmed', 'memory')",
                     libsql::params![memory_id.as_str(), content.as_str(), timestamp],
                 )
