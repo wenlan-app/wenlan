@@ -34534,7 +34534,8 @@ impl MemoryDB {
                 pages
             };
 
-        if !affected_pages.is_empty() {
+        // Also for a page that no longer lists the source but still links it.
+        if !physical_row_ids.is_empty() {
             // G6 Stage 2 PR 2b: the page_sources/page_evidence prune-on-delete
             // stops here — `edges` is the sole live producer of `cites` edges,
             // retired by the `UPDATE edges` below same as before. The rows
@@ -35122,7 +35123,9 @@ impl MemoryDB {
                     let mut rows = conn
                         .query(
                             "SELECT DISTINCT src_id, dst_kind FROM edges
-                             WHERE edge_type = 'cites' AND src_kind = 'page'
+                             -- `+` and the IN keep SQLite on idx_edges_dst.
+                             WHERE edge_type = 'cites' AND +src_kind = 'page'
+                               AND dst_kind IN ('memory', 'external')
                                AND (dst_kind = 'memory'
                                     OR json_extract(payload, '$.source_kind') = 'external_file')
                                AND dst_id = ?1 AND valid_until IS NULL",

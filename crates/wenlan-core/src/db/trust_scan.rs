@@ -75,10 +75,7 @@ pub(super) async fn orphan_source_inventory(
              FROM edges
              WHERE edge_type = 'cites' AND src_kind = 'page'
                AND (dst_kind = 'memory'
-                    -- A file a synced folder put on the page, not one a
-                    -- sentence only names.
                     OR (json_extract(payload, '$.source_kind') = 'external_file'
-                        AND json_extract(payload, '$.link_reason') IS NOT NULL
                         AND instr(dst_id, '::') > 0))
                AND valid_until IS NULL
                AND NOT EXISTS (
