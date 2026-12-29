@@ -597,7 +597,7 @@ fn ux_skill_50_a_different_version_still_waits_after_a_save_with_the_same_words(
     let f = held_with_a_wrapped_description();
     let waiting =
         skills::propose_for_test(&f.setup, "cursor", &muse_save("An older idea.\n")).unwrap();
-    let hold = |f: &Fixture| pending(f)[0].hold.clone();
+    let hold = |f: &Fixture| pending(f)[0].hold;
     let before = hold(&f);
     let saved = skills::save_skill_on(
         &f.setup,
