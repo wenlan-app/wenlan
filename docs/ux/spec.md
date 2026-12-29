@@ -440,6 +440,20 @@ says otherwise, build to these.
   shown (UX-ASK-5). The other kinds always ask, so a change that gives a tool real
   permission, or changes what can run, still asks. A change the person declined or undid
   is not asked again unless something new comes.
+  Built so far, for a publisher's update of a skill whose new words take away a limit or
+  let AI tools do more (UX-SKILL-43). Wenlan compares the text sentence by sentence
+  without a model and asks in doubt: a limit about the person, or about what Undo does
+  not take back (deleting, publishing, money, access), is gone, lost any of its words or
+  gained a condition; a number in a limit went up; or new words name such an act. Moved,
+  rewrapped or restyled text asks nothing. An unusual wording can be missed, more so in
+  Chinese. The person's own rules and skills are not asked about this
+  way: on 129 real changes the comparison asked needlessly in 28 (2026-12-29). Planned:
+  there it only chooses what a background AI reads, and that AI may never clear a
+  question about a publisher's text, which could talk it into a yes. Tests
+  `ux_ask_1_words_that_allow_more_are_found`,
+  `ux_ask_1_moved_restyled_and_stricter_words_are_not`,
+  `ux_ask_1_a_change_too_large_to_compare_asks` and
+  `ux_skill_43_a_new_version_is_taken_by_itself_and_can_be_undone`.
 - **UX-ASK-2** `planned` Two notes that only look alike, a sentence that tells history
   ("in March we planned April"), and a change the person undid before are left alone,
   with no question and no message.
@@ -5314,7 +5328,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   it adds or changes something that can run: a script or program (by its
   name, its first bytes or its permission to run), a new or changed file whose text has the tool run a command while
   reading it, or hooks or tool permissions in a
-  changed skill header. It also stays a question when it could not be
+  changed skill header; and when its words let an AI tool do more or drop a limit
+  (UX-ASK-1), such as "on Windows, re-run it with escalated permissions" that loses "on
+  Windows" (2026-12-26, two real updates went in that way). It also stays a question when it could not be
   written whole (a tool edited its copy, a file is in the way,
   a file holds a key, the person saved their own version). A version Wenlan
   cannot download itself (the skill lives in the person's own Git checkout,
