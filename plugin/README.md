@@ -13,7 +13,7 @@ Wenlan is local-first. Memories, pages, and session notes live on your machine u
 
 ## Setup
 
-Install from the Claude directory, or from the Claude Code marketplace:
+Install from our own marketplace. The Wenlan plugin in Claude's plugin directory is a smaller edition that works through Web access:
 
 ```text
 /plugin marketplace add wenlan-app/wenlan

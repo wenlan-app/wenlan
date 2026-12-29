@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { describe, expect, it } from "vitest";
+import { mergeEdits } from "./mergeDraft";
+
+const base = "One.\n\nTwo.\n\nThree.\n\nFour.";
+const merge = (theirs: string, mine: string, from = base) => {
+  const edits = mergeEdits(from, theirs, mine);
+  return edits && [...edits].reverse().reduce((text, { from: at, to, insert }) => text.slice(0, at) + insert + text.slice(to), mine);
+};
+
+describe("mergeEdits", () => {
+  it("keeps both when different paragraphs changed, whichever comes first", () => {
+    expect(merge("One.\n\nTwo.\n\nThree, theirs.\n\nFour.", "One, mine.\n\nNew mine.\n\nTwo.\n\nThree.\n\nFour."))
+      .toBe("One, mine.\n\nNew mine.\n\nTwo.\n\nThree, theirs.\n\nFour.");
+    expect(merge("Zero.\n\nOne.\n\nThree.\n\nFour.", "One.\n\nTwo.\n\nThree.\n\nFour, mine."))
+      .toBe("Zero.\n\nOne.\n\nThree.\n\nFour, mine.");
+    expect(merge(`${base}\n\nFive, theirs.`, "One, mine.\n\nTwo.\n\nThree.\n\nFour."))
+      .toBe("One, mine.\n\nTwo.\n\nThree.\n\nFour.\n\nFive, theirs.");
+  });
+
+  it("gives back exactly the other text when nothing was typed", () => {
+    const theirs = "Zero.\n\nTwo.\n\nThree!\n\nFour.\n";
+    expect(merge(theirs, base)).toBe(theirs);
+  });
+
+  it("never mixes one paragraph, quote or code block from both, however many lines it has", () => {
+    const trip = "The trip is on Monday,\nwith the whole team,\nand we leave at nine.";
+    expect(merge(trip.replace("on Monday", "off"), trip.replace("nine", "ten"), trip)).toBeNull();
+    const code = "Intro.\n\n```\na = 1\n\nb = 2\n\nc = 3\n```\n\nEnd.";
+    expect(merge(code.replace("a = 1", "a = 9"), code.replace("c = 3", "c = 9"), code)).toBeNull();
+    expect(merge(code.replace("a = 1", "a = 9"), code.replace("End.", "The end."), code))
+      .toBe(code.replace("a = 1", "a = 9").replace("End.", "The end."));
+  });
+
+  it("takes a code block to its own end, past a line that only looks like one", () => {
+    const code = "```\na = 1\n\n```js\n\nb = 2\n```\n\nEnd.";
+    expect(merge(code.replace("a = 1", "a = 9"), code.replace("b = 2", "b = 9"), code)).toBeNull();
+  });
+
+  it("keeps both in separate items of one list", () => {
+    const list = "- a\n- b\n  more b\n- c\n- d";
+    expect(merge(list.replace("- a", "- a, theirs"), list.replace("- d", "- d, mine"), list)).toBe("- a, theirs\n- b\n  more b\n- c\n- d, mine");
+    expect(merge(list.replace("- b", "- b, theirs"), list.replace("more b", "more b, mine"), list)).toBeNull();
+  });
+
+  it("leaves the choice to the person when both touched one paragraph or its neighbour line", () => {
+    expect(merge("One.\n\nTwo, theirs.\n\nThree.\n\nFour.", "One.\n\nTwo, mine.\n\nThree.\n\nFour.")).toBeNull();
+    expect(merge("- a\n- b theirs\n- c", "- a mine\n- b\n- c", "- a\n- b\n- c")).toBeNull();
+    expect(merge(`${base}\n\nTheirs.`, `${base} mine`)).toBeNull();
+    expect(merge("One.\n\nFour.", "One.\n\nTwo.\n\nThree, mine.\n\nFour.")).toBeNull();
+  });
+});

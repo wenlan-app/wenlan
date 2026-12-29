@@ -360,7 +360,11 @@ impl WenlanMcpServer {
             .await
         {
             Ok(value) => {
-                let mut result = query_success(value)?;
+                let mut result = if matches!(request.layer, PersonalRuleLayer::Shared) {
+                    query_success(self.start_read(value).await)?
+                } else {
+                    query_success(value)?
+                };
                 self.add_applied_changes(&mut result).await;
                 Ok(result)
             }

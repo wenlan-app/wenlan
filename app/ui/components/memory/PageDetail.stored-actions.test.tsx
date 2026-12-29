@@ -156,7 +156,7 @@ describe("PageDetail stored actions in seamless editing", () => {
   await act(async()=>expect(await flush!()).toBe(true));
   expect(tauriMocks.updatePage).toHaveBeenCalledWith(expect.objectContaining({expectedVersion:3,content:'After real restore'}));
  });
- it('archived background arrival preserves dirty local text and blocks save and navigation until recovery',async()=>{
+ it('archived background arrival preserves dirty local text and blocks save and navigation until the page is back',async()=>{
   let flush:(()=>Promise<boolean>)|null=null;
   const onBack=vi.fn();const {editor,client,user}=await start({onBack,onRegisterFlush:value=>{flush=value;}});
   act(()=>replaceDocument(editorViewFromTextbox(editor),'Unsaved local recovery text'));
@@ -173,12 +173,10 @@ describe("PageDetail stored actions in seamless editing", () => {
   act(()=>client.setQueryData(['page','page-1'],current));
   await waitFor(()=>expect(screen.getByRole('button',{name:'Reload latest'})).toBeEnabled());
   expect(editorViewFromTextbox(editor).state.doc.toString()).toBe('Unsaved local recovery text');
-  await act(async()=>expect(await flush!()).toBe(false));
-  await user.click(screen.getByRole('button',{name:'Reload latest'}));
-  await waitFor(()=>expect(editorViewFromTextbox(screen.getByRole('textbox',{name:'Page editor'})).state.doc.toString()).toBe(current.content));
-  const recovered=screen.getByRole('textbox',{name:'Page editor'});
-  act(()=>replaceDocument(editorViewFromTextbox(recovered),'Unsaved local recovery text'));
+  // Back, with the words it had: there is nothing to choose between, so the text is saved.
   await act(async()=>expect(await flush!()).toBe(true));
+  expect(editorViewFromTextbox(screen.getByRole('textbox',{name:'Page editor'})).state.doc.toString()).toBe('Unsaved local recovery text');
+  await waitFor(()=>expect(screen.queryByRole('button',{name:'Reload latest'})).toBeNull());
   expect(tauriMocks.updatePage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({expectedVersion:3,content:'Unsaved local recovery text'}));
  });
  it('archived clean background content shows the newest readonly body',async()=>{
