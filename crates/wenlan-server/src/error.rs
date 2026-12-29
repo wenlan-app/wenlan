@@ -79,21 +79,13 @@ impl IntoResponse for ServerError {
 fn what_to_fix(failure: &str, pages: &std::path::Path) -> Option<(StatusCode, &'static str)> {
     use wenlan_types::responses::{DISK_FULL, PAGES_FOLDER_LOCKED};
     // The pages can be on another disk than the library.
-    let no_room = if cfg!(windows) {
-        "(os error 112)"
-    } else {
-        "(os error 28)"
-    };
-    if failure.contains(no_room) || wenlan_core::disk::is_full(&wenlan_core::config::data_root()) {
+    if wenlan_core::pages_folder::found_no_room(failure)
+        || wenlan_core::disk::is_full(&wenlan_core::config::data_root())
+    {
         return Some((StatusCode::INSUFFICIENT_STORAGE, DISK_FULL));
     }
     // Any other failure has its own cause, whatever the pages folder takes.
-    let refused = if cfg!(windows) {
-        ["(os error 5)", "(os error 19)"].as_slice()
-    } else {
-        &["(os error 1)", "(os error 13)", "(os error 30)"]
-    };
-    (refused.iter().any(|error| failure.contains(error))
+    (wenlan_core::pages_folder::was_refused(failure)
         && wenlan_core::pages_folder::refuses_new_files(pages))
     .then_some((StatusCode::INTERNAL_SERVER_ERROR, PAGES_FOLDER_LOCKED))
 }
