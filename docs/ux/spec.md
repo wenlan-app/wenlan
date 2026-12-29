@@ -1912,8 +1912,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   原文：有「在原本的 AI 工具打開」。
 - **UX-FIND-4** `shipped` The left side reads, top to bottom: the
   Private/team switch (only for someone on a team), Search, Activity (活動),
-  Rules (規則), Skills (技能), Starred (UX-FIND-6), Recent, Pages, and Settings
-  at the bottom. Everything on it follows the switch. The order never changes.
+  Rules (規則), Skills (技能), Starred (UX-FIND-6), Recent, Pages with About you
+  (UX-YOU-4) as its first row, and Settings at the bottom. Everything on it follows the switch. The order never changes.
   Rules and Skills keep their rows even when empty and never show totals. A dot
   shows on Activity only when something waits for the person. An open page or
   Space lights its own row; a page kept in Rules or Skills lights that row.

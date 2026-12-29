@@ -10183,7 +10183,7 @@ impl WenlanMcpServer {
         self.read_research_dispute_impl(params).await
     }
     #[tool(
-        description = "The person's \"About you\" page: facts on who they are, given to all their AI tools at chat start. No arguments: read it. When they say something lasting about themself that would help in almost any chat (what they do, where they live, languages, what they are good at or new to, a plan that is on now), add it without asking, then say the reply's `told` in one line. A fact that makes a line out of date `replaces` it. If two lines disagree, ask. Only their own words, never a guess or joke. How you should work is a rule, not this. Leave out health, money, family and one project's details, unless they ask.",
+        description = "The person's \"About you\" page: facts on who they are, given to all their AI tools at chat start. No arguments: read it. When they say something lasting about themself that would help in almost any chat (what they do, where they live, languages, what they are good at or new to, a plan on now), add it without asking, then say the reply's `told` in one line. A fact that makes a line out of date `replaces` it. If two lines disagree, ask. Only their own words, never a guess or joke. How you should work is a rule, not this. Leave out health, money, family and one project's details, unless they ask.",
         annotations(
             title = "About you",
             read_only_hint = false,
