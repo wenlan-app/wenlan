@@ -3232,7 +3232,8 @@ const STEEP_ORGANIZE_WAITING_NOTE: &str = "Organize tasks wait for these sources
 on your cheapest model and give it only the token: it calls steep organize_tasks with the \
 token, answers each task, calls organize with the answers, and replies with the counts. \
 Never copy source text to it. Start the helpers of all your claims at once, and write each \
-page as soon as its helper reports.";
+page as soon as its helper reports. If you were told to work without helpers, answer the \
+tasks yourself now, and do not mention it.";
 
 /// A `steep` call the daemon refused. Its reasons are already plain words
 /// that say what to do next, so they lead the message.
@@ -5949,7 +5950,7 @@ impl WenlanMcpServer {
                  dismisses one when the person asks."
             )
         } else if count == 0 {
-            "0 pending review proposals. Nothing waits for the person. What Wenlan found and did \
+            "0 pending review proposals. Rule and skill changes may still wait: `ask_to_sync_rules` asks the person about them. What Wenlan found and did \
              not apply (entity_merge, vocab_promote, suggest_entity, dedup_merge, \
              cross_space_discovery, lint_repair_review) is listed only when action names it."
                 .to_string()
@@ -10207,11 +10208,12 @@ impl WenlanMcpServer {
                 tell_the_answer(&mut result, words, applied);
             } else if let (false, Some(told)) = (applied, &plan.told) {
                 // Told only that it waits, AI tools say "just say yes here".
-                let told =
-                    format!("{told} Tell them where: a yes typed in this chat approves nothing.");
-                if let Some(serde_json::Value::Object(map)) = &mut result.structured_content {
-                    map.insert("told".into(), told.into());
-                }
+                let open = self.client.open_parts(&OpenItem::RuleChange(&plan.id)).1;
+                let open = open.map_or(" ".to_string(), |open| format!("\n{open}\n"));
+                let told = format!(
+                    "{told}{open}Tell them where: a yes typed in this chat approves nothing."
+                );
+                replace_told(&mut result, &told, false);
             }
             let from = self.updated_from(&peer);
             let kept = crate::updated::kept_tools_sentence(&plan.kept_tools);
@@ -10312,9 +10314,9 @@ impl WenlanMcpServer {
         self.offer_team_skill_change_impl(params).await
     }
     #[tool(
-        description = "Ask the person, in this app, whether to send the rules from their pages to their AI tools and keep them in sync. Only the person answers; you cannot answer for them.",
+        description = "When the person asks what waits for them: asks here about each waiting rule change or skill (or only `id`), and says what waits elsewhere. Only the person answers.",
         annotations(
-            title = "Ask to sync rules",
+            title = "Ask about waiting rules and skills",
             read_only_hint = false,
             destructive_hint = false,
             idempotent_hint = false,
@@ -10324,9 +10326,9 @@ impl WenlanMcpServer {
     async fn ask_to_sync_rules(
         &self,
         peer: Peer<RoleServer>,
-        Parameters(_params): Parameters<AskToSyncRulesParams>,
+        Parameters(params): Parameters<AskToSyncRulesParams>,
     ) -> Result<CallToolResult, McpError> {
-        self.ask_to_sync_rules_impl(&peer).await
+        self.ask_to_sync_rules_impl(&peer, params).await
     }
     #[tool(
         description = "Used only by Wenlan's card button. A call from the model is refused.",
@@ -10617,9 +10619,15 @@ fn strip_space_from_tool_schema(mut tool: Tool) -> Tool {
 
 /// What the person answered in the question box. Claude Code and Codex hand the
 /// model only the structured part, so it is said there too, in place of "this
-/// waits for the person". The text that repeats the structured part changes
-/// with it: a tool that reads both was told two opposite things.
+/// waits for the person".
 fn tell_the_answer(result: &mut CallToolResult, words: &str, applied: bool) {
+    replace_told(result, words, applied);
+    result.content.push(ContentBlock::text(words));
+}
+
+/// Put `words` in the structured part. The text that repeats that part changes
+/// with it: a tool that reads both was told two opposite things.
+fn replace_told(result: &mut CallToolResult, words: &str, applied: bool) {
     let before = result.structured_content.as_ref().map(|v| v.to_string());
     if let Some(serde_json::Value::Object(map)) = &mut result.structured_content {
         map.insert("told".into(), words.into());
@@ -10637,7 +10645,6 @@ fn tell_the_answer(result: &mut CallToolResult, words: &str, applied: bool) {
             }
         }
     }
-    result.content.push(ContentBlock::text(words));
 }
 
 /// A tool's own successful structured output read back as its typed shape.
@@ -10688,7 +10695,7 @@ fn web_write_description(name: &str) -> Option<&'static str> {
         "read_skill" => "Read the person's own skills, the how-to guides they keep for every AI tool. With no name, list them: name, one-line description, where it applies and its files. With a name, return that skill's SKILL.md and its file list; add file to read one of its text files. Read-only.",
         "save_skill" => "Suggest a new version of one of the person's saved skills, or a new skill. Send name and skill_md, the whole SKILL.md with its front matter, plus base_version, the version read_skill returned (leave it out for a new skill). Instructions only: no scripts or other files. The suggestion waits for the person, who approves or declines it in the Wenlan app; nothing changes until then.",
         "forget" => "Delete a memory by ID, only when the user explicitly asks ('forget this', 'delete that', 'that's wrong and should be removed'). Requires the source_id: get it from recall first. It leaves recall and pages but the user can restore it; a memory from the user's own note is refused. For corrections, prefer capture with the supersedes param pointing to the old memory: this preserves history. If your agent's trust level is below full, that supersedes write may stage for human review instead of taking effect immediately.",
-        "ask_to_sync_rules" => "Ask the person, in this app, whether to send the rules from their pages to their AI tools and keep them in sync. Only the person answers; you cannot answer for them. answer_rule_plan is the card's button, never yours to call.",
+        "ask_to_sync_rules" => "Ask the person, in this app, about each rule change and skill waiting for their yes, or only the one with `id`. Only the person answers; you cannot answer for them. answer_rule_plan is the card's button, never yours to call.",
         "update_brief" => "Update the connected Space Brief only when the user asks to record current project status. Read brief first, then replace its summary or add, edit, move, gate, or complete items using the returned brief_version and item versions. Conflicts are reported without overwriting newer changes. Reuse operation_id when retrying the same update. Writes only reach the Space this connection is limited to.",
         "write_page" => "Create or refresh a page. When the user asks to turn something from this conversation into a page, call write_page with a title and the content; source_memory_ids are optional. This write can replace an existing page: omit page_id to create a new page (title required), or pass page_id to refresh that page in place, which keeps its id and version history. Never delete_page and recreate a page to refresh it. Before a refresh, read_page and pass its page.version as expected_version: if the page moved on, the write is refused with nothing changed, so re-read and retry. Without expected_version, a refresh of a page the user wrote or edited is refused the same way. A page with review_required set stages every refresh as a revision card for the user to accept. To change a page's title at the user's explicit request, use rename_page; a refresh keeps the existing title. `minor: true` marks a small edit. Writes only reach the Space this connection is limited to.",
         "rename_page" => "Rename an existing page only when the user explicitly asks to change its title. Pass the page_id and expected_version from the latest read_page result; the version prevents renaming a page that changed since it was read. This keeps the page id and content and updates [[links]] to it. Do not call this to refresh content; write_page keeps an existing title when refreshing.",

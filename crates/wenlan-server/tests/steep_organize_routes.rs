@@ -245,6 +245,11 @@ async fn a_group_named_after_an_existing_page_attaches_to_it() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["outcome"], "attached", "{body}");
     assert_eq!(body["title"], "Kiln Renovation", "{body}");
+    assert_eq!(body["page_id"], page.id, "{body}");
+    assert!(
+        body["next_step"].as_str().unwrap().contains("\"claim\""),
+        "{body}"
+    );
     let attached = db.get_page(&page.id).await.unwrap().unwrap();
     assert_eq!(attached.stale_reason.as_deref(), Some("source_updated"));
 

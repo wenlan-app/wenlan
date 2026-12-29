@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { forwardRef, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { GearSix, Plus, SidebarSimple } from "@phosphor-icons/react";
+import { GearSix, SidebarSimple } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import IdentityCard from "./IdentityCard";
@@ -13,7 +13,6 @@ import { ReviewEnvironmentBadge } from "./navigation/ReviewEnvironmentBadge";
 import { SearchEntry } from "./SearchEntry";
 import ActivityStatus, { brokenSources } from "./activity/ActivityStatus";
 import { getPageRevisions, listHeldSkills, listRegisteredSources, listSpaces, type RegisteredSource } from "../../lib/tauri";
-import { NewSidebarSpaces } from "./navigation/NewSidebarSpaces";
 import { HELD_SKILLS_KEY } from "./skills/FindSkillsView";
 import { useExampleWikiActive } from "../../lib/exampleWiki/mode";
 import ServiceStatus from "./ServiceStatus";
@@ -60,7 +59,10 @@ interface SidebarProps {
   /** The Private / team switch, above everything; only for someone on a team. */
   readonly switcher?: (compact: boolean) => React.ReactNode;
   readonly newSidebar?: boolean;
-  readonly onCreatePage?: () => void;
+  /** The new sidebar's list of Spaces, folders and pages. */
+  readonly pagesSection?: React.ReactNode;
+  /** Whether a page is open in a tab; Recent leaves it out. */
+  readonly isPageOpen?: (pageId: string) => boolean;
   readonly onOpenAbout?: () => void;
   readonly onOpenSearch?: (trigger: HTMLButtonElement) => void;
   readonly searchOpen?: boolean;
@@ -73,7 +75,6 @@ interface SidebarProps {
   /** Opens a Space listed under Recent. */
   readonly onOpenSpace?: (spaceId: string, spaceName: string) => void;
   readonly activePageId?: string | null;
-  readonly activeSpaceId?: string | null;
   readonly activeRecentTile?: { readonly kind: "skill" | "rule"; readonly id: string } | null;
 }
 
@@ -161,7 +162,8 @@ export default function Sidebar({
   onNavigateSpaces = () => {},
   switcher,
   newSidebar = false,
-  onCreatePage,
+  pagesSection,
+  isPageOpen,
   onOpenAbout,
   onOpenSearch,
   searchOpen = false,
@@ -172,7 +174,6 @@ export default function Sidebar({
   onOpenPinnedPage,
   onOpenSpace,
   activePageId = null,
-  activeSpaceId = null,
   activeRecentTile = null,
 }: SidebarProps) {
   const web = isWebBuild();
@@ -300,7 +301,6 @@ export default function Sidebar({
       >
         {useNewSidebar ? <div className={`notes-new-sidebar-place${compact ? " notes-new-sidebar-place--compact" : ""}`}>
           {switcher?.(compact)}
-          {onCreatePage && <button aria-label={t("sidebar.newNote")} className="notes-new-sidebar-create" disabled={blocked} onClick={closeAfterNavigation(onCreatePage, closeOverlay)} title={t("sidebar.newNote")} type="button"><Plus aria-hidden="true" size={20} /></button>}
         </div> : !web && switcher?.(compact)}
         {onOpenSearch && (
           <div className={`notes-sidebar-search${compact ? " notes-sidebar-search--compact" : ""}${useNewSidebar ? " notes-sidebar-search--new" : ""}`}>
@@ -331,16 +331,8 @@ export default function Sidebar({
             newSidebar={useNewSidebar}
             onNavigateActivity={closeAfterNavigation(onActivityRow, closeOverlay)}
             activityNeedsYou={activityNeedsYou}
-            spacesSection={useNewSidebar && showLists && (
-              <NewSidebarSpaces
-                spaces={spaces ?? []}
-                activeSpaceId={activeSpaceId}
-                current={activeNavigation === "spaces"}
-                compact={compact}
-                onOpen={closeAfterNavigation(onOpenSpace, closeOverlay)}
-                onMore={closeAfterNavigation(() => onNavigateSpaces(false), closeOverlay)}
-              />
-            )}
+            pagesSection={useNewSidebar && showLists && pagesSection}
+            isPageOpen={isPageOpen}
             pageChange={useNewSidebar && sidebarVisible && !compact ? id => <PageChange id={id} space={recentPageRows.find(row => row.id === id)?.page.space} /> : undefined}
             recentPages={showLists ? sidebarRecentPages : []}
             onOpenRecent={closeAfterNavigation(openRecent, closeOverlay)}

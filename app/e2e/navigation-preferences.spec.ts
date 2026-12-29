@@ -20,11 +20,12 @@ for (const stored of [
     });
     await page.goto("/");
     const nav = page.locator(".notes-rail-nav");
-    const railNames = () => nav.locator(".notes-primary-link, .notes-rail-button").evaluateAll(buttons => buttons.slice(0, 4).map(button => button.getAttribute("aria-label")));
-    const all = ["Activity", "Pages", "Rules", "Skills"];
+    const railNames = () => nav.locator(".notes-primary-link, .notes-rail-button").evaluateAll(buttons => buttons.slice(0, 3).map(button => button.getAttribute("aria-label")));
+    const all = ["Activity", "Rules", "Skills"];
     await expect.poll(railNames).toEqual(all);
-    await expect(nav.getByRole("button", { name: /^(Home|Graph|Spaces|Docs|Plugins|More)$/ })).toHaveCount(0);
-    await expect(nav.locator(".wiki-sidebar-directory")).toHaveCount(0);
+    await expect(nav.getByRole("button", { name: /^(Home|Spaces|Docs|Pages|Plugins)$/ })).toHaveCount(0);
+    // The list of pages is in the sidebar itself, once (UX-FIND-4).
+    await expect(nav.locator(".wiki-sidebar-directory")).toHaveCount(1);
 
     await nav.getByRole("button", { name: "Rules", exact: true }).click();
     await expect(nav.getByRole("button", { name: "Rules", exact: true })).toHaveAttribute("aria-current", "page");
@@ -34,7 +35,7 @@ for (const stored of [
     await expect(page.locator(".notes-workspace-sidebar")).toHaveAttribute("aria-hidden", "true");
     await page.locator("[data-sidebar-toggle]").click();
     await expect.poll(railNames).toEqual(all);
-    // The graph opens from the Pages list.
+    // The graph opens from beside the list's heading.
     await openPrimaryDestination(page, "Graph");
     await expect(page.getByTestId("atlas-view")).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
