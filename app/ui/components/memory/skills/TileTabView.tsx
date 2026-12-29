@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import {
   LOCAL_SKILL_SOURCE, listHeldSkills, readHeldSkill, listInstalledSkills, previewSkillRemoval, removeSkill, scanLocalSkills,
   type HeldSkill, type LocalSkill, type SkillRemovePreview, type TeamRuleLock,
@@ -146,6 +147,16 @@ export function SkillTabView(props: { readonly name: string; readonly onBackToLi
   return <OwnSkillTabView {...props} />;
 }
 
+/** Why a skill's text does not show: one too long says so, and which file to
+ *  open (UX-SKILL-42). The folder ends the daemon's reason, which the browser
+ *  gets as JSON. */
+function readRefusalText(t: TFunction, error: unknown): string {
+  const reason = refusalText(error, t);
+  if (!reason.includes("held_skill_file_too_long")) return t("rulesSetup.skillList.readFailed");
+  const folder = / in (~\/.+)\.(?:"\})?\s*$/u.exec(reason)?.[1];
+  return folder ? t("rulesSetup.skillList.readTooLongAt", { path: folder }) : t("rulesSetup.skillList.readTooLong");
+}
+
 function OwnSkillTabView({ name, onBackToList, onTitle, onGone }: { readonly name: string; readonly onBackToList: () => void; readonly onGone?: () => void; readonly onTitle?: (title: string) => void }) {
   const { t, i18n } = useTranslation();
   const held = useQuery({ queryKey: HELD_SKILLS_KEY, queryFn: listHeldSkills, retry: false });
@@ -255,7 +266,7 @@ function OwnSkillTabView({ name, onBackToList, onTitle, onGone }: { readonly nam
       </>}
       {!skill.oldCopy && <AutoShareNotice name={name} onlyTool={skill.onlyTool} receipt={autoShared} pending={waiting} />}
       {read.isPending && <p className="find-skills-muted" role="status">{t("findSkills.opening")}</p>}
-      {read.isError && <p className="find-skills-note" role="alert">{t("rulesSetup.skillList.readFailed")}</p>}
+      {read.isError && <p className="find-skills-note" role="alert">{readRefusalText(t, read.error)}</p>}
       {read.data?.set_aside && <div>
         <p className="skills-detail-from">{t("rulesSetup.skillList.setAside", { count: read.data.set_aside.count, date: new Date(read.data.set_aside.at * 1000).toLocaleDateString(i18n.resolvedLanguage, { year: "numeric", month: "short", day: "numeric" }) })}{" "}
         {read.data.set_aside.newest && <button type="button" className="rules-need-link" aria-expanded={showAside} onClick={() => setShowAside(!showAside)}>{t(showAside ? "rulesSetup.need.hideChanges" : "rulesSetup.need.seeChanges")}</button>}</p>
