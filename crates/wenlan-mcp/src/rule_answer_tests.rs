@@ -3082,3 +3082,111 @@ async fn ux_chat_19_a_hand_edit_of_one_rule_fits_the_box() {
         None
     );
 }
+
+/// A daemon that keeps the page for the person, and shows it titled `title`.
+async fn daemon_with_the_persons_page(title: &str) -> MockServer {
+    let daemon = MockServer::start().await;
+    Mock::given(method("DELETE"))
+        .and(path("/api/pages/page_mine"))
+        .respond_with(ResponseTemplate::new(403).set_body_json(json!({
+            "code": "page_is_the_persons",
+            "error": "page_is_the_persons: this page holds the person's own writing"
+        })))
+        .mount(&daemon)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/pages/page_mine"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"page": {
+            "id": "page_mine", "title": title, "summary": null, "content": "body",
+            "entity_id": null, "source_memory_ids": [], "version": 3, "status": "active",
+            "created_at": "2026-10-01T00:00:00Z", "last_compiled": "2026-10-01T00:00:00Z",
+            "last_modified": "2026-10-01T00:00:00Z", "sources_updated_count": 0,
+            "stale_reason": null, "user_edited": true, "creation_kind": "authored"
+        }})))
+        .mount(&daemon)
+        .await;
+    daemon
+}
+
+async fn archive_answered(daemon: &MockServer, answer: Option<&'static str>) -> String {
+    let (mut client, _, _task) = McpTestClient::connect_with(
+        server(daemon.uri()),
+        client_info(),
+        json!({"elicitation": {}}),
+    )
+    .await;
+    let reply = client
+        .request_answering(
+            "tools/call",
+            json!({"name": "delete_page", "arguments": {"page_id": "page_mine"}}),
+            |request| {
+                let answer = answer.expect("this page is not asked about here");
+                let shown = request["params"]["message"].as_str().unwrap();
+                assert!(
+                    shown.starts_with("Archive the page “Trip plan”?")
+                        && shown.contains("hold your own writing")
+                        && shown.contains("share it with lose it too"),
+                    "{shown}"
+                );
+                Some(answered(answer))
+            },
+        )
+        .await;
+    text_of(&reply)
+}
+
+#[tokio::test]
+async fn ux_chat_35_archiving_the_persons_page_is_asked_in_the_box() {
+    let daemon = daemon_with_the_persons_page("Trip plan").await;
+    Mock::given(method("POST"))
+        .and(path("/api/pages/page_mine/archive"))
+        .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
+        .and(body_partial_json(json!({
+            "source": "host_prompt", "shown_title": "Trip plan", "shown_version": 3
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "status": "archived", "restorable": true, "version": 4
+        })))
+        .expect(1)
+        .mount(&daemon)
+        .await;
+    let said = archive_answered(&daemon, Some("decline")).await;
+    assert!(said.contains("the page stays"), "{said}");
+    let said = archive_answered(&daemon, Some("accept")).await;
+    assert!(said.contains("archive"), "{said}");
+    assert!(!said.contains("the page stays"), "{said}");
+    daemon.verify().await;
+}
+
+/// A page changed while the person looked stays, and the AI tool is told to
+/// ask again.
+#[tokio::test]
+async fn ux_chat_35_a_page_changed_meanwhile_stays() {
+    let daemon = daemon_with_the_persons_page("Trip plan").await;
+    Mock::given(method("POST"))
+        .and(path("/api/pages/page_mine/archive"))
+        .respond_with(ResponseTemplate::new(422).set_body_json(json!({
+            "error": "page_changed: page page_mine changed while it was being archived; read it again"
+        })))
+        .expect(1)
+        .mount(&daemon)
+        .await;
+    let said = archive_answered(&daemon, Some("accept")).await;
+    assert!(said.contains("Nothing was archived; ask again"), "{said}");
+    daemon.verify().await;
+}
+
+/// A title the box would cut or that hides letters is not asked there: the
+/// person archives that page in Wenlan.
+#[tokio::test]
+async fn ux_chat_35_a_title_the_box_cannot_show_is_not_asked() {
+    for title in [
+        "Trip \u{200b}plan".to_string(),
+        "Trip plan”? Nothing is lost. “".to_string(),
+        "Trip plan ".repeat(60),
+    ] {
+        let daemon = daemon_with_the_persons_page(&title).await;
+        let said = archive_answered(&daemon, None).await;
+        assert!(said.contains("only they can remove it"), "{said}");
+    }
+}

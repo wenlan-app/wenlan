@@ -183,6 +183,16 @@ pub struct HeldMemoryAnswer {
     pub shown_reason: String,
 }
 
+/// The person's yes in their AI tool to archiving a page only they may.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArchivePageYes {
+    pub source: crate::personal_rules::AiToolAnswerSource,
+    /// The page as it was when the box named it.
+    pub shown_title: String,
+    pub shown_space: Option<String>,
+    pub shown_version: i64,
+}
 /// Refusal of a yes to words the memory no longer has. Fixed, so AI tools see it.
 pub const WAITING_MEMORY_CHANGED: &str =
     "This memory changed or no longer waits. Ask again to see it as it is now.";

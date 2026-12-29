@@ -994,6 +994,7 @@ pub(crate) fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
             | "attachment_too_large"
             | "attachment_empty"
             | "page_is_the_persons"
+            | "page_changed"
             | "permanent_delete_needs_person"
             | "confirm_needs_person"
             | "personal_rule_credential"

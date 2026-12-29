@@ -1990,6 +1990,20 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `ux_chat_34_a_long_change_is_asked_as_a_summary`.
   原文：Qi-Xuan 2026-12-28（"What u think about the uiux" 附兩張問題框截圖；
   "making our life easier"）。
+- **UX-CHAT-35** `shipped` When an AI tool on this computer is asked to archive a
+  page only the person may archive (one they wrote, edited or locked), its own
+  question box asks them there and then, with the page's name, its Space, that it can be
+  restored later and that people it is shared with lose it too. A yes archives that page as it was when named, and the reply
+  gives the Undo; a page changed meanwhile, or any other answer, archives
+  nothing. A name the box would cut, or with hidden letters, is not asked there.
+  Over the web nothing changes, and deleting for good stays in Wenlan. Tests
+  `ux_chat_35_archiving_the_persons_page_is_asked_in_the_box`,
+  `ux_chat_35_a_page_changed_meanwhile_stays`,
+  `ux_chat_35_a_title_the_box_cannot_show_is_not_asked`,
+  `ux_chat_35_only_a_whole_yes_is_a_yes` and
+  `ux_chat_35_a_yes_in_the_box_archives_only_the_page_it_named`.
+  原文：Qi-Xuan 2026-12-28（"And that includes the skills rule and everything,
+  should be able to be approved here, making our life easier."）。
 - **UX-CHAT-36** `shipped` An answer says where it knew that from: when it rests on
   something another AI tool saved, it names that tool once, inside the sentence:
   "The hosted plan is $18 a month (saved from Claude Code)." No line is added, and
