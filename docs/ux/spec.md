@@ -2113,11 +2113,16 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `wenlan doctor`, so nobody takes "nothing found" for "never saved". A page
   that has some of the words still comes back, the best match first. A word in
   a script written without spaces (公寓) is found inside a sentence, with the
-  model and without it. Tests
+  model and without it. Proposed by the agents, not yet confirmed by Qi-Xuan. Tests
   `ux_find_12_without_the_model_a_page_with_some_of_the_words_is_found`,
   `ux_find_12_a_chinese_word_inside_a_sentence_is_found`,
   `ux_find_12_a_search_by_words_only_says_so` and
   `ux_find_12_status_says_the_search_model_is_missing`.
+- **UX-FIND-13** `shipped` An AI tool that reads a page gets its text, its
+  version, what is out of date and which source backs which sentence, without
+  Wenlan's own bookkeeping, so a short page stays a short read.
+  Proposed by the agents, not yet confirmed by Qi-Xuan. Test
+  `ux_find_13_a_page_read_keeps_the_text_and_leaves_out_the_bookkeeping`.
 
 ## Activity
 
