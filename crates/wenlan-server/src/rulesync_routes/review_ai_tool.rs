@@ -218,6 +218,23 @@ fn diff_sides(diff: &str) -> Option<(String, String)> {
     (hunks == 1).then_some((before, after))
 }
 
+/// [`diff_sides`] for a question that can name no place: `None` when a line
+/// taken out is in the rules twice, as it could be either one.
+fn placeless_sides(diff: &str, rules: &str) -> Option<(String, String)> {
+    let (before, after) = diff_sides(diff)?;
+    // The one-line question leaves the bullet out.
+    fn words(line: &str) -> &str {
+        line.trim_start_matches(['-', '*', '+', ' ', '\t'])
+            .trim_end()
+    }
+    let copies = |line: &str| {
+        let same = |kept: &&str| words(kept) == words(line);
+        rules.lines().filter(same).count()
+    };
+    let twice = |line: &str| !line.trim().is_empty() && copies(line) > 1;
+    (!before.lines().any(twice)).then_some((before, after))
+}
+
 fn card_at(setup: &Setup, item: &RulesReviewItem) -> Result<Option<AiToolRuleReview>> {
     let RulesReviewContent::ToolEdit { card } = &item.content else {
         return Ok(None);
@@ -254,7 +271,7 @@ fn card_at(setup: &Setup, item: &RulesReviewItem) -> Result<Option<AiToolRuleRev
             // Put back would then drop the tool's whole version, which
             // these lines do not show: that answer stays in Wenlan.
             only_changed_lines = true;
-            let Some(sides) = diff_sides(&card.diff) else {
+            let Some(sides) = placeless_sides(&card.diff, &scope.before) else {
                 return Ok(None);
             };
             sides
@@ -479,6 +496,14 @@ mod tests {
                 "  add: - Always say which file."
             ]
         );
+        // The rules hold the line twice: nothing says which one it was.
+        let diff = "@@ -5 +5 @@\n-- Use tabs.\n+- Use spaces.\n";
+        let once = "# Code\n\n- Use tabs.\n\n# Docs\n\n- Be brief.\n";
+        assert!(placeless_sides(diff, once).is_some());
+        for other in ["- Use tabs.", "  * Use tabs."] {
+            let twice = once.replace("- Be brief.", other);
+            assert!(placeless_sides(diff, &twice).is_none(), "{other}");
+        }
     }
 
     #[test]

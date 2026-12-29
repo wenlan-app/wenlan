@@ -50,6 +50,11 @@ impl LlmProvider for DistillStub {
     fn backend(&self) -> LlmBackend {
         LlmBackend::Api
     }
+
+    // As Claude: it may put memories on a page that exists.
+    fn corrects_sentences(&self) -> bool {
+        true
+    }
 }
 
 async fn store_staging_memory(
