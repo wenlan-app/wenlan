@@ -550,7 +550,9 @@ async fn settle(
         if rewrites && !report.did_something() {
             return Ok(None);
         }
-    } else if settles && (stays || report.too_long > 0) {
+    } else if settles
+        && (stays || report.too_long > 0 || crate::steep::says_what_was_cut(db, page_id).await?)
+    {
         still_outdated(db, &page, true).await?;
         leave(db, page_id, revision, ids).await?;
     } else if settles {

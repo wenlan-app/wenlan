@@ -528,6 +528,24 @@ fn same_script(a: &str, b: &str) -> bool {
     cjk(a) == cjk(b)
 }
 
+/// Whether the page as it is now still says something its sources said before
+/// they changed and none says any more: then no check of single sentences
+/// brought it up to date. One with a suggestion the person has not answered is
+/// theirs to say.
+pub(crate) async fn says_what_was_cut(db: &MemoryDB, page_id: &str) -> Result<bool, WenlanError> {
+    let Some(page) = db.get_page(page_id).await? else {
+        return Ok(false);
+    };
+    let sources = surviving_sources(db, &page.source_memory_ids).await?;
+    let links = typed_links(db.get_page_evidence(page_id).await?);
+    let cut = cut_from_sources(db, &page, &sources, &links, false).await?;
+    if cut.gone.is_empty() {
+        return Ok(false);
+    }
+    let asked = crate::sentences::sentences_waiting(db, page_id).await?;
+    Ok(cut.gone.iter().any(|text| !asked.contains(text)))
+}
+
 /// What of a page its sources do not say any more.
 struct Cut {
     /// The AI's sentences and lines that the sources said before they changed,
@@ -597,16 +615,24 @@ async fn cut_from_sources(
         let cites = |id: &String| sentence.citations.iter().any(|cite| cite.locator == *id);
         (0..read.len()).filter(|at| cites(&read[*at])).collect()
     };
-    let together = |sentence: &wenlan_types::authorship::PageSentence| {
-        let texts: Vec<_> = cited(sentence).iter().map(|at| &texts[*at]).collect();
-        texts.len() > 1 && crate::db::source_lines::say_together(&texts, &sentence.text)
+    // How much of it the sources say now.
+    let said_now = |sentence: &wenlan_types::authorship::PageSentence| {
+        let together: Vec<_> = cited(sentence).iter().map(|at| &texts[*at]).collect();
+        let together = (together.len() > 1)
+            .then(|| crate::db::source_lines::say_together(&together, &sentence.text))
+            .flatten();
+        let alone = texts.iter().filter_map(|text| text.best(&sentence.text));
+        alone.max().max(together)
     };
+    // Less than when it was noted: the part that changed was in it.
     let unsaid = |sentence: &wenlan_types::authorship::PageSentence| {
+        let now = said_now(sentence);
         !sentence.protected
-            && (noted.contains(&sentence.hash) || (removed && !on_code))
             && !no_claim(&sentence.text)
-            && !texts.iter().any(|text| text.says(&sentence.text))
-            && !together(sentence)
+            && match noted.get(&sentence.hash) {
+                Some(before) => now.is_none_or(|now| now < *before),
+                None => removed && !on_code && now.is_none(),
+            }
     };
     let unsure = |sentence: &wenlan_types::authorship::PageSentence| {
         let on_link = sentence.citations.iter().any(|cite| {
@@ -614,7 +640,7 @@ async fn cut_from_sources(
             link.is_some_and(|(id, kind)| kind != "memory" && !ids.contains(id))
         });
         on_link
-            || (!noted.contains(&sentence.hash)
+            || (!noted.contains_key(&sentence.hash)
                 && (!crate::db::source_lines::has_words(&sentence.text)
                     || cited(sentence)
                         .iter()

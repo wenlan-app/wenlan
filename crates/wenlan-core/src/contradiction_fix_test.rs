@@ -438,6 +438,24 @@ async fn ux_hand_7_an_edited_source_changes_only_the_sentence_it_contradicts() {
     assert_eq!(after.stale_reason, None);
 }
 
+/// The AI sees nothing wrong, but the page still says what its source took
+/// back: it is not called up to date.
+#[tokio::test]
+async fn ux_ask_8_a_page_that_says_what_its_source_took_back_stays_marked() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    db.update_memory("old", "The banner says one brain. The new banner is blue.")
+        .await
+        .unwrap();
+    db.age_memories(60).await;
+
+    refresh(&db, NOTHING).await;
+
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(after.content.replacen(ADDED, "", 1), BODY);
+    assert!(after.stale_reason.is_some());
+}
+
 /// 2026-12-27, on a real library: seven memories were put on a page, and it was
 /// written anew from its sources. It came out a sixth shorter, without a single
 /// old sentence and without two of its sources.
@@ -1180,7 +1198,8 @@ async fn ux_hand_7_only_a_settled_decision_reaches_the_pages_close_to_it() {
 async fn ux_hand_7_a_page_nothing_contradicts_is_checked_once_and_not_rewritten() {
     let (db, _dir) = test_db().await;
     page(&db).await;
-    save(&db, "new", "Teams come second.", "decision", Some("old")).await;
+    let text = "The banner says the living library, in white.";
+    save(&db, "new", text, "decision", Some("old")).await;
 
     assert_eq!(refresh(&db, NOTHING).await.len(), 1);
 
@@ -1657,7 +1676,8 @@ async fn a_refused_page_is_checked_against_an_edited_source_too() {
     );
     let after = db.get_page("page_a").await.unwrap().unwrap();
     assert_eq!(after.content.replacen(ADDED, "", 1), BODY);
-    assert_eq!(after.stale_reason, None);
+    // Its source took "living" back, and the page still says it.
+    assert!(after.stale_reason.is_some());
 }
 
 #[tokio::test]

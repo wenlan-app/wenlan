@@ -504,8 +504,9 @@ because its code changed, a page made from files alone, a locked page (its updat
 a card), diagrams, a page an AI tool edits outside Steep, whether the quoted words
 really say otherwise, and rewording a sentence the news does not mention, which is
 asked not to happen but not stopped. A sentence, list item or line of code
-that a source said and no source says any more is named to the tool, whether it cites
-one or not, and the page is not marked up to date while it is there in those words.
+that a source said and no source says any more, or not with as many of its words, is named to the tool, whether it cites
+one or not, and the page is not marked up to date while it is there in those words,
+also not when Wenlan's background or a chat checks it one sentence at a time.
 When a source is gone, so is every line of the page that no source left says, except
 on a page that also rests on code. A line whose words can't tell (a very short one, one
 in another script than the sources left, or one citing a link that is still there) is
@@ -526,6 +527,7 @@ sentence it is about. Tests
 `ux_ask_8_each_line_of_what_went_is_named_and_no_other`,
 `ux_ask_8_a_line_wenlan_cannot_check_keeps_the_page_marked`,
 `ux_ask_8_a_repeated_sentence_stays`,
+`ux_ask_8_a_page_that_says_what_its_source_took_back_stays_marked`,
 `ux_ask_8_the_tool_hears_that_a_source_was_forgotten_and_what_rested_on_it` and
 `ux_ask_8_only_what_a_gone_source_said_may_go_with_it`.
 

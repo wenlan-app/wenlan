@@ -5,10 +5,10 @@
 //! can tell which lines of a page came from it: a heading, a list item or a
 //! line that cites nothing names no source. So each change of a source notes
 //! them while the old text is still there. Only the fingerprints of the page's
-//! own lines are kept, never a word of the source.
+//! own lines are kept, each with a count of words, never a word of the source.
 use super::{metadata_json, MemoryDB};
 use crate::{pages::Page, WenlanError};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 fn sql(error: libsql::Error) -> WenlanError {
     WenlanError::VectorDb(format!("source lines: {error}"))
@@ -39,17 +39,25 @@ impl SourceText {
 
     /// Whether one passage has the line, or half of its words and every number.
     pub(crate) fn says(&self, line: &str) -> bool {
+        self.best(line).is_some()
+    }
+
+    /// How many words of the line the passage that says it has; all of them
+    /// when it has the line as it is.
+    pub(crate) fn best(&self, line: &str) -> Option<usize> {
         let line = one_line(&crate::authorship::bare(line));
         let line = line.trim_start_matches('#').trim();
         let whole = line.trim_end_matches(['.', '!', '?', ':', ';', ',']);
-        if whole.is_empty() || stands_in(&self.lowered, whole) {
-            return true;
-        }
         let (words, numbers) = (words(line), numbers(line));
-        !words.is_empty()
-            && self.passages.iter().any(|(said, counted)| {
-                words.intersection(said).count() * 2 >= words.len() && numbers.is_subset(counted)
-            })
+        if whole.is_empty() || stands_in(&self.lowered, whole) {
+            return Some(words.len());
+        }
+        let passages = self.passages.iter();
+        passages
+            .filter(|(_, counted)| numbers.is_subset(counted))
+            .map(|(said, _)| words.intersection(said).count())
+            .max()
+            .filter(|count| *count > 0 && count * 2 >= words.len())
     }
 }
 
@@ -74,9 +82,9 @@ fn stands_in(text: &str, line: &str) -> bool {
     })
 }
 
-/// Whether the sources a line cites say it together, each with the passage
-/// closest to it.
-pub(crate) fn say_together(texts: &[&SourceText], line: &str) -> bool {
+/// The same as [`SourceText::best`] for the sources a line cites together, each
+/// with the passage closest to it.
+pub(crate) fn say_together(texts: &[&SourceText], line: &str) -> Option<usize> {
     let line = crate::authorship::bare(line);
     let (words, numbers) = (words(&line), numbers(&line));
     let (mut said, mut counted) = (HashSet::new(), HashSet::new());
@@ -90,7 +98,8 @@ pub(crate) fn say_together(texts: &[&SourceText], line: &str) -> bool {
             counted.extend(numbers.iter().cloned());
         }
     }
-    !words.is_empty() && said.len() * 2 >= words.len() && numbers.is_subset(&counted)
+    (!said.is_empty() && said.len() * 2 >= words.len() && numbers.is_subset(&counted))
+        .then_some(said.len())
 }
 
 /// Whether a line has a word to be found in other words, not only as it is.
@@ -132,7 +141,7 @@ pub(super) async fn note_lines_on(
     let units = crate::authorship::sentence_units(&row.get::<String>(0).map_err(sql)?);
     drop(rows);
     let key = key(page_id);
-    let noted: BTreeSet<String> = metadata_json::load(conn, &key, sql)
+    let noted: BTreeMap<String, usize> = metadata_json::load(conn, &key, sql)
         .await?
         .unwrap_or_default();
     // Only this page's own sources: one change can name many.
@@ -177,10 +186,13 @@ pub(super) async fn note_lines_on(
             texts.push(SourceText::new(&chunks.join("\n\n")));
         }
     }
-    let now: BTreeSet<String> = units
+    let now: BTreeMap<String, usize> = units
         .into_iter()
-        .filter(|unit| noted.contains(&unit.hash) || texts.iter().any(|t| t.says(&unit.text)))
-        .map(|unit| unit.hash)
+        .filter_map(|unit| {
+            let now = texts.iter().filter_map(|text| text.best(&unit.text)).max();
+            let most = noted.get(&unit.hash).copied().max(now)?;
+            Some((unit.hash, most))
+        })
         .collect();
     if now != noted {
         metadata_json::save(conn, &key, &now, sql).await?;
@@ -204,11 +216,12 @@ pub(super) async fn carry_on(
 }
 
 impl MemoryDB {
-    /// Fingerprints of the page's lines that a source said before it changed.
+    /// Fingerprints of the page's lines that a source said before it changed,
+    /// each with how many of its words one passage had.
     pub(crate) async fn lines_sources_said(
         &self,
         page: &Page,
-    ) -> Result<HashSet<String>, WenlanError> {
+    ) -> Result<HashMap<String, usize>, WenlanError> {
         let conn = self.conn.lock().await;
         Ok(metadata_json::load(&conn, &key(&page.id), sql)
             .await?
@@ -236,7 +249,7 @@ mod tests {
         let two = SourceText::new("Orders ship within 30 days.");
         let line = "Members pay a $12 fee by card, and orders ship within 30 days [1][2].";
         assert!(!one.says(line) && !two.says(line));
-        assert!(say_together(&[&one, &two], line));
-        assert!(!say_together(&[&one, &two], &line.replace("30", "90")));
+        assert_eq!(say_together(&[&one, &two], line), Some(6));
+        assert_eq!(say_together(&[&one, &two], &line.replace("30", "90")), None);
     }
 }

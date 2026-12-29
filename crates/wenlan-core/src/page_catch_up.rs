@@ -206,7 +206,8 @@ pub(crate) async fn catch_up(
         && !news.refused
         && !changed.incomplete()
         && !db.page_has_basis(page_id).await?
-        && (corrects || !changed.edited);
+        && (corrects || !changed.edited)
+        && !crate::steep::says_what_was_cut(db, page_id).await?;
     if settled {
         db.acknowledge_page_compile_at_fence(page_id, page.version, &fence, None)
             .await?;
