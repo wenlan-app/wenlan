@@ -618,7 +618,9 @@ async fn resolved_space(
         .filter(|name| !name.is_empty())
         .ok_or_else(|| ServerError::BadRequest("a Space is required".into()))?;
     let space = if private {
-        db.get_space(name).await?
+        // "zeewind" means the Space "Zeewind", as in a search (UX-SPACE-4).
+        let stored = db.brief_space_name(name).await?;
+        db.get_space(stored.as_deref().unwrap_or(name)).await?
     } else {
         db.get_space_without_private_counts(name).await?
     };

@@ -40,6 +40,7 @@ fn ux_sign_6_status_says_who_and_how_each_folder_stands() {
         sign_in: Some(signed_in()),
         folders: vec![folder(FolderSyncState::Synced, None)],
         library: None,
+        open: true,
         library_coming: None,
     };
     assert_eq!(
@@ -57,6 +58,7 @@ fn ux_sign_6_status_says_who_and_how_each_folder_stands() {
             }),
         )],
         library: None,
+        open: true,
         library_coming: None,
     };
     let text = for_a_person(&for_a_tool, 1_000);
@@ -74,6 +76,7 @@ fn ux_sign_6_status_says_who_and_how_each_folder_stands() {
             sign_in: None,
             folders: vec![settled],
             library: None,
+            open: true,
             library_coming: None,
         },
         1_000,
@@ -86,6 +89,7 @@ fn ux_sign_6_status_says_who_and_how_each_folder_stands() {
         sign_in: Some(signed_in()),
         folders: vec![],
         library: None,
+        open: true,
         library_coming: None,
     };
     assert!(for_a_person(&empty, 0).contains("wenlan github connect <folder>"));
@@ -216,4 +220,34 @@ fn ux_sign_6_a_command_run_in_an_ai_chat_is_not_the_persons() {
         .unwrap_err()
         .to_string();
     assert!(refusal.contains("running as an AI tool"), "{refusal}");
+}
+
+#[test]
+fn ux_sign_17_nobody_is_told_to_sign_in_before_accounts_work() {
+    let mut standing = Standing {
+        sign_in: Some(GithubSignInStatus {
+            state: GithubSignInState::SignedOut,
+            ..signed_in()
+        }),
+        folders: vec![],
+        library: None,
+        library_coming: None,
+        open: false,
+    };
+    assert_eq!(
+        for_a_person(&standing, 0),
+        "Signing in to Wenlan is not open yet. It comes in a later version.\nNothing is kept on GitHub.\n"
+    );
+    standing.sign_in = None;
+    assert_eq!(for_a_person(&standing, 0), "Nothing is kept on GitHub.\n");
+
+    let out = GithubSignInStatus {
+        state: GithubSignInState::SignedOut,
+        ..signed_in()
+    };
+    let refused = may_start(&out, AccountState::Off).unwrap_err().to_string();
+    assert_eq!(refused, NOT_OPEN);
+    may_start(&out, AccountState::SignedOut).unwrap();
+    // Who is signed in already goes on, also when GitHub asks again.
+    may_start(&signed_in(), AccountState::Off).unwrap();
 }

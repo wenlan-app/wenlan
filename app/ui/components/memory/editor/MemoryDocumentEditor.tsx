@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { getMemoryDetail, updateMemory, type MemoryItem } from "../../../lib/tauri";
 import { confirmAction } from "../../../lib/confirmAction";
+import { useSaveBeforeLeaving } from "../../../lib/useSaveBeforeLeaving";
 import { useReferenceNavigation } from "../links/ReferenceNavigationContext";
 import { ReferencePreview } from "../links/ReferencePreview";
 import type { ReferencePreviewRequest, ReferenceTarget } from "../links/referenceTypes";
@@ -63,14 +64,10 @@ export function MemoryDocumentEditor({ memory, canonical, disabled, onRegisterFl
   }, [client, onRegisterFlush]);
   useEffect(() => { if (canonical !== undefined) controller.current?.observeCanonical(canonical); }, [canonical]);
 
-  useEffect(() => {
-    const warn = (event: BeforeUnloadEvent) => {
-      if (!controller.current?.snapshot.dirty) return;
-      event.preventDefault(); event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, []);
+  useSaveBeforeLeaving(
+    useCallback(() => !!controller.current?.snapshot.dirty, []),
+    useCallback(() => !disabledRef.current && controller.current?.flush(), []),
+  );
   const change = useCallback((source: string) => {
     latestEditorText.current = source;
     setLinkInput(source.includes("[["));
