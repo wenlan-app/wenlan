@@ -12,12 +12,14 @@ mod library;
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
 use wenlan_core::github_sign_in::ALLOW_PAGE;
+use wenlan_types::account::AccountState;
 use wenlan_types::github_folder::{
     FolderSyncProblem, FolderSyncState, FolderSyncStatus, MayDelete,
 };
 use wenlan_types::github_sign_in::{GithubSignInProblem, GithubSignInState, GithubSignInStatus};
 use wenlan_types::responses::{LinkedVaultEntry, LinkedVaultsResponse};
 
+use super::account::NOT_OPEN;
 use super::skills::{one_line, only_the_person, person_says_yes};
 use crate::client::WenlanClient;
 use crate::output::ResolvedFormat;
@@ -129,14 +131,29 @@ struct Standing {
     /// The library's repository.
     #[serde(skip_serializing_if = "Option::is_none")]
     library: Option<FolderSyncStatus>,
+    /// The person can sign in, so what they could keep there is worth a word.
+    #[serde(skip)]
+    open: bool,
+}
+
+/// Nobody new signs in before Wenlan's account service is live (UX-SIGN-17).
+/// Who is signed in here already goes on as before.
+fn is_open(sign_in: Option<&GithubSignInStatus>, account: AccountState) -> bool {
+    account != AccountState::Off
+        || sign_in.is_some_and(|sign_in| sign_in.state != GithubSignInState::SignedOut)
 }
 
 async fn status(client: &WenlanClient, format: ResolvedFormat, quiet: bool) -> Result<()> {
-    let sign_in = if client.runs_for_an_ai_tool() {
-        None
+    let account = client.account().await.map(|account| account.state);
+    let (sign_in, account) = if client.runs_for_an_ai_tool() {
+        (None, account.unwrap_or(AccountState::Off))
     } else {
-        Some(without_the_code(client.github_sign_in().await?))
+        (
+            Some(without_the_code(client.github_sign_in().await?)),
+            account?,
+        )
     };
+    let open = is_open(sign_in.as_ref(), account);
     let library = library_stands(client).await?;
     let mut folders = client.linked_vaults().await?.vaults;
     folders.retain(|link| link.github.is_some());
@@ -144,6 +161,7 @@ async fn status(client: &WenlanClient, format: ResolvedFormat, quiet: bool) -> R
         sign_in,
         folders,
         library,
+        open,
     };
     if quiet {
         return Ok(());
@@ -173,7 +191,11 @@ fn without_the_code(status: GithubSignInStatus) -> GithubSignInStatus {
 fn for_a_person(standing: &Standing, now: i64) -> String {
     let mut out = String::new();
     if let Some(sign_in) = &standing.sign_in {
-        out.push_str(&who(sign_in));
+        out.push_str(&if standing.open {
+            who(sign_in)
+        } else {
+            NOT_OPEN.to_owned()
+        });
         out.push('\n');
     }
     if let Some(library) = &standing.library {
@@ -194,10 +216,12 @@ fn for_a_person(standing: &Standing, now: i64) -> String {
         }
     }
     if standing.folders.is_empty() && standing.library.is_none() {
-        out.push_str(
+        out.push_str(if standing.open {
             "Nothing is kept on GitHub yet. `wenlan github library` keeps your whole library in a \
-             private repository, and `wenlan github connect <folder>` one notes folder.\n",
-        );
+             private repository, and `wenlan github connect <folder>` one notes folder.\n"
+        } else {
+            "Nothing is kept on GitHub.\n"
+        });
     }
     out
 }
@@ -343,8 +367,17 @@ fn why(problem: &FolderSyncProblem, repository: &str) -> String {
     }
 }
 
+fn may_start(sign_in: &GithubSignInStatus, account: AccountState) -> Result<()> {
+    anyhow::ensure!(is_open(Some(sign_in), account), NOT_OPEN);
+    Ok(())
+}
+
 /// Show the short code, and wait until it is used.
 async fn sign_in(client: &WenlanClient) -> Result<GithubSignInStatus> {
+    may_start(
+        &client.github_sign_in().await?,
+        client.account().await?.state,
+    )?;
     let mut status = client.github_sign_in_start().await?;
     if let (Some(code), Some(open)) = (&status.code, &status.open) {
         println!("Open {open} and type this code:\n\n    {code}\n\nWaiting. Ctrl-C stops.");

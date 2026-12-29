@@ -937,6 +937,7 @@ pub(crate) fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
         reason.as_str(),
         "This memory changed. Ask again to see the current versions."
             | wenlan_types::requests::WAITING_MEMORY_CHANGED
+            | wenlan_types::requests::WAITING_MEMORY_REPLACED
             | TOOL_SYNC_OFF
             | "A tool's rule file needs review first. Review it in Rules, then confirm this preference again."
             | "This link is already saved outside the Space this connection is limited to. Nothing was saved or changed. Tell the person"

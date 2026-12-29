@@ -197,6 +197,11 @@ pub struct ArchivePageYes {
 pub const WAITING_MEMORY_CHANGED: &str =
     "This memory changed or no longer waits. Ask again to see it as it is now.";
 
+/// Refusal of a yes to a memory a newer one replaced: asking again would show
+/// the same words. Fixed, so AI tools see it.
+pub const WAITING_MEMORY_REPLACED: &str =
+    "A newer memory replaced this one, so it no longer waits for a yes. Look at the newer one.";
+
 /// The person's yes in their AI tool to a memory that waited for it.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

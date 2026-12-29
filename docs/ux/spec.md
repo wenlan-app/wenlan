@@ -1960,7 +1960,7 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   what waits (`decide_held_memory`, `confirm_memory`), at most 5 at a time and
   after memories on hold (UX-MEM-7). The box shows all of the memory, and the yes
   counts only for those words, kept there and of that kind: if any of it changed
-  meanwhile, nothing is confirmed.
+  meanwhile, or a newer memory took its place, nothing is confirmed.
   A preference outside every Space is asked as "Make this a rule for all your AI
   tools?", and the yes makes it one. In a Space the box names the Space, and a
   rule for all tools waits for a yes of its own, which the reply says.
@@ -1973,7 +1973,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `ux_chat_33_each_waiting_memory_is_asked_and_answered_on_its_own`,
   `ux_chat_33_confirming_one_asks_the_person_there_and_then`,
   `ux_chat_33_a_yes_whose_rule_failed_says_both_parts`,
-  `ux_chat_33_a_yes_that_makes_no_rule_is_not_told_as_one` and
+  `ux_chat_33_a_yes_that_makes_no_rule_is_not_told_as_one`,
+  `ux_chat_33_a_yes_to_a_memory_replaced_meanwhile_confirms_nothing` and
   `ux_chat_33_a_yes_in_the_box_confirms_only_the_memory_it_showed`.
   原文：Qi-Xuan 2026-12-28（"And that includes the skills rule and everything,
   should be able to be approved here, making our life easier."）。
@@ -6872,6 +6873,14 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   the same name both stay until one of them is changed, and a skill taken out on
   one computer stays on the others and comes back only when it changes there.
   原文：「Yes, but I mean, pages/skills/rules, if they sync the gdrive, how is it different than wenlan's account」（2026-12-27 16:44Z）；「We'll still need to handle the integration of accounts and metadata and logic beyond pages/memories/and all the data」（2026-12-27 16:59Z）
+- **UX-SIGN-17** `shipped` Nobody is asked to sign in before Wenlan's account
+  service is live. Until then the bottom row is Settings alone, Settings has
+  Sync, with the cloud folder, where Account will be, and the terminal and AI
+  tools name no way to sign in. Whoever is signed in on a computer already keeps
+  their row and their syncing. A library kept in a cloud folder takes along
+  what it did before, without rules and skills. All of it opens by itself once
+  the service is live.
+  原文：「If things like sign in to cross-device, then that's the bigger release. Later. For now, I think if the sign is ready, then we can publish the next big release. If not, we can have some smaller like fixed improvements on features」（2026-12-29 07:24Z）
 
 ## History
 
