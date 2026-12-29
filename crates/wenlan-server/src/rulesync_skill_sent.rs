@@ -13,9 +13,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use wenlan_core::rulesync_skill::same_skill_reading;
 use wenlan_types::personal_rules::WebSuggestionStatus;
-use wenlan_types::rulesync::{SkillUpdateTaken, ToolChangeSentLine};
+use wenlan_types::rulesync::{LeftOutReason, SkillUpdateTaken, ToolChangeSentLine, ToolLeftOut};
+
 use wenlan_types::rulesync_skill::{SaveSkillResult, SkillHold};
+use wenlan_types::text_change::{text_changes, TextChanges};
 
 use super::*;
 
@@ -51,6 +54,10 @@ pub(super) struct SentEdit<Content = Vec<u8>> {
     /// record from before each tool's was kept; `before` is then every tool's.
     #[serde(default = "BTreeMap::new", skip_serializing_if = "BTreeMap::is_empty")]
     pub own: BTreeMap<SavedSkillTool, OwnText<Content>>,
+    /// The connected tools it did not go to. `None` in a record from before
+    /// they were noted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_out: Option<Vec<ToolLeftOut>>,
 }
 
 /// One tool's copy of a skill as it was.
@@ -350,6 +357,8 @@ pub(crate) fn sent_edit_lines(data: &Path) -> Result<Vec<ToolChangeSentLine>> {
             from_library: false,
             added: false,
             answer: None,
+            changes: changed_words(&root, &sent.before, &sent.after),
+            left_out: sent.left_out.clone(),
             at: sent.at,
         })
         .chain(
@@ -391,10 +400,66 @@ pub(crate) fn sent_edit_lines(data: &Path) -> Result<Vec<ToolChangeSentLine>> {
                         }
                         .to_owned()
                     }),
+                    changes: changed_words(&root, &flowed.before, &flowed.after),
+                    left_out: None,
                     at: flowed.at,
                 }),
         )
         .collect())
+}
+
+/// The old and the new words of a skill's own text. Nothing for a new skill,
+/// or for a copy that cannot be read: the line then only says it changed.
+fn changed_words(
+    root: &FileRoot,
+    before: &BTreeMap<PathBuf, SkillBlobHash>,
+    after: &BTreeMap<PathBuf, SkillBlobHash>,
+) -> Option<TextChanges> {
+    let read = |files: &BTreeMap<PathBuf, SkillBlobHash>| {
+        let path = files.get(Path::new("SKILL.md"))?.path().ok()?;
+        match root.read_private(&path, None) {
+            Ok(Snapshot::File { bytes, .. }) => String::from_utf8(bytes).ok(),
+            _ => None,
+        }
+    };
+    text_changes(&read(before)?, &read(after)?)
+}
+
+/// The connected tools that did not get `after`: those without the skill and
+/// those that keep another version. One whose folder cannot be read counts as
+/// keeping its own, so the line never says it has the newest text.
+fn left_out(
+    setup: &Setup,
+    name: &str,
+    after: &BTreeMap<PathBuf, Vec<u8>>,
+    got_it: &BTreeSet<SavedSkillTool>,
+) -> Result<Vec<ToolLeftOut>> {
+    let enrolled = setup.enrolled_target_ids()?;
+    let home = SkillHome::open(&setup.home)?;
+    let mut out = Vec::new();
+    for target in rulesync_personal::PERSONAL_TARGETS {
+        if !enrolled.contains(target.id) || got_it.contains(&target.tool) {
+            continue;
+        }
+        let mut why = Some(LeftOutReason::NotThere);
+        for root in target.skill_roots() {
+            match home.package(&Path::new(root).join(name), target.tool) {
+                Ok(None) => {}
+                Ok(Some(copy)) if same_skill_reading(&copy.files(), after) => {
+                    why = None;
+                }
+                Ok(Some(_)) | Err(_) => {
+                    why = Some(LeftOutReason::OwnVersion);
+                    break;
+                }
+            }
+        }
+        out.extend(why.map(|why| ToolLeftOut {
+            tool: target.tool.display_name().to_owned(),
+            why,
+        }));
+    }
+    Ok(out)
 }
 
 /// Two saved copies, by blob hash, are the same skill.
@@ -651,6 +716,8 @@ fn send(
     // With nothing sent there is nothing to list or undo.
     if !tools.is_empty() {
         let at = now();
+        let got_it = tools.iter().copied().chain([tool]).collect();
+        let left_out = left_out(setup, &name, &after, &got_it)?;
         store
             .state
             .sent
@@ -669,6 +736,7 @@ fn send(
             at,
             twin: false,
             own: BTreeMap::new(),
+            left_out: Some(left_out),
         });
     }
     let token = prepared.preview.token.clone();
@@ -781,6 +849,8 @@ fn use_the_newest(
         "a copy can run something"
     );
     let tools: Vec<SavedSkillTool> = own.keys().copied().collect();
+    let got_it = tools.iter().copied().chain([tool]).collect();
+    let left_out = left_out(setup, &name, &after, &got_it)?;
     let prepared = prepare_skill_review(setup, &mut store, card, None, |_| Ok(()), &render, None)?;
     ensure!(
         prepared.preview.blocked.is_empty() && prepared.preview.cleared_overrides.is_empty(),
@@ -809,6 +879,7 @@ fn use_the_newest(
         at,
         twin: true,
         own,
+        left_out: Some(left_out),
     });
     let token = prepared.preview.token.clone();
     let result = accept_skill_review(setup, store, prepared, Some(&token))

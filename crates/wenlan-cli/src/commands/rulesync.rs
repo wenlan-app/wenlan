@@ -3575,6 +3575,7 @@ fn sent_for_a_person(review: &RulesReviewList) -> String {
                 one_line(&line.id)
             )
             .unwrap();
+            out.push_str(&sent_words(line));
             continue;
         }
         writeln!(
@@ -3586,6 +3587,48 @@ fn sent_for_a_person(review: &RulesReviewList) -> String {
             one_line(&line.id)
         )
         .unwrap();
+        out.push_str(&sent_words(line));
+    }
+    out
+}
+
+/// The old and the new words of a sent skill edit (UX-ASK-5), and the tools
+/// that keep their own version of it.
+fn sent_words(line: &wenlan_types::rulesync::ToolChangeSentLine) -> String {
+    use wenlan_types::rulesync::LeftOutReason;
+    let mut out = String::new();
+    if let Some(changes) = &line.changes {
+        for change in &changes.shown {
+            for (sign, words) in [("-", &change.old), ("+", &change.new)] {
+                if let Some(words) = words {
+                    writeln!(out, "    {sign} {}", one_line(words)).unwrap();
+                }
+            }
+        }
+        if let Some(counts) = &changes.counts {
+            writeln!(out, "    {}", one_line(counts)).unwrap();
+        } else {
+            match changes.count.saturating_sub(changes.shown.len()) {
+                0 => {}
+                1 => out.push_str("    and 1 more change\n"),
+                more => writeln!(out, "    and {more} more changes").unwrap(),
+            }
+        }
+    }
+    let own: Vec<String> = line
+        .left_out
+        .iter()
+        .flatten()
+        .filter(|left| left.why == LeftOutReason::OwnVersion)
+        .map(|left| left.tool.clone())
+        .collect();
+    if !own.is_empty() {
+        let keeps = if own.len() == 1 {
+            "keeps its own version"
+        } else {
+            "keep their own versions"
+        };
+        writeln!(out, "    {} {keeps}.", tool_names(&own)).unwrap();
     }
     out
 }
@@ -6591,6 +6634,8 @@ mod tests {
                 from_library: false,
                 added: false,
                 answer: None,
+                changes: None,
+                left_out: None,
                 at: 0,
             }],
             ..RulesReviewList::default()
@@ -6631,6 +6676,39 @@ mod tests {
         assert!(updated_line(&review, "other").is_none());
     }
 
+    /// UX-ASK-5: a sent skill edit shows its old and new words, and names a
+    /// tool that keeps its own version.
+    #[test]
+    fn ux_ask_5_a_sent_skill_edit_shows_the_old_and_new_words() {
+        use wenlan_types::rulesync::{LeftOutReason, ToolChangeSentLine, ToolLeftOut};
+        let left = |tool: &str, why| ToolLeftOut {
+            tool: tool.into(),
+            why,
+        };
+        let line = ToolChangeSentLine {
+            id: "sent:skill:abc".into(),
+            name: "eli5".into(),
+            tool: "Claude Code".into(),
+            tools: vec!["Codex".into()],
+            from_ai_tool: false,
+            added: false,
+            answer: None,
+            changes: wenlan_types::text_change::text_changes(
+                "Use one drawing. Keep it short.",
+                "Use two drawings. Keep it short.",
+            ),
+            left_out: Some(vec![
+                left("Cursor", LeftOutReason::OwnVersion),
+                left("Gemini CLI", LeftOutReason::NotThere),
+            ]),
+            at: 0,
+        };
+        assert_eq!(
+            sent_words(&line),
+            "    - Use one drawing.\n    + Use two drawings.\n    Cursor keeps its own version.\n"
+        );
+    }
+
     /// UX-SKILL-44: an edit Wenlan sent to the other tools is a line with
     /// its undo, and its ID finds it.
     #[test]
@@ -6645,6 +6723,8 @@ mod tests {
                 from_library: false,
                 added: false,
                 answer: None,
+                changes: None,
+                left_out: None,
                 at: 0,
             }],
             ..RulesReviewList::default()

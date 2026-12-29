@@ -488,7 +488,18 @@ says otherwise, build to these.
   one question at a time, with a pick. Without an answer the text and its mark stay.
 - **UX-ASK-5** `planned` A plain change to a rule or skill, whoever made it, and the
   person's own words replaced by something they said later, go on by themselves and are
-  shown with the old and new words and Undo.
+  shown with the old and new words and Undo. Built for a skill's text: the list of what
+  Wenlan sent on gives the first changed sentences, how many more there are, and each
+  tool left out with the reason (it does not have the skill, or the person keeps another
+  version there). The terminal prints the words and names a tool that keeps its own. Tests
+  `ux_ask_5_a_sent_skill_edit_shows_the_old_and_new_words` and
+  `ux_skill_53_the_newest_copy_is_used_everywhere_with_undo`.
+  On the Skills page such an edit of the person's own skill is, on the day it happened,
+  one line over the tiles: "eli5 is now the same in all your tools. · See what changed ·
+  Undo". The words open in place. It is not a box, which is only for a question. It
+  says "all your tools" only when that is so, and names a tool that keeps its own version.
+  After Undo the line says what came back, or why it could not. Later the skill's tile says it,
+  with Undo while it is kept. Tests in `SkillUpdatedLine.test.tsx`.
 - **UX-ASK-6** `planned` Everything else that is settled just updates, told in one line
   with a count and Undo.
 - **UX-ASK-7** `planned` "The person said it" means Wenlan finds the line in a message

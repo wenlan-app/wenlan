@@ -2974,6 +2974,7 @@ fn map_skill_state<From, To>(
                         ))
                     })
                     .collect::<Result<_>>()?,
+                left_out: sent.left_out,
             })
         })
         .collect::<Result<_>>()?;
