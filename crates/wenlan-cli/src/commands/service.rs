@@ -1821,20 +1821,7 @@ pub(crate) async fn ready_after_setup(base_url: &str) -> AfterSetup {
         };
     }
     if older {
-        if let Err(error) = restart_quietly().await {
-            eprintln!("wenlan: could not restart Wenlan: {error:#}");
-        }
-        // The service can run another copy, such as the desktop app's own.
-        return match running_version(base_url).await {
-            Some(Some(running)) if Some(&running) < ours.as_ref() => {
-                AfterSetup::StillOlder(running.to_string())
-            }
-            Some(_) => AfterSetup::Updated,
-            None if super::web::listens(base_url).await => still_starting(),
-            None => AfterSetup::NotRunning(Some(
-                "Wenlan is not running after its update. Run `wenlan start`.".into(),
-            )),
-        };
+        return replace_older(base_url, ours).await;
     }
     if autostart_off_marker_exists() {
         return AfterSetup::NotRunning(Some(
@@ -1850,7 +1837,13 @@ pub(crate) async fn ready_after_setup(base_url: &str) -> AfterSetup {
     if super::web::listens(base_url).await {
         let health = format!("{base_url}/api/health");
         return match poll_health(&health, std::time::Duration::from_secs(30)).await {
-            Ok(()) => AfterSetup::Started,
+            // Too busy to answer at first, it can be the one from before an update.
+            Ok(()) => match (running_version(base_url).await, &ours) {
+                (Some(Some(running)), Some(now)) if running < *now => {
+                    replace_older(base_url, ours).await
+                }
+                _ => AfterSetup::Started,
+            },
             Err(_) => still_starting(),
         };
     }
@@ -1861,6 +1854,24 @@ pub(crate) async fn ready_after_setup(base_url: &str) -> AfterSetup {
         Err(error) => AfterSetup::NotRunning(Some(format!(
             "Wenlan did not start. {error:#} Run `wenlan start` to try again."
         ))),
+    }
+}
+
+/// Restart a Wenlan that runs a version from before an update.
+async fn replace_older(base_url: &str, ours: Option<wenlan_core::home_bin::Version>) -> AfterSetup {
+    if let Err(error) = restart_quietly().await {
+        eprintln!("wenlan: could not restart Wenlan: {error:#}");
+    }
+    // The service can run another copy, such as the desktop app's own.
+    match running_version(base_url).await {
+        Some(Some(running)) if Some(&running) < ours.as_ref() => {
+            AfterSetup::StillOlder(running.to_string())
+        }
+        Some(_) => AfterSetup::Updated,
+        None if super::web::listens(base_url).await => still_starting(),
+        None => AfterSetup::NotRunning(Some(
+            "Wenlan is not running after its update. Run `wenlan start`.".into(),
+        )),
     }
 }
 
