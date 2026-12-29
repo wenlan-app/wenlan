@@ -30,6 +30,7 @@ mod receipt;
 pub mod rulesync;
 pub mod service;
 pub mod setup;
+mod setup_report;
 pub mod skills;
 pub mod space;
 pub mod status;

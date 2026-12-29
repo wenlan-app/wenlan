@@ -284,11 +284,12 @@ function extractBinaries(archivePath, dir, target = DEFAULT_TARGET) {
   if (result.status !== 0) throw new Error(`tar exited with status ${result.status}`);
 }
 
-function run(command, args) {
+function run(command, args, beforeFailing = () => {}) {
   const result = childProcess.spawnSync(command, args, { stdio: "inherit" });
   if (result.error) throw result.error;
   process.exitCode = result.status || 0;
   if (process.exitCode !== 0) {
+    beforeFailing();
     process.exit(process.exitCode);
   }
 }
@@ -565,15 +566,14 @@ function hasUserServiceManager(platform = process.platform, spawnSync = childPro
 
 const START_WAIT_MS = 30_000;
 
-// Starts the daemon as an ordinary process that outlives this command, and says
-// plainly that nothing will start it again after a restart.
+// Starts the daemon as an ordinary process that outlives this command, and
+// returns the command that starts it again after a restart, since nothing will.
 async function startForThisSession(dir, overrides = {}) {
   const opts = {
     spawn: childProcess.spawn,
     healthy: (wenlan) =>
       childProcess.spawnSync(wenlan, ["status", "--format", "json"], { stdio: "ignore" }).status === 0,
     waitMs: START_WAIT_MS,
-    log: (message) => process.stderr.write(message),
     ...overrides,
   };
   const server = path.join(dir, "wenlan-server");
@@ -600,11 +600,7 @@ async function startForThisSession(dir, overrides = {}) {
         `Try again with: ${startCommand}`
     );
   }
-  opts.log(
-    "\nThis system cannot keep Wenlan running in the background (no systemd user session),\n" +
-      "so Wenlan was started for now. After this computer restarts, start it again with:\n\n" +
-      `  ${startCommand}\n\n`
-  );
+  return startCommand;
 }
 
 const START_FOR_THIS_SESSION = "start-for-this-session";
@@ -612,16 +608,19 @@ const START_FOR_THIS_SESSION = "start-for-this-session";
 // What `npx wenlan setup` runs, in order. The settings are written first
 // (`--config-only`), then Wenlan is started, and only then does `setup
 // --finish` connect the AI tools and offer to bring a folder in: that last
-// part needs Wenlan running. A person who asked for `--config-only`
-// themselves gets no finish step.
+// part needs Wenlan running, and it says what the person got, so the steps before
+// it only speak up when something is wrong. A person who asked for
+// `--config-only` themselves gets no finish step.
 function setupSteps(setupArgs, hasServiceManager) {
   const chosen = setupArgs.length ? setupArgs : ["--basic"];
   const configOnly = chosen.includes("--config-only");
-  const steps = [["setup", ...chosen, ...(configOnly ? [] : ["--config-only"])]];
-  steps.push(hasServiceManager ? ["background", "on"] : START_FOR_THIS_SESSION);
-  steps.push(["status", "--format", "table"]);
-  if (!configOnly) steps.push(["setup", "--finish"]);
-  return steps;
+  const start = hasServiceManager ? ["background", "on"] : START_FOR_THIS_SESSION;
+  if (configOnly) return [["setup", ...chosen], start];
+  return [
+    ["--quiet", "setup", ...chosen, "--config-only"],
+    hasServiceManager ? ["--quiet", ...start] : start,
+    ["setup", "--finish"],
+  ];
 }
 
 async function main() {
@@ -630,13 +629,18 @@ async function main() {
   const wenlan = path.join(dir, targetFor(process.platform, process.arch).binaries[0]);
 
   if (args[0] === "setup") {
+    let startAgain = "";
+    const sayStartAgain = () => {
+      if (startAgain) process.stdout.write(`After this computer restarts: ${startAgain}\n`);
+    };
     for (const step of setupSteps(args.slice(1), hasUserServiceManager())) {
       if (step === START_FOR_THIS_SESSION) {
-        await startForThisSession(dir);
+        startAgain = await startForThisSession(dir);
       } else {
-        run(wenlan, step);
+        run(wenlan, step, sayStartAgain);
       }
     }
+    sayStartAgain();
     printPathHint(dir);
     return;
   }

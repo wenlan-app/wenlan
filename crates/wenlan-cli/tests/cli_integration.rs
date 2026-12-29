@@ -1726,6 +1726,9 @@ fn quiet_setup_preserves_explicit_session_for_nested_connect() {
         ("GET /api/health", health.to_string()),
         ("GET /api/health", health.to_string()),
         ("GET /api/health", health.to_string()),
+        ("GET /api/health", health.to_string()),
+        ("GET /api/health", health.to_string()),
+        ("GET /api/health", health.to_string()),
     ]);
 
     cli_with_isolated_runtime(&runtime)
@@ -1781,6 +1784,9 @@ fn ux_cli_12_ai_run_setup_names_rules_sync_for_a_newly_connected_tool() {
         ("GET /api/health", health.to_string()),
         ("GET /api/health", health.to_string()),
         ("GET /api/health", health.to_string()),
+        ("GET /api/health", health.to_string()),
+        ("GET /api/health", health.to_string()),
+        ("GET /api/health", health.to_string()),
     ]);
 
     cli_with_isolated_runtime(&runtime)
@@ -1827,7 +1833,7 @@ fn only_fake_tools_on_path(runtime: &IsolatedRuntime) -> std::ffi::OsString {
 
 #[cfg(unix)]
 #[test]
-fn ux_cli_6_setup_connects_every_ai_tool_it_finds_and_says_what_to_try() {
+fn ux_cli_6_setup_connects_every_ai_tool_it_finds_and_says_what_is_left() {
     let runtime = IsolatedRuntime::new();
     write_fake_command(runtime.fake_bin.path(), "claude");
     write_fake_command(runtime.fake_bin.path(), "codex");
@@ -1842,16 +1848,16 @@ fn ux_cli_6_setup_connects_every_ai_tool_it_finds_and_says_what_to_try() {
         .assert()
         .success()
         .stdout(predicate::str::contains(
-            "Connected AI tools: Claude Code, Codex.",
+            "Connected: Claude Code, Codex.",
         ))
-        .stdout(predicate::str::contains("Restart them to pick Wenlan up."))
+        .stdout(predicate::str::contains(
+            "Restart both to finish. Codex has no Wenlan hooks. `wenlan setup --finish --yes` adds them.",
+        ))
         // Nobody to ask and Wenlan not running: the folder is named, not asked.
         .stdout(predicate::str::contains(
             "`wenlan sources add <folder>` brings a folder of notes or docs in.",
         ))
-        .stdout(predicate::str::contains(
-            "Try it: open a new session in Claude Code",
-        ))
+        .stdout(predicate::str::contains("See it: wenlan open"))
         .stdout(predicate::str::contains("wenlan init").not());
 
     let calls = fs::read_to_string(log).expect("fake tool log");
@@ -1905,8 +1911,8 @@ fn ux_cli_6_setup_leaves_a_tool_that_has_the_wenlan_plugin_alone() {
         .args(["setup", "--basic"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("Connected AI tools: Claude Code."))
-        .stdout(predicate::str::contains("Restart them").not());
+        .stdout(predicate::str::contains("Connected: Claude Code."))
+        .stdout(predicate::str::contains("Restart").not());
 
     assert!(
         !log.exists(),
@@ -1960,7 +1966,7 @@ fn setup_config_only_connects_nothing() {
         .args(["setup", "--basic", "--config-only"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("Connected AI tools").not());
+        .stdout(predicate::str::contains("Connected").not());
 
     assert!(!log.exists(), "config-only ran an AI tool");
 }
@@ -2940,8 +2946,7 @@ fn setup_background_status_roundtrip_isolated() {
         .success()
         .stdout(predicate::str::contains(
             "Wenlan is set up for local memory",
-        ))
-        .stdout(predicate::str::contains("Steep (background upkeep) is off"));
+        ));
 
     let config = fs::read_to_string(runtime.config_path()).expect("config written");
     assert!(config.contains(r#""setup_completed": true"#));

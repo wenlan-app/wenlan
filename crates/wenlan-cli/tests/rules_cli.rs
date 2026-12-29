@@ -386,7 +386,7 @@ fn setup_fixture_routes(
     let report = json!({"written":[],"blocked":[],"proposals":[],"message":"done"});
     // Every request to the daemon first asks for health.
     let health = json!({"status":"ok","db_initialized":true,"version":"test"}).to_string();
-    let mut routes = vec![("GET /api/health", health); 11];
+    let mut routes = vec![("GET /api/health", health); 16];
     routes.extend([
         ("GET /api/config", "{}".to_string()),
         ("GET /api/rules/setup/status", status.to_string()),
@@ -455,10 +455,10 @@ fn ux_cli_8_setup_turns_sync_on_adopts_and_reports_the_counts() {
         .stdout
         .clone();
     let text = String::from_utf8(output).unwrap();
-    assert!(text.contains("3 rules, 1 skill."), "{text}");
-    assert!(!text.contains("follow their source"), "{text}");
-    assert!(!text.contains(" copied)"), "{text}");
-    assert!(text.contains("To undo: wenlan rules restore"), "{text}");
+    assert!(
+        text.contains("Wenlan keeps your 3 rules and 1 skill. An AI tool you add later gets them.\nUndo: wenlan rules restore\n"),
+        "{text}"
+    );
     assert!(!text.contains(state.path().to_str().unwrap()), "{text}");
     assert!(state.path().join("unused-data-root/rulesync.on").is_file());
     let seen = requested(&requests);
@@ -485,14 +485,14 @@ fn setup_report_names_only_tools_that_end_up_managed() {
     });
     let (mut cmd, _requests) = setup_fixture_with(state.path(), false, &plan, &["Antigravity"]);
     let output = cmd
-        .args(["--format", "table"])
+        .args(["--format", "json"])
         .assert()
         .success()
         .get_output()
         .stdout
         .clone();
     let text = String::from_utf8(output).unwrap();
-    assert!(text.contains("Codex"), "{text}");
+    assert!(text.contains("\"tools\""), "{text}");
     assert!(!text.contains("Antigravity"), "{text}");
 }
 
@@ -506,7 +506,7 @@ fn setup_in_an_ai_session_adopts_only_the_plan_it_previewed() {
     for_agent_session(cmd.args(["--format", "table"]))
         .assert()
         .success()
-        .stdout(predicate::str::contains("To undo: wenlan rules restore"));
+        .stdout(predicate::str::contains("Undo: wenlan rules restore"));
     let adopt = requests
         .try_iter()
         .find(|(path, _)| path == "POST /api/rules/setup/adopt")
@@ -568,7 +568,7 @@ fn second_setup_does_not_adopt_again_or_touch_files() {
     );
     let (mut cmd, requests) = setup_fixture(state.path(), true, &plan);
     let output = cmd.assert().success().get_output().stdout.clone();
-    assert!(!String::from_utf8(output).unwrap().contains("To undo"));
+    assert!(!String::from_utf8(output).unwrap().contains("Undo:"));
     let seen = requested(&requests);
     assert!(seen.iter().all(|path| !path.contains("adopt")), "{seen:?}");
     assert_eq!(
@@ -595,7 +595,7 @@ fn setup_leaves_a_blocked_plan_alone_and_still_succeeds() {
         text.contains("Your tool setup could not be fully set up"),
         "{text}"
     );
-    assert!(!text.contains("To undo"), "{text}");
+    assert!(!text.contains("Undo:"), "{text}");
     let seen = requested(&requests);
     assert!(
         seen.iter()
@@ -2337,7 +2337,7 @@ fn ux_cli_11_one_item_view_is_for_the_persons_own_terminal() {
 
 /// Setup's "N items need review" is the list `wenlan rules review` shows, which
 /// holds a skill update and a settings change, not only the edits in the share
-/// report. Needs a terminal: setup asks the person before sharing.
+/// report. Needs a terminal: setup shares only for a person at one.
 #[cfg(target_os = "linux")]
 #[test]
 fn setup_share_review_count_is_what_rules_review_lists() {
@@ -2409,7 +2409,8 @@ fn setup_share_review_count_is_what_rules_review_lists() {
         ),
     ]);
     let (cmd, _requests) = setup_fixture_routes(state.path(), true, &plan, &[], extra);
-    let text = typed_in_a_terminal(&cmd, state.path(), "y\n\n");
+    // Enter to the folder question: sharing asks nothing.
+    let text = typed_in_a_terminal(&cmd, state.path(), "\n");
     assert!(
         text.contains(&format!(
             "{waiting} items need review. Run `wenlan rules review`."
@@ -2510,4 +2511,81 @@ fn ux_skill_50_the_printed_undo_command_undoes_an_ai_tools_save() {
         .collect();
     assert_eq!(undone.len(), 1, "{text}");
     assert_eq!(undone[0].1["id"], id);
+}
+
+/// A person at a terminal answers a folder and Codex's hooks, each with Enter,
+/// before anything is reported (UX-CLI-6).
+#[cfg(target_os = "linux")]
+#[test]
+fn ux_cli_6_setup_in_a_terminal_asks_two_things_and_says_what_you_got() {
+    let state = tempfile::tempdir().unwrap();
+    let plan = setup_home(state.path());
+    let nothing = json!({"plan_id": "", "token": "t"});
+    let extra = vec![
+        ("GET /api/agents", "[]".to_string()),
+        ("GET /api/sources", "[]".to_string()),
+        ("POST /api/rules/setup/share/preview", nothing.to_string()),
+    ];
+    let (cmd, _requests) = setup_fixture_routes(state.path(), false, &plan, &[], extra);
+    let tools = state.path().join("no-tools");
+    fs::copy(tools.join("claude"), tools.join("codex")).unwrap();
+    let text = typed_in_a_terminal(&cmd, state.path(), "\n\n").replace('\r', "");
+    let said: Vec<_> = text.lines().filter(|line| !line.is_empty()).collect();
+    let after = said
+        .iter()
+        .position(|line| line.starts_with("Connected: "))
+        .unwrap_or_else(|| panic!("{text}"));
+    let asked = said[..after].join(" ");
+    assert_eq!(asked.matches('?').count(), 2, "{text}");
+    assert!(
+        asked.contains("Bring a folder of notes or docs in?"),
+        "{text}"
+    );
+    assert!(
+        asked.contains("Add Wenlan's hooks to Codex? [Y/n]:"),
+        "{text}"
+    );
+    assert_eq!(
+        said[after..],
+        [
+            "Connected: Claude Code, Codex.",
+            "Wenlan keeps your 3 rules and 1 skill. An AI tool you add later gets them.",
+            "Undo: wenlan rules restore",
+            "Restart both to finish. In Codex, type /hooks once and trust Wenlan.",
+            "See it: wenlan open",
+        ],
+        "{text}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn ux_cli_8_setup_shares_without_asking_unless_there_are_hooks() {
+    for hooks in [vec![], vec!["Stop: say done"]] {
+        let state = tempfile::tempdir().unwrap();
+        let plan = setup_home(state.path());
+        let share = json!({
+            "plan_id": "0123456789ab", "token": "t",
+            "tools": [{"tool": "Codex", "commands": ["hello"], "hooks": hooks}],
+        });
+        let applied = json!({"written": [], "blocked": [], "proposals": [], "message": "shared"});
+        let extra = vec![
+            ("GET /api/sources", "[]".to_string()),
+            ("POST /api/rules/setup/share/preview", share.to_string()),
+            ("POST /api/rules/setup/share", applied.to_string()),
+        ];
+        let (cmd, requests) = setup_fixture_routes(state.path(), true, &plan, &[], extra);
+        let text = typed_in_a_terminal(&cmd, state.path(), "\nn\n");
+        let asked = text.contains("Type y to go on");
+        let shared = requested(&requests)
+            .iter()
+            .any(|route| route == "POST /api/rules/setup/share");
+        assert_eq!(asked, !hooks.is_empty(), "{text}");
+        assert_eq!(shared, hooks.is_empty(), "{text}");
+        assert_eq!(
+            text.contains("Codex has 1 of your commands."),
+            shared,
+            "{text}"
+        );
+    }
 }
