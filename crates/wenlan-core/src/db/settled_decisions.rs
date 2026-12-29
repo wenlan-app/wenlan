@@ -71,7 +71,7 @@ pub(super) fn keep_waiting(update: &str) -> String {
     update
         .replace(
             "last_compiled = ?3,",
-            "last_compiled = CASE WHEN stale_reason = 'source_updated' \
+            "last_compiled = CASE WHEN stale_reason IN ('source_updated', 'source_removed') \
              THEN last_compiled ELSE ?3 END,",
         )
         .replace(

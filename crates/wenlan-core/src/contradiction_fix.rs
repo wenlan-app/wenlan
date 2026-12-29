@@ -1761,7 +1761,7 @@ async fn check_page(
         let mut refused = 0;
         for item in &group {
             let hash = &item.sentence.hash;
-            if !changes_unasked(item.sentence, &page)
+            if !changes_unasked(item.sentence, page)
                 && crate::sentences::answered_before(db, &page.id, hash, memory_id).await?
             {
                 refused += 1;
@@ -1780,7 +1780,7 @@ async fn check_page(
         let mut ask_first = Vec::new();
         let mut direct = Vec::new();
         for item in group {
-            if changes_unasked(item.sentence, &page) {
+            if changes_unasked(item.sentence, page) {
                 direct.push(item);
                 continue;
             }

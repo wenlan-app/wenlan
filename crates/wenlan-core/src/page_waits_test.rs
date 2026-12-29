@@ -272,3 +272,24 @@ async fn ux_ask_10_a_renamed_file_keeps_its_new_wording() {
         .unwrap();
     assert_eq!(why(&db).await, None);
 }
+
+/// A version from another computer read none of the sources here, so what a
+/// file cut is still known after it.
+#[tokio::test]
+async fn ux_ask_10_a_version_that_came_by_sync_does_not_end_the_wait() {
+    for writer in [
+        "own_device",
+        "own_device_ai",
+        "shared_ai:ben",
+        "manual_edit",
+    ] {
+        let (db, _dir) = test_db().await;
+        shop(&db).await;
+        db.update_memory(FILE, FEE).await.unwrap();
+        let body = format!("{FEE}\n\n- {REFUND}\n\nThe shop's color is green.\n");
+        db.update_page_content("shop", &body, &[FILE, "color"], writer)
+            .await
+            .unwrap();
+        assert_eq!(why(&db).await, Some(Waits::LinesGone), "{writer}");
+    }
+}

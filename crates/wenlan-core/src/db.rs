@@ -58045,15 +58045,17 @@ impl MemoryDB {
             .await
             .map_err(|e| WenlanError::VectorDb(format!("update_page_content begin: {e}")))?;
 
-        // A person's own edit, a renamed link, a Fix now and a new memory added
-        // to the page read none of its older sources, so a page that waits for
-        // one still does, as it did before.
+        // A person's own edit, a team member's write, a version that came by
+        // sync, a renamed link, a Fix now
+        // and a new memory added to the page read none of its older sources, so
+        // a page that waits for one still does, as it did before.
         let keeps_waiting = basis.person_fix
+            || basis.member_write
             || matches!(
                 link_reason,
                 "manual_edit" | "fs_edit" | "link_rename" | "page_growth"
             )
-            || link_reason.starts_with("shared_person:");
+            || crate::shared_space::came_by_sync(link_reason);
         // Selection loss can arrive after the Page ownership gate without
         // changing its version. Recheck the durable review fact in this
         // transaction before any body, citation, or history mutation.
