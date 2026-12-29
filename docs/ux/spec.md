@@ -6209,9 +6209,9 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
   from the chat to show, and a preference saved there counts as the AI tool's
   wording, not the person's, when Wenlan weighs it as a rule (UX-SKILL-51). AI tools on the person's own computer
   still pass the words, which stay there. Claude's directory refuses a plugin
-  whose tools ask for them (2026-12-29). Proposed by the agents, not yet confirmed
-  by Qi-Xuan. Tests `ux_cloud_8_no_web_tool_asks_for_the_persons_exact_words` and
+  whose tools ask for them (2026-12-29). Tests `ux_cloud_8_no_web_tool_asks_for_the_persons_exact_words` and
   `ux_cloud_8_a_web_app_adds_a_fact_without_the_persons_words`.
+  原文：「Yes, stop sending them」（2026-12-29，回答：Stop web AI apps from sending your exact words to Wenlan when they save?）
 
 - **UX-CLOUD-5** `planned` Setting up a web tool is easy to find and easy to do,
   and then it just works, with nothing to look after: for example by adding Wenlan
