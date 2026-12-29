@@ -13,6 +13,7 @@ use wenlan_types::untold::{Told, ToldRequest, UntoldChanges};
 use crate::error::ServerError;
 use crate::route_registry::{get, post, TrackedRouter};
 use crate::rulesync_routes::personal_rules::ai_tool::{peer_address, require_ai_tool, Peer};
+use crate::skill_grow::saved_rules::PAGE_MAKER;
 use crate::state::SharedState;
 
 const TOLD_KEY: &str = "changes_told";
@@ -99,7 +100,7 @@ pub async fn handle_untold(
         // Looking in vain for a new page's sources is no write, and would stand
         // in for the one that made the page.
         entries.retain(|entry| entry.version != 1 || entry.edited_by != "citation_backfill");
-        let history = wenlan_core::page_history::build_page_history(
+        let mut history = wenlan_core::page_history::build_page_history(
             &db,
             &now,
             &mut entries,
@@ -108,6 +109,8 @@ pub async fn handle_untold(
             None,
         )
         .await?;
+        // The page Wenlan makes to keep a rule in is no news of its own.
+        history.retain(|item| item.agent.as_deref() != Some(PAGE_MAKER));
         pages.extend(told.page(&now.id, &now.title, now.version, &history));
     }
     pages.sort_by_key(|page| std::cmp::Reverse(page.at));
