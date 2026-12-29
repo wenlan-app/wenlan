@@ -1165,6 +1165,9 @@ mod tests {
     #[test]
     #[ignore = "requires the local pinned rulesync binary and a macOS session that permits sandbox-exec"]
     fn macos_sandbox_renders_personal_rules_with_pinned_binary() {
+        let _alone = ONE_SNAPSHOT_TEST
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let binary = PathBuf::from(
             std::env::var_os("WENLAN_TEST_RULESYNC_BINARY")
                 .expect("set WENLAN_TEST_RULESYNC_BINARY to the local pinned release executable"),
