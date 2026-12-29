@@ -16,7 +16,7 @@ change is on its own page: [Stays right by itself](stays-right.md).
    have deleted or forgotten since.
 6. A page that looks odd is named, with the reason.
 
-Rules in full: [UX-WHO-1 to 10, UX-HIST and UX-MEM-13](../ux/spec.md).
+Rules in full: [UX-WHO-1 to 10, UX-CHAT-26 to 28, UX-HIST and UX-MEM-13](../ux/spec.md).
 
 ## Examples
 
@@ -34,9 +34,14 @@ Rules in full: [UX-WHO-1 to 10, UX-HIST and UX-MEM-13](../ux/spec.md).
 | 10 | An AI tool tries to delete a page you wrote or edited | It is refused, and the page stays | test `ux_who_2_an_ai_cannot_archive_or_delete_a_page_the_person_edited` |
 | 11 | A page is cut off, or its title says nothing | It is listed as one to look at, with the reason | test `ids_a_cut_end_and_a_title_that_says_nothing_are_found`, test `odd_pages_are_named_with_their_reasons_and_a_clean_library_says_nothing` |
 | 12 | Background AI is on, two related notes wait, and the computer is idle for ten minutes | The background writes one page that cites both | nightly `background-page` |
+| 13 | You ask an AI tool for two changes to a page you locked, and say yes in the chat | The question lists both, each on its own line; your yes is the only step, and both are on the page (`UX-CHAT-26`, `UX-CHAT-27`) | Not checked |
+| 14 | An AI tool has changed a page, and you look at the chat | The result is there once, with one link, and the link opens that page (`UX-CHAT-28`) | Not checked |
 
 ## Where it falls short today
 
+- Example 13: a change to a locked page waits on the page in Wenlan.
+- Example 14: the result is told twice, with two links, and in the Claude app the
+  card's link opens nothing.
 - Example 4 holds once Steep has run: until an AI tool has read the source, such
   a sentence says "source not checked yet". The nightly check answers as a
   careful reader would, so it does not show how well a real AI reads. Pages

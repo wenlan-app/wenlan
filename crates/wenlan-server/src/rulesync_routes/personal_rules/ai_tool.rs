@@ -116,6 +116,10 @@ pub(crate) struct WaitingQuery {
     /// An older client refuses the unknown `proposed_by` field.
     #[serde(default)]
     pub(super) with_proposer: bool,
+    /// Also list each waiting change the question can't show, with no text:
+    /// the AI tool says it waits and the person answers it in Wenlan.
+    #[serde(default)]
+    pub(super) with_unshown: bool,
 }
 
 pub(crate) async fn waiting(
@@ -134,11 +138,17 @@ pub(crate) async fn waiting(
     if let Err(error) = merge_preview(&state).await {
         tracing::debug!(%error, "Page-rule move preview is unavailable");
     }
-    tokio::task::spawn_blocking(|| relayable_plans(&pages_setup()?))
-        .await
-        .map_err(|error| ServerError::Internal(error.to_string()))?
-        .map(|plans| Json(for_caller(plans, &query)))
-        .map_err(server_error)
+    tokio::task::spawn_blocking(move || {
+        let setup = pages_setup()?;
+        let mut listed = for_caller(relayable_plans(&setup)?, &query);
+        if query.with_unshown {
+            listed.extend(unshown_plans(&setup)?);
+        }
+        anyhow::Ok(Json(listed))
+    })
+    .await
+    .map_err(|error| ServerError::Internal(error.to_string()))?
+    .map_err(server_error)
 }
 
 pub(crate) async fn answer(
@@ -416,6 +426,29 @@ pub(super) fn for_caller(
             plan
         })
         .collect()
+}
+
+/// The waiting changes the person answers in Wenlan only, as an id and an
+/// expiry: no text, and no fingerprint an answer could name.
+pub(super) fn unshown_plans(setup: &Setup) -> Result<Vec<AiToolWaitingPlan>> {
+    let _guard = PLANS_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let (plans, _) = load_plans(setup)?;
+    Ok(plans
+        .values()
+        .filter(|held| relayable(held).is_none())
+        .map(|held| AiToolWaitingPlan {
+            id: held.response.id.clone(),
+            expires_at: held.response.expires_at,
+            rule_count: held.response.changes.len(),
+            tools: Vec::new(),
+            fingerprint: String::new(),
+            kind: AiToolPlanKind::Change,
+            changes: Vec::new(),
+            skipped_tools: Vec::new(),
+            also_does: Vec::new(),
+            proposed_by: None,
+        })
+        .collect())
 }
 
 pub(super) fn relayable_plans(setup: &Setup) -> Result<Vec<AiToolWaitingPlan>> {

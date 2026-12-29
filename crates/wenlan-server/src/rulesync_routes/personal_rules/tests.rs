@@ -1510,7 +1510,7 @@ fn propose(fixture: &Fixture, edits: Vec<PersonalRuleEdit>) -> PersonalRulePlan 
     propose_with_origin(fixture, edits, Some("claude-code".into()), None)
 }
 
-fn propose_with_origin(
+pub(in crate::rulesync_routes) fn propose_with_origin(
     fixture: &Fixture,
     edits: Vec<PersonalRuleEdit>,
     proposer: Option<String>,
@@ -6406,17 +6406,22 @@ async fn ux_chat_17_router_refuses_ai_tool_answers_without_the_local_mcp_server(
     })
     .to_string();
     let peer = ConnectInfo::<std::net::SocketAddr>("127.0.0.1:50000".parse().unwrap());
-    let undo = serde_json::json!({"kind": "rule_change", "code": "he3sjn"}).to_string();
-    let person = Some(crate::person_key::test_key());
-    let cases: [(&str, &str, &str, Option<&str>, bool); 5] = [
-        ("POST", "answer", MCP_CALLER_VALUE, None, false),
-        ("GET", "waiting", MCP_CALLER_VALUE, None, false),
-        ("POST", "answer", PERSON_CALLER_VALUE, person, true),
-        ("POST", "undo", MCP_CALLER_VALUE, None, false),
-        ("POST", "undo", PERSON_CALLER_VALUE, person, true),
+    let cases: [(&str, &str, Option<&str>, bool); 3] = [
+        ("POST", MCP_CALLER_VALUE, None, false),
+        ("GET", MCP_CALLER_VALUE, None, false),
+        (
+            "POST",
+            PERSON_CALLER_VALUE,
+            Some(crate::person_key::test_key()),
+            true,
+        ),
     ];
-    for (method, route, caller, key, with_peer) in cases {
-        let uri = format!("/api/rules/personal/ai-tool/{route}");
+    for (method, caller, key, with_peer) in cases {
+        let uri = if method == "GET" {
+            "/api/rules/personal/ai-tool/waiting"
+        } else {
+            "/api/rules/personal/ai-tool/answer"
+        };
         let mut request = HttpRequest::builder()
             .method(method)
             .uri(uri)
@@ -6426,10 +6431,10 @@ async fn ux_chat_17_router_refuses_ai_tool_answers_without_the_local_mcp_server(
             request = request.header(PERSON_KEY_HEADER, key);
         }
         let mut request = request
-            .body(Body::from(match route {
-                "waiting" => String::new(),
-                "undo" => undo.clone(),
-                _ => body.clone(),
+            .body(Body::from(if method == "GET" {
+                String::new()
+            } else {
+                body.clone()
             }))
             .unwrap();
         if with_peer {
@@ -6452,7 +6457,56 @@ async fn ux_chat_17_router_refuses_ai_tool_answers_without_the_local_mcp_server(
                 .as_str()
                 .unwrap_or_default()
                 .contains("Only the person's AI tool"),
-            "{method} {route} {caller}: {answer}"
+            "{method} {caller}: {answer}"
+        );
+    }
+}
+
+/// UX-CHAT-29: the same door guards the Undo on a card.
+#[tokio::test]
+async fn ux_chat_29_router_refuses_an_undo_without_the_local_mcp_server() {
+    use axum::body::Body;
+    use axum::extract::connect_info::ConnectInfo;
+    use axum::http::Request as HttpRequest;
+    use tower::ServiceExt;
+    use wenlan_types::requests::{
+        CALLER_HEADER, MCP_CALLER_VALUE, PERSON_CALLER_VALUE, PERSON_KEY_HEADER,
+    };
+
+    let state = std::sync::Arc::new(tokio::sync::RwLock::new(crate::state::ServerState::new()));
+    let peer = ConnectInfo::<std::net::SocketAddr>("127.0.0.1:50000".parse().unwrap());
+    for (caller, by_person) in [(MCP_CALLER_VALUE, false), (PERSON_CALLER_VALUE, true)] {
+        let mut request = HttpRequest::builder()
+            .method("POST")
+            .uri("/api/rules/personal/ai-tool/undo")
+            .header("content-type", "application/json")
+            .header(CALLER_HEADER, caller);
+        if by_person {
+            request = request.header(PERSON_KEY_HEADER, crate::person_key::test_key());
+        }
+        let undo = serde_json::json!({"kind": "rule_change", "code": "he3sjn"}).to_string();
+        let mut request = request.body(Body::from(undo)).unwrap();
+        if by_person {
+            request.extensions_mut().insert(peer);
+        }
+        let response = crate::router::build_router(state.clone())
+            .oneshot(request)
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status(),
+            axum::http::StatusCode::UNPROCESSABLE_ENTITY
+        );
+        let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let answer: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(
+            answer["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("Only the person's AI tool"),
+            "{caller}: {answer}"
         );
     }
 }
@@ -6524,6 +6578,7 @@ fn ux_skill_39_waiting_list_suits_an_older_wenlan_mcp() {
         with_also: true,
         with_kept_blanks: true,
         with_proposer: true,
+        with_unshown: false,
     };
     // A client from before `proposed_by` refuses it, so it is left out.
     let before_proposer = ai_tool::WaitingQuery {
@@ -6570,6 +6625,40 @@ fn ux_chat_19_only_clients_that_show_kept_blanks_get_the_whole_plan() {
         ..old
     };
     assert_eq!(ai_tool::for_caller(listed.clone(), &current), listed);
+}
+
+/// What the question box can't show is still told as waiting, with nothing an
+/// answer could use.
+#[test]
+fn ux_chat_23_a_change_the_box_cannot_show_is_listed_without_its_text() {
+    let fixture = adopted_fixture();
+    let whole = |text: &str| PersonalRuleEdit {
+        layer: PersonalRuleLayer::Shared,
+        text: text.into(),
+        remove: false,
+    };
+    let (edits, _, _) = shared_and_claude_edits(&fixture);
+    let small = propose(&fixture, edits);
+    assert!(ai_tool::unshown_plans(&fixture.setup).unwrap().is_empty());
+    let headed = propose_with_origin(
+        &fixture,
+        vec![whole("# New heading\n- Rule.\n")],
+        Some("codex".into()),
+        None,
+    );
+    let shown = ai_tool::relayable_plans(&fixture.setup).unwrap();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].id, small.id);
+    let unshown = ai_tool::unshown_plans(&fixture.setup).unwrap();
+    assert_eq!(unshown.len(), 1);
+    assert_eq!(unshown[0].id, headed.id);
+    assert!(unshown[0].changes.is_empty() && unshown[0].fingerprint.is_empty());
+    let answer = AiToolAnswerRequest {
+        plan_id: headed.id,
+        fingerprint: String::new(),
+        source: wenlan_types::personal_rules::AiToolAnswerSource::HostPrompt,
+    };
+    assert!(ai_tool::shown_plan(&fixture.setup, &answer).is_err());
 }
 
 /// A rules step held by another one refuses with a clear reason once the
