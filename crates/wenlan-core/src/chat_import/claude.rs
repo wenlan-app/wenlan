@@ -150,9 +150,13 @@ fn current_branch(messages: &[RawClaudeMessage]) -> Option<Vec<&RawClaudeMessage
 
     let mut chain: Vec<&RawClaudeMessage> = Vec::new();
     let mut walked = vec![false; messages.len()];
+    let mut stepped_back = false;
     let mut next = messages.len().checked_sub(1);
     while let Some(at) = next {
         if walked[at] {
+            if stepped_back {
+                break; // Not a circle the export has: keep what was found.
+            }
             log::warn!("current_branch: the parents of a chat go in a circle; it is not read");
             return None;
         }
@@ -163,7 +167,10 @@ fn current_branch(messages: &[RawClaudeMessage]) -> Option<Vec<&RawClaudeMessage
             Some(ROOT_PARENT_SENTINEL) if current.sender != "assistant" => None,
             parent => parent
                 .and_then(|uuid| by_uuid.get(uuid).copied())
-                .or_else(|| (0..at).rev().find(|&before| !walked[before])),
+                .or_else(|| {
+                    stepped_back = true;
+                    (0..at).rev().find(|&before| !walked[before])
+                }),
         };
     }
 
@@ -905,6 +912,8 @@ mod tests {
             [root, Some("m0"), Some("m1"), None],
             [root, Some("m0"), Some("not in the file"), Some("m2")],
             [root, Some("m0"), Some("m1"), root],
+            // The first names a later one, so the walk comes back to it.
+            [Some("m2"), None, None, Some("m2")],
         ] {
             assert_eq!(turns_kept(parents), whole, "{parents:?}");
         }
