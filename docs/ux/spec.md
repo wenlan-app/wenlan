@@ -5934,6 +5934,12 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
   Test to write:
   `ux_cloud_4_a_tool_moved_to_a_direct_connection_keeps_its_setup`.
   原文：「if one day Muse have the local ways to access it, then can make things easier to just swap」（2026-12-29）
+- **UX-CLOUD-7** `shipped` The small plugin in Claude's directory never replaces
+  the connection of a person who already has the regular plugin: its connection has
+  its own name (`wenlan-web`), and with both present its shortcuts use the other
+  one. Its page says who doesn't need it. Proposed by the agents, not yet confirmed
+  by Qi-Xuan.
+  Test: `scripts/gen-directory-plugin.test.mjs` ("UX-CLOUD-7").
 
 - **UX-CLOUD-5** `planned` Setting up a web tool is easy to find and easy to do,
   and then it just works, with nothing to look after: for example by adding Wenlan

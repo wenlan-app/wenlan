@@ -30,6 +30,10 @@ const PRIVACY_URL = "https://github.com/wenlan-app/wenlan/blob/main/docs/PRIVACY
 // Web access: the same address the Wenlan app hands out (RELAY_ORIGIN in
 // crates/wenlan-remote-link/src/remote_relay.rs, plus /mcp).
 export const REMOTE_MCP_URL = "https://relay.wenlan.app/mcp";
+// Not "wenlan": both plugins are called wenlan, and Claude Code keeps only one
+// connection per plugin and connection name. With the same name, this one replaced
+// the local connection of a person who already had the regular plugin.
+export const CONNECTION_NAME = "wenlan-web";
 
 export const ALLOWED_EXTENSIONS = [".md", ".txt", ".json", ".yaml", ".yml", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico"];
 export const ALLOWED_TOOLS = ["Read", "Grep", "Glob", "LS"];
@@ -95,6 +99,8 @@ of both: pages you can share with a team, kept as Markdown files on your compute
 
 ## Set up
 
+Already set up Wenlan in Claude Code? You don't need this plugin.
+
 You need the free Wenlan app. Your library lives in it, on your computer.
 
 1. Install the app from [wenlan.app](https://wenlan.app) and open it.
@@ -137,7 +143,7 @@ You need the free Wenlan app. Your library lives in it, on your computer.
   the rest.
 `;
 
-const MCP_CONFIG = `${JSON.stringify({ mcpServers: { wenlan: { type: "http", url: REMOTE_MCP_URL } } }, null, 2)}\n`;
+const MCP_CONFIG = `${JSON.stringify({ mcpServers: { [CONNECTION_NAME]: { type: "http", url: REMOTE_MCP_URL } } }, null, 2)}\n`;
 
 // --- tree --------------------------------------------------------------------
 

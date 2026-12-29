@@ -9,6 +9,8 @@ If there is no query, ask what to look up. Otherwise call `recall` once with a
 specific query: put the real name in place of "it" or "that". Pass `space` only when
 the person named a project.
 
+If two Wenlan connections offer the tool, use the one that is not `wenlan-web`.
+
 Read the results against the question. Answer it first, then name the memories or
 pages the answer came from by their titles and dates. Show at most five.
 

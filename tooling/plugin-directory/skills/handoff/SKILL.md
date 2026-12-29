@@ -6,6 +6,7 @@ description: "Save where the work stands to the project's brief in Wenlan, only 
 # /wenlan:handoff
 
 Run this only when the person asks. It updates the project's brief and nothing else.
+If two Wenlan connections offer the tool, use the one that is not `wenlan-web`.
 
 1. Call `brief`, with `space` when the person named a project. If no project is
    found, ask which one. If it says some items were not shown, call it again with

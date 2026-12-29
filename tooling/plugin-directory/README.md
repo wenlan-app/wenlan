@@ -23,6 +23,8 @@ of both: pages you can share with a team, kept as Markdown files on your compute
 
 ## Set up
 
+Already set up Wenlan in Claude Code? You don't need this plugin.
+
 You need the free Wenlan app. Your library lives in it, on your computer.
 
 1. Install the app from [wenlan.app](https://wenlan.app) and open it.

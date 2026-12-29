@@ -8,6 +8,8 @@ description: "Catch up on a project in Wenlan: where it stands and what is open.
 Call `brief` once. Pass `topic` only when the person gave one, and `space` only when
 they named a project.
 
+If two Wenlan connections offer the tool, use the one that is not `wenlan-web`.
+
 Show, in this order and in the person's language: the last summary, what is
 active, what is waiting, and related notes when a topic was given. Leave out ids
 and version numbers.

@@ -16,6 +16,8 @@ Call `capture` with:
 - `said`: the one to three lines of this conversation it comes from, word for word.
 - `space`: only when the person named a project.
 
+If two Wenlan connections offer the tool, use the one that is not `wenlan-web`.
+
 Several ideas are several calls. Never save passwords, keys, or anything the person
 did not ask to keep.
 

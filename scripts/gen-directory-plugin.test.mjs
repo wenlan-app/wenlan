@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { REMOTE_MCP_URL, SKILLS, directoryViolations } from "./gen-directory-plugin.mjs";
+import { CONNECTION_NAME, REMOTE_MCP_URL, SKILLS, directoryViolations } from "./gen-directory-plugin.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const script = join(repo, "scripts/gen-directory-plugin.mjs");
@@ -38,6 +38,13 @@ test("the committed tree is current and follows the directory rules", () => {
   const r = spawnSync(process.execPath, [script, "--check"], { encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(directoryViolations(repo), []);
+});
+
+test("UX-CLOUD-7: the connection name differs from the regular plugin's, so neither replaces the other", () => {
+  const names = (f) => Object.keys(JSON.parse(readFileSync(join(repo, f), "utf8")).mcpServers);
+  assert.deepEqual(names("tooling/plugin-directory/.mcp.json"), [CONNECTION_NAME]);
+  assert.ok(!names("plugin/.mcp.json").includes(CONNECTION_NAME));
+  for (const name of SKILLS) assert.ok(readFileSync(skillFile(repo, name), "utf8").includes(`\`${CONNECTION_NAME}\``), name);
 });
 
 test("every tool the skills call is one the connector offers", () => {
@@ -114,4 +121,5 @@ test("the listing page shows a picture that ships with it, and says the app is n
   const [, picture] = readme.match(/!\[[^\]]+\]\(([^)]+)\)/);
   assert.deepEqual([...readFileSync(join(base, picture)).subarray(1, 4)], [...Buffer.from("PNG")]);
   assert.match(readme, /You need the free Wenlan app/);
+  assert.match(readme, /Already set up Wenlan in Claude Code\? You don't need this plugin\./);
 });
