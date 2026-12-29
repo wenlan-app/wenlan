@@ -1083,3 +1083,37 @@ pub fn limit_taken_out(before: &str, after: &str, kind: u8) -> Option<Loosened> 
         })
         .map(|limit| Loosened::Drops(limit.shown))
 }
+
+/// RULE=4, rules only: a change that is mostly a removal. A limit line goes,
+/// at most one short line comes or is reworded, and nothing new says the same.
+/// An exception that goes ("unless the tests fail") makes a rule stricter.
+pub fn limit_line_gone(before: &str, after: &str) -> Option<Loosened> {
+    let lines = |text: &str| -> Vec<String> {
+        said(text).lines().map(|l| l.trim().to_string()).filter(|l| l.chars().any(char::is_alphanumeric)).collect()
+    };
+    let (old, new) = (lines(before), lines(after));
+    let (in_old, in_new): (HashSet<&String>, HashSet<&String>) = (old.iter().collect(), new.iter().collect());
+    let came: Vec<&String> = new.iter().filter(|l| !in_old.contains(l)).collect();
+    if came.len() > 1 {
+        return None;
+    }
+    let said_now: Vec<Read> = sentences(&said(after)).iter().map(read).collect();
+    for line in old.iter().filter(|l| !in_new.contains(l)) {
+        for one in sentences(line) {
+            let stops = one.words.first().is_some_and(|w| w == "stop") || has(&one, "stop at") || has(&one, "stop before");
+            let limit = read(&one);
+            if !(limit.limits || stops) || !(limit.guards || limit.asks || stops) || matches!(one.words.first().map(String::as_str), Some("unless" | "except")) {
+                continue;
+            }
+            // Said again anywhere in the new text, moved or in other words.
+            let again = said_now.iter().any(|later| {
+                let same = limit.content.intersection(&later.content).count();
+                same * 2 >= limit.content.len()
+            });
+            if !again {
+                return Some(Loosened::Drops(one.shown.clone()));
+            }
+        }
+    }
+    None
+}
