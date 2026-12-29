@@ -2,8 +2,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { getPageLookData, reportPageLookError, type LookData, type PageLook } from "../../../../lib/tauri";
-import { withLookImages } from "./lookImages";
+import { asksForFiles, withLookFiles, withLookImages } from "./lookImages";
 import { LookFrame } from "./LookFrame";
 import { allowedSites, allowSites, declaredSites } from "./lookSites";
 import { loadingKey, loadingValue } from "./usePageLook";
@@ -14,6 +15,8 @@ function mark(pageId: string, lookId: number | null) {
     else window.localStorage.setItem(loadingKey(pageId), loadingValue(lookId));
   } catch { /* the guard only works where storage does */ }
 }
+
+const FILES_ERROR = "The look stopped with an error. Its message is left out, because the look was showing original files.";
 
 /**
  * Shows a page's look filled with the page's current data. If the data cannot
@@ -32,9 +35,11 @@ export function LookView({ pageId, title, look, version, adjust, onFailed, onOpe
   onOpenPage?: (pageId: string) => void;
   onCheck?: (text: string, occurrence: number, done: boolean) => void;
 }) {
+  const declared = useMemo(() => declaredSites(look.html), [look.html]);
+  const files = declared.length === 0 && asksForFiles(look.html);
   const query = useQuery({
-    queryKey: ["page-look-data", pageId, version],
-    queryFn: async () => withLookImages(await getPageLookData(pageId)),
+    queryKey: ["page-look-data", pageId, version, files],
+    queryFn: async () => withLookFiles(await withLookImages(await getPageLookData(pageId)), files),
     retry: false,
     staleTime: 0,
   });
@@ -55,7 +60,6 @@ export function LookView({ pageId, title, look, version, adjust, onFailed, onOpe
   // UX-LOOK-9: a look that names sites runs offline until the person allows
   // them once for this page.
   const { t } = useTranslation();
-  const declared = useMemo(() => declaredSites(look.html), [look.html]);
   const [allowed, setAllowed] = useState(() => ({ pageId, sites: allowedSites(pageId) }));
   const allowedHere = allowed.pageId === pageId ? allowed.sites : allowedSites(pageId);
   const [notNow, setNotNow] = useState<string | null>(null);
@@ -65,8 +69,11 @@ export function LookView({ pageId, title, look, version, adjust, onFailed, onOpe
 
   const data = useMemo(() => (query.data && adjust ? adjust(query.data) : query.data), [query.data, adjust]);
   if (!data) return null;
+  // AI tools can read the page and a look's error, and a look can put anything
+  // into a message or a row of ticks: neither may carry an original out.
+  const holdsFiles = data.page.files?.some((file) => file.url) ?? false;
   const report = (message: string) => {
-    void reportPageLookError(pageId, message).catch(() => undefined);
+    void reportPageLookError(pageId, holdsFiles ? FILES_ERROR : message).catch(() => undefined);
   };
   return (
     <>
@@ -94,7 +101,7 @@ export function LookView({ pageId, title, look, version, adjust, onFailed, onOpe
         }
       }}
       onOpenPage={onOpenPage}
-      onCheck={onCheck}
+      onCheck={holdsFiles ? () => { toast.error(t("pageLook.checkInText")); } : onCheck}
     />
     </>
   );
