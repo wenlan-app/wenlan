@@ -13,7 +13,9 @@
 //! The order the person moved last wins, whole, whichever computer reached
 //! the folder first. Only a move counts: a Space or folder that is renamed or
 //! deleted changes the order where that happened, and goes along with the
-//! next move. Rows one side does not have keep their place on the other.
+//! next move. Spaces and top folders one side does not have keep their place
+//! on the other, and an order inside a folder that only one side has goes
+//! along too.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -58,7 +60,19 @@ pub(super) async fn exchange(
         return Ok(());
     }
     let order = spaces.as_here(&library, &here);
-    let taken = Moved { order, ..library };
+    let more = library.mark() != here.mark()
+        && here
+            .order
+            .inside
+            .keys()
+            .any(|path| !library.order.inside.contains_key(path));
+    let mut taken = Moved { order, ..library };
+    if more {
+        // What only this computer had goes to the others with the next pass,
+        // right after the move it joins, so a real move made since still wins.
+        taken.at += 1;
+        taken.id = uuid::Uuid::new_v4().to_string();
+    }
     if taken != here {
         sidebar_order::take(db, &here, &taken).await?;
     }
@@ -95,13 +109,12 @@ impl Spaces {
     }
 
     /// The order here as the library writes it. The library's Spaces that
-    /// are not here keep their place.
+    /// are not in it keep their place: one may have arrived just now, after
+    /// the person's move.
     fn as_library(&self, here: &SidebarOrder, library: &SidebarOrder) -> SidebarOrder {
         let mut order = looked_up(here, &self.names);
-        keep_places(&mut order, library, |key| {
-            key.strip_prefix(SPACE)
-                .is_some_and(|name| !self.ids.contains_key(name))
-        });
+        keep_places(&mut order, library, |key| key.starts_with(SPACE));
+        keep_inside(&mut order, library);
         order
     }
 
@@ -109,9 +122,11 @@ impl Spaces {
     fn as_here(&self, library: &Moved, here: &Moved) -> SidebarOrder {
         let theirs = looked_up(&library.order, &self.ids);
         if library.mark() == here.mark() {
-            // The same move. Only a Space that arrived since is new.
+            // The same move. Only a Space that arrived since is new, or what
+            // `as_library` kept.
             let mut order = here.order.clone();
             keep_places(&mut order, &theirs, |key| key.starts_with(SPACE));
+            keep_inside(&mut order, &theirs);
             return order;
         }
         let mut order = theirs;
@@ -119,11 +134,16 @@ impl Spaces {
             key.strip_prefix(SPACE)
                 .is_none_or(|id| self.names.contains_key(id))
         });
-        for (path, names) in &here.order.inside {
-            let inside = order.inside.entry(path.clone());
-            inside.or_insert_with(|| names.clone());
-        }
+        keep_inside(&mut order, &here.order);
         order
+    }
+}
+
+/// Puts the orders inside folders that `order` has none for into it.
+fn keep_inside(order: &mut SidebarOrder, other: &SidebarOrder) {
+    for (path, names) in &other.inside {
+        let inside = order.inside.entry(path.clone());
+        inside.or_insert_with(|| names.clone());
     }
 }
 

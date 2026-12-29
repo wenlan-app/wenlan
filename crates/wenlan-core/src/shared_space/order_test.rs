@@ -32,6 +32,19 @@ impl Member {
         self.rows().await.0
     }
 
+    /// The person drags the folders inside `parent` into this order.
+    async fn arrange_inside(&self, parent: &str, names: &[&str]) {
+        let mut order = sidebar_order::load(&self.db).await.unwrap();
+        let names = names.iter().map(|name| name.to_string()).collect();
+        order.inside.insert(parent.to_string(), names);
+        sidebar_order::save(&self.db, &order).await.unwrap();
+    }
+
+    async fn inside(&self, parent: &str) -> Vec<String> {
+        let mut order = sidebar_order::load(&self.db).await.unwrap();
+        order.inside.remove(parent).unwrap_or_default()
+    }
+
     async fn add_spaces(&self, names: &[&str]) {
         for name in names {
             self.db.create_space(name, None, false).await.unwrap();
@@ -156,6 +169,55 @@ async fn a_space_still_to_arrive_keeps_its_place_also_when_a_row_is_moved_before
     pc.add_spaces(&["New"]).await;
     pass(&pc, folder).await;
     assert_eq!(pc.shows().await, all);
+}
+
+#[tokio::test]
+async fn a_space_that_arrives_with_a_move_not_sent_yet_keeps_its_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path();
+    let (mac, pc) = computers(folder).await;
+    mac.add_spaces(&["New"]).await;
+    mac.arrange(&["space:A", "space:New", "space:B", "space:C"], &[])
+        .await;
+    pass(&mac, folder).await;
+    // The person moves a row here, then the pass brings the Space.
+    pc.arrange(&["space:C", "space:A", "space:B"], &[]).await;
+    pc.add_spaces(&["New"]).await;
+    pass(&pc, folder).await;
+    pass(&mac, folder).await;
+    pass(&pc, folder).await;
+    let all = ["space:C", "space:A", "space:New", "space:B"];
+    assert_eq!(mac.shows().await, all);
+    assert_eq!(pc.shows().await, all);
+}
+
+#[tokio::test]
+async fn an_order_inside_a_folder_reaches_the_other_computer_also_past_a_newer_move() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path();
+    let (mac, pc) = computers(folder).await;
+    mac.arrange_inside("Recipes", &["Soup", "Bread"]).await;
+    pass(&mac, folder).await;
+    pass(&pc, folder).await;
+    assert_eq!(pc.inside("Recipes").await, ["Soup", "Bread"]);
+
+    // One made on each computer before either sees the other's.
+    mac.arrange_inside("Trips", &["Japan", "Alps"]).await;
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    pc.arrange_inside("Recipes", &["Bread", "Soup"]).await;
+    pc.arrange_inside("Work", &["Plans", "Notes"]).await;
+    for one in [&pc, &mac, &pc, &mac, &pc] {
+        pass(one, folder).await;
+    }
+    for one in [&mac, &pc] {
+        assert_eq!(one.inside("Recipes").await, ["Bread", "Soup"]);
+        assert_eq!(one.inside("Trips").await, ["Japan", "Alps"]);
+        assert_eq!(one.inside("Work").await, ["Plans", "Notes"]);
+    }
+    let written = files(folder).len();
+    pass(&mac, folder).await;
+    pass(&pc, folder).await;
+    assert_eq!(files(folder).len(), written, "in step, nothing is written");
 }
 
 #[tokio::test]

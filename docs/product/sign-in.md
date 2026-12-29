@@ -83,7 +83,9 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
   a Space or page you share on its own, nor a linked notes folder's. Settings,
   stars and page looks stay on each computer, and so do the files you imported.
 - The order of the sidebar comes along whole: when two computers both moved
-  something, only the newest move stays. It carries the names of your Spaces and
+  something, only the newest move stays. The order inside a folder that only one
+  of them had arranged stays too. An order from before this comes along with the
+  next move. It carries the names of your Spaces and
   folders, also the ones you share on their own, a team's, and those of a linked
   notes folder.
 - Folders are each computer's own: renaming or deleting one here changes nothing

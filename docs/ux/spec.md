@@ -6576,7 +6576,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
 - **UX-SIGN-16** `shipped` The person's own order of the sidebar (UX-FIND-4)
   comes along with the library: Spaces, folders, what is under More, and the
   folders inside a folder. The newest move wins, whole, whichever computer
-  synced first. Only a move counts: renaming or deleting something on one
+  synced first; the order inside a folder that only one computer arranged
+  stays too. Only a move counts: renaming or deleting something on one
   computer never undoes a move made on another. A Space that has not arrived
   yet takes its place when it does.
   原文：「I should be able to drag and move around, right? Like my own order, not just A to Z.」（2026-12-27）；「We'll still need to handle the integration of accounts and metadata and logic beyond pages/memories/and all the data」（2026-12-27 16:59Z）
