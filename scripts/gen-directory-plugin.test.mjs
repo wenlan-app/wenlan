@@ -121,5 +121,5 @@ test("the listing page shows a picture that ships with it, and says the app is n
   const [, picture] = readme.match(/!\[[^\]]+\]\(([^)]+)\)/);
   assert.deepEqual([...readFileSync(join(base, picture)).subarray(1, 4)], [...Buffer.from("PNG")]);
   assert.match(readme, /You need the free Wenlan app/);
-  assert.match(readme, /Already set up Wenlan in Claude Code\? You don't need this plugin\./);
+  assert.match(readme, /Already set up Wenlan in Claude Code\? You don't need this plugin there\./);
 });
