@@ -9650,3 +9650,134 @@ async fn a_call_refused_because_background_ai_is_off_is_not_charged_or_failed() 
         "{states:?}"
     );
 }
+
+/// UX-CHAT-33: a yes in the box to words an AI tool wrote makes them the rule
+/// the box named. One kept in a Space was not asked as a rule, so its rule
+/// waits and the reply says so.
+#[tokio::test]
+async fn ux_chat_33_a_yes_in_the_box_makes_only_the_rule_it_named() {
+    use crate::memory_routes::{handle_confirm_memory, ConfirmBody};
+    use wenlan_types::requests::{CALLER_HEADER, MCP_CALLER_VALUE};
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = Scratch::new(false).await;
+    let _env = isolate_page_rule_store(&scratch);
+    let _rulesync = EnvGuard::set(&[("WENLAN_RULESYNC", Path::new("1"))]);
+    sync_rules_files_locked(&scratch.db, Some(&scratch.pages), &scratch.skill_dirs()).await;
+    let space = scratch
+        .db
+        .create_space("Design", None, false)
+        .await
+        .unwrap();
+    approve_project_master(&scratch, &space.name, &["Review every edit"]);
+    let said = [
+        ("everywhere", "Answer in short lines", None),
+        ("in-space", "Name the file first", Some(space.name.as_str())),
+    ];
+    for (id, text, space) in said {
+        scratch
+            .db
+            .upsert_documents(vec![wenlan_core::sources::RawDocument {
+                source: "memory".into(),
+                source_id: id.into(),
+                title: text.into(),
+                content: text.into(),
+                memory_type: Some("preference".into()),
+                space: space.map(str::to_string),
+                source_agent: Some("codex".into()),
+                confirmed: Some(false),
+                ..Default::default()
+            }])
+            .await
+            .unwrap();
+        assert!(!scratch.db.memory_in_own_words(id, text).await.unwrap());
+    }
+    let mut headers = HeaderMap::new();
+    headers.insert("x-agent-name", HeaderValue::from_static("claude-code"));
+    headers.insert(CALLER_HEADER, HeaderValue::from_static(MCP_CALLER_VALUE));
+    let peer = Some(axum::Extension(axum::extract::ConnectInfo(
+        std::net::SocketAddr::from(([127, 0, 0, 1], 12345)),
+    )));
+    let shared = || std::fs::read_to_string(scratch.data.join("rulesync/personal.json")).unwrap();
+    for (id, text, space) in said {
+        let shown = scratch.db.get_memory_detail(id).await.unwrap().unwrap();
+        let yes = ConfirmBody::Waiting(wenlan_types::requests::WaitingMemoryYes {
+            source: wenlan_types::personal_rules::AiToolAnswerSource::HostPrompt,
+            shown_content: text.into(),
+            shown_space: shown.space,
+            shown_type: shown.memory_type,
+        });
+        // Written again after the box came up: no rule from the new words.
+        let other = wenlan_types::requests::WaitingMemoryYes {
+            source: wenlan_types::personal_rules::AiToolAnswerSource::HostPrompt,
+            shown_content: "Other words.".into(),
+            shown_space: None,
+            shown_type: Some("preference".into()),
+        };
+        let person = crate::memory_routes::person_headers();
+        let late = preference_rule_on_confirm(&scratch.db, None, &person, id, Some(&other)).await;
+        assert!(matches!(late, Err(ServerError::Conflict(_))), "{id}");
+        assert!(!shared().contains(text));
+        let reply = handle_confirm_memory(
+            axum::extract::State(scratch.shared.clone()),
+            headers.clone(),
+            peer,
+            axum::extract::Path(id.into()),
+            Some(Json(yes)),
+        )
+        .await
+        .unwrap()
+        .0;
+        assert!(reply.confirmed);
+        assert_eq!(reply.rule_plan.is_some(), space.is_some(), "{id}");
+        assert_eq!(shared().contains(text), space.is_none(), "{id}");
+    }
+}
+
+/// UX-CHAT-33: where a yes cannot make the rule the box named, the reply says
+/// so. A lesson was never asked as a rule.
+#[tokio::test]
+async fn ux_chat_33_a_yes_that_makes_no_rule_is_not_told_as_one() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let scratch = Scratch::new(false).await;
+    let _env = isolate_page_rule_store(&scratch);
+    assert!(!crate::rulesync_routes::personal_rules::page_rules_merged().unwrap());
+    let person = crate::memory_routes::person_headers();
+    for kind in ["preference", "lesson"] {
+        let text = "Answer in short lines";
+        scratch
+            .db
+            .upsert_documents(vec![wenlan_core::sources::RawDocument {
+                source: "memory".into(),
+                source_id: kind.into(),
+                title: text.into(),
+                content: text.into(),
+                memory_type: Some(kind.into()),
+                source_agent: Some("codex".into()),
+                confirmed: Some(false),
+                ..Default::default()
+            }])
+            .await
+            .unwrap();
+        // Looked at and confirmed in one step: other words change nothing.
+        let not_shown = scratch.db.confirm_memory_if(kind, |_| false).await;
+        assert!(!not_shown.unwrap());
+        let memory = scratch.db.get_memory_detail(kind).await.unwrap().unwrap();
+        assert!(!memory.confirmed);
+        let same = |now: &wenlan_types::memory::MemoryItem| now.content == text;
+        assert!(scratch.db.confirm_memory_if(kind, same).await.unwrap());
+        let yes = wenlan_types::requests::WaitingMemoryYes {
+            source: wenlan_types::personal_rules::AiToolAnswerSource::HostPrompt,
+            shown_content: text.into(),
+            shown_space: memory.space,
+            shown_type: memory.memory_type,
+        };
+        let rule = preference_rule_on_confirm(&scratch.db, None, &person, kind, Some(&yes)).await;
+        assert_eq!(rule.is_err(), kind == "preference", "{kind}");
+    }
+}
