@@ -128,11 +128,13 @@ pub struct CopyResult {
 
 /// Active pages for the copy: every Space including Unfiled, never archived,
 /// minus pages whose Space is in `skip_spaces`. Earlier versions are read
-/// only for pages that changed since `state` last saw them.
+/// only for pages that changed since `state` last saw them, and only when the
+/// copy holds them (`with_history`).
 pub async fn pages_for_copy(
     db: &MemoryDB,
     skip_spaces: &HashSet<String>,
     state: &CopyState,
+    with_history: bool,
 ) -> Result<Vec<CopyPage>, WenlanError> {
     let pages = db.list_pages_by_space("active", None, 1_000_000, 0).await?;
     let mut out: Vec<CopyPage> = pages
@@ -155,7 +157,7 @@ pub async fn pages_for_copy(
         })
         .collect();
     for page in &mut out {
-        if state.needs_history(&page.id, &page.modified) {
+        if with_history && state.needs_history(&page.id, &page.modified) {
             // Saves are folded, so read more rows than are kept.
             let rows = db
                 .list_page_history(&page.id, (HISTORY_KEEP * 6) as i64)
@@ -203,6 +205,7 @@ pub fn earlier_versions(rows: &[crate::db::PageHistoryEntry], current: &str) -> 
 
 /// Make `dir` match `pages`. See the module docs for the rules. The files of
 /// `deleted_for_good`, pages the person deleted permanently, always go.
+/// `for_ai` adds the note that tells a phone's AI how to use the copy.
 pub fn write_reading_copy(
     dir: &Path,
     pages: &[CopyPage],
@@ -210,6 +213,7 @@ pub fn write_reading_copy(
     state: &mut CopyState,
     now: &str,
     space_label_unfiled: &str,
+    for_ai: bool,
 ) -> Result<CopyResult, WenlanError> {
     let mut result = CopyResult::default();
     let desired = assign_paths(pages, space_label_unfiled);
@@ -325,7 +329,7 @@ pub fn write_reading_copy(
     }
 
     let instructions = dir.join(INSTRUCTIONS_FILE);
-    if result.written > 0 || result.removed > 0 || !instructions.exists() {
+    if for_ai && (result.written > 0 || result.removed > 0 || !instructions.exists()) {
         write_atomic(&instructions, instructions_text(now).as_bytes())?;
     }
     Ok(result)

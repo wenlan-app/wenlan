@@ -1762,6 +1762,9 @@ pub struct LinkedVaultEntry {
     /// Notes Git left a conflict in, which wait until the person settles it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conflicts: Option<KeptNotes>,
+    /// Its GitHub repository, when the person connected it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github: Option<crate::github_folder::FolderSyncStatus>,
 }
 
 /// Notes of a linked vault that wait for the person.
