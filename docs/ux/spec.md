@@ -426,9 +426,11 @@ says otherwise, build to these.
   new version of a skill, in its header or in its text; a rule, skill or saved
   preference that takes away a limit or lets AI tools do more; more than 5 of the
   person's rule lines gone in a day. When the person already said exactly this in a
-  chat, taking away a limit and the rule lines are not asked again: they go on and are
-  shown (UX-ASK-5). The other kinds always ask. A change the person declined or undid is
-  not asked again unless something new comes.
+  chat, the last two kinds (a rule, skill or saved preference that takes away a limit or
+  lets AI tools do more, and the rule lines) are not asked again: they go on and are
+  shown (UX-ASK-5). The other kinds always ask, so a change that gives a tool real
+  permission, or changes what can run, still asks. A change the person declined or undid
+  is not asked again unless something new comes.
 - **UX-ASK-2** `planned` Two notes that only look alike, a sentence that tells history
   ("in March we planned April"), and a change the person undid before are left alone,
   with no question and no message.
