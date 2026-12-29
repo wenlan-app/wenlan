@@ -5873,7 +5873,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   saved or started because the disk is full, the terminal and the AI tools say
   the disk is full and to free some space; when Wenlan may not write in its
   pages folder or its library, they say that, and `wenlan doctor` names the
-  folder; a start that fails says why. When
+  folder; a start that ends at once says why on a Mac and on Linux with no
+  systemd user session. When
   Wenlan goes away before it answers a save, the terminal says it may not have
   been done. A proxy set in the environment never hides a Wenlan that runs
   here. A command other tools have and

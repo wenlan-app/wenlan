@@ -552,7 +552,7 @@ fn print_data_root() {
     }
     let pages = config::load_config().knowledge_path_or_default();
     println!("Pages folder: {}", pages.display());
-    if !pages.exists() {
+    if matches!(pages.try_exists(), Ok(false)) {
         println!(
             "  Not there. A new library has none yet. If it was moved or deleted, Wenlan still has \
              your pages: put it back, or run `wenlan restart` and Wenlan writes the files again."

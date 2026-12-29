@@ -292,7 +292,10 @@ pub async fn run(
         );
     }
     // A folder that was moved or deleted is not an empty library.
-    if client.is_local() && !dir.exists() && client.has_pages().await.unwrap_or(false) {
+    if client.is_local()
+        && matches!(dir.try_exists(), Ok(false))
+        && client.has_pages().await.unwrap_or(false)
+    {
         anyhow::bail!(
             "the pages folder is gone: {}\nWenlan still has your pages. Put the folder back, or run \
              `wenlan restart` and Wenlan writes the files again. Edits made in the files that \
