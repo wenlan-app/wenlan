@@ -1410,6 +1410,23 @@ pub async fn handle_search_pages(
     } else {
         literal
     };
+    // The page a person names comes first. Search by meaning can miss a title
+    // it has no sense for (a name, a code) and ranks a page that only mentions
+    // the words above the page itself.
+    if req.page_type.is_none() {
+        let mut titled = db
+            .pages_titled(&req.query, limit, &scope)
+            .await
+            .map_err(|e| ServerError::SearchFailed(e.to_string()))?;
+        for page in &mut titled {
+            page.relevance_score = match results.iter().position(|hit| hit.id == page.id) {
+                Some(at) => results.remove(at).relevance_score,
+                None => wenlan_core::pages::PAGE_RELEVANCE_FLOOR,
+            };
+        }
+        titled.append(&mut results);
+        results = titled;
+    }
     results.truncate(limit);
     let results = wenlan_core::truth_adapter::filter_pages(&db, &view.grant, results)
         .await
