@@ -157,3 +157,64 @@ async fn ux_thing_3_merging_is_only_a_proposal_until_the_person_presses_it() {
     assert!(db.merge_things(&promo, &video).await.is_err());
     assert!(db.merge_things(&promo, &promo).await.is_err());
 }
+
+/// UX-THING-3: work that went quiet is not worth a question, on either thing's
+/// page. A new conversation in it brings the offer back.
+#[tokio::test]
+async fn ux_thing_3_a_merge_is_offered_only_while_both_things_are_in_use() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    let mut open = Vec::new();
+    for (i, title) in ["Promo posts", "Launch growth"].iter().enumerate() {
+        db.record_conversation_label(&found(&format!("c{i}"), now - 600), &work(title), None)
+            .await
+            .unwrap();
+        let pending = db.intake_pending(50).await.unwrap();
+        db.apply_intake_grouping(
+            &pending,
+            &[],
+            &Grouping {
+                new: vec![(title.to_string(), vec![0])],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        open = db.intake_open_things().await.unwrap();
+    }
+    db.apply_intake_grouping(
+        &[],
+        &open,
+        &Grouping {
+            same: vec![(0, 1)],
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let offers = |i: usize| db.thing_merge_proposals(&open[i].id);
+    assert_eq!(offers(0).await.unwrap().len(), 1);
+
+    let last_at = |at: i64| {
+        let db = &db;
+        async move {
+            db.conn
+                .lock()
+                .await
+                .execute(
+                    "UPDATE agent_sessions SET last_write_at = ?1
+                      WHERE id = (SELECT session_id FROM conversation_labels
+                                   WHERE external_id = 'c0')",
+                    libsql::params![at],
+                )
+                .await
+                .unwrap()
+        }
+    };
+    last_at(now - 31 * 24 * 60 * 60).await;
+    assert!(offers(0).await.unwrap().is_empty());
+    assert!(offers(1).await.unwrap().is_empty());
+    last_at(now).await;
+    assert_eq!(offers(0).await.unwrap().len(), 1);
+    assert_eq!(offers(1).await.unwrap().len(), 1);
+}
