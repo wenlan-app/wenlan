@@ -4777,13 +4777,18 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   returns that skill's SKILL.md and file list; naming a file returns that file.
   The list holds the person's own skills, the ones they saved, and skills from
   skills.sh that passed every check; one name shows once, the person's own
-  first. A skill that has not passed its checks, or holds a key or password,
-  is never listed. Only text files of at most 64 KiB that cannot run are
+  first. The text is the one Wenlan gives the person's tools, also when a skill was
+  brought in from a tool and changed in Wenlan since: an AI tool that edits what
+  it read does not put older words back. After a restore it is the text the skill was
+  brought in with, until the tools get the saved one again. A skill that has not
+  passed its checks, or holds a key or password, is never listed. Only text files of at most 64 KiB that cannot run are
   returned; a script is listed by name only. Reading changes nothing. A
   teammate's AI tool, a web connection limited to one Space and the query-only
   connection never see or reach them. The web app is told to look at the list
   before a task and read the skill that fits.
   Tests `ux_skill_35_the_owners_web_ai_app_lists_and_reads_held_skills`,
+  `ux_skill_35_a_skill_is_read_with_the_words_the_tools_have`,
+  `ux_skill_35_only_a_restore_sets_the_saved_copy_aside`,
   `ux_skill_35_other_remote_connections_never_read_held_skills`,
   `read_skill_is_listed_over_local_stdio_in_standard_daily_and_plugin`,
   `skills are read only through a whole-library write grant` (relay), and the

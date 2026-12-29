@@ -29,10 +29,10 @@ pub(crate) use saved_skills::{
     kept_skill_savers, kept_skill_sources, leave_kept_copies, leave_out_removed_copies,
     new_tool_skills, pending_skill_reviews, prepare_skill_review, propose_web_skill, register,
     released_skill_folders, remove_saved_source, removed_by_hand_folders, removed_by_hand_times,
-    retained_new_skill_folders, saved_skill_deliveries, settle_new_tool_skill, share_tool_skills,
-    skill_proposal_ids, take_back_kept_copies, withdraw_ai_skills, ApprovedSkills, ManagedSkill,
-    NewToolSkill, SavedSkillDeliveries, SkillHome, SkillModes, SkillStore, WebSkillBase,
-    WebSkillCheck,
+    restored_skills, retained_new_skill_folders, saved_skill_deliveries, settle_new_tool_skill,
+    share_tool_skills, skill_proposal_ids, take_back_kept_copies, withdraw_ai_skills,
+    ApprovedSkills, ManagedSkill, NewToolSkill, SavedSkillDeliveries, SkillHome, SkillModes,
+    SkillStore, WebSkillBase, WebSkillCheck,
 };
 #[cfg(test)]
 pub(crate) use saved_skills::{expire_outdated_for_test, forget_outdated_content_for_test};

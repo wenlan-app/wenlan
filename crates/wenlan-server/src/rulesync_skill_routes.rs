@@ -1438,6 +1438,9 @@ struct Variants<Content = Vec<u8>> {
     /// The AI tool whose save this text is; `None` when it is the person's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     saved_by: Option<String>,
+    /// A restore took this copy back out of the tools.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    restored: bool,
     installed_at: i64,
     updated_at: i64,
 }
@@ -1453,6 +1456,7 @@ impl<Content> Default for Variants<Content> {
             reviewed_tools: BTreeSet::new(),
             written_in: None,
             saved_by: None,
+            restored: false,
             installed_at: 0,
             updated_at: 0,
         }
@@ -1748,6 +1752,7 @@ impl SkillState<Vec<u8>> {
                 ..Default::default()
             });
         variants.updated_at = now;
+        variants.restored = false;
         // The text every tool gets is the one the lists show; one tool's own
         // copy says nothing about who wrote that.
         if scope == SavedSkillScope::Shared || variants.shared.is_none() {
@@ -2716,6 +2721,7 @@ impl SkillState<Vec<u8>> {
             .retain(|_, draft| matches!(draft.source, Candidate::Agent { .. }));
         for skill in self.kept.values_mut() {
             skill.written_in = None;
+            skill.restored = true;
             skill.shared_reviewed.clear();
             skill.reviewed_tools.clear();
         }
@@ -2846,6 +2852,7 @@ fn map_variants<From, To>(
         reviewed_tools: variants.reviewed_tools,
         written_in: variants.written_in,
         saved_by: variants.saved_by,
+        restored: variants.restored,
         installed_at: variants.installed_at,
         updated_at: variants.updated_at,
     })
@@ -3479,6 +3486,22 @@ pub(crate) fn kept_for_tools_only(data: &Path) -> Result<BTreeMap<String, Vec<Sa
         .into_iter()
         .filter(|(_, variants)| variants.shared.is_none() && !variants.tools.is_empty())
         .map(|(name, variants)| (name, variants.tools.into_keys().collect()))
+        .collect())
+}
+
+/// Saved skills a restore took out of the tools, and no tool got again since.
+pub(crate) fn restored_skills(data: &Path) -> Result<BTreeSet<String>> {
+    if !data.try_exists()? {
+        return Ok(BTreeSet::new());
+    }
+    Ok(SkillStore::open(data)?
+        .state
+        .kept
+        .into_iter()
+        .filter(|(_, kept)| {
+            kept.restored && kept.shared_reviewed.is_empty() && kept.reviewed_tools.is_empty()
+        })
+        .map(|(name, _)| name)
         .collect())
 }
 
@@ -4552,6 +4575,35 @@ mod tests {
             .state
             .review(&home, pending, SkillReviewAction::Dismiss, None, |_| Ok(()))
             .is_ok());
+    }
+
+    /// Only a restore makes the saved copy the older one: a save the tools
+    /// have not got yet is still the newest text.
+    #[test]
+    fn ux_skill_35_only_a_restore_sets_the_saved_copy_aside() {
+        let scratch = tempfile::tempdir().unwrap();
+        let (data, _home) = make_test_dirs(&scratch);
+        let files = |body: &str| BTreeMap::from([("SKILL.md".into(), body.as_bytes().to_vec())]);
+        let save = |body: &str| {
+            let mut store = SkillStore::open(&data).unwrap();
+            let state = &mut store.state;
+            assert!(!state.keep_person_save("left", SavedSkillScope::Shared, files(body)));
+            store.save().unwrap();
+        };
+        save("Second.\n");
+        assert!(restored_skills(&data).unwrap().is_empty());
+        clear_delivery_state(&data).unwrap();
+        assert!(restored_skills(&data).unwrap().contains("left"));
+        save("Third.\n");
+        assert!(restored_skills(&data).unwrap().is_empty());
+        clear_delivery_state(&data).unwrap();
+        let mut store = SkillStore::open(&data).unwrap();
+        let tools = BTreeSet::from([SavedSkillTool::Codex]);
+        store
+            .state
+            .mark_reviewed("left", SavedSkillScope::Shared, tools);
+        store.save().unwrap();
+        assert!(restored_skills(&data).unwrap().is_empty());
     }
 
     #[test]
