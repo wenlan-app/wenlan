@@ -733,15 +733,14 @@ async fn update_from_sources_keeps_what_landed_when_the_model_goes_away() {
 async fn update_from_sources_says_when_it_only_made_a_suggestion() {
     let (db, _dir) = test_db().await;
     page(&db).await;
-    let by_hand = BODY.replacen("Our banner", "So our banner", 1);
-    db.update_page_content("page_a", &by_hand, &["old"], "manual_edit")
+    db.update_page_content("page_a", &theirs(), &["old"], "manual_edit")
         .await
         .unwrap();
     let text = "The banner says one brain for you.";
     save(&db, "new", text, "decision", Some("old")).await;
     let llm: Arc<dyn LlmProvider> = Arc::new(Model {
         calls: Default::default(),
-        reply: ANSWER,
+        reply: NOT_QUOTED,
         checks: Mutex::default(),
     });
     let outcome = crate::synthesis::distill::force_redistill_single(
@@ -1368,7 +1367,7 @@ async fn ux_hand_7_a_long_page_is_checked_over_several_turns() {
 #[tokio::test]
 async fn an_edit_during_a_long_check_starts_it_over() {
     let (db, _dir) = test_db().await;
-    long_page(&db).await;
+    let body = long_page(&db).await;
     let mut begun = None;
     while begun.is_none() {
         turns(&db, 1).await;
@@ -1376,7 +1375,8 @@ async fn an_edit_during_a_long_check_starts_it_over() {
         begun = all.get("page_long").and_then(|u| u.so_far.clone());
     }
     let half = db.get_page("page_long").await.unwrap().unwrap().content;
-    assert!(half.starts_with("The banner line says one brain."));
+    // Nothing is written before the whole page was read against the decision.
+    assert_eq!(half, body);
     let edited = half.replace("Line 3 says", "Line three says");
     hand_edit_page(&db, "page_long", &edited).await;
 
@@ -2045,6 +2045,9 @@ const THEIRS: &str = "My banner says the living library.";
 const TYPED: &str = "the banner should say one brain from now on";
 const TYPED_ANSWER: &str = r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "living library", "now": "one brain", "text": "My banner says one brain.", "typed": "one brain"}]}"#;
 
+/// That, without the words of theirs that decide it.
+const NOT_QUOTED: &str = r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "living library", "now": "one brain", "text": "My banner says one brain."}]}"#;
+
 /// Answers as [`TYPED_ANSWER`], and the page is shared while it does.
 const SHARES: &str = "shares";
 
@@ -2259,7 +2262,7 @@ async fn ux_ask_7_their_sentence_stays_when_they_did_not_type_the_decision() {
         (
             "the answer does not quote their words",
             Try {
-                reply: ANSWER,
+                reply: NOT_QUOTED,
                 ..Try::new(typed.clone())
             },
         ),
@@ -2492,4 +2495,223 @@ async fn ux_hand_17_a_private_decision_is_not_put_to_a_shared_page() {
         super::put_first(&db, "new").await.unwrap()
     });
     assert!(shared.await.is_empty());
+}
+
+/// Gives its answers in turn, and saves what `meanwhile` says during the first.
+struct InTurn<'a> {
+    answers: Mutex<Vec<&'static str>>,
+    asked: Mutex<Vec<String>>,
+    meanwhile: Option<(&'a MemoryDB, &'static str)>,
+}
+
+fn in_turn(answers: &[&'static str]) -> InTurn<'static> {
+    InTurn {
+        answers: Mutex::new(answers.iter().rev().copied().collect()),
+        asked: Mutex::default(),
+        meanwhile: None,
+    }
+}
+
+#[async_trait]
+impl LlmProvider for InTurn<'_> {
+    async fn generate(&self, request: LlmRequest) -> Result<String, LlmError> {
+        let first = self.asked.lock().unwrap().is_empty();
+        self.asked.lock().unwrap().push(request.user_prompt);
+        if let Some((db, decision)) = self.meanwhile.filter(|_| first) {
+            super::put_first(db, decision).await.unwrap();
+        }
+        let answer = self.answers.lock().unwrap().pop();
+        answer.map(str::to_string).ok_or(LlmError::NotAvailable)
+    }
+    fn is_available(&self) -> bool {
+        true
+    }
+    fn name(&self) -> &str {
+        "in turn"
+    }
+    fn backend(&self) -> LlmBackend {
+        LlmBackend::Api
+    }
+    fn corrects_sentences(&self) -> bool {
+        true
+    }
+}
+
+/// The store is Postgres now; `page_store` says and argues for the old one.
+async fn store_page(db: &MemoryDB, body: &str) {
+    page(db).await;
+    save(db, "db_old", "We use Redis.", "decision", None).await;
+    db.age_memories(7200).await;
+    let then = (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339();
+    db.insert_page(
+        "page_store",
+        "Store",
+        None,
+        body,
+        None,
+        Some("wenlan"),
+        &["db_old"],
+        &then,
+    )
+    .await
+    .unwrap();
+    db.set_page_review_status("page_store", "confirmed")
+        .await
+        .unwrap();
+    save(db, "db_new", "We use Postgres.", "decision", Some("db_old")).await;
+}
+
+async fn settle_store(db: &MemoryDB, model: &InTurn<'_>) -> (super::FixReport, crate::pages::Page) {
+    let report = super::settle_page(db, "page_store", &[], model, None)
+        .await
+        .unwrap()
+        .unwrap();
+    let after = db.get_page("page_store").await.unwrap().unwrap();
+    (report, after)
+}
+
+const STORE: &str = "We use Redis for the queue. It was picked because it keeps all in memory.\n";
+
+#[tokio::test]
+async fn ux_hand_17_all_that_rests_on_the_old_decision_changes_or_nothing_does() {
+    let both = r#"{"contradicted": [
+        {"sentence": 0, "point": 0, "was": ["Redis"], "now": "Postgres", "text": "We use Postgres for the queue."},
+        {"sentence": 1, "point": 0, "was": ["It was"], "now": "Postgres", "text": "Redis was picked because it keeps all in memory."}]}"#;
+    let one = r#"{"contradicted": [
+        {"sentence": 0, "point": 0, "was": ["Redis"], "now": "Postgres", "text": "We use Postgres for the queue."},
+        {"sentence": 1, "point": 0, "was": ["It"], "now": "Postgres"}]}"#;
+    let (db, _dir) = test_db().await;
+    store_page(&db, STORE).await;
+    let (report, after) = settle_store(&db, &in_turn(&[one])).await;
+    assert_eq!((report.changed, report.left, report.held), (0, 2, 2));
+    assert_eq!(after.content, STORE);
+    // It stays marked, and no conversation is asked the same again.
+    assert!(after.stale_reason.is_some());
+    assert_eq!(super::waiting(&db).await.unwrap().pages, 0);
+
+    let (db, _dir) = test_db().await;
+    store_page(&db, STORE).await;
+    let (report, after) = settle_store(&db, &in_turn(&[both])).await;
+    assert_eq!(report.changed, 2);
+    assert_eq!(
+        after.content,
+        "We use Postgres for the queue. Redis was picked because it keeps all in memory.\n"
+    );
+    assert_eq!(after.stale_reason, None);
+}
+
+#[tokio::test]
+async fn ux_hand_17_a_quotation_that_still_says_the_old_thing_keeps_the_page_as_it_is() {
+    const FIX: &str = r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "Redis", "now": "Postgres", "text": "We use Postgres."}]}"#;
+    for beside in ["> Team notes: we use Redis", "```text\napp --> Redis\n```"] {
+        let (db, _dir) = test_db().await;
+        let body = format!("We use Redis.\n\n{beside}\n");
+        store_page(&db, &body).await;
+        let model = in_turn(&[FIX, FIX]);
+        let (report, after) = settle_store(&db, &model).await;
+        assert_eq!((report.changed, report.held), (0, 1), "{beside}");
+        assert_eq!(after.content, body);
+        assert!(after.stale_reason.is_some());
+        // It was asked about that line first.
+        let asked = model.asked.lock().unwrap();
+        assert!(asked[1].contains("also say \"Redis\""), "{}", asked[1]);
+    }
+}
+
+#[tokio::test]
+async fn ux_ask_8_a_correction_keeps_the_rest_of_the_sentence_word_for_word() {
+    const BODY: &str = "We use Redis, and it is backed up every night.\n";
+    const LOSES: &str = r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "Redis", "now": "Postgres", "text": "We use Postgres with nightly backups."}]}"#;
+    const KEEPS: &str = r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "Redis", "now": "Postgres", "text": "We use Postgres, and it is backed up every night."}]}"#;
+    for (answers, now) in [
+        (&[LOSES, LOSES][..], BODY),
+        // Asked once more, it gets it right.
+        (
+            &[LOSES, KEEPS],
+            "We use Postgres, and it is backed up every night.\n",
+        ),
+        (&[LOSES], BODY),
+    ] {
+        let (db, _dir) = test_db().await;
+        store_page(&db, BODY).await;
+        let (_, after) = settle_store(&db, &in_turn(answers)).await;
+        assert_eq!(after.content, now, "{answers:?}");
+        assert_eq!(after.stale_reason.is_some(), now == BODY);
+    }
+}
+
+#[test]
+fn ux_ask_8_what_counts_as_the_rest_of_a_sentence() {
+    let keeps = |sentence: &str, was: &[&str], text: &str| {
+        let was: Vec<String> = was.iter().map(|w| w.to_string()).collect();
+        super::keeps_the_rest(sentence, &was, text)
+    };
+    assert!(keeps(
+        "It ships on Monday.",
+        &["Monday"],
+        "It ships on Friday."
+    ));
+    assert!(keeps(
+        "Ship a beta, then a demo.",
+        &["beta"],
+        "Ship an alpha, then a demo."
+    ));
+    assert!(keeps(
+        "A costs 5 and B costs 6.",
+        &["5", "6"],
+        "A costs 7 and B costs 8."
+    ));
+    assert!(keeps(
+        "我們週一上線，由小王負責。",
+        &["週一"],
+        "我們週五上線，由小王負責。"
+    ));
+    assert!(!keeps(
+        "我們週一上線，由小王負責。",
+        &["週一"],
+        "我們週五上線。"
+    ));
+    assert!(!keeps(
+        "It ships on Monday, free for all.",
+        &["Monday"],
+        "It ships on Friday."
+    ));
+    assert!(!keeps(
+        "It ships on Monday.",
+        &["Monday"],
+        "Everyone knows it ships on Friday."
+    ));
+}
+
+/// Saved while the page's open question is answered: it is not taken for
+/// checked with that one.
+#[tokio::test]
+async fn ux_hand_17_a_decision_saved_during_a_check_still_waits() {
+    let text = "The banner says one brain for you.";
+    // Whether the first check ends well or the conversation goes away.
+    for answers in [vec![NOTHING], Vec::new()] {
+        let (db, _dir) = test_db().await;
+        page(&db).await;
+        refresh(&db, NOTHING).await;
+        save(&db, "new", text, "decision", Some("old")).await;
+        save(&db, "size_old", "The banner is small.", "decision", None).await;
+        save(
+            &db,
+            "later",
+            "The banner is big.",
+            "decision",
+            Some("size_old"),
+        )
+        .await;
+        super::put_first(&db, "new").await.unwrap();
+        let model = InTurn {
+            answers: Mutex::new(answers),
+            asked: Mutex::default(),
+            meanwhile: Some((&db, "later")),
+        };
+        let _ = super::settle_first_page(&db, "page_a", &model, None).await;
+        let waits = super::waiting_for(&db, "later").await.unwrap();
+        assert_eq!(waits.len(), 1);
+        assert!(!waits[0].tried);
+    }
 }

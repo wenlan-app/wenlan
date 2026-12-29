@@ -87,7 +87,7 @@ fn check_text(check: &SentenceCheck) -> String {
             format!("The next question is not ready. Call {AGAIN} again.")
         }
         (AiMemorySessionState::Unfinished, _) if !check.waits.is_empty() => {
-            "Another conversation is checking pages just now, so there is nothing to answer here.".into()
+            "A check of pages is already running. If it is yours, finish its open question; if not, there is nothing to answer here.".into()
         }
         (AiMemorySessionState::Unfinished, _) => format!(
             "Not everything was checked: an answer was missing, or something changed meanwhile. Leave it for the next conversation, or call {AGAIN} once more."

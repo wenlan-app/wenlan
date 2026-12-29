@@ -683,7 +683,17 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   added wait is measured then.
   Built so far, switched off: the save in Claude Code and Codex, the pages that wait,
   and the decision on each page version it changed. Undo takes back every page when
-  the person says undo in that chat; one button for all of them is not built. Tests
+  the person says undo in that chat; one button for all of them is not built. On one
+  page, every sentence that rests on the earlier decision changes with the others or
+  none does: where a reason for the old choice, a quotation or a drawing would still
+  argue for it, the page stays as it was and marked, and an AI tool brings it up to
+  date with Steep. A changed sentence keeps every word outside the ones quoted as
+  wrong. The first test on new pages (12-29) damaged 3 of the 10 pages this way
+  changed; these rules answer that and are not tested on new pages yet. Tests
+  `ux_hand_17_all_that_rests_on_the_old_decision_changes_or_nothing_does`,
+  `ux_hand_17_a_quotation_that_still_says_the_old_thing_keeps_the_page_as_it_is`,
+  `ux_ask_8_a_correction_keeps_the_rest_of_the_sentence_word_for_word`,
+  `ux_hand_17_a_decision_saved_during_a_check_still_waits`,
   `ux_hand_17_the_chat_that_changes_a_decision_fixes_its_pages_and_names_the_rest`,
   `ux_hand_17_a_chat_that_ends_early_marks_nothing_done`,
   `ux_hand_17_a_saved_change_brings_its_page_to_the_same_chat` and

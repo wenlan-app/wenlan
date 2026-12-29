@@ -54,6 +54,10 @@ struct OwnPass {
 /// `None` while the pass is over everything that waits.
 static OWN: Mutex<Option<OwnPass>> = Mutex::new(None);
 
+/// Held from seeing that no pass runs until one is started, so two calls do
+/// not both start theirs.
+static STARTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 fn own() -> MutexGuard<'static, Option<OwnPass>> {
     OWN.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -214,6 +218,7 @@ pub async fn handle_next(
         SENTENCES.give(answer)?;
     }
     // The answer to the last question ends the pass; it starts no other.
+    let starting = STARTING.lock().await;
     if !answered && !SENTENCES.running.load(Ordering::SeqCst) {
         // A pass that ended after its conversation's last call: what it
         // changed is told before anything new is asked.
@@ -230,6 +235,7 @@ pub async fn handle_next(
         let db = db.clone();
         SENTENCES.start(|model| async move { check_all(&db, &model, page_root).await });
     }
+    drop(starting);
     let next = SENTENCES.next(NEXT_WITHIN).await;
     // Asked again: the wait is long enough for the person to turn it off.
     refuse_other_tools(&state, &headers, SENTENCE_CHECK_OTHER_READER).await?;
@@ -275,6 +281,7 @@ async fn own_pages(
         .get(wenlan_types::SESSION_HEADER)
         .and_then(|value| value.to_str().ok())
         .map(str::to_string);
+    let starting = STARTING.lock().await;
     let running = SENTENCES.running.load(Ordering::SeqCst);
     let mine = {
         let mut own = own();
@@ -311,7 +318,15 @@ async fn own_pages(
         let db = db.clone();
         SENTENCES.start(|model| async move { check_own(&db, &model, page_root).await });
     }
-    let mut reply = match SENTENCES.next(NEXT_WITHIN).await {
+    drop(starting);
+    let next = SENTENCES.next(NEXT_WITHIN).await;
+    // Asked again: the wait is long enough for the person to turn it off.
+    refuse_other_tools(state, headers, SENTENCE_CHECK_OTHER_READER).await?;
+    let mut reply = match next {
+        _ if not_now().is_some() => {
+            SENTENCES.end();
+            nothing(not_now().unwrap_or(AiMemorySessionState::Off))
+        }
         Next::Question(question) => SentenceCheck {
             question: Some(question),
             ..nothing(AiMemorySessionState::Question)
