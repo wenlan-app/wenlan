@@ -11561,8 +11561,8 @@ impl ServerHandler for WenlanMcpServer {
                catch up. handoff writes it for the next session, only when asked (交接) or ~80% context.\n\
              - recall finds one specific thing (\"what's Alice's role?\", \"our auth decision\").\n\
              - get_page_sources shows what a page rests on.\n\
-             - Before your first task in a session, call read_personal_rules (shared: the user, rules, work) \
-               and read_space_rules once.\n\n\
+             - Before your first task, call read_personal_rules (shared: the user, rules, work) \
+               and read_space_rules once; follow them.\n\n\
              BRIEF vs RECALL: brief is the Space-owned project snapshot; recall is a targeted lookup. \
              Brief reads never create or mutate state; handoff writes.\n\n\
              You set each capture's type and entity. When Steep runs automatically, \
@@ -11966,10 +11966,10 @@ mod tests {
                     .expect("instructions");
             assert!(
                 instructions
-                    .contains("Before your first task in a session, call read_personal_rules (shared: the user"),
+                    .contains("Before your first task, call read_personal_rules (shared: the user"),
                 "{profile:?}"
             );
-            assert!(instructions.contains("and read_space_rules once."));
+            assert!(instructions.contains("and read_space_rules once; follow them."));
         }
     }
 
