@@ -1756,16 +1756,18 @@ async fn ux_chat_29_undo_of_own_words_and_rules_is_asked_the_way_wenlan_takes_it
     task.abort();
 }
 
-/// Undo of a saved memory forgets it only while it reads as saved, and is not
+/// Undo of a saved memory forgets it only while it reads as saved and the
+/// person has not confirmed it since, and is not
 /// offered where an older memory took the replaced one's place. A folder that
 /// was already there is no change, so nothing can take it away.
 #[tokio::test]
 async fn ux_chat_29_undo_never_takes_what_was_there_before() {
     let _env = crate::lock_state::ENV_LOCK.lock().await;
-    for (now, outcome, forgets) in [
-        ("Launch Friday.", "created", 1),
-        ("Launch Sunday.", "created", 0),
-        ("Launch Friday.", "resolved_existing", 0),
+    for (now, confirmed, outcome, forgets) in [
+        ("Launch Friday.", false, "created", 1),
+        ("Launch Sunday.", false, "created", 0),
+        ("Launch Friday.", true, "created", 0),
+        ("Launch Friday.", false, "resolved_existing", 0),
     ] {
         let mock = MockServer::start().await;
         Mock::given(method("POST"))
@@ -1782,7 +1784,7 @@ async fn ux_chat_29_undo_never_takes_what_was_there_before() {
                 "memory": {
                     "source_id": "mem_1", "title": "Launch", "content": now, "summary": null,
                     "memory_type": "fact", "source_agent": null, "confidence": null,
-                    "confirmed": false, "pinned": false, "supersedes": null, "last_modified": 1,
+                    "confirmed": confirmed, "pinned": false, "supersedes": null, "last_modified": 1,
                     "chunk_count": 1, "enrichment_status": "enriched",
                     "supersede_mode": "archive", "access_count": 0
                 },

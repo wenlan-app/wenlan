@@ -675,14 +675,18 @@ impl WenlanMcpServer {
                 let now = client
                     .get::<MemoryWholeResponse>(&format!("/api/memory/{id}/whole"))
                     .await
-                    .map(|read| read.memory.map(|memory| memory.content));
+                    .map(|read| read.memory);
                 match now {
-                    Ok(Some(now)) if now.trim() == content.trim() => client
-                        .delete(&format!("/api/memory/delete/{id}"))
-                        .await
-                        .map(|reply: ForgetMemoryResponse| {
-                            (reply.deleted && reply.restorable).then_some(None)
-                        }),
+                    // Confirmed since, it may be a rule by now, which
+                    // forgetting the memory would leave behind.
+                    Ok(Some(now)) if !now.confirmed && now.content.trim() == content.trim() => {
+                        client
+                            .delete(&format!("/api/memory/delete/{id}"))
+                            .await
+                            .map(|reply: ForgetMemoryResponse| {
+                                (reply.deleted && reply.restorable).then_some(None)
+                            })
+                    }
                     Ok(_) => return Err(CHANGED_SINCE),
                     Err(error) => Err(error),
                 }

@@ -1781,7 +1781,7 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   Undo of an added page archives it, of a saved memory forgets it, and both can be
   brought back.
   An edit somebody else made in between is never shown, or undone, as this change.
-  When the item changed again since, or was forgotten again, nothing is touched and
+  When the item changed again since, was forgotten again, or is a memory you confirmed since, nothing is touched and
   the card says so. What can't be undone from the card says so before you press:
   "“Office lease” stays." beside "Undo 3 of 4", or "No Undo here. Change it in Wenlan."
   Proposed by the agents, not yet confirmed by Qi-Xuan: a saved source, a deleted
