@@ -22,6 +22,14 @@ pub struct OutboxEnvelope {
     /// `x-wenlan-session` on replay. Absent in envelopes queued before sessions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
+    /// The person's repository the save was made in, when only the folder
+    /// picked the Space: on replay it gets its Space as a first save would.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<crate::folder_space::Project>,
+    /// `space` is only the name of the folder's repository: on replay, a Space
+    /// that does not exist means none.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub space_guessed: bool,
     #[serde(flatten)]
     pub payload: OutboxPayload,
 }
@@ -89,6 +97,8 @@ mod tests {
             agent_name: Some("codex".into()),
             reconcile_summary_version: true,
             session: None,
+            project: None,
+            space_guessed: false,
             payload: OutboxPayload::BriefUpdate(BriefUpdateRequest {
                 space: "demo".into(),
                 caller_id: "wenlan-cli".into(),
@@ -122,6 +132,8 @@ mod tests {
             agent_name: None,
             reconcile_summary_version: false,
             session: None,
+            project: None,
+            space_guessed: false,
             payload: OutboxPayload::MemoryStore(StoreMemoryRequest {
                 content: "a queued memory with enough content".into(),
                 memory_type: Some("fact".into()),

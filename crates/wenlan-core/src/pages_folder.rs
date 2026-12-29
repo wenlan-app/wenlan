@@ -136,6 +136,37 @@ pub fn check_target(
     Ok(target.to_path_buf())
 }
 
+/// Whether the system refuses a new file in `pages_folder`: it belongs to
+/// another account, or its disk is read-only. Asked with a file of its own
+/// that is gone right after, because permission bits miss both. False for a
+/// folder that is not there.
+pub fn refuses_new_files(pages_folder: &Path) -> bool {
+    use std::io::ErrorKind::{PermissionDenied, ReadOnlyFilesystem};
+    tempfile::Builder::new()
+        .prefix(".wenlan-check-")
+        .tempfile_in(pages_folder)
+        .is_err_and(|error| matches!(error.kind(), PermissionDenied | ReadOnlyFilesystem))
+}
+
+/// Whether a failure's text says a file found no room on its disk.
+pub fn found_no_room(failure: &str) -> bool {
+    failure.contains(if cfg!(windows) {
+        "(os error 112)"
+    } else {
+        "(os error 28)"
+    })
+}
+
+/// Whether a failure's text says the system refused a file.
+pub fn was_refused(failure: &str) -> bool {
+    let codes = if cfg!(windows) {
+        ["(os error 5)", "(os error 19)"].as_slice()
+    } else {
+        &["(os error 1)", "(os error 13)", "(os error 30)"]
+    };
+    codes.iter().any(|code| failure.contains(code))
+}
+
 /// Whether `path` is the pages folder or inside it. Source scans use this to
 /// leave Wenlan's own pages, source stubs and archive out when the pages
 /// folder sits inside a vault or a watched folder.

@@ -417,6 +417,13 @@ pub fn wenlan_home() -> PathBuf {
     isolated_data_root().unwrap_or_else(real_wenlan_home)
 }
 
+/// Every folder Wenlan keeps for itself: the one with the page about the
+/// person and the one with its data. Two on an installed Wenlan, one in an
+/// isolated run.
+pub fn own_folders() -> [PathBuf; 2] {
+    [wenlan_home(), data_root()]
+}
+
 #[cfg(not(any(test, feature = "scratch-config")))]
 fn real_wenlan_home() -> PathBuf {
     dirs::home_dir()
@@ -661,9 +668,27 @@ fn lock_config(path: &std::path::Path) -> Result<std::fs::File, WenlanError> {
     Ok(lock)
 }
 
+fn broken_settings(path: &std::path::Path, error: &serde_json::Error) -> String {
+    format!(
+        "Wenlan's settings file {} is damaged ({error}). Fix it, or rename it to start with new settings; your pages and memories are not in it.",
+        path.display()
+    )
+}
+
+/// What is wrong with the settings file, when it cannot be read as one.
+/// [`load_config`] goes on with new settings then, so nothing else says it.
+pub fn settings_problem() -> Option<String> {
+    let path = config_path();
+    let contents = std::fs::read_to_string(&path).ok()?;
+    let error = serde_json::from_str::<Config>(&contents).err()?;
+    Some(broken_settings(&path, &error))
+}
+
 fn read_config_file(path: &std::path::Path) -> Result<Option<Config>, WenlanError> {
     match std::fs::read_to_string(path) {
-        Ok(contents) => Ok(Some(serde_json::from_str::<Config>(&contents)?)),
+        Ok(contents) => serde_json::from_str::<Config>(&contents)
+            .map(Some)
+            .map_err(|error| WenlanError::Generic(broken_settings(path, &error))),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error.into()),
     }

@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "wenlan": {
+    "wenlan-web": {
       "type": "http",
       "url": "https://relay.wenlan.app/mcp"
     }

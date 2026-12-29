@@ -6241,6 +6241,10 @@ fn ux_chat_19_ai_tool_lists_and_applies_a_small_proposed_change() {
     // Counts once.
     let again = ai_tool::shown_plan(&fixture.setup, &request).unwrap_err();
     assert!(matches!(again, ServerError::NotFound(_)), "{again}");
+    // A second yes on another screen hears that it was answered, not that
+    // the change has to be made again.
+    let second = apply(&fixture, &plan).unwrap_err().to_string();
+    assert!(second.contains("already answered"), "{second}");
 }
 
 /// UX-CHAT-19: a restore, a change that would replace newer lines, a change
