@@ -180,7 +180,13 @@ fn own_told(card: &UpdatedCard) -> String {
         .count();
     let made = card.items.len() - waiting - refused;
     if card.items.is_empty() {
-        return "There is no change to show since the last card, and the card says so. A yes in a question box still counts.".into();
+        let says_so = match card.earlier {
+            Some(_) => "",
+            None => ", and the card says so",
+        };
+        return format!(
+            "There is no change to show since the last card{says_so}. A yes in a question box still counts."
+        );
     }
     let mut parts = vec![format!("{made} made")];
     if waiting > 0 {

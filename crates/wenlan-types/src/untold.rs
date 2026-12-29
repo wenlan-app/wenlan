@@ -100,8 +100,15 @@ impl Told {
         }
     }
 
-    /// What is still untold of a page, from its history with texts.
-    pub fn page(&self, id: &str, title: &str, history: &[PageHistoryItem]) -> Option<UntoldPage> {
+    /// What is still untold of a page at version `current`, from its history
+    /// with texts.
+    pub fn page(
+        &self,
+        id: &str,
+        title: &str,
+        current: i64,
+        history: &[PageHistoryItem],
+    ) -> Option<UntoldPage> {
         let mut writes: Vec<_> = history
             .iter()
             .filter(|item| {
@@ -110,11 +117,13 @@ impl Told {
                     PageHistoryKind::PersonEdit | PageHistoryKind::AiEdit
                 )
             })
-            // Looking for sources writes a line at the page's version, and no words.
-            .filter(|item| item.edited_by.as_deref() != Some("citation_backfill"))
             .filter_map(|item| Some((item.version?, item)))
             .collect();
-        writes.sort_by_key(|(version, item)| (*version, item.at));
+        // Wenlan looked for sources: it wrote source numbers, or when it found
+        // none a second line for the version it looked at. Never news itself.
+        let sources =
+            |item: &PageHistoryItem| item.edited_by.as_deref() == Some("citation_backfill");
+        writes.sort_by_key(|(version, item)| (*version, sources(item), item.at));
         writes.dedup_by_key(|(version, _)| *version);
         let code = |version| undo_code("page", id, version);
         // Taken back since by putting an earlier version back.
@@ -125,6 +134,7 @@ impl Told {
         };
         let untold = |(version, item): &(i64, &PageHistoryItem)| {
             item.kind == PageHistoryKind::AiEdit
+                && !sources(item)
                 // An undo takes a change back; it is none of its own.
                 && item.restored_from.is_none()
                 && !undone(*version)
@@ -136,15 +146,22 @@ impl Told {
                 )
                 && !self.covers(item.at, &code(*version))
         };
-        // Untold changes in a row are one step. Somebody else's write, a told
-        // one or a version no longer on record comes between two steps.
+        // Untold changes in a row are one step, with the source numbers they
+        // got. Somebody else's write, a told one or a version no longer on
+        // record comes between two steps.
         let mut steps: Vec<std::ops::RangeInclusive<usize>> = Vec::new();
-        for at in (0..writes.len()).filter(|at| untold(&writes[*at])) {
+        for at in 0..writes.len() {
+            let news = untold(&writes[at]);
             match steps.last_mut() {
-                Some(step) if *step.end() + 1 == at && writes[at - 1].0 + 1 == writes[at].0 => {
+                Some(step)
+                    if (news || sources(writes[at].1))
+                        && *step.end() + 1 == at
+                        && writes[at - 1].0 + 1 == writes[at].0 =>
+                {
                     *step = *step.start()..=at;
                 }
-                _ => steps.push(at..=at),
+                _ if news => steps.push(at..=at),
+                _ => {}
             }
         }
         // The version right before a step, or nothing to compare it with.
@@ -159,7 +176,12 @@ impl Told {
             })
         });
         let (first, last) = (steps.first()?, steps.last()?);
-        let (version, newest) = writes[*last.end()];
+        let version = writes[*last.end()].0;
+        let told_here = || {
+            let all = steps.iter().cloned().flatten().map(|at| writes[at]);
+            all.filter(|write| untold(write))
+        };
+        let (_, newest) = told_here().last()?;
         let added = *first.start() == 0 && writes[0].0 <= 1;
         let text = steps
             .iter()
@@ -168,7 +190,6 @@ impl Told {
                 text_changes(old.text.as_deref()?, writes[*step.end()].1.text.as_deref()?)
             })
             .reduce(TextChanges::and);
-        let told_here = || steps.iter().cloned().flatten().map(|at| writes[at]);
         Some(UntoldPage {
             id: id.to_owned(),
             title: title.to_owned(),
@@ -179,7 +200,7 @@ impl Told {
             version,
             // One Undo takes back all this tells, and nothing else.
             back_to: match before(last) {
-                _ if steps.len() > 1 || last.end() + 1 != writes.len() => None,
+                _ if steps.len() > 1 || version != current => None,
                 Some((version, before)) => before.text.is_some().then_some(*version),
                 None => added.then_some(0),
             },
@@ -207,6 +228,13 @@ mod tests {
             person_asked: None,
             restored_from: None,
             first_version: None,
+        }
+    }
+
+    impl Told {
+        fn of(&self, history: &[PageHistoryItem]) -> Option<UntoldPage> {
+            let current = history.iter().filter_map(|item| item.version).max();
+            self.page("p", "Plan", current?, history)
         }
     }
 
@@ -250,7 +278,7 @@ mod tests {
             write(AiEdit, 2, "We launch on Tuesday."),
             write(PersonEdit, 1, "We launch on Monday."),
         ];
-        let page = told(15).page("p", "Plan", &history).unwrap();
+        let page = told(15).of(&history).unwrap();
         assert_eq!((page.version, page.back_to), (3, Some(1)));
         assert_eq!(page.codes.len(), 2);
         let shown = &page.text.unwrap().shown[0];
@@ -258,9 +286,9 @@ mod tests {
         assert_eq!(shown.new.as_deref(), Some("We launch on Friday."));
 
         // The first one was told already.
-        let page = told(20).page("p", "Plan", &history).unwrap();
+        let page = told(20).of(&history).unwrap();
         assert_eq!((page.version, page.back_to), (3, Some(2)));
-        assert_eq!(told(30).page("p", "Plan", &history), None);
+        assert_eq!(told(30).of(&history), None);
     }
 
     #[test]
@@ -272,7 +300,7 @@ mod tests {
         ];
         let mut told = told(15);
         told.tell(shown(3), 40);
-        let page = told.page("p", "Plan", &history).unwrap();
+        let page = told.of(&history).unwrap();
         // The change after it is somebody else's to take back.
         assert_eq!((page.version, page.back_to), (2, None));
         assert_eq!(
@@ -280,7 +308,7 @@ mod tests {
             Some("We launch on Tuesday.")
         );
         told.tell(shown(2), 40);
-        assert_eq!(told.page("p", "Plan", &history), None);
+        assert_eq!(told.of(&history), None);
     }
 
     #[test]
@@ -290,13 +318,13 @@ mod tests {
             write(AiEdit, 2, "We launch on Tuesday."),
             write(PersonEdit, 1, "We launch on Monday."),
         ];
-        let page = told(5).page("p", "Plan", &history).unwrap();
+        let page = told(5).of(&history).unwrap();
         assert_eq!((page.version, page.back_to), (2, None));
         assert_eq!(
             page.text.unwrap().shown[0].new.as_deref(),
             Some("We launch on Tuesday.")
         );
-        assert_eq!(told(5).page("p", "Plan", &history[2..]), None);
+        assert_eq!(told(5).of(&history[2..]), None);
     }
 
     #[test]
@@ -306,10 +334,10 @@ mod tests {
         let mut accepted = write(AiEdit, 2, "We launch on Tuesday.");
         accepted.edited_by = Some("revision_accept".into());
         let first = write(PersonEdit, 1, "We launch on Monday.");
-        assert_eq!(told(5).page("p", "Plan", &[accepted, first.clone()]), None);
+        assert_eq!(told(5).of(&[accepted, first.clone()]), None);
         // Undone right after: the page reads as it did.
         let history = [undone, write(AiEdit, 2, "We launch on Tuesday."), first];
-        assert_eq!(told(5).page("p", "Plan", &history), None);
+        assert_eq!(told(5).of(&history), None);
     }
 
     #[test]
@@ -318,13 +346,13 @@ mod tests {
             write(AiEdit, 2, "We launch on Tuesday."),
             write(AiEdit, 1, "We launch on Monday."),
         ];
-        let page = told(5).page("p", "Plan", &history).unwrap();
+        let page = told(5).of(&history).unwrap();
         assert!(page.added && page.text.is_none());
         assert_eq!((page.version, page.back_to), (2, Some(0)));
         // The person wrote on it since: it stays.
         let mine = write(PersonEdit, 3, "We launch on Friday, I think.");
         let history = [mine, history[1].clone()];
-        let page = told(5).page("p", "Plan", &history).unwrap();
+        let page = told(5).of(&history).unwrap();
         assert!(page.added && page.back_to.is_none());
     }
 
@@ -336,7 +364,7 @@ mod tests {
             .map(|version| write(AiEdit, version, &format!("We launch in week {version}.")))
             .collect();
         history.push(write(PersonEdit, 1, "We launch on Monday."));
-        let page = told(15).page("p", "Plan", &history).unwrap();
+        let page = told(15).of(&history).unwrap();
         assert_eq!((page.version, page.back_to), (30, None));
         assert!(page.text.is_none() && !page.added);
         assert_eq!(page.codes.len(), 20);
@@ -349,7 +377,7 @@ mod tests {
         looked.at = 25;
         let mine = write(PersonEdit, 2, "We launch on Friday, I think.");
         let first = write(PersonEdit, 1, "We launch on Monday.");
-        assert_eq!(told(5).page("p", "Plan", &[looked, mine, first]), None);
+        assert_eq!(told(5).of(&[looked, mine, first]), None);
     }
 
     #[test]
@@ -364,7 +392,7 @@ mod tests {
             write(AiEdit, 2, "We launch on Friday. Bo leads. Budget is 5."),
             write(PersonEdit, 1, "We launch on Monday. Bo leads. Budget is 5."),
         ];
-        let page = told(15).page("p", "Plan", &history).unwrap();
+        let page = told(15).of(&history).unwrap();
         assert_eq!((page.version, page.back_to), (4, None));
         assert_eq!(page.codes.len(), 2);
         let text = page.text.unwrap();
@@ -382,5 +410,24 @@ mod tests {
         }
         assert!(told.codes.len() <= MOST_CODES);
         assert!(told.codes.contains_key("3-0") && !told.codes.contains_key("1-0"));
+    }
+
+    #[test]
+    fn ux_ask_6_source_numbers_added_after_a_change_are_part_of_it() {
+        let mut numbered = write(AiEdit, 3, "We launch on Friday. [1]");
+        numbered.edited_by = Some("citation_backfill".into());
+        let changed = write(AiEdit, 2, "We launch on Friday.");
+        let first = write(PersonEdit, 1, "We launch on Monday.");
+        let history = [numbered.clone(), changed, first.clone()];
+        let page = told(15).of(&history).unwrap();
+        assert_eq!((page.version, page.back_to), (3, Some(1)));
+        assert_eq!(page.by.as_deref(), Some("codex"));
+        assert_eq!((page.codes.len(), page.text.unwrap().count), (1, 1));
+        // After the person's own change they are no news.
+        let mine = write(PersonEdit, 2, "We launch on Friday.");
+        assert_eq!(told(15).of(&[numbered, mine, first]), None);
+        // Anything newer, such as the page put back from the archive: no Undo.
+        let page = told(15).page("p", "Plan", 5, &history).unwrap();
+        assert_eq!(page.back_to, None);
     }
 }

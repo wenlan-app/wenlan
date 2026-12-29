@@ -380,6 +380,17 @@ async fn ux_ask_9_a_change_is_told_until_a_card_showed_it() {
     db.set_app_metadata("changes_told", &earlier).await.unwrap();
     told(json!({"until": chrono::Utc::now().timestamp()})).await;
     assert!(untold().await.pages.is_empty(), "the list was shown");
+
+    // In its own Space, a held chat hears of the page.
+    db.set_app_metadata("changes_told", &earlier).await.unwrap();
+    let uri = format!("/api/pages/{id}/space");
+    let to = json!({"space": "work"});
+    let (status, body) = call(&router, Method::POST, &uri, Some(to), Caller::Person).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let uri = "/api/changes/untold";
+    let (_, body) = call(&router, Method::GET, uri, None, held).await;
+    assert_eq!(body["pages"][0]["title"], "Tokio Runtime", "{body}");
+    assert!(body.get("until").is_none(), "{body}");
 }
 
 #[tokio::test]

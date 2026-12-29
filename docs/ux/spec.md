@@ -475,8 +475,8 @@ says otherwise, build to these.
   leaves the chat's own changes. The person's own edits, a change already undone and one
   they said yes to are not on it. A page the person also wrote on in between, or changed
   more often than Wenlan keeps versions of, is on it without Undo. Past 100 pages, or when
-  reading them takes too long, the line ends in "and more". Not yet on it: archived pages,
-  memories, rules, skills.
+  reading them takes too long, the line ends in "and more", and the rest is not
+  listed later. Not yet on it: archived pages, memories, rules, skills.
   Checked by `ux_ask_6_several_updates_of_a_page_are_one_change_with_one_undo` and
   `ux_ask_6 what changed outside the chat is one line, with a list and an Undo of its own`.
 - **UX-ASK-7** `planned` "The person said it" means Wenlan finds the line in a message
@@ -495,9 +495,9 @@ says otherwise, build to these.
   with Undo where UX-CLI-19 allows it. Built for pages: Wenlan remembers what a card
   was given, so a change is told by whichever chat shows a card first and not again; nothing
   is told on the first day, and a chat held to one Space ticks off only what it showed. Two
-  chats that draw a card at the same moment, or a card Wenlan got no clear answer for, may
-  tell a change twice. A chat stopped before its card appears loses the line; the change
-  stays in the page's history.
+  chats that draw a card at the same moment, a card Wenlan got no clear answer for, or a chat
+  whose own card comes after another chat told its change may tell it twice. A chat stopped
+  before its card appears loses the line; the change stays in the page's history.
   Checked by `ux_ask_9_a_change_is_told_until_a_card_showed_it` and
   `ux_ask_9_a_refused_write_does_not_hide_what_another_tool_changed`. Not yet: a chat that
   changes nothing itself shows no card, so it does not tell.
