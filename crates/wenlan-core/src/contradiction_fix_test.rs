@@ -2535,6 +2535,12 @@ impl LlmProvider for InTurn<'_> {
 
 /// The store is Postgres now; `page_store` says and argues for the old one.
 async fn store_page(db: &MemoryDB, body: &str) {
+    old_store_page(db, body).await;
+    save(db, "db_new", "We use Postgres.", "decision", Some("db_old")).await;
+}
+
+/// The same before the change.
+async fn old_store_page(db: &MemoryDB, body: &str) {
     page(db).await;
     save(db, "db_old", "We use Redis.", "decision", None).await;
     db.age_memories(7200).await;
@@ -2554,7 +2560,6 @@ async fn store_page(db: &MemoryDB, body: &str) {
     db.set_page_review_status("page_store", "confirmed")
         .await
         .unwrap();
-    save(db, "db_new", "We use Postgres.", "decision", Some("db_old")).await;
 }
 
 async fn settle_store(db: &MemoryDB, model: &InTurn<'_>) -> (super::FixReport, crate::pages::Page) {
@@ -2746,19 +2751,23 @@ async fn ux_hand_17_all_that_is_wrong_in_a_sentence_changes() {
 #[tokio::test]
 async fn ux_hand_17_a_no_on_their_own_sentence_keeps_the_page_marked() {
     let (db, _dir) = test_db().await;
-    store_page(&db, "Backups copy Redis at night.\n").await;
+    old_store_page(&db, "Backups copy Redis at night.\n").await;
     let body = "Backups copy Redis at night. I like Redis a lot. I run Redis at home.\n";
     db.update_page_content("page_store", body, &["db_old"], "manual_edit")
         .await
         .unwrap();
-    let memory = db.get_memory_detail("db_new").await.unwrap().unwrap();
-    let points = [super::point(&db, memory).await.unwrap()];
+    save(
+        &db,
+        "db_new",
+        "We use Postgres.",
+        "decision",
+        Some("db_old"),
+    )
+    .await;
     let mine = wrong(1, "Redis", Some("Postgres"));
     let model = in_turn(&[answer(&[mine.clone()]), answer(&[mine.clone()])]);
-    super::settle_page(&db, "page_store", &points, &model, None)
-        .await
-        .unwrap()
-        .unwrap();
+    let (report, after) = settle_store(&db, &model).await;
+    assert_eq!((report.proposed, after.stale_reason), (1, None));
     let view = crate::sentences::page_sentences(&db, "page_store")
         .await
         .unwrap();
@@ -2767,6 +2776,8 @@ async fn ux_hand_17_a_no_on_their_own_sentence_keeps_the_page_marked() {
         .await
         .unwrap();
 
+    let memory = db.get_memory_detail("db_new").await.unwrap().unwrap();
+    let points = [super::point(&db, memory).await.unwrap()];
     let first = wrong(0, "Redis", Some("Postgres"));
     let last = wrong(2, "Redis", Some("Postgres"));
     let model = in_turn(&[answer(&[first, mine, last])]);
