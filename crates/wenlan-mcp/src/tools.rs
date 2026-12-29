@@ -3706,6 +3706,9 @@ struct RecallHit<'a> {
     space: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     source_agent: Option<&'a str>,
+    /// Another AI tool that saved this memory, by the name people know.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    saved_from: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     confidence: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3750,8 +3753,15 @@ impl<'a> From<&'a wenlan_types::SearchResult> for RecallHit<'a> {
             memory_type: hit.memory_type.as_deref(),
             space: hit.space.as_deref(),
             source_agent: hit.source_agent.as_deref(),
+            saved_from: None,
             confidence: hit.confidence,
-            confirmed: hit.confirmed,
+            // A newly saved fact or decision waits for nobody's yes; "false" made
+            // answers tell the person to go and check it (UX-CHAT-36).
+            confirmed: hit.confirmed.filter(|confirmed| {
+                *confirmed
+                    || hit.source == "page"
+                    || !matches!(hit.memory_type.as_deref(), Some("fact" | "decision"))
+            }),
             entity_name: hit.entity_name.as_deref(),
             supersedes: hit.supersedes.as_deref(),
             version: hit.version,
@@ -4854,14 +4864,18 @@ impl WenlanMcpServer {
 
         let resp: SearchMemoryResponse =
             try_call!(client.post("/api/memory/search", &req), "search");
+        let caller = self.agent_identity.current();
 
         if self.tool_profile.projects_query_output() {
-            return query_success(query_output::project_recall(&resp));
+            return query_success(query_output::project_recall(&resp, &caller));
         }
 
         // Hits come best first; keep as many as fit the reply budget and say
         // how many were left out and how to get them.
-        let all_hits = recall_hits(&resp.results);
+        let mut all_hits = recall_hits(&resp.results);
+        for (hit, result) in all_hits.iter_mut().zip(&resp.results) {
+            hit.saved_from = query_output::saved_from(result, &caller);
+        }
         let (shown, hit_budget_left) =
             fit_to_budget(&all_hits, crate::query_output::REPLY_BUDGET_TOKENS / 2)?;
         let json = serde_json::to_string_pretty(&shown)
@@ -4880,6 +4894,12 @@ impl WenlanMcpServer {
             output.push_str(&format!(
                 "\n\n`open_question: true`: {}",
                 wenlan_types::memory::OPEN_QUESTION_NOTE
+            ));
+        }
+        if shown.iter().any(|hit| hit.saved_from.is_some()) {
+            output.push_str(&format!(
+                "\n\n`saved_from`: {}",
+                wenlan_types::saved_from::SAVED_FROM_NOTE
             ));
         }
         if shown.iter().any(|hit| hit.shortened) {
@@ -12478,7 +12498,7 @@ mod tests {
                 "supplemental_pages": [], "took_ms": 1.0
             }))
             .unwrap();
-        let projected = crate::query_output::project_recall(&response);
+        let projected = crate::query_output::project_recall(&response, "test");
         assert_eq!(projected.results.len(), 1);
         assert_eq!(
             projected.results[0].source_id, "/notes/secret/plan.md",
@@ -14131,6 +14151,25 @@ mod tests {
     }
 
     #[test]
+    fn ux_chat_36_a_saved_fact_is_not_marked_unconfirmed() {
+        let shown = |source: &str, memory_type: &str, confirmed| {
+            let hit = wenlan_types::SearchResult {
+                source: source.into(),
+                memory_type: Some(memory_type.into()),
+                confirmed: Some(confirmed),
+                ..Default::default()
+            };
+            serde_json::to_value(RecallHit::from(&hit)).unwrap()["confirmed"].clone()
+        };
+        assert_eq!(shown("memory", "fact", false), serde_json::Value::Null);
+        assert_eq!(shown("memory", "decision", false), serde_json::Value::Null);
+        assert_eq!(shown("memory", "fact", true), true);
+        // These wait for the person's yes, and a page says who wrote it.
+        assert_eq!(shown("memory", "preference", false), false);
+        assert_eq!(shown("page", "fact", false), false);
+    }
+
+    #[test]
     fn lint_agent_work_cache_replaces_digest_and_evicts_oldest_above_capacity() {
         use wenlan_types::lint::LintDigest;
 
@@ -15447,6 +15486,63 @@ mod tests {
             "{text}"
         );
         assert!(!recall(false).await.contains("open_question"));
+    }
+
+    /// The same for an AI tool on this computer and for one on the web.
+    #[tokio::test]
+    async fn ux_chat_36_recall_names_the_other_ai_tool_a_memory_was_saved_from() {
+        let _guard = crate::lock_state::ENV_LOCK.lock().await;
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let recall = |source: &'static str, saved_by: &'static str, (caller, profile)| async move {
+            let caller: &str = caller;
+            let mock = MockServer::start().await;
+            let hit = wenlan_types::SearchResult {
+                source: source.into(),
+                source_id: "mem_1".into(),
+                source_agent: Some(saved_by.into()),
+                ..Default::default()
+            };
+            Mock::given(method("POST"))
+                .and(path("/api/memory/search"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(serde_json::json!({ "results": [hit], "took_ms": 1.0 })),
+                )
+                .mount(&mock)
+                .await;
+            let server = WenlanMcpServer::new(
+                WenlanClient::new(mock.uri()),
+                TransportMode::Stdio,
+                caller.into(),
+                None,
+            )
+            .with_tool_profile(profile);
+            let params = serde_json::from_value(serde_json::json!({ "query": "price" })).unwrap();
+            text_of(&server.recall_impl(params).await.unwrap())
+        };
+        // The web servers ask under these two names, whichever app is behind them.
+        for asking in [
+            ("codex", ToolProfile::Standard),
+            ("web-ai", ToolProfile::WebWrite),
+            ("remote-mcp", ToolProfile::QueryOnly),
+        ] {
+            let text = recall("memory", "claude-code", asking).await;
+            assert!(
+                text.contains("\"saved_from\":") && text.contains("Claude Code"),
+                "{text}"
+            );
+            assert!(text.contains("in just these words"), "{text}");
+            // Its own memory, one that no AI tool saved, and a page: nothing.
+            for (source, saved_by) in [
+                ("memory", asking.0),
+                ("memory", "folder"),
+                ("page", "claude-code"),
+            ] {
+                let text = recall(source, saved_by, asking).await;
+                assert!(!text.contains("saved_from"), "{text}");
+            }
+        }
     }
 
     #[test]

@@ -43,7 +43,9 @@ person with several AI tools comes first, then their team.
 3. One person and their agents, before the team.
 
 **Not now:** new page and editing features before those hold (work already
-started still lands), and a personal cloud.
+started still lands), and a personal cloud, meaning Wenlan itself running in the
+cloud. Reaching your library from anywhere is a goal of its own
+([Your library from anywhere](#your-library-from-anywhere)).
 
 **How we judge it** (written by the agents from Qi-Xuan's words of 2026-12-28, below).
 The comparison is a shared notes folder that a person who cares keeps up themselves,
@@ -109,7 +111,7 @@ promises in detail" says where today's product falls short.
    when saving, finding and syncing need no button, and you are asked only what
    Wenlan cannot decide or only you may.
 
-**Seven stories.** Each names the promises it proves. The nightly check is
+**Eight stories.** Each names the promises it proves. The nightly check is
 to try every one, and a part with no check never counts as kept.
 
 - `first-day` Maya sets Wenlan up with one command and goes back to chatting.
@@ -120,6 +122,13 @@ to try every one, and a part with no check never counts as kept.
   why. A week later, on her other computer, where she turned on library sync
   once, she asks Codex for a launch plan. It uses the decision and shows where
   it came from. (`tell-one`, `remembers`)
+- `laptop-closed` Maya settles the trial length on her laptop and closes it. On
+  her phone, ChatGPT knows it. On her desktop at home, Codex knows it too, and
+  she changes it there to 14 days. When she opens the laptop, it has the change,
+  and nothing she wrote on it is lost. (`tell-one`, `by-itself`) Planned; the
+  goal is Qi-Xuan's (2026-12-29), the story's details are the agents'. Her
+  desktop needs the library sync of `two-tools`, and ChatGPT gets nothing today
+  while the laptop is closed.
 - `only-decided` Maya thinks out loud about a yearly plan, then drops it. A week
   later no tool treats it as decided. When a tool did save something wrong, she
   says so once, and no tool uses it again. (`remembers`, `go-back`)
@@ -214,6 +223,12 @@ not another place to look after. The web versions (claude.ai, chatgpt.com,
 grok.com, Muse) count as much as the tools on the computer. A small real test
 comes before a big build. Rules:
 [AI tools on the web](#ai-tools-on-the-web).
+
+Settled by Qi-Xuan later that day: sign in once, connect each tool once, and reach
+your library from any device and any tool, whichever of your devices is asleep,
+as long as it is saved to your GitHub or Google Drive. "So you can always access
+it, right? As long as it's saved on GitHub or G Drive". Planned, not built.
+Rules: [Your library from anywhere](#your-library-from-anywhere).
 
 ### Our promises in detail
 
@@ -1257,6 +1272,7 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   Nothing is said otherwise: later saves, reading or searching Wenlan, and
   tidying in the background stay quiet. A reply has at most one such line;
   several of these join it ("Saved in Wenlan: Kyoto trip · wrote Gion stay").
+  One exception: the credit inside an answer (UX-CHAT-36), which adds no line.
   原文：「对话里面如果记一个也是可以」（2026-11-01 17:29）「聽起來可以，有辦法直接跳轉到 wenlan app?」（2026-11-01 20:11）「我觉得它其实是感觉是需要的…什么样的情况下…它是需要在 AI 工具那里面跟我们知会一声的」（2026-11-01 21:15）；選擇卡「四种都说」（2026-11-01 21:24）
 
 - **UX-CHAT-8** `shipped` When an AI tool saves a preference that belongs to
@@ -1824,6 +1840,31 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `ux_chat_34_a_long_change_is_asked_as_a_summary`.
   原文：Qi-Xuan 2026-12-28（"What u think about the uiux" 附兩張問題框截圖；
   "making our life easier"）。
+- **UX-CHAT-36** `shipped` An answer says where it knew that from: when it rests on
+  something another AI tool saved, it names that tool once, inside the sentence:
+  "The hosted plan is $18 a month (saved from Claude Code)." No line is added, and
+  nothing is said when the answer did not need Wenlan. This is the one exception to
+  UX-CHAT-7, where reading stays quiet. AI tools on the web do the same.
+  Proposed by the agents, not yet confirmed by Qi-Xuan: only an AI tool Wenlan
+  knows by name is named; what this same tool saved, what came from a folder or a
+  teammate, and pages (many tools may have written in one) carry no credit; and the
+  answer names the tool, never "you told Claude Code", since a saved memory does
+  not show who said it. Text written for others or kept (a mail, a page, code, a
+  memory) never carries it. What was saved on the web is credited to "an AI tool on
+  the web": Wenlan does not keep which app it was, so one web app gets no credit for
+  what another one saved. A newly saved fact or decision is not called
+  unconfirmed: it waits for nobody's yes, and the mark made answers send the person
+  off to check it.
+  Check: save a price from Claude Code, ask for it in Codex and in a web AI tool:
+  the answer has the credit once, inside the sentence. Ask it in Claude Code, and
+  ask something that needs no memory: no credit. Tests
+  `ux_chat_36_only_another_known_ai_tool_is_named`,
+  `ux_chat_36_every_ai_tool_wenlan_names_can_be_credited`,
+  `ux_chat_36_recall_names_the_other_ai_tool_a_memory_was_saved_from`,
+  `ux_chat_36_a_saved_fact_is_not_marked_unconfirmed` and
+  `ux_chat_36_facts_with_a_request_name_the_other_ai_tool`.
+  原文：Qi-Xuan 2026-12-29（"Agree all and also consider the web UI experiences"，回覆
+  旅程清單第 3 項「An answer says where it knew that from」）。
 
 ## The big map
 
@@ -5930,7 +5971,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
 
 The goal is in [Product goal](#product-goal), 2026-12-29. Qi-Xuan agreed to the
 goal and the order of work, not yet to a design: how each web tool is connected,
-and what the screens show, is still open. UX-SKILL-36 and UX-SKILL-49 say what
+and what the screens show, is still open. Today a web tool reaches the library
+only while the person's computer is on;
+[Your library from anywhere](#your-library-from-anywhere) says what replaces that. UX-SKILL-36 and UX-SKILL-49 say what
 Wenlan's side already does; on 2026-12-29 no real web tool had shown it both ways.
 
 - **UX-CLOUD-1** `planned` An AI tool on the web has the same setup as one on
@@ -5975,6 +6018,63 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
   `ux_cloud_5_connect_or_ask_then_it_just_works`.
   原文：「if you ask users to do this, to pay something, imagine like I'm pissed off to do that. You should think about the user experiences.」（2026-12-29; the agents read "pay" as "paste"）
   「Yes, something like, I don't know, when I set things up through the connectors, or, or some places that when I told them they could have done it … easy accessible and easy to use, and don't need to worry too much about it. It just worked. That's ideal UX.」（2026-12-29）
+
+## Your library from anywhere
+
+The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
+
+- **Works today:** a web AI tool can use the library while the person's computer
+  is on and online (Web access, experimental), and a synced folder in Google Drive
+  or iCloud keeps the library the same on the person's computers.
+- **Built, not merged:** keeping the library in the person's own GitHub and a
+  Wenlan account, whose service is not live
+  ([#2120](https://github.com/wenlan-app/wenlan/pull/2120)). Tried with the real
+  GitHub between two copies of Wenlan on one Mac, not yet between two real
+  computers.
+- **Not built:** everything a web AI tool does while the computer is asleep,
+  signing in with Google, and the online service using Google Drive (today it is
+  only a synced folder on the computer).
+- **Open, waiting for Qi-Xuan:** whether the online service may hold lasting
+  access to a person's library, read the pages that pass through it, and write
+  there when a web AI tool saves. The account plan in #2120 says the service never
+  holds a page. Nothing below that needs it is built before their yes.
+- **Open:** how good search is without the computer, and whether iCloud can be
+  used at all while the computer is asleep.
+
+- **UX-ANYWHERE-1** `planned` The person signs in once and connects each tool once.
+  After that, what is saved to their GitHub or Google Drive can be found, read and
+  changed from any of their devices and tools, whichever device is asleep: AI
+  tools on the web, and on another computer the app, the web version, the
+  terminal and that computer's AI tools. The check: save on computer A and put it
+  to sleep, find and change it from each of those, wake A, and nothing is lost.
+  Proposed by the agents, not yet confirmed by Qi-Xuan: changing as well as
+  reading, and this check.
+  Test to write:
+  `ux_anywhere_1_a_change_made_while_a_computer_sleeps_meets_its_own_and_nothing_is_lost`,
+  and the same tried by hand on two real computers and one real web AI tool.
+  原文：「it lets the web AI tools and or other local app or the web or the CLI, whatever on another device can also access the shared data on the cloud, even when their own device, the first device, is not woken up. That's the whole point.」（2026-12-29 05:45Z）；「With gh/gdrive, WHY can't we support the mcp access even when local Mac sleep」（2026-12-29 05:27Z）
+- **UX-ANYWHERE-2** `planned` What makes this work is one small online service:
+  signing in and out, the account and its devices, syncing, and reading and saving
+  for web AI tools. It is never the full Wenlan running in the cloud. Its host, the
+  storage and its other parts can each be swapped. Proposed by the agents, not yet
+  confirmed by Qi-Xuan: the person never has to set anything up again for that.
+  Test to write:
+  `ux_anywhere_2_the_same_checks_pass_on_every_storage_and_on_a_second_host`.
+  原文：「we just need like a service that can handle the log in, log out, the metadata and sync to the storage backend […] it's like a much smaller footprint than the full app.」（2026-12-29 05:39Z）；「make sure it's like well-designed interface, so we can swap the backend, the storage, and everything's whenever we need it」（2026-12-29 05:35Z）
+- **UX-ANYWHERE-3** `planned` In the first version the app and the web version run on
+  the person's own computer, and the library is kept in local files, GitHub or
+  Google Drive. The web version in the cloud, with storage Wenlan provides, comes
+  later.
+  Test to write:
+  `ux_anywhere_3_the_library_is_kept_in_local_files_github_or_google_drive`.
+  原文：「If they want to have running on the cloud, then that the later support experiences, I believe. Because that's when we need to provide our own storage. For now, we only provide GitHub and G Drive, and saving locally in the file system.」（2026-12-29 05:43Z）
+- **UX-ANYWHERE-4** `planned` Proposed by the agents, not yet confirmed by Qi-Xuan: a
+  save leaves the computer soon enough that closing the lid does not strand it,
+  and a device or tool that may not have the newest says how fresh its copy is
+  instead of passing it off as current. With #2120 a page edit takes 2 to 5 minutes
+  to reach another computer.
+  Test to write:
+  `ux_anywhere_4_a_copy_that_may_be_behind_says_so`.
 
 ## From the terminal
 

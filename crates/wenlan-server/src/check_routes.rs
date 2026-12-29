@@ -267,7 +267,14 @@ pub async fn handle_check_context(
         None
     };
     Ok(Json(ChatContextResponse {
-        context: wenlan_core::chat_check::context_block(&decisions, &facts),
+        context: wenlan_core::chat_check::context_block(
+            &decisions,
+            &facts,
+            req.session
+                .as_deref()
+                .and_then(|session| session.split_once(':'))
+                .map(|(tool, _)| tool),
+        ),
         decisions,
         facts,
         skipped,
