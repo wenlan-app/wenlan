@@ -468,19 +468,16 @@ fn recap_in_scope(scope: &ReadScope, alias: &str) -> String {
 /// `supersedes` from rows whose own mode is `'archive'` and mutes those
 /// *targets*, and only self-excludes `'evicted'`.
 ///
-/// Two values are written back onto a row to describe that row's own state:
+/// Two values describe the row's own state instead:
 ///
-///   * `'evicted'` -- refinery soft-eviction (`evict_stale`). Always self-state.
-///   * `'archive'` -- `apply_merge` marks the originals it folded into a
-///     `merged_*` row. Because the store path never writes `'archive'` for a
-///     non-decision, `'archive'` on a non-decision row is unambiguously this
-///     marker.
+///   * `'evicted'` -- it left every reader and is kept: the refinery's eviction,
+///     a night's tidy, a forgotten memory, or an original `apply_merge` folded
+///     into a `merged_*` row.
+///   * `'archive'` on a non-decision -- `apply_merge` before 0.24.8 marked its
+///     originals so. On a decision it could not be told from the decision's own
+///     mark, so one merged away then still counts as live.
 ///
-/// Returns the predicate that is TRUE while a row is still live content, i.e.
-/// not self-excluded by either marker. A decision that `apply_merge` folded
-/// away is not separable from a freshly stored decision on this column alone,
-/// so it stays included here; the merge links the first original through
-/// `supersedes`, which the callers' superseder test already excludes.
+/// Returns the predicate that is TRUE while a row is still live content.
 pub(crate) fn not_self_archived(alias: &str) -> String {
     format!(
         "COALESCE({alias}.supersede_mode, '') <> 'evicted' \
@@ -47117,7 +47114,7 @@ impl MemoryDB {
         let mut distilled_today_rows = conn
             .query(
                 "SELECT COUNT(DISTINCT source_id) FROM memories \
-                 WHERE source = 'memory' AND source_id LIKE 'merged_%' AND supersede_mode <> 'archive' AND last_modified > ?1",
+                 WHERE source = 'memory' AND source_id LIKE 'merged_%' AND supersede_mode NOT IN ('archive', 'evicted') AND last_modified > ?1",
                 libsql::params![today_start],
             )
             .await
@@ -47133,7 +47130,7 @@ impl MemoryDB {
         let mut distilled_all_rows = conn
             .query(
                 "SELECT COUNT(DISTINCT source_id) FROM memories \
-                 WHERE source = 'memory' AND source_id LIKE 'merged_%' AND supersede_mode <> 'archive'",
+                 WHERE source = 'memory' AND source_id LIKE 'merged_%' AND supersede_mode NOT IN ('archive', 'evicted')",
                 (),
             )
             .await
@@ -47146,14 +47143,15 @@ impl MemoryDB {
             .unwrap_or(0);
 
         // Count source memories consumed by distillation:
-        // memories referenced by a merged_* memory's supersedes chain + other sources archived during apply_merge.
-        // Use: count archived non-merged, non-decision memories (decisions use archive for history, not distillation).
+        // the ones a merge folded away, which the queue still names.
         let mut archived_rows = conn
             .query(
                 "SELECT COUNT(DISTINCT source_id) FROM memories \
-                 WHERE source = 'memory' AND supersede_mode = 'archive' \
-                   AND source_id NOT LIKE 'merged_%' AND source_id NOT LIKE 'recap_%' \
-                   AND memory_type <> 'decision'",
+                 WHERE source = 'memory' AND supersede_mode IN ('evicted', 'archive') \
+                   AND source_id NOT LIKE 'merged_%' AND source_id IN (
+                       SELECT original.value
+                         FROM refinement_queue done, json_each(IIF(json_valid(done.source_ids), done.source_ids, '[]')) original
+                        WHERE done.status = 'auto_applied')",
                 (),
             )
             .await
@@ -47418,14 +47416,16 @@ impl MemoryDB {
                  (SELECT COUNT(DISTINCT c.source_id) FROM scoped c
                     INNER JOIN scoped s ON s.supersedes = c.source_id),
                  (SELECT COUNT(DISTINCT source_id) FROM scoped
-                   WHERE source_id LIKE 'merged_%' AND supersede_mode <> 'archive'
+                   WHERE source_id LIKE 'merged_%' AND supersede_mode NOT IN ('archive', 'evicted')
                      AND last_modified > ?),
                  (SELECT COUNT(DISTINCT source_id) FROM scoped
-                   WHERE source_id LIKE 'merged_%' AND supersede_mode <> 'archive'),
+                   WHERE source_id LIKE 'merged_%' AND supersede_mode NOT IN ('archive', 'evicted')),
                  (SELECT COUNT(DISTINCT source_id) FROM scoped
-                   WHERE supersede_mode = 'archive'
-                     AND source_id NOT LIKE 'merged_%' AND source_id NOT LIKE 'recap_%'
-                     AND memory_type <> 'decision'),
+                   WHERE supersede_mode IN ('evicted', 'archive')
+                     AND source_id NOT LIKE 'merged_%' AND source_id IN (
+                         SELECT original.value
+                           FROM refinement_queue done, json_each(IIF(json_valid(done.source_ids), done.source_ids, '[]')) original
+                          WHERE done.status = 'auto_applied')),
                  (SELECT COUNT(*) FROM access_log a
                     JOIN scoped c ON c.source_id = a.source_id AND c.chunk_index = 0
                    WHERE a.accessed_at > ?),
@@ -51464,7 +51464,7 @@ impl MemoryDB {
         let mut rows = conn.query(
             "SELECT space, COUNT(*) as cnt FROM memories
              WHERE source = 'memory' AND (confirmed = 0 OR confirmed IS NULL) AND (pinned = 0 OR pinned IS NULL) AND space IS NOT NULL AND chunk_index = 0
-             AND supersede_mode != 'archive' AND source_id NOT LIKE 'merged_%'
+             AND supersede_mode NOT IN ('archive', 'evicted') AND source_id NOT LIKE 'merged_%'
              GROUP BY space HAVING cnt >= ?1",
             libsql::params![min_count],
         ).await.map_err(|e| WenlanError::VectorDb(format!("consolidation candidates: {}", e)))?;
@@ -53920,22 +53920,44 @@ impl MemoryDB {
         // The chunker sometimes produces duplicates; clean up any extras.
         self.delete_non_head_memory_chunks(&merged_id).await?;
 
-        // Archive the original source memories so they're hidden from stream
-        // Skip archiving merged memories — they're handled via supersedes chain
+        // None of the originals is current any more. `supersedes` names only
+        // the first, so each one is marked.
         let conn = self.conn.lock().await;
+        let ids = serde_json::to_string(source_ids)
+            .map_err(|e| WenlanError::VectorDb(format!("apply_merge ids: {e}")))?;
+        // What an original had replaced in its own Space goes with it: an
+        // evicted memory hides nothing. A forgotten one hid nothing already.
+        let tx = conn
+            .transaction()
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("apply_merge begin: {e}")))?;
+        tx.execute(
+            "WITH RECURSIVE gone(id) AS (
+                 SELECT value FROM json_each(?1)
+                 UNION
+                 SELECT older.source_id FROM gone
+                   JOIN memories newer ON newer.source_id = gone.id AND newer.source = 'memory'
+                                      AND newer.pending_revision = 0
+                                      AND COALESCE(newer.supersede_mode, '') <> 'evicted'
+                   JOIN memories older ON older.source_id = newer.supersedes
+                                      AND older.source = 'memory'
+                                      AND COALESCE(older.space, '') = COALESCE(newer.space, ''))
+             UPDATE memories SET supersede_mode = 'evicted'
+              WHERE source = 'memory' AND source_id IN (SELECT id FROM gone)",
+            libsql::params![ids],
+        )
+        .await
+        .map_err(|e| WenlanError::VectorDb(format!("apply_merge evict: {e}")))?;
         for sid in source_ids {
-            if !sid.starts_with("merged_") {
-                conn.execute(
-                    "UPDATE memories SET supersede_mode = 'archive' WHERE source_id = ?1 AND source = 'memory'",
-                    [sid.as_str()],
-                ).await.map_err(|e| WenlanError::VectorDb(format!("apply_merge archive: {}", e)))?;
-            }
             // Every original's citing pages follow the merged memory, not
             // only the first one's (that one goes through the supersede step).
             if sid != &merged_id {
-                Self::replace_memory_page_dependency_in_transaction(&conn, sid, &merged_id).await?;
+                Self::replace_memory_page_dependency_in_transaction(&tx, sid, &merged_id).await?;
             }
         }
+        tx.commit()
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("apply_merge commit: {e}")))?;
         drop(conn);
 
         Ok(merged_id)

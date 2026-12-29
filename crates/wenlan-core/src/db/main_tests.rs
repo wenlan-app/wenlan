@@ -10192,13 +10192,13 @@ async fn test_list_filtered_confirmed_false_excludes_is_recap() {
 }
 
 #[tokio::test]
-async fn test_list_filtered_confirmed_false_excludes_archive_supersede_mode() {
+async fn test_list_filtered_confirmed_false_excludes_merged_originals() {
     let (db, _dir) = test_db().await;
 
     // A normal unconfirmed memory — should appear.
     insert_memory_with_confirmed(&db, "mem_normal2", "normal unconfirmed content 2", 0, 1000).await;
 
-    // An archived row (supersede_mode='archive', confirmed=0) — must NOT appear.
+    // Folded into a merged one, unconfirmed: must NOT appear.
     {
         let conn = db.conn.lock().await;
         conn.execute(
@@ -10206,7 +10206,7 @@ async fn test_list_filtered_confirmed_false_excludes_archive_supersede_mode() {
              (id, source, source_id, title, content, chunk_index, chunk_type, word_count, \
               last_modified, confirmed, created_at, stability, supersede_mode) \
              VALUES ('id_mem_arch', 'memory', 'mem_arch', 'arch-title', 'arch body', \
-                     0, 'text', 5, 2000, 0, 2000, 'new', 'archive')",
+                     0, 'text', 5, 2000, 0, 2000, 'new', 'evicted')",
             (),
         )
         .await
@@ -10222,7 +10222,7 @@ async fn test_list_filtered_confirmed_false_excludes_archive_supersede_mode() {
     assert!(ids.contains(&"mem_normal2"), "mem_normal2 must appear");
     assert!(
         !ids.contains(&"mem_arch"),
-        "mem_arch (supersede_mode=archive) must be excluded"
+        "mem_arch (folded away) must be excluded"
     );
 }
 
@@ -15433,7 +15433,7 @@ async fn find_distillation_clusters_reads_space_scoped_staging_pool() {
 /// a cluster and none was ever cited on a page.
 ///
 /// The pool must now admit decisions while still excluding the rows that really
-/// are gone: `'evicted'`, an `apply_merge` original (archive on a NON-decision),
+/// are gone: `'evicted'` (also what `apply_merge` folded away),
 /// and a memory a `'hide'`-mode replacement superseded.
 #[tokio::test]
 async fn find_distillation_clusters_includes_decisions_but_not_superseded_rows() {
@@ -15486,11 +15486,9 @@ async fn find_distillation_clusters_includes_decisions_but_not_superseded_rows()
         )
         .await
         .unwrap();
-        // `apply_merge` writes this onto each original it folded away. On a
-        // non-decision the value cannot have come from the store path, so it is
-        // unambiguously the merge marker.
+        // `apply_merge` writes this onto each original it folded away.
         conn.execute(
-            "UPDATE memories SET supersede_mode = 'archive' \
+            "UPDATE memories SET supersede_mode = 'evicted' \
              WHERE source_id = 'pool_merged_away' AND source = 'memory'",
             (),
         )
@@ -17693,7 +17691,7 @@ async fn load_summary_buckets_includes_decisions_but_not_merged_originals() {
     {
         let conn = db.conn.lock().await;
         conn.execute(
-            "UPDATE memories SET supersede_mode = 'archive' \
+            "UPDATE memories SET supersede_mode = 'evicted' \
              WHERE source_id = 'summary_merged_away' AND source = 'memory'",
             (),
         )
@@ -25471,7 +25469,7 @@ async fn seed_self_state_fixture(db: &MemoryDB) {
     let conn = db.conn.lock().await;
     // `apply_merge` writes this onto each original it folded away.
     conn.execute(
-        "UPDATE memories SET supersede_mode = 'archive' \
+        "UPDATE memories SET supersede_mode = 'evicted' \
          WHERE source_id = 'selfstate_merged_away' AND source = 'memory'",
         (),
     )
@@ -25602,91 +25600,48 @@ async fn list_shows_the_start_of_a_long_memory() {
     assert!(rows[0].content.starts_with("Step 1:"));
 }
 
-/// `apply_merge_with_title` stamps EVERY original it folds away with
-/// `supersede_mode = 'archive'`, but it writes a `supersedes` link for
-/// `source_ids[0]` alone. Production always calls it with a whole cluster
-/// (`synthesis/distill.rs`), so originals past the first end up with no
-/// superseder row anywhere, and the surfaces that read the same row disagree:
-///
-///   * search self-excludes only `'evicted'` and hides a row only when some
-///     `'hide'`-mode superseder names it, so a merged-away original past the
-///     first is still returned;
-///   * every list reader and the distillation pool go through
-///     `not_self_archived`, which reads `'archive'` on a non-decision as the
-///     merge marker and drops the same row.
-///
-/// A merged-away DECISION past the first is worse: `not_self_archived`
-/// deliberately keeps `'archive'` on a decision, so nothing drops it and the
-/// content the merge folded up stays fully live everywhere.
-///
-/// Ignored: the fix does not fit in `apply_merge_with_title`. `memories.supersedes`
-/// is a single TEXT column on the superseder row, compared with `=` by
-/// `superseder_not_exists` and by the chunk triggers, so one merged row cannot
-/// name N predecessors without a schema change plus a matching update to every
-/// reader's superseder test.
+/// None of the memories a merge folded away is current any more, in search and
+/// in the list, whatever their type; one it did not touch is.
 #[tokio::test]
-#[ignore = "confirmed bug: apply_merge links only source_ids[0]; the fix needs a multi-predecessor link, not a local edit"]
-async fn apply_merge_leaves_originals_past_the_first_without_a_superseder_link() {
+async fn a_merge_leaves_none_of_its_originals_current() {
     let (db, _dir) = test_db().await;
-
-    let originals = ["merge_link_a", "merge_link_b", "merge_link_c"];
-    let docs = originals
+    let kinds = [
+        ("merge_a", "decision"),
+        ("merge_b", "decision"),
+        ("merge_c", "fact"),
+    ];
+    let docs = kinds
         .iter()
-        .map(|sid| {
-            make_memory_doc(
-                sid,
-                &format!("Ferris the crab guards memory safety, note {sid}"),
-                "fact",
-                "eng",
-                "claude",
-            )
+        .chain(&[("apart", "decision")])
+        .map(|(id, kind)| {
+            let text = format!("Ferris the crab guards memory safety, note {id}");
+            make_memory_doc(id, &text, kind, "eng", "claude")
         })
         .collect();
     db.upsert_documents(docs).await.unwrap();
-
-    let source_ids: Vec<String> = originals.iter().map(|s| s.to_string()).collect();
-    let merged_id = db
+    // What an original had replaced does not come back with it gone.
+    let mut before = make_memory_doc("before_b", "Ferris the crab sleeps", "fact", "eng", "x");
+    before.confirmed = Some(true);
+    db.upsert_documents(vec![before]).await.unwrap();
+    db.conn
+        .lock()
+        .await
+        .execute(
+            "UPDATE memories SET supersedes = 'before_b' WHERE source_id = 'merge_b'",
+            (),
+        )
+        .await
+        .unwrap();
+    let originals: Vec<String> = kinds.iter().map(|(id, _)| id.to_string()).collect();
+    let merged = db
         .apply_merge(
-            &source_ids,
-            "Ferris the crab guards memory safety across all three notes",
+            &originals,
+            "Ferris the crab guards memory safety, all notes",
         )
         .await
         .unwrap();
 
-    // Premise: the merge stamped all three originals but linked only the first.
-    {
-        let conn = db.conn.lock().await;
-        for sid in originals {
-            let mut rows = conn
-                .query(
-                    "SELECT supersede_mode FROM memories \
-                     WHERE source_id = ?1 AND source = 'memory' AND chunk_index = 0",
-                    libsql::params![sid],
-                )
-                .await
-                .unwrap();
-            let mode: String = rows.next().await.unwrap().unwrap().get(0).unwrap();
-            assert_eq!(mode, "archive", "{sid} must carry the merge stamp");
-        }
-        let mut rows = conn
-            .query(
-                "SELECT supersedes FROM memories \
-                 WHERE source_id = ?1 AND source = 'memory' AND chunk_index = 0",
-                libsql::params![merged_id.as_str()],
-            )
-            .await
-            .unwrap();
-        let supersedes: Option<String> = rows.next().await.unwrap().unwrap().get(0).unwrap();
-        assert_eq!(
-            supersedes.as_deref(),
-            Some("merge_link_a"),
-            "premise: the merged row names exactly one predecessor"
-        );
-    }
-
-    // The invariant a merge is supposed to establish: nothing it folded away is
-    // still reachable. `merge_link_b` and `merge_link_c` still are.
-    let results = db
+    let found = db
         .search_memory(
             "Ferris crab memory safety",
             20,
@@ -25699,12 +25654,20 @@ async fn apply_merge_leaves_originals_past_the_first_without_a_superseder_link()
         )
         .await
         .unwrap();
-    let hits: Vec<&str> = results.iter().map(|r| r.source_id.as_str()).collect();
-    for sid in originals {
-        assert!(
-            !hits.contains(&sid),
-            "search must not return {sid} after apply_merge folded it away; got {hits:?}"
-        );
+    let listed = db
+        .list_filtered_confirmed(Some("memory"), None, None, None, 100)
+        .await
+        .unwrap();
+    let found: Vec<&str> = found.iter().map(|r| r.source_id.as_str()).collect();
+    let listed: Vec<&str> = listed.iter().map(|r| r.source_id.as_str()).collect();
+    for id in originals.iter().chain(&["before_b".to_string()]) {
+        assert!(!db.memory_stands(id).await.unwrap(), "{id}");
+        assert!(!found.contains(&id.as_str()), "{id}: {found:?}");
+        assert!(!listed.contains(&id.as_str()), "{id}: {listed:?}");
+    }
+    for id in ["apart", merged.as_str()] {
+        assert!(db.memory_stands(id).await.unwrap(), "{id}");
+        assert!(found.contains(&id) && listed.contains(&id), "{id}");
     }
 }
 

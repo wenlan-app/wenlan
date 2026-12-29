@@ -2324,7 +2324,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   原文：brief v3「Main way in (Astra)」（2026-12-10）。
 - **UX-MEM-5** `planned` When two tools say the same thing, Wenlan keeps one
   memory with both as sources. A fact a tool got from Wenlan and saved back
-  is not a new source.
+  is not a new source. Once several memories are merged into one, none of them
+  is found, listed or handed out as current any more; each is kept. A
+  decision merged away before 0.24.8 can still show. Test `a_merge_leaves_none_of_its_originals_current`.
   原文：brief v3 fixes「the second source is lost」、loop guard（2026-12-10）。
 - **UX-MEM-6** `planned` A fact keeps the project it came from and is not
   given to another project's work. A work preference applies in all the

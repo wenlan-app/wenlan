@@ -77,7 +77,7 @@ impl MemoryDB {
         let archived_count = {
             let mut rows = conn
                 .query(
-                    "SELECT COUNT(*) FROM memories WHERE source = 'memory' AND supersede_mode = 'archive'",
+                    "SELECT COUNT(*) FROM memories WHERE source = 'memory' AND supersede_mode IN ('archive', 'evicted')",
                     libsql::params![],
                 )
                 .await
@@ -174,7 +174,7 @@ impl MemoryDB {
         let mut rows = conn
             .query(
                 "SELECT source_id, content FROM memories \
-                 WHERE supersede_mode = 'archive' AND source = 'memory' AND chunk_index = 0",
+                 WHERE supersede_mode IN ('archive', 'evicted') AND source = 'memory' AND chunk_index = 0",
                 libsql::params![],
             )
             .await
