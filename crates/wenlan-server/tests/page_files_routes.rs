@@ -107,7 +107,7 @@ async fn a_page_tells_when_an_original_changed_or_left_and_serves_only_what_its_
             Some(json!({
                 "title": "Material library",
                 "content": format!(
-                    "Footage to reuse.\n\n> [!material] Water glints\n> 4 s, 24 fps\n> `{clip_path}`\n\nNot a card: `{}`",
+                    "Footage to reuse.\n\n> [!material] Water glints\n> 4 s, 24 fps\n> `{clip_path}`\n\nNot in backticks: {}",
                     secret.display()
                 ),
                 "creation_kind": "authored",
