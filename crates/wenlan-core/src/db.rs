@@ -34573,7 +34573,10 @@ impl MemoryDB {
                 "UPDATE edges
                  SET valid_until = ?3, superseded_by = NULL,
                      payload = json_set(COALESCE(payload, '{}'), '$.source_deleted', 1)
-                 WHERE edge_type = 'cites' AND src_kind = 'page' AND dst_kind = 'memory'
+                 WHERE edge_type = 'cites' AND src_kind = 'page'
+                   -- A folder file's link is an external one.
+                   AND (dst_kind = 'memory'
+                        OR json_extract(payload, '$.source_kind') = 'external_file')
                    AND valid_until IS NULL
                    AND (
                        dst_id = ?2
@@ -35132,12 +35135,16 @@ impl MemoryDB {
                 // needed: every pre-cutover citation already carries a
                 // canonical edge (drift-0 receipts + migration 111's repair
                 // make `edges` a superset of the legacy stores).
-                let mut edge_affected_pages: Vec<String> = Vec::new();
+                // A folder file's link is an external one, so each page keeps
+                // the kind its own link has.
+                let mut edge_affected_pages: Vec<(String, &'static str)> = Vec::new();
                 {
                     let mut rows = conn
                         .query(
-                            "SELECT DISTINCT src_id FROM edges
-                             WHERE edge_type = 'cites' AND src_kind = 'page' AND dst_kind = 'memory'
+                            "SELECT DISTINCT src_id, dst_kind FROM edges
+                             WHERE edge_type = 'cites' AND src_kind = 'page'
+                               AND (dst_kind = 'memory'
+                                    OR json_extract(payload, '$.source_kind') = 'external_file')
                                AND dst_id = ?1 AND valid_until IS NULL",
                             libsql::params![old_source_id],
                         )
@@ -35148,9 +35155,15 @@ impl MemoryDB {
                     while let Some(row) = rows.next().await.map_err(|e| {
                         WenlanError::VectorDb(format!("rebind_source_id edge scan row: {e}"))
                     })? {
-                        edge_affected_pages.push(row.get::<String>(0).map_err(|e| {
+                        let scan_err = |e: libsql::Error| {
                             WenlanError::VectorDb(format!("rebind_source_id edge scan id: {e}"))
-                        })?);
+                        };
+                        let page_id = row.get::<String>(0).map_err(scan_err)?;
+                        let dst_kind = match row.get::<String>(1).map_err(scan_err)?.as_str() {
+                            "memory" => "memory",
+                            _ => "external",
+                        };
+                        edge_affected_pages.push((page_id, dst_kind));
                     }
                 }
 
@@ -35180,12 +35193,16 @@ impl MemoryDB {
                     .map_err(|e| {
                         WenlanError::VectorDb(format!("rebind_source_id new memory space: {e}"))
                     })?;
-                for page_id in &edge_affected_pages {
+                for (page_id, dst_kind) in &edge_affected_pages {
+                    let source_kind = match *dst_kind {
+                        "memory" => "memory",
+                        _ => "external_file",
+                    };
                     let old_edge_id = crate::provenance::compute_edge_id(
                         "cites",
                         "page",
                         page_id,
-                        "memory",
+                        dst_kind,
                         old_source_id,
                         old_source_id,
                     );
@@ -35212,10 +35229,11 @@ impl MemoryDB {
                     };
                     drop(space_rows);
                     if let Some(page_space) = page_space {
-                        let cross_space_downgrade = Self::resolved_space_downgrades(
-                            new_memory_space.as_deref(),
-                            &page_space,
-                        );
+                        let cross_space_downgrade = *dst_kind == "memory"
+                            && Self::resolved_space_downgrades(
+                                new_memory_space.as_deref(),
+                                &page_space,
+                            );
                         let lineage = if cross_space_downgrade {
                             "legacy"
                         } else {
@@ -35248,12 +35266,12 @@ impl MemoryDB {
                             ))
                         })? {
                             Some(row) => Self::cites_semantic_patch(
-                                "memory",
+                                source_kind,
                                 row.get::<Option<i64>>(1).unwrap_or(None),
                                 row.get::<Option<String>>(2).unwrap_or(None).as_deref(),
                                 row.get::<Option<String>>(0).unwrap_or(None).as_deref(),
                             ),
-                            None => Self::cites_semantic_patch("memory", None, None, None),
+                            None => Self::cites_semantic_patch(source_kind, None, None, None),
                         };
                         drop(ev_rows);
                         Self::dual_write_edge_with_payload(
@@ -35261,7 +35279,7 @@ impl MemoryDB {
                             "cites",
                             "page",
                             page_id,
-                            "memory",
+                            dst_kind,
                             new_source_id,
                             new_source_id,
                             lineage,
@@ -63300,9 +63318,18 @@ impl MemoryDB {
             // itself (item 4) -- the column is a pure render cache now, so
             // it no longer grants an edge cross-store immunity from retraction.
             for (page_id, removed_locators) in &affected_pages {
-                for locator in removed_locators {
+                let links = removed_locators.iter().flat_map(|locator| {
+                    // A folder file's link is an external one; a web page's
+                    // needs no stored row.
+                    let file = !locator.starts_with("http://") && !locator.starts_with("https://");
+                    [Some("memory"), file.then_some("external")]
+                        .into_iter()
+                        .flatten()
+                        .map(move |kind| (kind, locator))
+                });
+                for (kind, locator) in links {
                     let edge_id = crate::provenance::compute_edge_id(
-                        "cites", "page", page_id, "memory", locator, locator,
+                        "cites", "page", page_id, kind, locator, locator,
                     );
                     Self::dual_write_invalidate_edge(&conn, &edge_id, None)
                         .await
