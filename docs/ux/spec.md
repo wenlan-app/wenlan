@@ -45,6 +45,41 @@ person with several AI tools comes first, then their team.
 **Not now:** new page and editing features before those hold (work already
 started still lands), and a personal cloud.
 
+**How we judge it** (written by the agents from Qi-Xuan's words of 2026-12-28, below).
+The comparison is a shared notes folder that a person who cares keeps up themselves,
+with their AI tools' help if they like, but without Wenlan's upkeep. Wenlan has to be
+significantly better than that, with much less work and much less cost, and show it with
+numbers. Think of a helper who keeps your notebook. You would ask, in this order:
+
+| # | The question | The bar | What measures it |
+|---|---|---|---|
+| 1 | Did it write it down? If not, nothing else matters | Never behind the kept-up folder | Benchmark: of the facts settled in the chats, how many are in the saved notes |
+| 2 | Is it still right after I change my mind, everywhere and not on one page? Can I see where it came from? | **We must win**: notes significantly more often right than the kept-up folder's | Nightly `page-catches-up` (one page, updated or flagged), `memory-private` (a correction reaches both tools), `weak-source`. Answers right after a change, across memories and pages, weeks later: no measure yet |
+| 3 | Do I get it when I need it, in any AI tool? | Never behind the kept-up folder | Nightly `real-answers`, `memory-private`; benchmark: questions answered right |
+| 4 | How much work is it for me, across my AI tools: seeing what changed, approving, syncing, fixing, repeating myself? | **We must win**: much less work than keeping up the folder, and a much better experience than the AI tools by themselves | Nightly `asks-rarely` (rule and skill questions). The steps a person takes for the same job, upkeep of the folder counted: no measure yet |
+| 5 | What does it cost, in money and waiting, for an answer that is right? | **We must win**: much lower cost and better answers than the kept-up folder. On waiting, close is enough | Benchmark: the price of the same chats. Price per right answer, repairs counted, and waiting: no measure yet |
+
+In Qi-Xuan's words, 2026-12-28: "Approve the goal and intent" (the five questions and
+their order, before 4 and 5 were reworded); "we got the answers right under changing
+decisions across memories and pages"; "the overall experiences across the surfaces is
+much better than the AI tool themselves"; "the baseline is people are maintaining it
+without the upkeep that we have"; "We keep notes at significantly better than theirs,
+with much less of the work, with much less of the cost. […] So we need numbers, we need
+facts, we need proof." All three wins must show in the benchmark. The bars for 1 and 3,
+"close" on waiting, and how each win is measured are proposed by the agents, not yet
+confirmed by Qi-Xuan. How big "significantly" and "much" must be is not set yet.
+
+A folder has no built-in way to notice an old fact, so the person or their AI must, and
+that upkeep counts as work and cost. The work goes in this order: fix 1, bring down the
+cost in 5, then prove all three wins. It serves point 2 of "What matters now": a fact
+nobody wrote down can't stay right. A question with no measure is not proven. The
+benchmark gives the same made-up chats to Wenlan and to a folder of notes that both AI
+tools read and write; in it so far no person keeps the folder up (in the last run an AI
+tidied it each night), so no result from it yet meets a bar that names the kept-up
+folder. It also does not do the same jobs in the AI tools without Wenlan. It is run by
+hand, and [each paid run waits for the maintainer's
+yes](../how-we-check.md#before-a-release).
+
 **What we promise**, and when it counts as kept. These are the goals; "Our
 promises in detail" says where today's product falls short.
 
