@@ -169,6 +169,8 @@ import { useCanShare } from "./sharing/team";
 import { SharedWithLine } from "./sharing/SharedWithLine";
 import { ConcurrentEditLine, markConcurrentEditSeen, unseenConcurrentEdit } from "./sharing/ConcurrentEditLine";
 import { pageShare, sharedWriter, sharesForRow, spaceShare, useShares } from "./sharing/sharing";
+import { pageFolderPath } from "./pages/pageInventory";
+import { isRulesFolder } from "./pages/pageSections";
 import { HowIWorkPage } from "./skills/HowIWorkPage";
 import { RulesFolderPageHead } from "./skills/RulesToolsHeader";
 import { howIWorkHeading, howIWorkPageTitle, isHowIWorkPage } from "./skills/howIWorkModel";
@@ -3839,6 +3841,9 @@ export default function PageDetail({
                   sentenceProposals={editorSentenceProposals}
                   fixNow={!personHere || exampleWiki || page.status !== "active" || autosave.snapshot().readOnly ? null : editorFixNow}
                   pageId={page.id}
+                  // Only list items reach an AI tool as rules, and nothing else says so.
+                  // What a teammate writes is not one of the person's own rules.
+                  placeholder={!isTeamMemberMode() && isRulesFolder(pageFolderPath(page), page.space) ? t("pages.editor.rulePlaceholder") : undefined}
                   aiChangeMarks={editorAiChangeMarks}
                   sentenceAuthorship={editorSentenceAuthorship}
                   initialDocument={editInitialDocument}
