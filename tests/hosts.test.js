@@ -34,7 +34,7 @@ export const TEN = [
   ['When is the boiler service due?', 'April'],
 ];
 
-async function cloudflare() {
+async function cloudflare(now = '2026-12-29T00:00:00Z') {
   const { Miniflare } = createRequire(TOOLCHAIN)('miniflare');
   const { buildSync } = createRequire(TOOLCHAIN)('esbuild');
   const out = mkdtempSync(join(tmpdir(), 'reader-'));
@@ -42,8 +42,8 @@ async function cloudflare() {
   mkdirSync(join(out, 'a'));
   const main = join(out, 'a/w.js'); cpSync(join(out, 'w.js'), main); cpSync(join(src, 'core.wasm'), join(out, 'core.wasm')); cpSync(join(src, 'made-up.bin'), join(out, 'made-up.bin'));
   const m = new Miniflare({ modulesRoot: out, modules: [{ type: 'ESModule', path: main }, { type: 'CompiledWasm', path: join(out, 'core.wasm') }, { type: 'Data', path: join(out, 'made-up.bin') }],
-    compatibilityDate: '2026-09-08', bindings: { TRY_KEY: 'k' }, durableObjects: { READER: { className: 'Reader', useSQLite: true } } });
-  return { send: (body, path = '/k/mcp', method = 'POST') => m.dispatchFetch(`http://x${path}`, { method, body: method === 'POST' ? body : undefined }), close: () => m.dispose() };
+    compatibilityDate: '2026-09-08', bindings: { NOW: Date.parse(now) }, durableObjects: { READER: { className: 'Reader', useSQLite: true } } });
+  return { send: (body, path = '/made-up/mcp', method = 'POST') => m.dispatchFetch(`http://x${path}`, { method, body: method === 'POST' ? body : undefined }), close: () => m.dispose() };
 }
 async function node() {
   const s = await serve({ place: folder(made) });
@@ -77,10 +77,14 @@ for (const [name, open] of [['Cloudflare', cloudflare], ['Node', node]]) test(`$
   assert.ok((await (await host.send('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":null}')).json()).error);
 });
 
-test('Cloudflare: a wrong address answers nothing', async t => {
+test('Cloudflare: a wrong address, too many questions or a late one gets nothing', async t => {
   const host = await cloudflare(); t.after(() => host.close());
-  for (const path of ['/', '/x/mcp', '/k', '/k/mcp/more', '//mcp']) assert.equal((await host.send('{}', path)).status, 404, path);
-  assert.equal((await host.send('', '/k/mcp', 'GET')).status, 405);
+  for (const path of ['/', '/x/mcp', '/made-up', '/made-up/mcp/more', '//mcp']) assert.equal((await host.send('{}', path)).status, 404, path);
+  assert.equal((await host.send('', '/made-up/mcp', 'GET')).status, 405);
+  for (let i = 1; i < 300; i++) await host.send('{}').then(r => r.text());
+  assert.equal((await host.send('{}')).status, 429);
+  const late = await cloudflare('2027-01-01T00:00:00Z'); t.after(() => late.close());
+  assert.equal((await late.send('{}')).status, 404);
 });
 
 const library = (place, more) => new Library({ place, engine, now: Date.now, checkAfter: 0, ...more });
