@@ -590,35 +590,18 @@ fn ux_skill_50_a_waiting_save_with_the_same_words_goes_away() {
     assert!(pending(&f).is_empty());
 }
 
-/// The maintainer's eli5: copies in two tools that Wenlan does not hold, and
-/// a newer text an AI tool saved. Eight questions became one.
+/// The newest save says what Wenlan already has: another tool's older version
+/// beside it is dropped with it, as when any newest save goes on.
 #[test]
-fn ux_skill_50_tool_copies_beside_a_save_of_a_skill_not_held_are_one_question() {
-    let f = Fixture::new();
-    f.adopt_from_plan();
-    write_copy(&f, ".claude/skills", "eli5", &ELI5.replace("{}", "it"));
-    write_copy(
-        &f,
-        ".agents/skills",
-        "eli5",
-        &ELI5.replace("{}", "it slowly"),
-    );
-    skills::propose_for_test(
+fn ux_skill_50_an_older_version_does_not_come_up_after_a_save_with_the_same_words() {
+    let f = held_with_a_wrapped_description();
+    skills::propose_for_test(&f.setup, "cursor", &muse_save("An older idea.\n")).unwrap();
+    let saved = skills::save_skill_on(
         &f.setup,
-        "claude-code",
-        &SaveSkillRequest {
-            name: "eli5".into(),
-            description: "Explain it simply".into(),
-            body: "Explain it with a picture.\n".into(),
-            files: Vec::new(),
-            scope: SavedSkillScope::Shared,
-        },
+        skills::Submitter::Agent("codex".into()),
+        muse_save("Hand small jobs to a helper.\n"),
     )
     .unwrap();
-    f.sync_with("");
-    let [card] = pending(&f).try_into().unwrap();
-    assert!(card.files[0]
-        .text
-        .as_deref()
-        .is_some_and(|text| text.contains("with a picture")));
+    assert!(matches!(saved, SaveSkillResult::Saved { .. }));
+    assert!(pending(&f).is_empty());
 }

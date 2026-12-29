@@ -2147,11 +2147,10 @@ impl SkillState<Vec<u8>> {
         }
     }
 
-    /// A tool's own, different copy of a skill an AI tool also saved is not a
-    /// question of its own, whether Wenlan holds the skill or not: both are
-    /// one card for the skill, the copy listed beside the save (UX-SKILL-50,
-    /// UX-SKILL-53).
-    fn fold_copies_beside_a_save(&mut self) {
+    /// A tool's own, different copy of a skill Wenlan holds is not a new skill:
+    /// when an AI tool also saved a version, both are one card for the skill,
+    /// the copy listed beside the save (UX-SKILL-53).
+    fn fold_held_copies(&mut self, held: &BTreeSet<String>) {
         let copies: Vec<String> = self
             .proposals
             .iter()
@@ -2159,6 +2158,7 @@ impl SkillState<Vec<u8>> {
                 matches!(draft.source, Candidate::Tool { .. })
                     && draft.twin.is_none()
                     && !self.quiet.contains(*id)
+                    && (self.kept.contains_key(&draft.name) || held.contains(&draft.name))
             })
             .map(|(id, _)| id.clone())
             .collect();
@@ -4019,13 +4019,6 @@ pub(crate) fn collect_tool_proposals_beside(
                 && !held.contains_key(name)
                 && !store.state.kept.contains_key(name)
                 && !holds.contains_key(name)
-                // Copies beside an AI tool's waiting save are listed on its
-                // card instead (UX-SKILL-50).
-                && !store.state.proposals.values().any(|draft| {
-                    draft.name == *name
-                        && draft.web.is_none()
-                        && matches!(draft.source, Candidate::Agent { .. })
-                })
                 && !managed
                     .keys()
                     .any(|other| leaf(other).as_deref() == Some(name))
@@ -4256,7 +4249,7 @@ pub(crate) fn collect_tool_proposals_beside(
     store
         .state
         .fold_same_tool_changes(&held_names, &mut covered)?;
-    store.state.fold_copies_beside_a_save();
+    store.state.fold_held_copies(&held_names);
     let mut deliveries = BTreeMap::new();
     let mut unqueued = BTreeSet::new();
     store.state.queue_new_tool_deliveries(

@@ -1273,7 +1273,7 @@ fn flow_waiting_save(
             .get(card)
             .context("this skill proposal is no longer current")?;
         if let Candidate::Agent { files, .. } = &draft.source {
-            if already_saved(setup, &state, draft, files)? {
+            if already_saved(setup, &state, card, draft, files)? {
                 // Nothing to hold back: the card goes away below.
             } else if let Some(hold) = waiting_hold(setup, &state, card, draft, files)? {
                 bail!("{}", hold.sentence());
@@ -1291,7 +1291,6 @@ pub(crate) fn flow_agent_save_where(
     only_here: bool,
     render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
 ) -> Result<Option<FlowResult>> {
-    ensure!(only_here, "this daemon listens beyond this computer");
     let _lock = setup.lock()?;
     let mut store = SkillStore::open(&setup.data)?;
     let draft = store
@@ -1308,14 +1307,18 @@ pub(crate) fn flow_agent_save_where(
         files.clone(),
         draft.web.is_some(),
     );
-    if already_saved(setup, &store.state, draft, &files)? {
+    if already_saved(setup, &store.state, card, draft, &files)? {
+        // Older versions beside the newest go with it; a tool's own copy stays.
+        for other in older_saves_beside(&store.state, card) {
+            store.state.parked.remove(&other);
+            store.state.saved.remove(&other);
+        }
         store.state.proposals.remove(card);
         store.state.saved.remove(card);
-        // Another tool's different version beside it is the card now.
-        store.state.collapse_agent_drafts();
         store.save()?;
         return Ok(None);
     }
+    ensure!(only_here, "this daemon listens beyond this computer");
     ensure!(
         draft.scope == SavedSkillScope::Shared,
         "not a save for every tool from this computer"
@@ -1443,16 +1446,38 @@ pub(crate) fn flow_agent_save_where(
     }))
 }
 
+/// The versions other AI tools saved that wait beside `card`.
+fn older_saves_beside(state: &SkillState, card: &str) -> Vec<String> {
+    state
+        .saved
+        .get(card)
+        .into_iter()
+        .flat_map(|note| &note.others)
+        .filter(|id| {
+            state
+                .parked
+                .get(*id)
+                .is_some_and(|draft| matches!(draft.source, Candidate::Agent { .. }))
+        })
+        .cloned()
+        .collect()
+}
+
 /// Whether an AI tool's save reads the same as the skill Wenlan already has
 /// for the same tools, such as one saved again with its description wrapped
 /// differently: there is nothing to ask and nothing to write (UX-SKILL-50).
 fn already_saved(
     setup: &Setup,
     state: &SkillState,
+    card: &str,
     draft: &Draft,
     files: &SkillFiles,
 ) -> anyhow::Result<bool> {
     if draft.web.is_some() || state.review_holds.contains_key(&draft.name) {
+        return Ok(false);
+    }
+    // Versions with no save time cannot be ordered: they still ask.
+    if !older_saves_beside(state, card).is_empty() && !state.saved_newest_with_times(card) {
         return Ok(false);
     }
     let kept = state.kept.get(&draft.name);
@@ -1463,9 +1488,10 @@ fn already_saved(
             kept.and_then(|skill| skill.tools.get(&tool).cloned())
         }
     };
-    Ok(before.is_some_and(|before| {
-        wenlan_core::rulesync_skill::same_skill_reading(&before, files)
-    }))
+    Ok(
+        before
+            .is_some_and(|before| wenlan_core::rulesync_skill::same_skill_reading(&before, files)),
+    )
 }
 
 /// Why an AI tool's save of a shared skill does not go on by
