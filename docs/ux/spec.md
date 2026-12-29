@@ -1475,7 +1475,7 @@ and wait for evidence that people need them.
   `ux_chat_19_declining_a_proposed_change_leaves_it_waiting`,
   `ux_chat_19_without_the_host_box_a_proposed_change_waits_for_wenlan`,
   `ux_chat_19_the_card_button_never_answers_a_proposed_change`,
-  `ux_chat_19_the_sync_question_never_picks_a_proposed_change`,
+  `ux_chat_19_a_yes_to_the_sync_question_never_answers_a_proposed_change`,
   `ux_chat_19_ai_tool_lists_and_applies_a_small_proposed_change`,
   `ux_chat_19_ai_tool_cannot_answer_a_restore_a_conflict_or_a_long_change`,
   `ux_chat_19_a_line_moved_between_headings_is_shown_in_both_places`,
@@ -1576,6 +1576,43 @@ and wait for evidence that people need them.
   `ux_chat_22_only_the_key_on_a_card_opens_that_cards_page`,
   `ux_chat_16_updated_plain_text_describes_only_the_change` and
   `app/e2e/updated-card-link.spec.ts`.
+- **UX-CHAT-23** `shipped` A rule change or skill that is already waiting can
+  be answered from the chat, not only when it is proposed. The person asks
+  their AI tool what is waiting, and it opens its own question box for each one
+  in turn (`ask_to_sync_rules`): the sync offer, each rule change, each skill,
+  then the first rule-file review; or for one of them by its id. With more than
+  one, the box opens with "2 of 3." Each box shows what
+  UX-CHAT-17, 19, 20 or 21 shows and is answered on its own; there is no
+  answer for all. The person picks "Yes" in the box, which starts on "Not
+  now", and what the box would cut is not asked there (UX-CHAT-19). A no goes on to the next; closing the box
+  stops, and the AI tool says how many still wait, rule-file reviews included,
+  with those the box can't show told apart from those it can ask about again.
+  Only the first review is asked about; the rest are counted. A yes Wenlan
+  could not carry out for now says so and where to answer. A change the box can't show
+  whole is counted, and the AI tool says it waits on the Rules or Skills screen and in
+  `wenlan rules review`. A yes to a change that no longer fits today's rules
+  changes nothing and says so. Who may answer is unchanged: only the person, in the
+  box. Tests
+  `ux_chat_23_each_waiting_change_is_asked_and_answered_on_its_own`,
+  `ux_chat_23_a_yes_must_be_picked_in_the_box`,
+  `ux_chat_23_one_waiting_change_can_be_asked_about_by_its_id`,
+  `ux_chat_23_closing_the_box_asks_nothing_more`,
+  `ux_chat_23_a_change_the_box_cannot_show_is_told_as_waiting`,
+  `ux_chat_23_a_change_that_no_longer_fits_says_so`,
+  `ux_chat_23_what_could_not_be_checked_is_said`,
+  `ux_chat_23_a_yes_that_failed_for_now_says_it_still_waits`,
+  `ux_chat_23_a_waiting_review_is_never_left_out`,
+  `ux_chat_23_a_review_answer_that_failed_for_now_says_so`,
+  `ux_chat_23_a_proposed_change_is_not_counted_as_a_review_too`,
+  `ux_chat_23_tool_sync_off_reads_as_no_skill_waiting`,
+  `ux_chat_23_a_change_that_could_not_be_reached_still_counts`,
+  `ux_chat_23_a_change_answered_meanwhile_is_not_called_waiting`,
+  `ux_chat_23_a_change_the_box_cannot_show_is_listed_without_its_text`,
+  `ux_chat_23_a_skill_the_box_cannot_show_is_listed_without_its_files` and
+  `ux_chat_23_without_the_box_waiting_changes_are_counted`.
+  原文：Qi-Xuan 2026-12-27（"A rule or skill change that is already waiting
+  should be answerable from the chat card, not only at the moment it is
+  proposed."）。
 
 ## The big map
 
