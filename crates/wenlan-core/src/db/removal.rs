@@ -184,6 +184,30 @@ impl MemoryDB {
             .await
     }
 
+    /// How often this memory was put on hold or released at or after `since`:
+    /// each marks the pages written from it, and changes none of its words.
+    pub(crate) async fn holds_changed_since(
+        &self,
+        source_id: &str,
+        since: i64,
+    ) -> Result<i64, WenlanError> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT COUNT(*) FROM memories m, json_each(COALESCE(NULLIF(m.changelog, ''), '[]')) c
+                  WHERE m.source = 'memory' AND m.source_id = ?1 AND m.chunk_index = 0
+                    AND json_extract(c.value, '$.retirement') IN ('hold', 'release')
+                    AND json_extract(c.value, '$.at') >= ?2",
+                libsql::params![source_id, since],
+            )
+            .await
+            .map_err(db_err("holds changed"))?;
+        match rows.next().await.map_err(db_err("holds changed row"))? {
+            Some(row) => row.get(0).map_err(db_err("holds changed count")),
+            None => Ok(0),
+        }
+    }
+
     /// A point `from`'s note held and `to`'s note holds too, once `from`
     /// is undone: a reason that names `from` names `to` instead, without
     /// `from`'s words. Any other reason, and the hold itself, stay.
