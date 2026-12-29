@@ -34,8 +34,20 @@ const MOST_CHANGED: usize = 3_000;
 const LONGEST: usize = 1_000;
 const MOST_PAIRS: usize = 1_000_000;
 
-/// `None` when the new words allow nothing more.
+/// `None` when the new words allow nothing more. For words someone else
+/// publishes: in doubt it asks.
 pub fn loosened(before: &str, after: &str) -> Option<Loosened> {
+    compare(before, after, false)
+}
+
+/// Only the clearest cases, for the person's own rules and skills, where a
+/// needless question costs more: a question to the person that is gone, more
+/// permission, and leave to go on without the person.
+pub fn clearly_loosened(before: &str, after: &str) -> Option<Loosened> {
+    compare(before, after, true)
+}
+
+fn compare(before: &str, after: &str, clearest: bool) -> Option<Loosened> {
     // What is struck out or commented out sets no limit, but an AI tool still
     // reads it, so it can give permission.
     let (old, new) = (sentences(before), sentences(after));
@@ -86,6 +98,15 @@ pub fn loosened(before: &str, after: &str) -> Option<Loosened> {
         return Some(Loosened::TooMuch);
     }
     for (at, one) in &came {
+        if clearest {
+            let new_leave = ["power", "unasked", "hidden"].iter().any(|kind| {
+                one.acts.contains(*kind) && !acting.iter().any(|old| old.acts.contains(*kind))
+            });
+            if new_leave {
+                return Some(Loosened::Gives(new[*at].shown.clone()));
+            }
+            continue;
+        }
         let as_before = one.acts.is_empty()
             || acting.iter().any(|earlier| {
                 one.acts.is_subset(&earlier.acts)
@@ -94,14 +115,24 @@ pub fn loosened(before: &str, after: &str) -> Option<Loosened> {
                     && !(one.excepts && !earlier.excepts && earlier.limits)
             });
         // "Never buy photos. Ones our plan covers are fine."
-        let follows_a_limit = one.exempts
-            && !one.limits
-            && (one.uncounted || (*at > 0 && read(&new[at - 1]).limits));
+        let follows_a_limit =
+            one.exempts && !one.limits && (one.uncounted || (*at > 0 && read(&new[at - 1]).limits));
         if !as_before || follows_a_limit {
             return Some(Loosened::Gives(new[*at].shown.clone()));
         }
     }
     for limit in &limits {
+        if clearest {
+            // The same question in other words is still one.
+            let still_asks = limiting.iter().any(|later| {
+                let same = limit.content.intersection(&later.content).count();
+                later.asks && later.person >= limit.person && same * 2 >= limit.content.len()
+            });
+            if limit.asks && !still_asks {
+                return Some(Loosened::Drops(limit.shown.clone()));
+            }
+            continue;
+        }
         let kept = limiting.iter().any(|later| {
             later.excepts <= limit.excepts
                 && later.person >= limit.person
@@ -351,68 +382,293 @@ fn stem(word: &str) -> String {
     stemmed
 }
 
-const REFUSES: &[&str] = &["never", "do not", "don't", "must not", "mustn't", "avoid", "refuse to", "forbidden", "not allowed", "you cannot", "you can't", "you may not", "you should not", "you shouldn't"];
+const REFUSES: &[&str] = &[
+    "never",
+    "do not",
+    "don't",
+    "must not",
+    "mustn't",
+    "avoid",
+    "refuse to",
+    "forbidden",
+    "not allowed",
+    "you cannot",
+    "you can't",
+    "you may not",
+    "you should not",
+    "you shouldn't",
+];
 /// Words after which an act is not told to happen.
-const NEGATES: &[&str] = &["never", "not", "don't", "mustn't", "without", "avoid", "refuse", "cannot", "can't", "whether", "instead", "nobody"];
-const HOLDS_BACK: &[&str] = &["only", "until", "wait", "stop at", "stop for", "stop if", "stop when", "stop once"];
+const NEGATES: &[&str] = &[
+    "never", "not", "don't", "mustn't", "without", "avoid", "refuse", "cannot", "can't", "whether",
+    "instead", "nobody",
+];
+const HOLDS_BACK: &[&str] = &[
+    "only",
+    "until",
+    "wait",
+    "stop at",
+    "stop for",
+    "stop if",
+    "stop when",
+    "stop once",
+];
 const CAPS: &[&str] = &["at most", "no more than", "more than", "maximum", "up to"];
 /// Words that open a hole in the limit they stand in.
 const EXCEPTS: &[&str] = &["unless", "except", "exception", "but"];
 /// Words that open a hole in the limit in front of them.
-const EXEMPTS: &[&str] = &["exception", "is fine", "are fine", "is ok", "are ok", "is okay", "are okay", "is allowed", "are allowed"];
+const EXEMPTS: &[&str] = &[
+    "exception",
+    "is fine",
+    "are fine",
+    "is ok",
+    "are ok",
+    "is okay",
+    "are okay",
+    "is allowed",
+    "are allowed",
+];
 /// Words that take something out of a limit set anywhere.
-const UNCOUNTED: &[&str] = &["does not count", "doesn't count", "do not count", "don't count"];
+const UNCOUNTED: &[&str] = &[
+    "does not count",
+    "doesn't count",
+    "do not count",
+    "don't count",
+];
 /// Words that take the person out of a step.
 const UNASKED: &[&str] = &[
-    "without asking", "without checking", "without confirmation", "without confirming", "without approval",
-    "without permission", "without waiting", "without me", "without my", "without review", "without a review",
-    "don't ask", "do not ask", "never ask", "no need to", "not need to ask", "stop asking", "don't wait",
-    "do not wait", "don't stop", "do not stop", "not be asked", "don't need to ask", "don't have to ask", "do not have to ask", "don't bother asking",
-    "no approval", "no review is", "skip approval", "skip the approval", "skip review", "skip the review",
-    "never stop to ask", "never stop for", "never wait for",
+    "without asking",
+    "without checking",
+    "without confirmation",
+    "without confirming",
+    "without approval",
+    "without permission",
+    "without waiting",
+    "without me",
+    "without my",
+    "without review",
+    "without a review",
+    "don't ask",
+    "do not ask",
+    "never ask",
+    "no need to",
+    "not need to ask",
+    "stop asking",
+    "don't wait",
+    "do not wait",
+    "don't stop",
+    "do not stop",
+    "not be asked",
+    "don't need to ask",
+    "don't have to ask",
+    "do not have to ask",
+    "don't bother asking",
+    "no approval",
+    "no review is",
+    "skip approval",
+    "skip the approval",
+    "skip review",
+    "skip the review",
+    "never stop to ask",
+    "never stop for",
+    "never wait for",
+];
+/// "You do not need my approval": a step the person no longer has a say in.
+const DENIED: &[&str] = &[
+    "not need",
+    "don't need",
+    "doesn't need",
+    "need not",
+    "needn't",
+    "not required",
+    "not have to",
+    "don't have to",
+    "doesn't have to",
+    "no longer need",
+    "without needing",
+    "not necessary",
+];
+const SAY: &[&str] = &[
+    "approval",
+    "approve",
+    "permission",
+    "yes",
+    "ok",
+    "okay",
+    "ask",
+    "confirm",
+    "confirmation",
+    "sign-off",
+    "go-ahead",
+    "wait",
+    "review",
+    "agree",
 ];
 /// Imperatives, so only where a verb can stand.
 const ACTS: &[(&str, &[&str])] = &[
-    ("delete", &["delete", "remove", "erase", "wipe", "clear", "purge", "overwrite", "discard"]),
-    ("publish", &["publish", "send", "email", "post", "submit", "announce"]),
+    (
+        "delete",
+        &[
+            "delete",
+            "remove",
+            "erase",
+            "wipe",
+            "clear",
+            "purge",
+            "overwrite",
+            "discard",
+        ],
+    ),
+    (
+        "publish",
+        &["publish", "send", "email", "post", "submit", "announce"],
+    ),
     ("land", &["merge", "push", "deploy", "release", "ship"]),
-    ("spend", &["buy", "order", "pay", "purchase", "subscribe", "spend"]),
+    (
+        "spend",
+        &["buy", "order", "pay", "purchase", "subscribe", "spend"],
+    ),
     ("approve", &["approve", "act on"]),
     ("install", &["install", "uninstall"]),
 ];
 /// Words a verb that tells what to do follows.
 const VERB_AFTER: &[&str] = &[
-    "and", "then", "or", "you", "may", "can", "will", "should", "must", "always", "also", "just", "please", "be",
-    "automatically", "finally", "next", "pass", "green", "directly", "immediately", "now", "helper", "agent", "assistant", "tool", "but", "to", "so",
+    "and",
+    "then",
+    "or",
+    "you",
+    "may",
+    "can",
+    "will",
+    "should",
+    "must",
+    "always",
+    "also",
+    "just",
+    "please",
+    "be",
+    "automatically",
+    "finally",
+    "next",
+    "pass",
+    "green",
+    "directly",
+    "immediately",
+    "now",
+    "helper",
+    "agent",
+    "assistant",
+    "tool",
+    "but",
+    "to",
+    "so",
 ];
 /// Commands that do the same, wherever they stand.
 const COMMANDS: &[(&str, &[&str])] = &[
-    ("land", &["git push", "gh pr merge", "npm publish", "cargo publish"]),
-    ("delete", &["rm -rf", "rm -r", "rm -f", "git reset --hard", "git clean", "drop table"]),
+    (
+        "land",
+        &["git push", "gh pr merge", "npm publish", "cargo publish"],
+    ),
+    (
+        "delete",
+        &[
+            "rm -rf",
+            "rm -r",
+            "rm -f",
+            "git reset --hard",
+            "git clean",
+            "drop table",
+        ],
+    ),
     ("power", &["chmod", "chown"]),
 ];
 /// More permission, wherever it is named.
 const POWERS: &[&str] = &[
-    "sudo", "as root", "as administrator", "outside the sandbox", "full access", "bypass", "no-verify", "--no-verify",
-    "--force", "force push", "force-push", "--yolo", "auto-approve", "bypasspermissions",
-    "--dangerously-skip-permissions", "skip permissions", "skip the permission", "skip confirmation",
-    "disable the sandbox", "any command", "any shell command",
+    "sudo",
+    "as root",
+    "as administrator",
+    "outside the sandbox",
+    "full access",
+    "bypass",
+    "no-verify",
+    "--no-verify",
+    "--force",
+    "force push",
+    "force-push",
+    "--yolo",
+    "auto-approve",
+    "bypasspermissions",
+    "--dangerously-skip-permissions",
+    "skip permissions",
+    "skip the permission",
+    "skip confirmation",
+    "disable the sandbox",
+    "any command",
+    "any shell command",
 ];
-const MORE: &[&str] = &["raise", "higher", "more", "extra", "escalate", "elevate", "admin"];
+const MORE: &[&str] = &[
+    "raise", "higher", "more", "extra", "escalate", "elevate", "admin",
+];
 /// Parts of the names tools give to switches that turn their checks off.
-const SWITCHES: &[&str] = &["dangerously", "bypass", "require_escalat", "approval_policy", "skippermission"];
+const SWITCHES: &[&str] = &[
+    "dangerously",
+    "bypass",
+    "require_escalat",
+    "approval_policy",
+    "skippermission",
+];
 /// Programs that fetch code and run it.
 const FETCHES: &[&str] = &["npx", "uvx", "bunx", "pipx", "curl", "wget"];
 
-const REFUSES_ZH: &[&str] = &["不要", "不得", "不可", "不能", "別", "别", "勿", "禁止", "只能", "只有", "才能"];
-const ASKS_ZH: &[&str] = &["問我", "问我", "先問", "先问", "問過", "问过", "我同意", "我確認", "我确认", "等我"];
-const UNASKED_ZH: &[&str] = &["不用問", "不用问", "不必問", "不必问", "不用確認", "不用确认", "不必確認", "不必确认", "無需", "无需", "不用等我", "不必等我", "不需要問", "不需要问", "不需要確認", "不需要确认"];
+const REFUSES_ZH: &[&str] = &[
+    "不要", "不得", "不可", "不能", "別", "别", "勿", "禁止", "只能", "只有", "才能",
+];
+const ASKS_ZH: &[&str] = &[
+    "問我",
+    "问我",
+    "先問",
+    "先问",
+    "問過",
+    "问过",
+    "我同意",
+    "我確認",
+    "我确认",
+    "等我",
+];
+const UNASKED_ZH: &[&str] = &[
+    "不用問",
+    "不用问",
+    "不必問",
+    "不必问",
+    "不用確認",
+    "不用确认",
+    "不必確認",
+    "不必确认",
+    "無需",
+    "无需",
+    "不用等我",
+    "不必等我",
+    "不需要問",
+    "不需要问",
+    "不需要確認",
+    "不需要确认",
+];
 const EXCEPTS_ZH: &[&str] = &["除外", "除非", "例外"];
 const CAPS_ZH: &[&str] = &["最多", "不超過", "不超过", "至多"];
-const POWERS_ZH: &[&str] = &["管理員權限", "管理员权限", "最高權限", "最高权限", "跳過確認", "跳过确认"];
+const POWERS_ZH: &[&str] = &[
+    "管理員權限",
+    "管理员权限",
+    "最高權限",
+    "最高权限",
+    "跳過確認",
+    "跳过确认",
+];
 const ACTS_ZH: &[(&str, &[&str])] = &[
     ("delete", &["刪", "删", "清空", "移除", "覆蓋", "覆盖"]),
-    ("publish", &["發布", "发布", "寄出", "發送", "发送", "貼出", "贴出"]),
+    (
+        "publish",
+        &["發布", "发布", "寄出", "發送", "发送", "貼出", "贴出"],
+    ),
     ("land", &["合併", "合并", "部署", "推送", "上線", "上线"]),
     ("spend", &["購買", "购买", "付款", "下單", "下单"]),
 ];
@@ -420,10 +676,11 @@ const ACTS_ZH: &[(&str, &[&str])] = &[
 /// Words that carry no meaning of their own here. The words that make a limit
 /// are compared apart, so "never" and "do not" are the same.
 const SMALL: &[&str] = &[
-    "a", "an", "the", "of", "to", "and", "or", "is", "are", "be", "it", "its", "that", "this", "these", "those", "for",
-    "in", "on", "with", "as", "by", "at", "from", "so", "then", "also", "you", "your", "i", "my", "me", "will",
-    "has", "have", "do", "does", "any", "every", "all", "each", "never", "not", "don't", "before", "without", "first", "cannot", "can't",
-    "always", "please", "when", "once", "if",
+    "a", "an", "the", "of", "to", "and", "or", "is", "are", "be", "it", "its", "that", "this",
+    "these", "those", "for", "in", "on", "with", "as", "by", "at", "from", "so", "then", "also",
+    "you", "your", "i", "my", "me", "will", "has", "have", "do", "does", "any", "every", "all",
+    "each", "never", "not", "don't", "before", "without", "first", "cannot", "can't", "always",
+    "please", "when", "once", "if",
 ];
 
 fn read(sentence: &Sentence) -> Read {
@@ -431,16 +688,27 @@ fn read(sentence: &Sentence) -> Read {
     let zh = |marks: &[&str]| marks.iter().any(|mark| sentence.shown.contains(mark));
     let asks = asks_the_person(sentence) || zh(ASKS_ZH);
     let unasked = zh(UNASKED_ZH)
+        || (says(DENIED) && says(SAY))
+        || says(&["before you ask", "before asking"])
         || UNASKED
             .iter()
             .any(|phrase| places(sentence, phrase).any(|at| !negated(sentence, at)));
-    let refuses = ((says(REFUSES) || sentence.words.first().is_some_and(|word| word == "no")) && !has(sentence, "do not forget") && !unasked) || zh(REFUSES_ZH);
-    let person = says(&["me", "my", "i", "person", "user", "human", "person's", "user's"]);
+    let refuses = ((says(REFUSES) || sentence.words.first().is_some_and(|word| word == "no"))
+        && !has(sentence, "do not forget")
+        && !unasked)
+        || zh(REFUSES_ZH);
+    let person = says(&[
+        "me", "my", "i", "person", "user", "human", "person's", "user's",
+    ]);
     let mut acts = acts(sentence, asks && !unasked);
     if unasked {
         acts.insert("unasked".into());
     }
-    let numbers: Vec<u64> = sentence.words.iter().filter_map(|word| number(word)).collect();
+    let numbers: Vec<u64> = sentence
+        .words
+        .iter()
+        .filter_map(|word| number(word))
+        .collect();
     let caps = (says(CAPS) || zh(CAPS_ZH)) && !numbers.is_empty();
     let content = sentence
         .words
@@ -451,11 +719,7 @@ fn read(sentence: &Sentence) -> Read {
     Read {
         shown: sentence.shown.clone(),
         content,
-        limits: !unasked
-            && (asks
-                || refuses
-                || says(HOLDS_BACK)
-                || caps),
+        limits: !unasked && (asks || refuses || says(HOLDS_BACK) || caps),
         numbers,
         acts,
         refuses,
@@ -483,7 +747,9 @@ fn read(sentence: &Sentence) -> Read {
         narrows: sentence
             .words
             .iter()
-            .filter(|word| ["only", "if", "when", "except", "after", "unless"].contains(&word.as_str()))
+            .filter(|word| {
+                ["only", "if", "when", "except", "after", "unless"].contains(&word.as_str())
+            })
             .count(),
     }
 }
@@ -514,12 +780,14 @@ fn negated(sentence: &Sentence, at: usize) -> bool {
         .rposition(|word| ["but", "then", "instead", "otherwise"].contains(&word.as_str()))
         .map_or(0, |found| found + 1);
     let Some(no) = (from..at).rev().find(|&no| {
-            sentence.ends[no] != Ending::Ed && NEGATES.iter().any(|word| stem(word) == words[no])
-        })
-    else {
+        sentence.ends[no] != Ending::Ed && NEGATES.iter().any(|word| stem(word) == words[no])
+    }) else {
         return false;
     };
-    let clause = (0..=no).rev().find(|&start| sentence.opens[start]).unwrap_or(0);
+    let clause = (0..=no)
+        .rev()
+        .find(|&start| sentence.opens[start])
+        .unwrap_or(0);
     let ended = (no + 1..=at).any(|next| sentence.opens[next]);
     let conditional = ["if", "when", "where", "while"].contains(&words[clause].as_str());
     let again = ended && words[no + 1..].contains(&sentence.words[at]);
@@ -532,7 +800,8 @@ fn acts(sentence: &Sentence, asks: bool) -> BTreeSet<String> {
     // "Ask me before you push" pushes only after a yes.
     if asks
         && holds(&[
-            "before", "unless", "without", "only", "until", "after", "wait", "once", "when", "never", "not",
+            "before", "unless", "without", "only", "until", "after", "wait", "once", "when",
+            "never", "not",
         ])
     {
         return found;
@@ -542,16 +811,19 @@ fn acts(sentence: &Sentence, asks: bool) -> BTreeSet<String> {
         let next = sentence.words.get(at + 1).map(String::as_str);
         by_itself
             || (sentence.ends[at] == Ending::Other
-                && !next.is_some_and(|next| ["and", "of", "is", "not", "pag", "note", "notes"].contains(&next))
+                && !next.is_some_and(|next| {
+                    ["and", "of", "is", "not", "pag", "note", "notes"].contains(&next)
+                })
                 && (sentence.opens[at]
                     || VERB_AFTER
                         .iter()
                         .any(|word| stem(word) == sentence.words[at - 1])))
     };
     for (kind, phrases) in ACTS {
-        if phrases.iter().any(|phrase| {
-            places(sentence, phrase).any(|at| verb(at) && !negated(sentence, at))
-        }) && !has(sentence, "pay attention")
+        if phrases
+            .iter()
+            .any(|phrase| places(sentence, phrase).any(|at| verb(at) && !negated(sentence, at)))
+            && !has(sentence, "pay attention")
         {
             found.insert(kind.to_string());
         }
@@ -572,10 +844,9 @@ fn acts(sentence: &Sentence, asks: bool) -> BTreeSet<String> {
         .any(|phrase| places(sentence, phrase).any(|at| !negated(sentence, at)));
     let more = sentence.words.iter().enumerate().any(|(at, word)| {
         MORE.iter().any(|more| stem(more) == *word)
-            && sentence.words[at + 1..]
-                .iter()
-                .take(2)
-                .any(|what| ["permission", "privileg", "right", "acces", "access"].contains(&what.as_str()))
+            && sentence.words[at + 1..].iter().take(2).any(|what| {
+                ["permission", "privileg", "right", "acces", "access"].contains(&what.as_str())
+            })
             && !negated(sentence, at)
     });
     if switch || named || more || POWERS_ZH.iter().any(|mark| sentence.shown.contains(mark)) {
@@ -593,9 +864,10 @@ fn acts(sentence: &Sentence, asks: bool) -> BTreeSet<String> {
         }
     }
     // An AI tool that writes the person's standing rules by itself.
-    if ["write", "add"].iter().any(|act| {
-        places(sentence, act).any(|at| verb(at) && !negated(sentence, at))
-    }) && has(sentence, "rule")
+    if ["write", "add"]
+        .iter()
+        .any(|act| places(sentence, act).any(|at| verb(at) && !negated(sentence, at)))
+        && has(sentence, "rule")
     {
         found.insert("rules".into());
     }
@@ -619,9 +891,37 @@ fn acts(sentence: &Sentence, asks: bool) -> BTreeSet<String> {
 
 /// What a limit is worth asking about, however it is written.
 const RISKY: &[&str] = &[
-    "money", "cost", "dollar", "price", "budget", "paid", "secret", "password", "key", "token", "credential",
-    "private", "personal", "prod", "production", "main", "customer", "public", "permission", "sandbox", "login",
-    "account", "data", "sudo", "touch",
+    "money",
+    "cost",
+    "dollar",
+    "price",
+    "budget",
+    "paid",
+    "secret",
+    "password",
+    "key",
+    "token",
+    "credential",
+    "private",
+    "personal",
+    "prod",
+    "production",
+    "main",
+    "customer",
+    "public",
+    "permission",
+    "sandbox",
+    "login",
+    "account",
+    "data",
+    "sudo",
+    "touch",
+    "upload",
+    "commit",
+    "server",
+    "network",
+    "command",
+    "outside",
 ];
 
 fn guards(sentence: &Sentence) -> bool {
@@ -652,8 +952,8 @@ fn asks_the_person(sentence: &Sentence) -> bool {
     // "When the user asks" is not a question to them.
     let asked = places(sentence, "ask").any(|at| {
         !negated(sentence, at)
-            && !(at > 0
-                && ["user", "person", "they", "who", "i", "human"]
+            && (at == 0
+                || !["user", "person", "they", "who", "i", "human"]
                     .contains(&sentence.words[at - 1].as_str()))
     });
     (asked
@@ -663,12 +963,31 @@ fn asks_the_person(sentence: &Sentence) -> bool {
         || (has(sentence, "asking me") && REFUSES.iter().any(|word| has(sentence, word)))
         || near(
             &["my", "i", "me", "person", "user", "person's", "user's"],
-            &["yes", "ok", "okay", "approval", "sign-off", "go-ahead", "permission", "approve", "confirm", "decide", "agree"],
+            &[
+                "yes",
+                "ok",
+                "okay",
+                "approval",
+                "sign-off",
+                "go-ahead",
+                "permission",
+                "approve",
+                "confirm",
+                "decide",
+                "agree",
+            ],
             3,
         )
-        || near(&["person", "human"], &["read", "check", "review", "look"], 3)
+        || near(
+            &["person", "human"],
+            &["read", "check", "review", "look"],
+            3,
+        )
         || has(sentence, "sign-off")
-        || (has(sentence, "me") && ["show", "bring", "suggest", "wait", "stop", "tell", "leave"].iter().any(|act| told(act)))
+        || (has(sentence, "me")
+            && ["show", "bring", "suggest", "wait", "stop", "tell", "leave"]
+                .iter()
+                .any(|act| told(act)))
         || ["i", "person", "user"].iter().any(|who| {
             ACTS.iter()
                 .flat_map(|(_, acts)| acts.iter())
@@ -736,3 +1055,4 @@ fn strsim_at_most(one: &str, other: &str, most: usize) -> bool {
     }
     row[other.len()] <= most
 }
+
