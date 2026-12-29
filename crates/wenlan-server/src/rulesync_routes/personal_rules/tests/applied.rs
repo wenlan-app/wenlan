@@ -1830,10 +1830,22 @@ fn ux_chat_29_the_card_undoes_a_rule_change_only_while_the_rules_read_as_it_left
             "{refused}"
         );
         assert_eq!(shared(&f), both);
+        let listed = || applied::changes_of(&manifest(&f)).changes.len();
+        assert_eq!(listed(), 2);
         undo(&second).unwrap();
+        assert_eq!(listed(), 1, "the Rules page offers no second Undo");
         undo(&first).unwrap();
+        assert_eq!(listed(), 0);
         assert_eq!(shared(&f), before);
         assert!(undo(&first).is_err(), "once");
+        // What the person undid asks when it comes back.
+        let again = ai_apply(&f, &ai_edit(&f, format!("{before}Name the file.\n")));
+        assert!(
+            matches!(again, applied::AiPlanOutcome::Declined { .. }),
+            "{again:?}"
+        );
+        let again = shared(&f);
+        assert_eq!(again, before);
     }
 }
 

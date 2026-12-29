@@ -258,7 +258,15 @@ impl Setup {
                 })
             }
             AiToolUndoRequest::RuleVersion { id } => {
-                self.undo_answered_blocking(id, generated, render).map(Some)
+                // The Rules page lists the same change: one Undo settles both.
+                self.answered_change(id)
+                    .and_then(|listed| match listed {
+                        Some(id) => self
+                            .undo_applied_blocking(&id, generated, render)
+                            .map(|_| ()),
+                        None => self.undo_answered_blocking(id, generated, render),
+                    })
+                    .map(Some)
             }
             AiToolUndoRequest::Skill { code } => {
                 crate::rulesync_registry::undo_saved_skill(self, code, render_skills)
@@ -277,6 +285,25 @@ impl Setup {
             }
             Err(error) => Err(server_error(error)),
         }
+    }
+
+    /// The Rules page's record of the change that made the version `id`,
+    /// while it stands.
+    fn answered_change(&self, id: &str) -> Result<Option<String>> {
+        let manifest = self.load_if_present()?.unwrap_or_else(empty_manifest);
+        let made = read_version(self, &manifest, id)?.summary;
+        if made.answered_via != Some(AnsweredVia::AiTool) {
+            return Ok(None);
+        }
+        Ok(manifest
+            .auto_changes
+            .iter()
+            .find(|change| {
+                change.state == AutoState::Applied
+                    && matches!(&change.target, AutoTarget::AiRules { card, .. }
+                        if made.plan_id.as_ref() == Some(card))
+            })
+            .map(|change| change.id.clone()))
     }
 
     /// The change an AI tool made that still stands under `code`.
