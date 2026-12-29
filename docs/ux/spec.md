@@ -5349,7 +5349,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   plain change an AI tool saved for a skill the person already holds asks
   nothing. A save that reads the same as the skill Wenlan already has, once what a
   person never sees is left out (UX-SKILL-53), changes nothing and asks nothing, and
-  one that already waits goes away. Every save an AI tool makes of one skill is the same item: the
+  one that already waits goes away; another tool's different version still waits.
+  What an AI tool reads of a skill from Wenlan is the text its tools have, also after an
+  edit Wenlan sent on by itself.
+  Every save an AI tool makes of one skill is the same item: the
   newest save replaces the older ones, also the ones stored before this rule,
   so the Skills page, `wenlan skills review`, `wenlan
   rules review` and what an AI tool can list show one item for the skill and

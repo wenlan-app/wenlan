@@ -1273,7 +1273,7 @@ fn flow_waiting_save(
             .get(card)
             .context("this skill proposal is no longer current")?;
         if let Candidate::Agent { files, .. } = &draft.source {
-            if already_saved(setup, &state, card, draft, files)? {
+            if already_saved(setup, &state, draft, files)? {
                 // Nothing to hold back: the card goes away below.
             } else if let Some(hold) = waiting_hold(setup, &state, card, draft, files)? {
                 bail!("{}", hold.sentence());
@@ -1307,14 +1307,18 @@ pub(crate) fn flow_agent_save_where(
         files.clone(),
         draft.web.is_some(),
     );
-    if already_saved(setup, &store.state, card, draft, &files)? {
-        // Older versions beside the newest go with it; a tool's own copy stays.
-        for other in older_saves_beside(&store.state, card) {
-            store.state.parked.remove(&other);
-            store.state.saved.remove(&other);
-        }
+    if already_saved(setup, &store.state, draft, &files)? {
+        // A different version another AI tool saved before waits as it did:
+        // the person did not leave it out.
+        let older = older_saves_beside(&store.state, card);
         store.state.proposals.remove(card);
         store.state.saved.remove(card);
+        store.state.collapse_agent_drafts();
+        for other in older {
+            if let Some(note) = store.state.saved.get_mut(&other) {
+                note.from_parked = false;
+            }
+        }
         store.save()?;
         return Ok(None);
     }
@@ -1469,15 +1473,10 @@ fn older_saves_beside(state: &SkillState, card: &str) -> Vec<String> {
 fn already_saved(
     setup: &Setup,
     state: &SkillState,
-    card: &str,
     draft: &Draft,
     files: &SkillFiles,
 ) -> anyhow::Result<bool> {
     if draft.web.is_some() || state.review_holds.contains_key(&draft.name) {
-        return Ok(false);
-    }
-    // Versions with no save time cannot be ordered: they still ask.
-    if !older_saves_beside(state, card).is_empty() && !state.saved_newest_with_times(card) {
         return Ok(false);
     }
     let kept = state.kept.get(&draft.name);

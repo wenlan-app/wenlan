@@ -317,8 +317,9 @@ pub(super) struct HeldSkill {
     wenlan_owned: bool,
 }
 
-/// Merge the three stores. A name is listed once: the personal setup wins,
-/// then the saved skills, then the registry. A name the registry withholds,
+/// Merge the three stores. A name is listed once: the personal setup wins
+/// (with the text saved for every tool, when there is one), then the saved
+/// skills, then the registry. A name the registry withholds,
 /// or that holds a credential-shaped file in any store, is left out of every
 /// store, since a copy of it may have reached a tool folder.
 #[cfg(test)]
@@ -341,8 +342,9 @@ pub(super) struct ForTeam<'a> {
 }
 
 /// [`held_skills`], and the names left out because a file in some store
-/// looks like a password or key. With `team`, a copy saved in Wenlan wins
-/// over an adopted one, since that is the copy the tools get, and an adopted
+/// looks like a password or key. An adopted skill is read with the text saved
+/// for every tool when there is one, since that is what the tools have. With
+/// `team`, a copy saved in Wenlan wins over an adopted one, and an adopted
 /// skill each tool `wenlan rules share` gives skills to holds is kept for
 /// every tool (see [`in_every_tool`]).
 fn held_and_key_like(
@@ -362,6 +364,13 @@ fn held_and_key_like(
     // Who set each personal and installed skill, by name.
     let mut first_found: BTreeMap<String, SkillSetBy> = BTreeMap::new();
     let mut sources: BTreeMap<String, String> = BTreeMap::new();
+    // An edit sent on to every tool is saved beside the adopted skill, which
+    // keeps its old words: the saved text is the one the tools have.
+    let sent_on: BTreeMap<String, SkillFiles> = saved
+        .iter()
+        .filter(|(_, _, scope, ..)| *scope == HeldSkillScope::Every)
+        .map(|(name, _, _, files, _)| (name.clone(), files.clone()))
+        .collect();
     // A team share reads a saved copy first: it is the copy the tools get.
     let (saved_first, saved_after) = match team {
         Some(_) => (saved, Vec::new()),
@@ -450,7 +459,11 @@ fn held_and_key_like(
                 HeldSkillStore::Personal
             },
             scope,
-            skill.files.clone(),
+            sent_on
+                .get(&name)
+                .filter(|_| adopted_wenlan_copy(skill).is_none())
+                .unwrap_or(&skill.files)
+                .clone(),
             adopted_wenlan_copy(skill).is_some(),
         ));
     }

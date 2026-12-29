@@ -590,12 +590,15 @@ fn ux_skill_50_a_waiting_save_with_the_same_words_goes_away() {
     assert!(pending(&f).is_empty());
 }
 
-/// The newest save says what Wenlan already has: another tool's older version
-/// beside it is dropped with it, as when any newest save goes on.
+/// Another tool's different version waits as before when a later save says only
+/// what Wenlan already has: nobody left it out.
 #[test]
-fn ux_skill_50_an_older_version_does_not_come_up_after_a_save_with_the_same_words() {
+fn ux_skill_50_a_different_version_still_waits_after_a_save_with_the_same_words() {
     let f = held_with_a_wrapped_description();
-    skills::propose_for_test(&f.setup, "cursor", &muse_save("An older idea.\n")).unwrap();
+    let waiting =
+        skills::propose_for_test(&f.setup, "cursor", &muse_save("An older idea.\n")).unwrap();
+    let hold = |f: &Fixture| pending(f)[0].hold.clone();
+    let before = hold(&f);
     let saved = skills::save_skill_on(
         &f.setup,
         skills::Submitter::Agent("codex".into()),
@@ -603,5 +606,7 @@ fn ux_skill_50_an_older_version_does_not_come_up_after_a_save_with_the_same_word
     )
     .unwrap();
     assert!(matches!(saved, SaveSkillResult::Saved { .. }));
-    assert!(pending(&f).is_empty());
+    let [card] = pending(&f).try_into().unwrap();
+    assert_eq!(card.id, waiting.id);
+    assert_eq!(hold(&f), before);
 }
