@@ -552,6 +552,7 @@ export default function PageDetail({
   const basisActions = useBasisActions();
   const codeBasisActions = useCodeBasisActions();
   const [materialGrids] = useState(createMaterialGridStore);
+  const [textFiles] = useState(createMaterialGridStore);
   // "Edit it yourself" on a changed basis: the next save also confirms it. The
   // ref is what the (once-built) autosave writer reads; the state drives the UI.
   const confirmIntentRef = useRef<{ pageId: string; basis: BasisRef } | null>(null);
@@ -3238,8 +3239,8 @@ export default function PageDetail({
   const cardsEditable = !howIWorkPage && page.status === "active" && !exampleWiki && !readModeEditDisabled &&
     (!teamAccess.member || teamAccess.canEdit(page.space));
   const editMaterialCard = (path: string) => {
-    const heading = headingOf(page.content, path);
-    if (editing && heading && editorRef.current?.selectText(heading)) return;
+    const heading = headingOf(page.content, path) ?? `\`${path}\``;
+    if (editing && editorRef.current?.selectText(heading)) return;
     void beginEditing();
   };
   const editFromReading = (event: React.MouseEvent) => {
@@ -3563,6 +3564,7 @@ export default function PageDetail({
           beforeChange={editing ? flushEditor : undefined}
           onOpenCard={openMaterialCard}
           grids={materialGrids}
+          textFiles={textFiles}
           renderCards={(markdown) => <ContentRenderer
             content={markdown}
             variant="detail"
@@ -3803,6 +3805,7 @@ export default function PageDetail({
                   ref={editorRef}
                   pageLayers={editorPageLayers}
                   materialGrids={materialGrids}
+                  textFiles={textFiles}
                   sentenceProposals={editorSentenceProposals}
                   fixNow={!personHere || exampleWiki || page.status !== "active" || autosave.snapshot().readOnly ? null : editorFixNow}
                   pageId={page.id}

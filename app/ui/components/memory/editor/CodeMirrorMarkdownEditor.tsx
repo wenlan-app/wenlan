@@ -703,7 +703,7 @@ export const CodeMirrorMarkdownEditor = forwardRef<
                 outline: "1px solid var(--mem-accent-amber)",
               },
             }),
-            writingPresentation(),
+            writingPresentation(props.textFiles),
             markdownBlocks({
               labels: () => tableLabelsRef.current,
               held: (page) => fixNowBusy(page.state),
@@ -712,7 +712,7 @@ export const CodeMirrorMarkdownEditor = forwardRef<
                 linkCompletion(),
                 wikiLinks(cellReferences(latestLinksRef.current.context)),
                 markdownHighlighting,
-                writingPresentation(),
+                writingPresentation(props.textFiles),
                 markdownBrackets(),
                 compositionHandlers(page),
               ],
