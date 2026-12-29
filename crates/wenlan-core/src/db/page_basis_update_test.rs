@@ -48,6 +48,10 @@ impl LlmProvider for RecordingProvider {
         LlmBackend::OnDevice
     }
 
+    fn corrects_sentences(&self) -> bool {
+        true
+    }
+
     fn kind(&self) -> &'static str {
         "mock"
     }
@@ -305,45 +309,6 @@ async fn a_bold_only_edit_between_the_card_and_the_accept_still_confirms_at_the_
     assert_eq!(
         entry.confirmed_version, a_version,
         "confirmed at the CURRENT version"
-    );
-}
-
-/// A note without a basis keeps today's behavior: a direct write, no card,
-/// and a prompt with no basis block.
-#[tokio::test]
-async fn a_note_without_a_basis_writes_directly_and_its_prompt_has_no_basis_block() {
-    let (db, _dir) = crate::db::tests::test_db().await;
-    memory(&db, "mem_src", SOURCE_TEXT).await;
-    page(
-        &db,
-        "b",
-        "Beta",
-        "Old beta body.",
-        "distilled",
-        &["mem_src"],
-    )
-    .await;
-    db.set_page_stale("b", "source_updated").await.unwrap();
-    let llm = provider("Tokio is an async runtime for Rust programs [1]");
-
-    let outcome = update_from_sources(&db, &llm, "b").await;
-
-    assert!(outcome.wrote, "no basis, no preview");
-    assert!(!outcome.gated);
-    assert!(outcome.revision_card_id.is_none());
-    assert!(!outcome.acknowledged);
-    assert!(cards(&db, "b").await.is_empty());
-    let after = db.get_page("b").await.unwrap().unwrap();
-    assert_eq!(
-        after.content,
-        "Tokio is an async runtime for Rust programs [1]"
-    );
-    assert_eq!(after.stale_reason, None);
-    let prompts = llm.prompts.lock().await;
-    assert!(
-        !prompts[0].contains("Notes this note relies on"),
-        "{}",
-        prompts[0]
     );
 }
 

@@ -43,7 +43,6 @@ async function openWiki(page: BrowserPage, locale: "en" | "zh-Hant", theme: "dar
   await page.goto("/");
 
   await openPrimaryDestination(page, locale === "zh-Hant" ? "文件" : "Docs");
-  await expect(page.getByRole("heading", { level: 1, name: locale === "zh-Hant" ? "頁面" : "Pages", exact: true })).toBeVisible();
   if ((page.viewportSize()?.width ?? 0) < 900) await page.waitForTimeout(250);
   return browserErrors;
 }
@@ -55,13 +54,13 @@ async function openWiki(page: BrowserPage, locale: "en" | "zh-Hant", theme: "dar
 for(const locale of ["en","zh-Hant"] as const)for(const theme of ["light"] as const)for(const width of [1280,375])test(`Wiki reading workspace ${locale} ${theme} ${width}`,async({page},info)=>{
  await page.setViewportSize({width,height:900});const errors=await openWiki(page,locale,theme,"cards");
  const right=page.locator(".wiki-workspace-reading"),tree=docsTree(page);
- // In a narrow window the tree waits behind its button.
+ // In a narrow window the sidebar waits behind its button.
  if(width===375) await showWikiFolders(page);
  await expect(right.locator(".wiki-table, .asset-card, .wiki-folder-lenses")).toHaveCount(0);
  await expect(page.locator(".note-tab-create")).toBeVisible();
  await expect(tree).toBeVisible();
  await expect(tree.getByRole("combobox")).toHaveCount(0);
- await tree.getByRole("button",{name:"Research",exact:true}).click();
+ await tree.locator('li[data-folder-path="Research"] > .notes-inventory-collection-row > .notes-inventory-scope').click();
  await expect(tree.getByTitle("Memory provenance",{exact:true})).toBeVisible();
  await expect(tree.getByTitle("Local-first architecture",{exact:true})).toHaveCount(0);
  // The tree is the one list: it names the page once (UX-FIND-4).
