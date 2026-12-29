@@ -8908,6 +8908,8 @@ mod change_card;
 pub mod message_card;
 #[path = "page_look_tool.rs"]
 mod page_look_tool;
+#[path = "untold_line.rs"]
+mod untold_line;
 pub use page_look_tool::{ReadPageLookParams, SetPageLookParams};
 
 #[path = "thing_map_tool.rs"]
@@ -10651,11 +10653,13 @@ impl WenlanMcpServer {
             )]));
         };
         let items = self.still_true(changes.take()).await;
-        let card = if items.is_empty() {
+        let earlier = self.earlier_changes(&items).await;
+        let mut card = if items.is_empty() {
             crate::updated::UpdatedCard::nothing()
         } else {
             crate::updated::UpdatedCard::of_message(items)
         };
+        card.earlier = earlier;
         let mut result =
             CallToolResult::success(vec![ContentBlock::text(message_card::told(&card))]);
         self.attach_changes(&mut result, card)?;

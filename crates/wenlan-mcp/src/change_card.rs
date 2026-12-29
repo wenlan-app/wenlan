@@ -13,6 +13,7 @@ use wenlan_types::text_change::text_changes;
 use wenlan_types::undo::{ChangedPage, UndoStep};
 
 use super::{held_changes, message_card, url_encode_simple, TransportMode, WenlanMcpServer};
+use crate::card_click::{CARD_UNDO_KEY_META_KEY, EARLIER_UNDO_KEY_META_KEY};
 use crate::client::WenlanError;
 use crate::updated::{attach_card, CardNote, UpdatedCard};
 
@@ -258,19 +259,22 @@ impl WenlanMcpServer {
         card: UpdatedCard,
     ) -> Result<(), McpError> {
         attach_card(result, &card)?;
-        self.offer_undo(result, &card);
+        self.offer_undo(result, CARD_UNDO_KEY_META_KEY, &card.items);
+        if let Some(earlier) = &card.earlier {
+            self.offer_undo(result, EARLIER_UNDO_KEY_META_KEY, &earlier.items);
+        }
         Ok(())
     }
 
     /// Give the card's Undo its key, where a press can reach this server.
-    fn offer_undo(&self, result: &mut CallToolResult, card: &UpdatedCard) {
+    fn offer_undo(&self, result: &mut CallToolResult, meta_key: &str, items: &[UpdatedItem]) {
         if self.transport != TransportMode::Stdio {
             return;
         }
         let mut steps = Vec::new();
         let mut stay = Vec::new();
         let mut why = None;
-        for item in &card.items {
+        for item in items {
             match &item.undo {
                 Some(undo) if undo.fits_the_card() => {
                     steps.push((item.title.clone(), undo.clone()));
@@ -282,7 +286,7 @@ impl WenlanMcpServer {
                 }
             }
         }
-        self.card_links.add_undo(result, steps, stay, why);
+        self.card_links.add_undo(result, meta_key, steps, stay, why);
     }
 
     /// The old and new sentences of the page change that wrote `version`, and

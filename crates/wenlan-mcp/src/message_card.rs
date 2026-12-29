@@ -161,6 +161,16 @@ fn fold(noted: &mut Vec<UpdatedItem>, mut next: UpdatedItem) {
 
 /// What the AI reads: enough to talk about what is left, not the list again.
 pub(super) fn told(card: &UpdatedCard) -> String {
+    let mut said = own_told(card);
+    if card.earlier.is_some() {
+        said.push_str(
+            " The card also has a line for changes made outside this chat. Do not repeat it.",
+        );
+    }
+    said
+}
+
+fn own_told(card: &UpdatedCard) -> String {
     let waiting = card.items.iter().filter(|item| item.waiting).count();
     let refused = card
         .items

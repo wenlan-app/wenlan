@@ -28,7 +28,9 @@ pub struct UntoldChanges {
     /// Newest first.
     pub pages: Vec<UntoldPage>,
     /// Unix seconds: a card that shows this list tells everything up to here.
-    pub until: i64,
+    /// Absent for a chat held to one Space, which tells only what it lists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<i64>,
 }
 
 /// A card was drawn.
@@ -37,7 +39,7 @@ pub struct ToldRequest {
     /// [`UntoldChanges::until`] of the list it showed, if it showed one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until: Option<i64>,
-    /// The changes of its own chat that it showed.
+    /// The changes it showed: of its own chat, and from the list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub codes: Vec<String>,
 }
@@ -57,8 +59,9 @@ pub struct UntoldPage {
     pub added: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<TextChanges>,
-    /// The version these changes left, and the one Undo puts back. Without
-    /// one, taking the change back would take something else too.
+    /// The version these changes left, and the one Undo puts back: 0 for an
+    /// added page, which had none. Without one, taking the change back would
+    /// take something else too.
     pub version: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub back_to: Option<i64>,
@@ -143,9 +146,11 @@ impl Told {
             added,
             text,
             version,
-            back_to: before
-                .filter(|(_, before)| last + 1 == writes.len() && before.text.is_some())
-                .map(|(version, _)| version),
+            back_to: match before {
+                _ if last + 1 != writes.len() => None,
+                Some((version, before)) => before.text.is_some().then_some(version),
+                None => added.then_some(0),
+            },
             persons: writes[from..=last]
                 .iter()
                 .any(|(_, item)| item.person_asked.is_some()),
@@ -288,6 +293,12 @@ mod tests {
             write(AiEdit, 1, "We launch on Monday."),
         ];
         let page = told(5).page("p", "Plan", &history).unwrap();
-        assert!(page.added && page.back_to.is_none() && page.text.is_none());
+        assert!(page.added && page.text.is_none());
+        assert_eq!((page.version, page.back_to), (2, Some(0)));
+        // The person wrote on it since: it stays.
+        let mine = write(PersonEdit, 3, "We launch on Friday, I think.");
+        let history = [mine, history[1].clone()];
+        let page = told(5).page("p", "Plan", &history).unwrap();
+        assert!(page.added && page.back_to.is_none());
     }
 }

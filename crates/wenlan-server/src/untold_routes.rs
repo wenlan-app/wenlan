@@ -101,6 +101,7 @@ pub async fn handle_untold(
         pages.extend(told.page(&now.id, &now.title, &history));
     }
     pages.sort_by_key(|page| std::cmp::Reverse(page.at));
+    let until = matches!(scope, wenlan_core::read_scope::ReadScope::Global).then_some(until);
     Ok(Json(UntoldChanges { pages, until }))
 }
 
