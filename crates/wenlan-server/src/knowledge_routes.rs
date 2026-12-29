@@ -282,7 +282,7 @@ pub async fn handle_link_vault(
             wenlan_core::linked_vault::check_link(
                 &vault,
                 &pages,
-                &wenlan_core::config::data_root(),
+                &wenlan_core::config::own_folders(),
                 &folder,
                 &cfg.linked_vaults,
             )?;

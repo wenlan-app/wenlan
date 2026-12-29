@@ -548,10 +548,10 @@ const OWNER_ONLY_WEB_TOOL_NAMES: &[&str] = &[
 /// then by `read_memory`'s (101),
 /// then by `rename_folder`'s (76) and `delete_folder`'s (140),
 /// then by `page_files`'s (399) and the material card sentence on `write_page` (236),
-/// then by `about_you`'s (599).
+/// then by `about_you`'s (599), less what the start read saved (7).
 /// Tools only the card calls do not count: the model is not shown them.
 #[cfg(test)]
-const DESCRIPTION_BUDGET_CHARS: usize = 26611;
+const DESCRIPTION_BUDGET_CHARS: usize = 26604;
 const QUERY_ONLY_REFUSAL_MESSAGE: &str =
     "This tool is not available in the query-only profile. Allowed tools: brief, recall, get_page_sources, read_space_rules.";
 const WEB_WRITE_REFUSAL_MESSAGE: &str =

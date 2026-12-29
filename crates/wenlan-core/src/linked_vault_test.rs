@@ -649,7 +649,7 @@ fn the_id_line_is_taken_out_exactly() {
 #[test]
 fn a_vault_inside_the_pages_folder_or_around_it_is_refused() {
     let s = setup();
-    let own = s.vault.join("not-here");
+    let own = [s.vault.join("not-here")];
     let inner = s.pages.join("inner");
     std::fs::create_dir_all(&inner).unwrap();
     assert!(check_link(&inner, &s.pages, &own, "inner2", &[]).is_err());
@@ -668,14 +668,15 @@ fn a_vault_inside_the_pages_folder_or_around_it_is_refused() {
 
 /// The page about the person is in Wenlan's own folder (UX-YOU-5).
 #[test]
-fn ux_you_5_wenlans_own_folder_is_never_linked_as_notes() {
+fn ux_you_5_wenlans_own_folders_are_never_linked_as_notes() {
     let s = setup();
-    let own = tempfile::tempdir().unwrap();
-    std::fs::write(own.path().join("USER.md"), "- Lives in Porto\n").unwrap();
-    let inside = own.path().join("linked-vaults");
+    // Two folders, as on an installed Wenlan: `~/.wenlan` and the data one.
+    let (home, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let own = [home.path().to_path_buf(), data.path().to_path_buf()];
+    let inside = data.path().join("linked-vaults");
     std::fs::create_dir_all(&inside).unwrap();
-    for folder in [own.path(), inside.as_path()] {
-        let refused = check_link(folder, &s.pages, own.path(), "x", &[]).unwrap_err();
+    for folder in [home.path(), data.path(), inside.as_path()] {
+        let refused = check_link(folder, &s.pages, &own, "x", &[]).unwrap_err();
         assert!(
             refused
                 .to_string()
@@ -683,6 +684,8 @@ fn ux_you_5_wenlans_own_folder_is_never_linked_as_notes() {
             "{refused}"
         );
     }
+    // What the daemon passes names the folder the page is kept in.
+    assert!(crate::config::own_folders().contains(&crate::config::wenlan_home()));
 }
 
 #[test]
