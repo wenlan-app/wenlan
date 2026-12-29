@@ -543,6 +543,57 @@ async fn ux_hand_12_a_memory_that_does_not_belong_on_the_page_adds_nothing() {
     }
 }
 
+/// A memory put on hold because another contradicts it is not settled: it adds
+/// nothing to a page and changes nothing there. The page says it still waits.
+#[tokio::test]
+async fn ux_mem_7_a_memory_on_hold_adds_nothing_to_a_page() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    put_two_on_the_page(&db).await;
+    for id in ["one", "two"] {
+        db.hold_memory(id, "contradicted", 100).await.unwrap();
+    }
+
+    let checks = refresh(&db, NOTHING).await;
+
+    assert!(!checks.iter().any(|c| c.contains("blue")), "{checks:?}");
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(after.content, BODY);
+    assert!(after.stale_reason.is_some());
+}
+
+/// Once the person says a memory on hold is right, a page written from it is
+/// up to date again: nothing it says changed. Another change still counts.
+#[tokio::test]
+async fn ux_mem_7_a_page_is_current_again_once_a_hold_is_released() {
+    for other_change in [false, true] {
+        let (db, _dir) = test_db().await;
+        page(&db).await;
+        let now = chrono::Utc::now().timestamp();
+        db.hold_memory("old", "contradicted", now).await.unwrap();
+        refresh(&db, NOTHING).await;
+        let held = db.get_page("page_a").await.unwrap().unwrap();
+        assert!(held.stale_reason.is_some());
+
+        assert!(db.release_hold("old").await.unwrap());
+        if other_change {
+            db.test_primary_session()
+                .await
+                .execute(
+                    "UPDATE pages SET sources_updated_count = sources_updated_count + 1",
+                    (),
+                )
+                .await
+                .unwrap();
+        }
+        refresh(&db, NOTHING).await;
+
+        let after = db.get_page("page_a").await.unwrap().unwrap();
+        assert_eq!(after.content, BODY);
+        assert_eq!(after.stale_reason.is_some(), other_change);
+    }
+}
+
 /// What Wenlan added for one says nothing about the next: a passage about
 /// something else would let more of its kind in. Both were put on together.
 #[tokio::test]

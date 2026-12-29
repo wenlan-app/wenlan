@@ -2371,7 +2371,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   memory is not handed out until a traceable source decides it; the person
   can decide it from any AI tool or the terminal by saying which is true,
   and wherever the memory is shown or looked up it says it is on hold and
-  why. A tool merely dropping
+  why. Until then it adds nothing to a page: the page keeps its text and
+  waits. A tool merely dropping
   its note changes nothing (2026-11-21 D10: a copy dropping a line is not a
   decision that it no longer holds).
   原文：brief v3「A corrected or deleted fact can live on and keep spreading」；Astra "Prove stale facts stop spreading before proving more facts spread."（2026-12-10）。

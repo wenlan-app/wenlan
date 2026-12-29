@@ -721,8 +721,10 @@ pub(crate) async fn changed_sources(
         explained |= gained.is_some_and(|edge| edge.linked_at >= compiled);
         let gained = gained.is_some();
         let is_memory = kinds.get(id).is_some_and(|kind| kind == "memory");
+        // On hold, replaced or archived: it adds nothing, and the page waits.
         if is_memory && !db.memory_stands(id).await? {
             gone = true;
+            continue;
         }
         // Put on the page after it was written, and not changed since.
         let joined = !gained
@@ -779,7 +781,16 @@ pub(crate) async fn changed_sources(
         to_add.retain(|source| source.put_on_since);
         only_replaced = to_add.is_empty();
     }
-    let unexplained = !explained && points.is_empty() && !unreadable && !gone;
+    let mut unexplained = !explained && points.is_empty() && !unreadable && !gone;
+    if unexplained {
+        // Put on hold and released since: every change is accounted for, and
+        // none of them changed what a source says.
+        let mut holds = 0;
+        for id in &page.source_memory_ids {
+            holds += db.holds_changed_since(id, compiled).await?;
+        }
+        unexplained = holds != page.sources_updated_count;
+    }
     Ok(ChangedSources {
         unexplained,
         points,
