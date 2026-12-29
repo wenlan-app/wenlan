@@ -571,6 +571,8 @@ jobs:
               - 'crates/*/npm/**'
             relay:
               - 'relay/**'
+              # The relay lets through exactly the tools this file lists.
+              - 'crates/wenlan-mcp/src/tools.rs'
               - 'app/icons/128x128.png'
               - '.github/workflows/ci.yml'
               - 'scripts/ci_test_plan.test.py'
