@@ -924,6 +924,12 @@ fn ux_ask_2_a_conflict_needs_both_sentences_really_there() {
         verdict("The launch is on **April 7**", "the launch  is on March 3"),
         conflict
     );
+    // Cut inside a word, or a word or two that could be anywhere.
+    assert_eq!(
+        verdict("the launch is on Apr", "The launch is on March 3."),
+        Verdict::New
+    );
+    assert_eq!(verdict("the launch is on April 7", "March 3"), Verdict::New);
     // Made up or left out: they only look alike.
     assert_eq!(
         verdict("the launch is on April 7", "The launch is on March 5."),
@@ -935,6 +941,11 @@ fn ux_ask_2_a_conflict_needs_both_sentences_really_there() {
     );
     assert_eq!(verdict("", "The launch is on March 3."), Verdict::New);
     assert_eq!(verdict("the launch is on April 7", "..."), Verdict::New);
+    // A script written without spaces.
+    assert!(says(
+        "\u{4e0a}\u{7dda}\u{65e5}\u{662f}\u{4e09}\u{6708}\u{ff0c}\u{4e0d}\u{6539}",
+        Some("\u{4e0a}\u{7dda}\u{65e5}\u{662f}\u{4e09}\u{6708}")
+    ));
 }
 
 #[test]
@@ -943,22 +954,22 @@ fn explicit_conflict_names_only_a_shown_candidate() {
         kind: CandidateKind::Point,
         id: "point".into(),
         title: "Title".into(),
-        text: "Words".into(),
+        text: "Words that stand here".into(),
     }];
     let items = [MatchItem {
-        memory: "different words",
+        memory: "quite different words",
         candidates: &candidates,
     }];
     assert_eq!(
         parse_match(
-            r#"{"answers":[{"m":"M0","verdict":"conflict","with":"M0K0","memory_says":"different words","listed_says":"Words"}]}"#,
+            r#"{"answers":[{"m":"M0","verdict":"conflict","with":"M0K0","memory_says":"quite different words","listed_says":"Words that stand here"}]}"#,
             &items
         ),
         vec![Verdict::ConflictWith { with: 0 }]
     );
     assert_eq!(
         parse_match(
-            r#"{"answers":[{"m":"M0","verdict":"conflict","with":"M0K1","memory_says":"different words","listed_says":"Words"}]}"#,
+            r#"{"answers":[{"m":"M0","verdict":"conflict","with":"M0K1","memory_says":"quite different words","listed_says":"Words that stand here"}]}"#,
             &items
         ),
         vec![Verdict::New]
