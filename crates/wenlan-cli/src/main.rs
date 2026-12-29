@@ -521,7 +521,11 @@ fn with_tip_instead(mut error: clap::Error, commands: &clap::Command) -> clap::E
     if error.kind() == ErrorKind::ArgumentConflict
         && after_a_title
         && error.get(ContextKind::InvalidSubcommand).is_some()
-        && error.to_string().contains("Usage: wenlan pages")
+        // On Windows the usage names `wenlan.exe`.
+        && error
+            .to_string()
+            .replace("wenlan.exe", "wenlan")
+            .contains("Usage: wenlan pages")
     {
         error.insert(
             ContextKind::Suggested,
