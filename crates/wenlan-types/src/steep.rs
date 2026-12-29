@@ -279,7 +279,7 @@ pub struct SentenceCheck {
 }
 
 /// Why a conversation gets no sentence to check, in fixed words.
-pub const SENTENCE_CHECK_OTHER_READER: &str = "Only a Claude Code or Codex conversation on this computer checks the person's pages. Nothing was changed.";
+pub const SENTENCE_CHECK_OTHER_READER: &str = "Only a Claude Code or Codex conversation on this computer checks the person's pages. Nothing was changed. To bring a waiting page up to date from here, use list, claim and commit instead.";
 
 #[cfg(test)]
 mod tests {
