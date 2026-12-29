@@ -6178,6 +6178,13 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   undone, the earlier one is offered again (the last five), and it says that an earlier change
   is still in the other tools, not that all are the same.
   "See changes" stays unless the wordings say every difference.
+  In the AI tool's chat the same question comes up in its own question box when the
+  person asks what waits (UX-CHAT-23): both wordings, every tool the pick goes to (how many,
+  when their names do not fit), "Use the one in …" for each, "Keep each tool's own" and "Leave it waiting", which is picked
+  beforehand. It is asked there only when the words say every difference, the box shows
+  them whole, the answer writes nothing but that skill's `SKILL.md` and it has Undo;
+  else the chat says that it waits and gives the link. An answer to words that changed
+  since is refused.
   The terminal shows both wordings and the command that uses the other one. After "Keep each tool's own" it asks, and so does an edit made while an
   AI tool's own suggestion for that skill waits. A copy with a file the others lack keeps
   its own card. A copy the
@@ -6192,6 +6199,13 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `ux_skill_53_two_different_edits_of_copies_taken_in_ask`,
   `ux_skill_53_the_person_picks_either_wording_and_can_undo`,
   `ux_skill_53_only_a_tool_that_holds_the_skill_can_be_picked`,
+  `ux_skill_53_the_person_picks_a_wording_in_the_chat_and_can_undo`,
+  `ux_skill_53_the_person_keeps_each_tools_own_in_the_chat`,
+  `ux_skill_53_an_answer_in_the_chat_to_older_words_is_refused`,
+  `ux_skill_53_wordings_that_do_not_say_it_all_wait_in_wenlan`,
+  `ux_skill_53_the_box_asks_which_wording_and_relays_the_pick`,
+  `ux_skill_53_a_wording_the_box_would_cut_waits_in_wenlan`,
+  `ux_skill_53_many_tools_are_counted_so_the_question_fits`,
   `ux_skill_53_a_pick_cut_off_halfway_finishes_with_the_picked_text`,
   `ux_skill_53_an_edit_also_replaces_older_copies_never_taken_in`,
   `ux_skill_53_two_different_edits_of_a_shared_skill_are_one_question`,

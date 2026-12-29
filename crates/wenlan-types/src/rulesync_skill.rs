@@ -438,6 +438,20 @@ pub struct AiToolWaitingSkill {
     pub token: String,
     /// Each added or changed file, whole, before and after.
     pub files: Vec<SkillTextChange>,
+    /// Set when two tools changed the skill differently: the person picks one
+    /// of these, or keeps each tool's own. `files` is empty then.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wordings: Vec<SkillWording>,
+}
+
+/// What the person picked when two tools' copies of a skill differ.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SkillPick {
+    /// The text this tool has now, for every tool that holds the skill.
+    Use { tool: SavedSkillTool },
+    /// Each tool keeps its own text.
+    KeepOwn,
 }
 
 /// One Markdown file of a proposed skill, as it is and as it would be.
@@ -597,6 +611,9 @@ pub struct AiToolSkillAnswerRequest {
     /// skill; left out, it counts as the card's button and is refused.
     #[serde(default)]
     pub source: crate::personal_rules::AiToolAnswerSource,
+    /// Only for a skill listed with `wordings`, which needs one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pick: Option<SkillPick>,
 }
 
 /// An AI tool takes back skills it suggested that still wait for the person

@@ -26,7 +26,7 @@ use wenlan_types::rulesync::{
     AiToolRuleReview, AiToolRuleReviewAnswer, AiToolRuleReviews, PullbackAction, RulesSyncReport,
 };
 use wenlan_types::rulesync_skill::{
-    AiToolSkillAnswerRequest, AiToolWaitingSkill, SaveSkillResult, SkillUndo,
+    AiToolSkillAnswerRequest, AiToolWaitingSkill, SaveSkillResult, SkillPick, SkillUndo,
 };
 
 use super::change_card::CARD_READ_DEADLINE;
@@ -41,6 +41,8 @@ use wenlan_types::receipt::{UpdatedItem, UpdatedKind};
 
 #[path = "rule_change_question.rs"]
 mod rule_change_question;
+#[path = "skill_wording_question.rs"]
+pub(crate) mod skill_wording_question;
 pub(crate) use rule_change_question::change_question;
 #[cfg(test)]
 pub(crate) use rule_change_question::ChangeQuestion;
@@ -162,13 +164,21 @@ const NOT_CHANGED: &str =
      Wenlan app, or in a terminal with `wenlan rules review`.";
 /// The proposed skills, those the question box can't show without files; a daemon from before it
 /// has no such route, and nothing is asked.
-const SKILL_WAITING_PATH: &str = "/api/skills/registry/ai-tool/waiting?with_unshown=true";
+const SKILL_WAITING_PATH: &str =
+    "/api/skills/registry/ai-tool/waiting?with_unshown=true&with_wordings=true";
 const SKILL_ANSWER_PATH: &str = "/api/skills/registry/ai-tool/answer";
 const REVIEW_WAITING_PATH: &str = "/api/rules/review/ai-tool/waiting?tool_edits_only=true";
 const REVIEW_ANSWER_PATH: &str = "/api/rules/review/ai-tool/answer";
 pub(crate) const SKILL_SAVED: &str =
     "Saved: the person said yes in the question box, which only they see, not you. Your AI \
      tools get the skill.";
+const WORDING_USED: &str =
+    "Saved: the person picked this wording in the question box, which only they see, not you. \
+     Every tool that has the skill now has it. Undo is on the Skills screen in Wenlan and in \
+     `wenlan rules review`.";
+const KEPT_OWN: &str =
+    "Answered: the person chose to keep each tool's own wording. Nothing was written, and it is \
+     asked again only when one of them changes.";
 const SKILL_NOT_SAVED: &str =
     "Wenlan could not save the skill, so nothing changed. Answer it on the Rules screen in the Wenlan app, or in a terminal with `wenlan rules review`.";
 
@@ -257,7 +267,7 @@ fn reaches_a_tool(plan: &AiToolWaitingPlan) -> bool {
         || plan.skipped_tools.is_empty()
 }
 
-fn join_names(names: &[String]) -> String {
+pub(super) fn join_names(names: &[String]) -> String {
     match names {
         [] => String::new(),
         [one] => one.clone(),
@@ -417,8 +427,19 @@ fn review_left_waiting(card: &AiToolRuleReview) -> String {
 const LEAVE_IT: &str = "Leave it waiting";
 
 async fn ask_review(peer: &Peer<RoleServer>, card: &AiToolRuleReview) -> Option<PullbackAction> {
+    ask_choice(peer, review_question(card)?, review_choices(card))
+        .await
+        .ok()
+}
+
+/// Ask for one of `choices`. The error is how the box ended without a pick,
+/// `None` when no answer came.
+async fn ask_choice<Pick>(
+    peer: &Peer<RoleServer>,
+    message: String,
+    choices: Vec<(String, Pick)>,
+) -> Result<Pick, Option<HostAnswer>> {
     use rmcp::model::{EnumSchema, PrimitiveSchemaDefinition};
-    let choices = review_choices(card);
     let mut labels: Vec<String> = choices.iter().map(|(label, _)| label.clone()).collect();
     labels.push(LEAVE_IT.into());
     let mut schema = ElicitationSchema::new(BTreeMap::new());
@@ -434,22 +455,33 @@ async fn ask_review(peer: &Peer<RoleServer>, card: &AiToolRuleReview) -> Option<
     schema.required = Some(vec!["choice".into()]);
     let params = ElicitRequestParams::FormElicitationParams {
         meta: None,
-        message: review_question(card)?,
+        message,
         requested_schema: schema,
     };
     let result = peer
         .create_elicitation_with_timeout(params, Some(HOST_PROMPT_TIMEOUT))
         .await
-        .ok()?;
-    if result.action != ElicitationAction::Accept
-        || plan_answer_source(ASK_TOOL_NAME, None, Some(HostAnswer::Accept)).is_err()
-    {
-        return None;
+        .map_err(|error| {
+            tracing::debug!(%error, "The host's prompt gave no answer");
+            None
+        })?;
+    match result.action {
+        ElicitationAction::Accept => {}
+        ElicitationAction::Decline => return Err(Some(HostAnswer::Decline)),
+        _ => return Err(Some(HostAnswer::Cancel)),
     }
-    let choice = result.content.as_ref()?.get("choice")?.as_str()?;
+    if plan_answer_source(ASK_TOOL_NAME, None, Some(HostAnswer::Accept)).is_err() {
+        return Err(Some(HostAnswer::Decline));
+    }
+    let choice = result
+        .content
+        .as_ref()
+        .and_then(|content| content.get("choice")?.as_str());
     choices
         .into_iter()
-        .find_map(|(label, action)| (label == choice).then_some(action))
+        .find_map(|(label, pick)| (Some(label.as_str()) == choice).then_some(pick))
+        // "Leave it waiting", or nothing the box offered.
+        .ok_or(Some(HostAnswer::Decline))
 }
 
 fn text(message: &str) -> CallToolResult {
@@ -634,6 +666,9 @@ fn offer_in_the_box(
 }
 
 fn skill_in_the_box(skill: &AiToolWaitingSkill, opens: &str, form: BoxForm) -> Option<String> {
+    if !skill.wordings.is_empty() {
+        return skill_wording_question::question(skill, opens);
+    }
     let asked = format!("{opens}{}", skill_question(skill)?);
     form.lay_out(&[&asked], "makes this change")
 }
@@ -712,6 +747,8 @@ pub(super) enum Accepted {
     /// The version of the rules it wrote.
     Rules(String),
     Skill(SkillUndo),
+    /// One of two wordings, or each tool's own.
+    Wording(SkillPick, Option<SkillUndo>),
 }
 
 /// How the question box about one waiting change ended.
@@ -978,15 +1015,25 @@ impl WenlanMcpServer {
         let opens = turn.map(Turn::opens).unwrap_or_default();
         let form = self.box_form(peer);
         let question = skill_in_the_box(&skill, &opens, form)?;
-        let answer = form.ask(peer, question).await;
-        let Ok(AnswerSource::HostPrompt) = plan_answer_source(ASK_TOOL_NAME, None, answer) else {
-            return Some(Asked::unanswered(answer));
+        let pick = if skill.wordings.is_empty() {
+            let answer = form.ask(peer, question).await;
+            let Ok(AnswerSource::HostPrompt) = plan_answer_source(ASK_TOOL_NAME, None, answer)
+            else {
+                return Some(Asked::unanswered(answer));
+            };
+            None
+        } else {
+            match ask_choice(peer, question, skill_wording_question::choices(&skill)).await {
+                Ok(pick) => Some(pick),
+                Err(answer) => return Some(Asked::unanswered(answer)),
+            }
         };
         tracing::debug!("Relaying the person's answer to a proposed skill");
         let request = AiToolSkillAnswerRequest {
             id: skill.id,
             token: skill.token,
             source: AiToolAnswerSource::HostPrompt,
+            pick,
         };
         let answered = self
             .client
@@ -998,8 +1045,12 @@ impl WenlanMcpServer {
             )
             .await;
         Some(match answered {
-            Ok(SaveSkillResult::Saved { undo, .. }) => {
-                Asked::Done(SKILL_SAVED, undo.map(Accepted::Skill))
+            Ok(SaveSkillResult::Saved { undo, .. }) => match pick {
+                Some(pick) => Asked::Done(WORDING_USED, Some(Accepted::Wording(pick, undo))),
+                None => Asked::Done(SKILL_SAVED, undo.map(Accepted::Skill)),
+            },
+            Ok(SaveSkillResult::Dismissed { .. }) if pick == Some(SkillPick::KeepOwn) => {
+                Asked::Done(KEPT_OWN, Some(Accepted::Wording(SkillPick::KeepOwn, None)))
             }
             Ok(_) => Asked::Refused(SKILL_NOT_SAVED),
             Err(WenlanError::Api {
@@ -1205,6 +1256,13 @@ impl WenlanMcpServer {
                 Some(AiToolUndoRequest::RuleVersion { id: id.clone() }),
                 &from,
             ),
+            // Nothing was written, so there is nothing to tell on the card.
+            (_, Some(Accepted::Wording(SkillPick::KeepOwn, _))) => Vec::new(),
+            (Waiting::Skill(skill), Some(Accepted::Wording(pick, undo))) => {
+                let mut item = self.accepted_skill_item(skill, undo.clone(), &from);
+                item.text = skill_wording_question::changed(skill, *pick);
+                vec![item]
+            }
             (Waiting::Skill(skill), made) if !told.refused => {
                 let undo = match made {
                     Some(Accepted::Skill(undo)) => Some(undo.clone()),

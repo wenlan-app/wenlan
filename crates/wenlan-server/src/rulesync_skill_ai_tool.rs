@@ -31,12 +31,17 @@
 //!   changed ([`plain_delivery`]): a file shown as new is new in every
 //!   tool's folder.
 //!
+//! A skill two tools changed differently is asked about too
+//! ([`asked_wordings`]), as a pick between the two wordings.
+//!
 //! A no, a closed box or no answer leaves the proposal waiting, as the rule
 //! question does: the AI tool never dismisses it for the person.
 
 use axum::http::HeaderMap;
 use wenlan_types::personal_rules::AiToolAnswerSource;
-use wenlan_types::rulesync_skill::{AiToolSkillAnswerRequest, AiToolWaitingSkill, SkillTextChange};
+use wenlan_types::rulesync_skill::{
+    AiToolSkillAnswerRequest, AiToolWaitingSkill, SkillPick, SkillTextChange,
+};
 
 use super::*;
 use crate::rulesync_routes::personal_rules::ai_tool::{
@@ -51,6 +56,10 @@ use crate::rulesync_routes::personal_rules::ai_tool::{
 pub(crate) struct WaitingQuery {
     #[serde(default)]
     with_unshown: bool,
+    /// Also the skills two tools changed differently. An older `wenlan-mcp`
+    /// would ask yes or no about them.
+    #[serde(default)]
+    with_wordings: bool,
 }
 
 pub(crate) async fn waiting(
@@ -78,6 +87,17 @@ pub(crate) async fn waiting(
             let unshown = unshown_skills(&setup, &listed).map_err(failed_store)?;
             listed.extend(unshown);
         }
+        if query.with_wordings {
+            let differing = skills_that_differ(&setup, refuse_installed_name, |target, skills| {
+                renders.render(target, skills)
+            })
+            .map_err(failed_store)?;
+            listed.extend(
+                differing
+                    .into_iter()
+                    .filter(|skill| query.with_unshown || !skill.wordings.is_empty()),
+            );
+        }
         Ok(listed)
     })
     .await
@@ -100,9 +120,11 @@ pub(crate) async fn answer(
         let renders = CardRenders::new(|renderers: &[&str], skills: &SkillPackages| {
             setup.render_skills_for(&session, renderers, skills)
         });
-        answer_shown(&setup, &request, refuse_installed_name, |target, skills| {
-            renders.render(target, skills)
-        })
+        let render = |target: &str, skills: &SkillPackages| renders.render(target, skills);
+        match request.pick {
+            Some(pick) => answer_wording(&setup, &request, pick, refuse_installed_name, render),
+            None => answer_shown(&setup, &request, refuse_installed_name, render),
+        }
     })
     .await
 }
@@ -151,8 +173,181 @@ pub(crate) fn unshown_skills(
             tools: Vec::new(),
             token: String::new(),
             files: Vec::new(),
+            wordings: Vec::new(),
         })
         .collect())
+}
+
+/// Every skill two tools changed differently, waiting for the person. One the
+/// question box may not ask about has no wordings.
+pub(crate) fn skills_that_differ(
+    setup: &Setup,
+    check_name: fn(&str) -> Result<()>,
+    render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+) -> Result<Vec<AiToolWaitingSkill>> {
+    let _lock = setup.lock()?;
+    let state = SkillStore::open(&setup.data)?.state;
+    let differing = state
+        .proposals
+        .iter()
+        .filter(|(id, draft)| waits_for_a_pick(id, draft));
+    differing
+        .map(|(id, draft)| {
+            // A copy that changed since makes a new question at the next sync.
+            let asked = asked_wordings(setup, id, check_name, &render).unwrap_or_default();
+            Ok(asked.map_or_else(
+                || AiToolWaitingSkill {
+                    id: id.clone(),
+                    name: draft.name.clone(),
+                    new_skill: false,
+                    tools: Vec::new(),
+                    token: String::new(),
+                    files: Vec::new(),
+                    wordings: Vec::new(),
+                },
+                |asked| asked.skill,
+            ))
+        })
+        .collect()
+}
+
+/// Copies of one skill that differ and that Wenlan does not settle by itself.
+fn waits_for_a_pick(id: &str, draft: &Draft) -> bool {
+    draft
+        .twin
+        .as_ref()
+        .is_some_and(|twin| twin.asks || sent::was_refused(id))
+}
+
+pub(crate) struct AskedWordings {
+    skill: AiToolWaitingSkill,
+    /// The delivery preview's token of each wording, by the tool that names it.
+    tokens: BTreeMap<SavedSkillTool, String>,
+}
+
+/// The question about a skill two tools changed differently, or `None` when
+/// the person answers it in Wenlan only: the words do not say every
+/// difference, a pick could not be undone, or it would write more than the
+/// `SKILL.md` each of those tools already has.
+fn asked_wordings(
+    setup: &Setup,
+    id: &str,
+    check_name: fn(&str) -> Result<()>,
+    render: &impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+) -> Result<Option<AskedWordings>> {
+    let store = SkillStore::open(&setup.data)?;
+    let Some(draft) = store.state.proposals.get(id) else {
+        return Ok(None);
+    };
+    if !waits_for_a_pick(id, draft) {
+        return Ok(None);
+    }
+    let enrolled = setup.enrolled_target_ids()?;
+    let shown = store
+        .state
+        .show(setup, id, draft, &enrolled, &HeldSkills::default())?;
+    let Some(twin) = shown.twin.filter(|twin| twin.all_said) else {
+        return Ok(None);
+    };
+    // The card holds more than the wordings: another version waits beside it.
+    if twin.wordings.len() != 2 || !shown.other_versions.is_empty() {
+        return Ok(None);
+    }
+    let mut tokens = BTreeMap::new();
+    let mut tools = BTreeSet::new();
+    for wording in &twin.wordings {
+        let Some(&tool) = wording.tools.first() else {
+            return Ok(None);
+        };
+        let scope = Some(SavedSkillScope::Tool { tool });
+        let mut store = SkillStore::open(&setup.data)?;
+        let Some(told) = sent::picked_text(setup, &store.state, id, scope)? else {
+            return Ok(None);
+        };
+        tools.extend(told.tools_with_it());
+        let prepared =
+            prepare_skill_review(setup, &mut store, id, scope, check_name, render, None)?;
+        if !replaces_only_skill_md(&prepared.preview, &draft.name) {
+            return Ok(None);
+        }
+        tokens.insert(tool, prepared.preview.token);
+    }
+    let skill = AiToolWaitingSkill {
+        id: id.to_owned(),
+        name: draft.name.clone(),
+        new_skill: false,
+        tools: tools
+            .iter()
+            .map(|tool: &SavedSkillTool| tool.display_name().to_owned())
+            .collect(),
+        token: fingerprint(&(&twin.wordings, &tokens))?,
+        files: Vec::new(),
+        wordings: twin.wordings,
+    };
+    Ok(Some(AskedWordings { skill, tokens }))
+}
+
+/// Whether the delivery only puts another text in the `SKILL.md` that each
+/// tool already has.
+fn replaces_only_skill_md(preview: &SkillDeliveryPreview, name: &str) -> bool {
+    let shown = SkillTextChange {
+        path: "SKILL.md".into(),
+        before: "shown".into(),
+        after: "shown".into(),
+    };
+    plain_delivery(preview, 1, name, &[shown])
+        && !preview.files.is_empty()
+        && preview.files.iter().all(|change| change.before.is_some())
+}
+
+/// Give every tool that holds the skill the wording the person picked, or
+/// keep each tool's own, as their answer in Wenlan would.
+pub(crate) fn answer_wording(
+    setup: &Setup,
+    request: &AiToolSkillAnswerRequest,
+    pick: SkillPick,
+    check_name: fn(&str) -> Result<()>,
+    render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+) -> Result<SaveSkillResult, ServerError> {
+    if request.source != AiToolAnswerSource::HostPrompt {
+        return Err(ServerError::ValidationError(ANSWER_IN_WENLAN.into()));
+    }
+    let asked = {
+        let _lock = setup.lock().map_err(failed_store)?;
+        let state = SkillStore::open(&setup.data).map_err(failed_store)?.state;
+        if !state.proposals.contains_key(&request.id) {
+            return Err(ServerError::NotFound(ANSWER_IN_WENLAN.into()));
+        }
+        // A copy changed since, so these are not the words they answered.
+        asked_wordings(setup, &request.id, check_name, &render)
+            .ok()
+            .flatten()
+            .ok_or_else(|| ServerError::Conflict(NOT_SHOWN.into()))?
+    };
+    if asked.skill.token != request.token {
+        return Err(ServerError::Conflict(NOT_SHOWN.into()));
+    }
+    let (action, scope, token) = match pick {
+        SkillPick::KeepOwn => (SkillReviewAction::Dismiss, None, None),
+        SkillPick::Use { tool } => {
+            let Some(token) = asked.tokens.get(&tool) else {
+                return Err(ServerError::ValidationError(ANSWER_IN_WENLAN.into()));
+            };
+            let scope = SavedSkillScope::Tool { tool };
+            (SkillReviewAction::Accept, Some(scope), Some(token.clone()))
+        }
+    };
+    let review = SkillReviewRequest {
+        id: request.id.clone(),
+        action,
+        scope,
+        token,
+    };
+    // It checks the delivery's token again under the lock.
+    let result = review_and_settle(setup, review, check_name, render)?;
+    tracing::info!(skill = %asked.skill.name, "Differing copies were answered in the AI tool");
+    let undo = matches!(result, SaveSkillResult::Saved { .. }).then(|| sent::undo_of(&request.id));
+    Ok(with_undo(result, undo))
 }
 
 /// Accept the proposal the answer names, as the person's own review would,
@@ -302,6 +497,7 @@ fn askable(
             .collect(),
         token: preview.token.clone(),
         files: changes,
+        wordings: Vec::new(),
     };
     Ok(Some((skill, prepared)))
 }
