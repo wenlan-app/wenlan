@@ -548,9 +548,9 @@ and wait for evidence that people need them.
   an AI tool can update it, one whose code changed is offered to the next AI
   tool that steeps, and what belongs on a page that exists is listed
   under "Not written yet" and offered to the next AI tool that steeps. A model
-  that may judge reads each memory against the page before it puts it there or
-  writes anything from it, and leaves it out unless it clearly belongs; what is
-  left out keeps waiting. It has to name a line of the page the memory would
+  that may judge reads each memory that waits to join a page against that page
+  before it writes anything from it, and leaves it out unless it clearly belongs;
+  what is left out keeps waiting. It has to name a line of the page the memory would
   stand next to, and judges by what the page said before such additions, so one
   that slips in does not let in more like it. A newer
   decision that contradicts a sentence is UX-HAND-7's work. The same holds for
