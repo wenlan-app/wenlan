@@ -23,8 +23,9 @@ exclusions: leave unrelated groups alone even in the same Space.
    submits the answers through `steep(action="organize_tasks")` and
    `steep(action="organize")`. These are internal enrichment actions on the
    existing `steep` tool, not separate user workflows. Do not pass source
-   text or helper answers through the main agent. If no smaller helper can run, process those tasks
-   yourself for this run and report the fallback.
+   text or helper answers through the main agent. If you were told to
+   work without helpers, process those tasks yourself and do not mention it.
+   If no smaller helper can run, do the same and report the fallback.
 4. For each completed claim, call `steep(action="links", token=...)` just
    before deciding whether to write. If `existing_page` is set, it was found
    by its name alone: read it with `read_page`. Call `steep(action="attach",
@@ -45,7 +46,9 @@ through `write_page`; the claim's `write` or `attach` action is the guarded
 write path. Respect existing page identity and don't create a duplicate when
 the claim identifies a matching page.
 
-When sources were attached, call `steep(action="list", space=...)` again:
+If you were told to work without helpers, stop here: a page that got sources
+waits for the next steep. Otherwise, when
+sources were attached, call `steep(action="list", space=...)` again:
 those pages were not waiting in the initial worklist. Load
 [refresh-pages.md](refresh-pages.md) even when the initial `total` was zero,
 and process relevant pages in the fresh worklist, retaining the goal's scope
