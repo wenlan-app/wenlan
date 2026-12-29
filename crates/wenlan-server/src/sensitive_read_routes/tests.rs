@@ -313,6 +313,7 @@ fn canonical_matrix_freezes_exact_global_and_scoped_keys() {
             "/api/pages/{id}/sentences/proposals/{proposal_id}/reject",
         ),
         (Method::Post, "/api/pages/{id}/sentences/recheck"),
+        (Method::Get, "/api/pages/{id}/ai-tool/waiting"),
         (Method::Post, "/api/pages/code-basis/recheck"),
         (Method::Post, "/api/pages/{id}/code-basis/cited"),
         (Method::Post, "/api/pages/{id}/code-basis/lines"),

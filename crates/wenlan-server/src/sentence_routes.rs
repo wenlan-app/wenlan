@@ -76,7 +76,7 @@ async fn open_db(state: &Arc<RwLock<ServerState>>) -> Result<Arc<MemoryDB>, Serv
 
 /// The page must be one the caller can see, in its Space and under `grant`,
 /// or it reads as absent. Entity shadow pages have no sentences of their own.
-async fn require_visible_page(
+pub(crate) async fn require_visible_page(
     db: &MemoryDB,
     grant: &TruthGrant,
     header_space: Option<&str>,

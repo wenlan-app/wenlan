@@ -3501,6 +3501,7 @@ async fn handle_refresh_page_inner(
     }
     // A locked page whose write only changes sentences it already has goes
     // to the core gate, which turns each change into a sentence proposal.
+    // One the gate would drop as a rewording waits as one card instead.
     // A write the person asked for waits as one card instead: the Lock
     // holds, and the card is theirs to accept as a whole.
     // An earlier version is put back whole or not at all.
@@ -3509,12 +3510,8 @@ async fn handle_refresh_page_inner(
         && person_asked.is_none()
         && research_write.is_none()
         && existing.review_required
-        && wenlan_core::sentences::locked_write_only_changes_sentences(
-            &db,
-            &existing,
-            &req.content,
-        )
-        .await?;
+        && wenlan_core::sentences::locked_write_is_all_suggestions(&db, &existing, &req.content)
+            .await?;
     if private && requires_review && !lock_proposes {
         let uncited_note = if restored_from.is_none() {
             uncited_links_note(

@@ -754,8 +754,9 @@ and wait for evidence that people need them.
   sentences: it proposes, one sentence at a time, with accept or no under that
   sentence. When you ask for a whole page to be rebuilt and it holds a
   sentence you wrote, edited or accepted, the page stays as it is and the
-  rebuild waits as one card for that page; only you accept it, in the Wenlan
-  app, and an AI write that could not land on your sentences says which ones.
+  rebuild waits as one card for that page; only you accept it, on the page in
+  Wenlan or, right when an AI tool makes the change, in that tool (UX-CHAT-24).
+  An AI write that could not land on your sentences says which ones.
   When a source changes, the automatic update goes sentence by sentence
   instead, on a page you edited too: the AI's own sentences change in place
   and yours stay, with a proposal only when their facts changed. A page that
@@ -766,12 +767,13 @@ and wait for evidence that people need them.
   contradicts are touched (UX-HAND-7). Each page has one Lock switch, off by
   default; there is no "may edit directly" mode. The AI proposes a change to
   your sentence only when the facts changed: a source no longer supports it or
-  it has gone out of date. It never proposes a rewording. When you explicitly
+  it has gone out of date. It never proposes a rewording, except on a page
+  you locked (UX-CHAT-24). When you explicitly
   ask an AI tool to change or remove your sentence, the change lands directly:
   history lists it as asked by you, with your words, and restoring an earlier
   version undoes it. A restore is never refused because sources no longer back
   the old text; those citations are marked as weak. The Lock still holds: a
-  locked page still waits as a card.
+  locked page still waits for your yes.
   A page you set to follow another page is the same standing ask: when that
   page changes, the AI tool brings yours in line, your sentences included,
   and restoring an earlier version undoes it; a locked page waits as a card.
@@ -1378,7 +1380,7 @@ and wait for evidence that people need them.
   `ux_chat_19_declining_a_proposed_change_leaves_it_waiting`,
   `ux_chat_19_without_the_host_box_a_proposed_change_waits_for_wenlan`,
   `ux_chat_19_the_card_button_never_answers_a_proposed_change`,
-  `ux_chat_19_the_sync_question_never_picks_a_proposed_change`,
+  `ux_chat_19_a_yes_to_the_sync_question_never_answers_a_proposed_change`,
   `ux_chat_19_ai_tool_lists_and_applies_a_small_proposed_change`,
   `ux_chat_19_ai_tool_cannot_answer_a_restore_a_conflict_or_a_long_change`,
   `ux_chat_19_a_line_moved_between_headings_is_shown_in_both_places`,

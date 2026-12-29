@@ -17,6 +17,8 @@ pub mod updated;
 pub mod version_check;
 
 #[cfg(test)]
+mod page_ask_tests;
+#[cfg(test)]
 mod rule_answer_tests;
 #[cfg(test)]
 mod updated_tool_tests;

@@ -346,6 +346,22 @@ pub async fn locked_write_only_changes_sentences(
     Ok(norms(landing) == norms(&page.content))
 }
 
+/// Would `new_content` leave the locked page as it is, with every change
+/// waiting as a sentence proposal? What an AI tool writes to a locked page
+/// waits for the person whatever changes, so any other write (a rewording, a
+/// sign outside the sentences) waits as a whole-page card.
+pub async fn locked_write_is_all_suggestions(
+    db: &MemoryDB,
+    page: &Page,
+    new_content: &str,
+) -> Result<bool, WenlanError> {
+    let (plan, _) = sentence_gate(db, page, new_content).await?;
+    let (landing, dropped) = plan.as_ref().map_or((new_content, false), |plan| {
+        (plan.content.as_str(), !plan.dropped.is_empty())
+    });
+    Ok(!dropped && landing.trim_end() == page.content.trim_end())
+}
+
 /// Would a machine write of `new_content` change or drop a sentence that is
 /// the person's (or another member's, or, on a human-owned or locked page,
 /// of unknown origin)? Those are the sentences only the person may have

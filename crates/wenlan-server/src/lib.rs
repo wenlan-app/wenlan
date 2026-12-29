@@ -53,6 +53,7 @@ pub mod onboarding_routes;
 pub mod original_routes;
 pub mod outbox;
 pub mod outbox_routes;
+mod page_ai_tool;
 pub mod page_basis_routes;
 pub mod page_export_routes;
 pub mod page_files_routes;

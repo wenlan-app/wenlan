@@ -66,6 +66,8 @@ pub enum CardNote {
         version: Option<i64>,
         /// Changes to the person's own sentences: waiting for them, dropped.
         held: (usize, usize),
+        /// The person said yes to it in the AI tool's question box.
+        said_yes: bool,
     },
     /// An error that leaves open whether the change was made.
     Unsure,

@@ -1984,3 +1984,102 @@ async fn ux_hand_7_a_corrected_sentence_cites_a_decision_new_to_the_page() {
     let (body, _) = body_with_replaced_sentence(&page, &hash, after, &sources, "april").unwrap();
     assert_eq!(body, "Tea is hot [1]. Launch is in April.");
 }
+
+/// UX-CHAT-24: a yes in the AI tool's question box lands the exact change it
+/// showed, once. A page that changed since is not asked about.
+#[tokio::test]
+async fn ux_chat_24_a_yes_in_the_chat_lands_the_whole_page_change_it_showed_once() {
+    use wenlan_types::page_ask::AiToolPageAbout;
+    let (db, _dir) = test_db().await;
+    let before = page_with_my_line(&db, "p").await;
+    let card = forced_rebuild(&db, "p", REBUILT)
+        .await
+        .revision_card_id
+        .unwrap();
+
+    let [ask] = &crate::page_ask::waiting(&db, "p").await.unwrap()[..] else {
+        panic!("one change waits")
+    };
+    assert_eq!((ask.id.as_str(), ask.title.as_str()), (&*card, "Tokio"));
+    assert_eq!(ask.about, AiToolPageAbout::HoldsYourSentences);
+    assert_eq!(ask.changes.len(), 2, "{ask:?}");
+    // What the card holds, and so what the box shows, is what lands.
+    let staged = db.staged_card_body(&card).await.unwrap().unwrap();
+
+    let accept = async |token: &str| crate::page_ask::accept(&db, "p", &card, token, None).await;
+    assert!(matches!(
+        accept("another").await,
+        Err(WenlanError::Conflict(_))
+    ));
+    assert_eq!(
+        db.get_page("p").await.unwrap().unwrap().content,
+        before.content
+    );
+    assert_eq!(accept(&ask.token).await.unwrap(), 2);
+    let after = db.get_page("p").await.unwrap().unwrap();
+    assert_eq!(after.content, staged);
+    assert!(matches!(
+        accept(&ask.token).await,
+        Err(WenlanError::NotFound(_))
+    ));
+
+    // Locked: the question says so. Then the page moves on.
+    assert!(db.set_page_review_required("p", true).await.unwrap());
+    let grown = format!("{REBUILT} Tokio has timers.");
+    let result = write(&db, "p", &grown, "agent_refresh", Some(after.version)).await;
+    assert!(result.revision_card_id.is_some());
+    let asks = crate::page_ask::waiting(&db, "p").await.unwrap();
+    assert_eq!(asks[0].about, AiToolPageAbout::Locked);
+    let mine = format!("{REBUILT} My own line.");
+    assert!(write(&db, "p", &mine, "manual_edit", None).await.wrote);
+    assert!(crate::page_ask::waiting(&db, "p").await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn ux_chat_24_a_yes_in_the_chat_lands_the_suggestions_on_the_persons_sentences() {
+    use wenlan_types::page_ask::{AiToolPageAbout, SENTENCE_SUGGESTIONS};
+    let (db, _dir) = test_db().await;
+    let before = page_with_my_unsupported_line(&db, "p").await;
+    let mine = crate::authorship::sentence_units(&before.content)[2]
+        .hash
+        .clone();
+    // Two suggestions for one sentence: only the newest can land.
+    for text in ["I prefer neither.", "I prefer the multi-thread runtime."] {
+        let request = SentenceProposeRequest {
+            sentence_hash: mine.clone(),
+            text: text.into(),
+            why: None,
+            reason: Some(WeakReason::Unsupported),
+            expected_version: None,
+        };
+        propose_sentence(&db, "p", &request, "claude-code")
+            .await
+            .unwrap();
+    }
+
+    let [ask] = &crate::page_ask::waiting(&db, "p").await.unwrap()[..] else {
+        panic!("one question for the page")
+    };
+    assert_eq!(ask.about, AiToolPageAbout::YourSentences);
+    let [change] = &ask.changes[..] else {
+        panic!("{ask:?}")
+    };
+    assert_eq!(
+        (change.now.as_deref(), change.new.as_deref()),
+        (
+            Some("I prefer the current-thread runtime."),
+            Some("I prefer the multi-thread runtime.")
+        )
+    );
+    let landed = crate::page_ask::accept(&db, "p", SENTENCE_SUGGESTIONS, &ask.token, None).await;
+    assert_eq!(landed.unwrap(), 1);
+    let after = db.get_page("p").await.unwrap().unwrap();
+    assert!(
+        after
+            .content
+            .ends_with("I prefer the multi-thread runtime."),
+        "{}",
+        after.content
+    );
+    assert!(crate::page_ask::waiting(&db, "p").await.unwrap().is_empty());
+}

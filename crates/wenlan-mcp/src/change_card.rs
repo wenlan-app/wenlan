@@ -222,7 +222,9 @@ impl WenlanMcpServer {
         let (Some(before), Some(version)) = (before, version) else {
             return;
         };
-        if before.version + 1 != version {
+        // With the person's yes one call can write twice: its own part, then
+        // the part they said yes to.
+        if before.version + 1 != version && !(persons && before.version + 2 == version) {
             return;
         }
         item.undo = Some(UndoStep::PageText {
