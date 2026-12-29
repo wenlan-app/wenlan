@@ -2509,7 +2509,8 @@ fn ux_cli_6_setup_starts_wenlan_unless_it_was_turned_off() {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("chmod script");
     }
     // The person's own data folder, in the test's home: a run on another one
-    // starts nothing by itself.
+    // starts nothing by itself. Named outright, because a build for tests has
+    // another default.
     let share = runtime.home.path().join(".local/share");
     let root = share.join("wenlan");
     let output = root.join("logs/wenlan-server.out.log");
@@ -2525,7 +2526,7 @@ fn ux_cli_6_setup_starts_wenlan_unless_it_was_turned_off() {
             .env("XDG_DATA_HOME", &share)
             .env("WENLAN_BIND_ADDR", &address)
             .env("WENLAN_HOST", format!("http://{address}"))
-            .env_remove("WENLAN_DATA_DIR")
+            .env("WENLAN_DATA_DIR", &root)
             .env_remove("WENLAN_NO_AUTOSTART")
             .args(args)
             .assert()
