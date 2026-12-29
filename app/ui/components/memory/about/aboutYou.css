@@ -38,5 +38,6 @@
   outline-offset: 2px;
 }
 
-.about-you .page-draft-notice { margin-top: 16px; }
+/* The load notice only: a save notice has its own frame, which this would show as a strip. */
+.about-you .page-draft-editor-axis > .page-draft-notice { margin-top: 16px; }
 .about-you .page-draft-notice button { white-space: nowrap; }
