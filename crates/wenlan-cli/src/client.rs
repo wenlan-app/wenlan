@@ -42,7 +42,7 @@ pub(crate) const RECENT_PAGES: usize = 100;
 mod lint;
 pub(crate) mod recovery;
 pub use lint::origin_host_from_env;
-pub use recovery::{connect_failure_line, is_another_program, is_connect_failure};
+pub use recovery::{connect_failure_line, is_another_program, is_connect_failure, plain_line};
 
 pub(crate) const DEFAULT_HOST: &str = "http://127.0.0.1:7878";
 
@@ -435,6 +435,13 @@ impl WenlanClient {
                 if !error.is_timeout() {
                     if let Some(another) = recovery::another_program_at(&self.base_url).await {
                         return Err(another.into());
+                    }
+                    if self.is_local() && error.is_request() {
+                        return Err(recovery::StoppedMidway {
+                            // A search is a POST that changes nothing.
+                            reading: what.starts_with("GET ") || what.contains("/search "),
+                        }
+                        .into());
                     }
                 }
                 Err(error).with_context(|| what.to_owned())
@@ -3477,7 +3484,11 @@ pub struct DaemonRefusal {
 
 impl std::fmt::Display for DaemonRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.status.is_client_error() && !self.message.is_empty() {
+        // A full disk or a locked folder is said in Wenlan's own plain
+        // sentence too.
+        let own_sentence = self.status.is_client_error()
+            || wenlan_types::responses::says_what_to_fix(&self.message);
+        if own_sentence && !self.message.is_empty() {
             return write!(f, "{}", self.message);
         }
         write!(f, "Wenlan returned {} for {}", self.status, self.url)?;

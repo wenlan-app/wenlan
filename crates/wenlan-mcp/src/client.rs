@@ -926,6 +926,7 @@ pub(crate) fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
         || wenlan_types::ai_memory_import::is_fixed_refusal(&reason)
         || wenlan_types::about_you::refusal::is_fixed(&reason)
         || reason == wenlan_types::steep::SENTENCE_CHECK_OTHER_READER
+        || wenlan_types::responses::says_what_to_fix(&reason)
     {
         return Some(reason);
     }

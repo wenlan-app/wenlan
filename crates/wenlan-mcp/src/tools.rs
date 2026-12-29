@@ -3620,6 +3620,15 @@ fn tool_error(e: WenlanError, verb: &str) -> CallToolResult {
              The {verb} was NOT done, so nothing was saved. Tell the person to stop that \
              program, then run `wenlan start`; `wenlan status` names the address."
         ),
+        WenlanError::Api {
+            reason: Some(reason),
+            ..
+        } if wenlan_types::responses::says_what_to_fix(reason) => {
+            format!(
+                "{reason} The {verb} may not have completed: check whether it was saved before \
+                 trying again."
+            )
+        }
         WenlanError::Api { status, reason } => {
             // A 4xx is a refusal: the daemon looked at the request and did
             // not do it. Only a server-side failure leaves the outcome open.
@@ -4868,8 +4877,14 @@ impl WenlanMcpServer {
         let client = self.session_client(params.session.as_deref()).await;
         let req = recall_search_request(params);
 
-        let resp: SearchMemoryResponse =
-            try_call!(client.post("/api/memory/search", &req), "search");
+        let resp: SearchMemoryResponse = match client.post("/api/memory/search", &req).await {
+            Ok(resp) => resp,
+            Err(e) => {
+                return Ok(self
+                    .space_read_error(e, "search", req.space.as_deref())
+                    .await)
+            }
+        };
         let caller = self.agent_identity.current();
 
         if self.tool_profile.projects_query_output() {
@@ -16492,12 +16507,14 @@ mod tests {
             }])))
             .mount(&mock)
             .await;
-        Mock::given(wiremock::matchers::path_regex("^/api/(pages|brief)$"))
-            .respond_with(ResponseTemplate::new(422).set_body_json(serde_json::json!({
-                "error": "unknown Space: nosuchspace"
-            })))
-            .mount(&mock)
-            .await;
+        Mock::given(wiremock::matchers::path_regex(
+            "^/api/(pages|brief|memory/search)$",
+        ))
+        .respond_with(ResponseTemplate::new(422).set_body_json(serde_json::json!({
+            "error": "unknown Space: nosuchspace"
+        })))
+        .mount(&mock)
+        .await;
         let args = serde_json::json!({"space": "nosuchspace"});
         for result in [
             server
@@ -16505,6 +16522,14 @@ mod tests {
                 .await,
             server
                 .brief_impl(serde_json::from_value(args).unwrap())
+                .await,
+            server
+                .recall_impl(
+                    serde_json::from_value(
+                        serde_json::json!({"query": "rent", "space": "nosuchspace"}),
+                    )
+                    .unwrap(),
+                )
                 .await,
         ] {
             assert_eq!(

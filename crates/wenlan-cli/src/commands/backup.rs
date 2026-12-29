@@ -72,7 +72,7 @@ pub fn print_status_line() {
     println!("Daily backup: {line}. See them with `wenlan backup`.");
 }
 
-fn day(at: i64) -> String {
+pub(super) fn day(at: i64) -> String {
     chrono::Local
         .timestamp_opt(at, 0)
         .earliest()

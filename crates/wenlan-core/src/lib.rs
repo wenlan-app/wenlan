@@ -42,6 +42,7 @@ pub mod db;
 pub mod decay;
 mod derived_artifact_state;
 pub mod diagrams;
+pub mod disk;
 pub mod document_enrichment;
 #[cfg(test)]
 mod drift_guard;

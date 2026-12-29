@@ -2323,6 +2323,14 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   版面：「感覺版面啥的不夠好看 UI/UX」（2026-11-11 00:24Z）後，選擇卡「1 淡色底一塊」（2026-11-11 00:30Z）：Brief 一塊，筆記用卡片、上方有「筆記」標題；底色選擇卡「C 白底細框」（2026-11-11 01:02Z）。
   與首頁一致：選 A，「首頁和空間的排版要一致，譬如間距和周遭」（2026-11-11）。首頁對齊空間頁：兩頁用同一條 840px 欄、第一行同高（「我以為是對其 space?」，2026-11-11 02:04Z）；區塊小標題、間距與卡片樣式（細框、無陰影、無圖示）和首頁相同。
 
+- **UX-SPACE-4** `shipped` A Space is found whatever capitals its name is typed
+  in, when an AI tool searches, saves, lists pages or reads rules; an exact name
+  still wins. When reading, a name no Space has comes back with the names of your
+  Spaces, except on a connection limited to one Space.
+  Proposed by the agents, not yet confirmed by Qi-Xuan. Tests
+  `ux_space_4_other_capitals_resolve_the_space` and
+  `ux_space_4_a_save_finds_the_space_whatever_its_capitals`.
+
 ## Memories shared across your AI tools
 
 Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
@@ -2475,6 +2483,11 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   One that stops halfway leaves the rest for the next. Test
   `ux_mem_14_a_conversation_reads_the_notes_with_no_background_ai`.
   原文："Even when the automatic sleep off, we still should be able to access both the access to other memory system in another AI agent, right? Why do we need to make it automatic to access the feature?"（2026-12-24 18:02Z）
+- **UX-MEM-15** `shipped` A memory a newer one replaced never waits for the
+  person's yes: the lists of what waits, in the app, the terminal and AI tools,
+  leave it out. The normal list still shows a replaced decision.
+  Proposed by the agents, not yet confirmed by Qi-Xuan. Test
+  `ux_mem_15_a_note_a_newer_one_replaced_does_not_wait_for_a_yes`.
 
 ## Sharing pages with a team
 
@@ -6180,10 +6193,32 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   running. When another program on this computer took Wenlan's address, the
   terminal and the AI tools say that and what to do, never that program's own
   answer, and a capture is kept as it is when Wenlan is off. `wenlan status`
-  names the command that starts a stopped Wenlan. Tests `connect_errors_are_one_plain_line_across_cli_commands`,
+  names the command that starts a stopped Wenlan. When something cannot be
+  saved or started because the disk is full, the terminal and the AI tools say
+  the disk is full and to free some space; when Wenlan may not write in its
+  pages folder, they say that, and `wenlan doctor` names the folder. When
+  Wenlan goes away before it answers a save, the terminal says it may not have
+  been done. A proxy set in the environment never hides a Wenlan that runs
+  here. A command other tools have and
+  Wenlan does not (`update`, `logs`, `save`) names the one that does it.
+  `wenlan sources list` names the connected folders and what is wrong with one
+  that cannot be read.
+  `wenlan status` and `wenlan doctor` say when the settings file is damaged,
+  which file it is, and when search works by exact words only because its model
+  is missing. Tests `connect_errors_are_one_plain_line_across_cli_commands`,
   `ux_cli_4_connect_failure_line_for_each_chain_send_builds`,
   `ux_cli_4_a_bare_or_only_named_transport_error_gets_the_generic_line`,
   `ux_cli_4_an_error_that_is_not_a_connect_failure_keeps_its_chain`,
+  `ux_cli_4_a_proxy_does_not_hide_a_wenlan_that_runs`,
+  `ux_cli_4_only_the_daemons_own_failure_on_a_full_disk_is_about_the_disk`,
+  `ux_cli_4_a_file_that_does_not_fit_names_the_full_disk`,
+  `ux_cli_4_a_pages_folder_that_takes_no_file_is_noticed`,
+  `ux_cli_4_only_a_refused_file_is_about_the_locked_pages_folder`,
+  `ux_cli_4_a_wenlan_that_stops_midway_is_not_a_transport_error`,
+  `ux_cli_4_a_command_wenlan_does_not_have_names_the_one_that_does_it`,
+  `ux_cli_4_a_damaged_settings_file_is_named`,
+  `ux_cli_4_status_says_when_search_has_no_model`,
+  `ux_cli_4_connected_folders_are_listed_with_what_is_wrong`,
   `ux_cli_4_another_program_on_the_port_is_named_and_a_capture_is_kept` and
   `ux_cli_4_a_refusal_from_another_program_is_not_called_wenlans`.
   原文：「要讓體驗簡潔易懂」（2026-11-16 08:23Z）。
@@ -6202,7 +6237,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
 - **UX-CLI-6** `shipped` One command sets Wenlan up. `wenlan setup` (and
   `npx wenlan setup`) writes the settings, connects every AI tool it finds on
   this computer without asking, asks once whether to bring a folder in (Enter
-  skips), and says what to try; the one thing left by hand is restarting the
+  skips; not asked again once a folder is connected, test
+  `ux_cli_6_setup_does_not_ask_for_a_folder_again`), and says what to try; the one thing left by hand is restarting the
   AI tools. A tool that already has Wenlan, through its plugin or an earlier
   run, is left as it is. Running it again keeps a saved key, local model and
   Steep choice; `keys clear`, `models clear` and `steep disable` drop them. Test
@@ -6357,9 +6393,12 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   pages folder yet and no page in the library, the pages check is complete
   and empty and the command exits zero. A missing pages folder with pages in
   the library, or a pages folder the person chose themselves, still reports
-  the check as incomplete.
+  the check as incomplete. A folder connected since Wenlan started, a file left
+  out on purpose and a file waiting for a model are not problems.
   原文：真實環境測試 2026-12（新用戶第一次跑 `wenlan lint`）。
   Tests `ux_cli_13_an_empty_default_pages_report_exits_zero`,
+  `files_left_out_or_waiting_for_a_model_are_not_findings`,
+  `lint_knows_a_folder_added_since_the_start`,
   `missing_default_pages_root_is_a_clean_empty_library`,
   `missing_default_pages_root_with_active_pages_stays_incomplete`,
   `missing_default_pages_root_through_symlink_stays_incomplete` and

@@ -212,8 +212,15 @@ impl MemoryDB {
                 "Space name must not be empty".to_string(),
             ));
         }
+        // The name as the Space has it, whatever capitals the caller used. A
+        // read takes `uncategorized` as no Space, so a save doesn't take it
+        // for a Space "Uncategorized".
+        let registered = match normalized {
+            "uncategorized" => None,
+            _ => self.brief_space_name(normalized).await?,
+        };
         let space = self
-            .get_space_without_private_counts(normalized)
+            .get_space_without_private_counts(registered.as_deref().unwrap_or(normalized))
             .await?
             .ok_or_else(|| {
                 WenlanError::Validation(wenlan_types::save_refusal::space_not_registered(
