@@ -225,7 +225,7 @@ fn squash(text: &str) -> String {
 /// have been typed.
 fn own_words(message: &str) -> String {
     // Codex in an editor puts the open files and the selected text in front.
-    let message = match message.split_once("My request for Codex:") {
+    let message = match message.rsplit_once("My request for Codex:") {
         Some((_, request)) => request,
         None if message.trim_start().starts_with("# Context from my IDE") => "",
         None => message,

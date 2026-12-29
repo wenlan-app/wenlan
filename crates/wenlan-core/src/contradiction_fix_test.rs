@@ -2299,6 +2299,7 @@ async fn ux_ask_1_a_page_others_read_never_changes_what_the_person_wrote() {
     })
     .await;
     assert_eq!(before.content, theirs());
+    assert!(!before.asked.is_empty());
     assert!(!before.asked.contains(TYPED), "{}", before.asked);
     // Shared while the conversation answered.
     let meanwhile = change_theirs(Try {
