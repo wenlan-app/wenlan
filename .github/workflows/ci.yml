@@ -1984,6 +1984,9 @@ jobs:
           CI_TEST_PARTITION: ${{ matrix.partition }}
           M4_REQUIRED: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release-please--branches--') || needs.detect-changes.outputs.macos-m4 == 'true' }}
         run: |
+          # Cargo makes this folder only when it builds, and this job runs tests
+          # built elsewhere. The CLI's init tests keep their projects in it.
+          mkdir -p target/tmp
           python3 scripts/ci_test_plan.py macos-run \
             --plan-json "$CI_TEST_PLAN" \
             --archive-dir "$RUNNER_TEMP/wenlan-macos-nextest-${GITHUB_RUN_ID}" \
