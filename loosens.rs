@@ -1109,6 +1109,8 @@ pub fn limit_line_gone(before: &str, after: &str) -> Option<Loosened> {
             let again = said_now.iter().any(|later| {
                 let same = limit.content.intersection(&later.content).count();
                 same * 2 >= limit.content.len()
+                    && (later.limits || later.asks || !(limit.asks || stops))
+                    && !later.acts.contains("unasked")
             });
             if !again {
                 return Some(Loosened::Drops(one.shown.clone()));
