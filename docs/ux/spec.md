@@ -211,8 +211,8 @@ agents' wording of it): all of a person's AI tools feel like one assistant that
 knows them, wherever they open it, on their computer or on the web. They say
 something once in Muse, open ChatGPT the next day, and it already knows. It is
 not another place to look after. The web versions (claude.ai, chatgpt.com,
-grok.com, Muse) count as much as the tools on the computer, and the points above
-hold for them too. A small real test comes before a big build. Rules:
+grok.com, Muse) count as much as the tools on the computer. A small real test
+comes before a big build. Rules:
 [AI tools on the web](#ai-tools-on-the-web).
 
 ### Our promises in detail
@@ -5832,7 +5832,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
 The goal is in [Product goal](#product-goal), 2026-12-29. Qi-Xuan agreed to the
 goal and the order of work, not yet to a design: how each web tool is connected,
 and what the screens show, is still open. UX-SKILL-36 and UX-SKILL-49 say what
-already works.
+Wenlan's side already does; on 2026-12-29 no real web tool had shown it both ways.
 
 - **UX-CLOUD-1** `planned` An AI tool on the web has the same setup as one on
   the computer: the person's rules, skills and memory reach it, and none of them
@@ -5850,7 +5850,8 @@ already works.
   copy of its own, the two are kept in step and doubles are tidied up. The person
   is asked only when two versions truly disagree. Proposed by the agents, not yet
   confirmed by Qi-Xuan: that means the same line changed on both sides
-  (UX-SKILL-36), and any other difference follows the newest, told once with Undo;
+  (UX-SKILL-36), and any other difference follows the newest, told once with Undo,
+  except where UX-SKILL-10 and UX-SKILL-36 already ask;
   copies with the same words count as one; a copy only the person can change,
   such as a skill they uploaded to claude.ai, is named and left to them.
   Test to write:
