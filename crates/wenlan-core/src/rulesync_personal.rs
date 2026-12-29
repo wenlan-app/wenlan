@@ -13,6 +13,7 @@ use cap_fs_ext::{DirExt as _, MetadataExt as _};
 use cap_std::fs::{Dir, Metadata};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use wenlan_types::personal_rules::refusal;
 use wenlan_types::rulesync::{
     AdoptionChange, AdoptionNewFiles, AdoptionPlan, AdoptionReadWhenNeeded, AdoptionSkill,
     AdoptionSkillOutcome, AdoptionTextDiff, AdoptionTool, KeptInPlace, RulesSetupCode as Code,
@@ -1920,7 +1921,7 @@ pub fn check_read_when_needed_name(name: &str) -> Result<()> {
             && name
                 .bytes()
                 .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'),
-        "A read-when-needed rule name uses only lowercase letters, digits and dashes, up to {READ_WHEN_NEEDED_NAME_MAX} characters."
+        refusal::RULE_NAME
     );
     Ok(())
 }
@@ -1947,7 +1948,7 @@ pub fn read_when_needed_body_from_file(file: &str) -> Result<String> {
     let body = format!("{body}\n");
     ensure!(
         body.len() <= READ_WHEN_NEEDED_BODY_MAX,
-        "The rule text is longer than 64 KiB."
+        refusal::RULE_TOO_LONG
     );
     Ok(body)
 }
@@ -2061,35 +2062,29 @@ impl ReadWhenNeeded {
         let (first, rest) = text.split_once('\n').unwrap_or((text.as_str(), ""));
         let when = first
             .strip_prefix("When:")
-            .context("Start the rule with a `When:` line saying when to read it.")?
+            .context(refusal::RULE_NEEDS_WHEN)?
             .trim();
         ensure!(
             !when.is_empty()
                 && when.chars().count() <= READ_WHEN_NEEDED_WHEN_MAX
                 && !when.chars().any(char::is_control),
-            "The `When:` sentence is one line of at most {READ_WHEN_NEEDED_WHEN_MAX} characters."
+            refusal::RULE_WHEN_LENGTH
         );
         let mut only = BTreeSet::new();
         let mut body = rest;
         if let Some(line) = rest.lines().next().and_then(|l| l.strip_prefix("Only:")) {
             for tool in line.split(',').map(str::trim) {
-                ensure!(
-                    personal_target(tool).is_some(),
-                    "Unknown AI tool `{tool}` on the `Only:` line."
-                );
+                ensure!(personal_target(tool).is_some(), refusal::RULE_ONLY_TOOLS);
                 only.insert(tool.to_owned());
             }
             body = rest.split_once('\n').map_or("", |(_, tail)| tail);
         }
         let body = body.trim_start_matches('\n').trim_end();
-        ensure!(
-            !body.is_empty(),
-            "The rule has no text after the `When:` line."
-        );
+        ensure!(!body.is_empty(), refusal::RULE_NO_BODY);
         let body = format!("{body}\n");
         ensure!(
             body.len() <= READ_WHEN_NEEDED_BODY_MAX,
-            "The rule text is longer than 64 KiB."
+            refusal::RULE_TOO_LONG
         );
         Ok(Self {
             when: when.to_owned(),
@@ -3287,6 +3282,52 @@ mod tests {
                 .iter()
                 .any(|tool| tool.name == "Claude Code" && tool.rule_files == 0));
         }
+    }
+
+    /// Wenlan removed and installed again finds the pointer it wrote last time.
+    /// Taken for the person's rule, it would be written a second time.
+    #[test]
+    fn ux_cli_8_the_pointer_an_earlier_wenlan_left_is_not_brought_in() {
+        let pointer = crate::skill_grow::memory_pointer_section();
+        for (file, own) in [
+            (pointer.clone(), ""),
+            (format!("{pointer}\n{pointer}"), ""),
+            (
+                format!("Prefer tests.\n\n{pointer}\n## After\n\nMine.\n"),
+                "Prefer tests.\n\n## After\n\nMine.\n",
+            ),
+            (
+                format!("Prefer tests.\n\n{pointer}\n    indented\n"),
+                "Prefer tests.\n\n    indented\n",
+            ),
+        ] {
+            let home = tempfile::tempdir().unwrap();
+            fs::create_dir_all(home.path().join(".claude")).unwrap();
+            fs::write(home.path().join(".claude/CLAUDE.md"), &file).unwrap();
+
+            let adoption = discover_adoption(home.path()).unwrap();
+            let brought = format!("{}{}", adoption.shared, adoption.overlays["claudecode"]);
+            assert_eq!(brought, own, "{file}");
+            // The file as it was is still what an undo puts back.
+            let kept = &adoption.files[Path::new(".claude/CLAUDE.md")].before;
+            assert!(matches!(kept, AdoptionEntry::File(bytes) if *bytes == file.as_bytes()));
+        }
+
+        let windows = format!("Prefer tests.\n\n{pointer}\nMine.\n").replace('\n', "\r\n");
+        assert_eq!(
+            crate::skill_grow::without_memory_pointer(&windows),
+            "Prefer tests.\r\n\r\nMine.\r\n"
+        );
+
+        // The same pointer in a file the rules import.
+        let home = tempfile::tempdir().unwrap();
+        fs::create_dir_all(home.path().join(".claude")).unwrap();
+        fs::write(home.path().join(".claude/CLAUDE.md"), "@mine.md\n").unwrap();
+        let mine = format!("Prefer tests.\n\n{pointer}");
+        fs::write(home.path().join(".claude/mine.md"), mine).unwrap();
+        let adoption = discover_adoption(home.path()).unwrap();
+        let brought = format!("{}{}", adoption.shared, adoption.overlays["claudecode"]);
+        assert_eq!(brought, "Prefer tests.\n");
     }
 
     #[test]

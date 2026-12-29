@@ -22,7 +22,7 @@ use wenlan_core::rule_auto::{
 };
 use wenlan_core::rule_evidence::{Evidence, SentenceReads};
 use wenlan_core::rulesync_personal::ReadWhenNeeded;
-use wenlan_types::personal_rules::line_diff;
+use wenlan_types::personal_rules::{line_diff, PersonalRulePlanChange};
 use wenlan_types::rulesync::{
     AppliedChangeFrom, AppliedChangeKind, AppliedChangeLine, AppliedChangeUndone, AppliedChanges,
 };
@@ -80,8 +80,7 @@ impl AutoUpdate {
                 // again". Putting back what was taken out remembers
                 // nothing: the lines are the person's now.
                 if change.op == AutoOp::Add {
-                    manifest.auto_undone.extend(texts);
-                    manifest.auto_undone.extend(memories);
+                    remember_undone(&mut manifest.auto_undone, texts.into_iter().chain(memories));
                 }
             }
         }
@@ -155,9 +154,7 @@ pub(in crate::rulesync_routes) fn attach(
 ) -> Result<()> {
     let _guard = PLANS_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let (mut plans, seen) = load_plans(setup)?;
-    let held = plans
-        .get_mut(plan_id)
-        .context("This plan has expired. Propose the change again.")?;
+    let held = plans.get_mut(plan_id).context(PLAN_GONE)?;
     held.auto = Some(auto);
     save_plans(setup, &plans, &seen)
 }
@@ -996,9 +993,10 @@ pub(crate) enum AiPlanOutcome {
     },
     /// It waits for the person, for this reason (one plain sentence).
     Waits(String),
-    /// The person undid or declined this same change before. It is not put on
-    /// again; the web path refuses it, the local path files it as a card.
-    Declined,
+    /// The person undid or declined this same change (`same_text`) or a line
+    /// of it before. It is not put on again: it waits as a card, except that
+    /// the web path refuses the very same text.
+    Declined { same_text: bool },
 }
 
 impl AiPlanOutcome {
@@ -1027,7 +1025,7 @@ impl AiPlanOutcome {
             Self::Waits(why) => format!(
                 "This waits for the person: {why} They can answer it on the Rules page or with `{command}`."
             ),
-            Self::Declined => format!(
+            Self::Declined { .. } => format!(
                 "This waits for the person: the person undid or declined this same change before. They can answer it on the Rules page or with `{command}`."
             ),
         }
@@ -1054,6 +1052,104 @@ pub(super) fn ai_change_hash(plan: &PersonalRulePlan) -> String {
         digest.update(format!("{:?}\u{0}{}\u{0}", change.layer, change.after));
     }
     hex::encode(digest.finalize())[..16].to_owned()
+}
+
+/// Each line a plan puts in, takes out or moves, one
+/// hash each, so a line the
+/// person undid or declined asks again whatever else changed in the rules
+/// since, or comes with it (the whole text no longer reads the same then).
+/// A reworded line counts as one out and one in: which old line a new one is
+/// paired with depends on the lines around them. A line without words (a
+/// divider, a code fence) says nothing about which change it was.
+fn ai_line_hashes(plan: &PersonalRulePlan) -> BTreeSet<String> {
+    let mut hashes = BTreeSet::new();
+    for change in &plan.changes {
+        let diff = line_diff(&change.before, &change.after);
+        let (was, now): (Vec<_>, Vec<_>) = diff.replaced.iter().cloned().unzip();
+        let put_in = diff.added.iter().chain(&now).map(|line| ('+', line));
+        let taken_out = diff.removed.iter().chain(&was).map(|line| ('-', line));
+        let moved = reordered(&change.before, &change.after);
+        let moved = moved.iter().map(|line| ('~', line));
+        for (way, line) in put_in.chain(taken_out).chain(moved) {
+            if line.chars().any(char::is_alphanumeric) {
+                hashes.insert(short_hash(&(&change.layer, way, line.trim())));
+            }
+        }
+    }
+    hashes
+}
+
+/// The lines both texts have whose order against another such line changed.
+/// Which of two lines "moved" past the other can't be told, so it is both.
+fn reordered(before: &str, after: &str) -> Vec<String> {
+    let lines = |text: &str| -> Vec<String> {
+        let lines = text.lines().map(|line| line.trim().to_owned());
+        lines.filter(|line| !line.is_empty()).collect()
+    };
+    let mut places: BTreeMap<String, std::collections::VecDeque<usize>> = BTreeMap::new();
+    for (at, line) in lines(after).into_iter().enumerate() {
+        places.entry(line).or_default().push_back(at);
+    }
+    let kept: Vec<(String, usize)> = lines(before)
+        .into_iter()
+        .filter_map(|line| {
+            let at = places.get_mut(&line)?.pop_front()?;
+            Some((line, at))
+        })
+        .collect();
+    let mut out: BTreeSet<&String> = BTreeSet::new();
+    let mut furthest = 0;
+    for (line, at) in &kept {
+        if *at < furthest {
+            out.insert(line);
+        }
+        furthest = furthest.max(*at);
+    }
+    let mut nearest = usize::MAX;
+    for (line, at) in kept.iter().rev() {
+        if *at > nearest {
+            out.insert(line);
+        }
+        nearest = nearest.min(*at);
+    }
+    out.into_iter().cloned().collect()
+}
+
+fn short_hash(of: &impl std::fmt::Debug) -> String {
+    hex::encode(Sha256::digest(format!("{of:?}")))[..16].to_owned()
+}
+
+/// The whole text a change leaves, then each line it touches: what is kept of
+/// a change the person undid or declined, and what a new one is checked
+/// against.
+fn ai_memories(plan: &PersonalRulePlan) -> Vec<String> {
+    std::iter::once(ai_change_hash(plan))
+        .chain(ai_line_hashes(plan))
+        .map(|hash| format!("{}{hash}", rule_auto::AI_RULES_MEMORY))
+        .collect()
+}
+
+/// How many of the person's "no"s are kept; saved rules holding far more
+/// (`validate_personal_metadata`) could not be read at all.
+const MOST_REMEMBERED: usize = 15_000;
+
+/// Remember what the person undid or declined. When the list is full, what
+/// is remembered of AI tools' changes makes room, never the rest.
+pub(super) fn remember_undone(
+    undone: &mut BTreeSet<String>,
+    new: impl IntoIterator<Item = String>,
+) {
+    // The whole text comes first, so a change of many thousand lines still
+    // fits, remembered by it.
+    let new: BTreeSet<String> = new.into_iter().take(MOST_REMEMBERED / 3).collect();
+    let mut over = undone.union(&new).count().saturating_sub(MOST_REMEMBERED);
+    undone.retain(|entry| {
+        let goes =
+            over > 0 && entry.starts_with(rule_auto::AI_RULES_MEMORY) && !new.contains(entry);
+        over -= usize::from(goes);
+        !goes
+    });
+    undone.extend(new);
 }
 
 /// The lines a plan put in: new lines and the new side of reworded ones,
@@ -1118,6 +1214,25 @@ fn reaches_more_tools(plan: &PersonalRulePlan) -> bool {
             _ => true,
         }
     })
+}
+
+/// The limit a change takes out of the person's rules, in their words
+/// (UX-ASK-1). All sets of rules are read together: a rule moved between them
+/// is no change.
+fn limit_taken_out(plan: &PersonalRulePlan) -> Option<String> {
+    use wenlan_core::loosens::{limit_line_gone, Loosened};
+    let side = |text: fn(&PersonalRulePlanChange) -> &str| {
+        let all: Vec<&str> = plan.changes.iter().map(text).collect();
+        all.join("\n\n")
+    };
+    match limit_line_gone(&side(|one| &one.before), &side(|one| &one.after))? {
+        Loosened::Drops(line) => Some(
+            line.trim_start_matches(['-', '*', '+', ' '])
+                .trim_end()
+                .into(),
+        ),
+        _ => None,
+    }
 }
 
 /// Whether a layer keeps none of the lines it had: most likely an AI tool that
@@ -1212,8 +1327,9 @@ impl Setup {
     pub(super) fn remember_declined_ai_plan(&self, plan: &PersonalRulePlan) -> Result<()> {
         let _lock = self.lock()?;
         let mut manifest = self.load_if_present()?.unwrap_or_else(empty_manifest);
-        let memory = format!("{}{}", rule_auto::AI_RULES_MEMORY, ai_change_hash(plan));
-        if manifest.auto_undone.insert(memory) {
+        let known = manifest.auto_undone.clone();
+        remember_undone(&mut manifest.auto_undone, ai_memories(plan));
+        if manifest.auto_undone != known {
             self.save(&manifest)?;
         }
         Ok(())
@@ -1284,6 +1400,11 @@ impl Setup {
                 "it may change what other rules apply to.".into(),
             ));
         }
+        if let Some(limit) = limit_taken_out(plan) {
+            return Ok(AiPlanOutcome::Waits(format!(
+                "it takes away a limit, \"{limit}\"."
+            )));
+        }
         if put_in_lines(plan)
             .iter()
             .any(|line| line.chars().any(hidden))
@@ -1295,15 +1416,21 @@ impl Setup {
                 "it adds more lines than Wenlan can undo.".into(),
             ));
         }
-        let memory = format!("{}{}", rule_auto::AI_RULES_MEMORY, ai_change_hash(plan));
+        let memories = ai_memories(plan);
         let _lock = self.lock_quick()?;
         let manifest = self.load_if_present()?.unwrap_or_else(empty_manifest);
-        if manifest.auto_undone.contains(&memory) {
-            return Ok(AiPlanOutcome::Declined);
+        if memories
+            .iter()
+            .any(|memory| manifest.auto_undone.contains(memory))
+        {
+            // The first memory is the whole text (`ai_memories`).
+            return Ok(AiPlanOutcome::Declined {
+                same_text: manifest.auto_undone.contains(&memories[0]),
+            });
         }
         let mut held = find_plan(self, &plan.id, false)?;
         let mut lines: Vec<AutoLine> = changed_lines(plan).into_iter().map(auto_line_of).collect();
-        lines[0].memory_ids = vec![memory];
+        lines[0].memory_ids = memories;
         let id = Uuid::new_v4().simple().to_string();
         held.auto = Some(AutoUpdate {
             by_wenlan: true,
