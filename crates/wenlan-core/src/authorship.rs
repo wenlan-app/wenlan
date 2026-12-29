@@ -636,7 +636,7 @@ fn prose_of(body: &str) -> String {
 }
 
 /// A sentence without its source numbers and the list mark before it.
-fn bare(text: &str) -> String {
+pub(crate) fn bare(text: &str) -> String {
     static MARK: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"^(?:(?:[-*+>]|\d+[.)])\s+|\[[ xX]\]\s+)+").expect("static regex")
     });
