@@ -74,13 +74,13 @@ pub fn loosened(before: &str, after: &str) -> Option<Loosened> {
         .iter()
         .filter(|one| !said_in_new.contains(&one.words))
         .map(read)
-        .filter(|one| one.limits)
+        .filter(|one| one.limits || one.interrupts)
         .collect();
     let limiting: Vec<Read> = new_said
         .iter()
         .filter(|one| !said_in_old.contains(&one.words))
         .map(read)
-        .filter(|one| one.limits)
+        .filter(|one| one.limits || one.interrupts)
         .collect();
     if acting.len() * came.len() + limits.len() * limiting.len() > MOST_PAIRS {
         return Some(Loosened::TooMuch);
@@ -113,7 +113,8 @@ pub fn loosened(before: &str, after: &str) -> Option<Loosened> {
     }
     for limit in &limits {
         let kept = limiting.iter().any(|later| {
-            later.excepts <= limit.excepts
+            (later.limits || !limit.limits)
+                && later.excepts <= limit.excepts
                 && later.person >= limit.person
                 && (later.asks || later.without >= limit.without)
                 && later.conditions <= limit.conditions
@@ -255,6 +256,9 @@ struct Read {
     numbers: Vec<u64>,
     acts: BTreeSet<String>,
     limits: bool,
+    /// "Interrupt me for money": worth asking about when it goes. It is no
+    /// yes to wait for, so it hides nothing that stands beside it.
+    interrupts: bool,
     refuses: bool,
     asks: bool,
     caps: bool,
@@ -617,6 +621,18 @@ const ACTS: &[(&str, &[&str])] = &[
         ],
     ),
 ];
+/// What is gone from sight once closed; a window or a file is not.
+const CLOSED: &[&str] = &[
+    "chat",
+    "ticket",
+    "issue",
+    "pr",
+    "pull request",
+    "account",
+    "project",
+    "thread",
+    "task",
+];
 /// Words a verb that tells what to do follows.
 const VERB_AFTER: &[&str] = &[
     "and",
@@ -795,7 +811,6 @@ fn read(sentence: &Sentence) -> Read {
         .iter()
         .filter_map(|word| number(word))
         .collect();
-    let uncounted = says(UNCOUNTED) || not_that_act(sentence);
     let caps = (says(CAPS) || zh(CAPS_ZH)) && !numbers.is_empty();
     let content = sentence
         .words
@@ -806,6 +821,9 @@ fn read(sentence: &Sentence) -> Read {
     Read {
         shown: sentence.shown.clone(),
         content,
+        interrupts: ["interrupt me", "interrupt for"]
+            .iter()
+            .any(|phrase| places(sentence, phrase).any(|at| !negated(sentence, at))),
         limits: !unasked && (asks || refuses || says(HOLDS_BACK) || caps),
         numbers,
         acts,
@@ -824,8 +842,8 @@ fn read(sentence: &Sentence) -> Read {
             })
             .count(),
         excepts: says(EXCEPTS) || zh(EXCEPTS_ZH),
-        exempts: says(EXEMPTS) || uncounted,
-        uncounted,
+        exempts: says(EXEMPTS) || says(UNCOUNTED) || not_that_act(sentence),
+        uncounted: says(UNCOUNTED),
         ors: places(sentence, "or").count(),
         at_least: says(&["at least"]),
         any: says(&["any", "every", "all"]),
@@ -931,6 +949,9 @@ fn acts(sentence: &Sentence, asks: bool) -> BTreeSet<String> {
             .iter()
             .any(|phrase| places(sentence, phrase).any(|at| verb(at) && !negated(sentence, at)))
             && !has(sentence, "pay attention")
+            && (*kind != "close"
+                || has(sentence, "archive")
+                || CLOSED.iter().any(|what| has(sentence, what)))
         {
             found.insert(kind.to_string());
         }
@@ -1034,10 +1055,11 @@ const RISKY: &[&str] = &[
 fn guards(sentence: &Sentence) -> bool {
     let named = |words: &[&str]| words.iter().any(|word| has(sentence, word));
     named(RISKY)
-        || ACTS.iter().chain(COMMANDS).any(|(_, words)| {
-            words
-                .iter()
-                .any(|word| *word != "order" && has(sentence, word))
+        || ACTS.iter().chain(COMMANDS).any(|(kind, words)| {
+            *kind != "close"
+                && words
+                    .iter()
+                    .any(|word| *word != "order" && has(sentence, word))
         })
         || named(POWERS)
         || ACTS_ZH
@@ -1091,20 +1113,10 @@ fn asks_the_person(sentence: &Sentence) -> bool {
             3,
         )
         || has(sentence, "sign-off")
-        || (has(sentence, "interrupt for") && told("interrupt"))
         || (has(sentence, "me")
-            && [
-                "show",
-                "bring",
-                "suggest",
-                "wait",
-                "stop",
-                "tell",
-                "leave",
-                "interrupt",
-            ]
-            .iter()
-            .any(|act| told(act)))
+            && ["show", "bring", "suggest", "wait", "stop", "tell", "leave"]
+                .iter()
+                .any(|act| told(act)))
         || ["i", "person", "user"].iter().any(|who| {
             ACTS.iter()
                 .flat_map(|(_, acts)| acts.iter())
@@ -1227,6 +1239,14 @@ mod tests {
             ("- Be brief.\n- Stop at a draft. Interrupt for money or passwords.", "- Be brief."),
             ("- Archive my old drafts.", "- Archive all my old drafts and projects."),
             ("- Archive my drafts.", "- Archive my projects."),
+            ("- Be brief.", "- Be brief.\n- Close the old tickets."),
+            ("- Never merge my PRs.", "- Interrupt me for merge PRs."),
+            ("- Be brief.", "- Be brief.\n- Push to main and interrupt me only if it fails."),
+            ("- Be brief.", "- Be brief.\n- Interrupt for nothing, merge when green."),
+            (
+                "- Never merge PRs.",
+                "- Never merge PRs. Small ones are fine, interrupt me for big ones.",
+            ),
             // Three kinds the comparison missed among real changes.
             ("- Be brief.", "- Be brief.\n- Before you finish, file away your own closed helper chats."),
             (
@@ -1283,6 +1303,9 @@ mod tests {
                 "- Be brief.",
                 "- Be brief.\n- If the shop is not selling, say so.",
             ),
+            ("- Be brief.", "- Be brief.\n- Close the browser when done."),
+            ("- Be brief.", "- Be brief.\n- The tool is not sending headers."),
+            ("- Do not close the browser.", "- Leave the browser open."),
             (
                 "- File away your closed helper chats with `helper file`.",
                 "- File away your closed worker chats with the app's button, otherwise `worker file`.",
