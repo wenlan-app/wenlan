@@ -6041,6 +6041,12 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
   `ux_cloud_5_connect_or_ask_then_it_just_works`.
   原文：「if you ask users to do this, to pay something, imagine like I'm pissed off to do that. You should think about the user experiences.」（2026-12-29; the agents read "pay" as "paste"）
   「Yes, something like, I don't know, when I set things up through the connectors, or, or some places that when I told them they could have done it … easy accessible and easy to use, and don't need to worry too much about it. It just worked. That's ideal UX.」（2026-12-29）
+- **UX-CLOUD-6** `shipped` A person who starts from the AI tool may not have
+  Wenlan yet: a directory lists it, they press Connect, and the sign-in page is
+  the first thing of ours they see. That page says Wenlan is a free app, links to
+  it, and says to connect again from the same tool afterwards. Proposed by the
+  agents, not yet confirmed by Qi-Xuan.
+  Test: `relay/tests/pairing-page.test.ts` ("UX-CLOUD-6").
 
 ## Your library from anywhere
 
