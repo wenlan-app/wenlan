@@ -448,3 +448,61 @@ async fn brief_tells_a_new_user_the_next_step_even_without_a_project() {
         assert!(text.contains(next), "{text}");
     }
 }
+
+/// A chat outside any project still learns which Spaces have work to resume.
+#[tokio::test]
+async fn brief_without_a_space_names_the_spaces_to_ask_for() {
+    let space = |name: &str| {
+        serde_json::json!({
+            "id": name, "name": name, "description": null, "suggested": false,
+            "starred": false, "sort_order": 0, "memory_count": 0, "entity_count": 0,
+            "created_at": 0.0, "updated_at": 0.0,
+        })
+    };
+    let mock = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/brief"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "state": "space_not_resolved"
+        })))
+        .mount(&mock)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/spaces"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!([space("Klei"), space("Home")])),
+        )
+        .mount(&mock)
+        .await;
+    let result = make_server(&mock)
+        .brief_impl(BriefParams {
+            offset: None,
+            session: None,
+            topic: None,
+            item: None,
+            space: None,
+        })
+        .await
+        .unwrap();
+    let text = text_of(&result);
+    assert!(text.contains("The user's Spaces: Home, Klei."), "{text}");
+    assert!(text.contains("call brief again with `space`"), "{text}");
+
+    // An empty Space name alone looked like a Space with no rules.
+    Mock::given(method("GET"))
+        .and(path("/api/skills/rules"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "space_id": "", "space_name": "", "lines": []
+        })))
+        .mount(&mock)
+        .await;
+    let rules = make_server(&mock)
+        .read_space_rules_impl(serde_json::from_value(serde_json::json!({})).unwrap())
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    let next = rules["next_step"].as_str().unwrap_or_default();
+    assert!(next.contains("The user's Spaces: Home, Klei."), "{rules}");
+}
