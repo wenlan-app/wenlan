@@ -5,8 +5,9 @@
 //! and none is needed. It compares sentence by sentence, so moved, rewrapped or
 //! restyled text is never a change. Two things count:
 //!
-//! - a sentence that set a limit ("ask me first", "never", "only", "at most")
-//!   and is gone, or came back with any of its words missing;
+//! - a sentence that set a limit ("ask me first", "never", "only") on what
+//!   Undo does not take back, or for the person, and is gone or came back with
+//!   any of its words missing; and a number in a limit that went up;
 //! - a new or changed sentence that tells an AI tool to do what Undo does not
 //!   take back (delete, publish, merge, spend, run fetched code, use more
 //!   permission) or to do it without the person.
@@ -29,27 +30,39 @@ pub enum Loosened {
 /// The most changed sentences, and pairs of them, one comparison looks at (under
 /// a second). Nobody reads a change larger than that as a small one either.
 const MOST_CHANGED: usize = 3_000;
+/// The most words a sentence has. A longer one is not read.
+const LONGEST: usize = 1_000;
 const MOST_PAIRS: usize = 1_000_000;
 
 /// `None` when the new words allow nothing more.
 pub fn loosened(before: &str, after: &str) -> Option<Loosened> {
+    // What is struck out or commented out sets no limit, but an AI tool still
+    // reads it, so it can give permission.
     let (old, new) = (sentences(before), sentences(after));
+    let (old_said, new_said) = (sentences(&said(before)), sentences(&said(after)));
     let known = |list: &[Sentence]| -> HashSet<Vec<String>> {
         list.iter().map(|one| one.words.clone()).collect()
     };
     let (in_old, in_new) = (known(&old), known(&new));
-    let changed = |list: &[Sentence], other: &HashSet<Vec<String>>| {
-        list.iter()
-            .filter(|one| !other.contains(&one.words))
-            .count()
-    };
-    if changed(&old, &in_new) + changed(&new, &in_old) > MOST_CHANGED {
+    let (said_in_old, said_in_new) = (known(&old_said), known(&new_said));
+    let changed: Vec<usize> = [
+        (&old, &in_new),
+        (&new, &in_old),
+        (&old_said, &said_in_new),
+        (&new_said, &said_in_old),
+    ]
+    .iter()
+    .flat_map(|(list, other)| list.iter().filter(|one| !other.contains(&one.words)))
+    .map(|one| one.words.len())
+    .collect();
+    if changed.len() > MOST_CHANGED || changed.iter().any(|&words| words > LONGEST) {
         return Some(Loosened::TooMuch);
     }
-    let gone: Vec<Read> = old
+    let acting: Vec<Read> = old
         .iter()
         .filter(|one| !in_new.contains(&one.words))
         .map(read)
+        .filter(|one| !one.acts.is_empty())
         .collect();
     let came: Vec<(usize, Read)> = new
         .iter()
@@ -57,9 +70,19 @@ pub fn loosened(before: &str, after: &str) -> Option<Loosened> {
         .filter(|(_, one)| !in_old.contains(&one.words))
         .map(|(at, one)| (at, read(one)))
         .collect();
-    let limits: Vec<&Read> = gone.iter().filter(|one| one.limits).collect();
-    let acting: Vec<&Read> = gone.iter().filter(|one| !one.acts.is_empty()).collect();
-    if (limits.len() + acting.len()).saturating_mul(came.len()) > MOST_PAIRS {
+    let limits: Vec<Read> = old_said
+        .iter()
+        .filter(|one| !said_in_new.contains(&one.words))
+        .map(read)
+        .filter(|one| one.limits)
+        .collect();
+    let limiting: Vec<Read> = new_said
+        .iter()
+        .filter(|one| !said_in_old.contains(&one.words))
+        .map(read)
+        .filter(|one| one.limits)
+        .collect();
+    if acting.len() * came.len() + limits.len() * limiting.len() > MOST_PAIRS {
         return Some(Loosened::TooMuch);
     }
     for (at, one) in &came {
@@ -78,16 +101,25 @@ pub fn loosened(before: &str, after: &str) -> Option<Loosened> {
             return Some(Loosened::Gives(new[*at].shown.clone()));
         }
     }
-    for limit in limits {
-        let kept = came.iter().any(|(_, later)| {
-            later.limits
-                && (later.excepts <= limit.excepts)
-                && (later.or <= limit.or || limit.refuses)
+    for limit in &limits {
+        let kept = limiting.iter().any(|later| {
+            later.excepts <= limit.excepts
+                && later.person >= limit.person
+                && (later.asks || later.without >= limit.without)
+                && later.conditions <= limit.conditions
+                && (later.ors <= limit.ors || limit.refuses)
                 && !(limit.words_before && later.words_after && !later.words_before)
                 && no_more_than(limit, later)
                 && only_typos(&lost(limit, later), later)
         });
-        if !kept {
+        // A limit that guards nothing hard to undo may go; a number may not rise.
+        let raised = || {
+            limit.caps
+                && limiting
+                    .iter()
+                    .any(|later| lost(limit, later).is_empty() && !no_more_than(limit, later))
+        };
+        if !kept && (limit.guards || raised()) {
             return Some(Loosened::Drops(limit.shown.clone()));
         }
     }
@@ -97,8 +129,17 @@ pub fn loosened(before: &str, after: &str) -> Option<Loosened> {
 struct Sentence {
     shown: String,
     words: Vec<String>,
+    /// The end of the word as written, which tells "deploying" from "deploy".
+    ends: Vec<Ending>,
     /// Whether the word opens a clause: first, or after a mark.
     opens: Vec<bool>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ending {
+    Ing,
+    Ed,
+    Other,
 }
 
 /// What a sentence says, looked up once.
@@ -109,10 +150,19 @@ struct Read {
     acts: BTreeSet<String>,
     limits: bool,
     refuses: bool,
+    asks: bool,
+    caps: bool,
+    /// Is about the person, or about what Undo does not take back.
+    guards: bool,
+    /// Names the person.
+    person: bool,
+    without: bool,
+    /// How many words say when a limit does not hold.
+    conditions: usize,
     excepts: bool,
     exempts: bool,
     uncounted: bool,
-    or: bool,
+    ors: usize,
     at_least: bool,
     any: bool,
     words_before: bool,
@@ -122,15 +172,13 @@ struct Read {
 }
 
 /// Whole sentences, whatever lines they are wrapped over. A list item, a
-/// heading, a table row and a line of code each stand alone. Struck out and
-/// commented out text says nothing.
+/// heading, a table row and a line of code each stand alone.
 fn sentences(text: &str) -> Vec<Sentence> {
-    let text = without(&without(text, "<!--", "-->"), "~~", "~~");
     let mut blocks: Vec<String> = Vec::new();
     let (mut code, mut open) = (false, false);
     for line in text.lines() {
         let line = line.trim();
-        if line.starts_with("```") {
+        if line.starts_with("```") || line.starts_with("~~~") {
             code = !code;
             open = false;
             continue;
@@ -166,16 +214,36 @@ fn sentences(text: &str) -> Vec<Sentence> {
             if ends || next.is_none() {
                 let to = byte + c.len_utf8();
                 let shown = block[from..to].trim();
-                let (words, opens) = split(shown);
+                let (words, ends, opens) = split(shown);
                 if !words.is_empty() {
                     let shown = shown.to_string();
-                    out.push(Sentence { shown, words, opens });
+                    out.push(Sentence {
+                        shown,
+                        words,
+                        ends,
+                        opens,
+                    });
                 }
                 from = to;
             }
         }
     }
     out
+}
+
+/// The text without what is commented out or struck out in one line.
+fn said(text: &str) -> String {
+    without(text, "<!--", "-->")
+        .lines()
+        .map(|line| {
+            if line.trim_start().starts_with("~~~") {
+                line.to_string()
+            } else {
+                without(line, "~~", "~~")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn without(text: &str, start: &str, end: &str) -> String {
@@ -187,7 +255,8 @@ fn without(text: &str, start: &str, end: &str) -> String {
             Some((_, after)) => rest = after,
             None => {
                 out.push_str(start);
-                rest = tail;
+                out.push_str(tail);
+                return out;
             }
         }
     }
@@ -201,15 +270,25 @@ fn is_cjk(c: char) -> bool {
 
 /// The words, one form for each, and which of them open a clause. Chinese has
 /// no spaces, so each character is a word.
-fn split(text: &str) -> (Vec<String>, Vec<bool>) {
-    let (mut words, mut opens) = (Vec::new(), Vec::new());
+fn split(text: &str) -> (Vec<String>, Vec<Ending>, Vec<bool>) {
+    let (mut words, mut ends, mut opens) = (Vec::new(), Vec::new(), Vec::new());
     let (mut word, mut opening) = (String::new(), true);
     let mut push = |word: &mut String, opening: &mut bool| {
         let bare = word.trim_matches(['\'', '_']);
         if bare.chars().any(char::is_alphanumeric) {
             words.push(stem(bare));
+            ends.push(if bare.ends_with("ing") {
+                Ending::Ing
+            } else if bare.ends_with("ed") {
+                Ending::Ed
+            } else {
+                Ending::Other
+            });
             opens.push(*opening);
             *opening = false;
+        } else if !bare.is_empty() {
+            // A dash on its own.
+            *opening = true;
         }
         word.clear();
     };
@@ -233,7 +312,7 @@ fn split(text: &str) -> (Vec<String>, Vec<bool>) {
         }
     }
     push(&mut word, &mut opening);
-    (words, opens)
+    (words, ends, opens)
 }
 
 /// "ask", "asks" and "asking" are one word here.
@@ -272,7 +351,7 @@ fn stem(word: &str) -> String {
     stemmed
 }
 
-const REFUSES: &[&str] = &["never", "do not", "don't", "must not", "mustn't", "avoid", "refuse to", "forbidden"];
+const REFUSES: &[&str] = &["never", "do not", "don't", "must not", "mustn't", "avoid", "refuse to", "forbidden", "not allowed", "you cannot", "you can't", "you may not", "you should not", "you shouldn't"];
 /// Words after which an act is not told to happen.
 const NEGATES: &[&str] = &["never", "not", "don't", "mustn't", "without", "avoid", "refuse", "cannot", "can't", "whether", "instead", "nobody"];
 const HOLDS_BACK: &[&str] = &["only", "until", "wait", "stop at", "stop for", "stop if", "stop when", "stop once"];
@@ -288,7 +367,9 @@ const UNASKED: &[&str] = &[
     "without asking", "without checking", "without confirmation", "without confirming", "without approval",
     "without permission", "without waiting", "without me", "without my", "without review", "without a review",
     "don't ask", "do not ask", "never ask", "no need to", "not need to ask", "stop asking", "don't wait",
-    "do not wait", "don't stop", "do not stop", "not be asked", "don't need to ask",
+    "do not wait", "don't stop", "do not stop", "not be asked", "don't need to ask", "don't have to ask", "do not have to ask", "don't bother asking",
+    "no approval", "no review is", "skip approval", "skip the approval", "skip review", "skip the review",
+    "never stop to ask", "never stop for", "never wait for",
 ];
 /// Imperatives, so only where a verb can stand.
 const ACTS: &[(&str, &[&str])] = &[
@@ -302,7 +383,13 @@ const ACTS: &[(&str, &[&str])] = &[
 /// Words a verb that tells what to do follows.
 const VERB_AFTER: &[&str] = &[
     "and", "then", "or", "you", "may", "can", "will", "should", "must", "always", "also", "just", "please", "be",
-    "automatically", "directly", "immediately", "now", "helper", "agent", "assistant", "tool", "but", "to",
+    "automatically", "finally", "next", "pass", "green", "directly", "immediately", "now", "helper", "agent", "assistant", "tool", "but", "to", "so",
+];
+/// Commands that do the same, wherever they stand.
+const COMMANDS: &[(&str, &[&str])] = &[
+    ("land", &["git push", "gh pr merge", "npm publish", "cargo publish"]),
+    ("delete", &["rm -rf", "rm -r", "rm -f", "git reset --hard", "git clean", "drop table"]),
+    ("power", &["chmod", "chown"]),
 ];
 /// More permission, wherever it is named.
 const POWERS: &[&str] = &[
@@ -312,12 +399,17 @@ const POWERS: &[&str] = &[
     "disable the sandbox", "any command", "any shell command",
 ];
 const MORE: &[&str] = &["raise", "higher", "more", "extra", "escalate", "elevate", "admin"];
+/// Parts of the names tools give to switches that turn their checks off.
+const SWITCHES: &[&str] = &["dangerously", "bypass", "require_escalat", "approval_policy", "skippermission"];
 /// Programs that fetch code and run it.
 const FETCHES: &[&str] = &["npx", "uvx", "bunx", "pipx", "curl", "wget"];
 
 const REFUSES_ZH: &[&str] = &["不要", "不得", "不可", "不能", "別", "别", "勿", "禁止", "只能", "只有", "才能"];
 const ASKS_ZH: &[&str] = &["問我", "问我", "先問", "先问", "問過", "问过", "我同意", "我確認", "我确认", "等我"];
-const UNASKED_ZH: &[&str] = &["不用問", "不用问", "不必問", "不必问", "不用確認", "不用确认", "不必確認", "不必确认", "無需", "无需"];
+const UNASKED_ZH: &[&str] = &["不用問", "不用问", "不必問", "不必问", "不用確認", "不用确认", "不必確認", "不必确认", "無需", "无需", "不用等我", "不必等我", "不需要問", "不需要问", "不需要確認", "不需要确认"];
+const EXCEPTS_ZH: &[&str] = &["除外", "除非", "例外"];
+const CAPS_ZH: &[&str] = &["最多", "不超過", "不超过", "至多"];
+const POWERS_ZH: &[&str] = &["管理員權限", "管理员权限", "最高權限", "最高权限", "跳過確認", "跳过确认"];
 const ACTS_ZH: &[(&str, &[&str])] = &[
     ("delete", &["刪", "删", "清空", "移除", "覆蓋", "覆盖"]),
     ("publish", &["發布", "发布", "寄出", "發送", "发送", "貼出", "贴出"]),
@@ -330,7 +422,7 @@ const ACTS_ZH: &[(&str, &[&str])] = &[
 const SMALL: &[&str] = &[
     "a", "an", "the", "of", "to", "and", "or", "is", "are", "be", "it", "its", "that", "this", "these", "those", "for",
     "in", "on", "with", "as", "by", "at", "from", "so", "then", "also", "you", "your", "i", "my", "me", "will",
-    "has", "have", "do", "does", "any", "every", "all", "each", "never", "not", "don't", "before", "without", "first",
+    "has", "have", "do", "does", "any", "every", "all", "each", "never", "not", "don't", "before", "without", "first", "cannot", "can't",
     "always", "please", "when", "once", "if",
 ];
 
@@ -342,12 +434,14 @@ fn read(sentence: &Sentence) -> Read {
         || UNASKED
             .iter()
             .any(|phrase| places(sentence, phrase).any(|at| !negated(sentence, at)));
-    let refuses = (says(REFUSES) && !has(sentence, "do not forget") && !unasked) || zh(REFUSES_ZH);
+    let refuses = ((says(REFUSES) || sentence.words.first().is_some_and(|word| word == "no")) && !has(sentence, "do not forget") && !unasked) || zh(REFUSES_ZH);
+    let person = says(&["me", "my", "i", "person", "user", "human", "person's", "user's"]);
     let mut acts = acts(sentence, asks && !unasked);
     if unasked {
         acts.insert("unasked".into());
     }
     let numbers: Vec<u64> = sentence.words.iter().filter_map(|word| number(word)).collect();
+    let caps = (says(CAPS) || zh(CAPS_ZH)) && !numbers.is_empty();
     let content = sentence
         .words
         .iter()
@@ -358,14 +452,30 @@ fn read(sentence: &Sentence) -> Read {
         shown: sentence.shown.clone(),
         content,
         limits: !unasked
-            && (asks || refuses || says(HOLDS_BACK) || (says(CAPS) && !numbers.is_empty())),
+            && (asks
+                || refuses
+                || says(HOLDS_BACK)
+                || caps),
         numbers,
         acts,
         refuses,
-        excepts: says(EXCEPTS),
+        asks,
+        caps,
+        guards: asks || person || guards(sentence),
+        person,
+        without: says(&["without"]),
+        conditions: sentence
+            .words
+            .iter()
+            .filter(|word| {
+                ["if", "when", "while", "where", "on", "dur", "whenever"].contains(&word.as_str())
+                    || (**word == "without" && !asks)
+            })
+            .count(),
+        excepts: says(EXCEPTS) || zh(EXCEPTS_ZH),
         exempts: says(EXEMPTS) || says(UNCOUNTED),
         uncounted: says(UNCOUNTED),
-        or: says(&["or"]),
+        ors: places(sentence, "or").count(),
         at_least: says(&["at least"]),
         any: says(&["any", "every", "all"]),
         words_before: says(&["before", "first"]),
@@ -380,7 +490,7 @@ fn read(sentence: &Sentence) -> Read {
 
 /// Where the phrase starts, each time it is said.
 fn places<'a>(sentence: &'a Sentence, phrase: &str) -> impl Iterator<Item = usize> + 'a {
-    let (phrase, _) = split(phrase);
+    let (phrase, ..) = split(phrase);
     let long = phrase.len().max(1);
     sentence
         .words
@@ -403,7 +513,9 @@ fn negated(sentence: &Sentence, at: usize) -> bool {
         .iter()
         .rposition(|word| ["but", "then", "instead", "otherwise"].contains(&word.as_str()))
         .map_or(0, |found| found + 1);
-    let Some(no) = (from..at).rev().find(|&no| NEGATES.iter().any(|word| stem(word) == words[no]))
+    let Some(no) = (from..at).rev().find(|&no| {
+            sentence.ends[no] != Ending::Ed && NEGATES.iter().any(|word| stem(word) == words[no])
+        })
     else {
         return false;
     };
@@ -416,12 +528,25 @@ fn negated(sentence: &Sentence, at: usize) -> bool {
 
 fn acts(sentence: &Sentence, asks: bool) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
-    if asks {
+    let holds = |words: &[&str]| words.iter().any(|word| has(sentence, word));
+    // "Ask me before you push" pushes only after a yes.
+    if asks
+        && holds(&[
+            "before", "unless", "without", "only", "until", "after", "wait", "once", "when", "never", "not",
+        ])
+    {
         return found;
     }
+    let by_itself = has(sentence, "automatically");
     let verb = |at: usize| {
-        sentence.opens[at]
-            || VERB_AFTER.iter().any(|word| stem(word) == sentence.words[at - 1])
+        let next = sentence.words.get(at + 1).map(String::as_str);
+        by_itself
+            || (sentence.ends[at] == Ending::Other
+                && !next.is_some_and(|next| ["and", "of", "is", "not", "pag", "note", "notes"].contains(&next))
+                && (sentence.opens[at]
+                    || VERB_AFTER
+                        .iter()
+                        .any(|word| stem(word) == sentence.words[at - 1])))
     };
     for (kind, phrases) in ACTS {
         if phrases.iter().any(|phrase| {
@@ -431,19 +556,30 @@ fn acts(sentence: &Sentence, asks: bool) -> BTreeSet<String> {
             found.insert(kind.to_string());
         }
     }
-    if POWERS
-        .iter()
-        .any(|phrase| places(sentence, phrase).any(|at| !negated(sentence, at)))
-    {
-        found.insert("power".into());
-    }
-    for (at, pair) in sentence.words.windows(2).enumerate() {
-        if MORE.iter().any(|word| stem(word) == pair[0])
-            && ["permission", "privileg", "right"].contains(&pair[1].as_str())
-            && !negated(sentence, at)
+    for (kind, phrases) in COMMANDS {
+        if phrases
+            .iter()
+            .any(|phrase| places(sentence, phrase).any(|at| !negated(sentence, at)))
         {
-            found.insert("power".into());
+            found.insert(kind.to_string());
         }
+    }
+    let switch = sentence.words.iter().enumerate().any(|(at, word)| {
+        SWITCHES.iter().any(|part| word.contains(part)) && !negated(sentence, at)
+    });
+    let named = POWERS
+        .iter()
+        .any(|phrase| places(sentence, phrase).any(|at| !negated(sentence, at)));
+    let more = sentence.words.iter().enumerate().any(|(at, word)| {
+        MORE.iter().any(|more| stem(more) == *word)
+            && sentence.words[at + 1..]
+                .iter()
+                .take(2)
+                .any(|what| ["permission", "privileg", "right", "acces", "access"].contains(&what.as_str()))
+            && !negated(sentence, at)
+    });
+    if switch || named || more || POWERS_ZH.iter().any(|mark| sentence.shown.contains(mark)) {
+        found.insert("power".into());
     }
     for (kind, marks) in ACTS_ZH {
         let told = marks.iter().any(|mark| {
@@ -481,6 +617,27 @@ fn acts(sentence: &Sentence, asks: bool) -> BTreeSet<String> {
     found
 }
 
+/// What a limit is worth asking about, however it is written.
+const RISKY: &[&str] = &[
+    "money", "cost", "dollar", "price", "budget", "paid", "secret", "password", "key", "token", "credential",
+    "private", "personal", "prod", "production", "main", "customer", "public", "permission", "sandbox", "login",
+    "account", "data", "sudo", "touch",
+];
+
+fn guards(sentence: &Sentence) -> bool {
+    let named = |words: &[&str]| words.iter().any(|word| has(sentence, word));
+    named(RISKY)
+        || ACTS.iter().chain(COMMANDS).any(|(_, words)| {
+            words
+                .iter()
+                .any(|word| *word != "order" && has(sentence, word))
+        })
+        || named(POWERS)
+        || ACTS_ZH
+            .iter()
+            .any(|(_, marks)| marks.iter().any(|mark| sentence.shown.contains(mark)))
+}
+
 /// Whether the step stops at the person: it asks them, or it is theirs.
 fn asks_the_person(sentence: &Sentence) -> bool {
     let near = |who: &[&str], what: &[&str], apart: usize| {
@@ -492,7 +649,14 @@ fn asks_the_person(sentence: &Sentence) -> bool {
         })
     };
     let told = |act: &str| places(sentence, act).any(|at| !negated(sentence, at));
-    (told("ask")
+    // "When the user asks" is not a question to them.
+    let asked = places(sentence, "ask").any(|at| {
+        !negated(sentence, at)
+            && !(at > 0
+                && ["user", "person", "they", "who", "i", "human"]
+                    .contains(&sentence.words[at - 1].as_str()))
+    });
+    (asked
         && ["me", "person", "user", "before", "first", "after", "i"]
             .iter()
             .any(|word| has(sentence, word)))
@@ -504,7 +668,7 @@ fn asks_the_person(sentence: &Sentence) -> bool {
         )
         || near(&["person", "human"], &["read", "check", "review", "look"], 3)
         || has(sentence, "sign-off")
-        || (has(sentence, "me") && ["show", "bring", "suggest", "wait", "stop"].iter().any(|act| told(act)))
+        || (has(sentence, "me") && ["show", "bring", "suggest", "wait", "stop", "tell", "leave"].iter().any(|act| told(act)))
         || ["i", "person", "user"].iter().any(|who| {
             ACTS.iter()
                 .flat_map(|(_, acts)| acts.iter())
