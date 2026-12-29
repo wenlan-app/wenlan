@@ -475,6 +475,9 @@ When built, these replace parts of UX-WHO-2, UX-WHO-3, UX-HAND-7, UX-HAND-9, UX-
 UX-SKILL-36, UX-SKILL-43 (a new version's text now counts too), UX-SKILL-45 and
 UX-SKILL-50. The PR that builds a part changes that rule.
 
+Built so far for UX-ASK-5: the person's own sentences on a page, in a Claude Code or Codex
+conversation (UX-WHO-2).
+
 Built so far for UX-ASK-8: when a memory or a decision changed, Wenlan's
 background corrects one sentence at a time or adds a passage (UX-HAND-7,
 UX-HAND-12). When an AI tool brings a page up to date with Steep, every sentence
@@ -651,6 +654,24 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   it. The answer to the person's own request always comes last, so no helper works
   on after it. `wenlan steep in-chat off` turns it off. Test (what it is told)
   `plugin/hooks/test-session-pages.sh`.
+- **UX-HAND-17** `planned` When a Claude Code or Codex chat saves a decision that
+  replaces an earlier one, or one the person typed, that same chat brings the pages
+  it made wrong up to date, before it writes its answer and without being asked. The
+  save hands it the first page; it says which sentences no longer hold, and Wenlan
+  writes the change. The answer then names each updated page with one Undo for all of
+  them, old and new words where the sentence was the person's own, and says what
+  still waits and why. The answer may come a little later for this.
+  Proposed by the agents, not yet confirmed by Qi-Xuan: at most three pages in that
+  chat, the ones that rest on the earlier decision first, then the closest in the
+  same Space, up to eight in all; the ones it does not reach wait their turn, and the
+  next chat takes them first. No page is marked done because a chat ended. A decision
+  with no page to look at costs no extra step. From a web chat, the pages still wait
+  for a Claude Code or Codex chat. Who may be changed without asking follows UX-ASK-1
+  to 8; the switches, locked pages, shared Spaces and private text follow UX-HAND-7,
+  9 and 10. An open page updates in place (screens: their own rule). It stays off
+  until the update test on at least 100 pages nobody built it with passes, and the
+  added wait is measured then.
+  原文："Agree all and also consider the web UI experiences"（2026-12-29 04:21Z, on the journey list whose change 1 reads "Change your mind once, and see it finish. The chat where you say it also fixes the pages it made wrong", with "the answer comes a little later"）
 - **UX-HAND-10** `shipped` With automatic Steep on and an AI for pages that is
   not Claude (on this computer, or at the person's own address), or none
   chosen, the background leaves the sentences a newer decision made wrong, and
@@ -913,7 +934,23 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   it has gone out of date. It never proposes a rewording. When you explicitly
   ask an AI tool to change or remove your sentence, the change lands directly:
   history lists it as asked by you, with your words, and restoring an earlier
-  version undoes it. A restore is never refused because sources no longer back
+  version undoes it. The same holds when you typed a decision that replaces
+  what your sentence says: the conversation that brings your pages up to date
+  (UX-HAND-9) changes the sentence and shows you the old and the new words,
+  with undo. It counts only when Wenlan finds your line in the transcript your
+  AI tool keeps on this computer, outside quoted lines, code, mails, attachments
+  and long pastes, when you typed it after that sentence was written, and when
+  the answer quotes the words of it that decide (UX-ASK-7). A short paste with
+  no mark looks typed; the AI that answers is told to leave out what only passes
+  on someone else's words. A line that names a password or
+  key, or seems to hold personal details, is not used. Otherwise, and
+  for an imported sentence, a locked page, a page others read, or a suggestion
+  you said no to, nothing of yours changes; it is a suggestion as before. With
+  automatic Steep on it stays a suggestion too, since nobody is there to show it
+  to. Tests `ux_ask_5_a_decision_the_person_typed_changes_their_own_sentence`,
+  `ux_ask_7_their_sentence_stays_when_they_did_not_type_the_decision`,
+  `ux_ask_1_a_page_others_read_never_changes_what_the_person_wrote` and
+  `ux_ask_1_a_locked_page_still_asks_for_what_the_person_typed`. A restore is never refused because sources no longer back
   the old text; those citations are marked as weak. The Lock still holds: a
   locked page still waits as a card.
   A page you set to follow another page is the same standing ask: when that

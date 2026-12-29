@@ -283,6 +283,7 @@ fn ux_hand_9_a_page_changed_twice_has_one_way_back() {
         suggested: 0,
         before,
         version: before + 1,
+        own: Vec::new(),
     };
     let mut checked = Checked {
         pages: Vec::new(),

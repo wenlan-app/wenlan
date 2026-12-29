@@ -52,6 +52,7 @@ impl Checked {
                 known.changed += page.changed;
                 known.suggested += page.suggested;
                 known.version = page.version;
+                known.own.extend(page.own);
             }
             _ => self.pages.push(page),
         }
