@@ -170,7 +170,10 @@ async function main() {
 
   const env = { PATH: `${bin}:${process.env.PATH}`, LANG: 'C.UTF-8', HOME: home, WENLAN_NO_AUTOSTART: '1',
     WENLAN_DATA_DIR: library, WENLAN_DEV_STATE_DIR: root, WENLAN_REMOTE_LINK_DIR: link, WENLAN_PORT: String(PORT), WENLAN_BIND_ADDR: `127.0.0.1:${PORT}`,
-    WENLAN_HOST: DAEMON, WENLAN_RERANKER_MODE: 'off', WENLAN_TELEMETRY_DISABLED: '1' };
+    WENLAN_HOST: DAEMON, WENLAN_RERANKER_MODE: 'off', WENLAN_TELEMETRY_DISABLED: '1',
+    // An empty HF_HOME makes the daemon refuse the embedding model (about 700 MB in
+    // memory). Keyword search is enough for this handful of items.
+    HF_HOME: '' };
   const daemon = spawn(join(bin, 'wenlan-server'), [], { env, cwd: root, stdio: ['ignore', 'inherit', 'inherit'] });
   daemon.once('exit', code => { console.log(`library stopped (${code})`); process.exit(code || 1); });
   for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => daemon.kill('SIGTERM'));
