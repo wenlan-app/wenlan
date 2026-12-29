@@ -292,6 +292,6 @@ mod tests {
         });
         assert!(text.contains("\"Budget\": not checked yet"), "{text}");
         assert!(text.contains("\"Launch\": not finished yet"), "{text}");
-        assert!(text.contains("the next Claude Code or Codex conversation checks them"));
+        assert!(text.contains("checks the ones not checked yet"), "{text}");
     }
 }
