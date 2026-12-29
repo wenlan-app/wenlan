@@ -14,8 +14,7 @@ use crate::error::WenlanError;
 use crate::llm_provider::LlmProvider;
 use crate::prompts::PromptRegistry;
 use crate::synthesis::distill::{
-    automatic_refresh_exceeds_source_cap, refresh_page, RefreshReason,
-    AUTOMATIC_PAGE_REFRESH_SOURCE_CAP,
+    automatic_refresh_exceeds_source_cap, AUTOMATIC_PAGE_REFRESH_SOURCE_CAP,
 };
 
 // v1 stored a numeric OFFSET that cannot identify a row after stale-set
@@ -415,12 +414,11 @@ pub async fn run_maintenance_stage_slice(
                     // The write itself clears the staleness it settled, under
                     // the source revision read before generation; a mark that
                     // lands meanwhile survives for the next round.
-                    match refresh_page(
+                    match crate::page_catch_up::catch_up(
                         db,
                         provider,
                         prompts,
                         &page.id,
-                        RefreshReason::SourceChanged,
                         knowledge_path,
                     )
                     .await
@@ -719,6 +717,20 @@ mod tests {
             .await
             .unwrap();
         (db, db_dir)
+    }
+
+    /// As [`store_test_memory`], but read from a file: a page written from
+    /// files alone still follows them whole.
+    async fn store_test_file(db: &MemoryDB, id: &str, content: &str) {
+        store_test_memory(db, id, content).await;
+        db.test_primary_session()
+            .await
+            .execute(
+                "UPDATE memories SET source_agent = 'folder' WHERE source_id = ?1",
+                libsql::params![id],
+            )
+            .await
+            .unwrap();
     }
 
     async fn store_test_memory(db: &MemoryDB, id: &str, content: &str) {
@@ -1168,9 +1180,9 @@ mod tests {
     async fn maintenance_stale_stage_runs_exactly_one_item_and_no_other_stage() {
         let (db, _db_dir) = new_test_db().await;
         for suffix in ["a", "b"] {
-            let memory_id = format!("maintenance_slice_memory_{suffix}");
+            let memory_id = format!("docs::maintenance_slice_memory_{suffix}");
             let page_id = format!("maintenance_slice_page_{suffix}");
-            store_test_memory(&db, &memory_id, "bounded maintenance source").await;
+            store_test_file(&db, &memory_id, "bounded maintenance source").await;
             insert_distilled_test_page(
                 &db,
                 &page_id,
@@ -1220,9 +1232,9 @@ mod tests {
             ("b", "2026-07-16T02:00:00+00:00"),
             ("c", "2026-07-16T01:00:00+00:00"),
         ] {
-            let memory_id = format!("maintenance_shift_memory_{suffix}");
+            let memory_id = format!("docs::maintenance_shift_memory_{suffix}");
             let page_id = format!("maintenance_shift_page_{suffix}");
-            store_test_memory(&db, &memory_id, "ordered maintenance source").await;
+            store_test_file(&db, &memory_id, "ordered maintenance source").await;
             insert_distilled_test_page(
                 &db,
                 &page_id,
@@ -1335,9 +1347,9 @@ mod tests {
     async fn maintenance_stale_retry_rotates_without_erasing_retry() {
         let (db, _db_dir) = new_test_db().await;
         for suffix in ["a", "b"] {
-            let memory_id = format!("maintenance_retry_memory_{suffix}");
+            let memory_id = format!("docs::maintenance_retry_memory_{suffix}");
             let page_id = format!("maintenance_retry_page_{suffix}");
-            store_test_memory(&db, &memory_id, "bounded retry source").await;
+            store_test_file(&db, &memory_id, "bounded retry source").await;
             insert_distilled_test_page(&db, &page_id, "old retry body", &[memory_id.as_str()])
                 .await;
             db.set_page_stale(&page_id, "source_updated").await.unwrap();

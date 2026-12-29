@@ -34897,7 +34897,7 @@ impl MemoryDB {
             .await?;
             conn.execute(
                 "UPDATE pages
-                 SET stale_reason = 'source_updated',
+                 SET stale_reason = CASE stale_reason WHEN 'source_removed' THEN stale_reason ELSE 'source_updated' END,
                      refresh_blocked_reason = NULL,
                      sources_updated_count = COALESCE(sources_updated_count, 0) + ?1,
                      source_revision = COALESCE(source_revision, 0) + 1,
@@ -53760,7 +53760,7 @@ impl MemoryDB {
                 for page_id in affected_pages {
                     conn.execute(
                         "UPDATE pages
-                     SET stale_reason = 'source_updated',
+                     SET stale_reason = CASE stale_reason WHEN 'source_removed' THEN stale_reason ELSE 'source_updated' END,
                          refresh_blocked_reason = NULL,
                          sources_updated_count = COALESCE(sources_updated_count, 0) + 1,
                          source_revision = COALESCE(source_revision, 0) + 1
@@ -56671,6 +56671,8 @@ impl MemoryDB {
                     conn.execute(
                         "UPDATE pages SET title=?1, summary=?2, content=?3,
                              source_memory_ids=?4, version=version+1,
+                             stale_reason=CASE WHEN stale_reason='source_removed' AND ?4<>'[]'
+                                          THEN NULL ELSE stale_reason END,
                              last_compiled=?5, last_modified=?5,
                              embedding=vector32(?6), citations=NULL,
                              source_revision=COALESCE(source_revision, 0)+1
@@ -56693,6 +56695,8 @@ impl MemoryDB {
                     conn.execute(
                         "UPDATE pages SET title=?1, summary=?2, content=?3,
                              source_memory_ids=?4, version=version+1,
+                             stale_reason=CASE WHEN stale_reason='source_removed' AND ?4<>'[]'
+                                          THEN NULL ELSE stale_reason END,
                              last_compiled=?5, last_modified=?5, citations=NULL,
                              source_revision=COALESCE(source_revision, 0)+1
                          WHERE id=?6 AND status='active'
@@ -59937,7 +59941,7 @@ impl MemoryDB {
                        source_memory_ids = ?1, \
                        version = version + 1, \
                        citations = NULL, \
-                       stale_reason = 'source_updated', \
+                       stale_reason = CASE stale_reason WHEN 'source_removed' THEN stale_reason ELSE 'source_updated' END, \
                        sources_updated_count = COALESCE(sources_updated_count, 0) + ?2, \
                        source_revision = COALESCE(source_revision, 0) + 1, \
                        last_modified = ?3 \
@@ -62227,13 +62231,15 @@ impl MemoryDB {
 
             // G6 Stage 2 PR 2b: recomputed from `edges` -- the frozen
             // `page_sources` table can no longer be trusted to reflect a fresh
-            // link.
+            // link. A file's edge is `external`, as the page's code locations
+            // are, so of those only what is or was just made a source counts:
+            // left out, the page's files dropped off its list.
             let source_ids = {
                 let mut rows = conn
                     .query(
-                        "SELECT dst_id FROM edges \
+                        "SELECT dst_id, dst_kind FROM edges \
                      WHERE edge_type = 'cites' AND src_kind = 'page' AND src_id = ?1 \
-                       AND dst_kind = 'memory' AND valid_until IS NULL \
+                       AND dst_kind IN ('memory', 'external') AND valid_until IS NULL \
                      ORDER BY json_extract(payload, '$.linked_at') ASC, dst_id ASC",
                         libsql::params![page_id],
                     )
@@ -62245,11 +62251,29 @@ impl MemoryDB {
                 while let Some(row) = rows.next().await.map_err(|e| {
                     WenlanError::VectorDb(format!("link_page_source source list row: {e}"))
                 })? {
-                    ids.push(row.get::<String>(0).map_err(|e| {
-                        WenlanError::VectorDb(format!("link_page_source source id: {e}"))
-                    })?);
+                    let read = |at| {
+                        row.get::<String>(at).map_err(|e| {
+                            WenlanError::VectorDb(format!("link_page_source source id: {e}"))
+                        })
+                    };
+                    let id = read(0)?;
+                    if read(1)? == "memory"
+                        || source_ids.contains(&id)
+                        || legacy_source_ids.contains(&id)
+                    {
+                        ids.push(id);
+                    }
                 }
-                ids
+                // A page without citation records reads "[1]" as the first of
+                // this list, so what it has stays in its order.
+                let mut kept = legacy_source_ids.clone();
+                kept.retain(|id| ids.contains(id));
+                for id in ids {
+                    if !kept.contains(&id) {
+                        kept.push(id);
+                    }
+                }
+                kept
             };
             if source_ids != legacy_source_ids {
                 let source_ids_json = serde_json::to_string(&source_ids).map_err(|e| {
@@ -62259,7 +62283,7 @@ impl MemoryDB {
                 conn.execute(
                     "UPDATE pages
                  SET source_memory_ids = ?1, citations = NULL,
-                     stale_reason = 'source_updated',
+                     stale_reason = CASE stale_reason WHEN 'source_removed' THEN stale_reason ELSE 'source_updated' END,
                      sources_updated_count = COALESCE(sources_updated_count, 0) + 1,
                      source_revision = COALESCE(source_revision, 0) + 1
                  WHERE id = ?2",
@@ -62459,7 +62483,7 @@ impl MemoryDB {
                 conn.execute(
                     "UPDATE pages
                      SET source_memory_ids = ?1, citations = NULL,
-                         stale_reason = 'source_updated',
+                         stale_reason = CASE stale_reason WHEN 'source_removed' THEN stale_reason ELSE 'source_updated' END,
                          sources_updated_count = COALESCE(sources_updated_count, 0) + 1,
                          source_revision = COALESCE(source_revision, 0) + 1
                      WHERE id = ?2",
@@ -62921,7 +62945,7 @@ impl MemoryDB {
                 conn.execute(
                     "UPDATE pages
                      SET citations = NULL,
-                         stale_reason = 'source_updated',
+                         stale_reason = CASE stale_reason WHEN 'source_removed' THEN stale_reason ELSE 'source_updated' END,
                          sources_updated_count = COALESCE(sources_updated_count, 0) + 1,
                          source_revision = COALESCE(source_revision, 0) + 1
                      WHERE id = ?1",
@@ -63706,13 +63730,15 @@ impl MemoryDB {
         Ok(())
     }
 
-    /// Mark a page as stale with a specific reason.
+    /// Mark a page as stale with a specific reason. A deleted source keeps its mark when another one
+    /// changes: until the page is written again it still says what that one said.
     pub async fn set_page_stale(&self, page_id: &str, reason: &str) -> Result<(), WenlanError> {
         let conn = self.conn.lock().await;
         Self::reject_page_draft_on_conn(&conn, page_id).await?;
         conn.execute(
             "UPDATE pages
-             SET stale_reason = ?1,
+             SET stale_reason = CASE WHEN ?1 = 'source_updated' AND stale_reason = 'source_removed'
+                                THEN stale_reason ELSE ?1 END,
                  refresh_blocked_reason = NULL,
                  source_revision = COALESCE(source_revision, 0) + 1
              WHERE id = ?2",
