@@ -2,7 +2,7 @@
 import { authenticateDevice, enrollDevice, refreshDevice, revokeDevice, rotateDeviceCredential } from './devices.ts';
 import { approvePairing, browserPairingView, denyPairing, inspectPairing, lookupPairing, PAIRING_TTL_MS, type PairingStore } from './pairing.ts';
 import { cancelOAuthPairing, finishOAuthPairing, startOAuthPairing, type OAuthEnv } from './oauth.ts';
-import { authorizeFailureDocument, htmlEscape, negotiateLocale, pairingDocument, returnDocument, shell, spaceLabel, type PageLocale } from './pairing-page.ts';
+import { authorizeFailureDocument, copy, htmlEscape, negotiateLocale, pairingDocument, returnDocument, shell, spaceLabel, type CopyKey, type PageLocale } from './pairing-page.ts';
 import { AuthorityCapacityError } from './bounded-store.ts';
 import { validSecret } from './secrets.ts';
 import { listDeviceGrants, revokeDeviceGrant, validGrantId } from './grants.ts';
@@ -142,17 +142,26 @@ function pairingPage(view: Parameters<typeof pairingDocument>[0], locale: PageLo
   return htmlResponse(pairingDocument(view, locale, sampleAvailable).html);
 }
 
-function samplePage(clientId: string, account: SampleAccount): Response {
+function samplePage(view: { clientId: string; displayName?: string | null; redirectHost?: string; knownClient?: boolean }, account: SampleAccount): Response {
+  const t = (key: CopyKey, values: Record<string, string> = {}) => htmlEscape(copy('en', key, values));
   const writes = sampleAccess(account) === 'write';
+  const whole = account.space === WHOLE_LIBRARY_SPACE;
+  // A whole-library write login also reaches the sample's rules and skills (proxy.ts OWNER_TOOLS).
+  const permission = !writes ? 'Read Briefs, search knowledge and inspect supporting sources.'
+    : `Search and read the sample library, and save, change and delete things in it.${whole ? ' That includes its rules and skills.' : ''}`;
   return authorizationPage(`<h2>Sample library</h2>
-<dl><dt>Client</dt><dd>${htmlEscape(clientId)}</dd><dt>Space</dt><dd>${htmlEscape(spaceLabel('en', account.space))}</dd>
-<dt>Permission</dt><dd>${writes ? 'Search and read the sample library, and save, change and delete things in it.' : 'Read Briefs, search knowledge and inspect supporting sources.'}</dd></dl>
-<form id="sample-login" action="/pairing/sample" method="post" data-client-id="${htmlEscape(clientId)}" data-resource="${htmlEscape(account.resource)}" data-space="${htmlEscape(account.space)}" data-access="${sampleAccess(account)}">
+${view.knownClient === true ? '' : `<p class="warning" role="note">${t('unknown')}</p>`}
+<dl><dt>AI app</dt><dd>${htmlEscape(view.displayName || 'Unknown')}</dd><dt>Space</dt><dd>${htmlEscape(spaceLabel('en', account.space))}</dd>
+<dt>Permission</dt><dd>${permission}</dd></dl>
+${view.redirectHost ? `<p class="sends-to">${t('sendsTo', { host: view.redirectHost })}</p>` : ''}
+<form id="sample-login" action="/pairing/sample" method="post" data-client-id="${htmlEscape(view.clientId)}" data-resource="${htmlEscape(account.resource)}" data-space="${htmlEscape(account.space)}" data-access="${sampleAccess(account)}">
 <label for="sample-username">Username</label><input id="sample-username" name="username" autocomplete="username" maxlength="64" required>
 <label for="sample-password">Password</label><input id="sample-password" name="password" type="password" autocomplete="current-password" maxlength="64" required>
-<label class="consent"><input name="approved" type="checkbox" required><span>Allow access to ${account.space === WHOLE_LIBRARY_SPACE ? 'the whole sample library' : 'this Space'}. Searches are recorded in its activity history.</span></label>
+<label class="consent"><input name="approved" type="checkbox" required><span>Allow access to ${whole ? 'the whole sample library' : 'this Space'}. Searches are recorded in its activity history.</span></label>
 <button type="submit" class="primary">Sign in and authorize</button></form>
-<p id="notice" role="status" aria-live="polite"></p><a href="/pairing">Back to device pairing</a>`);
+<p id="notice" role="status" aria-live="polite"></p>
+<details class="client-details"><summary>${t('details')}</summary><dl><dt>${t('clientId')}</dt><dd>${htmlEscape(view.clientId)}</dd></dl></details>
+<a href="/pairing">Back to device pairing</a>`);
 }
 
 function authorizationPage(body: string, state = 'sample'): Response {
@@ -207,7 +216,7 @@ export async function handlePublicRequest(
     const cookie = browserCookie(request);
     if (request.method === 'GET') {
       const view = cookie ? await browserPairingView(store, cookie.id, cookie.secret) : null;
-      return view?.status === 'pending' ? samplePage(view.clientId, account) : failure(401, 'Active pairing required');
+      return view?.status === 'pending' ? samplePage(view, account) : failure(401, 'Active pairing required');
     }
     if (request.method === 'POST') {
       sameOrigin(request, publicOrigin);
