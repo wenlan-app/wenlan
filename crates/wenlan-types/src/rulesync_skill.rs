@@ -143,6 +143,10 @@ pub struct SkillProposal {
     pub same_in: Vec<SavedSkillTool>,
 }
 
+/// The name in place of an AI tool's when a skill came along from another of
+/// the person's computers, through the library.
+pub const FROM_LIBRARY: &str = "another computer";
+
 /// Who made a version of a skill that waits beside a card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VersionMaker {
@@ -152,12 +156,17 @@ pub enum VersionMaker {
     AiTool,
     /// A web AI app.
     WebApp,
+    /// It came along from another of the person's computers.
+    OtherComputer,
 }
 
 impl SkillProposal {
     pub fn made_by(&self) -> VersionMaker {
         match &self.origin {
             SkillProposalOrigin::Tool { tool } => VersionMaker::Tool(*tool),
+            SkillProposalOrigin::Agent { agent } if agent == FROM_LIBRARY => {
+                VersionMaker::OtherComputer
+            }
             SkillProposalOrigin::Agent { agent } if !self.from_web => SavedSkillTool::ALL
                 .iter()
                 .find(|tool| tool.agent_id() == agent)

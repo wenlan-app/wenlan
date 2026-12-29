@@ -749,7 +749,8 @@ export function skillProposalTitle(t: TFunction, proposal: RulesSkillProposal, t
     }
     return t("rulesSetup.need.skillToolChange", { name, tool: toolName(proposal.origin.tool) });
   }
-  return t(proposal.origin.kind === "agent" && proposal.changes ? "rulesSetup.need.skillChange" : "rulesSetup.need.skillProposal", { name });
+  if (proposal.origin.kind !== "agent" || !proposal.changes) return t("rulesSetup.need.skillProposal", { name });
+  return t(proposal.origin.agent === FROM_LIBRARY ? "rulesSetup.need.skillChangeLibrary" : "rulesSetup.need.skillChange", { name });
 }
 
 /** Who made a version that waits beside a card, in plain words: a tool's own copy, an AI tool it
@@ -758,11 +759,14 @@ export function skillVersionMaker(t: TFunction, version: RulesSkillProposal, too
   const { origin } = version;
   if (origin.kind === "tool") return t("rulesSetup.need.versionOwnCopy", { tool: toolName(origin.tool) });
   if (origin.kind === "agent" && !version.from_web) {
+    if (origin.agent === FROM_LIBRARY) return t("rulesSetup.skillList.setBy.fromLibrary");
     const known = knownSaver(origin.agent);
     return known ? t("rulesSetup.need.versionSavedBy", { tool: known }) : t("rulesSetup.need.versionSavedByAi");
   }
   return t(version.from_web ? "rulesSetup.need.versionSavedByWeb" : "rulesSetup.need.versionSavedByAi");
 }
+/** Who the daemon says saved a skill that came along through the library (`FROM_LIBRARY`). */
+export const FROM_LIBRARY = "another computer";
 const SAVED_TOOL_AGENTS = ["claude-code", "codex", "gemini-cli", "antigravity", "copilot-cli", "cursor", "opencode", "muse-code"];
 /** The name of the AI tool that saved something; nothing for an id a person would not know. */
 export function knownSaver(agent: string): string | undefined {
@@ -774,10 +778,11 @@ export function knownSaver(agent: string): string | undefined {
 export function skillSavedLines(t: TFunction, proposal: RulesSkillProposal): string[] {
   if (proposal.origin.kind !== "agent") return [];
   const others = proposal.other_versions?.length ? proposal.other_versions : (proposal.also_saved_by ?? []);
+  const from = proposal.from_web ? "savedByWeb" : proposal.origin.agent === FROM_LIBRARY ? "fromLibrary" : "savedByLocal";
   // Another AI tool's version is already said by its own line.
   const why = proposal.hold && proposal.hold !== "other_version" ? [t(`rulesSetup.need.hold.${proposal.hold}`)] : [];
   return [
-    t(proposal.from_web ? "rulesSetup.need.savedByWeb" : "rulesSetup.need.savedByLocal"),
+    t(`rulesSetup.need.${from}`),
     ...(others.length ? [t("rulesSetup.need.alsoSavedBy", { count: others.length })] : []),
     ...why,
   ];

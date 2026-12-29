@@ -2255,6 +2255,8 @@ export default function Main({
             onNavigateHome={navigateSettingsHome}
             noHome={noHome}
             navigationDisabled={pageSavePending}
+            onOpenAbout={web || !newSidebarOn ? undefined : () => setAboutOpen(true)}
+            onConnectTool={() => navigateTo({ kind: "connect-agent" })}
             onSelect={(section) => {
               navigateTo({ kind: "settings", section });
               if (responsiveSidebar.presentation === "overlay") responsiveSidebar.close();
@@ -2305,7 +2307,7 @@ export default function Main({
                 onJoined={(teamKey) => { scope.setScope(teamKey); if (!newSidebarOn) navigateTo({ kind: "home" }); }}
               />
             )}
-            onNavigateSettings={() => navigateTo({ kind: "settings", section: "general" })}
+            onNavigateSettings={(section) => navigateTo({ kind: "settings", section })}
             onOpenSearch={openSearch}
             onOpenAbout={web ? undefined : () => setAboutOpen(true)}
             searchOpen={mobileSearchOpen}

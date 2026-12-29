@@ -922,6 +922,9 @@ pub struct ToolChangeSentLine {
     /// `tool` is empty and Undo gives every tool the earlier text.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub from_ai_tool: bool,
+    /// That save came along from another of the person's computers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_library: bool,
     /// The AI tool's save added the skill, so Undo takes it out of every tool and Wenlan.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub added: bool,

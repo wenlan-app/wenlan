@@ -8,6 +8,7 @@ pub mod traits;
 use detection::{detect_content_type, ContentType};
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 use tokenizers::Tokenizer;
 use traits::{ChunkContext, ChunkInfo, ChunkingStrategy};
 
@@ -49,9 +50,11 @@ pub fn load_bge_tokenizer(cache_dir: &Path) -> Option<Tokenizer> {
     Some(tokenizer)
 }
 
-/// Main chunking engine that coordinates different strategies
+/// Main chunking engine that coordinates different strategies. A clone shares
+/// them, so a long document can be split on another thread.
+#[derive(Clone)]
 pub struct ChunkingEngine {
-    strategies: HashMap<String, Box<dyn ChunkingStrategy>>,
+    strategies: Arc<HashMap<String, Box<dyn ChunkingStrategy>>>,
 }
 
 impl ChunkingEngine {
@@ -69,7 +72,9 @@ impl ChunkingEngine {
             Box::new(fixed_size::FixedSizeStrategy::new()),
         );
 
-        Self { strategies }
+        Self {
+            strategies: Arc::new(strategies),
+        }
     }
 
     /// Creates a `ChunkingEngine` whose markdown and text strategies size chunks
@@ -92,7 +97,9 @@ impl ChunkingEngine {
             Box::new(fixed_size::FixedSizeStrategy::with_tokenizer(tokenizer)),
         );
 
-        Self { strategies }
+        Self {
+            strategies: Arc::new(strategies),
+        }
     }
 
     /// Chunks content using the appropriate strategy based on file path

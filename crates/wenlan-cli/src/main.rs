@@ -327,6 +327,18 @@ enum Commands {
         #[command(subcommand)]
         command: commands::wiki::WikiCommand,
     },
+    /// See your Wenlan account: how you sign in, your library and your
+    /// computers.
+    Account {
+        #[command(subcommand)]
+        command: Option<commands::account::AccountCommand>,
+    },
+    /// Keep your library or a notes folder in your own private GitHub
+    /// repository.
+    Github {
+        #[command(subcommand)]
+        command: Option<commands::github::GithubCommand>,
+    },
     /// Make a page or a repo file follow a page, so it keeps up when that page changes.
     Follow(commands::follow::FollowArgs),
     /// Stop a page or a repo file following a page.
@@ -362,9 +374,9 @@ const HELP_GROUPS: &[(&str, &[&str])] = &[
     (
         "More",
         &[
-            "skills", "memories", "sources", "follow", "unfollow", "follows", "spaces", "repo",
-            "undo", "backup", "fix", "activity", "curate", "lint", "models", "keys", "steep",
-            "outbox", "export", "entities", "tool",
+            "skills", "memories", "sources", "account", "github", "follow", "unfollow", "follows",
+            "spaces", "repo", "undo", "backup", "fix", "activity", "curate", "lint", "models",
+            "keys", "steep", "outbox", "export", "entities", "tool",
         ],
     ),
 ];
@@ -1287,6 +1299,12 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
                 cli.session.as_deref(),
             )
             .await?
+        }
+        Commands::Account { command } => {
+            commands::account::run(&client, command, format, cli.quiet).await?
+        }
+        Commands::Github { command } => {
+            commands::github::run(&client, command, format, cli.quiet).await?
         }
         Commands::Backup { command } => commands::backup::run(command, format, cli.quiet).await?,
         Commands::Start { no_menubar } => commands::service::start(no_menubar).await?,

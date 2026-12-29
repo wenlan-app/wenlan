@@ -906,6 +906,18 @@ it("UX-SKILL-55: a yes turned off as outdated stays off while it is checked agai
   expect(within(row).queryByRole("button", { name: "Update in all tools" })).toBeNull();
 });
 
+it("UX-SIGN-13: a held change from the person's other computer says so", async () => {
+  const change = heldChange("runs_command");
+  const proposal = { ...change.proposal, origin: { kind: "agent", agent: "another computer" } };
+  mock.mockImplementation(async (command) => command === "rules_setup_status" ? status
+    : command === "rules_setup_review_list" ? { items: [{ ...change, proposal }], review_tools: {} } : undefined);
+  mount(<RulesSetupSettings onSkills />);
+  const row = await needRow("Muse delegate: change from your other computer");
+  await userEvent.click(within(row).getByRole("button", { name: "See changes" }));
+  expect(within(row).getAllByText(/From your other computer\./u)).toHaveLength(1);
+  expect(row.textContent).not.toMatch(/AI tool on this computer/u);
+});
+
 it("UX-SKILL-50: a held change says why it asks once, reads as an update, and keeps code and the other version in the same view", async () => {
   mock.mockImplementation(async (command) => command === "rules_setup_status" ? status
     : command === "rules_setup_review_list" ? { items: [heldChange("runs_command")], review_tools: {} } : undefined);

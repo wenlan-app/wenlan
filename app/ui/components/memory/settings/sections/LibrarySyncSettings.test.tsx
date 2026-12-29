@@ -9,7 +9,6 @@ import {
   checkFolder,
   listShares,
   lookInSharedFolder,
-  setLibraryMainDevice,
   shareLibrary,
   stopSharingLibrary,
   suggestLibraryFolder,
@@ -25,7 +24,6 @@ vi.mock("../../../../lib/tauri", () => ({
   revealSharedFolder: vi.fn(() => Promise.resolve()),
   shareLibrary: vi.fn(() => Promise.resolve({ exported: 0, applied: 0, conflicts: 0, skipped: 0 })),
   stopSharingLibrary: vi.fn(() => Promise.resolve()),
-  setLibraryMainDevice: vi.fn(() => Promise.resolve({})),
   suggestLibraryFolder: vi.fn(),
 }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
@@ -142,18 +140,13 @@ describe("library sync row", () => {
     expect(screen.getByRole("button", { name: "Start syncing" })).toBeDisabled();
   });
 
-  it("lists the computers on one line and changes the main one", async () => {
+  it("says when it synced last, and shows the folder", async () => {
     vi.mocked(listShares).mockResolvedValue([on]);
     renderRow();
     expect(await screen.findByText("Google Drive · synced 2 min. ago")).toBeInTheDocument();
-    expect(screen.getByText("MacBook (this one, main), Windows PC")).toBeInTheDocument();
-    expect(screen.queryByText("Main computer")).not.toBeInTheDocument();
     expect(screen.getByText("Google Drive › Wenlan")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Change" })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Change main" }));
-    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Choose the main computer" }), "d2");
-    await waitFor(() => expect(setLibraryMainDevice).toHaveBeenCalledWith("d2"));
   });
 
   it("asks before it stops syncing", async () => {
@@ -203,7 +196,7 @@ describe("library sync row", () => {
   it("lists the next steps until the person closes them", async () => {
     vi.mocked(listShares).mockResolvedValue([{ ...on, devices: [on.devices![0]] }]);
     const { unmount } = renderRow();
-    expect(await screen.findByText("Open Settings › Sync and start")).toBeInTheDocument();
+    expect(await screen.findByText("Open Settings › Account and start")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "How" }));
     expect(screen.getByText("Let your phone's AI read your pages")).toBeInTheDocument();
     expect(screen.getByText("Tell it: “Read Wenlan › 給 AI 讀的頁面 in my Google Drive.”")).toBeInTheDocument();

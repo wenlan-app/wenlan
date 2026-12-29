@@ -168,6 +168,11 @@ pub struct ServerState {
     /// Folder of the memory palace layout (`palace.json`). `None` means
     /// `<data root>/layout`; tests point it at a scratch folder.
     pub palace_root: Option<PathBuf>,
+    /// The person's own GitHub sign-in (`wenlan_core::github_sign_in`). `None`
+    /// until the daemon opens it, and in tests that do not need it.
+    pub github_sign_in: Option<Arc<wenlan_core::github_sign_in::GithubSignIn>>,
+    /// The person's Wenlan account (`wenlan_core::account`), `None` as above.
+    pub account: Option<Arc<wenlan_core::account::Account>>,
     /// True only while startup recovery intentionally suppresses optional
     /// providers, rerankers, and background runtime workers.
     pub optional_runtime_workers_suspended: bool,
@@ -261,6 +266,8 @@ impl Default for ServerState {
             repair_root: None,
             presence_root: None,
             palace_root: None,
+            github_sign_in: None,
+            account: None,
             optional_runtime_workers_suspended: false,
             lint_config: LintServerConfig::default(),
             lint_observer: Arc::new(NoopLintRunObserver),

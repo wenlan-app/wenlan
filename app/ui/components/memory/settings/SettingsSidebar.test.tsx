@@ -20,7 +20,7 @@ vi.mock("../../../lib/tauri", async (importOriginal) => ({
   getDaemonVersion,
 }));
 
-const ALL_GROUPS = ["General", "Appearance", "Intelligence", "Diagnostics", "Connections", "Sync", "Sources", "Memories", "Team", "Experiments"];
+const ALL_GROUPS = ["Account", "General", "Appearance", "Intelligence", "Diagnostics", "Connections", "Sources", "Memories", "Team", "Experiments"];
 
 function renderSettingsSidebar(extraProps: Partial<React.ComponentProps<typeof SettingsSidebar>> = {}) {
   return render(
