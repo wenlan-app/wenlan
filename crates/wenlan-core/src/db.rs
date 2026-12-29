@@ -34554,16 +34554,17 @@ impl MemoryDB {
                 "UPDATE edges
                  SET valid_until = ?3, superseded_by = NULL,
                      payload = json_set(COALESCE(payload, '{}'), '$.source_deleted', 1)
-                 WHERE edge_type = 'cites' AND src_kind = 'page'
+                 -- `+` and the IN lists keep SQLite on idx_edges_dst.
+                 WHERE edge_type = 'cites' AND +src_kind = 'page'
+                   AND dst_kind IN ('memory', 'external')
                    -- A folder file's link is an external one.
                    AND (dst_kind = 'memory'
                         OR json_extract(payload, '$.source_kind') = 'external_file')
                    AND valid_until IS NULL
-                   AND (
-                       dst_id = ?2
-                       OR dst_id IN (
-                           SELECT id FROM memories WHERE source = ?1 AND source_id = ?2
-                       )
+                   AND dst_id IN (
+                       SELECT ?2
+                       UNION ALL
+                       SELECT id FROM memories WHERE source = ?1 AND source_id = ?2
                    )",
                 libsql::params![source, source_id, now],
             )
