@@ -3084,6 +3084,7 @@ async fn ux_chat_19_a_hand_edit_of_one_rule_fits_the_box() {
 }
 
 /// A daemon that keeps the page for the person, and shows it titled `title`.
+/// Nothing may be deleted without the box: a plain delete is never sent.
 async fn daemon_with_the_persons_page(title: &str) -> MockServer {
     let daemon = MockServer::start().await;
     Mock::given(method("DELETE"))
@@ -3092,6 +3093,7 @@ async fn daemon_with_the_persons_page(title: &str) -> MockServer {
             "code": "page_is_the_persons",
             "error": "page_is_the_persons: this page holds the person's own writing"
         })))
+        .expect(0)
         .mount(&daemon)
         .await;
     Mock::given(method("GET"))
@@ -3124,7 +3126,7 @@ async fn archive_answered(daemon: &MockServer, answer: Option<&'static str>) -> 
                 let shown = request["params"]["message"].as_str().unwrap();
                 assert!(
                     shown.starts_with("Archive the page “Trip plan”?")
-                        && shown.contains("hold your own writing")
+                        && shown.contains("may hold your own writing")
                         && shown.contains("share it with lose it too"),
                     "{shown}"
                 );
@@ -3187,6 +3189,48 @@ async fn ux_chat_35_a_title_the_box_cannot_show_is_not_asked() {
     ] {
         let daemon = daemon_with_the_persons_page(&title).await;
         let said = archive_answered(&daemon, None).await;
-        assert!(said.contains("only they can remove it"), "{said}");
+        assert!(said.contains("nothing was deleted"), "{said}");
+        daemon.verify().await;
+    }
+}
+
+/// A folder's pages go only after a yes in the box, whoever wrote them. A
+/// tool without the box still gets the daemon's own answer.
+#[tokio::test]
+async fn ux_chat_35_archiving_a_folders_pages_is_asked_in_the_box() {
+    for (answer, sent) in [("decline", 0), ("accept", 1)] {
+        let daemon = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/knowledge/folders/delete"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"path": "Trips", "archived_pages": 2})),
+            )
+            .expect(sent)
+            .mount(&daemon)
+            .await;
+        let (mut client, _, _task) = McpTestClient::connect_with(
+            server(daemon.uri()),
+            client_info(),
+            json!({"elicitation": {}}),
+        )
+        .await;
+        let reply = client
+            .request_answering(
+                "tools/call",
+                json!({"name": "delete_folder", "arguments": {"path": "Trips", "archive_pages": true}}),
+                |request| {
+                    let shown = request["params"]["message"].as_str().unwrap();
+                    assert!(
+                        shown.starts_with("Delete the folder “Trips” and archive its pages?"),
+                        "{shown}"
+                    );
+                    Some(answered(answer))
+                },
+            )
+            .await;
+        let said = text_of(&reply);
+        assert_eq!(said.contains("the folder stays"), sent == 0, "{said}");
+        daemon.verify().await;
     }
 }

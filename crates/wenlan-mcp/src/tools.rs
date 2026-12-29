@@ -102,6 +102,10 @@ fn named_space(inbound: &Option<String>) -> Option<String> {
 /// Attribution for activity logging already travels in the `x-agent-name`
 /// header (`WenlanClient::with_agent_name`), so the body field stays `None`.
 const READ_ONLY_TEAM_NOTE: &str = read_only_team_note!();
+/// The daemon's internal id for the unfiled Space (`wenlan-core`'s
+/// `UNFILED_SPACE_ID`): no name to show a person.
+const UNFILED_SPACE_ID: &str = "00000000-0000-4000-8000-000000000001";
+
 const READ_ONLY_TEAM_INSTRUCTIONS: &str = concat!(
     "You can read this shared Space. Use brief for its overview, recall to search its pages, and read_space_rules for approved rules. ",
     read_only_team_note!()
@@ -3574,12 +3578,6 @@ fn page_changed_meanwhile(error: &WenlanError) -> bool {
             || reason.as_deref().is_some_and(|reason| reason.starts_with("page_changed")))
 }
 
-/// The daemon kept this page because only the person may archive it.
-fn is_the_persons_page(error: &WenlanError) -> bool {
-    matches!(error, WenlanError::Api { reason: Some(reason), .. }
-        if reason.split(':').next() == Some("page_is_the_persons"))
-}
-
 /// `delete_page` refused because the page holds the person's work, or the
 /// removal is the person's alone: a plain sentence, no code, and the one
 /// place the person can do it (the page's "Archive page" menu item).
@@ -3606,6 +3604,16 @@ fn page_removal_refused_result(error: &WenlanError) -> Option<CallToolResult> {
         _ => return None,
     };
     Some(CallToolResult::error(vec![ContentBlock::text(text)]))
+}
+
+/// The box could not show the question whole, or got no answer: a deletion
+/// never goes on without the person's yes (UX-CHAT-35).
+fn not_asked_to_delete() -> CallToolResult {
+    CallToolResult::error(vec![ContentBlock::text(
+        "Wenlan could not ask the person here, so nothing was deleted. They can archive a page \
+         in Wenlan from its \u{22EF} menu (Archive page), or run `wenlan pages delete` in their \
+         own terminal.",
+    )])
 }
 
 /// The one next step for a refusal the daemon explained with a code, or with
@@ -7549,8 +7557,9 @@ impl WenlanMcpServer {
         self.delete_page_asking(page_id, None).await
     }
 
-    /// Archive the page. One only the person may archive is asked about in
-    /// the question box of `peer`, when there is one (UX-CHAT-35).
+    /// Archive the page, after a yes in the question box of `peer` when there
+    /// is one (UX-CHAT-35). Without a box, one only the person may archive is
+    /// refused by the daemon.
     async fn delete_page_asking(
         &self,
         page_id: &str,
@@ -7586,34 +7595,24 @@ impl WenlanMcpServer {
         // the query the card's Undo uses.
         let path = format!("/api/pages/{}", url_encode_simple(page_id));
         let client = self.session_client(None).await;
-        let mut said_yes = false;
-        let resp: PageRemovalResponse = match client.delete(&path).await {
-            Ok(resp) => resp,
-            Err(error) => {
-                let asked = match peer {
-                    Some(peer) if is_the_persons_page(&error) => {
-                        self.ask_to_archive(peer, page_id).await
-                    }
-                    _ => None,
-                };
-                match asked {
-                    Some(Ok(resp)) => {
-                        said_yes = true;
-                        resp
-                    }
-                    Some(Err(told)) => {
-                        crate::updated::note_change(crate::updated::CardNote::NotArchived);
-                        return Ok(told);
-                    }
-                    None => {
-                        let Some(refused) = page_removal_refused_result(&error) else {
-                            return Ok(tool_error(error, "delete_page"));
-                        };
-                        crate::updated::note_change(crate::updated::CardNote::NotArchived);
-                        return Ok(refused);
-                    }
+        let asked = match peer {
+            Some(peer) => self.ask_to_archive(peer, page_id).await,
+            None => None,
+        };
+        let said_yes = asked.is_some();
+        let resp: PageRemovalResponse = match asked {
+            Some(Ok(resp)) => resp,
+            Some(Err(told)) => return Ok(told),
+            None => match client.delete(&path).await {
+                Ok(resp) => resp,
+                Err(error) => {
+                    let Some(refused) = page_removal_refused_result(&error) else {
+                        return Ok(tool_error(error, "delete_page"));
+                    };
+                    crate::updated::note_change(crate::updated::CardNote::NotArchived);
+                    return Ok(refused);
                 }
-            }
+            },
         };
         let mut text = match (resp.status, resp.restorable) {
             (PageRemovalStatus::Archived, true) => format!(
@@ -7644,8 +7643,8 @@ impl WenlanMcpServer {
         Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
     }
 
-    /// Ask the person to archive a page that may hold their own writing, and
-    /// archive it on their yes. `None` when they could not be asked here;
+    /// Ask the person to archive the page, whoever wrote it, and archive it on
+    /// their yes. `None` when there is no box here, or no such active page;
     /// `Err` is what to tell the AI tool when nothing was archived.
     async fn ask_to_archive(
         &self,
@@ -7657,8 +7656,15 @@ impl WenlanMcpServer {
         }
         let client = self.session_client(None).await;
         let path = format!("/api/pages/{}", url_encode_simple(page_id));
-        let read: wenlan_types::responses::PageReadResponse = client.get(&path).await.ok()?;
+        let read: wenlan_types::responses::PageReadResponse = match client.get(&path).await {
+            Ok(read) => read,
+            Err(WenlanError::Api { status: 404, .. }) => return None,
+            Err(error) => return Some(Err(tool_error(error, "delete_page"))),
+        };
         let page = read.page.page;
+        if page.status != "active" {
+            return None;
+        }
         // Two Spaces can hold a page of this name.
         let space = page
             .space
@@ -7668,7 +7674,7 @@ impl WenlanMcpServer {
             || ai_memory_tool::cannot_be_quoted(&page.title)
             || space.is_some_and(ai_memory_tool::cannot_be_quoted)
         {
-            return None;
+            return Some(Err(not_asked_to_delete()));
         }
         let form = self.box_form(peer);
         let asks = format!(
@@ -7676,16 +7682,21 @@ impl WenlanMcpServer {
             page.title,
             space.map_or(String::new(), |space| format!(" in “{space}”")),
         );
-        let question = form.lay_out(
+        let Some(question) = form.lay_out(
             &[
                 &asks,
-                "It may be locked or hold your own writing. You can restore it later.",
+                "It may hold your own writing. You can restore it later.",
                 "People you share it with lose it too.",
             ],
             "archives it",
-        )?;
-        let answer = form.ask(peer, question).await?;
+        ) else {
+            return Some(Err(not_asked_to_delete()));
+        };
+        let Some(answer) = form.ask(peer, question).await else {
+            return Some(Err(not_asked_to_delete()));
+        };
         if answer != crate::plan_answer::HostAnswer::Accept {
+            crate::updated::note_change(crate::updated::CardNote::SaidNo);
             let left = "The person did not say yes, so the page stays. Nothing was changed.";
             return Some(Err(CallToolResult::success(vec![ContentBlock::text(left)])));
         }
@@ -8304,6 +8315,38 @@ impl WenlanMcpServer {
         let value = serde_json::to_value(response)
             .map_err(|error| McpError::internal_error(error.to_string(), None))?;
         Ok(CallToolResult::structured(value))
+    }
+
+    /// Archiving a folder's pages is asked in the box too. `Some` is what to
+    /// tell the AI tool when the answer was not a yes.
+    async fn asked_to_empty(
+        &self,
+        peer: &Peer<RoleServer>,
+        params: &DeleteFolderParams,
+        name: &str,
+    ) -> Option<CallToolResult> {
+        if !params.archive_pages || !self.can_ask_about_memories(peer) {
+            return None;
+        }
+        let form = self.box_form(peer);
+        let asks = format!("Delete the folder “{name}” and archive its pages?");
+        let question = (!ai_memory_tool::cannot_be_quoted(name))
+            .then(|| form.lay_out(&[&asks, "You can restore the pages later."], "deletes it"))
+            .flatten();
+        let answer = match question {
+            Some(question) => form.ask(peer, question).await,
+            None => None,
+        };
+        match answer {
+            Some(crate::plan_answer::HostAnswer::Accept) => None,
+            Some(_) => {
+                crate::updated::note_change(crate::updated::CardNote::SaidNo);
+                Some(CallToolResult::success(vec![ContentBlock::text(
+                    "The person did not say yes, so the folder stays. Nothing was changed.",
+                )]))
+            }
+            None => Some(not_asked_to_delete()),
+        }
     }
 
     pub async fn delete_folder_impl(
@@ -9974,7 +10017,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Remove a page by id only when the user explicitly asks. It is archived with its history, so the user can restore it; for one the user wrote, edited or locked they are asked first. To refresh an existing page while preserving its page_id and version history, use write_page.",
+        description = "Remove a page by id only when the user explicitly asks. It is archived with its history, so the user can restore it; Wenlan asks them first where it can. To refresh an existing page while preserving its page_id and version history, use write_page.",
         annotations(
             title = "Delete page",
             read_only_hint = false,
@@ -10521,7 +10564,13 @@ impl WenlanMcpServer {
         Parameters(params): Parameters<DeleteFolderParams>,
     ) -> Result<CallToolResult, McpError> {
         let name = folder_name(&params.path).to_owned();
-        let (result, note) = crate::updated::with_card_note(self.delete_folder_impl(params)).await;
+        let (result, note) = crate::updated::with_card_note(async {
+            match self.asked_to_empty(&peer, &params, &name).await {
+                Some(told) => Ok(told),
+                None => self.delete_folder_impl(params).await,
+            }
+        })
+        .await;
         let mut result = result?;
         self.show_folder(&peer, &mut result, &name, "removed", None, note)?;
         Ok(result)

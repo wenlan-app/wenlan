@@ -1990,20 +1990,29 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `ux_chat_34_a_long_change_is_asked_as_a_summary`.
   原文：Qi-Xuan 2026-12-28（"What u think about the uiux" 附兩張問題框截圖；
   "making our life easier"）。
-- **UX-CHAT-35** `shipped` When an AI tool on this computer is asked to archive a
-  page only the person may archive (one they wrote, edited or locked), its own
-  question box asks them there and then, with the page's name, its Space, that it can be
-  restored later and that people it is shared with lose it too. A yes archives that page as it was when named, and the reply
-  gives the Undo; a page changed meanwhile, or any other answer, archives
-  nothing. A name the box would cut, or with hidden letters, is not asked there.
-  Over the web nothing changes, and deleting for good stays in Wenlan. Tests
+- **UX-CHAT-35** `shipped` An AI tool on this computer that deletes a page always asks
+  the person first, whoever wrote the page, and deletes it after their yes. Its own
+  question box names the page and its Space, and says that it can be restored later and
+  that people it is shared with lose it too. Deleting means archiving: the yes archives
+  that page as it was when named, one the person wrote, edited or locked too, and the
+  reply gives the Undo. A page changed meanwhile, no answer, or any other answer deletes
+  nothing. A name the box would cut, or with hidden letters, is not asked there, and the
+  page stays. Deleting a folder with pages in it asks the same way, once for the folder;
+  pages the person wrote still keep it from going. An AI tool without a question box, and
+  one on the web, cannot delete a page the person wrote, edited or locked; one an AI
+  wrote it may, when the person asks for it in the chat, with Undo. Deleting for good
+  stays in Wenlan. Check: ask an AI tool to delete a page you wrote, answer no, and the
+  page is still there; answer yes, and it is in Archived pages with Undo. Tests
   `ux_chat_35_archiving_the_persons_page_is_asked_in_the_box`,
+  `ux_chat_35_archiving_a_folders_pages_is_asked_in_the_box`,
   `ux_chat_35_a_page_changed_meanwhile_stays`,
   `ux_chat_35_a_title_the_box_cannot_show_is_not_asked`,
   `ux_chat_35_only_a_whole_yes_is_a_yes` and
   `ux_chat_35_a_yes_in_the_box_archives_only_the_page_it_named`.
   原文：Qi-Xuan 2026-12-28（"And that includes the skills rule and everything,
-  should be able to be approved here, making our life easier."）。
+  should be able to be approved here, making our life easier."）、2026-12-29（"If if they
+  wanted to delete it, they should ask me always. But under my approval, they should be
+  able to perform that actions, right?"）。
 - **UX-CHAT-36** `shipped` An answer says where it knew that from: when it rests on
   something another AI tool saved, it names that tool once, inside the sentence:
   "The hosted plan is $18 a month (saved from Claude Code)." No line is added, and

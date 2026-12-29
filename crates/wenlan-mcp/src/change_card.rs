@@ -332,6 +332,9 @@ impl WenlanMcpServer {
         before: Option<Page>,
         note: Option<CardNote>,
     ) -> Result<(), McpError> {
+        if matches!(note, Some(CardNote::SaidNo)) {
+            return Ok(());
+        }
         let title = before
             .as_ref()
             .map_or_else(|| "A page".into(), |page| page.title.clone());
@@ -479,6 +482,9 @@ impl WenlanMcpServer {
         was: Option<&str>,
         note: Option<CardNote>,
     ) -> Result<(), McpError> {
+        if matches!(note, Some(CardNote::SaidNo)) {
+            return Ok(());
+        }
         let mut item = UpdatedItem::new(UpdatedKind::Folder, name, self.updated_from(peer));
         item.action = Some(action.into());
         item.said = was.map(|was| format!("Renamed from {was}"));
