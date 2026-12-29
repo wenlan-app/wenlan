@@ -10226,6 +10226,37 @@ async fn test_list_filtered_confirmed_false_excludes_archive_supersede_mode() {
     );
 }
 
+/// Three versions of one song list were offered for a yes, two of them
+/// already replaced.
+#[tokio::test]
+async fn ux_mem_15_a_note_a_newer_one_replaced_does_not_wait_for_a_yes() {
+    let (db, _dir) = test_db().await;
+    let mut newer = make_memory_doc("songs_new", "Five songs.", "decision", "work", "a");
+    newer.supersedes = Some("songs_old".into());
+    db.upsert_documents(vec![
+        make_memory_doc("songs_old", "Four songs.", "decision", "work", "a"),
+        newer,
+    ])
+    .await
+    .unwrap();
+    for (confirmed, wanted) in [
+        (Some(false), vec!["songs_new"]),
+        (None, vec!["songs_new", "songs_old"]),
+    ] {
+        let listed = db
+            .list_filtered_confirmed(Some("memory"), None, None, confirmed, 100)
+            .await
+            .unwrap();
+        let mut ids: Vec<&str> = listed.iter().map(|m| m.source_id.as_str()).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, wanted, "{confirmed:?}");
+    }
+    // The app's own review list.
+    let asked = db.list_unconfirmed_memories(100).await.unwrap();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].id, "songs_new");
+}
+
 #[tokio::test]
 async fn test_list_filtered_confirmed_false_content_populated() {
     let (db, _dir) = test_db().await;

@@ -58,9 +58,14 @@ pub async fn resolve_read_scope(
         };
     }
 
-    if registered.is_some() {
-        Ok(ReadScope::Space(name.to_string()))
-    } else {
-        Err(ReadScopeResolveError::Unknown(name.to_string()))
+    // A person or an AI types "zeewind" for the Space "Zeewind", as a Brief
+    // already allows.
+    match registered {
+        Some(space) => Ok(ReadScope::Space(space)),
+        None => db
+            .brief_space_name(name)
+            .await?
+            .map(ReadScope::Space)
+            .ok_or_else(|| ReadScopeResolveError::Unknown(name.to_string())),
     }
 }

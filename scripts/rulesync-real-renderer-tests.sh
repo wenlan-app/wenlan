@@ -30,6 +30,7 @@ SERVER_TESTS=(
   rulesync_routes::tests::rulesync_more_personal_targets_round_trip_with_pinned_binary
   rulesync_routes::tests::rulesync_personal_files_use_pinned_rendering_and_byte_copies
   rulesync_routes::tests::rulesync_preview_byte_copies_a_package_rejected_by_the_pin
+  rulesync_routes::tests::one_run_for_all_tools_equals_a_run_per_tool_with_the_pinned_renderer
 )
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

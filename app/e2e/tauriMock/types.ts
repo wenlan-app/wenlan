@@ -75,6 +75,8 @@ export type InstallTauriMockOptions = {
    * canvas defects only exist inside that window.
    */
   readonly delays?: Readonly<Record<string, number>>;
+  /** Wenlan accounts work, so the person can sign in (UX-SIGN-17). */
+  readonly signInOpen?: boolean;
   readonly localStorage?: Readonly<Record<string, string>>;
   readonly pageScenario?: TauriMockPageScenario;
   readonly skillDirectory?: Pick<HeldSkillList, "pluginSkills" | "connectors"> & { skills: HeldSkill[] };

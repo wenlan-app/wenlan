@@ -92,6 +92,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 375, height: 812 
     await mkdir(test.info().outputDir, { recursive: true });
     const errors = collectBrowserErrors(page);
     const controller = await installTauriMock(page, {
+      signInOpen: true,
       locale: "en", rawActions: [], localStorage: { "wenlan-theme": "dark" },
       fixture: { ...createSpacesNavigationFixture(), pages: [] },
     });
