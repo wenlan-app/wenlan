@@ -6720,7 +6720,8 @@ written by AI.
   types like a page and saves as the person types. What an AI tool or Wenlan
   changed last stands under it with Undo. A line an AI tool adds while the
   person types stays; a line both changed reads as the person typed it. What
-  could not be saved is kept and tried again, and the page says why.
+  could not be saved is kept and tried again, and the page says why. Closing or
+  hiding the tab saves the last words at once.
   `wenlan about-you` shows and changes the same page in the terminal.
   Test `ux_you_4_typing_while_a_tool_writes_loses_nothing`.
 - **UX-YOU-5** `shipped` The page is never shared. It is not in the library, so

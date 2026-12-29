@@ -9,8 +9,8 @@ import { ABOUT_YOU_KEY, AboutYouView, forgetUnsavedAboutYou, REFUSALS } from "./
 const api = vi.hoisted(() => ({ getAboutYou: vi.fn(), saveAboutYou: vi.fn(), undoAboutYou: vi.fn() }));
 vi.mock("../../../lib/tauri", async (original) => ({ ...await original<object>(), ...api }));
 vi.mock("../editor/MarkdownEditor", () => ({
-  MarkdownEditor: ({ sessionId, initialDocument, ariaLabel, placeholder, onDocumentChange }: { sessionId: string; initialDocument: string; ariaLabel: string; placeholder: string; onDocumentChange: (text: string) => void }) =>
-    <textarea key={sessionId} aria-label={ariaLabel} placeholder={placeholder} defaultValue={initialDocument} onChange={(event) => onDocumentChange(event.target.value)} />,
+  MarkdownEditor: ({ sessionId, initialDocument, ariaLabel, placeholder, onDocumentChange, onStatusChange }: { sessionId: string; initialDocument: string; ariaLabel: string; placeholder: string; onDocumentChange: (text: string) => void; onStatusChange: (status: { compositionActive: boolean }) => void }) =>
+    <textarea key={sessionId} aria-label={ariaLabel} placeholder={placeholder} defaultValue={initialDocument} onChange={(event) => onDocumentChange(event.target.value)} onCompositionStart={() => onStatusChange({ compositionActive: true })} />,
 }));
 
 const page = (text: string, version: string, more: Partial<AboutYou> = {}): AboutYou => ({ text, version, lines: [], ...more });
@@ -43,6 +43,37 @@ describe("ux_you_4 About you page", () => {
     fireEvent.change(await box(), { target: { value: "- Painter" } });
     view.unmount();
     await waitFor(() => expect(api.saveAboutYou).toHaveBeenCalledWith("- Painter", "", expect.any(String)));
+  });
+
+  it("ux_you_4 saves the last words at once when the tab is hidden", async () => {
+    api.getAboutYou.mockResolvedValue(page("", "v0"));
+    api.saveAboutYou.mockResolvedValue({ page: page("- Painter", "v1"), told: "" });
+    open();
+    fireEvent.change(await box(), { target: { value: "- Painter" } });
+    const hidden = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    fireEvent(document, new Event("visibilitychange"));
+    hidden.mockRestore();
+    // Not after the pause in typing: a closed tab has none.
+    expect(api.saveAboutYou).toHaveBeenCalledWith("- Painter", "", expect.any(String));
+    await act(async () => {});
+  });
+
+  it("ux_you_4 saves a word still being composed when the tab is hidden, and what was typed since", async () => {
+    api.getAboutYou.mockResolvedValue(page("", "v0"));
+    let answer: (value: unknown) => void = () => {};
+    api.saveAboutYou.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }))
+      .mockResolvedValue({ page: page("- Painter, Porto", "v2"), told: "" });
+    open();
+    fireEvent.change(await box(), { target: { value: "- Painter" } });
+    fireEvent.blur(await box());
+    expect(api.saveAboutYou).toHaveBeenCalledTimes(1);
+    fireEvent.compositionStart(await box());
+    fireEvent.change(await box(), { target: { value: "- Painter, Porto" } });
+    const hidden = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    fireEvent(document, new Event("visibilitychange"));
+    await act(async () => { answer({ page: page("- Painter", "v1"), told: "" }); });
+    expect(api.saveAboutYou).toHaveBeenLastCalledWith("- Painter, Porto", "- Painter", expect.any(String));
+    hidden.mockRestore();
   });
 
   it("ux_you_4 shows a line said in a chat, and one click takes it back", async () => {

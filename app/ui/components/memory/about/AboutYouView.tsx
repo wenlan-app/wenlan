@@ -8,6 +8,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { getAboutYou, saveAboutYou, undoAboutYou, type AboutYou, type AboutYouChange } from "../../../lib/tauri";
+import { useSaveBeforeLeaving } from "../../../lib/useSaveBeforeLeaving";
 import { MarkdownEditor } from "../editor/MarkdownEditor";
 import { writerAgentName } from "../sharing/teamPeople";
 import "../pages/pageDraftEditor.css";
@@ -137,10 +138,11 @@ function Facts({ page }: { readonly page: AboutYou }) {
     setShown((before) => ({ text: next.text, revision: before.revision + 1 }));
   }, []);
 
-  const save = useCallback(async () => {
+  const save = useCallback(async (leaving = false) => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
-    if (composing.current) return;
+    // Half a word waits for its end, unless the tab may be gone by then.
+    if (composing.current && !leaving) return;
     if (!unsaved) {
       setProblem((before) => before?.kind === "save" ? null : before);
       const now = client.getQueryData<AboutYou>(ABOUT_YOU_KEY);
@@ -158,7 +160,8 @@ function Facts({ page }: { readonly page: AboutYou }) {
       const left = unsaved as typeof unsaved;
       had.current.text = left?.base ?? typed.current;
       take(next);
-      if (left) wait(SAVE_PAUSE_MS);
+      if (left && document.visibilityState === "hidden") await save(true);
+      else if (left) wait(SAVE_PAUSE_MS);
     } catch (error) {
       const reason = reasonOf(t, error);
       setProblem({ kind: "save", reason: reason || t("aboutYou.notWritten") });
@@ -174,16 +177,15 @@ function Facts({ page }: { readonly page: AboutYou }) {
     timer.current = setTimeout(() => void save(), SAVE_PAUSE_MS);
   }, [save]);
 
-  // What an earlier visit could not save is tried again; leaving the page or
-  // the window saves what was typed last.
+  // What an earlier visit could not save is tried again; leaving the page, the
+  // tab or the window saves what was typed last.
   const saveNow = useRef(save);
   saveNow.current = save;
   useEffect(() => {
     void saveNow.current();
-    const leave = () => void saveNow.current();
-    window.addEventListener("beforeunload", leave);
-    return () => { window.removeEventListener("beforeunload", leave); composing.current = false; void saveNow.current(); };
+    return () => { composing.current = false; void saveNow.current(); };
   }, []);
+  useSaveBeforeLeaving(useCallback(() => unsaved !== null, []), useCallback(() => saveNow.current(true), []));
 
   // The page changed in a chat: show it, unless something typed here waits.
   useEffect(() => {
