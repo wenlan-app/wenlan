@@ -1272,7 +1272,7 @@ mod tests {
             assert_eq!(parse_api_error_reason(body.as_bytes()), Some(reason));
         }
         for (reason, says) in [
-            (space_not_registered("nonsense"), "Space is not registered"),
+            (space_not_registered("nonsense"), "wenlan spaces add"),
             (link_saved_elsewhere(Some("nonsense")), "already saved"),
             (link_saved_elsewhere(None), "already saved"),
             (bad_type, "use one of: identity"),

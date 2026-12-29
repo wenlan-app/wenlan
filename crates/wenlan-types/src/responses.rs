@@ -121,7 +121,16 @@ pub struct SearchMemoryResponse {
     /// older daemons never set it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub linked_pages: Option<Vec<LinkedPage>>,
+    /// The search model is not loaded, so only items sharing words with the
+    /// query were found, none by meaning (UX-FIND-12).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub words_only: bool,
 }
+
+/// What to tell whoever searched when `words_only` is set.
+pub const WORDS_ONLY_NOTE: &str = "Wenlan's search model is not loaded, so this search only \
+matched words, not meaning. Search again with other words for the same thing before deciding \
+nothing is saved; if this goes on, `wenlan doctor` in a terminal shows why.";
 
 /// A page a search hit links to: its point, not its whole text. The AI
 /// tool reads the rest with `read_page` when it needs it.
@@ -236,8 +245,27 @@ pub enum EmbeddingModelStatus {
     /// could not serve without the model.
     #[default]
     Ready,
-    /// Not loaded yet. `reason` is the last load error.
+    /// Not loaded yet. `reason` is the last load error, empty while the first
+    /// load still runs.
     Unavailable { reason: String },
+}
+
+impl EmbeddingModelStatus {
+    /// The line for a person while the model is missing, or `None` when it is
+    /// loaded.
+    pub fn missing_line(&self) -> Option<String> {
+        let Self::Unavailable { reason } = self else {
+            return None;
+        };
+        let why = if reason.is_empty() {
+            "still loading"
+        } else {
+            "not loaded"
+        };
+        Some(format!(
+            "Search model: {why}. Until then search matches words, not meaning."
+        ))
+    }
 }
 
 /// Background document-enrichment queue state, surfaced on `/api/status` so
@@ -3301,6 +3329,7 @@ mod search_memory_response_tests {
     #[test]
     fn none_supplemental_pages_not_serialized() {
         let resp = SearchMemoryResponse {
+            words_only: false,
             linked_pages: None,
             results: vec![],
             took_ms: 2.0,

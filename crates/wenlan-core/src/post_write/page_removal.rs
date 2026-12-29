@@ -70,8 +70,9 @@ pub fn page_removal_refusal_message(code: PageRemovalErrorCode) -> &'static str 
 
 /// Does `page` hold the person's work, so that an AI may not remove it?
 ///
-/// True for a review-locked page, a human-owned one (`user_edited` or
-/// `authored`), a page made from an original the person brought in (an
+/// True for a review-locked page, a `user_edited` one, an `authored` one unless
+/// its whole history is an AI tool's own (`sentences::is_the_persons`), a page
+/// made from an original the person brought in (an
 /// imported chat), a page with any version the person wrote (`manual_edit`,
 /// `fs_edit`, an accepted revision, ...), and a page with any sentence
 /// `authorship::is_protected` keeps from a machine.
@@ -80,9 +81,12 @@ pub fn page_removal_refusal_message(code: PageRemovalErrorCode) -> &'static str 
 /// work, so the AI may archive it (it can be restored) unless the person
 /// edited it since.
 pub async fn page_holds_persons_work(db: &MemoryDB, page: &Page) -> Result<bool, WenlanError> {
-    let guarded = super::page_is_human_owned(page) || page.review_required;
-    if guarded {
+    if page.user_edited || page.review_required {
         return Ok(true);
+    }
+    // `authored` says a page has few sources, not who wrote it.
+    if super::page_is_human_owned(page) {
+        return crate::sentences::is_the_persons(db, page).await;
     }
     // An AI-kept original's sentences read as `Original`, which keeps them
     // from being rewritten (UX-ART-3); that guards edits, not archiving.
@@ -110,7 +114,7 @@ pub async fn page_holds_persons_work(db: &MemoryDB, page: &Page) -> Result<bool,
             if kept_by_ai {
                 row.author == wenlan_types::authorship::SentenceAuthor::Person
             } else {
-                crate::authorship::is_protected(row.author, guarded)
+                crate::authorship::is_protected(row.author, false)
             }
         }))
 }

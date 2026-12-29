@@ -1040,7 +1040,12 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   and only the person can delete for good. Every removal is listed in Activity
   with who did it. A diagram or file an AI tool kept by itself in a session is
   the AI's own work, so an AI may archive it unless you edited it; what you
-  imported stays yours.
+  imported stays yours. The same goes for a page an AI tool wrote from a
+  conversation, as long as only AI tools changed it on their own: once you
+  edited it, or a change to it was made at your word, only you can remove it.
+  So it is for one that was renamed, moved, restored or changed many times.
+  Tests `ux_who_7_an_ai_archives_a_page_an_ai_wrote_from_a_conversation` and
+  `ux_who_2_a_forced_rebuild_of_an_authored_page_waits_only_when_the_person_wrote_it`.
   原文：「都同意，請根據這去解決根本問題」（2026-11-08，回覆信任檢查清單第 12、13 條：「刪除改成封存，你寫的頁 AI 不能刪，留下紀錄」「沒名字的請求當成 AI；刪除先進可還原的垃圾桶」）；「修掉」（2026-11-10，回覆：AI 自己存的圖，AI 可以收起來（之後還能救回來）；你匯入的東西照舊只有你能動）
 - **UX-WHO-8** `shipped` An AI write never leaves a page broken: cut off,
   half a link, broken characters, or a background pass losing the Chinese
@@ -2102,6 +2107,17 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `ux_find_11_a_merge_of_two_open_questions_stays_open`,
   `ux_find_11_open_points_from_older_versions_are_marked_once` and
   `ux_find_11_a_title_says_it_is_only_a_question`.
+- **UX-FIND-12** `shipped` While the search model is missing (its first
+  download is still running, or the network blocks it), Wenlan searches by
+  words and says so, for your own library, in your AI tools, `wenlan recall`, `wenlan status` and
+  `wenlan doctor`, so nobody takes "nothing found" for "never saved". A page
+  that has some of the words still comes back, the best match first. A word in
+  a script written without spaces (公寓) is found inside a sentence, with the
+  model and without it. Tests
+  `ux_find_12_without_the_model_a_page_with_some_of_the_words_is_found`,
+  `ux_find_12_a_chinese_word_inside_a_sentence_is_found`,
+  `ux_find_12_a_search_by_words_only_says_so` and
+  `ux_find_12_status_says_the_search_model_is_missing`.
 
 ## Activity
 
