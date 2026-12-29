@@ -172,6 +172,11 @@ pub struct QueryRecallOutput {
     /// Left out when there are none, so older readers see the same shape.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub linked_pages: Vec<QueryLinkedPage>,
+    /// Pages the user is still writing, each cut to its first paragraph. They
+    /// may stop mid-sentence and nothing in them is settled. Left out when
+    /// there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unfinished_pages: Vec<QueryLinkedPage>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -187,6 +192,21 @@ pub struct QueryLinkedPage {
     pub waiting_for_update: bool,
 }
 
+fn linked_pages(pages: Option<&[wenlan_types::responses::LinkedPage]>) -> Vec<QueryLinkedPage> {
+    pages
+        .unwrap_or_default()
+        .iter()
+        .map(|page| QueryLinkedPage {
+            id: page.id.clone(),
+            title: page.title.clone(),
+            point: page.point.clone(),
+            linked_from: page.linked_from.clone(),
+            updated: page.updated.clone(),
+            waiting_for_update: page.waiting_for_update,
+        })
+        .collect()
+}
+
 pub fn project_recall(response: &SearchMemoryResponse) -> QueryRecallOutput {
     QueryRecallOutput {
         results: response.results.iter().map(QueryHit::from).collect(),
@@ -197,20 +217,8 @@ pub fn project_recall(response: &SearchMemoryResponse) -> QueryRecallOutput {
             .iter()
             .map(QueryHit::from)
             .collect(),
-        linked_pages: response
-            .linked_pages
-            .as_deref()
-            .unwrap_or_default()
-            .iter()
-            .map(|page| QueryLinkedPage {
-                id: page.id.clone(),
-                title: page.title.clone(),
-                point: page.point.clone(),
-                linked_from: page.linked_from.clone(),
-                updated: page.updated.clone(),
-                waiting_for_update: page.waiting_for_update,
-            })
-            .collect(),
+        linked_pages: linked_pages(response.linked_pages.as_deref()),
+        unfinished_pages: linked_pages(response.unfinished_pages.as_deref()),
     }
 }
 

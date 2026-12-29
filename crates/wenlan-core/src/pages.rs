@@ -170,6 +170,9 @@ pub const PAGE_CANDIDATE_POOL: usize = 9;
 /// measurement on real pages.
 pub const LINKED_PAGE_CAP: usize = 2;
 
+/// How many pages still being written a recall adds beside its page hits.
+pub const UNFINISHED_PAGE_CAP: usize = 2;
+
 /// Pages scoring below this normalized relevance are left out of search
 /// results. Without a floor every search in a Space with a few pages would
 /// carry full unrelated pages. A starting value, to be calibrated on data.

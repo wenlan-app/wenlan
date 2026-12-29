@@ -521,6 +521,7 @@ async fn t4_recall_roundtrip() {
     let (mock, client) = setup().await;
     let response = SearchMemoryResponse {
         linked_pages: None,
+        unfinished_pages: None,
         results: vec![sample_search_result()],
         took_ms: 10.0,
         supplemental_pages: None,
@@ -748,6 +749,7 @@ async fn t9_recall_request_does_not_contain_entity() {
     let (mock, client) = setup().await;
     let response = SearchMemoryResponse {
         linked_pages: None,
+        unfinished_pages: None,
         results: vec![],
         took_ms: 1.0,
         supplemental_pages: None,
