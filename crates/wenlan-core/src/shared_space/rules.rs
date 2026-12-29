@@ -115,32 +115,18 @@ pub(super) struct Written {
     /// which one stays. In order; a rule has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) kept: Vec<Kept>,
+    /// The ones that were kept once and no longer are, so that no version
+    /// made meanwhile on another computer brings them back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) settled: Vec<Kept>,
 }
 
-/// The text of one file that an edit made at the same time took the place of.
+/// One text of a skill: what `file` holds in the version that brought it in.
+/// Versions are never deleted, so its name is enough.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(super) struct Kept {
     pub(super) file: String,
-    pub(super) text: String,
-    /// When it was written, and on which computer; empty when that is not
-    /// known.
-    pub(super) at: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub(super) from: String,
-}
-
-impl Written {
-    fn len(&self) -> usize {
-        let kept = self
-            .kept
-            .iter()
-            .map(|kept| kept.file.len() + kept.text.len());
-        self.text.len() + kept.sum::<usize>()
-    }
-
-    pub(super) fn is_too_long(&self) -> bool {
-        self.len() > MAX_BYTES
-    }
+    pub(super) version: String,
 }
 
 #[derive(Debug, Clone)]
@@ -328,20 +314,20 @@ pub(super) fn write_text(
     id: &str,
     parents: Vec<String>,
     text: String,
-    kept: Vec<Kept>,
+    [kept, settled]: [Vec<Kept>; 2],
 ) -> Result<Option<String>, WenlanError> {
-    let version = Written {
+    if text.len() > MAX_BYTES {
+        log::warn!("[shared_space] {id} of {kind} is too long for the library");
+        return Ok(None);
+    }
+    let file = serde_json::to_string(&Written {
         parents,
         text,
         at: now_ts(),
         from: settings.device_id.clone(),
         kept,
-    };
-    if version.is_too_long() {
-        log::warn!("[shared_space] {id} of {kind} is too long for the library");
-        return Ok(None);
-    }
-    let file = serde_json::to_string(&version)?;
+        settled,
+    })?;
     write_version_under(folder, kind, &settings.member_id, id, &file).map(|(sha, _)| Some(sha))
 }
 
@@ -358,6 +344,7 @@ pub(super) fn that_joins(leaves: &[&RuleVersion], text: String) -> Written {
             .unwrap_or_else(now_ts),
         from: String::new(),
         kept: Vec::new(),
+        settled: Vec::new(),
     }
 }
 
@@ -866,6 +853,7 @@ fn pass(
                 at,
                 from,
                 kept: Vec::new(),
+                settled: Vec::new(),
             })?;
             written =
                 Some(write_version_under(folder, RULES_DIR, &settings.member_id, &id, &file)?.0);

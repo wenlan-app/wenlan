@@ -408,6 +408,7 @@ fn page_rules_are_left_only_to_a_main_computer_that_writes_rules() {
             at: now_ts(),
             from: from.into(),
             kept: Vec::new(),
+            settled: Vec::new(),
         };
         let file = serde_json::to_string(&file).unwrap();
         write_version_under(&engine, RULES_DIR, "me", "shared", &file).unwrap();
@@ -506,6 +507,7 @@ fn a_key_or_hidden_text_goes_neither_way() {
             at: now_ts(),
             from: String::new(),
             kept: Vec::new(),
+            settled: Vec::new(),
         })
         .unwrap();
         write_version_under(dir.path(), RULES_DIR, "other", "shared", &file).unwrap();

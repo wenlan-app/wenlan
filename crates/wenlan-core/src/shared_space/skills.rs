@@ -30,6 +30,7 @@ use serde::{Deserialize, Serialize};
 use super::merge::merge3;
 use super::rules::{
     and_replaced, read_versions, still_there, that_joins, write_text, Kept, RuleVersion, Written,
+    MAX_BYTES,
 };
 use super::version::{head_of, is_lost, sha256_hex, write_version_under, SKILLS_DIR};
 use super::{common_base, common_bases, share_settings_at, Scope, ShareSettings, LIBRARY_KEY};
@@ -83,10 +84,14 @@ impl Seen {
         }
     }
 
-    /// What was seen before `ours`, which is gone from the folder.
-    fn before_it_was_lost(&self, versions: &[RuleVersion]) -> Option<Self> {
-        let earlier = still_there(versions, &self.before);
-        let last = head_of(&earlier)?.winner;
+    /// What was seen before `ours`, which is gone from the folder. `earlier`
+    /// are the versions it replaced that are still there.
+    fn before_it_was_lost(
+        &self,
+        versions: &[RuleVersion],
+        earlier: &[RuleVersion],
+    ) -> Option<Self> {
+        let last = head_of(earlier)?.winner;
         Some(Self {
             here: sha256_hex(last.file.text.as_bytes()),
             there: if is_lost(versions, &self.there) {
@@ -185,12 +190,18 @@ fn pass(
             continue;
         }
         let mut versions = read.parts.remove(name).unwrap_or_default();
-        if let Some(version) = joining(name, &versions) {
-            let file = serde_json::to_string(&version)?;
-            let (sha, _) =
-                write_version_under(folder, SKILLS_DIR, &settings.member_id, name, &file)?;
-            versions.push(RuleVersion { sha, file: version });
+        let mut before = seen.get(name).cloned();
+        let lost = before
+            .as_ref()
+            .filter(|it| !it.ours.is_empty() && is_lost(&versions, &it.ours));
+        if let Some(lost) = lost {
+            // It may have replaced a joined version that is lost as well.
+            let mut earlier = still_there(&versions, &lost.before);
+            let again = join_all(settings, folder, name, &mut earlier)?;
+            versions.extend(again);
+            before = lost.before_it_was_lost(&versions, &earlier).or(before);
         }
+        join_all(settings, folder, name, &mut versions)?;
         let versions = versions.as_slice();
         let head: Option<(&RuleVersion, SkillTexts)> = match head_of(versions) {
             Some(head) => match serde_json::from_str(&head.winner.file.text) {
@@ -207,13 +218,6 @@ fn pass(
             Some(files) => sha256_hex(serde_json::to_string(files)?.as_bytes()),
             None => String::new(),
         };
-        let mut before = seen.get(name).cloned();
-        let lost = before
-            .as_ref()
-            .filter(|it| !it.ours.is_empty() && is_lost(versions, &it.ours));
-        if let Some(earlier) = lost.and_then(|it| it.before_it_was_lost(versions)) {
-            before = Some(earlier);
-        }
         if let Some(seen) = &mut before {
             seen.take(versions, &digest);
         }
@@ -235,7 +239,7 @@ fn pass(
                 let parents = versions_replaced(versions, ours.as_deref());
                 replaced = and_replaced(versions, &parents);
                 let text = serde_json::to_string(here)?;
-                let kept = kept_by(versions, &parents, here);
+                let kept = kept_by(versions, &still_there(versions, &parents), here);
                 match write_text(settings, folder, SKILLS_DIR, name, parents, text, kept)? {
                     Some(sha) => {
                         ours = Some(sha.clone());
@@ -298,98 +302,151 @@ fn versions_replaced(versions: &[RuleVersion], last: Option<&str>) -> Vec<String
     leaves.iter().map(|leaf| leaf.sha.clone()).collect()
 }
 
-/// The version that puts edits made at the same time together, when there are
-/// any. Skills that never were the same one stay apart, and so do edits that
-/// together are more than a skill may hold: there the newest wins.
+/// Put every two edits made at the same time together, and answer with the
+/// versions that do, which `versions` has now too.
+fn join_all(
+    settings: &ShareSettings,
+    folder: &Path,
+    name: &str,
+    versions: &mut Vec<RuleVersion>,
+) -> Result<Vec<RuleVersion>, WenlanError> {
+    let had = versions.len();
+    while let Some(file) = joining(name, versions) {
+        let text = serde_json::to_string(&file)?;
+        let (sha, _) = write_version_under(folder, SKILLS_DIR, &settings.member_id, name, &text)?;
+        versions.push(RuleVersion { sha, file });
+    }
+    Ok(versions[had..].to_vec())
+}
+
+/// The version that puts two edits made at the same time together, when there
+/// are any. Skills that never were the same one stay apart, and so do edits
+/// that together are more than a skill may hold: there the newest wins.
 fn joining(name: &str, versions: &[RuleVersion]) -> Option<Written> {
     let leaves = head_of(versions)?.leaves;
-    leaves.iter().find_map(|first| {
-        let mut edits = leaves.clone();
-        edits.retain(|leaf| common_base(versions, first, leaf).is_some());
-        let one = edits
+    let same = |one: &Written, other: &Written| {
+        (&one.text, &one.kept, &one.settled) == (&other.text, &other.kept, &other.settled)
+    };
+    leaves.iter().enumerate().find_map(|(at, newest)| {
+        leaves[at + 1..]
             .iter()
-            .all(|leaf| leaf.file.text == first.file.text && leaf.file.kept == first.file.kept);
-        (!one).then(|| join(name, versions, &edits)).flatten()
+            .filter(|other| !same(&newest.file, &other.file))
+            .find_map(|other| join(name, versions, newest, other))
     })
 }
 
-fn join(name: &str, versions: &[RuleVersion], edits: &[&RuleVersion]) -> Option<Written> {
-    let files = |version: &RuleVersion| -> Option<SkillTexts> {
-        serde_json::from_str(&version.file.text).ok()
-    };
-    let (newest, others) = edits.split_first()?;
-    let mut all = files(newest)?;
-    let mut kept = newest.file.kept.clone();
-    for other in others {
-        let bases = common_bases(versions, newest, other);
-        // What only some of them kept was not settled since.
-        let settled = |one: &Kept| {
-            let held = |all: &[Kept]| all.iter().any(|it| same_text(it, one));
-            !bases.is_empty()
-                && bases.iter().all(|base| held(&base.file.kept))
-                && !(held(&newest.file.kept) && held(&other.file.kept))
-        };
-        kept.extend(other.file.kept.iter().cloned());
-        kept.retain(|one| !settled(one));
-        let bases: Vec<SkillTexts> = bases
-            .iter()
-            .map(|base| files(base))
-            .collect::<Option<_>>()?;
-        let (both, left_over) = joined(&files_before(bases), &all, &files(other)?);
-        all = both;
-        kept.extend(left_over.into_iter().map(|(file, text)| Kept {
-            file,
-            text,
-            at: other.file.at.clone(),
-            from: other.file.from.clone(),
-        }));
+fn join(
+    name: &str,
+    versions: &[RuleVersion],
+    newest: &RuleVersion,
+    other: &RuleVersion,
+) -> Option<Written> {
+    let before = files_before(versions, newest, other, 0)?;
+    let (mut files, left_over) = joined(&before, &files_of(newest)?, &files_of(other)?);
+    let mut both = [newest.clone(), other.clone()];
+    for (file, text) in left_over {
+        let ours = brought_in(versions, newest, file.clone());
+        let theirs = brought_in(versions, other, file.clone());
+        // Of these two the person chose the other one already.
+        if other.file.settled.contains(&ours) && !newest.file.settled.contains(&theirs) {
+            files.insert(file, text);
+        } else {
+            both[1].file.kept.push(theirs);
+        }
     }
-    let mut version = that_joins(edits, serde_json::to_string(&all).ok()?);
-    version.kept = in_order(kept, &all);
-    let files = all
+    let text = serde_json::to_string(&files).ok()?;
+    if text.len() > MAX_BYTES {
+        return None;
+    }
+    let mut version = that_joins(&[newest, other], text);
+    [version.kept, version.settled] = kept_by(versions, &both, &files);
+    let files = files
         .into_iter()
         .map(|(path, text)| (path.into(), text.into_bytes()));
     preview(name, &files.collect()).ok()?;
-    (!version.is_too_long()).then_some(version)
+    Some(version)
 }
 
-fn same_text(one: &Kept, other: &Kept) -> bool {
-    (&one.file, &one.text) == (&other.file, &other.text)
+fn files_of(version: &RuleVersion) -> Option<SkillTexts> {
+    serde_json::from_str(&version.file.text).ok()
 }
 
-/// Each text once, and none that is in use.
-fn in_order(mut kept: Vec<Kept>, files: &SkillTexts) -> Vec<Kept> {
-    kept.retain(|one| files.get(&one.file) != Some(&one.text));
-    kept.sort();
-    kept.dedup_by(|one, other| same_text(one, other));
-    kept
-}
+/// How far back edits that crossed more than once are put together.
+const MAX_CROSSED: usize = 8;
 
-/// What a version that replaces `parents` goes on keeping. One of them that
-/// another replaced has no say: what it kept may be settled since.
-fn kept_by(versions: &[RuleVersion], parents: &[String], files: &SkillTexts) -> Vec<Kept> {
-    let parents = still_there(versions, parents);
-    let older: BTreeSet<String> = parents
-        .iter()
-        .flat_map(|parent| and_replaced(versions, &parent.file.parents))
-        .collect();
-    let newest = parents.iter().filter(|parent| !older.contains(&parent.sha));
-    in_order(
-        newest.flat_map(|parent| parent.file.kept.clone()).collect(),
-        files,
-    )
-}
-
-/// The files both sides started from. With several versions to start from,
-/// only what all of them held is known to be the file before: nobody took out
-/// a file, or a line, that only some had.
-fn files_before(bases: Vec<SkillTexts>) -> SkillTexts {
-    let mut bases = bases.into_iter();
-    let mut before = bases.next().unwrap_or_default();
-    for also in bases {
-        before.retain(|path, text| also.get(path) == Some(text));
+/// The files both sides started from; `None` when they never were the same
+/// skill. When their edits crossed there are several versions to start from,
+/// which are put together the same way. Where that does not say what a file
+/// was, it is left out: nobody took out a file, or a line, that only some had.
+fn files_before(
+    versions: &[RuleVersion],
+    one: &RuleVersion,
+    other: &RuleVersion,
+    crossed: usize,
+) -> Option<SkillTexts> {
+    let bases = common_bases(versions, one, other);
+    let (first, more) = bases.split_first()?;
+    let mut before = files_of(first)?;
+    for also in more {
+        let texts = files_of(also)?;
+        let earlier = (crossed < MAX_CROSSED)
+            .then(|| files_before(versions, first, also, crossed + 1))
+            .flatten();
+        if let Some(earlier) = earlier {
+            let (both, unclear) = joined(&earlier, &before, &texts);
+            before = both;
+            before.retain(|path, _| !unclear.contains_key(path));
+        } else {
+            before.retain(|path, text| texts.get(path) == Some(text));
+        }
     }
-    before
+    Some(before)
+}
+
+/// The text `file` has in `version`, named by the version that brought it in.
+fn brought_in(versions: &[RuleVersion], version: &RuleVersion, file: String) -> Kept {
+    let text = |of: &RuleVersion| files_of(of).and_then(|mut files| files.remove(&file));
+    let mut from = version;
+    // Each step goes to an older version, and there are only so many.
+    for _ in versions {
+        let same = |it: &&RuleVersion| {
+            from.file.parents.contains(&it.sha) && text(it).is_some() && text(it) == text(from)
+        };
+        let Some(earlier) = versions.iter().filter(same).min_by_key(|it| &it.sha) else {
+            break;
+        };
+        from = earlier;
+    }
+    let version = from.sha.clone();
+    Kept { file, version }
+}
+
+/// What a version that replaces `parents` and holds `files` goes on keeping,
+/// and what is settled: also every kept text that is in use by now.
+fn kept_by(
+    versions: &[RuleVersion],
+    parents: &[RuleVersion],
+    files: &SkillTexts,
+) -> [Vec<Kept>; 2] {
+    let all = |of: fn(&Written) -> &Vec<Kept>| -> BTreeSet<Kept> {
+        parents
+            .iter()
+            .flat_map(|one| of(&one.file))
+            .cloned()
+            .collect()
+    };
+    let mut settled = all(|file| &file.settled);
+    let (in_use, kept): (BTreeSet<Kept>, BTreeSet<Kept>) = all(|file| &file.kept)
+        .into_iter()
+        .partition(|one| text_of(versions, one).as_ref() == files.get(&one.file));
+    settled.extend(in_use);
+    let kept = kept.difference(&settled).cloned().collect();
+    [kept, settled.into_iter().collect()]
+}
+
+fn text_of(versions: &[RuleVersion], kept: &Kept) -> Option<String> {
+    let version = versions.iter().find(|one| one.sha == kept.version)?;
+    files_of(version)?.remove(&kept.file)
 }
 
 /// `newest` and `other`, both edits of `base`, as one skill, and the texts of
@@ -447,21 +504,24 @@ pub async fn kept(settings_path: &Path) -> Result<Vec<KeptText>, WenlanError> {
     in_background(move || kept_in(&settings, &folder)).await
 }
 
-/// The person said which text of `file` stays: the library no longer keeps
-/// the `shown` ones, on any computer. A text that came since is kept until
-/// they saw it too. When the one in use is not the one they chose, save the
-/// skill with theirs first, the way any change to a skill is saved.
+/// The person was `shown` these texts of one file, each beside the one in
+/// use, and `stays` is what they said: one of them, or `None` to leave the
+/// file out. The library drops the others on every computer, and the ones it
+/// was not told about still wait. Save the skill with it here too, the way
+/// any change is saved.
+///
+/// `false`, and nothing changes, when the text in use is not the one they saw
+/// any more: ask again with the new one.
 pub async fn settle(
     settings_path: &Path,
-    skill: &str,
-    file: &str,
-    shown: &[String],
-) -> Result<(), WenlanError> {
+    shown: &[KeptText],
+    stays: Option<&str>,
+) -> Result<bool, WenlanError> {
     let Some((settings, folder)) = library(settings_path)? else {
-        return Ok(());
+        return Ok(false);
     };
-    let (skill, file, shown) = (skill.to_owned(), file.to_owned(), shown.to_vec());
-    in_background(move || settle_in(&settings, &folder, &skill, &file, &shown)).await
+    let (shown, stays) = (shown.to_vec(), stays.map(str::to_owned));
+    in_background(move || settle_in(&settings, &folder, &shown, stays)).await
 }
 
 /// This computer's share of the library, and the folder the versions are in.
@@ -491,18 +551,22 @@ fn kept_in(settings: &ShareSettings, folder: &Path) -> Result<Vec<KeptText>, Wen
         let Some(head) = head_of(&versions) else {
             continue;
         };
-        let version = &head.winner.file;
-        let files: SkillTexts = serde_json::from_str(&version.text).unwrap_or_default();
-        for kept in &version.kept {
-            let computer = computers.iter().find(|one| one.id == kept.from);
+        let files = files_of(head.winner).unwrap_or_default();
+        for kept in &head.winner.file.kept {
+            let version = versions.iter().find(|one| one.sha == kept.version);
+            let (Some(version), Some(text)) = (version, text_of(&versions, kept)) else {
+                continue;
+            };
+            let from = &version.file.from;
+            let computer = computers.iter().find(|one| one.id == *from);
             found.push(KeptText {
                 skill: skill.clone(),
-                file: kept.file.clone(),
-                text: kept.text.clone(),
                 in_use: files.get(&kept.file).cloned(),
-                at: kept.at.clone(),
+                file: kept.file.clone(),
+                text,
+                at: version.file.at.clone(),
                 computer: computer.map(|one| one.name.clone()),
-                this_computer: !kept.from.is_empty() && kept.from == settings.device_id,
+                this_computer: !from.is_empty() && *from == settings.device_id,
             });
         }
     }
@@ -512,10 +576,12 @@ fn kept_in(settings: &ShareSettings, folder: &Path) -> Result<Vec<KeptText>, Wen
 fn settle_in(
     settings: &ShareSettings,
     folder: &Path,
-    skill: &str,
-    file: &str,
-    shown: &[String],
-) -> Result<(), WenlanError> {
+    shown: &[KeptText],
+    stays: Option<String>,
+) -> Result<bool, WenlanError> {
+    let Some(KeptText { skill, file, .. }) = shown.first() else {
+        return Ok(false);
+    };
     let read = read_versions(folder, SKILLS_DIR, a_skill)?;
     if read.unread.contains(skill) {
         return Err(WenlanError::Validation(format!(
@@ -523,18 +589,35 @@ fn settle_in(
         )));
     }
     let versions = read.parts.get(skill).map(Vec::as_slice).unwrap_or_default();
-    let Some(head) = head_of(versions) else {
-        return Ok(());
+    let Some(winner) = head_of(versions).map(|head| head.winner) else {
+        return Ok(false);
     };
-    let version = &head.winner.file;
-    let mut kept = version.kept.clone();
-    kept.retain(|one| one.file != file || !shown.contains(&one.text));
-    if kept.len() == version.kept.len() {
-        return Ok(());
+    let mut files = files_of(winner).unwrap_or_default();
+    let in_use = files.get(file).cloned();
+    let seen = |one: &KeptText| (&one.skill, &one.file, &one.in_use) == (skill, file, &in_use);
+    if !shown.iter().all(seen) {
+        return Ok(false);
     }
-    let parents = vec![head.winner.sha.clone()];
-    let text = version.text.clone();
-    write_text(settings, folder, SKILLS_DIR, skill, parents, text, kept).map(|_| ())
+    let (mut settled, kept): (Vec<Kept>, Vec<Kept>) =
+        winner.file.kept.iter().cloned().partition(|one| {
+            let text = text_of(versions, one);
+            one.file == *file && shown.iter().any(|seen| text.as_ref() == Some(&seen.text))
+        });
+    if in_use.is_some() && in_use != stays {
+        settled.push(brought_in(versions, winner, file.clone()));
+    }
+    settled.extend(winner.file.settled.iter().cloned());
+    settled.sort();
+    settled.dedup();
+    match stays {
+        Some(text) => files.insert(file.clone(), text),
+        None => files.remove(file),
+    };
+    let text = serde_json::to_string(&files)?;
+    let parents = vec![winner.sha.clone()];
+    let kept = [kept, settled];
+    let written = write_text(settings, folder, SKILLS_DIR, skill, parents, text, kept)?;
+    Ok(written.is_some())
 }
 
 fn a_skill(id: &str) -> Option<String> {
