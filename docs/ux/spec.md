@@ -491,7 +491,15 @@ proposed by the agents, not yet confirmed by Qi-Xuan. Not covered yet: a page wr
 because its code changed, a page made from files alone, a locked page (its update is
 a card), diagrams, a page an AI tool edits outside Steep, whether the quoted words
 really say otherwise, and rewording a sentence the news does not mention, which is
-asked not to happen but not stopped. Tests
+asked not to happen but not stopped. A sentence most of whose words were in
+its source and are gone from it is named to the tool, and the page is not marked up to
+date while it is there in those words; a very short one, or one in another script than
+its source, is not noticed. When a value was changed in one sentence and the page still has the old one in
+another about the same thing, the tool is asked once. The tool answers for the
+sentences it writes, not for old ones its sources never said, and a refusal names each
+sentence it is about. Tests
+`ux_ask_8_a_page_that_says_what_its_source_cut_stays_marked`,
+`ux_ask_8_a_value_left_in_another_place_is_asked_about_once`,
 `ux_ask_8_an_update_may_not_leave_out_a_sentence`,
 `ux_ask_8_what_counts_as_left_out`,
 `ux_ask_8_a_long_source_is_read_to_its_end`,
