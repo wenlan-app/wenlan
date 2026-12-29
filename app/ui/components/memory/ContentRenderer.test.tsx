@@ -31,7 +31,7 @@ describe("ContentRenderer page attachments", () => {
     expect(sounds.every((sound) => sound.controls)).toBe(true);
   });
 
-  it("says so where a file is not on this computer", () => {
+  it("UX-VIEW-10: says so where a file is not on this computer", () => {
     resetAttachmentsDirForTest("/pages/_attachments");
     const { container } = render(<ContentRenderer content={"![Home](_attachments/home-1.png)\n\n![Film](_attachments/film-1.mp4)"} variant="detail" />);
     fireEvent.error(screen.getByAltText("Home"));
