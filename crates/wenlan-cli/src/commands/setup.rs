@@ -204,8 +204,20 @@ pub async fn run_setup(client: &WenlanClient, args: SetupArgs) -> anyhow::Result
 /// by hand but restarting the AI tools: connect every AI tool found on this
 /// computer, offer Codex's user hooks and one folder, and say what to try. The
 /// installer (`npx wenlan setup`) runs this as its own step, after Wenlan has started,
-/// because bringing a folder in needs it running.
+/// because bringing a folder in needs it running. Wenlan is started here when it is
+/// not, and restarted when it still runs the version from before an update.
 async fn finish(client: &WenlanClient, args: &SetupArgs) -> anyhow::Result<()> {
+    use super::service::AfterSetup;
+    match super::service::ready_after_setup(client.base_url()).await {
+        AfterSetup::Running | AfterSetup::NotRunning(None) => {}
+        AfterSetup::Started => println!("Wenlan is running."),
+        AfterSetup::Updated => println!("Updated: Wenlan now runs {}.", env!("CARGO_PKG_VERSION")),
+        AfterSetup::StillOlder(version) => println!(
+            "Wenlan still runs {version}, not {}. `wenlan doctor` shows where it comes from.",
+            env!("CARGO_PKG_VERSION")
+        ),
+        AfterSetup::NotRunning(Some(why)) => println!("{why}"),
+    }
     println!();
     let tools = super::init::connect_tools(
         client,
