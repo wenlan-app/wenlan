@@ -1999,9 +1999,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   nothing. A name the box would cut, or with hidden letters, is not asked there, and the
   page stays. Deleting a folder with pages in it asks the same way, once, with the
   number of pages; pages the person wrote still keep it from going. An AI tool without a
-  question box, held to one Space, or on the web cannot delete a page the person wrote,
-  edited or locked. Without a box it may delete one an AI wrote, when the person asks for
-  it in the chat, with Undo. Deleting for good
+  question box, held to one Space, or on the web cannot delete a page that may be the
+  person's: one they wrote, edited or locked, and one an AI tool wrote with
+  `write_page`, which Wenlan keeps as theirs. Only a page Wenlan itself built it may
+  delete there, when the person asks for it in the chat, with Undo. Deleting for good
   stays in Wenlan. Check: ask an AI tool to delete a page you wrote, answer no, and the
   page is still there; answer yes, and it is in Archived pages with Undo. Tests
   `ux_chat_35_archiving_the_persons_page_is_asked_in_the_box`,
