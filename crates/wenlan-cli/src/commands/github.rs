@@ -138,19 +138,22 @@ struct Standing {
 
 /// Nobody new signs in before Wenlan's account service is live (UX-SIGN-17).
 /// Who is signed in here already goes on as before.
-async fn is_open(client: &WenlanClient, sign_in: &GithubSignInStatus) -> Result<bool> {
-    Ok(sign_in.state != GithubSignInState::SignedOut
-        || client.account().await?.state != AccountState::Off)
+fn is_open(sign_in: Option<&GithubSignInStatus>, account: AccountState) -> bool {
+    account != AccountState::Off
+        || sign_in.is_some_and(|sign_in| sign_in.state != GithubSignInState::SignedOut)
 }
 
 async fn status(client: &WenlanClient, format: ResolvedFormat, quiet: bool) -> Result<()> {
-    let (sign_in, open) = if client.runs_for_an_ai_tool() {
-        (None, false)
+    let account = client.account().await.map(|account| account.state);
+    let (sign_in, account) = if client.runs_for_an_ai_tool() {
+        (None, account.unwrap_or(AccountState::Off))
     } else {
-        let sign_in = without_the_code(client.github_sign_in().await?);
-        let open = is_open(client, &sign_in).await?;
-        (Some(sign_in), open)
+        (
+            Some(without_the_code(client.github_sign_in().await?)),
+            account?,
+        )
     };
+    let open = is_open(sign_in.as_ref(), account);
     let library = library_stands(client).await?;
     let mut folders = client.linked_vaults().await?.vaults;
     folders.retain(|link| link.github.is_some());
@@ -364,11 +367,17 @@ fn why(problem: &FolderSyncProblem, repository: &str) -> String {
     }
 }
 
+fn may_start(sign_in: &GithubSignInStatus, account: AccountState) -> Result<()> {
+    anyhow::ensure!(is_open(Some(sign_in), account), NOT_OPEN);
+    Ok(())
+}
+
 /// Show the short code, and wait until it is used.
 async fn sign_in(client: &WenlanClient) -> Result<GithubSignInStatus> {
-    if !is_open(client, &client.github_sign_in().await?).await? {
-        bail!("{NOT_OPEN}");
-    }
+    may_start(
+        &client.github_sign_in().await?,
+        client.account().await?.state,
+    )?;
     let mut status = client.github_sign_in_start().await?;
     if let (Some(code), Some(open)) = (&status.code, &status.open) {
         println!("Open {open} and type this code:\n\n    {code}\n\nWaiting. Ctrl-C stops.");

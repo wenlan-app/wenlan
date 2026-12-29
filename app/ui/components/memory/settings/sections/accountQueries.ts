@@ -3,6 +3,7 @@
 // library is kept: read by Settings › Account and the sign-in box.
 import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
 import { githubSignIn, githubSignInCheck, libraryOnGithub, wenlanAccount, type GithubSignIn } from "../../../../lib/tauri";
 import { GITHUB_SIGN_IN_KEY } from "./githubDialog";
 
@@ -16,8 +17,8 @@ export function useGithubSignIn(refetchInterval = 10_000) {
   return useQuery({ queryKey: GITHUB_SIGN_IN_KEY, queryFn: githubSignIn, ...HERE, refetchInterval });
 }
 
-export function useAccount(refetchInterval = 10_000) {
-  return useQuery({ queryKey: ACCOUNT_KEY, queryFn: wenlanAccount, ...HERE, refetchInterval });
+export function useAccount(refetchInterval = 10_000, enabled = true) {
+  return useQuery({ queryKey: ACCOUNT_KEY, queryFn: wenlanAccount, ...HERE, refetchInterval, enabled });
 }
 
 export function useLibraryOnGithub(refetchInterval = 10_000) {
@@ -32,11 +33,21 @@ export function isKnown(signIn: GithubSignIn | undefined): signIn is GithubSignI
 
 /** Whether a person can sign in to Wenlan (UX-SIGN-17). Not before the
  *  account's service is live, unless someone is signed in here already.
- *  Until that is known the answer is no. */
-export function useSignInOpen(): boolean {
-  const { data: signIn } = useGithubSignIn(60_000);
-  const { data: account } = useAccount(60_000);
-  return isKnown(signIn) || (account !== undefined && account.state !== "off");
+ *  `undefined` until Wenlan has answered. */
+export function useSignInOpen(): boolean | undefined {
+  const { data: signIn, isPending } = useGithubSignIn(60_000);
+  const known = isKnown(signIn);
+  // Asking makes Wenlan look at its service soon, so not while signed in.
+  const account = useAccount(60_000, !known);
+  if (known) return true;
+  if (isPending || account.isPending) return undefined;
+  return account.data !== undefined && account.data.state !== "off";
+}
+
+/** What Settings calls the section that keeps the library the same. */
+export function useSyncSectionName(): string {
+  const { t } = useTranslation();
+  return t(useSignInOpen() ? "settings.groups.account.label" : "settings.groups.sync.label");
 }
 
 /** A code can be typed on GitHub after its box was closed: notice it. */

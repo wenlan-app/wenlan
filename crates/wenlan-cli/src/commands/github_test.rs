@@ -217,4 +217,14 @@ fn ux_sign_17_nobody_is_told_to_sign_in_before_accounts_work() {
     );
     standing.sign_in = None;
     assert_eq!(for_a_person(&standing, 0), "Nothing is kept on GitHub.\n");
+
+    let out = GithubSignInStatus {
+        state: GithubSignInState::SignedOut,
+        ..signed_in()
+    };
+    let refused = may_start(&out, AccountState::Off).unwrap_err().to_string();
+    assert_eq!(refused, NOT_OPEN);
+    may_start(&out, AccountState::SignedOut).unwrap();
+    // Who is signed in already goes on, also when GitHub asks again.
+    may_start(&signed_in(), AccountState::Off).unwrap();
 }

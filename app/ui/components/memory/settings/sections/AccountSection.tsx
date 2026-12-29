@@ -88,8 +88,9 @@ export default function AccountSection() {
   };
 
   const thisLibrary = shares.data?.find((share) => share.kind === "library");
+  if (signInOpen === undefined) return null;
   // Nobody can sign in yet: only what keeps the library in a cloud folder.
-  if (!signInOpen) {
+  if (!signInOpen && !kept) {
     return (
       <>
         <LibrarySyncSettings />

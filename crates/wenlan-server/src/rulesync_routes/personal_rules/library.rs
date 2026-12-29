@@ -12,6 +12,7 @@
 //! A skill can run something, so it comes in the way an AI tool's save does:
 //! a plain one goes to the tools with Undo, any other waits for the person.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -26,12 +27,24 @@ use super::*;
 const TRY_AGAIN: Duration = Duration::from_secs(10 * 60);
 static COULD_NOT: Mutex<Option<(Texts, Instant)>> = Mutex::new(None);
 
+/// What the last pass found: rules and skills do not travel yet.
+static STAYS_HERE: AtomicBool = AtomicBool::new(false);
+
+/// Whether the library's main computer makes Wenlan's own changes to the
+/// rules, and they come here.
+pub(super) fn left_to_main() -> bool {
+    !STAYS_HERE.load(Ordering::Relaxed)
+        && shared::left_to_main_at(&wenlan_core::shared_space::settings_path())
+}
+
 /// One pass with the library's folder. The caller has seen that Wenlan
 /// writes the tools' rules on this computer.
 pub(crate) async fn library_tick(state: &SharedState, db: &wenlan_core::db::MemoryDB) {
     let account = state.read().await.account.clone();
     let account = account.map(|account| account.status().state);
-    if !travels(account, crate::github_library_routes::on_or_starting()) {
+    let travels = travels(account, crate::github_library_routes::on_or_starting());
+    STAYS_HERE.store(!travels, Ordering::Relaxed);
+    if !travels {
         return;
     }
     // A step already changing the rules goes first.

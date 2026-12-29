@@ -92,6 +92,18 @@ beforeEach(async () => {
 afterEach(() => { vi.clearAllMocks(); });
 
 describe("Settings › Account", () => {
+  it("UX-SIGN-17: waits to hear who is signed in before it shows Sync alone", async () => {
+    now({});
+    let answer = (_: GithubSignIn) => {};
+    vi.mocked(githubSignIn).mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    const { container } = show();
+    await waitFor(() => expect(wenlanAccount).toHaveBeenCalled());
+    await act(async () => {});
+    expect(container).toBeEmptyDOMElement();
+    answer(SIGNED_IN);
+    expect(await screen.findByRole("heading", { name: "Alex Kim" })).toBeVisible();
+  });
+
   it("UX-SIGN-1 ux_sign_1_signing_in_leads_to_the_library: one step at a time, and makes its place on GitHub", async () => {
     now({ signIn: { state: "signed_out" }, library: PAGES });
     show();

@@ -378,9 +378,9 @@ const HELP_GROUPS: &[(&str, &[&str])] = &[
     (
         "More",
         &[
-            "skills", "memories", "sources", "follow", "unfollow", "follows",
-            "spaces", "repo", "undo", "backup", "fix", "activity", "curate", "lint", "models",
-            "keys", "steep", "outbox", "export", "entities", "tool",
+            "skills", "memories", "sources", "follow", "unfollow", "follows", "spaces", "repo",
+            "undo", "backup", "fix", "activity", "curate", "lint", "models", "keys", "steep",
+            "outbox", "export", "entities", "tool",
         ],
     ),
 ];
@@ -1911,6 +1911,18 @@ mod catalog_tests {
 
     /// `wenlan pages lock|unlock <id>` parse as the review-lock actions, and
     /// a plain query (or no argument) still browses pages as before.
+    #[test]
+    fn ux_sign_17_no_help_names_signing_in_before_accounts_work() {
+        let cmd = Cli::command();
+        for name in ["account", "github"] {
+            assert!(cmd.find_subcommand(name).unwrap().is_hide_set(), "{name}");
+        }
+        let help = super::grouped_help_template(&cmd, true).to_lowercase();
+        for word in ["github", "your account"] {
+            assert!(!help.contains(word), "{word}: {help}");
+        }
+    }
+
     #[test]
     fn a_typo_tip_never_names_a_hidden_command() {
         let hidden: Vec<String> = Cli::command()

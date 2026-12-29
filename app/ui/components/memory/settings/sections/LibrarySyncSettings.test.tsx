@@ -19,6 +19,8 @@ import LibrarySyncSettings from "./LibrarySyncSettings";
 
 vi.mock("../../../../lib/tauri", () => ({
   checkFolder: vi.fn(),
+  githubSignIn: vi.fn(() => Promise.resolve({ state: "signed_out" })),
+  wenlanAccount: vi.fn(() => Promise.resolve({ state: "off", sign_ins: [], computers: [] })),
   listShares: vi.fn(),
   lookInSharedFolder: vi.fn(),
   revealSharedFolder: vi.fn(() => Promise.resolve()),
@@ -196,7 +198,7 @@ describe("library sync row", () => {
   it("lists the next steps until the person closes them", async () => {
     vi.mocked(listShares).mockResolvedValue([{ ...on, devices: [on.devices![0]] }]);
     const { unmount } = renderRow();
-    expect(await screen.findByText("Open Settings › Account and start")).toBeInTheDocument();
+    expect(await screen.findByText("Open Settings › Sync and start")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "How" }));
     expect(screen.getByText("Let your phone's AI read your pages")).toBeInTheDocument();
     expect(screen.getByText("Tell it: “Read Wenlan › 給 AI 讀的頁面 in my Google Drive.”")).toBeInTheDocument();
