@@ -989,13 +989,14 @@ fn model_source_check(check_id: &str) -> LintCheckResult {
 fn the_model_source_checks_render_with_a_plain_sentence_and_no_findings() {
     let rendered = fresh_store_report().render_text();
 
-    assert!(rendered.contains("0 actionable findings"), "{rendered}");
-    assert!(rendered.contains("Findings: none\n"), "{rendered}");
+    assert!(rendered.contains(" 0 to fix,"), "{rendered}");
+    assert!(!rendered.contains("To fix"), "{rendered}");
     assert!(rendered.contains("Waiting on you (2):"), "{rendered}");
     for check_id in ["kg.substrate_liveness", "serving.channel.graph"] {
         assert!(
             rendered.contains(&format!(
-                "  {check_id}: expected_empty; action: choose_model_source\n"
+                "  Checking: {} [{check_id}]\n",
+                check_subject(check_id)
             )),
             "{rendered}"
         );
@@ -1010,10 +1011,15 @@ fn the_model_source_checks_render_with_a_plain_sentence_and_no_findings() {
     );
 }
 
-// Every rendered line carries the sentence, not just the new one -- the
-// codes stay for scripts, the English is for the person reading.
+// UX-CLI-13: the words are for the person reading, the id is for an agent or
+// a bug report.
 #[test]
-fn a_rendered_finding_carries_both_the_code_and_the_plain_sentence() {
+fn ux_cli_13_a_finding_says_what_it_looked_at_and_what_to_do() {
+    for id in LINT_CANONICAL_CHECK_IDS {
+        let subject = check_subject(id);
+        assert!(subject != id && !subject.contains(['_', '.']), "{id}");
+    }
+
     let rendered = report(
         LintScope::global(),
         vec![check_with_id(
@@ -1027,16 +1033,14 @@ fn a_rendered_finding_carries_both_the_code_and_the_plain_sentence() {
 
     assert!(
         rendered.contains(
-            "  pages.projection.identity: finding_detected; recommendation: review_finding\n"
+            "    Ask your AI tool to run Wenlan's lint repair. It shows what it can fix, \
+             and changes no memory or page before you say so.\n"
         ),
         "{rendered}"
     );
     assert!(
-        rendered.contains(
-            "    This check found records that do not match what Wenlan expects. \
-             Look at the listed records and fix or dismiss them.\n"
-        ),
+        rendered.contains("To fix (1):\n  Pages and page files that don't match"),
         "{rendered}"
     );
-    assert!(rendered.contains("Waiting on you: none\n"), "{rendered}");
+    assert!(!rendered.contains("Waiting on you"), "{rendered}");
 }

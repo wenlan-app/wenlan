@@ -155,7 +155,6 @@ const OUTSIDE_THE_REVIEW_SURFACE: readonly string[] = [
   "library_on_github",
   "keep_library_on_github",
   "sync_library_with_github",
-  "wenlan_account",
   "remove_account_computer",
   "delete_account",
   "list_zotero_collections",

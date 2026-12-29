@@ -204,8 +204,20 @@ pub async fn run_setup(client: &WenlanClient, args: SetupArgs) -> anyhow::Result
 /// by hand but restarting the AI tools: connect every AI tool found on this
 /// computer, offer Codex's user hooks and one folder, and say what to try. The
 /// installer (`npx wenlan setup`) runs this as its own step, after Wenlan has started,
-/// because bringing a folder in needs it running.
+/// because bringing a folder in needs it running. Wenlan is started here when it is
+/// not, and restarted when it still runs the version from before an update.
 async fn finish(client: &WenlanClient, args: &SetupArgs) -> anyhow::Result<()> {
+    use super::service::AfterSetup;
+    match super::service::ready_after_setup(client.base_url()).await {
+        AfterSetup::Running | AfterSetup::NotRunning(None) => {}
+        AfterSetup::Started => println!("Wenlan is running."),
+        AfterSetup::Updated => println!("Updated: Wenlan now runs {}.", env!("CARGO_PKG_VERSION")),
+        AfterSetup::StillOlder(version) => println!(
+            "Wenlan still runs {version}, not {}. `wenlan doctor` shows where it comes from.",
+            env!("CARGO_PKG_VERSION")
+        ),
+        AfterSetup::NotRunning(Some(why)) => println!("{why}"),
+    }
     println!();
     let tools = super::init::connect_tools(
         client,
@@ -235,7 +247,11 @@ async fn finish(client: &WenlanClient, args: &SetupArgs) -> anyhow::Result<()> {
             super::rulesync::share_during_setup(args.details, &args.keep_rule).await;
         }
     }
-    let asked = running && std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+    // Setup is also how Wenlan is updated: whoever connected a folder is not
+    // asked for one again.
+    let has_folder = running && client.list_sources().await.is_ok_and(|all| !all.is_empty());
+    let asked =
+        running && !has_folder && std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
     if asked {
         if let Some(folder) = ask_folder()? {
             let added = super::ingest::run(
@@ -253,18 +269,13 @@ async fn finish(client: &WenlanClient, args: &SetupArgs) -> anyhow::Result<()> {
                 );
             }
         }
-    } else {
+    } else if !has_folder {
         println!("`wenlan sources add <folder>` brings a folder of notes or docs in.");
     }
 
     if let Some(tool) = tools.first_label() {
         println!("Try it: open a new session in {tool}.");
         println!("Say \"remember this in Wenlan: …\" or ask \"what does Wenlan know?\"");
-    }
-    let in_repository = std::env::current_dir()
-        .is_ok_and(|cwd| wenlan_core::repo_wiki::repository_top_level(&cwd).is_ok());
-    if in_repository {
-        println!("This folder is a git repository. `wenlan init` gives it its own Space.");
     }
     Ok(())
 }
@@ -507,6 +518,7 @@ pub async fn run_doctor(repair: bool) -> anyhow::Result<()> {
     println!();
     print_data_root();
     let daemon_version = print_daemon_health().await;
+    super::service::print_what_is_missing().await;
     super::home_bin::print_doctor_binaries(daemon_version, repair);
     #[cfg(target_os = "macos")]
     print_daemon_log_paths();
@@ -532,6 +544,20 @@ fn print_data_root() {
     let tmpdir = std::env::var_os("TMPDIR").map(PathBuf::from);
     if let Some(warning) = scratch_data_root_warning(&root, tmpdir.as_deref()) {
         println!("{warning}");
+    }
+    let pages = config::load_config().knowledge_path_or_default();
+    println!("Pages folder: {}", pages.display());
+    if matches!(pages.try_exists(), Ok(false)) {
+        println!(
+            "  Not there. A new library has none yet. If it was moved or deleted, Wenlan still has \
+             your pages: put it back, or run `wenlan restart` and Wenlan writes the files again."
+        );
+    }
+    if wenlan_core::pages_folder::refuses_new_files(&pages) {
+        println!(
+            "  This terminal may not write there. If Wenlan cannot either, pages are not \
+             saved: give your user account write access to that folder."
+        );
     }
 }
 

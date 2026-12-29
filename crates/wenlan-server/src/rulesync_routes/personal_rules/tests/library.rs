@@ -2,10 +2,11 @@
 //! The person's rules from their other computers reach the tools here.
 
 use super::super::super::tests::{fixture_rule_renderer, Fixture, CLAUDE, CODEX};
-use super::super::library::{rules_here, RulesHere};
+use super::super::library::{rules_here, travels, RulesHere};
 use super::{adopted_fixture, origin_lines};
 use std::collections::BTreeSet;
 use wenlan_core::shared_space::rules::{Part, Texts};
+use wenlan_types::account::AccountState;
 use wenlan_types::personal_rules::PersonalRuleLayer;
 
 const SHARED: Part = Part::Layer(PersonalRuleLayer::Shared);
@@ -32,6 +33,14 @@ fn take_after(f: &Fixture, seen: &RulesHere, parts: &[(Part, &str)]) -> anyhow::
         &crate::skill_grow::tfl(&[]),
         &fixture_rule_renderer,
     )
+}
+
+#[test]
+fn ux_sign_17_rules_and_skills_stay_here_until_people_can_sign_in() {
+    assert!(!travels(None, false));
+    assert!(!travels(Some(AccountState::Off), false));
+    assert!(travels(Some(AccountState::Off), true));
+    assert!(travels(Some(AccountState::SignedOut), false));
 }
 
 #[test]

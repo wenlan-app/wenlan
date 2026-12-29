@@ -6,8 +6,10 @@
 //! `~/.wenlan/spaces.toml` folder mapping first, then a Space named like the
 //! git repository's folder. This module holds the folder half, so every door
 //! reads it the same way; whether a name is a registered Space is the
-//! caller's check.
+//! caller's check. It also says whose repository a folder is in, for the Space
+//! a repository gets at its first save (UX-CLI-5).
 
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -136,6 +138,15 @@ fn git_output(cwd: &Path, args: &[&str]) -> Option<std::process::Output> {
 
 /// The folder name of the git repository `cwd` is in.
 pub fn repository_folder_name(cwd: &Path) -> Option<String> {
+    repository_folder(cwd)?
+        .file_name()?
+        .to_str()
+        .map(ToOwned::to_owned)
+}
+
+/// The folder of the git repository `cwd` is in; a linked worktree answers
+/// with its main repository's.
+fn repository_folder(cwd: &Path) -> Option<PathBuf> {
     let common = git_output(
         cwd,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
@@ -145,21 +156,98 @@ pub fn repository_folder_name(cwd: &Path) -> Option<String> {
     }
     let common = PathBuf::from(String::from_utf8(common.stdout).ok()?.trim());
     if common.file_name().and_then(|name| name.to_str()) == Some(".git") {
-        return common
-            .parent()?
-            .file_name()?
-            .to_str()
-            .map(ToOwned::to_owned);
+        return common.parent().map(Path::to_path_buf);
     }
 
     let root = git_output(cwd, &["rev-parse", "--show-toplevel"])?;
     if !root.status.success() {
         return None;
     }
-    PathBuf::from(String::from_utf8(root.stdout).ok()?.trim())
-        .file_name()?
-        .to_str()
-        .map(ToOwned::to_owned)
+    Some(PathBuf::from(String::from_utf8(root.stdout).ok()?.trim()))
+}
+
+/// The repository a folder is in, as the request that makes its Space names it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Project {
+    /// The repository's folder name, and the name its Space gets.
+    pub name: String,
+    pub root: PathBuf,
+    /// The address of `origin`, with no sign-in in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<String>,
+}
+
+/// The repository `cwd` is in, unless its folder is the home folder, one that
+/// holds it, or temporary: nobody's project lives there. Runs `git`.
+pub fn project(cwd: &Path, home: Option<&Path>) -> Option<Project> {
+    let root = repository_folder(cwd)?;
+    let real = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let folder = real(&root);
+    if home.is_some_and(|home| real(home).starts_with(&folder))
+        || folder.starts_with(real(&std::env::temp_dir()))
+        // macOS keeps its own temporary folder elsewhere, and `TMPDIR` may too.
+        || cfg!(unix)
+            && ["/tmp", "/var/tmp"]
+                .iter()
+                .any(|shared| folder.starts_with(real(Path::new(shared))))
+    {
+        return None;
+    }
+    let remote = git_line(&root, &["config", "--get", "remote.origin.url"]);
+    Some(Project {
+        name: root.file_name()?.to_str()?.to_owned(),
+        remote: remote.map(|url| crate::session_context::strip_url_credentials(&url)),
+        root,
+    })
+}
+
+/// How many of the latest commits are looked through for the person's own.
+const COMMITS_READ: &str = "5000";
+/// How long GitHub may take to say whether the person can push.
+const GITHUB_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
+
+impl Project {
+    /// Whether the repository is the person's: nobody else's is known (no
+    /// `origin`), they committed to it, or GitHub lets them push. Runs `git`,
+    /// and `gh` only when `git` leaves it open.
+    pub fn is_yours(&self) -> bool {
+        // The same override `wenlan repo` reads (`repo_wiki::find_gh`).
+        let gh = std::env::var_os("WENLAN_GH_BIN").unwrap_or_else(|| "gh".into());
+        self.remote.is_none() || self.has_your_commit() || self.github_lets_you_push(&gh)
+    }
+
+    fn has_your_commit(&self) -> bool {
+        let Some(email) = git_line(&self.root, &["config", "user.email"]) else {
+            return false;
+        };
+        git_output(&self.root, &["log", "-n", COMMITS_READ, "--format=%ae"])
+            .filter(|output| output.status.success())
+            .is_some_and(|output| {
+                String::from_utf8_lossy(&output.stdout)
+                    .lines()
+                    .any(|author| author.eq_ignore_ascii_case(&email))
+            })
+    }
+
+    fn github_lets_you_push(&self, gh: &std::ffi::OsStr) -> bool {
+        let deadline = std::time::Instant::now() + GITHUB_BUDGET;
+        crate::session_context::run_until(
+            Command::new(gh)
+                .args(["repo", "view", "--json", "viewerPermission"])
+                .args(["--jq", ".viewerPermission"])
+                .current_dir(&self.root)
+                .env("GH_PROMPT_DISABLED", "1"),
+            deadline,
+        )
+        .is_some_and(|permission| matches!(permission.as_str(), "ADMIN" | "MAINTAIN" | "WRITE"))
+    }
+}
+
+/// The one line `git` answers with, or `None` when it fails or says nothing.
+fn git_line(cwd: &Path, args: &[&str]) -> Option<String> {
+    let output = git_output(cwd, args)?;
+    let line = String::from_utf8(output.stdout).ok()?.trim().to_owned();
+    (output.status.success() && !line.is_empty()).then_some(line)
 }
 
 #[cfg(test)]
@@ -170,6 +258,87 @@ mod tests {
         FolderSpaceHint {
             mapped: mapped.map(str::to_string),
             repository: repository.map(str::to_string),
+        }
+    }
+
+    fn repository(parent: &Path, name: &str, origin: Option<&str>) -> PathBuf {
+        let root = parent.join(name);
+        std::fs::create_dir_all(&root).unwrap();
+        for args in [
+            ["init", "--quiet"].as_slice(),
+            &["config", "user.email", "me@example.com"],
+            &["config", "user.name", "Me"],
+            &["config", "commit.gpgsign", "false"],
+        ] {
+            assert!(git_output(&root, args).unwrap().status.success());
+        }
+        if let Some(origin) = origin {
+            git_output(&root, &["remote", "add", "origin", origin]).unwrap();
+        }
+        root
+    }
+
+    fn commit_as(root: &Path, email: &str) {
+        let author = format!("Someone <{email}>");
+        let args = ["commit", "--allow-empty", "-qm", "x", "--author", &author];
+        assert!(git_output(root, &args).unwrap().status.success());
+    }
+
+    #[test]
+    fn ux_cli_5_whose_repository_it_is() {
+        let tmp = tempfile::tempdir().unwrap();
+        let at = |root: PathBuf| Project {
+            name: "app".into(),
+            remote: git_line(&root, &["config", "--get", "remote.origin.url"]),
+            root,
+        };
+        // Not on GitHub, so `gh` has nothing to say about it.
+        let origin = Some("https://git.example.invalid/them/app.git");
+        assert!(at(repository(tmp.path(), "local", None)).is_yours());
+
+        let cloned = repository(tmp.path(), "cloned", origin);
+        commit_as(&cloned, "them@example.com");
+        assert!(!at(cloned.clone()).is_yours());
+        commit_as(&cloned, "Me@example.com");
+        assert!(at(cloned).is_yours());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ux_cli_5_a_repository_github_lets_you_push_to_is_yours() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repository(tmp.path(), "team", Some("https://github.com/team/app.git"));
+        let project = Project {
+            name: "team".into(),
+            root,
+            remote: None,
+        };
+        let gh = tmp.path().join("gh");
+        for (says, yours) in [("WRITE", true), ("READ", false)] {
+            std::fs::write(&gh, format!("#!/bin/sh\necho {says}\n")).unwrap();
+            std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert_eq!(
+                project.github_lets_you_push(gh.as_os_str()),
+                yours,
+                "{says}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_temporary_or_home_folder_is_no_project() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repository(tmp.path(), "app", None);
+        assert_eq!(project(&root, None), None, "temporary");
+
+        // Outside the temporary folder: this checkout, or none at all when
+        // the sources were unpacked without git.
+        let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+        if let Some(found) = project(here, None) {
+            assert!(here.starts_with(&found.root) || found.root.is_dir());
+            assert_eq!(project(here, Some(&found.root)), None, "home");
+            assert_eq!(project(here, Some(&found.root.join("me"))), None, "above");
         }
     }
 
