@@ -2144,6 +2144,11 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   sent there. Allow lets only those sites in, for that page, and is
   remembered; Not now keeps it offline.
   原文：「123 都要」：1 連網＝每個樣子自己列要連的網站，你允許一次，不會全開（2026-11-12）。放進 0.22：「一起放進 0.22」。
+- **UX-LOOK-11** `shipped` A look can show the original pictures, videos and
+  sounds the page names, laid out however the person asked: each one's name,
+  whether it changed or is gone, and what the page says was picked or dropped.
+  A picture can be shown; a video or sound is named, not played. A look that
+  names sites (UX-LOOK-9) is told nothing about these files.
 - **UX-LOOK-10** `shipped` Home can have an HTML view too: the AI draws it
   from your Spaces and pages (newest first, never their text), and Private
   home opens on it. The night line stays above it. The view is part of the

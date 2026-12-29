@@ -563,6 +563,10 @@ fn not_checked_text(file: &PageFile) -> Option<String> {
 fn followed_as_text(file: &PageFile) -> String {
     if file.state == PageFileState::Ok {
         let mut out = "Done. Wenlan follows the file as it is now.".to_owned();
+        if !file.new_files.is_empty() {
+            out.push_str(" It now also holds: ");
+            out.push_str(&file.new_files.join(", "));
+        }
         if let Some(limit) = not_checked_text(file) {
             out.push_str(&format!("\n{limit}"));
         }
@@ -1956,6 +1960,8 @@ pub(crate) mod tests {
             on: None,
         });
         let mut folder = original("Paintings", "/f/paintings/", PageFileState::Ok);
+        folder.new_files = vec!["4.png".into()];
+        assert!(followed_as_text(&folder).ends_with("It now also holds: 4.png"));
         // The daemon's tool has already shortened the list.
         let names: Vec<String> = (0..5010).map(|at| format!("{at}.png")).collect();
         folder.new_files = few_names(&names);
