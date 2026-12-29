@@ -67,16 +67,20 @@ pub fn effective_space(inbound: &Option<String>) -> Option<String> {
             }
         }
         Some(locked)
-    } else if let Some(explicit) = inbound
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-    {
+    } else if let Some(explicit) = named_space(inbound) {
         Some(explicit)
     } else {
         crate::lock_state::default_space().or_else(crate::lock_state::folder_space)
     }
+}
+
+/// The Space a tool argument names; some AI tools send a blank one.
+fn named_space(inbound: &Option<String>) -> Option<String> {
+    inbound
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
 }
 
 /// Build the daemon search request for `recall`.
@@ -93,10 +97,6 @@ const READ_ONLY_TEAM_INSTRUCTIONS: &str = concat!(
     "You can read this shared Space. Use brief for its overview, recall to search its pages, and read_space_rules for approved rules. ",
     read_only_team_note!()
 );
-
-/// What a search result names for a memory kept in no Space (the daemon's
-/// internal id for the unfiled Space, `wenlan-core`'s `UNFILED_SPACE_ID`).
-const UNFILED_SPACE_ID: &str = "00000000-0000-4000-8000-000000000001";
 
 /// How many matches the "other Spaces" probe asks for.
 const OTHER_SPACES_PROBE_LIMIT: usize = 5;
@@ -115,7 +115,7 @@ fn other_spaces_message(
         let name = hit
             .space
             .as_deref()
-            .filter(|name| !name.is_empty() && *name != UNFILED_SPACE_ID)
+            .filter(|name| !name.is_empty() && *name != wenlan_types::memory::UNFILED_SPACE_ID)
             .unwrap_or("uncategorized")
             .to_string();
         if !holding.contains(&name) {
@@ -128,6 +128,43 @@ fn other_spaces_message(
          `wenlan --all-spaces recall {query:?}` in a terminal.",
         holding.join(", ")
     ))
+}
+
+/// Whether a tool call saves something new and leaves the Space open, so a
+/// project's first one makes its Space (UX-CLI-5). A change to something saved
+/// before stays where that is.
+fn saves_new_work(
+    tool: &str,
+    arguments: Option<&serde_json::Map<String, serde_json::Value>>,
+) -> bool {
+    let given = |name: &str| {
+        arguments
+            .and_then(|arguments| arguments.get(name))
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    };
+    if given("space").is_some() {
+        return false;
+    }
+    match tool {
+        "capture" => {
+            given("supersedes").is_none()
+                && !wenlan_types::memory::about_the_person(given("memory_type"))
+        }
+        "write_page" => given("page_id").is_none(),
+        // An empty one is refused, so it must not leave a Space behind.
+        "handoff" | "update_brief" => arguments.is_some_and(|arguments| {
+            arguments
+                .get("summary")
+                .is_some_and(|value| !value.is_null())
+                || arguments
+                    .get("mutations")
+                    .and_then(serde_json::Value::as_array)
+                    .is_some_and(|mutations| !mutations.is_empty())
+        }),
+        _ => false,
+    }
 }
 
 fn recall_search_request(params: RecallParams) -> SearchMemoryRequest {
@@ -4585,7 +4622,15 @@ impl WenlanMcpServer {
         if let Some(uid) = self.resolve_user_id(None) {
             tracing::debug!(user_id = %uid, "capture invoked");
         }
-        let space_arg = effective_space(&params.space);
+        let space_arg = if named_space(&params.space).is_none()
+            && params.supersedes.is_none()
+            && wenlan_types::memory::about_the_person(params.memory_type.as_deref())
+            && !crate::lock_state::is_locked()
+        {
+            crate::lock_state::default_space()
+        } else {
+            effective_space(&params.space)
+        };
         let client = self.session_client(params.session.as_deref()).await;
 
         // `supersedes` names an existing memory by id. The daemon refuses one
@@ -4859,6 +4904,9 @@ impl WenlanMcpServer {
 
     pub async fn recall_impl(&self, params: RecallParams) -> Result<CallToolResult, McpError> {
         let client = self.session_client(params.session.as_deref()).await;
+        let folder_picked = named_space(&params.space).is_none()
+            && !crate::lock_state::is_locked()
+            && crate::lock_state::default_space().is_none();
         let req = recall_search_request(params);
 
         let resp: SearchMemoryResponse =
@@ -4930,7 +4978,28 @@ impl WenlanMcpServer {
                 linked_json
             ));
         }
-        if resp.results.is_empty() {
+        let unfiled = if folder_picked {
+            let found = self
+                .search_everywhere(&client, &req, wenlan_types::memory::UNFILED_PROBE_LIMIT)
+                .await;
+            wenlan_types::memory::saved_in_no_space(
+                found.unwrap_or_default(),
+                req.limit,
+                resp.results.len(),
+            )
+        } else {
+            Vec::new()
+        };
+        if !unfiled.is_empty() {
+            let hits = recall_hits(&unfiled);
+            let (shown, _) = fit_to_budget(&hits, crate::query_output::REPLY_BUDGET_TOKENS / 4)?;
+            let json = serde_json::to_string_pretty(&shown)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+            output.push_str(&format!(
+                "\n\nAlso saved in no Space, so possibly about something else ({} shown):\n{json}",
+                shown.len()
+            ));
+        } else if resp.results.is_empty() {
             if let Some(line) = self.other_spaces_line(&client, &req).await {
                 output.push_str("\n\n");
                 output.push_str(&line);
@@ -4953,12 +5022,27 @@ impl WenlanMcpServer {
         req: &SearchMemoryRequest,
     ) -> Option<String> {
         let space = req.space.as_deref()?;
+        let found = self
+            .search_everywhere(client, req, OTHER_SPACES_PROBE_LIMIT)
+            .await?;
+        other_spaces_message(space, &req.query, &found)
+    }
+
+    /// The same search with no Space, or `None` where there is none to leave
+    /// or the connection may not look outside it.
+    async fn search_everywhere(
+        &self,
+        client: &WenlanClient,
+        req: &SearchMemoryRequest,
+        limit: usize,
+    ) -> Option<Vec<wenlan_types::SearchResult>> {
+        req.space.as_ref()?;
         if self.transport != TransportMode::Stdio || crate::lock_state::is_locked() {
             return None;
         }
         let wider = SearchMemoryRequest {
             query: req.query.clone(),
-            limit: OTHER_SPACES_PROBE_LIMIT,
+            limit,
             memory_type: req.memory_type.clone(),
             space: None,
             source_agent: None,
@@ -4968,7 +5052,7 @@ impl WenlanMcpServer {
             .post_with_header("/api/memory/search", &wider, "x-wenlan-recall-probe", "1")
             .await
             .ok()?;
-        other_spaces_message(space, &req.query, &found.results)
+        Some(found.results)
     }
 
     async fn space_read_error(
@@ -5048,7 +5132,7 @@ impl WenlanMcpServer {
             wenlan_types::BriefReadState::SpaceNotResolved => {
                 // A new install has no Space yet: say that nothing is wrong
                 // and what makes one, so the tool does not report a failure.
-                "No Brief to show: this folder has no Space yet. Nothing is wrong. The user can run `wenlan init` inside their repository to make one, or pass `space` to read another Space's Brief.".to_string()
+                "No Brief to show: this folder has no Space yet. Nothing is wrong. The first save from a repository of theirs makes one; pass `space` to read another Space's Brief.".to_string()
             }
             wenlan_types::BriefReadState::BriefNotCreated => {
                 let mut output = format!(
@@ -8283,7 +8367,7 @@ impl WenlanMcpServer {
         }
         let Some(space) = effective_space(&params.space) else {
             return Ok(CallToolResult::error(vec![ContentBlock::text(
-                "Nothing was saved: this folder has no Space yet. Pass `space`, or have the user run `wenlan init` inside their repository to make one.".to_string(),
+                "Nothing was saved: this folder has no Space yet. Pass `space`, or have the user run `wenlan init` inside the repository to make one.".to_string(),
             )]));
         };
         if params.summary.is_none() && params.mutations.is_empty() {
@@ -8845,9 +8929,9 @@ impl WenlanMcpServer {
 
     /// Let the folder this server was started in pick the Space when the
     /// caller names none, as the terminal does. For the local stdio server.
-    pub fn with_folder_space(mut self, hint: wenlan_types::folder_space::FolderSpaceHint) -> Self {
+    pub fn with_folder_space(mut self, folder: impl Into<crate::folder_space::Folder>) -> Self {
         self.folder_space = Some(std::sync::Arc::new(
-            crate::folder_space::FolderSpaceWatch::new(hint),
+            crate::folder_space::FolderSpaceWatch::new(folder),
         ));
         self
     }
@@ -11224,6 +11308,9 @@ impl WenlanMcpServer {
         }
         if let Some(folder_space) = &self.folder_space {
             folder_space.refresh(&self.client).await;
+            if saves_new_work(request.name.as_ref(), request.arguments.as_ref()) {
+                folder_space.before_a_save(&self.client).await;
+            }
         }
         let tcc = ToolCallContext::new(self, request, context);
         let mut result =
@@ -11231,6 +11318,13 @@ impl WenlanMcpServer {
                 .await?;
         if self.transport == TransportMode::Stdio {
             self.card_links.add_keys(&mut result);
+        }
+        if result.is_error != Some(true) {
+            let line = self
+                .folder_space
+                .as_ref()
+                .and_then(|folder| folder.take_line());
+            result.content.extend(line.map(ContentBlock::text));
         }
         Ok(result)
     }
@@ -15340,6 +15434,32 @@ mod tests {
     }
 
     #[test]
+    fn ux_cli_5_a_preference_makes_no_space() {
+        use serde_json::json;
+        let saves =
+            |tool: &str, arguments: serde_json::Value| saves_new_work(tool, arguments.as_object());
+        assert!(saves("capture", json!({"content": "x"})));
+        assert!(saves("capture", json!({"content": "x", "space": " "})));
+        assert!(saves("write_page", json!({"title": "x"})));
+        assert!(saves("handoff", json!({"summary": {"text": "x"}})));
+        assert!(saves("handoff", json!({"mutations": [{"kind": "add"}]})));
+        assert!(!saves("handoff", json!({"mutations": []})));
+        for kind in ["preference", "identity"] {
+            assert!(!saves(
+                "capture",
+                json!({"content": "x", "memory_type": kind})
+            ));
+        }
+        assert!(!saves("capture", json!({"content": "x", "space": "work"})));
+        assert!(!saves(
+            "capture",
+            json!({"content": "x", "supersedes": "mem_1"})
+        ));
+        assert!(!saves("write_page", json!({"page_id": "page_1"})));
+        assert!(!saves("recall", json!({"query": "x"})));
+    }
+
+    #[test]
     fn other_spaces_message_names_the_spaces_and_the_next_step() {
         let hit = |space: Option<&str>| wenlan_types::SearchResult {
             on_hold: None,
@@ -15349,7 +15469,7 @@ mod tests {
         assert!(other_spaces_message("demo", "pnpm", &[]).is_none());
         let one = other_spaces_message("demo", "pnpm", &[hit(None)]).unwrap();
         // The unfiled Space's internal id reads as "uncategorized".
-        let unfiled = hit(Some(UNFILED_SPACE_ID));
+        let unfiled = hit(Some(wenlan_types::memory::UNFILED_SPACE_ID));
         assert!(other_spaces_message("demo", "pnpm", &[unfiled])
             .unwrap()
             .contains("possibly related memories: uncategorized."));
@@ -15365,6 +15485,121 @@ mod tests {
         let two =
             other_spaces_message("demo", "pnpm", &[hit(Some("work")), hit(Some("work"))]).unwrap();
         assert!(two.contains("possibly related memories: work."), "{two}");
+    }
+
+    #[tokio::test]
+    async fn ux_cli_5_a_preference_stays_out_of_the_folders_space() {
+        use serde_json::json;
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let _guard = crate::lock_state::ENV_LOCK.lock().await;
+        std::env::remove_var("WENLAN_SPACE");
+        std::env::remove_var("WENLAN_DEFAULT_SPACE");
+        crate::lock_state::init_from_env();
+        crate::lock_state::set_folder_space(Some("acme-api".into()));
+        let mock = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/memory/store"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "source_id": "mem_new", "chunks_created": 1, "memory_type": "fact",
+                "entity_id": null, "quality": null, "warnings": []
+            })))
+            .mount(&mock)
+            .await;
+        let server = WenlanMcpServer::new(
+            WenlanClient::new(mock.uri()),
+            TransportMode::Stdio,
+            "claude".into(),
+            None,
+        );
+        for (kind, named, kept_in) in [
+            ("fact", None, Some("acme-api")),
+            ("preference", None, None),
+            ("identity", None, None),
+            ("preference", Some("work"), Some("work")),
+        ] {
+            let params =
+                json!({"content": "I like short answers", "memory_type": kind, "space": named});
+            let params = serde_json::from_value(params).unwrap();
+            server.capture_impl(params).await.unwrap();
+            let requests = mock.received_requests().await.unwrap();
+            let sent = requests
+                .iter()
+                .rfind(|request| request.url.path() == "/api/memory/store")
+                .unwrap();
+            let sent: serde_json::Value = serde_json::from_slice(&sent.body).unwrap();
+            assert_eq!(
+                sent.get("space").and_then(|v| v.as_str()),
+                kept_in,
+                "{kind}"
+            );
+        }
+        crate::lock_state::init_from_env();
+    }
+
+    #[tokio::test]
+    async fn ux_cli_5_recall_fills_up_with_what_is_in_no_space() {
+        use serde_json::json;
+        use wiremock::matchers::{body_partial_json, header, method};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let _guard = crate::lock_state::ENV_LOCK.lock().await;
+        std::env::remove_var("WENLAN_SPACE");
+        std::env::remove_var("WENLAN_DEFAULT_SPACE");
+        crate::lock_state::init_from_env();
+        crate::lock_state::set_folder_space(Some("acme-api".into()));
+        let hit = |id: &str, space: &str| {
+            json!({
+                "id": id, "content": id, "source": "memory", "source_id": id, "title": id,
+                "chunk_index": 0, "last_modified": 0, "score": 0.9, "space": space,
+            })
+        };
+        let mock = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(body_partial_json(json!({"space": "acme-api"})))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(
+                    json!({"results": [hit("mem_here", "acme-api")], "took_ms": 1.0}),
+                ),
+            )
+            .mount(&mock)
+            .await;
+        Mock::given(method("POST"))
+            .and(header("x-wenlan-recall-probe", "1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "results": [
+                    hit("mem_here", "acme-api"),
+                    hit("mem_elsewhere", "work"),
+                    hit("mem_before", wenlan_types::memory::UNFILED_SPACE_ID),
+                ],
+                "took_ms": 1.0,
+            })))
+            .mount(&mock)
+            .await;
+        let server = WenlanMcpServer::new(
+            WenlanClient::new(mock.uri()),
+            TransportMode::Stdio,
+            "claude".into(),
+            None,
+        );
+        let recall = |space: Option<&str>| RecallParams {
+            query: "pnpm".into(),
+            limit: None,
+            memory_type: None,
+            space: space.map(str::to_string),
+            rerank: None,
+            session: None,
+        };
+
+        let text = text_of(&server.recall_impl(recall(None)).await.unwrap());
+        let (here, unfiled) = text.split_once("Also saved in no Space").expect(&text);
+        assert!(here.contains("mem_here"), "{text}");
+        assert!(unfiled.contains("mem_before"), "{text}");
+        assert!(!text.contains("mem_elsewhere"), "{text}");
+
+        // Asked for by name, the Space is the whole answer.
+        let text = text_of(&server.recall_impl(recall(Some("acme-api"))).await.unwrap());
+        assert!(!text.contains("mem_before"), "{text}");
+        crate::lock_state::init_from_env();
     }
 
     #[tokio::test]

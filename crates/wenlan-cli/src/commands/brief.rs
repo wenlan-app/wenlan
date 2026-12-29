@@ -108,6 +108,8 @@ pub async fn run(
                         agent_name: agent_name.map(str::to_owned),
                         reconcile_summary_version: true,
                         session: client.session().map(ToString::to_string),
+                        project: None,
+                        space_guessed: false,
                         payload: OutboxPayload::BriefUpdate(request),
                     };
                     let path = outbox::enqueue(&envelope)?;

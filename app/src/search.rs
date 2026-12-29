@@ -5449,7 +5449,11 @@ pub async fn create_space(
     description: Option<String>,
 ) -> Result<Space, String> {
     let client = daemon_client(&state).await;
-    let req = requests::CreateSpaceRequest { name, description };
+    let req = requests::CreateSpaceRequest {
+        name,
+        description,
+        project: None,
+    };
     client.post_json("/api/spaces", &req).await
 }
 

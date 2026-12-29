@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use wenlan_cli::space_context::{
     resolve_agent_name, resolve_cli_space, resolve_cli_space_offline, resolve_native_read_space,
-    CliSpaceOperation,
+    CliSpaceOperation, CliSpaceSource,
 };
 use wenlan_cli::{client, commands, output};
 use wenlan_types::lint::LintProfile;
@@ -1112,6 +1112,8 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
         }
     }
     let mut effective_cli_space = cli.space.clone();
+    // What the folder says about the Space, for `capture` and `recall`.
+    let mut folder = commands::store::Folder::Settled;
     let client = if is_outbox {
         if cli.space.is_some() || cli.all_spaces {
             anyhow::bail!("--space/--all-spaces are not supported by outbox commands");
@@ -1146,23 +1148,19 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
         let context = match base_client.list_spaces().await {
             Ok(spaces) => {
                 let registered = spaces.into_iter().map(|space| space.name).collect();
-                let cwd = std::env::current_dir().ok();
                 let context = resolve_cli_space(
                     cli.space.clone(),
                     cli.all_spaces,
-                    cwd.clone(),
+                    std::env::current_dir().ok(),
                     operation,
                     &registered,
                 )?;
-                // In a repository Wenlan does not know, a person is told once
-                // about `wenlan init`. `repo` commands say their own.
-                let wants_hint = context.space.is_none()
-                    && !cli.all_spaces
-                    && !cli.quiet
-                    && matches!(cli.format.resolve(), output::ResolvedFormat::Table)
-                    && !matches!(&cli.command, Commands::Wiki { .. });
-                if let (true, Some(cwd)) = (wants_hint, cwd.as_deref()) {
-                    commands::init::say_once_not_set_up(cwd, &registered);
+                match context.source {
+                    CliSpaceSource::Unscoped => folder = commands::store::Folder::NoSpace,
+                    CliSpaceSource::CwdConfig | CliSpaceSource::CwdRepo => {
+                        folder = commands::store::Folder::Picked
+                    }
+                    _ => {}
                 }
                 context
             }
@@ -1180,10 +1178,21 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
                     std::env::current_dir().ok(),
                     operation,
                 )?;
-                if let Some(space) = context.space.as_deref() {
-                    eprintln!(
+                if context.source == CliSpaceSource::CwdRepo {
+                    folder = commands::store::Folder::Unchecked;
+                } else if let Some(space) = context.space.as_deref() {
+                    let mapped = context.source == CliSpaceSource::CwdConfig;
+                    if mapped {
+                        folder = commands::store::Folder::Picked;
+                    }
+                    // A preference does not go to the folder's Space.
+                    let to_none = mapped
+                        && matches!(&cli.command, Commands::Capture { memory_type, .. } if wenlan_types::memory::about_the_person(memory_type.as_deref()));
+                    if !to_none {
+                        eprintln!(
                         "wenlan: Wenlan is not running; saved locally for Space '{space}' and will sync when it starts"
                     );
+                    }
                 }
                 context
             }
@@ -1477,7 +1486,16 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             }
         }
         Commands::Recall { query, limit } => {
-            commands::recall::run(&client, format, cli.quiet, query.join(" "), limit).await?
+            let folder_picked = folder == commands::store::Folder::Picked;
+            commands::recall::run(
+                &client,
+                format,
+                cli.quiet,
+                query.join(" "),
+                limit,
+                folder_picked,
+            )
+            .await?
         }
         Commands::Rules { command } => {
             commands::skills::run_rules(&client, format, cli.quiet, command).await?
@@ -1556,6 +1574,7 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
                 memory_type,
                 effective_cli_space,
                 agent_name.as_deref(),
+                folder,
             )
             .await?
         }

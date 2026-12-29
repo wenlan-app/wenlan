@@ -825,7 +825,7 @@ fn waiting_question(memory: &MemoryItem, form: BoxForm) -> Option<String> {
     let space = memory
         .space
         .as_deref()
-        .filter(|space| !space.is_empty() && *space != super::UNFILED_SPACE_ID);
+        .filter(|space| !space.is_empty() && *space != wenlan_types::memory::UNFILED_SPACE_ID);
     if space.is_some_and(cannot_be_quoted) {
         return None;
     }
