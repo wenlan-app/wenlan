@@ -94,7 +94,7 @@ vi.mock("./pages/homeRetired", async original => {
 const asksState = vi.hoisted(() => ({ waiting: false }));
 vi.mock("./activity/ActivityAsks", () => ({ ActivityAsks: (props: { onOpenNoteSuggestion?: (location: { sourceId: string; path: string; file: string }) => void }) => (props.onOpenNoteSuggestion ? <button type="button" onClick={() => props.onOpenNoteSuggestion!({ sourceId: "vault", path: "/notes", file: "a.md" })}>suggestions can open</button> : null), useActivityNeedsYou: (enabled: boolean) => enabled && asksState.waiting }));
 vi.mock("./SourcesView", () => ({ default: (props: { libraryState?: { container?: { file?: string } | null } }) => <div data-testid="sources-view" data-note={props.libraryState?.container?.file ?? ""} /> }));
-vi.mock("./pages/SectionListPage", () => ({ SectionListPage: (props: { section: string; gone?: boolean; directoryTab?: string }) => <div data-testid="section-list" data-section={props.section} data-directory-tab={props.directoryTab}>{props.gone && <p role="status">{i18n.t(props.section === "skills" ? "rulesSetup.tile.skillGone" : "rulesSetup.tile.ruleGone")}</p>}</div> }));
+vi.mock("./pages/SectionListPage", () => ({ SectionListPage: (props: { section: string; gone?: boolean; directoryTab?: string; openChange?: string | null }) => <div data-testid="section-list" data-open-change={props.openChange} data-section={props.section} data-directory-tab={props.directoryTab}>{props.gone && <p role="status">{i18n.t(props.section === "skills" ? "rulesSetup.tile.skillGone" : "rulesSetup.tile.ruleGone")}</p>}</div> }));
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn((event: string, handler: (payload?: unknown) => void) => {
     eventListeners.set(event, handler);
@@ -781,6 +781,16 @@ describe("Main search", () => {
     renderMain();
     act(() => { window.history.replaceState(null, "", "#/memory/m1"); window.dispatchEvent(new HashChangeEvent("hashchange")); });
     expect(await screen.findByTestId("memory-detail")).toHaveTextContent("m1");
+    expect(window.location.hash).toBe("");
+  });
+
+  it("UX-CHAT-25 a link to a waiting rule change opens Rules at that change", async () => {
+    addressTest.web = true;
+    window.history.replaceState(null, "", "#/rule-change/ab12");
+    renderMain();
+    const list = await screen.findByTestId("section-list");
+    expect(list).toHaveAttribute("data-section", "rules");
+    await waitFor(() => expect(list).toHaveAttribute("data-open-change", "ab12"));
     expect(window.location.hash).toBe("");
   });
 

@@ -2,7 +2,7 @@
 # SessionStart: print the current Space Brief's one-line items and ids, and ask
 # this conversation to read the AI tools' new notes when no background AI does
 # (`wenlan sources ai-memory stop` turns that off). It says to look in Wenlan before
-# answering about earlier decisions (UX-WHO-14), and tells Codex to save what the person
+# answering about earlier decisions (UX-WHO-14), and to save what the person
 # settles (UX-WHO-13). Silent when Wenlan is down. Output is capped near 2k tokens (8k
 # characters) so starting work never floods the context.
 set -u
@@ -122,8 +122,6 @@ def newest(group):
     return sorted(group or [], key=lambda i: max(i.get("updated_at") or 0, i.get("added_at") or 0), reverse=True)
 items = newest(brief.get("active")) + newest(brief.get("backlog"))
 note = os.environ.get("WENLAN_IMPORT_NOTE")
-# Codex often saves these unasked but does not always say so.
-settled = up and os.environ.get("WENLAN_BRIEF_CODEX") == "1"
 if not up and not note:
     raise SystemExit(0)
 lines = []
@@ -161,11 +159,11 @@ if work:
         + ", and ".join(tell for _, _, tell in work)
         + ". Skip it if the user asks you not to.\n" + out
     ).rstrip()
-if settled:
+if up:
     out = (
-        "[wenlan] When the user settles or changes a decision, a plan or a lasting fact, even in "
-        "passing while they ask for something else, keep it: look it up with recall, then save it once "
-        "with capture, with the id of what it replaces in `supersedes`. Never save something they only "
+        "[wenlan] When the user settles or changes a decision, a plan or a fact that will still matter in a later chat, even in "
+        "passing while they ask for something else, keep each such point, also after you saved another: "
+        "look it up with recall, then save it once with capture, with the id of what it replaces in `supersedes`. Never save something they only "
         "consider, or anything private or sensitive. The user may see only your last message: give the "
         "full answer to their request there, and under it one short line on what you saved, or that it "
         'waits for their yes, and that "forget that" takes it back, also when the tool asks for a line of its own. If you saved nothing, say nothing about it.\n' + out

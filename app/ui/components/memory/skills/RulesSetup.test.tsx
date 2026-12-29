@@ -202,6 +202,43 @@ it("UX-SKILL-55: a title that counts the shared rules leaves changed plain text 
   expect(screen.getAllByText(/other text changed/u).map((line) => line.textContent)).toEqual(["Shared rules: 1 removed, other text changed"]);
 });
 
+it("UX-CHAT-25: a link to a waiting change opens it on the Rules page and answers nothing", async () => {
+  const item = (id: string, body: string) => ({ id, kind: "personal_plan", answers: [], plan: {
+    id, proposer: "codex", changes: [{ layer: { kind: "shared" }, affected_tools: [], diff: `--- a\n+++ b\n@@ -3,2 +2,0 @@\n${body}\n` }], blocked_tools: [], unmanaged_tools: [] } });
+  mock.mockImplementation(async (command) => {
+    if (command === "rules_setup_status") return status;
+    // The third is the first one proposed again: one row stands for both.
+    if (command === "rules_setup_review_list") return { items: [item("a", "-- One."), item("b", "-- Two.\n-- Three."), item("c", "-- One.")], review_tools: {} };
+    return undefined;
+  });
+  const opened = vi.fn();
+  const first = mount(<RulesSetupSettings openChange="b" onChangeOpened={opened} />);
+  const card = await screen.findByRole("article");
+  expect(card).toHaveTextContent("Two.");
+  expect(card).toHaveTextContent("Three.");
+  expect(opened).toHaveBeenCalled();
+  first.unmount();
+  const twin = mount(<RulesSetupSettings openChange="c" onChangeOpened={opened} />);
+  expect(await screen.findByRole("article")).toHaveTextContent("One.");
+  twin.unmount();
+  mount(<RulesSetupSettings openChange="answered" onChangeOpened={opened} />);
+  expect(await screen.findByText("The change you opened is no longer waiting.")).toBeInTheDocument();
+  expect(screen.queryByRole("article")).toBeNull();
+  expect(mock.mock.calls.map(([command]) => command).filter((command) => /apply|decline|answer/u.test(command))).toEqual([]);
+});
+
+it("UX-CHAT-25: a link to a rule-file review opens it on the Rules page", async () => {
+  const edit: RulesReviewItem = { id: "e1", kind: "tool_edit", answers: ["all_tools", "tool_only"], card: { ...scope, id: "e1" } };
+  mock.mockImplementation(async (command) => {
+    if (command === "rules_setup_status") return status;
+    if (command === "rules_setup_review_list") return { items: [edit], review_tools: {} };
+    return undefined;
+  });
+  mount(<RulesSetupSettings openChange={edit.id} onChangeOpened={vi.fn()} />);
+  expect(await screen.findByRole("article")).toHaveTextContent("After");
+  expect(screen.queryByText("The change you opened is no longer waiting.")).toBeNull();
+});
+
 it("an AI-proposed rule change says what Apply does and goes away on No", async () => {
   const plan = {
     id: "ai-plan", kind: "personal_plan", answers: [], plan: {
