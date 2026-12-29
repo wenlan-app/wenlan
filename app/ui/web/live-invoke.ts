@@ -88,6 +88,7 @@ async function http(
   path: string,
   body?: unknown,
   extraHeaders?: Record<string, string>,
+  finishAfterLeaving = false,
 ): Promise<any> {
   const team = isTeamMemberMode();
   const personKey = !team && extraHeaders?.["x-wenlan-caller"] === "person" ? readPersonKey() : null;
@@ -97,6 +98,10 @@ async function http(
   const key = team && teamCredential() !== "browser" ? readTeamKey() : null;
   const base = team ? TEAM_GATE_PREFIX : isWebBuild() ? "" : "/daemon";
   const noStore = team || path === "/api/team/joined/library" || path.startsWith("/api/team/joined/");
+  const text = body !== undefined ? JSON.stringify(body) : undefined;
+  const bytes = finishAfterLeaving && text !== undefined ? new TextEncoder().encode(text).length : 0;
+  const keptAlive = bytes > 0 && keptAliveBytes + bytes <= KEPT_ALIVE_BYTES;
+  if (keptAlive) keptAliveBytes += bytes;
   const res = await fetch(`${base}${path}`, {
     method,
     headers: {
@@ -108,19 +113,20 @@ async function http(
     },
     ...(team ? { credentials: key ? ("omit" as const) : ("same-origin" as const) } : undefined),
     ...(noStore ? { cache: "no-store" as const } : undefined),
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
-  const text = await res.text();
+    ...(keptAlive ? { keepalive: true } : undefined),
+    body: text,
+  }).finally(() => { if (keptAlive) keptAliveBytes -= bytes; });
+  const answer = await res.text();
   // A session that ended: who this browser is has to be asked again.
   if (team && res.status === 401) resetTeamMe();
   if (!res.ok) {
     throw new HttpError(
       res.status,
-      text || `${method} ${path} → ${res.status}`,
-      text,
+      answer || `${method} ${path} → ${res.status}`,
+      answer,
     );
   }
-  const parsed = text ? JSON.parse(text) : null;
+  const parsed = answer ? JSON.parse(answer) : null;
   return team ? withSpacePaths(parsed) : parsed;
 }
 
@@ -139,6 +145,13 @@ function withSpacePaths(value: any): any {
   if ("space_path" in value) out.storage_path = value.space_path ?? null;
   return out;
 }
+/** A browser finishes at most 64 KB for a tab that is gone, over all requests
+ *  still on their way, and refuses more outright. */
+const KEPT_ALIVE_BYTES = 60_000;
+let keptAliveBytes = 0;
+/** What someone typed: it still arrives when the tab closes right after. */
+const saveTyped = (method: "POST" | "PUT", p: string, b: unknown, headers?: Record<string, string>) =>
+  http(method, p, b, headers, true);
 const get = (p: string, headers?: Record<string, string>) => http("GET", p, undefined, headers);
 const post = (p: string, b: unknown = {}, headers?: Record<string, string>) => http("POST", p, b, headers);
 const put = (p: string, b: unknown = {}, headers?: Record<string, string>) => http("PUT", p, b, headers);
@@ -917,7 +930,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     const requestedSpace = normalizedSpace(a?.space);
     if (sourcePreviewEnabled()) {
       requireSourcePreview();
-      const response = await post("/api/pages/drafts", {
+      const response = await saveTyped("POST", "/api/pages/drafts", {
         draft_id: id,
         title,
         content,
@@ -965,7 +978,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   update_page_draft: async (a) => {
     if (sourcePreviewEnabled()) {
       requireSourcePreview();
-      const response = await put(`/api/pages/drafts/${enc(String(a?.id ?? ""))}`, {
+      const response = await saveTyped("PUT", `/api/pages/drafts/${enc(String(a?.id ?? ""))}`, {
         expected_version: a?.expectedVersion,
         title: a?.title,
         content: a?.content,
@@ -1263,14 +1276,18 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     return post("/api/pages/export", { vault_path: a.targetDir, format: "okf" });
   },
   update_page: async (a) => {
-    const health = await get("/api/health");
-    const reportedVersion = String(health?.version ?? "");
-    if (!daemonMeetsFloor(reportedVersion, PAGE_EDIT_DAEMON_FLOOR)) {
-      return {
-        outcome: "upgrade_required",
-        reportedVersion,
-        requiredFloor: PAGE_EDIT_DAEMON_FLOOR,
-      };
+    // The web build comes from the daemon it saves to, so it is never too old.
+    // Asking first would also cost the save of a tab that is closing.
+    if (!isWebBuild()) {
+      const health = await get("/api/health");
+      const reportedVersion = String(health?.version ?? "");
+      if (!daemonMeetsFloor(reportedVersion, PAGE_EDIT_DAEMON_FLOOR)) {
+        return {
+          outcome: "upgrade_required",
+          reportedVersion,
+          requiredFloor: PAGE_EDIT_DAEMON_FLOOR,
+        };
+      }
     }
 
     const id = String(a.id);
@@ -1316,7 +1333,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
       return outcome;
     }
     try {
-      const response = await post(`/api/memory/${enc(a.id)}/update-page`, {
+      const response = await saveTyped("POST", `/api/memory/${enc(a.id)}/update-page`, {
         content: a.content,
         source_memory_ids: [],
         expected_version: a.expectedVersion,
@@ -1884,7 +1901,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
       if (!reply?.restored) throw new Error("Could not restore this memory.");
     }),
   update_memory_cmd: (a) =>
-    http("PUT", `/api/memory/${enc(a.sourceId)}/update`, {
+    saveTyped("PUT", `/api/memory/${enc(a.sourceId)}/update`, {
       content: a.content, expected_content: a.expectedContent, confirmed: a.confirmed,
     }, AS_PERSON),
   get_activity: () => get("/api/activity"),
