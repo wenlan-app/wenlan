@@ -1924,7 +1924,7 @@ pub struct PageFilesParams {
     #[schemars(description = "Opaque page id.")]
     pub page_id: String,
     pub action: PageFilesAction,
-    #[schemars(description = "The path exactly as the card writes it. Leave out for list.")]
+    #[schemars(description = "The path exactly as the page writes it. Leave out for list.")]
     #[serde(default)]
     pub path: Option<String>,
 }
@@ -3200,7 +3200,7 @@ fn page_write_basis_refused_result(page_id: &str) -> CallToolResult {
     ))])
 }
 
-/// What is wrong with a material card's original, for a person and an AI alike.
+/// What is wrong with an original, for a person and an AI alike.
 fn page_file_problem(file: &wenlan_types::page_files::PageFile) -> String {
     use wenlan_types::page_files::PageFileState;
     let state = match file.state {
@@ -7041,7 +7041,7 @@ impl WenlanMcpServer {
             PageFilesAction::Find => None,
         };
         let Some(path) = params.path else {
-            return refuse("Pass the path, exactly as the card writes it.");
+            return refuse("Pass the path, exactly as the page writes it.");
         };
         let answer = match action {
             Some(action) => self
@@ -7060,7 +7060,7 @@ impl WenlanMcpServer {
                     let next = if found.found.is_empty() {
                         "Not found near where it was. Ask the user where it is now."
                     } else {
-                        "Replace the old path in the card with write_page."
+                        "Replace the old path on the page with write_page."
                     };
                     serde_json::to_value(&found).map(|mut value| {
                         value["next"] = next.into();
@@ -7071,7 +7071,7 @@ impl WenlanMcpServer {
         match answer {
             Ok(value) => Ok(CallToolResult::structured(value.map_err(encode)?)),
             Err(WenlanError::Api { status: 404, .. }) => refuse(
-                "Nothing changed: no material card on that page names that path. \
+                "Nothing changed: that page does not name that path. \
                  See the paths with action list.",
             ),
             Err(WenlanError::Api { status: 409, .. }) => refuse(
@@ -7082,7 +7082,7 @@ impl WenlanMcpServer {
         }
     }
 
-    /// The originals of a page's material cards that are not as the card says.
+    /// The originals a page names that are not as it says.
     /// Only a local tool gets any, and looking also starts following new ones.
     async fn page_files_to_check(
         &self,
@@ -7092,7 +7092,7 @@ impl WenlanMcpServer {
     ) -> Vec<wenlan_types::page_files::PageFile> {
         use wenlan_types::page_files::{PageFileState, PageFilesResponse};
         if self.transport != TransportMode::Stdio
-            || !content.to_ascii_lowercase().contains("[!material]")
+            || !wenlan_types::page_files::names_originals(content)
         {
             return Vec::new();
         }
@@ -7109,7 +7109,7 @@ impl WenlanMcpServer {
             .collect()
     }
 
-    /// Say after a write which originals its cards name that are not there.
+    /// Say after a write which originals the page names that are not there.
     async fn with_page_files(
         &self,
         client: &crate::client::WenlanClient,
@@ -9619,7 +9619,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Create or refresh a page. To save conversation content, provide title and content; source_memory_ids are optional. Without page_id, create a new page: distilled with enough cited sources, otherwise authored. With page_id, replace content, sources and optional summary; preserve id, title and created_at, and increment version so wikilinks remain stable. Never delete and recreate to refresh. Use rename_page only on explicit user request. Use steep, not write_page, for pages awaiting updates after sources changed or disappeared. Before refresh, read_page and pass page.version as expected_version; a stale version refuses the write unchanged, so reread. Without expected_version, refreshing human-written or edited pages is refused. review_required stages a revision card. basis [{page_id, version}] records relied-on pages; changed bases stage review (see page_basis). minor:true marks small edits. code_basis records relied-on code lines (see page_code_basis). Keep the page's own layout. Footage, pictures or sound can be a card: `> [!material] Title`, then `> ` lines with a detail, a preview image and the original's full path in backticks; Wenlan watches it. If the user drops one, add `> Dropped`, ` for <card>` if they picked it instead, and `: why` if they said why. Refresh is local stdio only, never remote HTTP.",
+        description = "Create or refresh a page. To save conversation content, provide title and content; source_memory_ids are optional. Without page_id, create a new page: distilled with enough cited sources, otherwise authored. With page_id, replace content, sources and optional summary; preserve id, title and created_at, and increment version so wikilinks remain stable. Never delete and recreate to refresh. Use rename_page only on explicit user request. Use steep, not write_page, for pages awaiting updates after sources changed or disappeared. Before refresh, read_page and pass page.version as expected_version; a stale version refuses the write unchanged, so reread. Without expected_version, refreshing human-written or edited pages is refused. review_required stages a revision card. basis [{page_id, version}] records relied-on pages; changed bases stage review (see page_basis). minor:true marks small edits. code_basis records relied-on code lines (see page_code_basis). Keep the page's own layout. Footage, pictures or sound can be a card: `> [!material] Title`, then `> ` lines with a detail, a preview image and the original's full path in backticks. Wenlan watches media named so on any page. If the user drops one, add `> Dropped`, ` for <card>` if they picked it instead, and `: why` if they said why. Refresh is local stdio only, never remote HTTP.",
         annotations(
             title = "Write page",
             read_only_hint = false,
@@ -9757,7 +9757,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "The original files a page's material cards name: `list` says which are ok, changed, missing or not_here. Look at a changed file, correct the card if needed, then `fine`. `find` looks for a missing one nearby. `stop` only when the user says so. also_in: other pages using it. Never use a missing, changed or dropped file without telling the user. Local stdio only.",
+        description = "The original files a page names: `list` says which are ok, changed, missing or not_here. Look at a changed file, correct the page if needed, then `fine`. `find` looks for a missing one nearby. `stop` only when the user says so. also_in: other pages using it. Never use a missing, changed or dropped file without telling the user. Local stdio only.",
         annotations(
             title = "Page files",
             read_only_hint = false,
@@ -19193,7 +19193,7 @@ mod tests {
         assert_eq!(done.structured_content.unwrap()["state"], "ok");
         for (asked, says) in [
             (None, "Pass the path"),
-            (Some("/footage/none.mp4"), "no material card"),
+            (Some("/footage/none.mp4"), "does not name"),
             (Some("/footage/gone.mp4"), "Use find"),
         ] {
             let refused = server.page_files_impl(fine(asked)).await.unwrap();
