@@ -5,7 +5,7 @@
 use super::tests::{allow_fixture_tool_folders, fixture_skill_renderer, Fixture};
 use super::*;
 use crate::rulesync_registry::{
-    keep_for_test, propose_for_test, save_skill_on, skill_ai_tool, Submitter,
+    hold_for_test, keep_for_test, propose_for_test, save_skill_on, skill_ai_tool, Submitter,
 };
 use wenlan_types::personal_rules::AiToolAnswerSource;
 use wenlan_types::rulesync_skill::{
@@ -519,6 +519,29 @@ fn ux_chat_20_each_delivery_guard_leaves_it_to_wenlan() {
         NAME,
         std::slice::from_ref(&changed_md)
     ));
+}
+
+/// A skill the question can't show is still told as waiting, by name only.
+#[test]
+fn ux_chat_23_a_skill_the_box_cannot_show_is_listed_without_its_files() {
+    let fixture = skill_fixture();
+    let script = propose(&fixture, &request(BODY, &[("run.sh", "echo hi\n")]));
+    let mut plain = request(BODY, &[]);
+    plain.name = "retro".into();
+    let plain = propose(&fixture, &plain);
+    let shown = listed(&fixture);
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].id, plain.id);
+    let unshown = skill_ai_tool::unshown_skills(&fixture.setup, &shown).unwrap();
+    assert_eq!(unshown.len(), 1);
+    assert_eq!(unshown[0].id, script.id);
+    assert!(unshown[0].files.is_empty() && unshown[0].token.is_empty());
+    // One whose answer was cut off half way stays the person's: still told.
+    hold_for_test(&fixture.setup, &plain.id).unwrap();
+    let shown = listed(&fixture);
+    assert!(shown.is_empty());
+    let unshown = skill_ai_tool::unshown_skills(&fixture.setup, &shown).unwrap();
+    assert_eq!(unshown.len(), 2);
 }
 
 /// An AI tool takes back its own waiting suggestions (`withdraw_skill`, or

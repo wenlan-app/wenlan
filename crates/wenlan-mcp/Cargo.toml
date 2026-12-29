@@ -42,6 +42,7 @@ thiserror = "2"
 axum = "0.8"
 tower-http = { version = "0.6", features = ["cors"] }
 rand = "0.10"
+open = "5.4.1"
 base64 = "0.22"
 subtle = "2"
 http = "1"

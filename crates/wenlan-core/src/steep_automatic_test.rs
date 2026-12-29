@@ -20,14 +20,20 @@ use crate::read_scope::ReadScope;
 /// Answers every call with `reply` and counts the calls.
 struct Scripted {
     reply: String,
+    corrects: bool,
     calls: AtomicUsize,
     last_prompt: std::sync::Mutex<String>,
 }
 
 impl Scripted {
     fn new(reply: &str) -> Arc<Self> {
+        Self::with(reply, true)
+    }
+
+    fn with(reply: &str, corrects: bool) -> Arc<Self> {
         Arc::new(Self {
             reply: reply.to_string(),
+            corrects,
             calls: AtomicUsize::new(0),
             last_prompt: std::sync::Mutex::new(String::new()),
         })
@@ -53,6 +59,9 @@ impl LlmProvider for Scripted {
     }
     fn backend(&self) -> LlmBackend {
         LlmBackend::OnDevice
+    }
+    fn corrects_sentences(&self) -> bool {
+        self.corrects
     }
 }
 
@@ -92,6 +101,18 @@ async fn a_note_judged_stale_is_rewritten_by_the_automatic_model_and_settled() {
     // Nothing is left for it.
     assert_eq!(run(&db, &model).await, None);
     assert_eq!(model.calls(), 1);
+}
+
+#[tokio::test]
+async fn ux_hand_12_a_model_that_may_not_judge_a_page_does_not_rewrite_it_for_changed_code() {
+    let (db, _dir) = test_db().await;
+    let repo = Repo::new();
+    stale_note(&db, &repo, "page_a").await;
+    let model = Scripted::with(FIXED, false);
+
+    assert_eq!(run(&db, &model).await, None);
+    assert_eq!(model.calls(), 0);
+    assert_eq!(body_of(&db, "page_a").await, BODY);
 }
 
 #[tokio::test]

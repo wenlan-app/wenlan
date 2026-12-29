@@ -1,26 +1,27 @@
-# Rebuild a page or review a specific merge proposal
+# Update one page now or review a specific merge proposal
 
 Load this for legacy `distill <page>` requests routed here, or when the user
-explicitly asks to regenerate a particular page
+explicitly asks to update a particular page
 from its current supporting memories, or explicitly asks to review a page
-merge proposal. A rebuild replaces generated prose. State that before
-proceeding and obtain the user's explicit confirmation for the target page.
-Ordinary capture, refresh, or reorganization does not need this destructive
-override.
+merge proposal. The update adds what the sources say that is new and corrects
+what they contradict; every other sentence stays. User-authored
+lines remain protected: where a source disagrees with one, the person gets a
+suggestion on the page. This needs no confirmation beyond the request, with one exception. A
+page made only from files is written again from them: say so, and
+obtain the user's explicit confirmation first.
 
 Resolve the page by its exact page ID, read it and its current sources, and
-confirm the target is a generated page eligible for rebuild. If its identity
+confirm the target is a page Wenlan wrote. If its identity
 or ownership is unclear, stop and report the ambiguity. Then call the
 `distill` tool with `target=<page_id>, force=true`; the target must resolve to
 one page. Do not use the force flag for a whole Space, entity, or global pass.
 
 The daemon needs an available configured LLM. If it reports the provider
-unavailable, stop without substituting direct database or file edits. The
-force path regenerates AI-written prose from current evidence. User-authored
-lines remain protected: when the page holds any sentence the person wrote or
-edited, the rebuild leaves the page as it is and waits as one revision card
-that the person accepts in the Wenlan app. Tell them that is where it waits. A provider failure, discarded output, or citation
-failure must leave existing content and review protection intact. Read the
+unavailable, stop without substituting direct database or file edits. If it
+answers `waits_for_ai_tool`, the model set up there may not change a page:
+update the page yourself through [refresh-pages.md](refresh-pages.md). A
+locked page, or one that follows other pages, gets one revision card that the
+person accepts in the Wenlan app. Tell them that is where it waits. Read the
 page back and inspect its revision after the call; report the exact outcome.
 
 Do not run global distillation or clustering as a default step. New material

@@ -433,7 +433,7 @@ describe("PageDetail stored actions in seamless editing", () => {
   expect(screen.queryByText(i18n.t('pageDetail.reviewApplied'))).not.toBeInTheDocument();
   await waitFor(()=>expect(tauriMocks.redistillPage).toHaveBeenCalledOnce());
   await waitFor(()=>expect(editorViewFromTextbox(screen.getByRole('textbox',{name:'Page editor'})).state.doc.toString()).toBe('Fresh rebuilt content'));
-  expect(window.confirm).toHaveBeenCalled();
+  expect(window.confirm).not.toHaveBeenCalled();
  });
  it('does not let pending actions authorize another navigation flush',async()=>{
   let release!:()=>void;tauriMocks.reviewPage.mockImplementation(()=>new Promise(resolve=>{release=()=>resolve({kind:'applied'});}));

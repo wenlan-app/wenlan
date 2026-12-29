@@ -3576,7 +3576,10 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         if: github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release-please--') && !startsWith(github.head_ref, 'dependabot/')
         with:
-          sparse-checkout: scripts
+          sparse-checkout: |
+            docs/product
+            docs/ux
+            scripts
       - name: PR description names its intent line and how it was verified
         if: github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release-please--') && !startsWith(github.head_ref, 'dependabot/')
         env:
@@ -3600,10 +3603,13 @@ jobs:
         run: |
           gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}/files?per_page=100" --paginate --slurp > "$RUNNER_TEMP/pr-files.json"
           python3 scripts/release_files_check.py "$RUNNER_TEMP/pr-files.json"
-      - name: Each step left to a person has a reason
+      - name: Each step left to a person has a reason, and each visible change a rule and a check
         if: github.event_name == 'pull_request' && github.event.pull_request.number >= 2115 && !startsWith(github.head_ref, 'release-please--') && !startsWith(github.head_ref, 'dependabot/')
         # Older PRs keep their descriptions. Reads the two files the steps above saved.
-        run: python3 scripts/person_agent_check.py "$RUNNER_TEMP/pr-body.md" "$RUNNER_TEMP/pr-files.json"
+        env:
+          # The spec rule and its check are asked for from this PR on.
+          DOCS: ${{ github.event.pull_request.number >= 2168 && 'docs' || '' }}
+        run: python3 scripts/person_agent_check.py "$RUNNER_TEMP/pr-body.md" "$RUNNER_TEMP/pr-files.json" ${DOCS:+"$DOCS"}
       # Runs here, not in `docs`, because a stray root file matches no path filter.
       - name: Nothing new sits in the repository root
         if: github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release-please--') && !startsWith(github.head_ref, 'dependabot/')

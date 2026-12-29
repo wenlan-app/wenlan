@@ -1,7 +1,7 @@
 # Before a person sees it
 
 Read this before you finish or report any change a person sees (a screen, wording, a
-flow, a terminal or AI-tool reply), before you show a sketch of one, and before testing
+flow, a CLI or AI-tool reply), before you show a sketch of one, and before testing
 rules, skills, sync, keys or lists. The root `AGENTS.md` holds the short version. Each
 big rule about a screen is in [`ux/spec.md`](ux/spec.md).
 
@@ -11,8 +11,9 @@ big rule about a screen is in [`ux/spec.md`](ux/spec.md).
   walk the changed screens on a copy of real data (`scripts/dev-channel.sh try <PR>`,
   or the maintainer's dev build after merge), screenshot them, and have an independent
   agent review the shots before reporting. Changes nobody sees need no screen.
-- Live testing is in the browser by default, for agents and for the maintainer. Walk
-  screens in the web build, and when asking the maintainer to try something, send him
+- What a check of an AI tool or of Wenlan UI covers: `AGENTS.md`, "What a check covers".
+- Live testing of Wenlan UI is in the browser by default, for agents and for the
+  maintainer. Walk screens in the web UI, and when asking the maintainer to try something, send him
   a web link: after merge, http://127.0.0.1:7878/ (his dev build, which his browser
   opened with `wenlan open`, so it is connected as him); before merge, the PR's preview
   address (next rule). The
@@ -20,8 +21,8 @@ big rule about a screen is in [`ux/spec.md`](ux/spec.md).
   and stops page writing until the Mac is quiet. To show a merged change the same day,
   run `~/.wenlan-dev/dev-channel.sh swap` once, with everything you wait for merged, and
   check with `status` that it is live before sending the link. No
-  shortcut apps. Use the desktop app only when the change is native (window, tray,
-  menus, installer, updater, file pickers) or the web build cannot show it, and say why.
+  shortcut apps. Use Wenlan's desktop app only when the change is native (window, tray,
+  menus, installer, updater, file pickers) or the web UI cannot show it, and say why.
   Agents walk screens in their own browser (headless, on a copy), never in the
   maintainer's connected browser: a page there is him and can answer his own confirms.
 - Every open PR gets a preview by itself on the maintainer's Mac, on a copy of his
@@ -46,7 +47,7 @@ big rule about a screen is in [`ux/spec.md`](ux/spec.md).
 ## Answer each question
 
 During the walk above, the lead answers each question for every changed screen, and
-the independent reviewer answers them again. A change seen only in the terminal or an
+the independent reviewer answers them again. A change seen only in the CLI or an
 AI tool (MCP) gets the same questions, answered on the real command output or tool
 reply. A sketch gets Person and agent, Help (don't force), Duplicates, Look and Words,
 judged on the drawing itself, before the maintainer sees it. A "no" is fixed first, or
@@ -57,6 +58,10 @@ in `docs/ux/spec.md` says otherwise, the spec wins.
   [the four reasons](DESIGN.md#person-and-agent), and is nothing asked that a file, the
   chat or Wenlan already knows? Does an agent get the thing, its state and past decisions
   in one call, and record the outcome untold? Judge the design, not what the PR says.
+- Spec: open the rule the PR names in `docs/ux/spec.md` and run its check yourself. Is it
+  the rule this change serves, does the finished thing do what it says, and is every
+  other rule the change made untrue corrected? If it says "Spec: none", can a person or
+  their AI tool really see no difference?
 - Help (don't force): can someone who works another way still use this? Try it with one
   step skipped, in another order, and with the person's own layout or folders. Can they
   change or undo the result by hand where they see it, are their own words and layout
@@ -75,7 +80,7 @@ in `docs/ux/spec.md` says otherwise, the spec wins.
   Is there one way back, and no two controls on one screen that do the same thing?
 - Cause: does each message name what actually happened and the right actor? A tool
   is not "deleted" when one file is missing.
-- Next step: does every error, refusal and empty result, in the terminal and in an
+- Next step: does every error, refusal and empty result, in the CLI and in an
   AI tool too, say what to do next without needing the app?
 - Reviews: where the spec does not require the person's own yes, does the change go
   ahead, tell the person after and offer Undo, rather than ask them to review items
