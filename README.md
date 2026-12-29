@@ -85,6 +85,8 @@ Prefer an app? [Download it for macOS, Windows or Linux](https://github.com/wenl
 
 3. Run `wenlan open` to see your library in the browser.
 
+Use Claude? Find Wenlan in Claude's plugin directory. It needs the Wenlan app open on your computer, with Web access on.
+
 Works with Claude Code, Codex, Cursor, GitHub Copilot, Gemini CLI and other MCP tools: [setup guide](docs/setup-with-ai.md). [Other ways to install](docs/setup-and-data.md#installation).
 
 <a id="how-it-compares"></a>
