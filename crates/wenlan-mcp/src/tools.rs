@@ -7142,8 +7142,8 @@ impl WenlanMcpServer {
         params: PageFilesParams,
     ) -> Result<CallToolResult, McpError> {
         use wenlan_types::page_files::{
-            FindPageFileRequest, FindPageFileResponse, PageFile, PageFileAction, PageFilesResponse,
-            SettlePageFileRequest,
+            few_names, FindPageFileRequest, FindPageFileResponse, PageFile, PageFileAction,
+            PageFilesResponse, SettlePageFileRequest,
         };
         let refuse = |text: &str| Ok(CallToolResult::error(vec![ContentBlock::text(text)]));
         if !is_opaque_page_id(&params.page_id) {
@@ -7164,7 +7164,10 @@ impl WenlanMcpServer {
         };
         let action = match params.action {
             PageFilesAction::List => {
-                let files: PageFilesResponse = try_call!(self.client.get(&route), "page_files");
+                let mut files: PageFilesResponse = try_call!(self.client.get(&route), "page_files");
+                for file in &mut files.files {
+                    file.new_files = few_names(&file.new_files);
+                }
                 return Ok(CallToolResult::structured(
                     serde_json::to_value(&files).map_err(encode)?,
                 ));
@@ -7181,7 +7184,10 @@ impl WenlanMcpServer {
                 .client
                 .post::<_, PageFile>(&route, &SettlePageFileRequest { path, action })
                 .await
-                .map(serde_json::to_value),
+                .map(|mut file| {
+                    file.new_files = few_names(&file.new_files);
+                    serde_json::to_value(&file)
+                }),
             None => self
                 .client
                 .post::<_, FindPageFileResponse>(
@@ -7238,6 +7244,11 @@ impl WenlanMcpServer {
             .filter(|file| {
                 !matches!(file.state, PageFileState::Ok | PageFileState::Stopped)
                     || file.dropped_elsewhere().is_some()
+            })
+            // Only told to who asks for it with `page_files`.
+            .map(|file| wenlan_types::page_files::PageFile {
+                new_files: Vec::new(),
+                ..file
             })
             .collect()
     }
@@ -9986,7 +9997,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Create or refresh a page. To save conversation content, provide title and content; source_memory_ids are optional. Without page_id, create a new page: distilled with enough cited sources, otherwise authored. With page_id, replace content, sources and optional summary; preserve id, title and created_at, and increment version so wikilinks remain stable. Never delete and recreate to refresh. Use rename_page only on explicit user request. Use steep, not write_page, for pages awaiting updates after sources changed or disappeared. Before refresh, read_page and pass page.version as expected_version; a stale version refuses the write unchanged, so reread. Without expected_version, refreshing human-written or edited pages is refused. review_required stages a revision card. basis [{page_id, version}] records relied-on pages; changed bases stage review (see page_basis). minor:true marks small edits. code_basis records relied-on code lines (see page_code_basis). Keep the page's own layout. Footage, pictures or sound can be a card: `> [!material] Title`, then `> ` lines with a detail, a preview image and the original's full path in backticks. Wenlan watches media named so on any page. If the user drops one, add `> Dropped`, ` for <card>` if they picked it instead, and `: why` if they said why. Refresh is local stdio only, never remote HTTP.",
+        description = "Create or refresh a page. To save conversation content, provide title and content; source_memory_ids are optional. Without page_id, create a new page: distilled with enough cited sources, otherwise authored. With page_id, replace content, sources and optional summary; preserve id, title and created_at, and increment version so wikilinks remain stable. Never delete and recreate to refresh. Use rename_page only on explicit user request. Use steep, not write_page, for pages awaiting updates after sources changed or disappeared. Before refresh, read_page and pass page.version as expected_version; a stale version refuses the write unchanged, so reread. Without expected_version, refreshing human-written or edited pages is refused. review_required stages a revision card. basis [{page_id, version}] records relied-on pages; changed bases stage review (see page_basis). minor:true marks small edits. code_basis records relied-on code lines (see page_code_basis). Keep the page's own layout. Media can be a card: `> [!material] Title`, then `> ` lines with detail, a preview and the original's full path in backticks. Wenlan watches media named so. If the user picks or drops one, add after its path `Picked` or `Dropped`, ` for <other>` if picked instead, and `: why` if said. Refresh is local stdio only, never remote HTTP.",
         annotations(
             title = "Write page",
             read_only_hint = false,
@@ -10127,7 +10138,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "The original files a page names: `list` says which are ok, changed, missing or not_here. Look at a changed file, correct the page if needed, then `fine`. `find` looks for a missing one nearby. `stop` only when the user says so. also_in: other pages using it. Never use a missing, changed or dropped file without telling the user. Local stdio only.",
+        description = "Original files a page names. `list`: ok, changed, missing or not_here; new_files: just arrived. Look at a changed file, fix the page, then `fine`. `find` a missing one nearby. `stop` only if the user says so. also_in: other pages using it; `said`: picked or dropped there. Tell the user before using a missing, changed or dropped file. Local stdio only.",
         annotations(
             title = "Page files",
             read_only_hint = false,
@@ -19595,9 +19606,12 @@ mod tests {
                 "/api/pages/page_m/files",
                 serde_json::json!({ "files": [
                     {"card": "Water glints", "path": "/footage/glints.mp4", "kind": "video", "state": "missing"},
-                    {"card": "Gorge", "path": "/footage/gorge", "kind": "folder", "state": "ok"},
+                    {"card": "Gorge", "path": "/footage/gorge", "kind": "folder", "state": "ok",
+                     "new_files": (0..600).map(|at| format!("{at}.png")).collect::<Vec<_>>(),
+                     "said": "Picked: the light"},
                     {"card": "Hall", "path": "/footage/hall.png", "kind": "image", "state": "stopped"},
                     {"card": "Mist", "path": "/footage/mist.mp4", "kind": "video", "state": "ok",
+                     "new_files": ["just-in.mp4"],
                      "dropped": {"reason": "too dark", "picked": "Dawn", "on": {
                          "page_id": "page_f", "title": "Film", "card": "Mist"}}}
                 ]}),
@@ -19648,6 +19662,32 @@ mod tests {
         let dropped = format!("\nwarning: Mist: {dropped} (/footage/mist.mp4)");
         assert!(written.contains(&dropped), "{written}");
         assert!(!written.contains("Gorge") && !written.contains("Hall"));
+    }
+
+    #[tokio::test]
+    async fn ux_material_10_and_11_an_ai_tool_hears_the_choice_and_what_came_when_it_asks() {
+        let mock = mock_material_page().await;
+        let server = stdio_server(mock.uri());
+        let read = server.read_page_impl("page_m").await.unwrap();
+        let read = read.structured_content.unwrap().to_string();
+        assert!(
+            !read.contains("just-in.mp4"),
+            "reading a page tells no news: {read}"
+        );
+        let listed = server
+            .page_files_impl(PageFilesParams {
+                page_id: "page_m".into(),
+                action: PageFilesAction::List,
+                path: None,
+            })
+            .await
+            .unwrap();
+        let listed = listed.structured_content.unwrap();
+        let folder = &listed["files"][1];
+        assert_eq!(folder["said"], "Picked: the light");
+        let names = folder["new_files"].as_array().unwrap();
+        assert_eq!(names[0], "0.png");
+        assert!(names.len() < 600, "a long list is shortened: {names:?}");
     }
 
     #[tokio::test]
