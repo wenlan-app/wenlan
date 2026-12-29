@@ -79,6 +79,10 @@ pub struct DecisionSource {
     pub page: Option<SourcePageRef>,
     /// `wenlan://page/{id}` when a page cites it, else `wenlan://memory/{id}`.
     pub link: String,
+    /// Who saved the memory, as stored (an AI tool's id, "folder", ...). Only for
+    /// the credit in the context text; never sent.
+    #[serde(skip)]
+    pub saved_by: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
