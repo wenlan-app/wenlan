@@ -44,7 +44,7 @@ use crate::rulesync_personal::{
 };
 
 /// A version larger than this is not read or written.
-const MAX_BYTES: usize = 512 * 1024;
+pub(super) const MAX_BYTES: usize = 512 * 1024;
 /// More parts than this in the folder are not a person's rules.
 const MAX_PARTS: usize = 500;
 /// A person may take out this many lines and have none left.
@@ -106,11 +106,41 @@ pub(super) struct Written {
     /// The whole text; empty when the part was removed.
     pub(super) text: String,
     /// When it was written, RFC 3339.
-    at: String,
+    pub(super) at: String,
     /// The computer whose person changed the rules; empty when the version
     /// only puts others together.
     #[serde(default, skip_serializing_if = "String::is_empty")]
-    from: String,
+    pub(super) from: String,
+    /// Texts of a skill's files that are not in use, until the person says
+    /// which one stays. In order; a rule has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) kept: Vec<Kept>,
+}
+
+/// The text of one file that an edit made at the same time took the place of.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub(super) struct Kept {
+    pub(super) file: String,
+    pub(super) text: String,
+    /// When it was written, and on which computer; empty when that is not
+    /// known.
+    pub(super) at: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(super) from: String,
+}
+
+impl Written {
+    fn len(&self) -> usize {
+        let kept = self
+            .kept
+            .iter()
+            .map(|kept| kept.file.len() + kept.text.len());
+        self.text.len() + kept.sum::<usize>()
+    }
+
+    pub(super) fn is_too_long(&self) -> bool {
+        self.len() > MAX_BYTES
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -298,18 +328,37 @@ pub(super) fn write_text(
     id: &str,
     parents: Vec<String>,
     text: String,
+    kept: Vec<Kept>,
 ) -> Result<Option<String>, WenlanError> {
-    if text.len() > MAX_BYTES {
-        log::warn!("[shared_space] {id} of {kind} is too long for the library");
-        return Ok(None);
-    }
-    let file = serde_json::to_string(&Written {
+    let version = Written {
         parents,
         text,
         at: now_ts(),
         from: settings.device_id.clone(),
-    })?;
+        kept,
+    };
+    if version.is_too_long() {
+        log::warn!("[shared_space] {id} of {kind} is too long for the library");
+        return Ok(None);
+    }
+    let file = serde_json::to_string(&version)?;
     write_version_under(folder, kind, &settings.member_id, id, &file).map(|(sha, _)| Some(sha))
+}
+
+/// A version that only puts `leaves` together. Two computers that do this at
+/// once write the same file.
+pub(super) fn that_joins(leaves: &[&RuleVersion], text: String) -> Written {
+    Written {
+        parents: leaves.iter().map(|leaf| leaf.sha.clone()).collect(),
+        text,
+        at: leaves
+            .iter()
+            .map(|leaf| leaf.file.at.clone())
+            .max()
+            .unwrap_or_else(now_ts),
+        from: String::new(),
+        kept: Vec::new(),
+    }
 }
 
 // ===== Putting two texts together =====
@@ -816,6 +865,7 @@ fn pass(
                 text,
                 at,
                 from,
+                kept: Vec::new(),
             })?;
             written =
                 Some(write_version_under(folder, RULES_DIR, &settings.member_id, &id, &file)?.0);

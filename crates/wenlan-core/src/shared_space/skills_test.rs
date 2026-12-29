@@ -36,6 +36,12 @@ impl Computer {
     /// A pass; the person's list or the tools get what is offered, and a
     /// second pass sees that.
     fn sync(&mut self, takes: bool) -> usize {
+        let offered = self.once(takes);
+        assert!(self.look().is_empty());
+        offered
+    }
+
+    fn once(&mut self, takes: bool) -> usize {
         let offers = self.look();
         for offer in &offers {
             self.seen.get_mut(&offer.name).unwrap().there = offer.version.clone();
@@ -45,8 +51,20 @@ impl Computer {
                     .insert(offer.name.clone(), offer.files.clone());
             }
         }
-        assert!(self.look().is_empty());
         offers.len()
+    }
+
+    /// The texts kept beside the skills, each after the one in use.
+    fn kept(&self) -> Vec<(String, String)> {
+        let kept = kept_in(&self.settings, &self.folder).unwrap();
+        kept.into_iter()
+            .map(|one| (one.in_use.unwrap_or_default(), one.text))
+            .collect()
+    }
+
+    fn settle(&self, text: &str) {
+        let shown = [text.to_owned()];
+        settle_in(&self.settings, &self.folder, "notes", "SKILL.md", &shown).unwrap();
     }
 
     fn text(&self, name: &str) -> &str {
@@ -181,23 +199,164 @@ fn an_offer_the_other_computer_took_back_is_settled() {
     assert!(settled().unwrap().settled.is_empty());
 }
 
-#[test]
-fn both_changed_comes_to_rest_on_one() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut mac = Computer::new(dir.path(), "mac");
-    let mut pc = Computer::new(dir.path(), "pc");
-    mac.save("notes", "one");
+/// Two computers with the same skill `notes`, then changed on both before
+/// either saw the other.
+fn changed_on_both(dir: &Path, was: &str, mac_text: &str, pc_text: &str) -> [Computer; 2] {
+    let mut mac = Computer::new(dir, "mac");
+    let mut pc = Computer::new(dir, "pc");
+    mac.save("notes", was);
     mac.sync(true);
     pc.sync(true);
-    mac.save("notes", "from the Mac");
-    pc.save("notes", "from the PC");
+    mac.save("notes", mac_text);
+    pc.save("notes", pc_text);
     for _ in 0..3 {
-        mac.sync(true);
-        pc.sync(true);
+        mac.once(true);
+        pc.once(true);
     }
-    assert_eq!(mac.text("notes"), "from the PC");
     assert_eq!(mac.skills.travel, pc.skills.travel);
     assert_eq!((mac.sync(true), pc.sync(true)), (0, 0));
+    [mac, pc]
+}
+
+#[test]
+fn ux_sign_13_changes_to_one_skill_on_both_computers_come_together() {
+    let dir = tempfile::tempdir().unwrap();
+    let was = "Ask first.\n\nRun the tests.\n\nThen tag it.\n";
+    let [mac, _] = changed_on_both(
+        dir.path(),
+        was,
+        &was.replace("Ask first.", "Ask Sam first."),
+        &was.replace("Then tag it.", "Then tag and push it."),
+    );
+    assert_eq!(
+        mac.text("notes"),
+        "Ask Sam first.\n\nRun the tests.\n\nThen tag and push it.\n"
+    );
+    assert_eq!(mac.skills.travel["notes"].len(), 1);
+}
+
+#[test]
+fn ux_sign_13_the_same_line_changed_on_both_computers_keeps_both_versions() {
+    let dir = tempfile::tempdir().unwrap();
+    let [mut mac, mut pc] = changed_on_both(dir.path(), "one", "from the Mac", "from the PC");
+    // The newest is used, and no AI tool gets the other one as a file.
+    assert_eq!(mac.skills.travel["notes"].len(), 1);
+    let kept = mac.kept();
+    let [(in_use, other)] = &kept[..] else {
+        panic!("{kept:?}");
+    };
+    assert_eq!(in_use, mac.text("notes"));
+    let both: BTreeSet<&str> = [in_use.as_str(), other].into();
+    assert_eq!(both, ["from the Mac", "from the PC"].into());
+    assert_eq!(pc.kept(), kept);
+
+    // It stays through other changes, until the person says which one stays.
+    let edited = format!("{in_use}\n\nMore.\n");
+    mac.save("notes", &edited);
+    mac.sync(true);
+    assert_eq!(pc.sync(true), 1);
+    assert_eq!(pc.kept(), [(edited.clone(), other.clone())]);
+    pc.settle("not what is kept");
+    assert_eq!(pc.kept().len(), 1);
+    pc.settle(other);
+    assert!(mac.kept().is_empty() && pc.kept().is_empty());
+    assert_eq!((mac.sync(true), pc.sync(true)), (0, 0));
+    assert_eq!((mac.text("notes"), pc.text("notes")), (&*edited, &*edited));
+}
+
+#[test]
+fn the_kept_text_can_be_the_one_that_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    let [mut mac, mut pc] = changed_on_both(dir.path(), "one", "from the Mac", "from the PC");
+    let [(_, other)] = &mac.kept()[..] else {
+        panic!();
+    };
+    // Saved and settled before the next pass.
+    mac.save("notes", other);
+    mac.settle(other);
+    mac.sync(true);
+    assert_eq!(pc.sync(true), 1);
+    assert_eq!(pc.text("notes"), other);
+    assert!(mac.kept().is_empty() && pc.kept().is_empty());
+    assert_eq!((mac.sync(true), pc.sync(true)), (0, 0));
+}
+
+#[test]
+fn an_answer_and_an_edit_made_at_the_same_time_both_count() {
+    let dir = tempfile::tempdir().unwrap();
+    let away = tempfile::tempdir().unwrap();
+    let [mut mac, mut pc] = changed_on_both(dir.path(), "one", "from the Mac", "from the PC");
+    let other = mac.kept()[0].1.clone();
+    copy(dir.path(), away.path());
+    pc.folder = away.path().into();
+    mac.settle(&other);
+    pc.save("notes", "edited meanwhile");
+    pc.once(true);
+    copy(dir.path(), away.path());
+    copy(away.path(), dir.path());
+    for _ in 0..3 {
+        mac.once(true);
+        pc.once(true);
+        copy(dir.path(), away.path());
+        copy(away.path(), dir.path());
+    }
+    assert_eq!(mac.text("notes"), "edited meanwhile");
+    assert_eq!(mac.skills.travel, pc.skills.travel);
+    assert!(mac.kept().is_empty(), "{:?}", mac.kept());
+}
+
+#[test]
+fn versions_already_in_the_folder_are_joined_the_same_on_every_computer() {
+    let dir = tempfile::tempdir().unwrap();
+    let away = tempfile::tempdir().unwrap();
+    let mut mac = Computer::new(dir.path(), "mac");
+    let mut pc = Computer::new(dir.path(), "pc");
+    mac.save("notes", "a\nb\nc\n");
+    mac.sync(true);
+    pc.sync(true);
+    // The PC is offline: it writes in its own copy of the folder.
+    copy(dir.path(), away.path());
+    pc.folder = away.path().into();
+    mac.save("notes", "a1\nb\nc\n");
+    mac.sync(true);
+    pc.save("notes", "a\nb\nc2\n");
+    pc.sync(true);
+    copy(away.path(), dir.path());
+    copy(dir.path(), away.path());
+    assert_eq!((mac.sync(true), pc.sync(true)), (1, 1));
+    assert_eq!(mac.text("notes"), "a1\nb\nc2\n");
+    assert_eq!(mac.skills.travel, pc.skills.travel);
+    assert_eq!(mac.seen["notes"].there, pc.seen["notes"].there);
+}
+
+fn copy(from: &Path, to: &Path) {
+    for entry in std::fs::read_dir(from).unwrap().flatten() {
+        let to = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            std::fs::create_dir_all(&to).unwrap();
+            copy(&entry.path(), &to);
+        } else {
+            std::fs::copy(entry.path(), to).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_file_one_side_took_out_and_the_other_changed_stays() {
+    let texts = |all: &[(&str, &str)]| -> SkillTexts {
+        let own = |(path, text): &(&str, &str)| (path.to_string(), text.to_string());
+        all.iter().map(own).collect()
+    };
+    let base = texts(&[("SKILL.md", "s"), ("a.md", "a"), ("b.md", "b")]);
+    let newest = texts(&[("SKILL.md", "s"), ("b.md", "b")]);
+    let other = texts(&[("SKILL.md", "s"), ("a.md", "a, changed"), ("x/run", "x")]);
+    assert_eq!(
+        joined(&base, &newest, &other),
+        (
+            texts(&[("SKILL.md", "s"), ("a.md", "a, changed"), ("x/run", "x")]),
+            SkillTexts::new()
+        )
+    );
 }
 
 #[test]
@@ -233,4 +392,157 @@ fn a_change_lost_before_it_was_sent_is_written_again() {
     mac.skills.travel.remove("other");
     std::fs::remove_file(file).unwrap();
     assert_eq!(mac.sync(true), 0);
+}
+
+#[test]
+fn a_change_made_while_an_offer_waits_keeps_what_was_offered() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut mac = Computer::new(dir.path(), "mac");
+    let mut pc = Computer::new(dir.path(), "pc");
+    mac.save("run", "x\ny\nz\n");
+    mac.sync(true);
+    pc.sync(true);
+    mac.save("run", "x\ny\nz\n!`make`\n");
+    mac.sync(true);
+    assert_eq!(pc.sync(false), 1);
+    pc.save("run", "x2\ny\nz\n");
+    pc.once(false);
+    mac.once(true);
+    assert_eq!(mac.text("run"), "x2\ny\nz\n!`make`\n");
+    // Still the person's to answer there.
+    pc.once(false);
+    assert_eq!(pc.text("run"), "x2\ny\nz\n");
+    assert_eq!((mac.sync(true), pc.sync(false)), (0, 0));
+}
+
+#[test]
+fn going_back_from_the_same_change_made_on_both_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    let [mut mac, mut pc] = changed_on_both(dir.path(), "one", "two", "two");
+    mac.save("notes", "one");
+    mac.sync(true);
+    pc.sync(true);
+    assert_eq!((mac.sync(true), pc.sync(true)), (0, 0));
+    assert_eq!((mac.text("notes"), pc.text("notes")), ("one", "one"));
+}
+
+#[test]
+fn an_edit_keeps_its_place_beside_a_skill_that_never_was_the_same() {
+    let dir = tempfile::tempdir().unwrap();
+    let away = tempfile::tempdir().unwrap();
+    let mut mac = Computer::new(dir.path(), "mac");
+    mac.save("notes", "a\nb\nc\n");
+    mac.sync(true);
+    // Another skill of the same name, from a computer that never saw this one.
+    let mut old = Computer::new(away.path(), "old");
+    old.save("notes", "unrelated");
+    old.sync(true);
+    mac.save("notes", "a\nb\nc1\n");
+    mac.sync(true);
+    copy(away.path(), dir.path());
+    let mut pc = Computer::new(dir.path(), "pc");
+    pc.skills = mac.skills.clone();
+    pc.seen = mac.seen.clone();
+
+    copy(dir.path(), away.path());
+    mac.folder = away.path().into();
+    mac.save("notes", "a\nb\nc2\n");
+    mac.once(true);
+    pc.save("notes", "a0\nb\nc1\n");
+    pc.once(true);
+    copy(away.path(), dir.path());
+    mac.folder = dir.path().into();
+    for _ in 0..3 {
+        mac.once(true);
+        pc.once(true);
+    }
+    // Which line was there before is not known, so both texts stay.
+    let kept = mac.kept();
+    let texts: BTreeSet<&str> = kept.iter().flat_map(|(one, two)| [&**one, two]).collect();
+    assert_eq!(texts, ["a0\nb\nc1\n", "a\nb\nc2\n"].into());
+    assert_eq!(mac.skills.travel, pc.skills.travel);
+}
+
+#[test]
+fn a_line_only_one_of_two_same_named_skills_had_is_no_line_taken_out() {
+    let skill = |text: &str| SkillTexts::from([("SKILL.md".to_owned(), text.to_owned())]);
+    let before = || {
+        files_before(vec![
+            skill("Ask first.\nRun tests.\n"),
+            skill("Ask first.\nTag it.\n"),
+        ])
+    };
+    let mac = skill("Ask Sam first.\nRun tests.\n");
+    let pc = skill("Ask first.\nTag and push it.\n");
+    for (newest, other) in [(&mac, &pc), (&pc, &mac)] {
+        let (all, left_over) = joined(&before(), newest, other);
+        for text in [&mac["SKILL.md"], &pc["SKILL.md"]] {
+            let mut held = all.values().chain(left_over.values());
+            assert!(held.any(|held| held == text), "{all:?} {left_over:?}");
+        }
+    }
+}
+
+#[test]
+fn a_file_only_one_of_two_same_named_skills_had_is_no_file_taken_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let late = tempfile::tempdir().unwrap();
+    let mut mac = Computer::new(dir.path(), "mac");
+    let mut pc = Computer::new(late.path(), "pc");
+    let own = |path: &str, text: &str| (path.to_owned(), text.to_owned());
+    let write = |it: &mut Computer, files: SkillTexts| {
+        it.skills.travel.insert("notes".into(), files);
+        it.look();
+    };
+    write(
+        &mut mac,
+        SkillTexts::from([own("SKILL.md", "m"), own("a.md", "a")]),
+    );
+    write(
+        &mut pc,
+        SkillTexts::from([own("SKILL.md", "p"), own("b.md", "b")]),
+    );
+    // Each sees the other's skill, and is edited before the edits meet.
+    copy(dir.path(), late.path());
+    copy(late.path(), dir.path());
+    write(
+        &mut mac,
+        SkillTexts::from([own("SKILL.md", "m2"), own("a.md", "a")]),
+    );
+    write(
+        &mut pc,
+        SkillTexts::from([own("SKILL.md", "p2"), own("b.md", "b")]),
+    );
+    copy(late.path(), dir.path());
+    mac.sync(true);
+    let all = &mac.skills.travel["notes"];
+    let kept = mac.kept();
+    for text in ["m2", "p2", "a", "b"] {
+        let held = all.values().chain(kept.iter().map(|(_, text)| text));
+        assert!(
+            held.into_iter().any(|held| held == text),
+            "{text}: {all:?} {kept:?}"
+        );
+    }
+}
+
+#[test]
+fn a_yes_to_an_older_offer_is_no_change_made_here() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut mac = Computer::new(dir.path(), "mac");
+    let mut pc = Computer::new(dir.path(), "pc");
+    mac.save("run", "one");
+    mac.sync(true);
+    pc.sync(true);
+    mac.save("run", "!`make`");
+    mac.sync(true);
+    assert_eq!(pc.sync(false), 1);
+    // The Mac goes on before the person says yes on the PC.
+    mac.save("run", "!`make all`");
+    mac.sync(true);
+    pc.save("run", "!`make`");
+    assert_eq!(pc.sync(true), 1);
+    assert_eq!(mac.sync(true), 0);
+    assert_eq!(pc.skills.travel, mac.skills.travel);
+    assert_eq!(pc.skills.travel["run"].len(), 1);
 }
