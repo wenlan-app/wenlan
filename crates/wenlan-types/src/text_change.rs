@@ -47,6 +47,14 @@ pub fn text_changes(before: &str, after: &str) -> Option<TextChanges> {
     from_changes(changes, old.len().max(new.len()))
 }
 
+/// Every change in whole sentences, at most `most`, where a person asked to
+/// see them all.
+pub fn all_text_changes(before: &str, after: &str, most: usize) -> Vec<TextChange> {
+    let mut changes = compare(&sentences(before), &sentences(after));
+    changes.truncate(most);
+    changes
+}
+
 /// The same from the `-` and `+` lines of a rule change, which already have
 /// secrets and hidden characters marked. `None` when no line has words.
 pub fn signed_line_changes(lines: &[String]) -> Option<TextChanges> {

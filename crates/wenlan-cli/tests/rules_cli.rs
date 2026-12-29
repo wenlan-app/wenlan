@@ -2475,6 +2475,8 @@ fn ux_skill_50_the_printed_undo_command_undoes_an_ai_tools_save() {
             added: false,
             answer: None,
             changes: None,
+            all_changes: Vec::new(),
+            other_files: Vec::new(),
             left_out: None,
             at: 0,
         }],

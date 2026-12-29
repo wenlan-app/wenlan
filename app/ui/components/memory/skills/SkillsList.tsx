@@ -254,7 +254,7 @@ export function SkillsList({ onOpen, onOpenPlugin, held, pluginSkills = [], loca
   return (
     <><section className="skills-list" aria-label={t("sidebar.skills")}>
       {usedNotes}
-      {improved.map((line) => <SkillUpdatedLine key={line.id} line={line} onAnswer={(line) => setUndone((lines) => [...lines.filter((one) => one.id !== line.id), line])} />)}
+      {improved.map((line) => <SkillUpdatedLine key={line.id} line={line} gone={!all.some((one) => one.id === line.id)} onAnswer={(line) => setUndone((lines) => [...lines.filter((one) => one.id !== line.id), line])} />)}
       {recentAnswers.map((line) => <TileUpdate key={line.id} line={line} otherWaiting={!!waiting(line.name)} onNote={setNote} />)}
       {removedLines.map((line) => <TileRemoved key={line.id} name={line.name} undoId={line.undoId} kept={line.kept} folders={line.folders} undoUnavailable={line.undoUnavailable} recoveryPending={!!line.recoveryPending} byHand={line.byHand ? line.tools : undefined} onNote={setNote} />)}
       {note && (!note.waitingSkill || waiting(note.waitingSkill)) && <p className="rules-setup-note" role={note.failed ? "alert" : "status"}>{note.message}</p>}

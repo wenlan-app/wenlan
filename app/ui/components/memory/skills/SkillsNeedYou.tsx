@@ -292,7 +292,7 @@ function UpdateFiles({ plan }: { readonly plan: SkillUpdatePlan }) {
 /** The skill versions Wenlan took by itself (UX-SKILL-43): one plain line
  *  each with Undo. They need nothing from the person, so they sit under the
  *  rows that do and are never counted with them. */
-export type DoneLine = { readonly id: string; readonly name: string; readonly at: number; readonly tool?: string; readonly from_ai_tool?: boolean; readonly added?: boolean; readonly answer?: "accepted" | "added" | "dismissed"; readonly changes?: TextChanges; readonly left_out?: readonly ToolLeftOut[] };
+export type DoneLine = { readonly id: string; readonly name: string; readonly at: number; readonly tool?: string; readonly from_ai_tool?: boolean; readonly added?: boolean; readonly answer?: "accepted" | "added" | "dismissed"; readonly changes?: TextChanges; readonly all_changes?: readonly { old?: string; new?: string }[]; readonly other_files?: readonly string[]; readonly left_out?: readonly ToolLeftOut[] };
 
 export function daysSince(at: number): number {
   const now = new Date();

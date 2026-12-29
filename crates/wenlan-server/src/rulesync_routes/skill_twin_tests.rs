@@ -216,6 +216,7 @@ fn ux_skill_53_the_newest_copy_is_used_everywhere_with_undo() {
     let [change] = line.changes.unwrap().shown.try_into().unwrap();
     assert_eq!(change.old.as_deref(), Some("Older body."));
     assert_eq!(change.new.as_deref(), Some("Newer body."));
+    assert_eq!(line.all_changes, [change]);
     let synced = f.sync_with("");
     assert!(synced.blocked.is_empty(), "{synced:?}");
     assert!(pending(&f).is_empty(), "{:#?}", pending(&f));
@@ -510,6 +511,8 @@ fn ux_skill_53_undo_keeps_a_header_wrapped_its_own_way() {
     assert!(skills::send_tool_edits(&f.setup, relaid).unwrap().answered);
     assert!(f.text(CODEX).contains("Newer body"));
     let line = skills::sent_edit_lines(&f.setup.data).unwrap().remove(0);
+    // A header wrapped another way is no change of words.
+    assert_eq!(line.all_changes.len(), 1, "{line:#?}");
     skills::undo_sent_edit(&f.setup, &line.id, relaid).unwrap();
     assert_eq!(f.text(CODEX), wrapped);
     f.sync_with("");
