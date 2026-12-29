@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.24.7](https://github.com/wenlan-app/wenlan/compare/v0.24.6...v0.24.7) (2026-12-28)
+
+
+### Bug Fixes
+
+* **checks:** a screen still loading or showing an error is not taken as opened ([#2156](https://github.com/wenlan-app/wenlan/issues/2156)) ([d057b5d](https://github.com/wenlan-app/wenlan/commit/d057b5d749441544e79cb4c011c33e15ab3128c0))
+* **checks:** compare a release with the last one on a library both can open ([#2146](https://github.com/wenlan-app/wenlan/issues/2146)) ([b6e10a2](https://github.com/wenlan-app/wenlan/commit/b6e10a2abe0ad627a3aa30d2122ca4e0ff362881))
+* **core:** a page keeps its source from another Space when its citations are put back ([#2150](https://github.com/wenlan-app/wenlan/issues/2150)) ([006cd30](https://github.com/wenlan-app/wenlan/commit/006cd30f4426eabdb83fabb51decefa4d91d726c))
+* **mcp:** a tool connected from elsewhere gets a repository's name for the code a page relies on ([#2169](https://github.com/wenlan-app/wenlan/issues/2169)) ([ae0c3a3](https://github.com/wenlan-app/wenlan/commit/ae0c3a36891112a8beed83ad69d0526d2a695584))
+* **mcp:** a tool connected from elsewhere gets file names, and a page keeps its paths ([#2163](https://github.com/wenlan-app/wenlan/issues/2163)) ([46e0ae5](https://github.com/wenlan-app/wenlan/commit/46e0ae5a81cea7f9b04826f613fa26675d9c3755))
+* **mcp:** ask about an ordinary hand edit in Claude Code's box again ([#2147](https://github.com/wenlan-app/wenlan/issues/2147)) ([eabf2ca](https://github.com/wenlan-app/wenlan/commit/eabf2caa4deddb6786bc0deb3573fa547231ef87))
+* **mcp:** clicking a page on Wenlan's card opens it in every AI app ([#2167](https://github.com/wenlan-app/wenlan/issues/2167)) ([0ce44bd](https://github.com/wenlan-app/wenlan/commit/0ce44bd23b43c280973d07a4b2db3283beafa335))
+* **pages:** "Update from sources" keeps what the page says ([#2164](https://github.com/wenlan-app/wenlan/issues/2164)) ([e5d4005](https://github.com/wenlan-app/wenlan/commit/e5d4005a18f0bbf7ec8457e144f029affe2f53bf))
+* **pages:** the background no longer writes a page again when a source changes ([#2148](https://github.com/wenlan-app/wenlan/issues/2148)) ([372c9c3](https://github.com/wenlan-app/wenlan/commit/372c9c3986da82ba64f68e720e0336aae7a35319))
+* **plugin:** make the Claude directory edition small enough to pass review ([#2134](https://github.com/wenlan-app/wenlan/issues/2134)) ([8f36de2](https://github.com/wenlan-app/wenlan/commit/8f36de201d491d6868642cce76949a4fb9f533d4))
+* **rules:** a reworded or deleted rule used in all tools no longer blocks later rules ([de5c2e5](https://github.com/wenlan-app/wenlan/commit/de5c2e5b5e8a92e2793977b1fe8a393e3cd48696))
+* **rules:** a reworded or deleted shared rule no longer blocks later rules ([#2149](https://github.com/wenlan-app/wenlan/issues/2149)) ([de5c2e5](https://github.com/wenlan-app/wenlan/commit/de5c2e5b5e8a92e2793977b1fe8a393e3cd48696))
+* **rules:** a rule kept to one AI tool never reaches others unasked ([#2153](https://github.com/wenlan-app/wenlan/issues/2153)) ([adcff47](https://github.com/wenlan-app/wenlan/commit/adcff47dc88650edfa4728bad16efa58a84c1acf))
+
 ## [0.24.6](https://github.com/wenlan-app/wenlan/compare/v0.24.5...v0.24.6) (2026-12-28)
 
 
