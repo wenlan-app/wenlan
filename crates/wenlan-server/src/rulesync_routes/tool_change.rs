@@ -102,6 +102,8 @@ pub(super) fn sent_lines(manifest: &Manifest) -> Vec<ToolChangeSentLine> {
             from_ai_tool: false,
             added: false,
             answer: None,
+            changes: None,
+            left_out: None,
             at: sent.at,
         })
         .collect()

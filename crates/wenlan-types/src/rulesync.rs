@@ -928,8 +928,33 @@ pub struct ToolChangeSentLine {
     /// A person answered a skill card: accepted, added, or dismissed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<String>,
+    /// The old and the new words of the skill's text (UX-ASK-5). `None` when
+    /// only its layout changed, or Wenlan could not read an earlier copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changes: Option<crate::text_change::TextChanges>,
+    /// The person's other tools that did not get it, and why. `None` when
+    /// Wenlan did not note them, so nothing may say "all your tools".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_out: Option<Vec<ToolLeftOut>>,
     /// Seconds since 1970.
     pub at: u64,
+}
+
+/// A connected tool a skill edit did not go to.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct ToolLeftOut {
+    /// Its display name.
+    pub tool: String,
+    pub why: LeftOutReason,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LeftOutReason {
+    /// The tool does not have the skill.
+    NotThere,
+    /// The person keeps another version of it there.
+    OwnVersion,
 }
 
 /// `<name> updated from <from> to <to> in <tools>`, with Undo.

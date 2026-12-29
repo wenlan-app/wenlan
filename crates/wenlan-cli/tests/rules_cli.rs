@@ -2474,6 +2474,8 @@ fn ux_skill_50_the_printed_undo_command_undoes_an_ai_tools_save() {
             from_ai_tool: true,
             added: false,
             answer: None,
+            changes: None,
+            left_out: None,
             at: 0,
         }],
         ..RulesReviewList::default()

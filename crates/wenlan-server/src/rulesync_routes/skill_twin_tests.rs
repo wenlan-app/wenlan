@@ -7,6 +7,7 @@ use crate::rulesync_registry as skills;
 use std::fs;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
+use wenlan_types::rulesync::LeftOutReason;
 use wenlan_types::rulesync_skill::{
     SaveSkillRequest, SaveSkillResult, SavedSkillScope, SavedSkillTool, SkillProposal,
     SkillReviewAction, SkillReviewRequest,
@@ -211,6 +212,10 @@ fn ux_skill_53_the_newest_copy_is_used_everywhere_with_undo() {
         .unwrap();
     assert_eq!(line.tool, "Claude Code");
     assert_eq!(line.tools, ["Codex"]);
+    // The old and the new words, as every surface shows them (UX-ASK-5).
+    let [change] = line.changes.unwrap().shown.try_into().unwrap();
+    assert_eq!(change.old.as_deref(), Some("Older body."));
+    assert_eq!(change.new.as_deref(), Some("Newer body."));
     let synced = f.sync_with("");
     assert!(synced.blocked.is_empty(), "{synced:?}");
     assert!(pending(&f).is_empty(), "{:#?}", pending(&f));
@@ -460,6 +465,16 @@ fn ux_skill_53_a_copy_left_out_before_is_not_replaced() {
     assert!(send(&f), "{:#?}", pending(&f));
     assert!(f.text(CODEX).contains("Middle body"));
     assert!(f.text(OPENCODE).contains("Newer body"));
+    // The line names the tool left out, and why (UX-ASK-5).
+    let line = skills::sent_edit_lines(&f.setup.data).unwrap().remove(0);
+    let own: Vec<&str> = line
+        .left_out
+        .iter()
+        .flatten()
+        .filter(|left| left.why == LeftOutReason::OwnVersion)
+        .map(|left| left.tool.as_str())
+        .collect();
+    assert_eq!(own, ["Codex"], "{line:#?}");
     // The next improvement goes on too, still not to Codex.
     f.write(CLAUDE, &text("Newest body."));
     f.sync_with("");

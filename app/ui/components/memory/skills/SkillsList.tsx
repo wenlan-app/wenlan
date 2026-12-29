@@ -29,6 +29,7 @@ import { ReceivedStateLines } from "./RulesStoreList";
 import type { TeamRulesReceived, TeamSkillsSharedRow } from "../../../lib/tauri";
 import { knownSaver, reviewItemTitle } from "./RulesSetupReviews";
 import { TileRemoved, TileUpdate, useRemovedNote } from "./SkillsNeedYou";
+import { hasUpdatedLine, SkillUpdatedLine } from "./SkillUpdatedLine";
 import "./findSkills.css";
 
 /** A skill the AI tools have that Wenlan doesn't hold yet, once by name:
@@ -172,6 +173,8 @@ export function SkillsList({ onOpen, onOpenPlugin, held, pluginSkills = [], loca
   const { t, i18n } = useTranslation();
   const ownState = useTileListState("skills");
   const { filter, setFilter, place, setPlace, query, setQuery } = listState ?? ownState;
+  // Lines whose Undo was just pressed: each stays to say how it went while the page is open.
+  const [undone, setUndone] = useState<readonly import("./SkillsNeedYou").DoneLine[]>([]);
   const [openedAt] = useState(() => Math.floor(Date.now() / 1000));
   const [used, setUsed] = useState<readonly string[]>([]);
   const [reachedBy, setReachedBy] = useState<ReadonlyMap<string, readonly string[]>>(new Map());
@@ -180,7 +183,10 @@ export function SkillsList({ onOpen, onOpenPlugin, held, pluginSkills = [], loca
   const data = readHealth(review) === "failed" ? undefined : review.data;
   const waiting = (name: string) => waitingReview(data, name);
   // What Wenlan did by itself for a skill: a new version taken, or an edit sent to the other tools.
-  const done: readonly import("./SkillsNeedYou").DoneLine[] = [...data?.updated ?? [], ...data?.sent ?? []];
+  const all: readonly import("./SkillsNeedYou").DoneLine[] = [...data?.updated ?? [], ...data?.sent ?? []];
+  // An improvement given to the other tools today is a line over the tiles; its tile says it from the next day on.
+  const improved = teamOnly ? [] : [...all.filter(hasUpdatedLine), ...undone.filter((line) => !all.some((one) => one.id === line.id))].sort((a, b) => b.at - a.at);
+  const done = all.filter((line) => !hasUpdatedLine(line));
   const updated = (name: string) => done.filter((line) => line.name === name && line.answer !== "dismissed" && !(line.answer && line.at >= openedAt)).sort((a, b) => b.at - a.at)[0];
   // What the person just removed, then what the review list still holds Undo for (a skill that is back has no line).
   const removedNote = useRemovedNote();
@@ -248,6 +254,7 @@ export function SkillsList({ onOpen, onOpenPlugin, held, pluginSkills = [], loca
   return (
     <><section className="skills-list" aria-label={t("sidebar.skills")}>
       {usedNotes}
+      {improved.map((line) => <SkillUpdatedLine key={line.id} line={line} onAnswer={(line) => setUndone((lines) => [...lines.filter((one) => one.id !== line.id), line])} />)}
       {recentAnswers.map((line) => <TileUpdate key={line.id} line={line} otherWaiting={!!waiting(line.name)} onNote={setNote} />)}
       {removedLines.map((line) => <TileRemoved key={line.id} name={line.name} undoId={line.undoId} kept={line.kept} folders={line.folders} undoUnavailable={line.undoUnavailable} recoveryPending={!!line.recoveryPending} byHand={line.byHand ? line.tools : undefined} onNote={setNote} />)}
       {note && (!note.waitingSkill || waiting(note.waitingSkill)) && <p className="rules-setup-note" role={note.failed ? "alert" : "status"}>{note.message}</p>}

@@ -1567,7 +1567,20 @@ export interface ToolChangeSentLine {
   from_ai_tool?: boolean;
   added?: boolean;
   answer?: "accepted" | "added" | "dismissed";
+  /** The old and the new words of the skill's text (UX-ASK-5). */
+  changes?: TextChanges;
+  /** The person's other tools that did not get it, and why. Absent when Wenlan did not note them. */
+  left_out?: ToolLeftOut[];
   at: number;
+}
+export interface TextChanges {
+  count: number;
+  /** The first changes; without `old` one was added, without `new` it was taken out. Empty when most of the text is new. */
+  shown?: { old?: string; new?: string }[];
+}
+export interface ToolLeftOut {
+  tool: string;
+  why: "not_there" | "own_version";
 }
 export interface SkillUpdatedLine {
   /** Names this update for Undo. */
