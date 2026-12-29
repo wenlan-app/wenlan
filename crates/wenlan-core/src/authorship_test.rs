@@ -509,12 +509,12 @@ fn ux_ask_8_what_counts_as_left_out() {
         [eu]
     );
     // Said twice, now once.
-    assert!(left_out(
+    let (once, twice) = (
+        "Refunds take a week [1].",
         "Refunds take a week.\n\nRefunds take a week.",
-        "Refunds take a week.",
-        &[]
-    )
-    .is_empty());
+    );
+    assert_eq!(left_out(twice, once, &[]), ["Refunds take a week."]);
+    assert!(left_out(once, twice, &[]).is_empty());
     // A code block that never closes hides nothing.
     assert_eq!(
         left_out(

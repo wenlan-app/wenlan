@@ -44,6 +44,12 @@ fn checked_text(pages: &[CheckedPage]) -> Option<String> {
                 count(page.suggested, "suggestion waits", "suggestions wait")
             ));
         }
+        if page.left > 0 {
+            did.push(
+                "it still says something a decision changed, where this check can't change it all together, such as in a quotation or a drawing; the page stays marked as out of date, and saying \"steep\" brings it up to date. Say so once"
+                    .to_string(),
+            );
+        }
         out.push_str(&format!("\n- \"{}\": {}", page.title, did.join("; ")));
         for own in &page.own {
             out.push_str(&format!(
@@ -61,7 +67,7 @@ fn waits_text(pages: &[WaitingPage]) -> Option<String> {
         return None;
     }
     let mut out = String::from(
-        "Still waiting, so say it in one short line too: these pages may still say the old decision, and the next Claude Code or Codex conversation checks them.",
+        "Still waiting, so say it in one short line too: these pages may still say the old decision. The next Claude Code or Codex conversation checks the ones not checked yet; one that could not be finished stays marked until the user says \"steep\".",
     );
     for page in pages {
         out.push_str(&format!(
@@ -215,6 +221,7 @@ mod tests {
                     title: "Launch plan".into(),
                     changed: 2,
                     suggested: 0,
+                    left: 0,
                     before: 3,
                     version: 5,
                     own: Vec::new(),
@@ -224,6 +231,7 @@ mod tests {
                     title: "My notes".into(),
                     changed: 0,
                     suggested: 1,
+                    left: 0,
                     before: 7,
                     version: 7,
                     own: vec![wenlan_types::steep::OwnSentenceChange {
@@ -242,6 +250,15 @@ mod tests {
         );
         // UX-ASK-5: their own sentence is shown as it was and as it is now.
         assert!(text.contains("they typed \"let's ship on Friday\"; show them both, old then new: \"We ship on Monday.\" -> \"We ship on Friday.\""), "{text}");
+        let mut kept = check.clone();
+        kept.checked.truncate(1);
+        (kept.checked[0].changed, kept.checked[0].left) = (0, 1);
+        let text = check_text(&kept);
+        assert!(
+            text.contains("the page stays marked as out of date"),
+            "{text}"
+        );
+        assert!(!text.contains("restore_page_version"), "{text}");
         let mut edited = check.clone();
         edited.checked.push(CheckedPage {
             before: 6,

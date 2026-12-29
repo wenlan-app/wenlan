@@ -76,6 +76,7 @@ impl Checked {
             Some(known) if known.version == page.before => {
                 known.changed += page.changed;
                 known.suggested += page.suggested;
+                known.left = page.left;
                 known.version = page.version;
                 known.own.extend(page.own);
             }
@@ -368,7 +369,13 @@ async fn check_own(db: &MemoryDB, model: &dyn LlmProvider, page_root: Option<Pat
             _ => return,
         };
         let check = settle_first_page(db, &next, model, page_root.as_deref());
-        if let Err(error) = telling(|page| checked().add(page), check).await {
+        // What a page keeps is told with the pages that still wait.
+        let tell = |page: CheckedPage| {
+            if page.changed + page.suggested > 0 {
+                checked().add(CheckedPage { left: 0, ..page });
+            }
+        };
+        if let Err(error) = telling(tell, check).await {
             tracing::warn!("[sentence-check] a conversation's pass stopped: {error}");
             return;
         }

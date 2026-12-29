@@ -496,6 +496,23 @@ fn rests_on_gone(
         })
 }
 
+fn source_texts(whole: &[String]) -> Vec<crate::db::source_lines::SourceText> {
+    let texts = whole.iter();
+    texts
+        .map(|text| crate::db::source_lines::SourceText::new(text))
+        .collect()
+}
+
+/// A heading, the mark of a code block, or a line without a word: nothing a
+/// source has to say.
+fn no_claim(text: &str) -> bool {
+    let text = text.trim_start();
+    ["#", "```", "~~~"]
+        .iter()
+        .any(|mark| text.starts_with(mark))
+        || !text.contains(char::is_alphabetic)
+}
+
 /// What to do with a sentence [`cut_from_sources`] names.
 const CUT_SENTENCE: &str = "If a source still says it in other words, say it in the source's \
     words. If its source took it back, leave it out with why source_gone. If you can't tell, \
@@ -511,22 +528,44 @@ fn same_script(a: &str, b: &str) -> bool {
     cjk(a) == cjk(b)
 }
 
-/// The AI's sentences of `page` that its sources said when they were written
-/// and none of them says any more: what they rest on was cut from a source
-/// that is still there. Only the words are compared, as when they were written,
-/// so one that was never in its source's words is not named, nor one with a
-/// source that can't be read here whole or is in another script.
+/// What of a page its sources do not say any more.
+struct Cut {
+    /// The AI's sentences and lines that the sources said before they changed,
+    /// or when they were written, and none of them says any more. When a source
+    /// is gone, also the ones no source left says: Wenlan can't tell that they
+    /// did not rest on it. The page is not up to date while one stays.
+    gone: Vec<String>,
+    /// With a source gone, those whose words say nothing either way: very short,
+    /// in another script than the sources left, or citing a link that is still
+    /// there. The AI tool is told of them, and they may stay.
+    unsure: Vec<String>,
+}
+
+/// Only the words are compared. `links` are the page's files and web pages.
 async fn cut_from_sources(
     db: &MemoryDB,
     page: &crate::pages::Page,
     sources: &[(String, String)],
-) -> Result<Vec<String>, WenlanError> {
+    links: &[(String, String)],
+    removed: bool,
+) -> Result<Cut, WenlanError> {
     let said = db.once_said(page).await?;
-    if said.is_empty() {
-        return Ok(Vec::new());
-    }
     let ids: Vec<String> = sources.iter().map(|(id, _)| id.clone()).collect();
     let kinds = db.resolve_source_kinds(&ids).await?;
+    // A line that cites nothing, or code: whether a source said it before it
+    // changed, and says it still. The whole texts, not the shortened ones.
+    let noted = db.lines_sources_said(page).await?;
+    let mut whole: Vec<String> = Vec::new();
+    for (_, text) in db.get_refresh_source_contents_by_ids(&ids).await? {
+        whole.push(text);
+    }
+    for base in db.list_basis_context(&page.id).await? {
+        whole.push(base.content);
+    }
+    let texts = source_texts(&whole);
+    // What rests on code is that check's.
+    let on_code = !db.list_page_code_basis(&page.id).await?.is_empty();
+    let view = crate::sentences::page_sentences(db, &page.id).await?;
     let numbered: Vec<crate::citations::NumberedSource> = sources
         .iter()
         .zip(1..)
@@ -552,8 +591,27 @@ async fn cut_from_sources(
             .collect();
         crate::citations::claim_support(text, text, &cited, &Default::default()).0
     };
-    let view = crate::sentences::page_sentences(db, &page.id).await?;
-    let cut = view.sentences.iter().filter(|sentence| {
+    let unsaid = |sentence: &wenlan_types::authorship::PageSentence| {
+        !sentence.protected
+            && (noted.contains(&sentence.hash) || (removed && !on_code))
+            && !no_claim(&sentence.text)
+            && !texts.iter().any(|text| text.says(&sentence.text))
+    };
+    let unsure = |sentence: &wenlan_types::authorship::PageSentence| {
+        let on_link = sentence.citations.iter().any(|cite| {
+            let link = links.iter().find(|(id, _)| *id == cite.locator);
+            link.is_some_and(|(id, kind)| kind != "memory" && !ids.contains(id))
+        });
+        on_link
+            || (!noted.contains(&sentence.hash)
+                && (!crate::db::source_lines::has_words(&sentence.text)
+                    || (!whole.is_empty()
+                        && !whole.iter().any(|text| same_script(text, &sentence.text)))))
+    };
+    let gone = view.sentences.iter().filter(|sentence| {
+        if unsaid(sentence) && !unsure(sentence) {
+            return true;
+        }
         let cites = &sentence.citations;
         let text = crate::citations::strip_markers(&sentence.text);
         !sentence.protected
@@ -562,7 +620,16 @@ async fn cut_from_sources(
             && !supports(&text, &|id| cites.iter().any(|cite| cite.locator == id))
             && !supports(&text, &|_| true)
     });
-    Ok(cut.map(|sentence| sentence.text.clone()).collect())
+    let text = |sentence: &wenlan_types::authorship::PageSentence| sentence.text.clone();
+    let gone: Vec<String> = gone.map(text).collect();
+    let unsure = view
+        .sentences
+        .iter()
+        .filter(|sentence| unsaid(sentence) && unsure(sentence) && !gone.contains(&sentence.text));
+    Ok(Cut {
+        unsure: unsure.map(text).collect(),
+        gone,
+    })
 }
 
 /// Ids of every note waiting for steep, in any scope. A route filters them
@@ -1029,12 +1096,21 @@ async fn claim_as(
         );
     }
     if !basis_work {
-        let cut = cut_from_sources(db, &page, &sources).await?;
-        if !cut.is_empty() {
+        let links = typed_links(db.get_page_evidence(page_id).await?);
+        let cut = cut_from_sources(db, &page, &sources, &links, removed).await?;
+        if !cut.gone.is_empty() {
             note.push_str(&format!(
-                " Its sources said this before and do not say it in these words any more, so \
-                 the page is not still accurate:{}\n{CUT_SENTENCE}\n",
-                shown(&cut)
+                " No source says this in these words any more, so the page is not still \
+                 accurate:{}\n{CUT_SENTENCE} A heading with nothing left under it goes too.\n",
+                shown(&cut.gone)
+            ));
+        }
+        if !cut.unsure.is_empty() {
+            note.push_str(&format!(
+                " Wenlan can't tell whether these rested on the removed source. Keep each one \
+                 a source or link left still supports, and leave the others out with why \
+                 source_gone:{}\n",
+                shown(&cut.unsure)
             ));
         }
     }
@@ -1773,15 +1849,30 @@ fn new_sentences_backed(
         .collect();
     let units = crate::authorship::sentence_units(body);
     let at = crate::sentences::occurrence_units(body, &units);
+    // A line of code can't cite: a source has to have it.
+    let prose: HashSet<String> =
+        crate::authorship::sentence_units(&crate::authorship::prose_of(body))
+            .into_iter()
+            .map(|unit| unit.hash)
+            .collect();
+    let texts: Vec<_> = sources
+        .iter()
+        .map(|source| crate::db::source_lines::SourceText::new(&source.text))
+        .collect();
     let (mut backed, mut not_backed) = (0, Vec::new());
     for (idx, unit) in units.iter().enumerate() {
+        if no_claim(&unit.text)
+            || (!prose.contains(&unit.hash) && texts.iter().any(|text| text.says(&unit.text)))
+        {
+            continue;
+        }
         let cited: Vec<_> = cites
             .iter()
             .filter(|cite| at.get(cite.occurrence as usize - 1) == Some(&Some(idx)))
             .collect();
         let text = bare(&unit.text);
         let counts = if cited.is_empty() {
-            must_cite && !unit.text.starts_with('#')
+            must_cite
         } else {
             cited.iter().any(|cite| {
                 let source = sources.iter().find(|source| source.index == cite.marker);
@@ -1861,12 +1952,13 @@ fn shown(sentences: &[String]) -> String {
 
 /// Text as a quote is compared: no markers, marks or line breaks, one case.
 fn quotable(text: &str) -> String {
-    crate::citations::strip_markers(text)
+    let plain = crate::citations::strip_markers(text)
         .replace(['*', '`', '_'], "")
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
-        .to_lowercase()
+        .to_lowercase();
+    plain.replace(" .", ".").replace(" ,", ",")
 }
 
 /// The words `said` quotes, when they are enough to show anything: "$12",
@@ -1943,12 +2035,36 @@ fn not_shown_untrue(
         .then_some("a source as new as that one still says it")
 }
 
-/// The same for one said elsewhere: the page, or one it relies on, has to say it.
-fn not_shown_elsewhere(said: &SteepLeftOut, body: &str, bases: &[String]) -> Option<&'static str> {
-    let mut texts = bases.iter().map(String::as_str).chain([body]);
-    let there =
-        quote_of(said).is_some_and(|quote| texts.any(|text| quotable(text).contains(&quote)));
-    (!there).then_some("quote the sentence that says it, or keep it")
+/// The same for one said elsewhere: the page, or one it relies on, has to say
+/// it, and not only where the page said it already. What stood twice before an
+/// update still does.
+fn not_shown_elsewhere(
+    said: &SteepLeftOut,
+    before: &str,
+    body: &str,
+    bases: &[String],
+) -> Option<&'static str> {
+    let Some(quote) = quote_of(said) else {
+        return Some("quote the sentence that says it, or keep it");
+    };
+    let has = |text: &str| quotable(text).contains(&quote);
+    if bases.iter().any(|text| has(text)) {
+        return None;
+    }
+    let had: HashSet<String> = crate::authorship::sentence_units(before)
+        .iter()
+        .map(|unit| quotable(&crate::authorship::bare(&unit.text)))
+        .collect();
+    let new = crate::authorship::sentence_units(body).iter().any(|unit| {
+        has(&unit.text) && !had.contains(&quotable(&crate::authorship::bare(&unit.text)))
+    });
+    if new {
+        None
+    } else if has(body) {
+        Some("the page said both before this update, so both stay")
+    } else {
+        Some("quote the sentence that says it, or keep it")
+    }
 }
 
 /// The sentences a rewrite takes off the page without saying why (UX-ASK-8):
@@ -1989,7 +2105,14 @@ async fn sentences_left_out(
     }
     let sentences = crate::sentences::page_sentences(db, &page.id).await?;
     let source_gone = snapshot.stale_reason == "source_removed";
-    let cut = cut_from_sources(db, page, &snapshot.sources).await?;
+    let cut = cut_from_sources(
+        db,
+        page,
+        &snapshot.sources,
+        &snapshot.attached_links,
+        source_gone,
+    )
+    .await?;
     let norm = crate::authorship::normalize_sentence;
     let reasons = crate::authorship::reasons_for(&left_out, &said, &page.content);
     let bases: Vec<String> = db
@@ -2026,10 +2149,14 @@ async fn sentences_left_out(
             let missing = match said.why.as_str() {
                 "source_gone" => (!(cited_only_what_is_gone
                     || (source_gone && !cited)
-                    || cut.iter().any(|gone| norm(gone) == norm(&text))))
+                    || cut
+                        .gone
+                        .iter()
+                        .chain(&cut.unsure)
+                        .any(|gone| norm(gone) == norm(&text))))
                 .then_some("its source is still there"),
                 "no_longer_true" => not_shown_untrue(&text, said, snapshot, &bases, &changed),
-                _ => not_shown_elsewhere(said, body, &bases),
+                _ => not_shown_elsewhere(said, &page.content, body, &bases),
             };
             match missing {
                 Some(missing) => silent.push(format!("{text}\n  Not accepted: {missing}.")),
@@ -2305,7 +2432,9 @@ pub async fn commit_saying(
             ));
         }
         let page = page.as_ref().expect("page was checked above");
-        let cut = cut_from_sources(db, page, &snapshot.sources).await?;
+        let links = &snapshot.attached_links;
+        let cut = cut_from_sources(db, page, &snapshot.sources, links, false).await?;
+        let cut = cut.gone;
         if !cut.is_empty() {
             return Err(SteepError::Invalid(format!(
                 "not still accurate: no source of the page says this in these words any \
@@ -2481,7 +2610,10 @@ pub async fn commit_saying(
             .iter()
             .map(|unit| bare(&unit.text))
             .collect();
-        let mut kept = cut_from_sources(db, page, &snapshot.sources).await?;
+        let removed = snapshot.stale_reason == "source_removed";
+        let links = &snapshot.attached_links;
+        let cut = cut_from_sources(db, page, &snapshot.sources, links, removed).await?;
+        let mut kept = cut.gone;
         kept.retain(|text| after.contains(&bare(text)));
         if !kept.is_empty() {
             return Err(SteepError::Invalid(format!(

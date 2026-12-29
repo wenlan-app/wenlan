@@ -503,10 +503,17 @@ proposed by the agents, not yet confirmed by Qi-Xuan. Not covered yet: a page wr
 because its code changed, a page made from files alone, a locked page (its update is
 a card), diagrams, a page an AI tool edits outside Steep, whether the quoted words
 really say otherwise, and rewording a sentence the news does not mention, which is
-asked not to happen but not stopped. A sentence most of whose words were in
-its source and are gone from it is named to the tool, and the page is not marked up to
-date while it is there in those words; a very short one, or one in another script than
-its source, is not noticed. When a value was changed in one sentence and the page still has the old one in
+asked not to happen but not stopped. A sentence, list item or line of code
+that a source said and no source says any more is named to the tool, whether it cites
+one or not, and the page is not marked up to date while it is there in those words.
+When a source is gone, so is every line of the page that no source left says, except
+on a page that also rests on code. A line whose words can't tell (a very short one, one
+in another script than the sources left, or one citing a link that is still there) is
+named apart, and may stay. To know this, Wenlan keeps fingerprints of the
+page's own lines when a source changes, never the source's words. Not noticed: a very
+short sentence, one in another script than its source, one the page had said in quite
+other words, and a heading left empty, which the tool is only told of. A sentence that
+stood twice before the update stays twice. When a value was changed in one sentence and the page still has the old one in
 another about the same thing, the tool is asked once. The tool answers for the
 sentences it writes, not for old ones its sources never said, and a refusal names each
 sentence it is about. Tests
@@ -515,6 +522,10 @@ sentence it is about. Tests
 `ux_ask_8_an_update_may_not_leave_out_a_sentence`,
 `ux_ask_8_what_counts_as_left_out`,
 `ux_ask_8_a_long_source_is_read_to_its_end`,
+`ux_ask_8_uncited_lines_from_a_cut_part_are_named`,
+`ux_ask_8_each_line_of_what_went_is_named_and_no_other`,
+`ux_ask_8_a_line_wenlan_cannot_check_keeps_the_page_marked`,
+`ux_ask_8_a_repeated_sentence_stays`,
 `ux_ask_8_the_tool_hears_that_a_source_was_forgotten_and_what_rested_on_it` and
 `ux_ask_8_only_what_a_gone_source_said_may_go_with_it`.
 
@@ -701,14 +712,20 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   none does: where a reason for the old choice, a quotation or a drawing would still
   argue for it, the page stays as it was and marked, and an AI tool brings it up to
   date with Steep. Wenlan puts the new words where the wrong ones stand and changes
-  nothing else of a sentence. Where one of the sentences is the person's own, they are
-  asked about that one as before, and one they said no to keeps the page
-  as it is, still marked. A decision in no Space goes with the pages in no Space, and a
+  nothing else of a sentence; a line of code with the old value changes too. When a page
+  stays as it was, the answer says so once with what brings it up to date, and the same
+  question about the same text is not asked again. Where one of the sentences is the
+  person's own, they are asked about that one as before, and one they said no to keeps
+  the page as it is, still marked. A decision in no Space goes with the pages in no Space, and a
   decision that replaces one is saved in the earlier one's Space unless another was
   named or other people read that one. The first test on new pages (12-29) damaged 3
   of the 10 pages this way changed; the second, on 47, damaged none, but 9 kept
-  something wrong and were called up to date, nearly all with a decision in no Space.
+  something wrong and were called up to date, nearly all with a decision in no Space;
+  in the third, 21 were right, 2 damaged, 5 kept something wrong and were called up to
+  date, and 68 stayed as they were, marked.
   Tests
+  `ux_hand_17_code_with_the_old_value_changes_too`,
+  `ux_hand_17_the_same_question_is_not_asked_twice`,
   `ux_hand_17_a_decision_in_no_space_reaches_the_pages_in_no_space`,
   `ux_hand_17_a_replacement_lands_in_the_space_of_the_old_one`,
   `ux_hand_17_all_that_rests_on_the_old_decision_changes_or_nothing_does`,

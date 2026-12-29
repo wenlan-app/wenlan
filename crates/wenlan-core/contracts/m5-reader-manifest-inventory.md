@@ -1436,6 +1436,7 @@ carrying the authority of agreement.
 | `core/db/sentence_history.rs::cited_source_state_on` | `pub(super)` | no | no | — | — |
 | `core/db/sentence_history.rs::stamp_page_citations` | `pub(super)` | no | no | — | — |
 | `core/db/sessions.rs::get_session_detail` | `pub` | no | **yes** | `server/session_routes.rs::handle_get_session` | — |
+| `core/db/source_lines.rs::note_lines_on` | `pub(super)` | no | no | — | — |
 | `core/db/steep.rs::list_source_check_pages` | `pub(crate)` | no | no | — | — |
 | `core/db/steep.rs::list_steep_code_pages` | `pub(crate)` | no | no | — | — |
 | `core/db/steep.rs::list_steep_pages` | `pub(crate)` | no | no | — | — |
@@ -1504,6 +1505,7 @@ carrying the authority of agreement.
 | `core/db.rs::list_pages` | `pub` | no | **yes** | `server/main/startup.rs::prepare_startup_state`, `server/page_look_routes.rs::home_look_data` | `core/db.rs::list_pages_inner` |
 | `core/db.rs::list_pages_browse` | `pub` | no | no | — | `core/db.rs::list_pages_inner` |
 | `core/db.rs::list_stale_pages` | `pub` | no | no | — | `core/db.rs::list_stale_pages_scoped` |
+| `core/db.rs::mark_pages_depending_on_memory_sources_except` | `private` | no | no | — | `core/db/source_lines.rs::note_lines_on` |
 | `core/db.rs::merge_entities` | `pub` | no | no | — | `core/db.rs::merge_entities_in_scope` |
 | `core/db.rs::merge_entities_preview_in_scope` | `pub` | no | **yes** | `server/entity_graph_routes.rs::handle_merge_entity` | `core/db.rs::read_entity_page` |
 | `core/db.rs::minhash_resolve_candidate` | `pub` | no | no | — | `core/db.rs::get_entity_name_type` |
@@ -1623,6 +1625,7 @@ carrying the authority of agreement.
 | `core/steep.rs::claim_bases` | `private` | no | no | — | `core/db/page_basis.rs::list_basis_context` |
 | `core/steep.rs::commit_saying` | `pub` | no | **yes** | `server/steep_routes.rs::handle_steep_commit` | `core/db/page_basis.rs::list_basis_context` |
 | `core/steep.rs::current_bases` | `private` | no | no | — | `core/db/page_basis.rs::list_basis_context` |
+| `core/steep.rs::cut_from_sources` | `private` | no | no | — | `core/db/page_basis.rs::list_basis_context` |
 | `core/steep.rs::sentences_left_out` | `private` | no | no | — | `core/db/page_basis.rs::list_basis_context` |
 | `core/steep.rs::steep_work` | `private` | no | no | — | `core/db/steep.rs::list_source_check_pages`, `core/db/steep.rs::list_steep_code_pages`, `core/db/steep.rs::list_steep_pages` |
 | `core/steep.rs::waiting_page_ids` | `pub` | no | **yes** | `server/steep_routes.rs::handle_steep_worklist` | `core/db/steep.rs::list_source_check_pages`, `core/db/steep.rs::list_steep_code_pages`, `core/db/steep.rs::list_steep_pages` |
@@ -1709,6 +1712,8 @@ carrying the authority of agreement.
 | `core/db.rs::list_agent_activity` | `pub` | no | no | — | `core/db.rs::list_agent_activity_unscoped` |
 | `core/db.rs::list_agent_activity_filtered_scoped` | `pub` | no | **yes** | `server/activity_tag_routes.rs::handle_list_activities` | `core/db.rs::list_agent_activity_unscoped` |
 | `core/db.rs::list_agent_activity_in_scopes` | `pub` | no | **yes** | `server/activity_tag_routes.rs::handle_list_activities` | `core/db.rs::list_agent_activity_in_scopes_with` |
+| `core/db.rs::mark_pages_depending_on_memory_source` | `private` | no | no | — | `core/db.rs::mark_pages_depending_on_memory_sources_except` |
+| `core/db.rs::mark_pages_depending_on_memory_sources` | `private` | no | no | — | `core/db.rs::mark_pages_depending_on_memory_sources_except` |
 | `core/db.rs::max_page_overlap` | `pub` | no | no | — | `core/db.rs::find_best_overlapping_page` |
 | `core/db.rs::merge_entities_preview` | `pub` | no | no | — | `core/db.rs::merge_entities_preview_in_scope` |
 | `core/db.rs::new_with_embedding_recovery` | `pub` | no | **yes** | `server/main/startup.rs::prepare_startup_state` | `core/db.rs::retire_empty_overview`, `core/db.rs::run_migrations` |
@@ -1943,14 +1948,18 @@ carrying the authority of agreement.
 | `core/contradiction_fix.rs::settle` | `private` | yes | no | — | `core/contradiction_fix.rs::decisions_close_to`, `core/db.rs::get_page` |
 | `core/contradiction_fix.rs::settle_next_unfinished_page` | `pub` | no | no | — | `core/contradiction_fix.rs::unfinished_pages` |
 | `core/contradiction_fix.rs::waiting_for` | `pub` | no | **yes** | `server/sentence_check.rs::own_over`, `server/sentence_check.rs::own_pages` | `core/db.rs::get_page` |
+| `core/db.rs::accept_pending_revision_with_edit` | `pub(crate)` | no | no | — | `core/db.rs::mark_pages_depending_on_memory_source` |
+| `core/db.rs::apply_memory_update_with_expected_content` | `pub(crate)` | no | no | — | `core/db.rs::mark_pages_depending_on_memory_source` |
 | `core/db.rs::archive_entity_in_transaction` | `private` | no | no | — | `core/db.rs::append_page_history` |
 | `core/db.rs::archive_legacy_overview_placeholder` | `pub(crate)` | no | no | — | `core/db.rs::append_page_history` |
 | `core/db.rs::archive_page_recorded` | `pub` | no | no | — | `core/db.rs::archive_page_on_conn` |
 | `core/db.rs::create_documents` | `pub` | no | no | — | `core/db.rs::upsert_documents_at_optional_page_fence` |
 | `core/db.rs::create_documents_with_write_spaces` | `pub` | no | **yes** | `server/ingest_routes.rs::handle_ingest_webpage_inner` | `core/db.rs::upsert_documents_at_optional_page_fence` |
-| `core/db.rs::delete_by_source_id_in_transaction` | `private` | no | no | — | `core/db/citation_provenance.rs::capture_detached_on` |
+| `core/db.rs::delete_bulk` | `pub` | no | no | — | `core/db.rs::mark_pages_depending_on_memory_sources` |
+| `core/db.rs::delete_by_source_id_in_transaction` | `private` | no | no | — | `core/db.rs::mark_pages_depending_on_memory_source`, `core/db/citation_provenance.rs::capture_detached_on` |
+| `core/db.rs::delete_by_time_range` | `pub` | no | **yes** | `server/indexed_files_routes.rs::handle_delete_by_time_range` | `core/db.rs::mark_pages_depending_on_memory_sources` |
 | `core/db.rs::delete_page` | `pub` | yes | no | — | `core/db.rs::delete_page_recorded` |
-| `core/db.rs::delete_space` | `pub` | yes | no | — | `core/db/page_basis.rs::refresh_basis_all` |
+| `core/db.rs::delete_space` | `pub` | yes | no | — | `core/db.rs::mark_pages_depending_on_memory_sources`, `core/db/page_basis.rs::refresh_basis_all` |
 | `core/db.rs::find_page_by_source_memory` | `pub` | no | no | — | `core/db.rs::get_page` |
 | `core/db.rs::link_page_source` | `pub` | no | no | — | `core/db.rs::link_page_sources_with_citation_snapshot` |
 | `core/db.rs::list_agent_activity_scoped` | `pub` | no | no | — | `core/db.rs::list_agent_activity_filtered_scoped` |
@@ -1958,6 +1967,7 @@ carrying the authority of agreement.
 | `core/db.rs::new` | `pub` | yes | no | — | `core/db.rs::new_with_embedding_recovery` |
 | `core/db.rs::new_with_shared_embedder` | `pub` | no | no | — | `core/db.rs::new_with_shared_embedder_and_recovery` |
 | `core/db.rs::reassign_memories_space` | `pub` | no | **yes** | `server/spaces_routes.rs::handle_move_space` | `core/db/page_basis.rs::refresh_basis_all` |
+| `core/db.rs::replace_memory_page_dependency_in_transaction` | `private` | no | no | — | `core/db.rs::mark_pages_depending_on_memory_source` |
 | `core/db.rs::replace_page_sources` | `pub` | no | no | — | `core/db/citation_provenance.rs::capture_detached_on` |
 | `core/db.rs::replace_source_page_inner` | `private` | no | no | — | `core/db.rs::append_page_history`, `core/db.rs::refresh_page_wikilinks` |
 | `core/db.rs::restore_entity_in_transaction` | `private` | no | no | — | `core/db.rs::append_page_history` |
@@ -1974,6 +1984,7 @@ carrying the authority of agreement.
 | `core/db.rs::upsert_documents_in_page_space` | `pub(crate)` | no | no | — | `core/db.rs::upsert_documents_at_optional_page_fence` |
 | `core/db.rs::upsert_documents_with_derived_channels` | `private` | no | no | — | `core/db.rs::upsert_documents_at_optional_page_fence` |
 | `core/db.rs::upsert_documents_without_embeddings` | `pub` | no | **yes** | `server/source_routes/obsidian_sync.rs::sync_obsidian_source_locked` | `core/db.rs::upsert_documents_at_optional_page_fence` |
+| `core/db.rs::upsert_memory_in_place` | `pub` | no | no | — | `core/db.rs::mark_pages_depending_on_memory_sources` |
 | `core/db/member_sync.rs::apply_page` | `private` | no | no | — | `core/db.rs::append_page_history` |
 | `core/db/okf_concepts.rs::refresh_okf_concept_linkers` | `pub` | no | **yes** | `server/source_routes/okf_sync.rs::sync_okf_source_in_batches` | `core/db.rs::get_page`, `core/db.rs::refresh_page_wikilinks` |
 | `core/db/page_basis.rs::carry_bases_into_survivor` | `pub(super)` | no | no | — | `core/db/page_basis.rs::refresh_basis_state` |
@@ -1981,6 +1992,9 @@ carrying the authority of agreement.
 | `core/db/page_basis.rs::mark_page_basis_in` | `pub` | no | no | — | `core/db/page_basis.rs::mark_page_basis_for` |
 | `core/db/page_basis.rs::retarget_page_identity` | `pub(super)` | no | no | — | `core/db/page_basis.rs::refresh_basis_state` |
 | `core/db/page_drafts.rs::publish_page_draft` | `pub` | no | no | — | `core/db/page_drafts.rs::publish_page_draft_by` |
+| `core/db/removal.rs::change_hold` | `private` | no | no | — | `core/db.rs::mark_pages_depending_on_memory_source` |
+| `core/db/removal.rs::forget_memory_by_caller` | `pub` | no | **yes** | `server/memory_routes.rs::handle_delete_memory` | `core/db.rs::mark_pages_depending_on_memory_source` |
+| `core/db/removal.rs::restore_forgotten_memory` | `pub` | no | **yes** | `server/memory_routes.rs::handle_restore_memory` | `core/db.rs::mark_pages_depending_on_memory_source` |
 | `core/db/repair_page_regenerate.rs::regenerate_page_projection_cas` | `pub(crate)` | no | no | — | `core/db.rs::get_page`, `core/repair.rs::projection_page_row_on_connection` |
 | `core/db/repair_verification.rs::record_repair_verification_atomic` | `pub(crate)` | no | no | — | `core/repair.rs::projection_page_row_on_connection` |
 | `core/db/scoped_pages.rs::get_page_scoped_inner` | `private` | no | no | — | `core/db.rs::get_page`, `core/db.rs::get_page_browse` |

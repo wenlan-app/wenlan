@@ -149,6 +149,7 @@ pub mod sessions;
 pub mod settled_decisions;
 pub mod skill_grow;
 pub mod source_annotations;
+pub(crate) mod source_lines;
 mod source_sync;
 mod space_context;
 mod space_rename;
@@ -34901,6 +34902,7 @@ impl MemoryDB {
                 "source content changed",
             )
             .await?;
+            source_lines::note_lines_on(conn, &page_id, &unique_sources).await?;
             conn.execute(
                 "UPDATE pages
                  SET stale_reason = CASE stale_reason WHEN 'source_removed' THEN stale_reason ELSE 'source_updated' END,
@@ -35680,6 +35682,7 @@ impl MemoryDB {
         page_files::delete_for_page(conn, old_page_id)
             .await
             .map_err(|e| WenlanError::VectorDb(format!("rebind SOURCE Page files: {e}")))?;
+        source_lines::carry_on(conn, old_page_id, new_page_id).await?;
         // The renamed page is a new generation; the old one's stored copies go.
         page_export::purge_on(conn, old_page_id).await?;
         conn.execute(
@@ -37445,6 +37448,8 @@ impl MemoryDB {
                     })?;
             }
             if let (Some(content), Some(embedding)) = (new_content, content_embedding.as_deref()) {
+                // While the old text is still there to say which lines came from it.
+                Self::mark_pages_depending_on_memory_source(&conn, &head.source, source_id).await?;
                 // The edit becomes the one chunk, so a body kept as typed is
                 // the edit too: keep `authored_content` in step for captures
                 // (including legacy ones moved by migration 144, which have none).
@@ -37472,8 +37477,6 @@ impl MemoryDB {
                         "memory {source_id} changed before update"
                     )));
                 }
-
-                Self::mark_pages_depending_on_memory_source(&conn, &head.source, source_id).await?;
 
                 conn.execute(
                     "DELETE FROM memories
@@ -63274,15 +63277,15 @@ impl MemoryDB {
             // itself (item 4) -- the column is a pure render cache now, so
             // it no longer grants an edge cross-store immunity from retraction.
             for (page_id, removed_locators) in &affected_pages {
-                let links = removed_locators.iter().flat_map(|locator| {
+                let mut links = Vec::new();
+                for locator in removed_locators {
+                    links.push(("memory", locator));
                     // A folder file's link is an external one; a web page's
                     // needs no stored row.
-                    let file = !locator.starts_with("http://") && !locator.starts_with("https://");
-                    [Some("memory"), file.then_some("external")]
-                        .into_iter()
-                        .flatten()
-                        .map(move |kind| (kind, locator))
-                });
+                    if !locator.starts_with("http://") && !locator.starts_with("https://") {
+                        links.push(("external", locator));
+                    }
+                }
                 for (kind, locator) in links {
                     let edge_id = crate::provenance::compute_edge_id(
                         "cites", "page", page_id, kind, locator, locator,

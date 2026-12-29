@@ -1714,6 +1714,210 @@ async fn ux_ask_8_a_page_that_says_what_its_source_cut_stays_marked() {
     assert_eq!((after.content.as_str(), after.stale_reason), (BODY_A, None));
 }
 
+/// A section goes from a file, or the whole file does. The lines the page took
+/// from it are named although they cite nothing, code and list items too, and
+/// the page is not called up to date while one is left.
+#[tokio::test]
+async fn ux_ask_8_uncited_lines_from_a_cut_part_are_named() {
+    let kept = "Members pay by card every month [1].";
+    let lost = [
+        "- Refunds are approved by hand every Friday.",
+        "billing refund --approve",
+    ];
+    let body = format!(
+        "{kept}\n\n## Refunds\n\n{}\n\n```bash\n{}\n```",
+        lost[0], lost[1]
+    );
+    let section = "Refunds are approved by hand every Friday.\n\nbilling refund --approve";
+    for whole in [false, true] {
+        let (db, _dir) = crate::db::tests::test_db().await;
+        let fee = "Members pay by card every month.";
+        let one = if whole {
+            fee.into()
+        } else {
+            format!("{fee}\n\n{section}")
+        };
+        memory(&db, "mem_a", &one).await;
+        memory(&db, "mem_b", if whole { section } else { SRC_A }).await;
+        stale_page(&db, "page_t", &["mem_a", "mem_b"]).await;
+        db.update_page_content("page_t", &body, &["mem_a", "mem_b"], "re_distill")
+            .await
+            .unwrap();
+        if whole {
+            db.delete_by_source_id("memory", "mem_b").await.unwrap();
+        } else {
+            db.update_memory("mem_a", fee).await.unwrap();
+        }
+        let global = ReadScope::Global;
+        let claimed = claim(&db, "page_t", &global, None).await.unwrap();
+        for line in lost {
+            assert!(claimed.note.contains(line), "{line}: {}", claimed.note);
+        }
+        assert!(!claimed.note.contains("Members pay"), "{}", claimed.note);
+        let token = claimed.token.unwrap();
+        let write = |body: String, said: Vec<SteepLeftOut>| {
+            let (db, token) = (&db, token.clone());
+            async move {
+                let action = STEEP_ACTION_REWRITE;
+                commit_saying(db, &token, action, Some(&body), &[], &said, None, None).await
+            }
+        };
+        let refused = write(body.clone(), vec![]).await.unwrap_err().to_string();
+        assert!(refused.contains(lost[1]), "{refused}");
+        assert!(page(&db, "page_t").await.stale_reason.is_some());
+        let said = vec![SteepLeftOut {
+            sentence: lost[0].into(),
+            why: "source_gone".into(),
+            quote: None,
+        }];
+        write(kept.into(), said).await.unwrap();
+        let after = page(&db, "page_t").await;
+        assert_eq!((after.content.as_str(), after.stale_reason), (kept, None));
+    }
+}
+
+/// Pages of the shapes that failed the test on new pages: every line of what
+/// went is named, whatever it is, and nothing else.
+#[tokio::test]
+async fn ux_ask_8_each_line_of_what_went_is_named_and_no_other() {
+    let kettle = "Pebble is a small kettle controller.";
+    let timer = "## Boil on a timer\n\nYou can start a boil at a set time.\n\n\
+        Write the time in the config file:\n\n```toml\n[timer]\nstart = \"06:30\"\n```\n\n\
+        - The timer needs the clock module.\n- It repeats every day.\n\n\
+        Hold the button to cancel a timer.";
+    let rinse = "## Cleaning\n\nRinse the tank once a week.";
+    let rules = "1. Read the rules folder.\n";
+    let preview = "2. Show a short preview:\n```\n### no-late-mail\n**Status**: \u{2705} On\n```\n";
+    let ask = "3. Ask which rule to change.";
+    let delay = "The delay is on by default.";
+    let chinese =
+        "\u{58F6}\u{88E1}\u{7684}\u{6C34}\u{6BCF}\u{5929}\u{63DB}\u{4E00}\u{6B21}\u{3002}";
+    for (page_text, one, two, left, named, not) in [
+        (
+            format!("{kettle}\n\n{timer}\n\n{rinse}"),
+            kettle.to_string(),
+            format!("{timer}\n\n{rinse}"),
+            Some(rinse.to_string()),
+            vec![
+                "set time",
+                "Write the time",
+                "[timer]",
+                "06:30",
+                "clock module",
+                "repeats every day",
+                "Hold the button",
+            ],
+            vec!["Pebble", "Rinse"],
+        ),
+        (
+            format!("{kettle}\n\n{timer}"),
+            kettle.to_string(),
+            timer.to_string(),
+            None,
+            vec!["Write the time", "06:30", "clock module"],
+            vec!["Pebble"],
+        ),
+        (
+            format!("{rules}{preview}{ask}"),
+            format!("{rules}{preview}{ask}"),
+            kettle.to_string(),
+            None,
+            vec![],
+            vec!["Read the rules", "short preview", "\n- ```"],
+        ),
+        (
+            format!("Otter answers in the team room.\n\n\u{1F9A6}\n\n{delay}"),
+            "Otter answers in the team room. \u{1F9A6} Replies can be delayed.".to_string(),
+            delay.to_string(),
+            None,
+            vec![delay],
+            vec!["\u{1F9A6}", "Otter answers"],
+        ),
+        // A number that changed; the words around it did not.
+        (
+            format!("{kettle}\n\n- Retention: 30 days"),
+            kettle.to_string(),
+            "Retention: 30 days".to_string(),
+            Some("Retention: 90 days".to_string()),
+            vec!["No source says this", "30 days"],
+            vec!["Pebble"],
+        ),
+        // Nothing to go by: said so, and they may stay.
+        (
+            format!("{kettle}\n\n{chinese}\n\nIt is 5 cm.\n\nWe pay $12."),
+            format!("{kettle} We pay $12 a year."),
+            "Its lid is made of steel.".to_string(),
+            None,
+            vec!["can't tell whether", chinese, "5 cm"],
+            vec!["No source says this", "Pebble", "$12"],
+        ),
+    ] {
+        let (db, _dir) = crate::db::tests::test_db().await;
+        memory(&db, "mem_a", &one).await;
+        memory(&db, "mem_b", &two).await;
+        stale_page(&db, "page_t", &["mem_a", "mem_b"]).await;
+        db.update_page_content("page_t", &page_text, &["mem_a", "mem_b"], "re_distill")
+            .await
+            .unwrap();
+        match left {
+            Some(left) => db.update_memory("mem_b", &left).await.unwrap(),
+            None => db.delete_by_source_id("memory", "mem_b").await.unwrap(),
+        }
+        let claimed = claim(&db, "page_t", &ReadScope::Global, None)
+            .await
+            .unwrap();
+        for line in named {
+            assert!(claimed.note.contains(line), "{line}: {}", claimed.note);
+        }
+        for line in not {
+            assert!(!claimed.note.contains(line), "{line}: {}", claimed.note);
+        }
+    }
+}
+
+/// With a source gone, a line no other source says may have come from it, so a
+/// page with one is not up to date.
+#[tokio::test]
+async fn ux_ask_8_a_line_wenlan_cannot_check_keeps_the_page_marked() {
+    let (db, _dir) = crate::db::tests::test_db().await;
+    memory(&db, "mem_a", "Members pay by card every month.").await;
+    memory(&db, "mem_b", "Refunds are approved by hand every Friday.").await;
+    let odd = "Money goes back once someone looks at it.";
+    let body = format!("Members pay by card every month [1]. {odd}");
+    stale_page(&db, "page_t", &["mem_a", "mem_b"]).await;
+    db.update_page_content("page_t", &body, &["mem_a", "mem_b"], "re_distill")
+        .await
+        .unwrap();
+    db.delete_by_source_id("memory", "mem_b").await.unwrap();
+    let claimed = claim(&db, "page_t", &ReadScope::Global, None)
+        .await
+        .unwrap();
+    assert!(claimed.note.contains(odd), "{}", claimed.note);
+    let refused = rewrite(&db, &claimed.token.unwrap(), &body).await;
+    assert!(refused.unwrap_err().to_string().contains(odd));
+    assert!(page(&db, "page_t").await.stale_reason.is_some());
+}
+
+/// A true sentence that stands on the page three times still does after an
+/// update about something else.
+#[tokio::test]
+async fn ux_ask_8_a_repeated_sentence_stays() {
+    let (db, _dir) = test_db().await;
+    memory(&db, "mem_a", "Members pay by card every month.").await;
+    let pay = "Members pay by card every month [1].";
+    let body = format!("{pay}\n\n## Fees\n\n{pay}\n\n## Billing\n\n{pay}");
+    let token = claimed_page(&db, &body, &["mem_a"]).await;
+    let said = [SteepLeftOut {
+        sentence: "Members pay by card every month.".into(),
+        why: "repeated".into(),
+        quote: Some("Members pay by card every month.".into()),
+    }];
+    let action = STEEP_ACTION_REWRITE;
+    let refused = commit_saying(&db, &token, action, Some(pay), &[], &said, None, None).await;
+    let refused = refused.unwrap_err().to_string();
+    assert!(refused.contains("said both before"), "{refused}");
+}
+
 /// A page as a tool wrote it, waiting for an update, claimed.
 async fn claimed_page(db: &MemoryDB, body: &str, sources: &[&str]) -> String {
     stale_page(db, "page_t", sources).await;

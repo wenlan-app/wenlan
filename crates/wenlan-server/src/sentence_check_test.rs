@@ -358,6 +358,7 @@ fn ux_hand_9_a_page_changed_twice_has_one_way_back() {
         title: "Launch plan".into(),
         changed: 1,
         suggested: 0,
+        left: 0,
         before,
         version: before + 1,
         own: Vec::new(),

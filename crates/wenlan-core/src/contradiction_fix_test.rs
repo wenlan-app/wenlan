@@ -2684,6 +2684,100 @@ async fn ux_hand_17_a_quotation_that_still_says_the_old_thing_keeps_the_page_as_
     }
 }
 
+/// A line of code changes with the sentence beside it, and stays code.
+#[tokio::test]
+async fn ux_hand_17_code_with_the_old_value_changes_too() {
+    let (db, _dir) = test_db().await;
+    let body = "We use Redis [1].\n\n```js\n{ store: \"Redis\", every: \"day\" }\n```\n";
+    store_page(&db, body).await;
+    let one = wrong(0, "Redis", Some("Postgres"));
+    let both = answer(&[one.clone(), wrong(2, "Redis", Some("Postgres"))]);
+    let (report, after) = settle_store(&db, &in_turn(&[answer(&[one]), both])).await;
+    assert_eq!((report.changed, report.held), (2, 0));
+    let code = "```js\n{ store: \"Postgres\", every: \"day\" }\n```";
+    assert!(after.content.contains(code), "{}", after.content);
+    assert_eq!(after.stale_reason, None);
+}
+
+/// What a check could not change is not asked again, whoever asks: not by the
+/// next conversation, and not beside another decision. The page stays marked.
+#[tokio::test]
+async fn ux_hand_17_the_same_question_is_not_asked_twice() {
+    let (db, _dir) = test_db().await;
+    let body = "We use Redis.\n\n> Team notes: we use Redis\n";
+    store_page(&db, body).await;
+    let fix = answer(&[wrong(0, "Redis", Some("Postgres"))]);
+    let model = in_turn(&[fix.clone(), fix]);
+    settle_store(&db, &model).await;
+    // The question says what the note is, and that the point is its own.
+    let asked = model.asked.lock().unwrap()[0].clone();
+    assert!(asked.contains("Sentences of the note \"Store\""), "{asked}");
+
+    let model = in_turn(&[NOTHING.to_string(), NOTHING.to_string()]);
+    super::wait_for(&db, "page_store", "db_new", true)
+        .await
+        .unwrap();
+    super::settle_first_page(&db, "page_store", &model, None)
+        .await
+        .unwrap();
+    assert!(model.asked.lock().unwrap().is_empty());
+    save(
+        &db,
+        "queue",
+        "The queue is empty at night.",
+        "decision",
+        None,
+    )
+    .await;
+    super::wait_for(&db, "page_store", "queue", true)
+        .await
+        .unwrap();
+    super::settle_first_page(&db, "page_store", &model, None)
+        .await
+        .unwrap();
+    let asked = model.asked.lock().unwrap().join("\n");
+    assert!(asked.contains("The queue is empty"), "{asked}");
+    assert!(!asked.contains("We use Postgres."), "{asked}");
+    let after = db.get_page("page_store").await.unwrap().unwrap();
+    assert_eq!(after.content, body);
+    assert!(after.stale_reason.is_some());
+    assert_eq!(super::waiting(&db).await.unwrap().pages, 0);
+
+    // Nor does "Update from sources", and the page is not called current.
+    let model = in_turn(&[NOTHING.to_string()]);
+    let report = super::settle_changed_page(&db, "page_store", &model, None)
+        .await
+        .unwrap()
+        .expect("it still waits");
+    assert!(report.held > 0 && !report.did_something());
+    assert!(model.asked.lock().unwrap().is_empty());
+    let after = db.get_page("page_store").await.unwrap().unwrap();
+    assert!(after.stale_reason.is_some());
+
+    // Its ordinary update said it is still accurate: it is not.
+    let mut all = super::all_unfinished(&db).await.unwrap();
+    all.get_mut("page_store").unwrap().after = Some(super::AFTER_ITS_UPDATE);
+    db.set_app_metadata(super::UNFINISHED_KEY, &serde_json::to_string(&all).unwrap())
+        .await
+        .unwrap();
+    db.clear_page_staleness("page_store").await.unwrap();
+    super::settle_next_unfinished_page(&db, &model, None)
+        .await
+        .unwrap();
+    let after = db.get_page("page_store").await.unwrap().unwrap();
+    assert!(after.stale_reason.is_some());
+
+    // One that is deleted while it waits holds nothing up.
+    let mut all = super::all_unfinished(&db).await.unwrap();
+    all.get_mut("page_store").unwrap().after = Some(super::AFTER_ITS_UPDATE);
+    db.set_app_metadata(super::UNFINISHED_KEY, &serde_json::to_string(&all).unwrap())
+        .await
+        .unwrap();
+    db.delete_page("page_store").await.unwrap();
+    assert_eq!(super::waiting(&db).await.unwrap().pages, 0);
+    assert!(super::all_unfinished(&db).await.unwrap().is_empty());
+}
+
 /// Another sentence has the words it calls wrong. It is asked about once, and
 /// without an answer to that nothing changes.
 #[tokio::test]

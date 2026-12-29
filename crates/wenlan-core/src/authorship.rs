@@ -608,7 +608,7 @@ pub fn sentence_changes(before: &str, after: &str) -> Vec<SentenceChange> {
 
 /// `body` without its headings and its code blocks, diagrams among them. A
 /// block that never closes is text.
-fn prose_of(body: &str) -> String {
+pub(crate) fn prose_of(body: &str) -> String {
     let lines: Vec<&str> = body.lines().collect();
     let fence = |line: &str| {
         let line = line.trim_start();
@@ -635,13 +635,18 @@ fn prose_of(body: &str) -> String {
     prose
 }
 
-/// A sentence without its source numbers and the list mark before it.
+/// A sentence without its source numbers and the list mark before it. A number
+/// before the full stop leaves no gap, so a copy without numbers is the same.
 pub(crate) fn bare(text: &str) -> String {
     static MARK: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"^(?:(?:[-*+>]|\d+[.)])\s+|\[[ xX]\]\s+)+").expect("static regex")
     });
     let norm = normalize_sentence(text);
-    MARK.replace(&norm, "").into_owned()
+    let mut bare = MARK.replace(&norm, "").into_owned();
+    for stop in [".", ",", ";", ":", "!", "?"] {
+        bare = bare.replace(&format!(" {stop}"), stop);
+    }
+    bare
 }
 
 /// The sentences of `body`, each bare and as it stands. The number of a list
@@ -664,9 +669,19 @@ fn bare_sentences(body: &str) -> Vec<(String, String)> {
 /// not `explained` counts as kept.
 pub(crate) fn left_out(before: &str, after: &str, explained: &[&str]) -> Vec<String> {
     let (mut gone, mut added) = (bare_sentences(before), bare_sentences(after));
-    let kept: HashSet<String> = added.iter().map(|(norm, _)| norm.clone()).collect();
+    // One that stands on the page three times still does.
+    let mut kept: HashMap<String, usize> = HashMap::new();
+    for (norm, _) in &added {
+        *kept.entry(norm.clone()).or_default() += 1;
+    }
     added.retain(|(norm, _)| !gone.iter().any(|(old, _)| old == norm));
-    gone.retain(|(norm, _)| !kept.contains(norm));
+    gone.retain(|(norm, _)| match kept.get_mut(norm) {
+        Some(copies) if *copies > 0 => {
+            *copies -= 1;
+            false
+        }
+        _ => true,
+    });
     let explained: HashSet<String> = explained.iter().map(|text| bare(text)).collect();
     let mut order: Vec<usize> = (0..gone.len()).collect();
     order.sort_by_key(|&at| explained.contains(&gone[at].0));

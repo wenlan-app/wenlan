@@ -272,6 +272,10 @@ pub struct SteepCommitResponse {
     pub next_step: String,
 }
 
+fn is_none_left(value: &usize) -> bool {
+    *value == 0
+}
+
 /// A page the sentence check changed, or left a suggestion on (UX-HAND-9).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CheckedPage {
@@ -281,6 +285,10 @@ pub struct CheckedPage {
     pub changed: usize,
     /// Suggestions that wait for the person.
     pub suggested: usize,
+    /// Sentences that no longer hold and could not all change together, so the
+    /// page keeps them and stays marked.
+    #[serde(default, skip_serializing_if = "is_none_left")]
+    pub left: usize,
     /// The page's version before the check, which restoring takes back, and
     /// after it.
     pub before: i64,

@@ -132,7 +132,14 @@ struct Unfinished {
     /// did not see them, so its end leaves them waiting.
     #[serde(default)]
     fresh: Vec<String>,
+    /// Points this same page was asked about already and could not change
+    /// for: asked again only once the page or a source of it changed.
+    #[serde(default)]
+    asked: Vec<String>,
 }
+
+/// `after` of a page that is looked at again once its ordinary update is over.
+const AFTER_ITS_UPDATE: i64 = i64::MAX;
 
 /// How far a long page's check got. The background gives each turn one model
 /// call, so a page shown in parts takes several turns.
@@ -446,6 +453,27 @@ async fn settle(
         return Ok(None);
     }
     let ids: Vec<String> = points.iter().map(|p| p.memory_id.clone()).collect();
+    // The same question about the same text gets the same answer.
+    let before = points.len();
+    if unfinished.revision == fence.source_revision {
+        points.retain(|p| !unfinished.asked.contains(&p.memory_id));
+    }
+    let known = before - points.len();
+    if known > 0 && points.is_empty() {
+        let held = settles || page.stale_reason.is_none();
+        still_outdated(db, &page, held).await?;
+        let again = Unfinished {
+            first: false,
+            after: (!held).then_some(AFTER_ITS_UPDATE),
+            ..unfinished
+        };
+        set_unfinished(db, page_id, Some(again)).await?;
+        return Ok(held.then(|| FixReport {
+            left: known,
+            held: known,
+            ..FixReport::default()
+        }));
+    }
     let rewrites = !settles && page.stale_reason.as_deref() == Some("source_updated");
     // Kept with the page as read here, so a source that changes during the
     // check starts another.
@@ -453,7 +481,11 @@ async fn settle(
     let so_far = unfinished.so_far.clone();
     let checked = check_page(db, &page, &points, so_far, model, knowledge_path).await;
     let report = match checked {
-        Ok(report) => report,
+        Ok(mut report) => {
+            report.left += known;
+            report.held += known;
+            report
+        }
         Err(error) if !model.is_available() => return Err(error),
         Err(error) => {
             log::warn!("[contradiction-fix] page {page_id} is tried again later: {error}");
@@ -495,10 +527,17 @@ async fn settle(
         still_outdated(db, &page, held).await?;
         // Where the page also waits for its ordinary update, that would forget
         // the points: they are tried again after it.
-        if report.left == report.held && held {
+        if report.left == report.held {
             // Asking again gives the same: it waits for an AI tool that reads
             // the whole page.
-            leave(db, page_id, revision, ids).await?;
+            let left = Unfinished {
+                revision,
+                asked: ids.clone(),
+                points: ids,
+                after: (!held).then_some(AFTER_ITS_UPDATE),
+                ..Unfinished::default()
+            };
+            set_unfinished(db, page_id, Some(left)).await?;
         } else {
             let again = Unfinished {
                 revision,
@@ -1038,7 +1077,17 @@ async fn unfinished_pages(db: &MemoryDB) -> Result<Vec<String>, WenlanError> {
     let stuck: Vec<String> = stuck.into_iter().map(|page| page.id).collect();
     let mut waiting: Vec<String> = Vec::new();
     for (id, unfinished) in &all {
-        if unfinished.after.is_some_and(|after| after <= now) {
+        if unfinished.after == Some(AFTER_ITS_UPDATE) {
+            let Some(page) = db.get_page(id).await? else {
+                finished(db, id).await?;
+                continue;
+            };
+            let waits = page.stale_reason.is_some();
+            let revision = db.get_page_source_revision(id).await?;
+            if !waits || revision != unfinished.revision {
+                waiting.push(id.clone());
+            }
+        } else if unfinished.after.is_some_and(|after| after <= now) {
             waiting.push(id.clone());
         } else if unfinished.after.is_none() && !stuck.contains(id) {
             finished(db, id).await?;
@@ -1487,7 +1536,7 @@ async fn check_page(
         so_far.points = points.iter().map(|p| point_key(p)).collect();
         let from = shown.len().saturating_sub(so_far.to_check);
         for part in in_parts(&shown[from..], rooms, sentence_size).0 {
-            let answer = match ask(&part, points, &typed, &fixed, model).await {
+            let answer = match ask(page, &part, points, &typed, &fixed, model).await {
                 Ok(answer) => answer,
                 Err(error) if !asked => return Err(error),
                 Err(error) => {
@@ -1806,7 +1855,7 @@ async fn check_page(
         report.left += so_far.left;
         report.held += so_far.left_held;
     }
-    if report.did_something() {
+    if report.did_something() || report.held > 0 {
         // Nobody listens to the automatic refresh.
         let _ = TELL.try_with(|tell| {
             tell(CheckedPage {
@@ -1814,6 +1863,7 @@ async fn check_page(
                 title: page.title.clone(),
                 changed: report.changed,
                 suggested: report.proposed + report.staged,
+                left: report.held,
                 before: sentences.version,
                 version,
                 own,
@@ -2004,13 +2054,14 @@ impl Answer<'_> {
 /// that cannot be used as it is, or that seems to miss a sentence, is asked for
 /// once more, saying why.
 async fn ask<'a>(
+    page: &Page,
     shown: &[&'a PageSentence],
     points: &[&'a SettledPoint],
     typed: &Typed,
     fixed: &HashSet<u32>,
     model: &dyn LlmProvider,
 ) -> Result<Answer<'a>, WenlanError> {
-    let mut user_prompt = prompt(shown, points, typed);
+    let mut user_prompt = prompt(page, shown, points, typed);
     let mut first: Option<Answer> = None;
     for _ in 0..2 {
         let answer = model
@@ -2213,7 +2264,12 @@ async fn change_in_place(
     })
 }
 
-fn prompt(sentences: &[&PageSentence], points: &[&SettledPoint], typed: &Typed) -> String {
+fn prompt(
+    page: &Page,
+    sentences: &[&PageSentence],
+    points: &[&SettledPoint],
+    typed: &Typed,
+) -> String {
     let mut out = String::from(
         "The new points below were just settled. Here is a note written before them. \
          List every sentence of the note that a new point clearly makes wrong:\n\
@@ -2233,9 +2289,12 @@ fn prompt(sentences: &[&PageSentence], points: &[&SettledPoint], typed: &Typed) 
          stands in their place, in the language of the sentence. Wenlan puts `becomes` where \
          `was` stands and changes nothing else, so the sentence has to read well with it; \
          take the words around it into both where it would not. A claim the point does not \
-         touch is not in `was`. A reason for the earlier choice can be told as what was so \
+         touch is not in `was`: where a sentence says one thing of several and the point \
+         settles one of them, say the new thing of that one and leave the others as they \
+         were (\"A and B are opt-in\" becomes \"A is on by default; B stays opt-in\"). A reason for the earlier choice can be told as what was so \
          before. Leave `becomes` out where the point does not say what is true instead, and \
-         for a quotation or a line of a drawing or code: those are never changed.\n\n\
+         for a quotation or a line of a drawing: those are never changed. A line of code \
+         that uses the old value is changed like a sentence, and stays code.\n\n\
          Answer with JSON only: \
          {\"contradicted\": [{\"sentence\": 0, \"point\": 0, \"now\": \"...\", \
          \"changes\": [{\"was\": \"...\", \"becomes\": \"...\"}]}]}. \
@@ -2253,8 +2312,14 @@ fn prompt(sentences: &[&PageSentence], points: &[&SettledPoint], typed: &Typed) 
         );
     }
     out.push_str("New points:\n");
+    let own = |point: &SettledPoint| page.source_memory_ids.contains(&point.memory_id);
     for (i, point) in points.iter().enumerate() {
         out.push_str(&format!("P{i}: {}\n", point.text));
+        if own(point) {
+            out.push_str(
+                "    (the note is written from it, so it is about what the note is about)\n",
+            );
+        }
         if let Some(replaced) = &point.replaced {
             out.push_str(&format!("    (it replaces: {replaced})\n"));
         }
@@ -2262,7 +2327,7 @@ fn prompt(sentences: &[&PageSentence], points: &[&SettledPoint], typed: &Typed) 
             out.push_str(&format!("    (the user typed: {})\n", line.text));
         }
     }
-    out.push_str("\nSentences of the note:\n");
+    out.push_str(&format!("\nSentences of the note \"{}\":\n", page.title));
     for sentence in sentences {
         out.push_str(&format!("S{}: {}\n", sentence.idx, sentence.text));
     }
@@ -2282,11 +2347,11 @@ fn quotes(text: &str, words: &str) -> bool {
 }
 
 /// The sentences, by number, that are never changed one by one: quotations, and
-/// the lines of code and drawings.
+/// the lines of drawings. A line of code changes like a sentence.
 fn fixed_lines(body: &str) -> HashSet<u32> {
     let mut fenced = Vec::new();
     let mut open: Option<(char, usize)> = None;
-    let mut at = 0;
+    let (mut block, mut at) = (0, 0);
     for line in body.split_inclusive('\n') {
         let start = line.trim_start();
         let mark = start.chars().next().filter(|c| matches!(c, '`' | '~'));
@@ -2294,10 +2359,13 @@ fn fixed_lines(body: &str) -> HashSet<u32> {
         match (open, mark) {
             (None, Some(c)) if run >= 3 => {
                 open = Some((c, run));
-                fenced.push(at..at + line.len());
+                block = at;
             }
             (Some((c, long)), found) => {
-                fenced.push(at..at + line.len());
+                let so_far = block..at + line.len();
+                if is_drawing(&body[so_far.clone()]) {
+                    fenced.push(so_far);
+                }
                 if found == Some(c) && run >= long && start[run..].trim().is_empty() {
                     open = None;
                 }
@@ -2313,6 +2381,18 @@ fn fixed_lines(body: &str) -> HashSet<u32> {
         .filter(|(unit, _)| fenced.iter().any(|range| range.contains(&unit.start)))
         .map(|(_, idx)| idx)
         .collect()
+}
+
+/// Whether a block shows its words in a picture, which one changed word breaks.
+fn is_drawing(block: &str) -> bool {
+    let first = block.lines().next().unwrap_or_default().to_lowercase();
+    ["mermaid", "ascii", "dot", "plantuml"]
+        .iter()
+        .any(|kind| first.trim_start_matches(['`', '~', ' ']).starts_with(kind))
+        || ["-->", "<--", "+--", "--+"]
+            .iter()
+            .any(|mark| block.contains(mark))
+        || block.contains(|c: char| matches!(u32::from(c), 0x2190..=0x21FF | 0x2500..=0x25FF))
 }
 
 /// The words of a text in lower case. Scripts written without spaces give one
