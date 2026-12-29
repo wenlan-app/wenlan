@@ -116,7 +116,14 @@ pub(crate) fn add_to_page(page: &Page, source: &NumberedSource, answer: &str) ->
         ..source.clone()
     }];
     let check = |text: &str| crate::citations::process_citation_output(text, &only);
+    let said = numbers_backed_by(&source.text);
     let passage = without(&passage, |unit| {
+        // The "1." of a list says nothing.
+        let text = unit.text.trim_start_matches(|c: char| c.is_ascii_digit());
+        let text = text.strip_prefix(". ").unwrap_or(&unit.text);
+        if !numbers(text).is_subset(&said) {
+            return true;
+        }
         // "It is on." shares no word that tells.
         let backed = if crate::faithfulness::content_tokens(&unit.norm).is_empty() {
             source.text.contains(&unit.norm)
@@ -259,6 +266,90 @@ fn without(text: &str, drop: impl Fn(&SentenceUnit) -> bool) -> String {
         }
     }
     lines.join("\n").trim().to_string()
+}
+
+/// The numbers in `text`, so that "1,000" is 1000, "9.50" is 9.5 and "two" is
+/// 2. The word check looks at longer words only: "90 days" passed against "30
+/// days".
+fn numbers(text: &str) -> HashSet<String> {
+    const WORDS: [&str; 11] = [
+        "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+    ];
+    const TENS: [&str; 8] = [
+        "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
+    ];
+    let place = |list: &[&str], word: &str| list.iter().position(|w| *w == word).map(|at| at + 2);
+    text.split(|c: char| !c.is_alphanumeric() && c != '.' && c != ',')
+        .flat_map(|word| {
+            let lower = word
+                .trim_end_matches(['.', ','])
+                .trim_start_matches(',')
+                .to_lowercase();
+            let spelled =
+                place(&WORDS, &lower).or_else(|| place(&TENS, &lower).map(|tens| tens * 10));
+            let written = lower
+                .split(|c: char| !c.is_ascii_digit() && c != '.' && c != ',')
+                .map(|run| run.trim_end_matches(['.', ',']).replace(',', ""))
+                .filter(|run| !run.is_empty())
+                .map(|run| match run.split_once('.') {
+                    Some((whole, part)) if !part.contains('.') => {
+                        let part = part.trim_end_matches('0');
+                        let dot = if part.is_empty() { "" } else { "." };
+                        format!("{}{dot}{part}", plain(whole))
+                    }
+                    Some(_) => run,
+                    None => plain(&run).to_string(),
+                });
+            spelled
+                .map(|n| n.to_string())
+                .into_iter()
+                .chain(written)
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// What a passage may say from `text`: also 1 for "one", and a month's number.
+/// In a passage those words are not read, "one" being mostly no number.
+fn numbers_backed_by(text: &str) -> HashSet<String> {
+    const MONTHS: [&str; 12] = [
+        "january",
+        "february",
+        "march",
+        "april",
+        "may",
+        "june",
+        "july",
+        "august",
+        "september",
+        "october",
+        "november",
+        "december",
+    ];
+    let mut backed = numbers(text);
+    for word in text.split(|c: char| !c.is_alphanumeric()) {
+        if word.eq_ignore_ascii_case("one") {
+            backed.insert("1".into());
+        } else if word.starts_with(|c: char| c.is_ascii_uppercase()) {
+            let word = word.to_ascii_lowercase();
+            let short = word.len() == 3 || word == "sept";
+            let month = |m: &&str| *m == word || (short && m.starts_with(&word));
+            if let Some(at) = MONTHS.iter().position(month) {
+                backed.insert((at + 1).to_string());
+            }
+        }
+    }
+    backed
+}
+
+/// "08" is 8.
+fn plain(whole: &str) -> &str {
+    let short = whole.trim_start_matches('0');
+    if short.is_empty() {
+        "0"
+    } else {
+        short
+    }
 }
 
 fn cite_each_sentence(passage: &str) -> String {

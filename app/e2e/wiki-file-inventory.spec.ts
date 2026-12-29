@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, test } from "@playwright/test";
-import { docsTree, openDocsFolder, openSection, showWikiFolders } from "./helpers/wikiWorkspace";
+import { docsTree, openDocsFolder, openMore, openSection, openWikiNote, showWikiFolders } from "./helpers/wikiWorkspace";
 import { expectEditorSource } from "./helpers/markdownEditor";
 import { createReviewDecisionFixture } from "./fixtures/reviewDecisions";
 import { collectBrowserErrors, installTauriMock } from "./tauriMock";
@@ -18,14 +18,16 @@ for (const locale of ["en"] as const) for (const width of [1280,375]) {
   await expect(work.getByRole("button",{name:"Research",exact:true})).toBeVisible();
   await expect(tree.getByRole("button",{name:"Open Fixture architecture",exact:true})).toBeVisible();
   await expect(tree.getByRole("button",{name:"Open Why fixtures stay deterministic",exact:true})).toHaveCount(0);
-  const start=page.locator(".section-list-start");
   if(width===1280){
-   await expect(start.getByRole("button",{name:copy.newPage,exact:true})).toBeVisible();
+   // The sidebar lists the pages, so the main area has no second list.
+   await page.getByRole("button",{name:"All pages",exact:true}).click();
+   await expect(page.locator(".section-list-start").getByRole("button",{name:copy.newPage,exact:true})).toBeVisible();
    await expect(page.locator(".section-list-folders")).toBeHidden();
   } else {
-   await expect(start).toBeHidden();
-   // The narrow window keeps the folder cards; an empty folder says so.
-   await page.locator(".wiki-workspace-folders-toggle").click();
+   // With the sidebar away, the main area lists them; an empty folder says so.
+   await page.keyboard.press("Escape");
+   await expect(tree).toBeHidden();
+   await page.getByRole("button",{name:"All pages",exact:true}).click();
    await page.locator('.section-list-folders > li[data-folder-path="Empty"] > button').click();
    await expect(page.getByText("This folder has no pages yet.",{exact:true})).toBeVisible();
    await showWikiFolders(page);
@@ -33,25 +35,25 @@ for (const locale of ["en"] as const) for (const width of [1280,375]) {
   await tree.getByRole("button",{name:"Open Fixture architecture",exact:true}).click();
   const editor=page.locator(".cm-content[contenteditable=true]");
   await expect(editor).toContainText("Fixture architecture");
-  // The open page lights its own row under Recent (the wide window shows the left side).
-  if(width===1280) await expect(page.locator('.notes-rail-nav [aria-current="page"]')).toHaveText(/Fixture architecture/);
-  await expect(page.locator(".notes-rail-nav .notes-inventory-page")).toHaveCount(0);
+  // The open page is lit in the list.
+  if(width===1280) await expect(tree.locator('[aria-current="page"]')).toHaveText(/Fixture architecture/);
   if(width===375){
-   // In a narrow window the row itself brings the waiting tree in.
+   // Opening a page puts the narrow window's sidebar away.
    await expect(tree).toBeHidden();
-   await page.locator("[data-sidebar-toggle]").first().click();
-   await page.locator(".notes-rail-nav").getByRole("button",{name:"Pages",exact:true}).click();
-   await expect(tree).toBeVisible();
   }
-  // Leaving for Rules and clicking Pages again opens the same page.
-  await openSection(page,"rules");await openSection(page,"docs");
-  await expect(page.getByRole("tab",{name:"Fixture architecture",exact:true})).toHaveAttribute("aria-selected","true");
-  // With its tab closed, Pages still finds the page read last.
+  // Its tab waits while Rules is open.
+  await openSection(page,"rules");
+  await page.getByRole("tab",{name:"Fixture architecture",exact:true}).click();
+  await expect(editor).toContainText("Fixture architecture");
+  // With its tab closed, the page read last is one click away under Recent.
   await page.getByRole("button",{name:"Close Fixture architecture",exact:true}).click();
-  await openSection(page,"docs");
+  await showWikiFolders(page);
+  await page.locator(".notes-rail-nav").getByRole("button",{name:"Fixture architecture",exact:true}).first().click();
   await expect(page.getByRole("tab",{name:"Fixture architecture",exact:true})).toHaveAttribute("aria-selected","true");
   await openDocsFolder(page,"Empty");
-  await tree.locator('li[data-folder-path="Empty"]').getByRole("button",{name:"New folder in Empty",exact:true}).click();
+  await tree.getByRole("button",{name:"Empty",exact:true}).hover();
+  await tree.getByRole("button",{name:"More actions for Empty",exact:true}).click();
+  await page.getByRole("menuitem",{name:"New folder inside",exact:true}).click();
   await expect(tree.getByRole("textbox",{name:copy.folderName,exact:true})).toBeFocused();
   await tree.getByRole("textbox",{name:copy.folderName,exact:true}).fill("New child");
   await tree.getByRole("button",{name:copy.create,exact:true}).click();
@@ -134,8 +136,9 @@ test("old daemon keeps every page available and disables unsupported folder oper
   await expect(page.getByRole("menuitem",{name:/^New folder/})).toBeDisabled();
   await page.keyboard.press("Escape");
   await expect(sidebar.getByRole("button",{name:"Work",exact:true})).toHaveCount(0);
+  await openMore(sidebar);
   await expect(sidebar.getByRole("button",{name:/Open Independent research/})).toBeVisible();
-  await sidebar.getByRole("button",{name:/Open Fixture architecture/}).click();
+  await openWikiNote(page,"Fixture architecture");
   await page.getByRole("button",{name:"Page actions",exact:true}).click();
   await page.getByRole("menuitem",{name:"Move to folder",exact:true}).click();
   const dialog = page.getByRole("dialog",{name:"Move to folder",exact:true});
@@ -183,13 +186,12 @@ test("actual file-save failure survives Main navigation and safely replays the s
  },args.id)).toMatchObject({id:args.id,version:args.expectedVersion+1,storage_path:`Work/${args.id}.md`});
 });
 
-test("Pages clicked before the pages have listed still opens the page read last",async({page})=>{
+test("the sidebar says it is loading, then lists the pages, with the open page kept", async ({ page }) => {
   await installTauriMock(page,{locale:"en",rawActions:[],fixture:createReviewDecisionFixture("wiki-folders"),preserveLocalStorage:true});
   await page.goto("/");
   const work=await openDocsFolder(page,"Work");
   await work.getByRole("button",{name:"Open Fixture architecture",exact:true}).click();
   await expect(page.locator(".cm-content[contenteditable=true]")).toContainText("Fixture architecture");
-  await openSection(page,"rules");
   await page.addInitScript(()=>{
     // Hold the list of pages back until the test lets it go.
     const waiting=new Promise<void>(done=>{(window as any).__listPages=done;});
@@ -197,9 +199,10 @@ test("Pages clicked before the pages have listed still opens the page read last"
     internals.invoke=async(command:string,...rest:unknown[])=>{if(command==="list_pages") await waiting;return invoke(command,...rest);};
   });
   await page.reload();
-  await page.locator(".notes-rail-nav").getByRole("button",{name:"Pages",exact:true}).click();
-  await expect(page.locator(".section-list-start")).toBeVisible();
+  const tree=docsTree(page);
+  await expect(tree.getByText("Loading pages…")).toBeVisible();
   await page.evaluate(()=>(window as any).__listPages());
+  await expect(tree.getByRole("button",{name:"Open Fixture architecture",exact:true})).toBeVisible();
   await expect(page.getByRole("tab",{name:"Fixture architecture",exact:true})).toHaveAttribute("aria-selected","true");
 });
 
@@ -220,8 +223,6 @@ test("browsing folders in the Docs tree keeps a page open beside it in the same 
   // Going through folders in the tree never replaces the editor beside it.
   list=await openDocsFolder(page,"Work");
   await expect(list.getByRole("button",{name:"Open Fixture architecture",exact:true})).toBeVisible();
-  // Pages brought back the page read last on this side, not in the group beside it.
-  await expect(page.locator('.note-group-frame[data-note-group-id="primary"]').getByRole("tab",{name:"Fixture architecture",exact:true})).toHaveAttribute("aria-selected","true");
   await expect(editor).toHaveAttribute("data-session-proof","same");
 });
 
@@ -230,18 +231,21 @@ test("Cmd-click adds a tab beside the open page, and the middle button closes on
   await installTauriMock(page,{locale:"en",rawActions:[],fixture:createReviewDecisionFixture("wiki-folders")});
   await page.goto("/");const tree=await showWikiFolders(page);
   await tree.getByRole("button",{name:"Work",exact:true}).click();
-  const row=tree.getByRole("button",{name:/Fixture architecture$/});
-  // As close as in Notion and Obsidian; the hidden folder button still opens up on focus.
+  const row=tree.getByRole("button",{name:"Open Fixture architecture",exact:true});
+  // As close as in Notion and Obsidian; the row's hidden buttons open up for the keyboard.
   expect((await row.boundingBox())!.height).toBe(30);
-  const newFolder=tree.getByRole("button",{name:"New folder in Research",exact:true});
-  expect((await newFolder.boundingBox())!.width).toBeLessThan(2);
-  await newFolder.focus();
-  expect((await newFolder.boundingBox())!.width).toBe(32);
+  const research=tree.locator('li[data-folder-path="Work/Research"]');
+  const actions=research.getByRole("button",{name:"More actions for Research",exact:true});
+  expect((await actions.boundingBox())!.width).toBeLessThan(2);
+  await research.getByRole("button",{name:"Research",exact:true}).focus();
+  await page.keyboard.press("Tab");
+  await expect(actions).toBeFocused();
+  expect((await actions.boundingBox())!.width).toBe(24);
   await row.click();
-  await tree.getByRole("button",{name:"Research",exact:true}).click();
+  await tree.locator('li[data-folder-path="Work/Research"]').getByRole("button",{name:"Research",exact:true}).click();
   const architecture=page.getByRole("tab",{name:"Fixture architecture",exact:true});
   const why=page.getByRole("tab",{name:"Why fixtures stay deterministic",exact:true});
-  await tree.getByRole("button",{name:/Why fixtures stay deterministic$/}).click({modifiers:["Meta"]});
+  await tree.getByRole("button",{name:"Open Why fixtures stay deterministic",exact:true}).click({modifiers:["Meta"]});
   await expect(why).toHaveAttribute("aria-selected","true");
   await expect(architecture).toBeVisible();
   // A kept tab: the next plain click does not take its place.
@@ -256,9 +260,9 @@ test("a folder opens from the keyboard and lists its pages in place", async ({ p
   await installTauriMock(page,{locale:"en",rawActions:[],fixture:createReviewDecisionFixture("wiki-folders")});
   await page.goto("/");const tree=await showWikiFolders(page);
   const work=tree.getByRole("button",{name:"Work",exact:true});await work.focus();await work.press("Enter");
-  await expect(tree.getByRole("button",{name:/Fixture architecture$/})).toBeVisible();
-  await tree.getByRole("button",{name:"Research",exact:true}).click();
-  await tree.getByRole("button",{name:/Why fixtures stay deterministic$/}).click();
+  await expect(tree.getByRole("button",{name:"Open Fixture architecture",exact:true})).toBeVisible();
+  await tree.locator('li[data-folder-path="Work/Research"]').getByRole("button",{name:"Research",exact:true}).click();
+  await tree.getByRole("button",{name:"Open Why fixtures stay deterministic",exact:true}).click();
   await expect(page.getByRole("tab",{name:"Why fixtures stay deterministic",exact:true})).toHaveAttribute("aria-selected","true");
   await expect(page.locator(".cm-content")).toContainText("Decision: keep review fixtures deterministic.");
 });
@@ -298,9 +302,9 @@ test("a folder is renamed and deleted, a page dragged into it and back, and the 
  await ask.getByRole("button",{name:"Delete folder",exact:true}).click();
  await expect(folder("Projects")).toHaveCount(0);
  await expect(row).toHaveCount(0);
- // The column follows the mouse and keeps its width.
- const column=page.locator(".wiki-workspace-directory");
- const edge=page.getByRole("separator",{name:"Resize the folder column",exact:true});
+ // The sidebar follows the mouse and keeps its width.
+ const column=page.locator(".notes-workspace-sidebar");
+ const edge=page.getByRole("separator",{name:"Resize sidebar",exact:true});
  const before=(await column.boundingBox())!.width;
  const box=(await edge.boundingBox())!;
  await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.down();

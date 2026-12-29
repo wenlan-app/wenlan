@@ -303,6 +303,11 @@ pub(crate) async fn rename_space(
         // gone, and this Space must not take it over.
         crate::spaces_routes::end_leftover_shares(&db, new_name).await?;
     }
+    let folder = match page_root.as_deref().filter(|_| renaming) {
+        Some(root) => wenlan_core::space_folders::space_folder(&db, root, name).await,
+        None => None,
+    };
+    let root = page_root.clone();
     let space = db
         .update_space(name, new_name, description)
         .await
@@ -352,6 +357,17 @@ pub(crate) async fn rename_space(
                 Ok(())
             })
             .await?;
+        }
+    }
+    if let (Some(from), Some(root)) = (folder, root) {
+        // The person's order of the folders inside goes with the Space's own.
+        let to = wenlan_core::space_folders::space_folder(&db, &root, &space.name).await;
+        if let Some(to) = to {
+            if let Err(error) =
+                wenlan_core::sidebar_order::follow_folder(&db, &from, Some(&to)).await
+            {
+                tracing::warn!("[spaces] the folders of a renamed Space lost their order: {error}");
+            }
         }
     }
     Ok(space)

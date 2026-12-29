@@ -3,14 +3,14 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { resources } from "../../ui/i18n/resources";
 
 const SECTION_LABELS = {
-  docs: Object.values(resources).map(({ translation: t }) => t.sidebar.notes),
   skills: Object.values(resources).map(({ translation: t }) => t.sidebar.skills),
   rules: Object.values(resources).map(({ translation: t }) => t.sidebar.rules),
 } as const;
 
+const PAGES_LABEL = labelPattern(Object.values(resources).map(({ translation: t }) => t.sidebar.notes));
 const LOADING_LABEL = labelPattern(Object.values(resources).map(({ translation: t }) => t.pages.overview.loading));
 
-export type SidebarSection = keyof typeof SECTION_LABELS;
+export type SidebarSection = "docs" | keyof typeof SECTION_LABELS;
 
 function labelPattern(labels: readonly string[]): RegExp {
   return new RegExp(`^(${[...new Set(labels)].join("|")})$`, "u");
@@ -21,26 +21,22 @@ export function sectionList(page: Page, section?: SidebarSection): Locator {
   return page.locator(`.section-list[aria-busy="false"]${section ? `[data-section="${section}"]` : ""}`);
 }
 
-/** The folder tree beside the pages: the one list of Docs folders and pages (UX-FIND-4). */
+/** The sidebar's list of Spaces, folders and pages: the one list there is (UX-FIND-4). */
 export function docsTree(page: Page): Locator {
   return page.locator(".notes-inventory-panel--file-tree");
 }
 
 /**
- * Click a section's row in the sidebar, in any app language. Skills and Rules
- * open a list page in the main area. Docs opens the page read last, or a start
- * when there is none, beside the folder tree; this returns the tree, opened
- * from its button in a narrow window.
+ * Click a section's row in the sidebar, in any app language: Skills and Rules
+ * open a list page in the main area. Docs has no row; this returns the list of
+ * pages in the sidebar itself, brought in first where the sidebar is hidden.
  */
 export async function openSection(page: Page, section: SidebarSection = "docs") {
   await expect(page.locator(".wiki-workspace, .notes-rail-nav").first()).toBeAttached();
-  const row = page.locator(".notes-rail-nav").getByRole("button", { name: labelPattern(SECTION_LABELS[section]) });
-  // A narrow window, or a hidden sidebar, keeps the rail closed until asked.
-  const toggle = page.locator("[data-sidebar-toggle]");
-  await expect.poll(async () => await row.isVisible() || await toggle.first().isVisible()).toBe(true);
-  if (!(await row.isVisible())) await toggle.first().click();
-  await row.click();
   if (section === "docs") return showDocsTree(page);
+  const row = page.locator(".notes-rail-nav").getByRole("button", { name: labelPattern(SECTION_LABELS[section]) });
+  await showSidebar(page);
+  await row.click();
   const list = sectionList(page, section);
   await expect(list).toBeVisible();
   if (section === "skills") {
@@ -50,14 +46,31 @@ export async function openSection(page: Page, section: SidebarSection = "docs") 
   return list;
 }
 
-async function showDocsTree(page: Page): Promise<Locator> {
+/** A narrow window, or a hidden sidebar, keeps the sidebar closed until asked. */
+async function showSidebar(page: Page) {
+  const navigation = page.locator(".notes-rail-nav");
+  const toggle = page.locator("[data-sidebar-toggle]").first();
+  await expect.poll(async () => await navigation.isVisible() || await toggle.isVisible()).toBe(true);
+  if (!(await navigation.isVisible())) await toggle.click();
+  await expect(navigation).toBeVisible();
+}
+
+/** The sidebar's list, loaded and on screen at any width. */
+export async function showDocsTree(page: Page): Promise<Locator> {
+  await showSidebar(page);
+  // Shrunk to icons, the sidebar widens from its Pages icon.
+  const icon = page.locator(".notes-rail-nav--icons").getByRole("button", { name: PAGES_LABEL });
+  if (await icon.isVisible()) await icon.click();
   const tree = docsTree(page);
-  await expect(tree).toBeAttached();
-  const button = page.locator(".wiki-workspace-folders-toggle");
-  if (!(await tree.isVisible()) && await button.getAttribute("aria-expanded") === "false") await button.click();
   await expect(tree).toBeVisible();
   await expect(tree.getByText(LOADING_LABEL)).toHaveCount(0);
   return tree;
+}
+
+/** Open More, where the rows the window has no room for wait. */
+export async function openMore(tree: Locator) {
+  const more = tree.locator(".notes-inventory-more");
+  if (await more.getAttribute("aria-expanded") === "false") await more.click();
 }
 
 /** A journey that browses pages from Home goes to Docs first. */
@@ -83,6 +96,7 @@ export async function openDocsFolder(page: Page, path: string) {
   for (const name of path.split("/")) {
     current = current ? `${current}/${name}` : name;
     folder = tree.locator(`li[data-folder-path="${current}"]:not([data-page-id])`);
+    if (!current.includes("/") && !await folder.count()) await openMore(tree);
     await expect(folder).toBeVisible();
     await expandFolder(folder);
   }
@@ -91,9 +105,13 @@ export async function openDocsFolder(page: Page, path: string) {
 
 async function findTreePage(page: Page, title: string): Promise<Locator | null> {
   const tree = docsTree(page);
+  const note = tree.locator(".notes-page-title").getByText(title, { exact: true });
+  if (await note.count()) return note.first();
+  await openMore(tree);
   const closed = tree.locator('.notes-inventory-disclosure[aria-expanded="false"]');
   while (await closed.count()) await closed.first().click();
-  const note = tree.locator(".notes-page-title").getByText(title, { exact: true });
+  // A page just renamed or moved is listed once the list has been read again.
+  await note.first().waitFor({ state: "attached", timeout: 1_000 }).catch(() => undefined);
   return await note.count() ? note.first() : null;
 }
 
@@ -105,7 +123,7 @@ async function findListedNote(page: Page, title: string): Promise<Locator | null
 }
 
 /**
- * Find a page's row, looking through the Docs tree as a person would, then
+ * Find a page's row, looking through the sidebar's list as a person would, then
  * Rules and Skills. The list that holds it stays on screen; null when no
  * list has it.
  */
