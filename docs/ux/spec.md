@@ -1057,12 +1057,11 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
 
 - **UX-WHO-12** `shipped` An AI app on the web that you let write in your whole
   library (claude.ai, ChatGPT) saves a decision you settle in the chat without
-  being asked, keeps the line where you settled it, and tells you in one line
-  what it saved and that you can take it back. Taking it back makes the
+  being asked, and tells you in one line what it saved and that you can take it
+  back. It does not send your exact words (UX-CLOUD-8). Taking it back makes the
   earlier decision count again. Something you only weigh, a suggestion you did
   not accept, and anything private or about someone else are not saved.
-  Wenlan refuses an unasked save that is not a decision with your own line, and
-  any into a Space other people read. A connection to one Space, and a team
+  Wenlan refuses an unasked save that is not a decision, and any into a Space other people read. A connection to one Space, and a team
   member's, still save only what they are asked to. Tests
   `ux_who_12_the_owners_web_ai_saves_a_settled_decision_and_says_so` and
   `ux_who_12_an_unasked_save_is_a_settled_decision_and_can_be_taken_back`.
@@ -6105,6 +6104,15 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
   by Qi-Xuan.
   Test: `scripts/gen-directory-plugin.test.mjs` ("UX-CLOUD-7").
 
+- **UX-CLOUD-8** `shipped` An AI app on the web never sends the person's exact
+  words to Wenlan: saving a memory, a fact about them or a page asks only for the
+  thing itself, and words an app sends anyway are dropped. So a memory saved
+  there has no line from the chat to show. AI tools on the person's own computer
+  still pass the words, which stay there. Claude's directory refuses a plugin
+  whose tools ask for them (2026-12-29). Proposed by the agents, not yet confirmed
+  by Qi-Xuan. Tests `ux_cloud_8_no_web_tool_asks_for_the_persons_exact_words` and
+  `ux_cloud_8_a_web_app_adds_a_fact_without_the_persons_words`.
+
 - **UX-CLOUD-5** `planned` Setting up a web tool is easy to find and easy to do,
   and then it just works, with nothing to look after: for example by adding Wenlan
   in the tool's connectors, or by telling the AI tool to do it. It never asks the
@@ -6822,8 +6830,8 @@ written by AI.
   Tests `ux_you_1_facts_are_kept_in_user_md_with_plans_below` and
   `ux_you_1_the_start_read_says_who_the_person_is_as_facts`.
 - **UX-YOU-2** `shipped` When the person says a lasting fact about themself, the
-  AI tool puts it on the page with their words behind it, and says so in one
-  line. A new fact takes the old one's place, a plan drops off after its last
+  AI tool puts it on the page with their words behind it (an app on the web sends
+  only the fact, UX-CLOUD-8), and says so in one line. A new fact takes the old one's place, a plan drops off after its last
   day, and "undo" takes a change back without losing what came after it.
   Tests `ux_you_2_a_new_fact_takes_the_old_ones_place_and_undo_puts_it_back` and
   `ux_you_2_a_fact_said_in_a_chat_is_added_with_the_persons_words`.

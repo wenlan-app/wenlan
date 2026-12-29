@@ -17,7 +17,7 @@ pub const SUPERSEDES_UNKNOWN: &str = "No memory has the id given in supersedes, 
 pub const CANNOT_REPLACE: &str = "The decision is already saved, but it was not linked: the memory given in supersedes was forgotten, replaced or not accepted yet, or the saved copy is not a decision that can replace it. Use recall to find what stands now, and save again with that id only if the new decision replaces it.";
 /// A save the person did not ask for (UX-WHO-12) that is not a decision, or
 /// carries none of their own words.
-pub const UNASKED_NEEDS_THEIR_WORDS: &str = "Only a decision the user settled can be saved without being asked. Pass memory_type \"decision\" and, in said, the line where they settled it (speaker \"you\"). Nothing was saved.";
+pub const UNASKED_NEEDS_A_DECISION: &str = "Only a decision the user settled can be saved without being asked. Pass memory_type \"decision\". Nothing was saved.";
 /// A save the person did not ask for, into a Space other people read, or in
 /// place of a memory there.
 pub const UNASKED_IN_SHARED_SPACE: &str = "Other people read this Space, so nothing is saved or replaced there unless the user asks. Nothing was saved. Ask them first.";
@@ -50,7 +50,7 @@ pub fn for_tools(reason: &str) -> Option<String> {
         KNOWLEDGE_TOO_BROAD,
         SUPERSEDES_UNKNOWN,
         CANNOT_REPLACE,
-        UNASKED_NEEDS_THEIR_WORDS,
+        UNASKED_NEEDS_A_DECISION,
         UNASKED_IN_SHARED_SPACE,
     ]
     .into_iter()
