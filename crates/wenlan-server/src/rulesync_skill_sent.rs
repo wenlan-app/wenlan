@@ -457,7 +457,7 @@ fn other_files(
 
 /// What a person reads in a SKILL.md: its description on one line, however
 /// the header wraps it, the header's other lines, and the text under it.
-fn words_of(skill_md: &str) -> String {
+pub(super) fn words_of(skill_md: &str) -> String {
     let Some(front) = skill_registry::front_matter_text(skill_md) else {
         return skill_md.to_owned();
     };
@@ -826,7 +826,7 @@ fn use_the_newest(
         .context("this skill proposal is no longer current")?;
     let (
         Some(twin),
-        SavedSkillScope::Tool { tool },
+        SavedSkillScope::Tool { .. },
         Candidate::Tool {
             snapshot,
             changes: None,
@@ -855,28 +855,14 @@ fn use_the_newest(
     let after = snapshot.files();
     let after_modes = snapshot.modes();
     let one_edit = twin.one_edit;
+    let sent = one_text(setup, card, draft)?;
     let differing: BTreeSet<&Path> = twin
         .copies
         .iter()
         .filter(|copy| copy.differs)
         .map(|copy| copy.folder.as_path())
         .collect();
-    let copies = twin::unchanged_copies(&setup.home, twin)?;
-    // Every copy that is not already the newest byte for byte is rewritten,
-    // so Undo keeps each as it was.
-    let own: BTreeMap<SavedSkillTool, OwnText> = copies
-        .iter()
-        .filter(|(_, copy)| copy.files() != after)
-        .map(|(folder, copy)| {
-            let own = OwnText {
-                folder: folder.clone(),
-                files: copy.files(),
-                modes: copy.modes(),
-            };
-            (copy.tool, own)
-        })
-        .collect();
-    let older: Vec<ManagedSkill> = copies
+    let older: Vec<ManagedSkill> = twin::unchanged_copies(&setup.home, twin)?
         .into_iter()
         .filter(|(folder, _)| differing.contains(folder.as_path()))
         .map(|(_, copy)| copy)
@@ -905,9 +891,6 @@ fn use_the_newest(
             }),
         "a copy can run something"
     );
-    let tools: Vec<SavedSkillTool> = own.keys().copied().collect();
-    let got_it = tools.iter().copied().chain([tool]).collect();
-    let left_out = left_out(setup, &name, &after, &got_it)?;
     let prepared = prepare_skill_review(setup, &mut store, card, None, |_| Ok(()), &render, None)?;
     ensure!(
         prepared.preview.blocked.is_empty() && prepared.preview.cleared_overrides.is_empty(),
@@ -917,27 +900,7 @@ fn use_the_newest(
         only_replaces_plain_files(&prepared.preview.files),
         "a tool would get a file it did not have, or one it can run"
     );
-    let at = now();
-    store
-        .state
-        .sent
-        .retain(|old| old.name != name && at.saturating_sub(old.at) < LISTED_FOR);
-    store.state.sent.push(SentEdit {
-        id: format!("{ID}{card}"),
-        name,
-        tool,
-        tools,
-        before,
-        before_modes,
-        before_by: None,
-        reviewed: BTreeSet::new(),
-        after,
-        after_modes,
-        at,
-        twin: true,
-        own,
-        left_out: Some(left_out),
-    });
+    store.state.tell_sent(sent);
     let token = prepared.preview.token.clone();
     let result = accept_skill_review(setup, store, prepared, Some(&token))
         .map_err(|error| anyhow::anyhow!("{error:?}"))?;
@@ -947,6 +910,100 @@ fn use_the_newest(
         }
         _ => Vec::new(),
     })
+}
+
+/// What Undo and See what changed need once every copy of `draft`'s skill
+/// takes its text: each copy that is not already that text byte for byte is
+/// kept as it was.
+fn one_text(setup: &Setup, card: &str, draft: &Draft) -> Result<SentEdit> {
+    let (Some(twin), SavedSkillScope::Tool { tool }, Candidate::Tool { snapshot, .. }) =
+        (&draft.twin, draft.scope, &draft.source)
+    else {
+        bail!("not copies of one skill");
+    };
+    let after = snapshot.files();
+    let copies = twin::unchanged_copies(&setup.home, twin)?;
+    let (_, first) = copies
+        .iter()
+        .zip(&twin.copies)
+        .find(|(_, copy)| copy.differs)
+        .context("no copy differs")?
+        .0;
+    let (before, before_modes) = (first.files(), first.modes());
+    let own: BTreeMap<SavedSkillTool, OwnText> = copies
+        .iter()
+        .filter(|(_, copy)| copy.files() != after)
+        .map(|(folder, copy)| {
+            let own = OwnText {
+                folder: folder.clone(),
+                files: copy.files(),
+                modes: copy.modes(),
+            };
+            (copy.tool, own)
+        })
+        .collect();
+    let tools: Vec<SavedSkillTool> = own.keys().copied().collect();
+    let got_it = tools.iter().copied().chain([tool]).collect();
+    let left_out = left_out(setup, &draft.name, &after, &got_it)?;
+    Ok(SentEdit {
+        id: format!("{ID}{card}"),
+        name: draft.name.clone(),
+        tool,
+        tools,
+        before,
+        before_modes,
+        before_by: None,
+        reviewed: BTreeSet::new(),
+        after,
+        after_modes: snapshot.modes(),
+        at: now(),
+        twin: true,
+        own,
+        left_out: Some(left_out),
+    })
+}
+
+/// The same for the text the person picked among copies that differ, so it is
+/// told with Undo like one Wenlan sent. `None` for any other card, for an
+/// answer that finishes an interrupted one (the old copies are partly gone),
+/// for a skill every tool is given, and when a tool gets or loses a file: Undo
+/// does not put those back, Restore does.
+pub(super) fn picked_text(
+    setup: &Setup,
+    state: &SkillState,
+    card: &str,
+    scope: Option<SavedSkillScope>,
+) -> Result<Option<SentEdit>> {
+    let Some(draft) = state
+        .proposals
+        .get(card)
+        .filter(|draft| draft.twin.is_some() && !state.review_holds.contains_key(&draft.name))
+        .filter(|draft| {
+            let kept = state.kept.get(&draft.name);
+            kept.is_none_or(|kept| kept.shared.is_none())
+        })
+    else {
+        return Ok(None);
+    };
+    let picked = match scope {
+        Some(SavedSkillScope::Tool { tool }) => twin::picked(&setup.home, draft, tool)?,
+        _ => None,
+    };
+    let sent = one_text(setup, card, picked.as_ref().unwrap_or(draft))?;
+    let same_files = sent
+        .own
+        .values()
+        .all(|own| own.files.keys().eq(sent.after.keys()));
+    Ok(same_files.then_some(sent))
+}
+
+impl SkillState {
+    /// List `sent` among what Wenlan told, in place of the skill's last one.
+    pub(super) fn tell_sent(&mut self, sent: SentEdit) {
+        self.sent
+            .retain(|old| old.name != sent.name && sent.at.saturating_sub(old.at) < LISTED_FOR);
+        self.sent.push(sent);
+    }
 }
 
 /// Give each tool the newest copy replaced its own copy back (UX-SKILL-53).

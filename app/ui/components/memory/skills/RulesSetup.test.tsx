@@ -980,7 +980,26 @@ it("UX-SKILL-53: tools that keep their own different copy are one card with two 
   expect(row.textContent).not.toMatch(/Use in all tools|Replaces|can’t write|Off:/u);
   await userEvent.click(within(row).getByRole("button", { name: "Use the newer one everywhere" }));
   await waitFor(() => expect(mock).toHaveBeenCalledWith("rules_setup_skill_review", { request: { id: "twin", action: "accept", scope: { kind: "tool", tool: "claude_code" }, token: "t" } }));
-  expect(await screen.findByText("Now using the newer Eli5 in Claude Code and Codex. Restore brings back the older one.")).toBeInTheDocument();
+  expect(await screen.findByText("Eli5 is now the same in Claude Code and Codex. Restore brings back the older one.")).toBeInTheDocument();
+});
+
+it("UX-SKILL-53: two different wordings each show their own words and button, and either can be picked", async () => {
+  const card = twinCard();
+  Object.assign(card.proposal.twin, { wordings: [
+    { tools: ["claude_code"], says: ["Explain it in four sentences."] },
+    { tools: ["codex"], says: ["Use two drawings."] },
+  ], older: ["cursor", "codex"] });
+  mock.mockImplementation(async (command) => command === "rules_setup_status" ? status
+    : command === "rules_setup_review_list" ? { items: [card], review_tools: {} }
+      : command === "rules_setup_skill_review" ? { status: "review_preview", proposal: {}, delivery: { token: "t", files: [], blocked: [], cleared_overrides: [] } } : undefined);
+  mount(<RulesSetupSettings onSkills />);
+  const row = await needRow("Eli5 differs between Claude Code and Codex");
+  expect(within(row).getByRole("group", { name: "Claude Code" })).toHaveTextContent("Claude Code (newer)Explain it in four sentences.");
+  expect(within(row).getByRole("group", { name: "Codex" })).toHaveTextContent("Use two drawings.");
+  expect(within(row).queryByRole("button", { name: /Use the newer one everywhere|See changes/u })).toBeNull();
+  expect(within(row).getByRole("button", { name: "Keep each tool’s own" })).toBeEnabled();
+  await userEvent.click(within(row).getByRole("button", { name: "Use this one: Codex" }));
+  await waitFor(() => expect(mock).toHaveBeenCalledWith("rules_setup_skill_review", { request: { id: "twin", action: "accept", scope: { kind: "tool", tool: "codex" }, token: "t" } }));
 });
 
 it("UX-SKILL-53: the twin card is worded in Chinese too", async () => {

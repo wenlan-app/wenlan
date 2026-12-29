@@ -44,13 +44,17 @@ fn pending(f: &Fixture) -> Vec<SkillProposal> {
 }
 
 fn answer(f: &Fixture, id: &str, action: SkillReviewAction) {
+    answer_for(f, id, action, None);
+}
+
+fn answer_for(f: &Fixture, id: &str, action: SkillReviewAction, scope: Option<SavedSkillScope>) {
     let ask = |action, token| {
         skills::review_and_settle(
             &f.setup,
             SkillReviewRequest {
                 id: id.into(),
                 action,
-                scope: None,
+                scope,
                 token,
             },
             |_| Ok(()),
@@ -288,6 +292,89 @@ fn ux_skill_53_copies_taken_in_that_differ_are_one_card_and_one_yes_settles_them
     let synced = f.sync_with("");
     assert!(synced.blocked.is_empty(), "{synced:?}");
     assert!(pending(&f).is_empty(), "{:#?}", pending(&f));
+}
+
+/// Two tools changed a skill differently: the question shows each wording,
+/// the person can pick the older one too, and Undo gives every tool its own.
+#[test]
+fn ux_skill_53_the_person_picks_either_wording_and_can_undo() {
+    let f = taken_in(&[(CODEX, "Middle body."), (CLAUDE, "Newer body.")]);
+    let own: Vec<String> = HOLDERS.iter().map(|path| f.text(path)).collect();
+    let [card] = pending(&f).try_into().unwrap();
+    let wordings = card.twin.unwrap().wordings;
+    let shown: Vec<_> = wordings
+        .iter()
+        .map(|one| (one.tools[0], one.says.join(" ")))
+        .collect();
+    assert_eq!(shown[0], (SavedSkillTool::ClaudeCode, "Newer body.".into()));
+    assert_eq!(shown[1], (SavedSkillTool::Codex, "Middle body.".into()));
+    // The two copies nobody changed are no choice.
+    assert_eq!(shown.len(), 2);
+
+    let picked = SavedSkillScope::Tool {
+        tool: SavedSkillTool::Codex,
+    };
+    answer_for(&f, &card.id, SkillReviewAction::Accept, Some(picked));
+    for path in HOLDERS {
+        assert!(f.text(path).contains("Middle body"), "{path}");
+    }
+    let synced = f.sync_with("");
+    assert!(synced.blocked.is_empty(), "{synced:?}");
+    assert!(pending(&f).is_empty(), "{:#?}", pending(&f));
+
+    let [line] = skills::sent_edit_lines(&f.setup.data)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    assert_eq!(line.tool, "Codex");
+    skills::undo_sent_edit(&f.setup, &line.id, fixture_skill_renderer).unwrap();
+    let back: Vec<String> = HOLDERS.iter().map(|path| f.text(path)).collect();
+    assert_eq!(back, own);
+    f.sync_with("");
+    let back: Vec<String> = HOLDERS.iter().map(|path| f.text(path)).collect();
+    assert_eq!(back, own);
+}
+
+/// An answer cut off while it writes is finished with the text the person
+/// picked, not with the newest one.
+#[test]
+fn ux_skill_53_a_pick_cut_off_halfway_finishes_with_the_picked_text() {
+    let f = taken_in(&[(CODEX, "Middle body."), (CLAUDE, "Newer body.")]);
+    let [card] = pending(&f).try_into().unwrap();
+    let codex = SavedSkillScope::Tool {
+        tool: SavedSkillTool::Codex,
+    };
+    skills::cut_off_for_test(&f.setup, &card.id, codex, fixture_skill_renderer).unwrap();
+    f.write(CLAUDE, &text("Middle body."));
+    let [card] = pending(&f).try_into().unwrap();
+    // The page offers only the text being written, under its own tool.
+    assert!(card.twin.as_ref().unwrap().wordings.is_empty());
+    assert_eq!(card.twin.as_ref().unwrap().newer, SavedSkillTool::Codex);
+    answer_for(&f, &card.id, SkillReviewAction::Accept, Some(codex));
+    for path in HOLDERS {
+        assert!(f.text(path).contains("Middle body"), "{path}");
+    }
+    f.sync_with("");
+    assert!(pending(&f).is_empty(), "{:#?}", pending(&f));
+}
+
+/// A tool that does not hold the skill is no answer: nothing changes.
+#[test]
+fn ux_skill_53_only_a_tool_that_holds_the_skill_can_be_picked() {
+    let f = taken_in(&[(CODEX, "Middle body."), (CLAUDE, "Newer body.")]);
+    let [card] = pending(&f).try_into().unwrap();
+    let request = SkillReviewRequest {
+        id: card.id,
+        action: SkillReviewAction::Preview,
+        scope: Some(SavedSkillScope::Tool {
+            tool: SavedSkillTool::Cursor,
+        }),
+        token: None,
+    };
+    assert!(
+        skills::review_and_settle(&f.setup, request, |_| Ok(()), fixture_skill_renderer).is_err()
+    );
+    assert!(f.text(CODEX).contains("Middle body") && f.text(CLAUDE).contains("Newer body"));
 }
 
 /// "Keep each tool's own" settles them too, until a copy changes again.

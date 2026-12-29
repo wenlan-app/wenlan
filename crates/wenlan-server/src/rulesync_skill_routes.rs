@@ -741,6 +741,11 @@ fn review_locked(
         return Ok(SaveSkillResult::Dismissed { name });
     }
     let answer = sent::capture_answer(&store.state, &request.id, false);
+    let told = (request.action == SkillReviewAction::Accept)
+        .then(|| sent::picked_text(setup, &store.state, &request.id, request.scope))
+        .transpose()
+        .map_err(conflict)?
+        .flatten();
     let approved = prepare_skill_review(
         setup,
         &mut store,
@@ -773,6 +778,9 @@ fn review_locked(
             approved.delivery.tools.iter().copied().collect(),
         )
         .map_err(failed_store)?;
+    }
+    if let Some(told) = told {
+        store.state.tell_sent(told);
     }
     accept_skill_review(setup, store, approved, request.token.as_deref())
 }
@@ -947,6 +955,9 @@ pub(crate) fn settle_new_tool_skill(data: &Path, folder: &Path) -> Result<()> {
 }
 
 pub(crate) struct PreparedSkillReview {
+    /// The question with the wording the person picked as its text, kept with
+    /// the hold so an interrupted answer finishes with that same text.
+    picked: Option<Draft>,
     proposal: SkillProposal,
     scope: SavedSkillScope,
     pub(crate) preview: SkillDeliveryPreview,
@@ -968,6 +979,22 @@ pub(crate) fn prepare_skill_review(
         .proposals
         .get(id)
         .context("this skill proposal is no longer current")?;
+    let held = store
+        .state
+        .review_holds
+        .get(&draft.name)
+        .filter(|hold| hold.proposal == id)
+        .map(|hold| hold.scope);
+    let scope = scope.or(held);
+    // The person picked another tool's wording than the newest one.
+    let picked = match scope {
+        Some(SavedSkillScope::Tool { tool }) => twin::picked(&setup.home, draft, tool)?,
+        _ => None,
+    };
+    if let Some(picked) = &picked {
+        store.state.proposals.insert(id.to_owned(), picked.clone());
+    }
+    let draft = &store.state.proposals[id];
     let enrolled = setup.enrolled_target_ids()?;
     let mut proposal = store
         .state
@@ -984,16 +1011,7 @@ pub(crate) fn prepare_skill_review(
             holders.extend(draft.same.iter().map(|copy| copy.tool));
         }
     }
-    let scope = scope
-        .or_else(|| {
-            store
-                .state
-                .review_holds
-                .get(&proposal.name)
-                .filter(|hold| hold.proposal == id)
-                .map(|hold| hold.scope)
-        })
-        .unwrap_or(proposal.scope);
+    let scope = scope.unwrap_or(proposal.scope);
     proposal.scope = scope;
     let cleared_overrides = if scope == SavedSkillScope::Shared {
         store
@@ -1066,11 +1084,27 @@ pub(crate) fn prepare_skill_review(
         cleared_overrides,
     };
     Ok(PreparedSkillReview {
+        picked,
         proposal,
         scope,
         preview,
         delivery,
     })
+}
+
+/// Remember an answer that is about to write, in case it is cut off.
+fn hold_review(state: &mut SkillState, approved: &PreparedSkillReview) {
+    let id = &approved.proposal.id;
+    if let Some(picked) = &approved.picked {
+        state.proposals.insert(id.clone(), picked.clone());
+    }
+    state.review_holds.insert(
+        approved.proposal.name.clone(),
+        ReviewHold {
+            proposal: id.clone(),
+            scope: approved.scope,
+        },
+    );
 }
 
 pub(crate) fn accept_skill_review(
@@ -1089,7 +1123,7 @@ pub(crate) fn accept_skill_review(
             "Resolve the blocked paths and review this skill again."
         )));
     }
-    let name = approved.proposal.name;
+    let name = approved.proposal.name.clone();
     // Freeze the previous source across a partial apply, process exit, or
     // skill store save error. Keep the original draft for a fresh review.
     let mut checkpoint = SkillStore::open(&setup.data).map_err(failed_store)?;
@@ -1098,13 +1132,7 @@ pub(crate) fn accept_skill_review(
             "The saved skill state changed. Review this proposal again."
         )));
     }
-    checkpoint.state.review_holds.insert(
-        name.clone(),
-        ReviewHold {
-            proposal: approved.proposal.id,
-            scope: approved.scope,
-        },
-    );
+    hold_review(&mut checkpoint.state, &approved);
     store.seen = checkpoint.save().map_err(failed_store)?;
     // Publish the chosen source and remove its overrides only after the
     // complete reviewed batch succeeds.
@@ -2347,6 +2375,13 @@ impl SkillState<Vec<u8>> {
     ) -> Result<SkillProposal> {
         let mut proposal = self.show_one(setup, id, draft, enrolled, held)?;
         twin::show(&setup.home, draft, &mut proposal);
+        // A cut-off answer can only be finished: there is no other text to pick.
+        if let (Some(twin), true) = (
+            &mut proposal.twin,
+            self.review_holds.contains_key(&draft.name),
+        ) {
+            twin.wordings.clear();
+        }
         // Another tool's different version waits beside the card: shown as a
         // change of its own, so the person can see it (UX-SKILL-50).
         for other in self.saved.get(id).map_or(&[][..], |note| &note.others) {
@@ -2600,7 +2635,7 @@ impl SkillState<Vec<u8>> {
                 if draft.twin.is_some() {
                     ensure!(
                         scope == draft.scope,
-                        "This skill is in more than one AI tool with different text, so it is reviewed only for the tools that hold it. Run `wenlan skills review {id} accept` with no --shared or --tool to use the newer copy in each tool that has it, or `wenlan skills review {id} dismiss` to keep each tool's own."
+                        "This skill is in more than one AI tool with different text, so it is reviewed only for the tools that hold it. Run `wenlan skills review {id} accept` with no --shared or --tool to use the newer copy in each tool that has it, with --tool and a tool that has it to use that one's, or `wenlan skills review {id} dismiss` to keep each tool's own."
                     );
                 } else {
                     ensure!(
@@ -2621,6 +2656,15 @@ impl SkillState<Vec<u8>> {
                     // The person chose to replace these copies with the newer one.
                     self.kept_twins.remove(&twin::keeps_own_key(&name)?);
                     for (copy_folder, copy) in twin::unchanged_copies(home, twin)? {
+                        self.ignored.remove(&copy_folder);
+                        self.released.remove(&copy_folder);
+                        self.approved_local.insert(copy_folder, copy);
+                    }
+                }
+                if let (Some(twin), Some(_)) = (&draft.twin, interrupted) {
+                    // Finish what was cut off: a copy is still as the person
+                    // saw it, or already has the text they picked.
+                    for (copy_folder, copy) in twin::unfinished_copies(home, twin, snapshot)? {
                         self.ignored.remove(&copy_folder);
                         self.released.remove(&copy_folder);
                         self.approved_local.insert(copy_folder, copy);
@@ -3466,6 +3510,30 @@ pub(crate) fn hold_for_test(setup: &Setup, card: &str) -> Result<()> {
     );
     store.save()?;
     Ok(())
+}
+
+/// Leave an answer cut off before it wrote anything.
+#[cfg(test)]
+pub(crate) fn cut_off_for_test(
+    setup: &Setup,
+    card: &str,
+    scope: SavedSkillScope,
+    render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+) -> Result<()> {
+    let _lock = setup.lock()?;
+    let mut store = SkillStore::open(&setup.data)?;
+    let approved = prepare_skill_review(
+        setup,
+        &mut store,
+        card,
+        Some(scope),
+        |_| Ok(()),
+        render,
+        None,
+    )?;
+    let mut checkpoint = SkillStore::open(&setup.data)?;
+    hold_review(&mut checkpoint.state, &approved);
+    checkpoint.save().map(|_| ())
 }
 
 /// Store AI tool saves as 0.23.0 did: one card for each save, kept apart.
