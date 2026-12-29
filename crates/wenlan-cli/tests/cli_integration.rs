@@ -253,6 +253,63 @@ fn open_with_autostart_off_and_no_daemon_prints_one_hint_and_opens_nothing() {
     );
 }
 
+#[test]
+fn ux_cli_4_a_command_wenlan_does_not_have_names_the_one_that_does_it() {
+    let tip = |args: &[&str]| {
+        let output = cli().args(args).output().unwrap();
+        assert!(!output.status.success());
+        String::from_utf8(output.stderr).unwrap()
+    };
+    assert!(tip(&["update"]).contains("tip: to update Wenlan, run `npx -y wenlan setup`"));
+    assert!(tip(&["--quiet", "remember", "x"]).contains("`wenlan capture"));
+    // A close spelling is still named, the closest first.
+    let typo = tip(&["capure"]);
+    assert!(typo.contains("'capture', 'curate'"), "{typo}");
+    assert!(tip(&["memories", "list"]).contains("`wenlan memories` lists them."));
+    for args in [["pages", "show", "Trip"], ["pages", "Trip", "plan"]] {
+        assert!(tip(&args).contains("`wenlan pages <TITLE>` opens a page"));
+    }
+    assert!(!tip(&["pages", "Trip", "--print", "--resolve-id"]).contains("opens a page"));
+    assert!(tip(&["backup", "now"]).contains("makes them by itself"));
+    // Only the command itself: `pages update` is not an update of Wenlan.
+    assert!(!tip(&["pages", "write", "--nothing", "update"]).contains("npx"));
+}
+
+#[cfg(unix)]
+#[test]
+fn ux_cli_4_a_reader_that_stops_early_is_not_a_crash() {
+    let runtime = IsolatedRuntime::new();
+    let script = runtime.root.path().join("piped.sh");
+    fs::write(&script, "\"$1\" doctor | true\n").unwrap();
+    in_isolated_runtime(Command::new("sh"), &runtime)
+        .arg(&script)
+        .arg(assert_cmd::cargo::cargo_bin("wenlan"))
+        .assert()
+        .success()
+        .stderr("");
+}
+
+#[test]
+fn ux_cli_4_a_damaged_settings_file_is_named() {
+    let runtime = IsolatedRuntime::new();
+    let config = runtime.data.path().join("config.json");
+    fs::write(&config, "{ not json").unwrap();
+    let damaged = format!("Wenlan's settings file {} is damaged", config.display());
+    for command in ["status", "doctor"] {
+        cli_with_isolated_runtime(&runtime)
+            .args(["--format", "table", command])
+            .assert()
+            .success()
+            .stdout(predicate::str::contains(&damaged));
+    }
+    cli_with_isolated_runtime(&runtime)
+        .args(["setup", "--basic", "--config-only"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(&damaged));
+    assert_eq!(fs::read_to_string(&config).unwrap(), "{ not json");
+}
+
 /// Another program on Wenlan's port: every connection gets `answer`.
 fn another_program(answer: &'static str) -> String {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -333,6 +390,68 @@ fn ux_cli_4_another_program_on_the_port_is_named_and_a_capture_is_kept() {
             .collect::<String>();
         assert!(queued.contains("Kept while the port was taken"), "{queued}");
     }
+}
+
+#[test]
+fn ux_cli_4_a_dash_captures_what_is_piped_in() {
+    let runtime = IsolatedRuntime::new();
+    cli_with_isolated_runtime(&runtime)
+        .args(["capture", "-"])
+        .write_stdin("The gate code changes on Monday")
+        .assert()
+        .success();
+    let queued = fs::read_dir(runtime.data.path().join("outbox"))
+        .unwrap()
+        .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())
+        .collect::<String>();
+    assert!(
+        queued.contains("The gate code changes on Monday"),
+        "{queued}"
+    );
+}
+
+/// With a proxy set, as company and VPN tools do, Wenlan on this computer is
+/// still asked directly.
+#[test]
+fn ux_cli_4_a_proxy_does_not_hide_a_wenlan_that_runs() {
+    const OK: &str = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 62\r\nConnection: close\r\n\r\n{\"status\":\"ok\",\"db_initialized\":true,\"version\":\"9.9.9-direct\"}";
+    let runtime = IsolatedRuntime::new();
+    let output = cli_with_isolated_runtime(&runtime)
+        .env("WENLAN_HOST", another_program(OK))
+        .envs(["HTTP_PROXY", "http_proxy", "ALL_PROXY"].map(|name| (name, "http://127.0.0.1:9")))
+        .env_remove("NO_PROXY")
+        .env_remove("no_proxy")
+        .arg("status")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert!(said.contains("9.9.9-direct"), "{said}");
+}
+
+#[test]
+fn ux_cli_4_a_wenlan_that_stops_midway_is_not_a_transport_error() {
+    let runtime = IsolatedRuntime::new();
+    let address = another_program("");
+    let said = |args: &[&str]| {
+        let output = cli_with_isolated_runtime(&runtime)
+            .env("WENLAN_HOST", &address)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        String::from_utf8(output.stderr).unwrap().trim().to_string()
+    };
+    assert_eq!(
+        said(&["spaces", "add", "garden"]),
+        "Error: Wenlan closed the connection before it answered, so this may not have been \
+         done. `wenlan status` says whether it is running; check before you try again."
+    );
+    // A read has nothing half done.
+    assert_eq!(
+        said(&["recall", "garden"]),
+        "Error: Wenlan closed the connection before it answered. `wenlan status` says whether \
+         it is running; then try again."
+    );
 }
 
 #[test]
@@ -1278,6 +1397,7 @@ fn each_subcommand_has_help() {
         "brief",
         "capture",
         "memories",
+        "about-you",
         "agents",
         "setup",
         "tool",
@@ -1742,6 +1862,33 @@ fn ux_cli_6_setup_connects_every_ai_tool_it_finds_and_says_what_to_try() {
     );
     assert!(calls.contains("codex\tmcp\tadd\twenlan"), "{calls}");
 }
+
+/// Setup is also the update, so it runs many times: a folder that is already
+/// connected ends the talk about bringing one in.
+#[cfg(unix)]
+#[test]
+fn ux_cli_6_setup_does_not_ask_for_a_folder_again() {
+    for (sources, offered) in [("[]", true), (NOTES_SOURCE, false)] {
+        let runtime = IsolatedRuntime::new();
+        let health = serde_json::json!({"status":"ok","db_initialized":true,"version":"99.0.0"});
+        let mut routes = vec![("GET /api/health", health.to_string()); 12];
+        routes.push(("GET /api/sources", sources.into()));
+        let (host, _requests) = common::spawn_stub(routes);
+        let output = cli_with_isolated_runtime(&runtime)
+            .env("PATH", only_fake_tools_on_path(&runtime))
+            .env("WENLAN_HOST", host)
+            .args(["setup", "--finish"])
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(said.contains("wenlan sources add"), offered, "{said}");
+    }
+}
+
+#[cfg(unix)]
+const NOTES_SOURCE: &str =
+    r#"[{"id":"directory-notes","source_type":"directory","path":"/notes","last_sync":null}]"#;
 
 #[cfg(unix)]
 #[test]
@@ -2489,6 +2636,66 @@ fn write_version_script(path: &Path, version: &str) {
     )
     .expect("write script");
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("chmod");
+}
+
+/// `install.sh` tells people to run `wenlan setup`, so that alone must leave
+/// Wenlan running. One turned off on purpose stays off.
+#[cfg(target_os = "linux")]
+#[test]
+fn ux_cli_6_setup_starts_wenlan_unless_it_was_turned_off() {
+    use std::os::unix::fs::PermissionsExt;
+    let runtime = IsolatedRuntime::new();
+    let bin = runtime.fake_bin.path();
+    fs::copy(assert_cmd::cargo::cargo_bin("wenlan"), bin.join("wenlan")).expect("copy wenlan");
+    for (name, script) in [
+        ("systemctl", "#!/bin/sh\nexit 1\n"),
+        ("wenlan-server", "#!/bin/sh\necho started\nexit 3\n"),
+    ] {
+        let path = bin.join(name);
+        fs::write(&path, script).expect("write script");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("chmod script");
+    }
+    // The person's own data folder, in the test's home: a run on another one
+    // starts nothing by itself. Named outright, because a build for tests has
+    // another default.
+    let share = runtime.home.path().join(".local/share");
+    let root = share.join("wenlan");
+    let output = root.join("logs/wenlan-server.out.log");
+    let address = {
+        let free = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        free.local_addr().expect("address").to_string()
+    };
+    let setup = |args: &[&str]| {
+        let _ = fs::remove_file(&output);
+        let mut command = in_isolated_runtime(Command::new(bin.join("wenlan")), &runtime);
+        command
+            .env("PATH", bin)
+            .env("XDG_DATA_HOME", &share)
+            .env("WENLAN_BIND_ADDR", &address)
+            .env("WENLAN_HOST", format!("http://{address}"))
+            .env("WENLAN_DATA_DIR", &root)
+            .env_remove("WENLAN_NO_AUTOSTART")
+            .args(args)
+            .assert()
+            .success()
+    };
+
+    for args in [&["setup", "--basic"][..], &["setup", "--finish"]] {
+        setup(args)
+            .stdout(predicate::str::contains("Starting Wenlan"))
+            .stdout(predicate::str::contains("Wenlan did not start."))
+            .stdout(predicate::str::contains("Run `wenlan start` to try again."));
+        assert!(output.exists(), "{args:?} did not start Wenlan");
+    }
+
+    setup(&["setup", "--basic", "--config-only"]);
+    assert!(!output.exists(), "--config-only started Wenlan");
+
+    fs::write(root.join("autostart.off"), "").expect("turn Wenlan off");
+    setup(&["setup", "--basic"]).stdout(predicate::str::contains(
+        "Wenlan is stopped (`wenlan stop`). `wenlan open` turns it back on.",
+    ));
+    assert!(!output.exists(), "setup started a Wenlan turned off");
 }
 
 /// With no systemd user session `wenlan start` starts the daemon itself: it

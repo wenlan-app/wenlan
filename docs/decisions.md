@@ -28,6 +28,18 @@ through our own relay" (2026-09-23), once the question under "Not decided" is an
   and saving for web AI tools waits for that. The other open points are in the spec.
 - **Source:** [UX spec](ux/spec.md#your-library-from-anywhere), UX-ANYWHERE-1 to 4.
 
+## 2026-12-28: About you is one file, not a page of the library
+
+- **Chosen:** facts about the person live in `USER.md`, a file of their own beside
+  the library, and reach their AI tools through the read that starts a chat.
+- **Why:** everything that shares, searches, exports or tidies pages works on the page
+  database. A page that is not in it cannot leak through any of them, now or later.
+  Rules stay apart because AI tools obey rules, and a fact is not an order.
+- **Turned down:** an ordinary page in no Space, with a check in every place that
+  shares pages. One forgotten check would give a team someone's private facts. The cost
+  is that the page does not follow library sync to the person's other computers yet.
+- **Source:** [UX-YOU-1 to UX-YOU-5](ux/spec.md#about-you).
+
 ## 2026-12-26: Mac tests run once a night
 
 - **Chosen:** no Mac test runs before or after a merge. All of them run once a night

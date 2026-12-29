@@ -281,6 +281,9 @@ export const REVIEW_COMMAND_CAPABILITIES = {
     "confirm_space",
     "toggle_space_starred",
     "reorder_space",
+    "get_about_you",
+    "save_about_you",
+    "undo_about_you",
     "get_sidebar_order",
     "set_sidebar_order",
     // The Space header asks whether the Space has a repository to offer. The

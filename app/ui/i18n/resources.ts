@@ -1,3 +1,4 @@
+import { enAboutYou, hansAboutYou, hantAboutYou } from "../components/memory/about/aboutYouCopy";
 import { enAppearance, hansAppearance, hantAppearance } from "../components/memory/settings/sections/appearanceCopy";
 import { enZoteroDisconnect, hansZoteroDisconnect, hantZoteroDisconnect } from "../components/memory/sources/zoteroDisconnectCopy";
 import { enResearchDispute, hansResearchDispute, hantResearchDispute } from "../components/memory/researchDisputeCopy";
@@ -1972,6 +1973,7 @@ const en = {
       fromTerminal: "saved from the terminal",
       fromSelfNamed: "saved from an AI tool that calls itself “{{name}}”",
       fromUnnamed: "saved from an AI tool",
+      fromWeb: "saved from an AI tool on the web",
       alreadyRemoved: "That rule was already removed.",
       remove: "Remove",
       removeLabel: "Remove “{{line}}”",
@@ -2103,6 +2105,7 @@ const en = {
     },
     recentlyRefined: "Recently refined",
     showMore: "Show more",
+    savedHere: "Saved here",
     pageLimit: "{{count}} pages in this space. Only the first {{limit}} are loaded here.",
     relatedLoadError: "Some space details could not be loaded.",
     reviewAll: "Review all",
@@ -3027,6 +3030,7 @@ const en = {
       helpLinkError: "Could not open the provider help page. Try again.",
       empty: "No sources yet",
       addFirst: "Add your first source",
+      loadFailed: "Couldn't load your sources.",
       libraryTitle: "Files and links you added",
       libraryDescription: "Read what Wenlan took in from each file, folder and web page.",
       openLibrary: "Open list",
@@ -3789,6 +3793,7 @@ const en = {
       pageRead: "Page read",
       heldSkillRead: "Skill read",
       rulesRead: "Rules read",
+      spaceMade: "Space made",
       pageSkipUserEdited: "Skip page update",
       pageAttach: "Add to page",
       other: "Other activity",
@@ -3858,6 +3863,11 @@ const en = {
       heldSkillRead: "read the skill “{{name}}”",
       heldSkillReadUntitled: "read a skill",
       personalRulesRead: "read your rules",
+      spaceMade: "made the Space {{space}}",
+      spaceMadeJoined_one: "Your {{count}} earlier save from there moved in",
+      spaceMadeJoined_other: "Your {{count}} earlier saves from there moved in",
+      spaceMadeUndoFailed: "Couldn’t undo it. Remove the Space on its own page.",
+      spaceMadeUndone: "Undone. The saves stay.",
       pageCreateWithMemories_one: "compiled {{count}} memory into a new page",
       pageCreateWithMemories_other: "compiled {{count}} memories into a new page",
       pageCreate: "created a new page",
@@ -4415,6 +4425,7 @@ const en = {
     importFlow: {
       refinementComplete: "Import refinement complete",
       importing: "Importing conversations...",
+      importingProgress: "Importing conversations: {{done}} of {{total}}",
       dismiss: "Dismiss",
       notificationImported:
         "Imported {{conversations}} conversations ({{memories}} memories) from {{vendor}}",
@@ -4918,6 +4929,7 @@ const en = {
   originalPage: enOriginalPage,
   pageLook: enPageLook,
   repoWiki: enRepoWiki,
+  aboutYou: enAboutYou,
 };
 
 const zhHans = {
@@ -6852,6 +6864,7 @@ const zhHans = {
       fromTerminal: "从终端存的",
       fromSelfNamed: "从自称「{{name}}」的 AI 工具存的",
       fromUnnamed: "从某个 AI 工具存的",
+      fromWeb: "从网页上的 AI 工具存的",
       alreadyRemoved: "这条规则已经移除了。",
       remove: "移除",
       removeLabel: "移除「{{line}}」",
@@ -6983,6 +6996,7 @@ const zhHans = {
     },
     recentlyRefined: "最近整理",
     showMore: "显示更多",
+    savedHere: "保存在这里",
     pageLimit: "此空间有 {{count}} 个页面。这里只加载前 {{limit}} 个。",
     relatedLoadError: "部分空间详情无法加载。",
     reviewAll: "全部审核",
@@ -7891,6 +7905,7 @@ const zhHans = {
       helpLinkError: "无法打开服务商帮助页面，请重试。",
       empty: "暂无来源",
       addFirst: "添加第一个来源",
+      loadFailed: "无法载入你的来源。",
       libraryTitle: "你加进来的文件和链接",
       libraryDescription: "看文澜从每个文件、文件夹和网页读进来的内容。",
       openLibrary: "打开列表",
@@ -8646,6 +8661,7 @@ const zhHans = {
       pageRead: "读取页面",
       heldSkillRead: "读取技能",
       rulesRead: "读取规则",
+      spaceMade: "新建空间",
       pageSkipUserEdited: "跳过页面更新",
       pageAttach: "加入页面",
       other: "其他动态",
@@ -8715,6 +8731,11 @@ const zhHans = {
       heldSkillRead: "读取了技能「{{name}}」",
       heldSkillReadUntitled: "读取了一个技能",
       personalRulesRead: "读取了你的规则",
+      spaceMade: "新建了空间 {{space}}",
+      spaceMadeJoined_one: "你在那里较早保存的 {{count}} 条记忆已移入",
+      spaceMadeJoined_other: "你在那里较早保存的 {{count}} 条记忆已移入",
+      spaceMadeUndoFailed: "无法撤销。请在该空间的页面中移除它。",
+      spaceMadeUndone: "已撤销。记忆仍保留。",
       pageCreateWithMemories_one: "将 {{count}} 条记忆整理成新页面",
       pageCreateWithMemories_other: "将 {{count}} 条记忆整理成新页面",
       pageCreate: "创建了新页面",
@@ -9255,6 +9276,7 @@ const zhHans = {
     importFlow: {
       refinementComplete: "导入整理完成",
       importing: "正在导入对话...",
+      importingProgress: "正在导入对话：{{done}} / {{total}}",
       dismiss: "关闭",
       notificationImported:
         "已从 {{vendor}} 导入 {{conversations}} 个对话（{{memories}} 条记忆）",
@@ -9750,6 +9772,7 @@ const zhHans = {
   originalPage: hansOriginalPage,
   pageLook: hansPageLook,
   repoWiki: hansRepoWiki,
+  aboutYou: hansAboutYou,
 };
 
 const zhHant = {
@@ -11684,6 +11707,7 @@ const zhHant = {
       fromTerminal: "從終端機存的",
       fromSelfNamed: "從自稱「{{name}}」的 AI 工具存的",
       fromUnnamed: "從某個 AI 工具存的",
+      fromWeb: "從網頁上的 AI 工具存的",
       alreadyRemoved: "這條規則已經移除了。",
       remove: "移除",
       removeLabel: "移除「{{line}}」",
@@ -11815,6 +11839,7 @@ const zhHant = {
     },
     recentlyRefined: "最近整理",
     showMore: "顯示更多",
+    savedHere: "保存在這裡",
     pageLimit: "此空間有 {{count}} 個頁面。這裡只載入前 {{limit}} 個。",
     relatedLoadError: "部分空間詳情無法載入。",
     reviewAll: "全部審核",
@@ -12723,6 +12748,7 @@ const zhHant = {
       helpLinkError: "無法開啟服務商說明頁面，請重試。",
       empty: "尚無來源",
       addFirst: "新增第一個來源",
+      loadFailed: "無法載入你的來源。",
       libraryTitle: "你加進來的檔案和連結",
       libraryDescription: "看文瀾從每個檔案、資料夾和網頁讀進來的內容。",
       openLibrary: "打開列表",
@@ -13478,6 +13504,7 @@ const zhHant = {
       pageRead: "讀取頁面",
       heldSkillRead: "讀取技能",
       rulesRead: "讀取規則",
+      spaceMade: "新增空間",
       pageSkipUserEdited: "略過頁面更新",
       pageAttach: "加入頁面",
       other: "其他動態",
@@ -13547,6 +13574,11 @@ const zhHant = {
       heldSkillRead: "讀取了技能「{{name}}」",
       heldSkillReadUntitled: "讀取了一個技能",
       personalRulesRead: "讀取了你的規則",
+      spaceMade: "新增了空間 {{space}}",
+      spaceMadeJoined_one: "你在那裡較早儲存的 {{count}} 則記憶已移入",
+      spaceMadeJoined_other: "你在那裡較早儲存的 {{count}} 則記憶已移入",
+      spaceMadeUndoFailed: "無法復原。請在該空間的頁面中移除它。",
+      spaceMadeUndone: "已復原。記憶仍保留。",
       pageCreateWithMemories_one: "將 {{count}} 則記憶整理成新頁面",
       pageCreateWithMemories_other: "將 {{count}} 則記憶整理成新頁面",
       pageCreate: "建立了新頁面",
@@ -14087,6 +14119,7 @@ const zhHant = {
     importFlow: {
       refinementComplete: "匯入整理完成",
       importing: "正在匯入對話...",
+      importingProgress: "正在匯入對話：{{done}} / {{total}}",
       dismiss: "關閉",
       notificationImported:
         "已從 {{vendor}} 匯入 {{conversations}} 個對話（{{memories}} 則記憶）",
@@ -14582,6 +14615,7 @@ const zhHant = {
   originalPage: hantOriginalPage,
   pageLook: hantPageLook,
   repoWiki: hantRepoWiki,
+  aboutYou: hantAboutYou,
 };
 
 const joinedTeamCopy = {

@@ -96,6 +96,13 @@ describe("library sync row", () => {
     expect(screen.queryByTestId("settings-web-command")).not.toBeInTheDocument();
   });
 
+  it("UX-QUIET-1: says Syncing while pages wait for the next turn", async () => {
+    const last = on.last!;
+    vi.mocked(listShares).mockResolvedValue([{ ...on, last: { ...last, counts: { ...last.counts, waiting: 40 } } }]);
+    renderRow();
+    expect(await screen.findByText("Google Drive · Syncing…")).toBeInTheDocument();
+  });
+
   it("is off by default and starts syncing with the chosen folder", async () => {
     vi.mocked(open).mockResolvedValue(FOLDER);
     vi.mocked(lookInSharedFolder).mockResolvedValue(null);

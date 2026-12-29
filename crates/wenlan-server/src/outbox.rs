@@ -224,7 +224,24 @@ async fn replay(
             .post(format!("{base_url}/api/memory/store"))
             .json(request),
     };
-    if let Some(space) = envelope.space.as_deref() {
+    let space = match &envelope.project {
+        Some(project) => project_space(client, &base_url, project).await?,
+        None if envelope.space_guessed => {
+            let spaces: Vec<wenlan_types::Space> = client
+                .get(format!("{base_url}/api/spaces"))
+                .send()
+                .await
+                .and_then(reqwest::Response::error_for_status)
+                .context("Spaces for a queued save")?
+                .json()
+                .await
+                .context("read the Spaces for a queued save")?;
+            let exists = |name: &String| spaces.iter().any(|space| space.name == *name);
+            envelope.space.clone().filter(exists)
+        }
+        None => envelope.space.clone(),
+    };
+    if let Some(space) = space {
         request = request.header("x-wenlan-space", space);
     }
     if let Some(agent_name) = envelope.agent_name.as_deref() {
@@ -273,6 +290,33 @@ async fn replay(
         });
     }
     anyhow::bail!("loopback replay returned {status}: {body}")
+}
+
+/// The Space a queued save from the person's repository goes to, made now when
+/// it has none; `None` where none may be made, so the save goes to no Space.
+async fn project_space(
+    client: &reqwest::Client,
+    base_url: &str,
+    project: &wenlan_types::folder_space::Project,
+) -> Result<Option<String>> {
+    let response = client
+        .post(format!("{base_url}/api/spaces"))
+        .json(&wenlan_types::requests::CreateSpaceRequest::for_project(
+            project.clone(),
+        ))
+        .send()
+        .await
+        .context("Space for a queued save")?;
+    if response.status().is_client_error() {
+        return Ok(None);
+    }
+    let made: wenlan_types::responses::CreatedSpace = response
+        .error_for_status()
+        .context("Space for a queued save")?
+        .json()
+        .await
+        .context("read the Space for a queued save")?;
+    Ok(Some(made.space.name))
 }
 
 fn detail(file: &str, kind: &str, outcome: &str, error: Option<String>) -> OutboxDrainDetail {

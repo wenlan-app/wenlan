@@ -124,11 +124,20 @@ pub fn collect_work_context(dir: &Path) -> WorkContext {
 /// Run `git` in `dir` and return its trimmed, non-empty stdout, or `None` on
 /// any failure or once `deadline` passes.
 fn run_git(dir: &Path, args: &[&str], deadline: Instant) -> Option<String> {
-    let mut child = Command::new("git")
-        .args(args)
-        .current_dir(dir)
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_TERMINAL_PROMPT", "0")
+    run_until(
+        Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .env("GIT_TERMINAL_PROMPT", "0"),
+        deadline,
+    )
+}
+
+/// Run a command that answers in a few lines and return its trimmed, non-empty
+/// stdout, or `None` on any failure or once `deadline` passes.
+pub(crate) fn run_until(command: &mut Command, deadline: Instant) -> Option<String> {
+    let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

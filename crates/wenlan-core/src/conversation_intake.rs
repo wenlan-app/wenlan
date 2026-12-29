@@ -984,7 +984,7 @@ Answer with one line of JSON only: {{\"work\": true|false, \"title\": string, \"
 }
 
 /// The first JSON object in a model's answer, after any reasoning it wrote.
-fn json_object(text: &str) -> Option<&str> {
+pub(crate) fn json_object(text: &str) -> Option<&str> {
     let text = match text.rfind("</think>") {
         Some(end) => &text[end + "</think>".len()..],
         None => text,
@@ -1771,7 +1771,7 @@ pub fn parse_night_links(text: &str, points: usize, topics: usize) -> Option<Vec
 
 /// The number in an id a model answered with, such as "T3", when that one
 /// exists.
-fn answer_index(id: &str, prefix: char, len: usize) -> Option<usize> {
+pub(crate) fn answer_index(id: &str, prefix: char, len: usize) -> Option<usize> {
     id.trim()
         .strip_prefix(prefix)
         .and_then(|n| n.parse::<usize>().ok())

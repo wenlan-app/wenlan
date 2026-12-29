@@ -387,9 +387,17 @@ impl WenlanMcpServer {
                 "{id} is not waiting for the person's yes. Call decide_held_memory with no id to ask about what is."
             )));
         }
+        // What the person prefers is in no Space (UX-CLI-5), so a Space only
+        // the folder picked must not hide it.
+        let folder = super::folder_picks_the_space(&None)
+            .then(crate::lock_state::folder_space)
+            .flatten();
         let request = ListMemoriesRequest {
             memory_type: None,
-            space: super::effective_space(&None),
+            space: match folder {
+                Some(_) => None,
+                None => super::effective_space(&None),
+            },
             limit: i64::MAX as usize,
             confirmed: None,
             held: true,
@@ -397,7 +405,7 @@ impl WenlanMcpServer {
             project: None,
             topic: None,
         };
-        let list: ListMemoriesResponse = match self
+        let mut list: ListMemoriesResponse = match self
             .client
             .post_with_header(
                 "/api/memory/list",
@@ -414,6 +422,10 @@ impl WenlanMcpServer {
                 ))
             }
         };
+        if let Some(folder) = &folder {
+            list.memories
+                .retain(|held| in_folder_or_no_space(held.space.as_deref(), folder));
+        }
         let mut total = list.memories.len();
         let mut decided = 0;
         let mut skipped = false;
@@ -805,6 +817,13 @@ const WAITING_KINDS: [&str; 3] = ["preference", "gotcha", "lesson"];
 /// The most boxes one call opens, so a full list never holds the person.
 const MOST_ASKED: usize = 5;
 
+/// Whether a memory is in the folder's Space or in none.
+fn in_folder_or_no_space(space: Option<&str>, folder: &str) -> bool {
+    space.is_none_or(|space| {
+        space.is_empty() || space == wenlan_types::memory::UNFILED_SPACE_ID || space == folder
+    })
+}
+
 fn waits_for_a_yes(memory: &MemoryItem) -> bool {
     memory
         .memory_type
@@ -833,7 +852,7 @@ fn waiting_question(memory: &MemoryItem, form: BoxForm) -> Option<String> {
     let space = memory
         .space
         .as_deref()
-        .filter(|space| !space.is_empty() && *space != super::UNFILED_SPACE_ID);
+        .filter(|space| !space.is_empty() && *space != wenlan_types::memory::UNFILED_SPACE_ID);
     if space.is_some_and(cannot_be_quoted) {
         return None;
     }

@@ -602,6 +602,10 @@ async fn read_source_real_scoped_router_returns_named_and_uncategorized_spaces()
         .read_source_impl(params("folder/中文?x#y", name))
         .await
         .unwrap();
+    let other_capitals = reader
+        .read_source_impl(params("folder/中文?x#y", "研究 & r+d"))
+        .await
+        .unwrap();
     let unfiled = reader
         .read_source_impl(params("unfiled-paper", "uncategorized"))
         .await
@@ -620,6 +624,7 @@ async fn read_source_real_scoped_router_returns_named_and_uncategorized_spaces()
     serving.abort();
     let _ = serving.await;
     assert_eq!(output(named)["text"], "完整的中文來源。");
+    assert_eq!(output(other_capitals)["metadata"]["space"], name);
     assert!(output(unfiled)["metadata"]["space"].is_null());
     assert_eq!(wrong.is_error, Some(true));
     assert_eq!(output(pinned_unicode)["text"], "完整的中文來源。");

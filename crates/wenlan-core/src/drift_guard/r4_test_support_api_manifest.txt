@@ -487,6 +487,8 @@ crates/wenlan-core/src/lint/memories_review_regression_test.rs|crate::lint::memo
 crates/wenlan-core/src/lint/memories_test.rs|crate::lint::memories::tests::selected_scope_anchors_memory_denominators_and_page_off_is_group_local|TestDbSession::execute|1
 crates/wenlan-core/src/lint/memories_test.rs|crate::lint::memories::tests::selected_scope_anchors_memory_denominators_and_page_off_is_group_local|TestDbSession::execute|2
 crates/wenlan-core/src/lint/memories_test.rs|crate::lint::memories::tests::selected_scope_anchors_memory_denominators_and_page_off_is_group_local|test_primary_session|1
+crates/wenlan-core/src/lint/operations_test/config_queue.rs|crate::lint::operations::tests::config_queue::files_left_out_or_waiting_for_a_model_are_not_findings|TestDbSession::execute|1
+crates/wenlan-core/src/lint/operations_test/config_queue.rs|crate::lint::operations::tests::config_queue::files_left_out_or_waiting_for_a_model_are_not_findings|test_primary_session|1
 crates/wenlan-core/src/lint/operations_test/config_queue.rs|crate::lint::operations::tests::config_queue::internal_ledgers_have_owners_but_still_validate_checkpoints|TestDbSession::execute|1
 crates/wenlan-core/src/lint/operations_test/config_queue.rs|crate::lint::operations::tests::config_queue::internal_ledgers_have_owners_but_still_validate_checkpoints|test_primary_session|1
 crates/wenlan-core/src/lint/operations_test/config_queue.rs|crate::lint::operations::tests::config_queue::queue_affected_records_count_unique_rows|TestDbSession::execute|1
