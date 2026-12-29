@@ -2363,6 +2363,11 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   one. An AI tool keeps the page's own layout, and saves why a card was dropped
   only when the person said why. A person can add a card by hand from the "/"
   menu.
+- **UX-MATERIAL-9** `shipped` A picture, video or sound is followed wherever a
+  page names it by its full path in backticks: in a list, a table or a sentence.
+  When it changed or is gone, a few words and one button stand right after its
+  name; a fine one, or one never seen on this computer, says nothing. Any other
+  file or folder is followed only on a card, because code changes all the time.
 
 ## A page's look
 
