@@ -1589,7 +1589,7 @@ carrying the authority of agreement.
 | `core/db/repair_page_rename.rs::rename_page_projection_matches_post` | `private` | no | no | — | `core/db/repair_page_rename.rs::page_on_connection` |
 | `core/db/scoped_entities.rs::get_knowledge_graph_scoped` | `pub` | no | **yes** | `server/entity_graph_routes.rs::handle_get_knowledge_graph` | `core/db/scoped_entities.rs::list_entities_scoped`, `core/db/scoped_entities.rs::page_graph_rows` |
 | `core/db/scoped_entities.rs::get_page_graph_scoped` | `pub` | no | **yes** | `server/entity_graph_routes.rs::handle_get_knowledge_graph` | `core/db/scoped_entities.rs::page_graph_rows` |
-| `core/db/scoped_pages.rs::list_recent_changes_scoped` | `pub` | no | **yes** | `server/routes.rs::handle_recent_page_changes`, `server/untold_routes.rs::handle_untold` | `core/db/scoped_pages.rs::list_recent_page_changes` |
+| `core/db/scoped_pages.rs::list_recent_changes_scoped` | `pub` | no | **yes** | `server/routes.rs::handle_recent_page_changes` | `core/db/scoped_pages.rs::list_recent_page_changes` |
 | `core/db/scoped_pages.rs::list_recent_page_activity` | `private` | no | no | — | `core/db.rs::list_recent_pages_with_badges`, `core/db/scoped_pages.rs::list_shared_page_history` |
 | `core/db/scoped_pages.rs::list_recent_shared_page_changes` | `pub` | no | **yes** | `server/routes.rs::handle_recent_page_changes` | `core/db/scoped_pages.rs::list_recent_page_changes` |
 | `core/db/scoped_pages.rs::member_can_read_page_version` | `pub` | no | **yes** | `server/page_basis_routes.rs::handle_mark_basis`, `server/page_basis_routes.rs::refs_for_visible_pages`, `server/page_basis_routes.rs::require_basis_visible` | `core/db/scoped_pages.rs::list_shared_page_history` |
@@ -1934,7 +1934,6 @@ carrying the authority of agreement.
 | `server/things_intake.rs::connect_old_night_points` | `pub` | no | **yes** | `server/things_routes.rs::handle_connect_night_points` | `core/db/night_links.rs::night_topics` |
 | `server/things_intake.rs::dream_with` | `pub` | no | **yes** | `server/things_intake.rs::dream_once` | `core/db/night_links.rs::night_topics` |
 | `server/things_routes.rs::handle_get_thing` | `pub` | no | no | — | `core/db/things.rs::get_thing_detail` |
-| `server/untold_routes.rs::handle_untold` | `pub` | no | no | — | `core/db/scoped_pages.rs::list_recent_changes_scoped` |
 
 ### Depth 3 — outer consumers — route handlers and orchestration
 
@@ -2180,6 +2179,7 @@ carrying the authority of agreement.
 | `server/things_intake.rs::dream_once` | `private` | no | no | `server/things_intake.rs::look_once` | `server/things_intake.rs::dream_with` |
 | `server/things_read_pages.rs::candidate` | `private` | no | no | `cli/commands/undo.rs::page_changes`, `server/things_read_pages.rs::check_read_pages` | `core/db.rs::get_page` |
 | `server/things_routes.rs::handle_connect_night_points` | `pub` | no | no | — | `server/things_intake.rs::connect_old_night_points` |
+| `server/untold_routes.rs::handle_untold` | `pub` | no | no | — | `core/page_history.rs::build_page_history` |
 
 <!-- m5-reader-sweep:end -->
 

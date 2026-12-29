@@ -384,7 +384,7 @@ async fn ux_ask_9_a_change_is_told_until_a_card_showed_it() {
     // In its own Space, a held chat hears of the page.
     db.set_app_metadata("changes_told", &earlier).await.unwrap();
     let uri = format!("/api/pages/{id}/space");
-    let to = json!({"space": "work"});
+    let to = json!({"space": "work", "expected_version": page.version});
     let (status, body) = call(&router, Method::POST, &uri, Some(to), Caller::Person).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let uri = "/api/changes/untold";

@@ -18,9 +18,6 @@ use crate::state::SharedState;
 const TOLD_KEY: &str = "changes_told";
 /// Pages on one list, newest first.
 const PAGES: usize = 100;
-/// Changed pages looked through for them: most of the newest can be ones no
-/// card tells.
-const LOOKED_AT: usize = 1_000;
 /// The chat waits for its card, so what is not read by then is "and more".
 const READ_FOR: std::time::Duration = std::time::Duration::from_secs(1);
 /// A change is stamped a little before others can read it.
@@ -79,30 +76,24 @@ pub async fn handle_untold(
     };
     let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
     let mut changed = db
-        .list_recent_changes_scoped(LOOKED_AT as i64, &scope)
+        .pages_changed_since(told.until, PAGES + 1, &scope)
         .await?;
-    changed.retain(|page| page.changed_at_ms / 1000 > told.until);
-    let mut more = changed.len() == LOOKED_AT;
-    changed.retain(|page| page.change_kind != wenlan_types::PageChangeKind::Archived);
-    let changed = wenlan_core::truth_adapter::filter_page_refs(&db, &view.grant, changed, |page| {
-        page.page_id.as_str()
-    })
-    .await?;
+    let mut more = changed.len() > PAGES;
+    changed.truncate(PAGES);
+    let changed =
+        wenlan_core::truth_adapter::filter_page_refs(&db, &view.grant, changed, String::as_str)
+            .await?;
     let started = std::time::Instant::now();
     let mut pages = Vec::new();
-    for page in changed {
-        if pages.len() == PAGES || started.elapsed() > READ_FOR {
+    for id in changed {
+        if started.elapsed() > READ_FOR {
             more = true;
             break;
         }
-        let Some(now) = db.get_page_scoped(&page.page_id, &scope).await? else {
+        let Some(now) = db.get_page_scoped(&id, &scope).await? else {
             continue;
         };
-        // Wenlan's own notes on a person or a thing, not a page they read.
-        if now.kind == "entity" {
-            continue;
-        }
-        let changelog = db.get_page_changelog_scoped(&page.page_id, &scope).await?;
+        let changelog = db.get_page_changelog_scoped(&id, &scope).await?;
         let mut entries = wenlan_types::responses::PageChangelogEntry::parse_changelog(&changelog)
             .map_err(|e| ServerError::Internal(format!("parse changelog: {e}")))?;
         // Looking in vain for a new page's sources is no write, and would stand
