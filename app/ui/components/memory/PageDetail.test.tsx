@@ -372,7 +372,9 @@ describe("PageDetail", () => {
     await user.type(screen.getByRole("textbox", { name: "Page title" }), " two{Enter}");
     expect(await screen.findByRole("alert")).toHaveTextContent("Another page already has this title.");
     expect(screen.getByRole("textbox", { name: "Page title" })).toHaveFocus();
+    expect(screen.getByRole("textbox", { name: "Page title" })).toHaveValue("libSQL Architecture two");
     await user.keyboard("{Escape}");
+    expect(screen.getByRole("heading", { level: 1, name: "libSQL Architecture" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Rename page" })).toHaveFocus();
     expect(defaultProps.onBack).not.toHaveBeenCalled();
   });
