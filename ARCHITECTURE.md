@@ -125,6 +125,35 @@ listener that checks each member's key or sign-in. More: [team server](docs/team
 A hosted version for one person is in a closed trial:
 [personal cloud](docs/personal-cloud.md).
 
+## Where this is going
+
+Planned, not built (agreed 2026-12-29): reach the library from any device and any
+tool while one of the person's computers is asleep. The computer keeps the full
+library and all of Wenlan. A small online service, never the full app, handles
+sign-in, the account and its devices, syncing, and reading and saving for AI tools
+on the web. The library is kept in the person's own GitHub or Google Drive.
+
+```text
+ AI tools on the web            another computer
+        |                       (app, web UI, terminal, AI tools)
+        |                               |
+ small online service                   |
+ sign-in, devices,                      |
+ read and save                          |
+        |                               |
+        +--- the person's GitHub -------+
+             or Google Drive
+                    |
+             this computer (may be asleep)
+             the full Wenlan
+```
+
+The host, the storage and the other parts can each be swapped. Reading and
+saving for web AI tools waits for a decision: may the service have lasting access to a
+library? Rules and state:
+[UX spec](docs/ux/spec.md#your-library-from-anywhere). Why:
+[decisions](docs/decisions.md).
+
 ## What must not break
 
 1. **One writer.** Only the daemon writes the live database. The app, CLI and MCP
