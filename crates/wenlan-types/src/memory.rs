@@ -3,6 +3,51 @@
 
 use serde::{Deserialize, Serialize};
 
+/// The id a search result carries as its Space when the memory is in none
+/// (`wenlan-core`'s `UNFILED_SPACE_ID`).
+pub const UNFILED_SPACE_ID: &str = "00000000-0000-4000-8000-000000000001";
+
+/// How many matches of the whole library a recall looks through for ones saved
+/// in no Space. Asked of the whole library, not of "no Space" alone: only there
+/// is a memory left out when a newer one in a Space replaced it.
+pub const UNFILED_PROBE_LIMIT: usize = 50;
+
+/// A preference or a fact about the person belongs to no project, so no folder
+/// picks its Space (UX-CLI-5).
+pub fn about_the_person(memory_type: Option<&str>) -> bool {
+    matches!(memory_type.map(str::trim), Some("preference" | "identity"))
+}
+
+/// How many facts about the person join a recall that is already full.
+const ABOUT_THE_PERSON_EXTRA: usize = 2;
+
+/// The memories saved in no Space among `found`, best first, that join the
+/// `shown` results of a recall for `limit` in a Space only the folder picked
+/// (UX-CLI-5). They fill it up, because the Space may be newer than they are.
+/// A full one still gets what is about the person when it is among the `limit`
+/// best matches of the whole library.
+pub fn saved_in_no_space(
+    found: Vec<SearchResult>,
+    limit: usize,
+    shown: usize,
+) -> Vec<SearchResult> {
+    let room = limit.saturating_sub(shown);
+    let mut kept = Vec::new();
+    for (rank, hit) in found.into_iter().enumerate() {
+        let unfiled = hit
+            .space
+            .as_deref()
+            .is_none_or(|space| space.is_empty() || space == UNFILED_SPACE_ID);
+        let extra = rank < limit
+            && kept.len() < ABOUT_THE_PERSON_EXTRA
+            && about_the_person(hit.memory_type.as_deref());
+        if hit.source == "memory" && unfiled && (kept.len() < room || extra) {
+            kept.push(hit);
+        }
+    }
+    kept
+}
+
 /// A search result from hybrid (vector + FTS) search.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SearchResult {
@@ -651,6 +696,36 @@ mod indexed_file_info_created_at_test {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn ux_cli_5_a_full_recall_still_finds_what_you_prefer() {
+        use super::{saved_in_no_space, SearchResult, UNFILED_SPACE_ID};
+        let hit = |id: &str, space: &str, kind: &str| SearchResult {
+            source_id: id.into(),
+            source: "memory".into(),
+            space: Some(space.into()),
+            memory_type: Some(kind.into()),
+            ..Default::default()
+        };
+        let found = || {
+            vec![
+                hit("here", "acme-api", "fact"),
+                hit("loose", UNFILED_SPACE_ID, "fact"),
+                hit("liked", UNFILED_SPACE_ID, "preference"),
+                hit("weak", UNFILED_SPACE_ID, "preference"),
+            ]
+        };
+        let ids = |shown| -> Vec<String> {
+            saved_in_no_space(found(), 3, shown)
+                .into_iter()
+                .map(|hit| hit.source_id)
+                .collect()
+        };
+        assert_eq!(ids(3), ["liked"], "full: only a good match about you");
+        assert_eq!(ids(2), ["loose", "liked"]);
+        assert_eq!(ids(0), ["loose", "liked", "weak"]);
+    }
+
     #[test]
     fn activity_badge_serializes_as_tagged_enum() {
         use super::ActivityBadge;

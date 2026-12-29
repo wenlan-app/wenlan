@@ -1348,7 +1348,7 @@ carrying the authority of agreement.
 | `core/db.rs::legacy_overview_placeholder_candidates` | `private` | no | no | — | — |
 | `core/db.rs::list_active_page_titles_scoped` | `pub` | no | no | — | — |
 | `core/db.rs::list_entities` | `pub` | yes | no | — | — |
-| `core/db.rs::list_pages_by_space` | `pub` | no | **yes** | `server/page_look_routes.rs::handle_get_page_look_data`, `server/skill_grow.rs::accept_space`, `server/skill_grow.rs::pages_for_space` | — |
+| `core/db.rs::list_pages_by_space` | `pub` | no | **yes** | `server/page_look_routes.rs::handle_get_page_look_data`, `server/skill_grow.rs::accept_space`, `server/skill_grow.rs::pages_for_space`, `server/spaces_routes.rs::handle_delete_space` | — |
 | `core/db.rs::list_pages_inner` | `private` | no | no | — | — |
 | `core/db.rs::list_pages_stale` | `pub` | no | no | — | — |
 | `core/db.rs::list_pending_revisions` | `pub` | yes | no | — | — |
@@ -1671,6 +1671,7 @@ carrying the authority of agreement.
 | `server/session_routes.rs::handle_get_session` | `pub` | no | no | — | `core/db/sessions.rs::get_session_detail` |
 | `server/skill_grow.rs::accept_space` | `private` | no | no | `server/skill_grow.rs::accept_unseen_space`, `server/skill_grow.rs::handle_accept_space_rules` | `core/db.rs::list_pages_by_space` |
 | `server/skill_grow.rs::pages_for_space` | `private` | no | no | `server/skill_grow.rs::refresh_unlocked` | `core/db.rs::list_pages_by_space` |
+| `server/spaces_routes.rs::handle_delete_space` | `pub` | no | no | — | `core/db.rs::list_pages_by_space` |
 | `server/team_library_routes.rs::migrate` | `pub(super)` | yes | no | — | `core/db/scoped_pages.rs::shared_folder_pages` |
 | `server/team_routes.rs::hosted_folder_pages` | `private` | no | no | `server/team_routes.rs::team_file`, `server/team_routes.rs::team_files` | `core/db/scoped_pages.rs::shared_folder_pages` |
 
@@ -2013,6 +2014,7 @@ carrying the authority of agreement.
 | `core/eval/shared.rs::run_entity_extraction_for_eval_cli` | `pub` | no | no | — | `core/importer.rs::resolve_entity_bulk` |
 | `core/export/knowledge.rs::archive_page_if_still_archived` | `pub` | no | **yes** | `server/page_routes.rs::archive_folder_page`, `server/page_routes.rs::archive_page_for` | `core/db.rs::get_page` |
 | `core/export/knowledge.rs::enforce_projection_directory_invariant#1` | `pub` | yes | no | — | `core/db/truth_exposure.rs::page_visibility` |
+| `core/export/knowledge.rs::rewrite_page_files` | `pub` | no | **yes** | `server/spaces_routes.rs::handle_delete_space` | `core/db.rs::get_page` |
 | `core/export/knowledge.rs::run_truth_cutover` | `pub` | no | **yes** | `server/cmd_cutover.rs::run` | `core/export/knowledge.rs::plan_truth_cutover` |
 | `core/kg/entity_extraction.rs::commit_kg` | `pub` | no | no | — | `core/post_write/entity_graph.rs::add_observation_from` |
 | `core/kg/entity_extraction.rs::extract_entities_for_content` | `pub` | no | no | — | `core/post_write/entity_graph.rs::add_observation_from` |

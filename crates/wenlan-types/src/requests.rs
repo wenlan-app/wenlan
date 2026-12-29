@@ -455,10 +455,28 @@ pub struct RegisterAgentRequest {
 
 // ===== Spaces =====
 
+impl CreateSpaceRequest {
+    /// The first save from `project`. The name is left blank, so a daemon from
+    /// before UX-CLI-5 refuses it instead of making an ordinary Space.
+    pub fn for_project(project: crate::folder_space::Project) -> Self {
+        Self {
+            name: String::new(),
+            description: None,
+            project: Some(project),
+        }
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct CreateSpaceRequest {
     pub name: String,
+    #[serde(default)]
     pub description: Option<String>,
+    /// Set for the first save from a repository of the person's (UX-CLI-5):
+    /// answers with the Space that repository uses, making one only when it
+    /// has none, and refuses (409) where none may be made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<crate::folder_space::Project>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

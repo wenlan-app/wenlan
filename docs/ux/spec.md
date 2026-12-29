@@ -5904,18 +5904,63 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `ux_cli_4_another_program_on_the_port_is_named_and_a_capture_is_kept` and
   `ux_cli_4_a_refusal_from_another_program_is_not_called_wenlans`.
   原文：「要讓體驗簡潔易懂」（2026-11-16 08:23Z）。
-- **UX-CLI-5** `shipped` The repository is the Space. Inside a git
-  repository, `wenlan init` sets it up in one step: it makes a Space named
-  after the repository, ties the two, and connects the AI tools on this
-  computer. From then on the terminal and every AI tool started in that
-  folder use that Space without being told, and `wenlan status` shows which
-  Space the folder uses. `wenlan spaces` and `wenlan repo` keep working and
-  sit under `wenlan help all`. When it first ties a repository, `wenlan init`
-  asks once whether to open a pull request every day, and Enter means yes;
+- **UX-CLI-5** `shipped` The repository is the Space, and nobody has to set it
+  up. The first time something is saved from a git repository of yours, by an AI
+  tool started there or by `wenlan capture`, Wenlan makes a Space named after
+  the repository's folder and saves it there. The reply says so in one line,
+  with how many earlier saves came along and the command that takes the Space
+  back. Activity shows the same, with Undo for a week while the Space is there. From then on the terminal and every AI tool started in that folder use
+  that Space without being told, and `wenlan status` shows which Space the
+  folder uses.
+  A repository counts as yours when it has no `origin`, when one of its latest
+  5,000 commits carries your git email, or when GitHub lets you push to it.
+  In anyone else's, in your home folder and in a temporary folder no Space is
+  made and the save goes where it went before. Neither is one made when you
+  chose a default Space, named a Space, mapped the folder to one, removed the
+  one Wenlan made for this repository, or removed another Space of that name
+  whose saves still carry it. A preference or a fact about you belongs
+  to no project: it makes no Space and is not put in the folder's, so every
+  project finds it. A Space you renamed is still that repository's
+  for saves. Two repositories whose folders have the same name share one Space;
+  a folder mapping in `~/.wenlan/spaces.toml` keeps them apart.
+  Earlier saves in no Space come along when Wenlan knows their conversation ran
+  in the same repository. One that a page cites, one that waits for you, a
+  preference and a fact about you stay where they are. Removing the Space undoes
+  all of it: the saves stay, in no Space.
+  Nothing you saved before drops out of sight: when the folder picked the Space
+  and a search there finds fewer results than asked for, `recall` fills up with
+  what is saved in no Space, and says which those are. A full answer still gets
+  up to two preferences or facts about you, when they are among the best matches
+  of the whole library.
+  `wenlan init` stays for what needs a yes or a wish: it makes the Space at
+  once, also in a repository that is not yours, ties the two so that
+  `wenlan repo publish` can open pull requests, and connects the AI tools on
+  this computer. `wenlan spaces` and `wenlan repo` keep working and
+  sit under `wenlan help all`. The first `wenlan repo publish` asks
+  once whether to open a pull request every day, and Enter means yes;
   with nobody to ask, the daily run stays off and the command that turns it
-  on is named. It never ties a repository that is not yours without a yes;
+  on is named. Wenlan never ties a repository that is not yours without a yes;
   a repository GitHub lets you push to (your team's) counts as yours.
+  Tests `ux_cli_5_the_first_save_in_your_repository_makes_its_space`,
+  `ux_cli_5_a_removed_project_space_is_not_made_again`,
+  `ux_cli_5_a_renamed_project_space_still_takes_its_saves`,
+  `ux_cli_5_a_default_space_you_chose_keeps_your_saves`,
+  `ux_cli_5_earlier_saves_of_the_repository_come_along`,
+  `ux_cli_5_whose_repository_it_is`,
+  `ux_cli_5_a_first_save_from_an_ai_tool_makes_the_space_and_says_so`,
+  `ux_cli_5_a_preference_makes_no_space`,
+  `ux_cli_5_a_preference_stays_out_of_the_folders_space`,
+  "UX-CLI-5 says which Space a first save made, and undoes it"
+  (`ActivityFeed.test.tsx`),
+  `ux_cli_5_a_full_recall_still_finds_what_you_prefer`,
+  `ux_cli_5_a_repository_github_lets_you_push_to_is_yours`,
+  `ux_cli_5_a_mapped_folder_makes_no_space`,
+  `ux_cli_5_undo_through_the_daemon_gives_the_saves_back`,
+  `ux_cli_5_a_removed_project_space_leaves_its_page_files`,
+  `ux_cli_5_recall_fills_up_with_what_is_in_no_space` and
+  `ux_cli_5_a_first_capture_makes_the_space_and_says_so`.
   原文：「跟空間啥的一起思考呢？」（2026-11-16 08:15Z）；「對 還有意思是指 讓他們進到 repo 後就可以下指令不用 wenlan repo 動作」（2026-11-16 08:30Z）；「那這樣 wenlan space 還有存在必要？」「還是說要怎麼整合整併」（2026-11-16 08:33Z）；「繼續推進」（2026-11-16 08:35Z）；「感覺可以」（2026-11-16，答「讓 init 多問一句『要不要每天自動開 PR』，預設是要」）；「可」（2026-11-18 06:00Z，答「組織的 repo，init 不要再多一步確認」）。
+  Qi-Xuan, 2026-12-29 ("Agree all", on the journey list: "Set up once, never per project").
 - **UX-CLI-6** `shipped` One command sets Wenlan up. `wenlan setup` (and
   `npx wenlan setup`) writes the settings, connects every AI tool it finds on
   this computer without asking, asks once whether to bring a folder in (Enter
@@ -5929,23 +5974,26 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   before an update is restarted and says so; after `wenlan stop` it stays off
   and `wenlan open` is named. Test
   `ux_cli_6_setup_starts_wenlan_unless_it_was_turned_off`. It works the same
-  outside a repository; inside one
-  it names `wenlan init` and ties nothing. `--config-only` connects nothing
+  outside a repository and inside one, where it ties nothing and
+  asks for nothing: a project gets its Space at the first save (UX-CLI-5). `--config-only` connects nothing
   and asks nothing. Codex hooks are summarized by the hooks actually added,
   or as script updates when already installed; `--details` shows the full
   JSON. The hook question accepts `y` or `yes`. The usual setup text uses
   short lines that fit within 80 columns. Test
   `ux_cli_6_setup_hooks_summary_names_only_hooks_actually_added`.
   原文：「裝完的流程，是要那些需要人手動做，哪些是自動設好，要絲滑的體驗 dx ux」（2026-11-17 06:11Z）；「要的，另外想問如果不在 repo 內的情況，不知是否已考慮過」（2026-11-17 06:24Z）。
-- **UX-CLI-7** `shipped` In a repository Wenlan does not know, the terminal
+- **UX-CLI-7** `shipped` In a repository with no Space, the terminal
   asks only when the command cannot do its work without setup:
   `wenlan repo publish` asks a person once "Set it up now?" and, on a yes,
-  sets the repository up and goes on. A command that works anyway (`recall`,
-  `capture`, `rules`, …) says one line about `wenlan init` the first time in
-  that repository and never again. An AI tool or a script is never asked and
-  is not shown the line; a command that cannot go on fails and names
-  `wenlan init`.
+  sets the repository up and goes on. Nothing else mentions setting up, since a
+  repository of yours gets its Space by itself (UX-CLI-5). Only when
+  `wenlan capture` saves from a repository that does not look like yours does
+  one line say that the save went to no Space and that `wenlan init` makes one,
+  the first time in that repository and never again. An AI tool or a script is
+  never asked and is not shown the line; a command that cannot go on fails and
+  names `wenlan init`.
   原文：「怎樣更好的 DX UX」（2026-11-17 05:28Z）；「沒問題，那繼續」（2026-11-17 06:45Z）。
+  Qi-Xuan, 2026-12-29 ("Agree all", on the journey list: "Set up once, never per project").
 - **UX-CLI-8** `shipped` One `wenlan setup` run brings everything in. Once
   Wenlan answers, setup turns tool sync on, previews the person's AI-tool
   setup, brings it in and syncs once; running setup is the consent, so it asks

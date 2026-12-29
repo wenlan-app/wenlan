@@ -271,7 +271,7 @@ pub(super) async fn connect_tools(
     Ok(tools)
 }
 
-/// The local hour after which the daily run `init` turns on starts.
+/// The local hour after which the daily run turned on here starts.
 const DAILY_HOUR: u8 = 9;
 
 /// The AI tool a daily run would start: the first one installed here, in the
@@ -282,8 +282,43 @@ fn daily_agent(on_path: impl Fn(&str) -> bool) -> Option<RepoWikiAgent> {
         .find(|agent| agent.programs().iter().any(|program| on_path(program)))
 }
 
-/// Whether to open a pull request every day, asked once when the repository
-/// is first tied. Only a yes on the terminal turns it on: with nobody to ask,
+/// After the first publish from a repository: ask once whether to open a pull
+/// request every day, and turn it on with a yes.
+pub(super) async fn offer_daily(
+    client: &WenlanClient,
+    binding: &RepoWikiBinding,
+    interactive: bool,
+) -> Result<()> {
+    if binding.last_publish.is_some() || binding.daily.is_some() || !interactive {
+        return Ok(());
+    }
+    let target = repo_wiki::publish_target(
+        Path::new(&binding.repo_root),
+        repo_wiki::find_gh().as_deref(),
+    );
+    let agent = daily_agent(|program| which::which(program).is_ok());
+    let Some(daily) = daily_choice(&target, agent, interactive)? else {
+        return Ok(());
+    };
+    let agent = daily.agent.display_name();
+    client
+        .bind_repo_wiki(
+            &binding.space,
+            &BindRepoWikiRequest {
+                repo_root: binding.repo_root.clone(),
+                folder: None,
+                daily: Some(daily),
+                take_over: false,
+            },
+        )
+        .await?;
+    println!(
+        "It opens after {DAILY_HOUR:02}:00, with {agent}. `wenlan repo bind --daily off` stops it."
+    );
+    Ok(())
+}
+
+/// Whether to open a pull request every day. Only a yes on the terminal turns it on: with nobody to ask,
 /// no pull request to open (no `origin`) or no AI tool to start, it stays off.
 fn daily_choice(
     target: &PublishTarget,
@@ -376,18 +411,13 @@ pub async fn run(
         None => {
             let target = repo_wiki::publish_target(&top, repo_wiki::find_gh().as_deref());
             if agreed(&target, interactive)? {
-                let daily = daily_choice(
-                    &target,
-                    daily_agent(|program| which::which(program).is_ok()),
-                    interactive,
-                )?;
                 let binding = client
                     .bind_repo_wiki(
                         &space,
                         &BindRepoWikiRequest {
                             repo_root: top.to_string_lossy().into_owned(),
                             folder: None,
-                            daily,
+                            daily: None,
                             take_over: false,
                         },
                     )
@@ -451,16 +481,6 @@ pub async fn run(
                 "The pages go in `{}/` there. `wenlan repo bind --folder <NAME>` picks another folder.",
                 binding.folder
             );
-            match &binding.daily {
-                Some(daily) if daily.enabled => println!(
-                    "A pull request opens every day when something changed, after {:02}:00, with {}. `wenlan repo bind --daily off` stops it.",
-                    daily.hour,
-                    daily.agent.display_name()
-                ),
-                _ => println!(
-                    "No daily pull request. `wenlan repo bind --daily {DAILY_HOUR}` turns it on."
-                ),
-            }
         }
         Tie::Already(binding) => println!("It is already tied to {}.", binding.repo_root),
         Tie::Elsewhere(binding) => println!(
@@ -542,35 +562,28 @@ fn labels(tools: &[Tool]) -> String {
         .join(", ")
 }
 
-/// The file, in Wenlan's data folder, listing the repositories whose "not set
-/// up yet" line was already said (one path a line).
+/// The file, in Wenlan's data folder, listing the repositories whose "saved in
+/// no Space" line was already said (one path a line).
 const SAID_FILE: &str = "init-hints";
 
-/// Whether `cwd` is inside a git repository that has no Space of its own
-/// among `registered`. Returns the repository's top folder when so.
-fn unknown_repository(cwd: &Path, registered: &HashSet<String>) -> Option<std::path::PathBuf> {
-    let top = repo_wiki::repository_top_level(cwd).ok()?;
-    let known = folder_hint(cwd)
-        .registered(|name| registered.contains(name))
-        .is_some();
-    (!known).then_some(top)
-}
-
-/// For a command that works without a Space of its own (`recall`, `capture`,
-/// `rules`, …): in a repository Wenlan does not know, say once that
-/// `wenlan init` sets it up. Only to a person at a terminal, and never again
-/// for the same repository. Best effort: nothing here can fail the command.
-pub fn say_once_not_set_up(cwd: &Path, registered: &HashSet<String>) {
+/// After `wenlan capture` saved to no Space from a repository that does not
+/// look like the person's: say once that `wenlan init` makes one. Only to a
+/// person at a terminal, and never again for the same repository. Best effort:
+/// nothing here can fail the command.
+pub fn say_once_no_space() {
     if !(std::io::stderr().is_terminal() && std::io::stdout().is_terminal()) {
         return;
     }
-    let Some(top) = unknown_repository(cwd, registered) else {
+    let top = std::env::current_dir()
+        .ok()
+        .and_then(|cwd| repo_wiki::repository_top_level(&cwd).ok());
+    let Some(top) = top else {
         return;
     };
     let said = wenlan_core::config::data_root().join(SAID_FILE);
     if first_time(&said, &top.to_string_lossy()) {
         eprintln!(
-            "wenlan: this repository is not set up in Wenlan yet. `wenlan init` gives it its own Space. (Said once.)"
+            "Saved in no Space: this repository does not look like yours. `wenlan init` gives it a Space. (Said once.)"
         );
     }
 }
@@ -647,7 +660,7 @@ pub async fn set_up_to_publish(
 }
 
 /// For `wenlan status`: which Space this folder uses and the repository it
-/// is tied to, or the one command that sets it up. Says nothing outside a
+/// is tied to, or how it gets one. Says nothing outside a
 /// git repository, and nothing when Wenlan is not running: the lines above
 /// it already say that.
 pub async fn print_folder(client: &WenlanClient) {
@@ -665,7 +678,7 @@ pub async fn print_folder(client: &WenlanClient) {
     println!();
     println!("This folder");
     let Some(space) = hint.registered(|name| registered.contains(name)) else {
-        println!("  Not in Wenlan yet. `wenlan init` sets it up.");
+        println!("  No Space yet. Your own repository gets one at its first save; `wenlan init` makes one now.");
         return;
     };
     println!("  Space: {space}");
@@ -684,7 +697,7 @@ pub async fn print_folder(client: &WenlanClient) {
             "  Repository: tied to another folder, {}",
             binding.repo_root
         ),
-        Ok(None) => println!("  Repository: not tied. `wenlan init` ties it."),
+        Ok(None) => println!("  Repository: not tied. `wenlan repo publish` ties it and opens a pull request with its pages."),
         Err(_) => {}
     }
 }

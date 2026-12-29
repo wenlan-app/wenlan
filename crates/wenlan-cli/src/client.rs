@@ -262,6 +262,30 @@ impl WenlanClient {
         })
     }
 
+    /// The same client writing to and reading from `space`.
+    pub fn in_space(&self, space: Option<&str>) -> Result<Self> {
+        let mut headers = self.headers.clone();
+        headers.remove("x-wenlan-space");
+        if let Some(space) = space {
+            headers.insert(
+                "x-wenlan-space",
+                HeaderValue::from_str(space).context("invalid Space header value")?,
+            );
+        }
+        Ok(Self {
+            base_url: self.base_url.clone(),
+            http: reqwest::Client::builder()
+                .default_headers(headers.clone())
+                .build()
+                .context("building Wenlan HTTP client")?,
+            headers,
+            recovery_enabled: self.recovery_enabled,
+            session: self.session.clone(),
+            session_announced: tokio::sync::OnceCell::new(),
+            person_key_root: self.person_key_root.clone(),
+        })
+    }
+
     /// A client for `base_url` with no identity headers, for tests in other
     /// modules that must never reach the real daemon.
     #[cfg(test)]
@@ -1020,6 +1044,15 @@ impl WenlanClient {
     pub async fn create_space(&self, name: &str) -> Result<()> {
         self.post_ok("/api/spaces", &serde_json::json!({"name": name}))
             .await
+    }
+
+    /// The Space the person's repository uses, made now when it has none.
+    pub async fn project_space(
+        &self,
+        project: wenlan_types::folder_space::Project,
+    ) -> Result<wenlan_types::responses::CreatedSpace> {
+        let request = wenlan_types::requests::CreateSpaceRequest::for_project(project);
+        self.post_json("/api/spaces", &request).await
     }
 
     /// DELETE /api/spaces/{name} — remove the Space. Its pages and memories stay, unfiled.

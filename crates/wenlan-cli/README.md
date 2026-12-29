@@ -205,7 +205,7 @@ wenlan lint
 
 **`wenlan init`**
 
-Run it once inside a git repository. It makes a Space named after the repository, ties the two, and offers to connect the AI tools it finds. The first time, it also asks whether to open a pull request every day (Enter means yes; `wenlan repo bind --daily off` stops it). After that the terminal and AI tools started in that folder use that Space; `wenlan status` shows which one.
+You rarely need it: your own repository gets a Space named after it the first time you or an AI tool saves something there, and the terminal and AI tools started in that folder use it from then on. `wenlan status` shows which one. Run `wenlan init` to make the Space at once, to make one in a repository that is not yours, or to tie the repository so `wenlan repo publish` can open pull requests. The first publish asks whether to open one every day (Enter means yes; `wenlan repo bind --daily off` stops it).
 
 ```bash
 cd ~/Repos/acme-api
@@ -215,7 +215,7 @@ wenlan status
 
 **`wenlan spaces`**
 
-Manage Spaces by hand. `wenlan init` covers the usual case.
+Manage Spaces by hand. A repository of yours gets its own by itself.
 
 ```bash
 wenlan spaces list

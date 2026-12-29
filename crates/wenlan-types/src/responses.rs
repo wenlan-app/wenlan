@@ -1111,6 +1111,49 @@ pub struct ImportMemoriesResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+pub struct CreatedSpace {
+    #[serde(flatten)]
+    pub space: Space,
+    /// Whether this request made it; `false` when the repository had one.
+    #[serde(default)]
+    pub made: bool,
+    /// How many earlier saves of the repository moved into it.
+    #[serde(default)]
+    pub joined: usize,
+}
+
+impl CreatedSpace {
+    /// The one line a first save says about the Space it made, or `None` when
+    /// it made none.
+    pub fn line(&self) -> Option<String> {
+        if !self.made {
+            return None;
+        }
+        let name = &self.space.name;
+        let joined = match self.joined {
+            0 => String::new(),
+            1 => " 1 earlier save from it came along.".to_owned(),
+            n => format!(" {n} earlier saves from it came along."),
+        };
+        Some(format!(
+            "First save from {name}: it now has its own Space, '{name}'.{joined} \
+             `wenlan spaces delete {}` takes the Space back; the saves stay.",
+            shell_word(name)
+        ))
+    }
+}
+
+/// `name` as one word of a command a person can paste.
+fn shell_word(name: &str) -> String {
+    let plain = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '.');
+    if !name.starts_with('-') && name.chars().all(plain) {
+        name.to_owned()
+    } else {
+        format!("\"{name}\"")
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 pub struct DefaultSpaceResponse {
     pub space: Option<Space>,
 }
