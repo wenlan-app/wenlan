@@ -1655,6 +1655,23 @@ and wait for evidence that people need them.
   原文：Qi-Xuan 2026-12-27（"A rule or skill change that is already waiting
   should be answerable from the chat card, not only at the moment it is
   proposed."）。
+- **UX-CHAT-25** `shipped` A rule change that waits and can't be answered in
+  the chat comes with a link that opens it. The AI tool gets one line per
+  change: what it does and how many rules it touches, who asked (only "A rule
+  change" for one whose text Wenlan keeps from the AI tool), and
+  `http://127.0.0.1:7878/#/rule-change/<id>`; a skill gets the Skills page
+  (UX-SKILL-57). The first rule-file review nobody was asked about gets the same
+  link, unless Wenlan keeps its lines from the AI tool; where the box would cut
+  it, the reply says it can't be shown whole here. The link opens the Rules page with that change open, on Private
+  also when the window is on a team's side, so the
+  person sees all of it, and answers nothing: the person still presses Apply or
+  No there. A change answered since says "The change you opened is no longer waiting."
+  The Rules page and `wenlan rules review` still list it, so the link is never
+  the only way. Tests `ux_chat_25_a_change_too_long_for_the_box_comes_with_its_link`,
+  `ux_chat_25_a_review_too_long_for_the_box_comes_with_its_own_link`,
+  `UX-CHAT-25: a link to a rule-file review opens it on the Rules page`,
+  `UX-CHAT-25: a link to a waiting change opens it on the Rules page and answers nothing` and
+  `UX-CHAT-25 a link to a waiting rule change opens Rules at that change`.
 
 ## The big map
 
@@ -1807,8 +1824,8 @@ and wait for evidence that people need them.
   原文：「所以我們切段的，不是也會在向量用上？這樣可以不只找頁，一次也能先找到段？」（2026-11-22 01:30Z）「那繼續」（2026-11-22 02:31Z）
 - **UX-FIND-8** `shipped` In the browser, every page, memory, skill and rule,
   and the Activity screen, has an address that opens it directly: `#/page/ID`,
-  `#/memory/ID`, `#/skill/NAME`, `#/rule/KEY` and `#/activity`. It works when
-  the tab loads and when the address changes in a tab already open. An old
+  `#/memory/ID`, `#/skill/NAME`, `#/rule/KEY` and `#/activity`; a waiting rule
+  change has `#/rule-change/ID` (UX-CHAT-25). It works when the tab loads and when the address changes in a tab already open. An old
   address of a memory, skill or rule that is gone opens that kind's list
   (Memories in Settings, Skills, or Rules) with one plain line saying it is no longer here, never a blank screen; when the
   list could not be read, Wenlan says that instead of calling the item gone.

@@ -674,6 +674,9 @@ async fn ux_chat_19_a_change_the_box_would_cut_is_not_asked() {
             .as_str()
             .unwrap();
         assert!(told.contains("on the Rules page."), "{told}");
+        assert!(told.contains("/#/rule-change/"), "{told}");
+        // The text that repeats it says the same.
+        assert!(text_of(&reply).contains("/#/rule-change/"), "{reply}");
         assert!(
             told.ends_with("a yes typed in this chat approves nothing."),
             "{told}"
@@ -968,7 +971,42 @@ async fn ux_chat_23_closing_the_box_asks_nothing_more() {
         said.contains("1 more change still waits that can't be shown whole here."),
         "{said}"
     );
+    assert!(
+        said.contains(&format!("{}/#/skills", daemon.uri())),
+        "{said}"
+    );
     daemon.verify().await;
+}
+
+/// The link opens the change; only the person's own click there answers it.
+#[tokio::test]
+async fn ux_chat_25_a_change_too_long_for_the_box_comes_with_its_link() {
+    let before = "- One.\n- Two.\n- Three.\n- Four.\n- Five.\n- Six.\n- Seven.\n";
+    let daemon = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(WAITING))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "id": CHANGE_ID, "expires_at": 4_102_444_800_i64, "rule_count": 1,
+            "tools": [], "fingerprint": FINGERPRINT, "kind": "change",
+            "proposed_by": "claude-code", "changes": [{
+                "layer": {"kind": "shared"}, "before": before, "after": "- Seven.\n",
+                "diff": "", "affected_tools": [],
+            }],
+        }])))
+        .mount(&daemon)
+        .await;
+    let link = format!(
+        "- Remove 6 shared rules? Claude Code asked for this. Every tool that uses your shared \
+         rules gets it. Open {}/#/rule-change/{CHANGE_ID}",
+        daemon.uri()
+    );
+    let (reply, shown) = go_through_waiting(&daemon, json!({}), vec![]).await;
+    assert!(shown.is_empty());
+    assert!(text_of(&reply).contains(&link), "{reply}");
+    // An AI tool with no question box gets the same link.
+    let (mut client, _, _task) = McpTestClient::connect(server(daemon.uri()), client_info()).await;
+    let said = text_of(&client.call_tool(ASK_TOOL_NAME, json!({})).await);
+    assert!(said.contains(&link), "{said}");
 }
 
 /// What the box can't show is counted, never left out.
@@ -992,6 +1030,12 @@ async fn ux_chat_23_a_change_the_box_cannot_show_is_told_as_waiting() {
         said.starts_with("1 change still waits that can't be shown whole here."),
         "{said}"
     );
+    // Its text was kept back, so the line says no more than that; the link is there.
+    let line = format!(
+        "- A rule change. Open {}/#/rule-change/{CHANGE_ID}",
+        daemon.uri()
+    );
+    assert!(said.contains(&line), "{said}");
 }
 
 /// The only change waiting has no "1 of 2." in front, so no room is kept for it.
@@ -2089,6 +2133,44 @@ async fn ux_chat_21_without_a_box_rule_reviews_are_not_called_empty() {
         "{said}"
     );
     assert!(!said.contains("No rule change is waiting"), "{said}");
+    let link = format!("- Open {}/#/rule-change/review-id", daemon.uri());
+    assert!(said.contains(&link), "{said}");
+}
+
+/// A review the box would cut says so and links to itself. Where Wenlan keeps
+/// the first one back, no link opens another in its place.
+#[tokio::test]
+async fn ux_chat_25_a_review_too_long_for_the_box_comes_with_its_own_link() {
+    for first_askable in [true, false] {
+        let daemon = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(WAITING))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+            .mount(&daemon)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/rules/review/ai-tool/waiting"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "count": 2, "first_reason": "Codex changed a rule.",
+                "first_askable": first_askable, "cards": [{
+                    "id": "review-id", "token": "review-token",
+                    "reason": "Codex changed a rule.", "tool": "Codex",
+                    "before": "", "after": "- One.\n- Two.\n- Three.\n- Four.\n",
+                    "answers": ["all_tools", "dismiss"], "leaves_shared": false,
+                    "only_changed_lines": false
+                }]
+            })))
+            .mount(&daemon)
+            .await;
+        let (reply, shown) = go_through_waiting(&daemon, json!({}), vec![]).await;
+        assert!(shown.is_empty(), "{shown:?}");
+        let said = text_of(&reply);
+        assert!(said.contains("2 rule questions wait."), "{said}");
+        let link = format!("- Open {}/#/rule-change/review-id", daemon.uri());
+        assert_eq!(said.contains(&link), first_askable, "{said}");
+        let why = "This question can't be shown whole here.";
+        assert_eq!(said.contains(why), first_askable, "{said}");
+    }
 }
 
 /// A yes to a review that Wenlan refuses while the same review still waits
