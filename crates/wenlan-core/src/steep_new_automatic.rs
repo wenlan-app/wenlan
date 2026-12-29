@@ -24,7 +24,7 @@
 //! needs no record: its items are cited and leave the list.
 //!
 //! Setting aside is Automatic's own memory only: the on-demand list and
-//! claim ([`new_material`], [`claim_unattended`]) never read it, so a caller's AI
+//! claim ([`new_material`], [`claim_new_on`]) never read it, so a caller's AI
 //! tool sees set-aside items like any other waiting item.
 
 use std::collections::HashSet;
