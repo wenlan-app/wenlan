@@ -78,7 +78,13 @@ impl IntoResponse for ServerError {
 /// What is wrong with this computer that explains `failure`, if anything.
 fn what_to_fix(failure: &str, pages: &std::path::Path) -> Option<(StatusCode, &'static str)> {
     use wenlan_types::responses::{DISK_FULL, PAGES_FOLDER_LOCKED};
-    if wenlan_core::disk::is_full(&wenlan_core::config::data_root()) {
+    // The pages can be on another disk than the library.
+    let no_room = if cfg!(windows) {
+        "(os error 112)"
+    } else {
+        "(os error 28)"
+    };
+    if failure.contains(no_room) || wenlan_core::disk::is_full(&wenlan_core::config::data_root()) {
         return Some((StatusCode::INSUFFICIENT_STORAGE, DISK_FULL));
     }
     // Any other failure has its own cause, whatever the pages folder takes.
@@ -236,5 +242,11 @@ mod tests {
         assert!(what_to_fix("LLM not available for correction", locked).is_none());
         let open = tempfile::tempdir().unwrap();
         assert!(what_to_fix(refused, open.path()).is_none());
+        // Pages on a full disk of their own.
+        let no_room = "write_page: IO error: No space left on device (os error 28)";
+        assert_eq!(
+            what_to_fix(no_room, open.path()).map(|(_, says)| says),
+            Some(wenlan_types::responses::DISK_FULL)
+        );
     }
 }
