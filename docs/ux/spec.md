@@ -512,7 +512,8 @@ on a page that also rests on code. A line whose words can't tell (a very short o
 in another script than the sources left, or one citing a link that is still there) is
 named apart, and may stay. To know this, Wenlan keeps fingerprints of the
 page's own lines when a source changes, never the source's words. Not noticed when a
-source only changed: a "not" it gained, a very short sentence, one in another script than its source, one the page had said in quite
+source only changed: a "not" it gained, the smaller half of a line written from two
+sources when it has no number, a very short sentence, one in another script than its source, one the page had said in quite
 other words, and a heading left empty, which the tool is only told of. A sentence that
 stood twice before the update stays twice. When a value was changed in one sentence and the page still has the old one in
 another about the same thing, the tool is asked once. The tool answers for the

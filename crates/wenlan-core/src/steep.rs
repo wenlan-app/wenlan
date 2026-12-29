@@ -615,28 +615,23 @@ async fn cut_from_sources(
         let cites = |id: &String| sentence.citations.iter().any(|cite| cite.locator == *id);
         (0..read.len()).filter(|at| cites(&read[*at])).collect()
     };
-    // How much of it the sources say now.
-    let near = source_texts(&whole).into_iter().map(|text| text.joined());
-    let near: Vec<_> = near.collect();
-    let said_now = |sentence: &wenlan_types::authorship::PageSentence| {
-        if noted.contains_key(&sentence.hash) {
-            return crate::db::source_lines::how_much(&near, &sentence.text);
-        }
-        let together: Vec<_> = cited(sentence).iter().map(|at| &texts[*at]).collect();
-        let together = (together.len() > 1)
-            .then(|| crate::db::source_lines::say_together(together, &sentence.text))
-            .flatten();
-        let alone = texts.iter().filter_map(|text| text.best(&sentence.text));
-        alone.max().max(together)
+    let none_says = |sentence: &wenlan_types::authorship::PageSentence| {
+        let together = cited(sentence);
+        !texts.iter().any(|text| text.says(&sentence.text))
+            && (together.len() < 2
+                || crate::db::source_lines::say_together(
+                    together.iter().map(|at| &texts[*at]),
+                    &sentence.text,
+                )
+                .is_none())
     };
-    // Less than when it was noted: the part that changed was in it.
+    // One said before counts as said while the sources say as much of it.
     let unsaid = |sentence: &wenlan_types::authorship::PageSentence| {
-        let now = said_now(sentence);
         !sentence.protected
             && !no_claim(&sentence.text)
             && match noted.get(&sentence.hash) {
-                Some(before) => now.is_none_or(|now| now < *before),
-                None => removed && !on_code && now.is_none(),
+                Some(before) => !before.still(&texts, &sentence.text),
+                None => removed && !on_code && none_says(sentence),
             }
     };
     let unsure = |sentence: &wenlan_types::authorship::PageSentence| {

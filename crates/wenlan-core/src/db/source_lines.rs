@@ -75,16 +75,6 @@ impl SourceText {
         }
     }
 
-    /// The same text with each passage read together with the next, so that a
-    /// new blank line takes nothing away.
-    pub(crate) fn joined(mut self) -> Self {
-        for at in 1..self.passages.len() {
-            let (before, after) = self.passages.split_at_mut(at);
-            before[at - 1].join(&after[0]);
-        }
-        self
-    }
-
     /// Whether one passage has the line, or half of its words and every number.
     pub(crate) fn says(&self, line: &str) -> bool {
         self.best(line).is_some()
@@ -103,12 +93,48 @@ impl SourceText {
         let passages = self.passages.iter();
         passages.filter_map(|said| said.says(&words)).max()
     }
+
+    /// The same, also over a blank line that came between its words.
+    fn best_over_a_break(&self, line: &str) -> Option<usize> {
+        let words = Passage::new(&crate::authorship::bare(line));
+        let split = self.passages.windows(2).filter_map(|two| {
+            let mut both = Passage::default();
+            two.iter().for_each(|passage| both.join(passage));
+            let apart = two.iter().map(|passage| passage.shares(&words)).max();
+            both.says(&words).filter(|count| Some(*count) > apart)
+        });
+        split.max().max(self.best(line))
+    }
 }
 
-/// How much of a line the sources say: one of them, or all together.
-pub(crate) fn how_much(texts: &[SourceText], line: &str) -> Option<usize> {
-    let alone = texts.iter().filter_map(|text| text.best(line)).max();
-    alone.max(say_together(texts, line))
+/// How many words of a line one source says, or all of them together where no
+/// single one says it.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Said {
+    alone: Option<usize>,
+    together: Option<usize>,
+}
+
+impl Said {
+    fn by(texts: &[SourceText], line: &str) -> Option<Self> {
+        let said = Self {
+            alone: texts.iter().filter_map(|text| text.best(line)).max(),
+            together: say_together(texts, line),
+        };
+        said.alone.or(said.together).map(|_| said)
+    }
+
+    /// Whether the sources still say that much of the line. Another source that
+    /// has the old word or number of something else does not count.
+    pub(crate) fn still(&self, texts: &[SourceText], line: &str) -> bool {
+        match self.alone {
+            Some(_) => {
+                let texts = texts.iter();
+                texts.filter_map(|text| text.best_over_a_break(line)).max() >= self.alone
+            }
+            None => say_together(texts, line) >= self.together,
+        }
+    }
 }
 
 /// Whether `text` has `line`, not as a piece of a longer word or number.
@@ -141,8 +167,8 @@ pub(crate) fn say_together<'a>(
     let line = Passage::new(&crate::authorship::bare(line));
     let mut said = Passage::default();
     for text in texts {
-        let passages = text.passages.iter();
-        if let Some(closest) = passages.max_by_key(|passage| passage.shares(&line)) {
+        let near = text.passages.iter().filter(|part| part.shares(&line) > 0);
+        if let Some(closest) = near.max_by_key(|passage| passage.shares(&line)) {
             said.join(closest);
         }
     }
@@ -202,7 +228,7 @@ pub(super) async fn note_lines_on(
     let units = crate::authorship::sentence_units(&row.get::<String>(0).map_err(sql)?);
     drop(rows);
     let key = key(page_id);
-    let noted: BTreeMap<String, usize> = metadata_json::load(conn, &key, sql)
+    let noted: BTreeMap<String, Said> = metadata_json::load(conn, &key, sql)
         .await?
         .unwrap_or_default();
     // All of this page's own sources: a line can rest on two of them.
@@ -249,11 +275,17 @@ pub(super) async fn note_lines_on(
             texts.push(SourceText::new(&chunks.join("\n\n")));
         }
     }
-    let now: BTreeMap<String, usize> = units
+    let now: BTreeMap<String, Said> = units
         .into_iter()
         .filter_map(|unit| {
-            let now = how_much(&texts, &unit.text);
-            let most = noted.get(&unit.hash).copied().max(now)?;
+            let now = Said::by(&texts, &unit.text);
+            let most = match (noted.get(&unit.hash).copied(), now) {
+                (Some(was), Some(now)) => Said {
+                    alone: was.alone.max(now.alone),
+                    together: was.together.max(now.together),
+                },
+                (was, now) => was.or(now)?,
+            };
             Some((unit.hash, most))
         })
         .collect();
@@ -284,7 +316,7 @@ impl MemoryDB {
     pub(crate) async fn lines_sources_said(
         &self,
         page: &Page,
-    ) -> Result<HashMap<String, usize>, WenlanError> {
+    ) -> Result<HashMap<String, Said>, WenlanError> {
         let conn = self.conn.lock().await;
         Ok(metadata_json::load(&conn, &key(&page.id), sql)
             .await?
@@ -294,7 +326,7 @@ impl MemoryDB {
 
 #[cfg(test)]
 mod tests {
-    use super::{say_together, SourceText};
+    use super::{say_together, Said, SourceText};
 
     #[test]
     fn ux_ask_8_a_line_is_said_whole_and_with_its_numbers() {
@@ -312,6 +344,32 @@ mod tests {
         let two = SourceText::new("Orders ship within 30 days.");
         let line = "Members pay a $12 fee by card, and orders ship within 30 days [1][2].";
         assert!(!one.says(line) && !two.says(line));
+        // Nor does another source, or the next passage, stand in for what changed.
+        for (line, was, now, other) in [
+            (
+                "Retention: 30 days",
+                "Retention: 30 days",
+                "Retention: 90 days",
+                "Backups are kept for 30 days.",
+            ),
+            (
+                "Billing jobs run every night on AWS.",
+                "The billing jobs run on AWS every night.",
+                "The billing jobs run on GCP every night.",
+                "The website runs on AWS.",
+            ),
+            (
+                "The timeout is 30 seconds",
+                "The timeout is 30 seconds.",
+                "The timeout is 90 seconds.\n\nGive up after 30 tries.",
+                "Tries are free.",
+            ),
+        ] {
+            let texts = |one: &str| [SourceText::new(one), SourceText::new(other)];
+            let said = Said::by(&texts(was), line).unwrap();
+            assert!(said.still(&texts(was), line), "{line}");
+            assert!(!said.still(&texts(now), line), "{line}");
+        }
         // Short words count, and a new blank line takes nothing away.
         let line = "Billing jobs run every night on AWS.";
         let aws = SourceText::new("The billing jobs run on AWS every night.");
@@ -322,7 +380,7 @@ mod tests {
         let split = text.replace(". It", ".\n\nIt");
         let before = SourceText::new(text).best(line);
         assert!(before.is_some());
-        assert_eq!(SourceText::new(&split).joined().best(line), before);
+        assert_eq!(SourceText::new(&split).best_over_a_break(line), before);
         let line = "Members pay a $12 fee by card, and orders ship within 30 days [1][2].";
         assert_eq!(say_together([&one, &two], line), Some(8));
         assert_eq!(say_together([&one, &two], &line.replace("30", "90")), None);
