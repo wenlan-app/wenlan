@@ -63,7 +63,7 @@ fn files(folder: &Path) -> Vec<PathBuf> {
 }
 
 #[tokio::test]
-async fn ux_sign_14_an_order_made_on_one_computer_shows_on_the_other() {
+async fn ux_sign_16_an_order_made_on_one_computer_shows_on_the_other() {
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path();
     let (mac, pc) = computers(folder).await;

@@ -6573,7 +6573,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   the same name both stay until one of them is changed, and a skill taken out on
   one computer stays on the others and comes back only when it changes there.
   原文：「Yes, but I mean, pages/skills/rules, if they sync the gdrive, how is it different than wenlan's account」（2026-12-27 16:44Z）；「We'll still need to handle the integration of accounts and metadata and logic beyond pages/memories/and all the data」（2026-12-27 16:59Z）
-- **UX-SIGN-14** `shipped` The person's own order of the sidebar (UX-FIND-4)
+- **UX-SIGN-16** `shipped` The person's own order of the sidebar (UX-FIND-4)
   comes along with the library: Spaces, folders, what is under More, and the
   folders inside a folder. The newest move wins, whole, whichever computer
   synced first. Only a move counts: renaming or deleting something on one
