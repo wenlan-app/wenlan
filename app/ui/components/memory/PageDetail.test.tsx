@@ -362,6 +362,37 @@ describe("PageDetail", () => {
     expect(screen.getByRole("heading", { level: 1, name: "libSQL Architecture" })).toBeInTheDocument();
   });
 
+  it("keeps the caret in the title after a refused rename, so Escape only cancels it", async () => {
+    const { renamePage } = await import("../../lib/tauri");
+    (renamePage as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("page title already exists"));
+    const { user } = renderWithQuery(<PageDetail {...defaultProps} />);
+
+    await screen.findByRole("heading", { level: 1, name: "libSQL Architecture" });
+    await user.click(screen.getByRole("button", { name: "Rename page" }));
+    await user.type(screen.getByRole("textbox", { name: "Page title" }), " two{Enter}");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Another page already has this title.");
+    expect(screen.getByRole("textbox", { name: "Page title" })).toHaveFocus();
+    expect(screen.getByRole("textbox", { name: "Page title" })).toHaveValue("libSQL Architecture two");
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("heading", { level: 1, name: "libSQL Architecture" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Rename page" })).toHaveFocus();
+    expect(defaultProps.onBack).not.toHaveBeenCalled();
+  });
+
+  it("puts the caret back in the title when Save title was clicked and the name was refused", async () => {
+    const { renamePage } = await import("../../lib/tauri");
+    (renamePage as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("page title already exists"));
+    const { user } = renderWithQuery(<PageDetail {...defaultProps} />);
+
+    await screen.findByRole("heading", { level: 1, name: "libSQL Architecture" });
+    await user.click(screen.getByRole("button", { name: "Rename page" }));
+    await user.type(screen.getByRole("textbox", { name: "Page title" }), " two");
+    await user.click(screen.getByRole("button", { name: "Save title" }));
+
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Page title" })).toHaveFocus();
+  });
+
   it("keeps a failed page rename retryable with the proposed title", async () => {
     const { renamePage } = await import("../../lib/tauri");
     (renamePage as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("daemon offline"));
@@ -375,7 +406,11 @@ describe("PageDetail", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not rename this page. Reload and try again.");
     expect(screen.getByRole("textbox", { name: "Page title" })).toHaveValue("Changed title");
-    expect(screen.getByRole("button", { name: "Reload page" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Reload page" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(screen.getByRole("textbox", { name: "Page title" })).toHaveValue("Changed title");
+    expect(screen.getByRole("textbox", { name: "Page title" })).toHaveFocus();
   });
 
   it.each([
