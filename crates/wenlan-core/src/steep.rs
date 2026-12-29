@@ -1692,7 +1692,7 @@ fn not_shown_untrue(
     changed: &std::collections::HashMap<String, i64>,
 ) -> Option<&'static str> {
     const NOT_QUOTED: &str =
-        "quote two or more of the source's own words that say otherwise, or keep it";
+        "quote the source's own words, two or more, that say otherwise, or keep it";
     let Some(quote) = quote_of(said) else {
         return Some(NOT_QUOTED);
     };
