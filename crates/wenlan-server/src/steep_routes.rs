@@ -275,12 +275,13 @@ pub async fn handle_steep_commit(
     }
     let session = crate::session_routes::extract_session_ref(&headers);
     let write_started_at = chrono::Utc::now().timestamp();
-    let done = wenlan_core::steep::commit(
+    let done = wenlan_core::steep::commit_saying(
         &db,
         &req.token,
         &req.action,
         req.content.as_deref(),
         &req.answers,
+        &req.left_out,
         page_root.as_deref(),
         agent.as_deref(),
     )

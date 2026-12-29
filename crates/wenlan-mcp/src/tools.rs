@@ -1702,6 +1702,14 @@ pub struct SteepAnswer {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SteepLeftOutParam {
+    #[schemars(description = "The sentence, as the page has it.")]
+    pub sentence: String,
+    #[schemars(description = "no_longer_true | said_elsewhere | repeated | source_gone.")]
+    pub why: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct SteepParams {
     #[schemars(
         description = "check (token, content) | new | claim_new (item_ids, title) | organize_tasks (token) | organize (token, answers) | links (token) | write (token, title, content) | attach (token) | list | claim (page_id) | commit (token, content) | still_accurate (token) | judge (token, answers) | release (token)."
@@ -1731,6 +1739,11 @@ pub struct SteepParams {
     )]
     #[serde(default)]
     pub answers: Option<Vec<SteepAnswer>>,
+    #[schemars(
+        description = "commit: each sentence of the page the new body no longer has, or has replaced, and why."
+    )]
+    #[serde(default)]
+    pub left_out: Option<Vec<SteepLeftOutParam>>,
     #[schemars(
         description = "list: how many pages (default 20). new: how many items (default 110)."
     )]
@@ -6724,6 +6737,15 @@ impl WenlanMcpServer {
                             action: wire_action.to_string(),
                             content: params.content,
                             answers,
+                            left_out: params
+                                .left_out
+                                .unwrap_or_default()
+                                .into_iter()
+                                .map(|one| wenlan_types::steep::SteepLeftOut {
+                                    sentence: one.sentence,
+                                    why: one.why,
+                                })
+                                .collect(),
                         },
                     )
                     .await
@@ -19568,6 +19590,7 @@ mod tests {
         ] {
             let result = server
                 .steep_impl(SteepParams {
+                    left_out: None,
                     action,
                     page_id: Some("page_1".into()),
                     item_ids: Some(vec!["memory_1".into()]),
@@ -19613,6 +19636,7 @@ mod tests {
             None,
         );
         let params = |answers: Option<Vec<SteepAnswer>>| SteepParams {
+            left_out: None,
             action: SteepAction::Organize,
             page_id: None,
             item_ids: None,
@@ -19742,6 +19766,7 @@ mod tests {
             None,
         );
         let params = |action: SteepAction| SteepParams {
+            left_out: None,
             action,
             page_id: None,
             item_ids: Some(vec!["m1".into()]),
@@ -19810,6 +19835,7 @@ mod tests {
             None,
         );
         let params = |action: SteepAction| SteepParams {
+            left_out: None,
             action,
             page_id: None,
             item_ids: None,

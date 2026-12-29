@@ -474,76 +474,41 @@ fn a_memory_s_writer_comes_from_the_tool_that_saved_it() {
 fn ux_ask_8_what_counts_as_left_out() {
     let page = "# Billing\n\nInvoices go out monthly. The tax rate is 9 percent.\n\n\
                 Refunds are made by hand.\n\n```mermaid\nA --> B\nB --> C\n```\n";
-    let gone = |after: &str| left_out("Billing", page, after);
+    let gone = |after: &str| left_out(page, after);
     assert!(gone(page).is_empty());
-    // Corrected, moved, or with the diagram and the heading changed.
+    // Touched up, moved, or with the diagram and the heading changed.
     assert!(gone(
-        "Refunds are made by hand.\n\nInvoices now go out weekly. The tax rate is 11 percent.\n"
+        "Refunds are made by hand.\n\nInvoices now go out monthly. The tax rate is 11 percent.\n"
     )
     .is_empty());
-    // Something new at its place says nothing about refunds.
-    for after in [
-        "Invoices go out monthly. The tax rate is 9 percent.\n\nExports are saved as CSV files.",
-        "Invoices go out monthly. The tax rate is 11 percent.\n",
-    ] {
-        assert_eq!(gone(after), ["Refunds are made by hand."], "{after}");
-    }
-    // The first of three is named, not the last.
-    assert_eq!(
-        left_out(
-            "Team",
-            "Ana runs sales. Bo runs support. Cy runs legal.",
-            "Bo runs support since May. Cy runs legal and tax."
+    // Another one at its place does not make up for it, whatever words they
+    // share.
+    for (before, after) in [
+        (
+            "Refunds are made by hand.",
+            "Exports are saved as CSV files.",
         ),
-        ["Ana runs sales."]
-    );
-    // One new sentence stands in for one old one.
+        (
+            "Wenlan keeps every page on this computer.",
+            "Wenlan can export a page as PDF.",
+        ),
+        ("CEO: Ana Silva", "CEO: Bo Chen"),
+        ("We moved to Lisbon in 2026.", "The 2026 budget is open."),
+        ("我們可以手動退款。", "我們可以匯出檔案。"),
+    ] {
+        assert_eq!(left_out(before, after), [before], "{after}");
+    }
+    // One touched up sentence stands for one old one.
     assert_eq!(
         left_out(
-            "Billing",
             "Refunds in the EU take five days. Refunds in the US take five days.",
             "Refunds in the EU take four days."
         )
         .len(),
         1
     );
-    assert_eq!(
-        left_out("帳務", "退款要人工處理。發票每月寄出。", "發票每週寄出。"),
-        ["退款要人工處理。"]
-    );
-    // An ordinary word, the page's own subject, a year: none makes an unrelated
-    // sentence stand in.
-    for (before, after) in [
-        (
-            "Wenlan keeps every page on this computer.",
-            "Wenlan can export a report as PDF.",
-        ),
-        (
-            "Refunds are made by hand with a form.",
-            "Exports are saved with a date.",
-        ),
-        ("Refunds are manual.", "Exports are saved as CSV files."),
-        ("We moved to Lisbon in 2026.", "The 2026 budget is open."),
-        ("我們可以手動退款。", "我們可以匯出檔案。"),
-    ] {
-        assert_eq!(left_out("Wenlan", before, after), [before], "{after}");
-    }
-    // A short fact corrected in its own words.
-    for (before, after) in [
-        ("CEO: Ana", "CEO: Bo"),
-        ("Fee: $9", "Fee: $12"),
-        ("Use S3.", "Use R2."),
-        ("Due: 5 May", "Due: 9 Jun"),
-        (
-            "| Role | Name |\n|---|---|\n| CEO | Ana Silva |",
-            "| Role | Name |\n|---|---|\n| CEO | Bo Chen |",
-        ),
-    ] {
-        assert!(left_out("Facts", before, after).is_empty(), "{after}");
-    }
     // Said twice, now once.
     assert!(left_out(
-        "Billing",
         "Refunds take a week.\n\nRefunds take a week.",
         "Refunds take a week."
     )
@@ -551,10 +516,15 @@ fn ux_ask_8_what_counts_as_left_out() {
     // A code block that never closes hides nothing.
     assert_eq!(
         left_out(
-            "Billing",
             "```\nRefunds are made by hand.",
             "```\nExports go to a file."
         ),
         ["Refunds are made by hand."]
     );
+    // Copied with its list mark and an old source number, it is still the one.
+    assert!(same_sentence("- The fee is $9 [3].", "The fee is $9 [1]."));
+    assert!(!same_sentence(
+        "The fee is $9.",
+        "Refunds are made by hand."
+    ));
 }

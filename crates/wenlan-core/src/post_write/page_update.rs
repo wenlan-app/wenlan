@@ -2238,6 +2238,9 @@ async fn update_page_db_impl(
             if let Some(version) = basis.restored_from {
                 entry["restored_from"] = serde_json::Value::from(version);
             }
+            if !basis.left_out.is_empty() {
+                entry["left_out"] = serde_json::json!(basis.left_out);
+            }
             if let Some((_, ref stats_summary)) = citations {
                 if !stats_summary.is_empty() {
                     entry["citations_summary"] = serde_json::Value::String(stats_summary.clone());

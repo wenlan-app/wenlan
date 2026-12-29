@@ -1618,7 +1618,7 @@ carrying the authority of agreement.
 | `core/steep.rs::basis_work` | `private` | no | no | — | `core/db/page_basis.rs::list_basis_pending` |
 | `core/steep.rs::claim_as` | `private` | yes | no | — | `core/db/steep.rs::list_steep_code_pages` |
 | `core/steep.rs::claim_bases` | `private` | no | no | — | `core/db/page_basis.rs::list_basis_context` |
-| `core/steep.rs::commit` | `pub` | yes | no | — | `core/db/page_basis.rs::list_basis_context` |
+| `core/steep.rs::commit_saying` | `pub` | no | **yes** | `server/steep_routes.rs::handle_steep_commit` | `core/db/page_basis.rs::list_basis_context` |
 | `core/steep.rs::current_bases` | `private` | no | no | — | `core/db/page_basis.rs::list_basis_context` |
 | `core/steep.rs::steep_work` | `private` | no | no | — | `core/db/steep.rs::list_source_check_pages`, `core/db/steep.rs::list_steep_code_pages`, `core/db/steep.rs::list_steep_pages` |
 | `core/steep.rs::waiting_page_ids` | `pub` | no | **yes** | `server/steep_routes.rs::handle_steep_worklist` | `core/db/steep.rs::list_source_check_pages`, `core/db/steep.rs::list_steep_code_pages`, `core/db/steep.rs::list_steep_pages` |
@@ -1844,6 +1844,7 @@ carrying the authority of agreement.
 | `core/source_check.rs::check_sentence_sources` | `pub(crate)` | no | no | — | `core/db/sentence_history.rs::set_page_citations_at_page_version` |
 | `core/source_check.rs::land` | `pub(crate)` | yes | no | — | `core/db/sentence_history.rs::set_page_citations_at_page_version` |
 | `core/source_check.rs::readable_sources` | `private` | no | no | — | `core/db/citation_sources.rs::citation_page_source` |
+| `core/steep.rs::commit` | `pub` | yes | no | — | `core/steep.rs::commit_saying` |
 | `core/steep.rs::list_work` | `pub` | no | **yes** | `server/steep_routes.rs::handle_steep_worklist` | `core/steep.rs::steep_work` |
 | `core/steep_new.rs::attach_new` | `pub` | no | **yes** | `server/steep_new_routes.rs::handle_steep_new_commit_inner` | `core/steep_new.rs::existing_page` |
 | `core/steep_new.rs::claim_new_on` | `pub` | no | **yes** | `server/steep_new_routes.rs::handle_steep_new_claim` | `core/steep_new.rs::existing_page`, `core/steep_new.rs::link_targets` |
@@ -1907,6 +1908,7 @@ carrying the authority of agreement.
 | `server/source_lifecycle_routes.rs::read` | `private` | yes | no | — | `core/db/citation_provenance.rs::source_lifecycle` |
 | `server/steep_new_routes.rs::handle_steep_new_commit_inner` | `private` | no | no | `server/steep_new_routes.rs::handle_steep_new_commit` | `core/onboarding.rs::check_first_page`, `core/steep_new.rs::commit_new` |
 | `server/steep_new_routes.rs::handle_steep_new_list` | `pub` | no | no | — | `core/steep_new.rs::list_new` |
+| `server/steep_routes.rs::handle_steep_commit` | `pub` | no | no | — | `core/steep.rs::commit_saying` |
 | `server/steep_routes.rs::handle_steep_worklist` | `pub` | no | no | — | `core/steep.rs::waiting_page_ids` |
 | `server/team_routes.rs::rename_space` | `pub(crate)` | no | no | `server/spaces_routes.rs::handle_update_space`, `server/team_routes.rs::handle_host_space` | `core/export/knowledge.rs::rewrite_space_files` |
 | `server/team_routes.rs::team_file` | `private` | no | no | — | `server/team_routes.rs::hosted_folder_pages` |
@@ -2151,7 +2153,6 @@ carrying the authority of agreement.
 | `server/steep_new_routes.rs::handle_steep_new_links` | `pub` | no | no | — | `core/steep_new.rs::links_new` |
 | `server/steep_new_routes.rs::handle_steep_new_organize` | `pub` | no | no | — | `core/steep_new.rs::organize_new` |
 | `server/steep_routes.rs::handle_steep_claim` | `pub` | no | no | — | `core/db.rs::get_page` |
-| `server/steep_routes.rs::handle_steep_commit` | `pub` | no | no | — | `core/db.rs::get_page`, `core/steep_new.rs::unused_link_targets` |
 | `server/team_library_routes.rs::build_draft` | `pub(super)` | no | no | `server/team_library_routes.rs::draft` | `core/db.rs::get_page` |
 | `server/team_library_routes.rs::check_originals` | `private` | no | no | `server/team_library_routes.rs::terminal_action` | `core/db.rs::get_page` |
 | `server/team_routes.rs::handle_host_space` | `pub` | no | no | — | `server/team_routes.rs::rename_space` |

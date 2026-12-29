@@ -48,10 +48,11 @@ use std::time::{Duration, Instant};
 
 use wenlan_types::requests::UpdatePageRequest;
 use wenlan_types::steep::{
-    SteepCode, SteepCodeAnswer, SteepCodeCheck, SteepSource, SteepWorkItem, STEEP_ACTION_JUDGE,
-    STEEP_ACTION_RELEASE, STEEP_ACTION_REWRITE, STEEP_ACTION_STILL_ACCURATE, STEEP_PLAN_JUDGE,
-    STEEP_PLAN_NEEDS_YOU, STEEP_PLAN_REVIEW_CARD, STEEP_PLAN_REWRITE, STEEP_REASON_BASIS_CHANGED,
-    STEEP_REASON_CODE_CHANGED, STEEP_REASON_CODE_CHECK, STEEP_REASON_SOURCE_CHECK,
+    SteepCode, SteepCodeAnswer, SteepCodeCheck, SteepLeftOut, SteepSource, SteepWorkItem,
+    STEEP_ACTION_JUDGE, STEEP_ACTION_RELEASE, STEEP_ACTION_REWRITE, STEEP_ACTION_STILL_ACCURATE,
+    STEEP_LEFT_OUT_REASONS, STEEP_PLAN_JUDGE, STEEP_PLAN_NEEDS_YOU, STEEP_PLAN_REVIEW_CARD,
+    STEEP_PLAN_REWRITE, STEEP_REASON_BASIS_CHANGED, STEEP_REASON_CODE_CHANGED,
+    STEEP_REASON_CODE_CHECK, STEEP_REASON_SOURCE_CHECK,
 };
 use wenlan_types::CodeBasisLocator;
 use wenlan_types::SteepBasis;
@@ -861,6 +862,10 @@ async fn claim_as(
              the sources do not contradict word for word.",
         )
     };
+    note.push_str(
+        " A sentence you take off the page, or replace with a new one, goes in left_out with \
+         why; one that stays with a word changed does not.",
+    );
     if !basis_work && !bases.is_empty() {
         note.push_str(
             " This page also relies on the pages in bases: keep what they say; a sentence \
@@ -1597,15 +1602,15 @@ async fn judge(
 /// Sentences named when a rewrite leaves some out.
 const LEFT_OUT_SHOWN: usize = 50;
 
-/// The sentences a rewrite takes off the page with nothing in their place
-/// (UX-HAND-7): an update changes what the news is about, and what it does not
-/// mention stays. A new sentence stands in for an old one only when it shares
-/// a telling word with it, and only for one: otherwise anything added would
-/// hide something lost.
+/// The sentences a rewrite takes off the page without saying why (UX-ASK-8):
+/// an update changes what the news is about, and what it does not mention
+/// stays. A sentence is still there when the new text has it anywhere, as it
+/// was or touched up. For each other one the AI tool gives a reason, which is
+/// returned too and kept with the version.
 ///
 /// Not counted: a heading, a diagram or code, a sentence of the person's,
-/// which stays anyway, and, when a source is gone, one that rests on nothing that
-/// is left. A page written again for its code may lose what the code no longer
+/// which stays anyway, and, when a source is gone, one that cites only what is
+/// gone. A page written again for its code may lose what the code no longer
 /// has, a page made from files alone follows them whole, and what becomes of a
 /// locked one is a card the person reads.
 async fn sentences_left_out(
@@ -1613,53 +1618,60 @@ async fn sentences_left_out(
     page: &crate::pages::Page,
     body: &str,
     snapshot: &Snapshot,
-) -> Result<Vec<String>, WenlanError> {
+    said: &[SteepLeftOut],
+) -> Result<(Vec<String>, Vec<SteepLeftOut>), WenlanError> {
+    let (mut silent, mut explained) = (Vec::new(), Vec::new());
     if page.review_required
         || is_code_work(&snapshot.stale_reason)
         || crate::page_catch_up::only_files(db, page).await?
     {
-        return Ok(Vec::new());
+        return Ok((silent, explained));
     }
-    let left_out = crate::authorship::left_out(&page.title, &page.content, body);
+    let left_out = crate::authorship::left_out(&page.content, body);
     if left_out.is_empty() {
-        return Ok(left_out);
+        return Ok((silent, explained));
     }
     let sentences = crate::sentences::page_sentences(db, &page.id).await?;
     let source_gone = snapshot.stale_reason == "source_removed";
-    // Wenlan's own sweep of deleted sources clears the page's citations with
-    // them; then the words say what rests on a source that is left.
-    let cited = sentences
-        .sentences
-        .iter()
-        .flat_map(|sentence| &sentence.citations)
-        .any(|cite| !cite.locator.is_empty());
     let norm = crate::authorship::normalize_sentence;
-    Ok(left_out
-        .into_iter()
-        .filter(|text| {
-            let known = sentences
-                .sentences
+    let mut said: Vec<&SteepLeftOut> = said.iter().collect();
+    for text in left_out {
+        let known = sentences
+            .sentences
+            .iter()
+            .find(|sentence| norm(&sentence.text) == norm(&text));
+        if known.is_some_and(|sentence| sentence.protected) {
+            continue;
+        }
+        let same = |one: &&SteepLeftOut| crate::authorship::same_sentence(&one.sentence, &text);
+        if let Some(at) = said.iter().position(same) {
+            explained.push(SteepLeftOut {
+                why: said.remove(at).why.clone(),
+                sentence: text,
+            });
+            continue;
+        }
+        // Wenlan's own sweep of deleted sources clears the page's citations
+        // with them; then nothing says what rested on the source, and the
+        // tool does.
+        let cited_only_what_is_gone = known.is_some_and(|sentence| {
+            sentence
+                .citations
                 .iter()
-                .find(|sentence| norm(&sentence.text) == norm(text));
-            let rests_on = |(id, source): &(String, String)| {
-                if cited {
-                    known.is_some_and(|sentence| {
-                        sentence.citations.iter().any(|cite| *id == cite.locator)
-                    })
-                } else {
-                    crate::faithfulness::overlap_fraction(&norm(text), source) >= 0.5
-                }
-            };
-            !known.is_some_and(|sentence| sentence.protected)
-                && (!source_gone || snapshot.sources.iter().any(rests_on))
-        })
-        .collect())
+                .any(|cite| !cite.locator.is_empty())
+                && !sentence
+                    .citations
+                    .iter()
+                    .any(|cite| snapshot.sources.iter().any(|(id, _)| *id == cite.locator))
+        });
+        if !(source_gone && cited_only_what_is_gone) {
+            silent.push(text);
+        }
+    }
+    Ok((silent, explained))
 }
 
-/// Settle a claimed note: write the rewrite, stage it as a revision card,
-/// record that the note still holds, land judgements about its changed code,
-/// or give it back. `agent` is the tool committing, named on the page's
-/// history and on a revision card.
+/// [`commit_saying`] for a commit that takes no sentence off the page.
 #[allow(clippy::too_many_arguments)]
 pub async fn commit(
     db: &MemoryDB,
@@ -1667,6 +1679,34 @@ pub async fn commit(
     action: &str,
     content: Option<&str>,
     answers: &[SteepCodeAnswer],
+    knowledge_path: Option<&std::path::Path>,
+    agent: Option<&str>,
+) -> Result<SteepCommit, SteepError> {
+    commit_saying(
+        db,
+        token,
+        action,
+        content,
+        answers,
+        &[],
+        knowledge_path,
+        agent,
+    )
+    .await
+}
+
+/// Settle a claimed note: write the rewrite, stage it as a revision card,
+/// record that the note still holds, land judgements about its changed code,
+/// or give it back. `agent` is the tool committing, named on the page's
+/// history and on a revision card; `left_out` says why sentences go.
+#[allow(clippy::too_many_arguments)]
+pub async fn commit_saying(
+    db: &MemoryDB,
+    token: &str,
+    action: &str,
+    content: Option<&str>,
+    answers: &[SteepCodeAnswer],
+    left_out: &[SteepLeftOut],
     knowledge_path: Option<&std::path::Path>,
     agent: Option<&str>,
 ) -> Result<SteepCommit, SteepError> {
@@ -1997,24 +2037,36 @@ pub async fn commit(
             stats.summary()
         )));
     }
-    let left_out = match &page {
-        Some(page) => sentences_left_out(db, page, &body, &snapshot).await?,
-        None => Vec::new(),
+    if let Some(one) = left_out
+        .iter()
+        .find(|one| !STEEP_LEFT_OUT_REASONS.contains(&one.why.as_str()))
+    {
+        return Err(SteepError::Invalid(format!(
+            "the rewrite was not saved: \"{}\" is not a reason. For each sentence in left_out, \
+             why is one of {}; then commit again with the same token",
+            one.why,
+            STEEP_LEFT_OUT_REASONS.join(", ")
+        )));
+    }
+    let (silent, left_out) = match &page {
+        Some(page) => sentences_left_out(db, page, &body, &snapshot, left_out).await?,
+        None => Default::default(),
     };
-    if !left_out.is_empty() {
-        let shown: Vec<String> = left_out
+    if !silent.is_empty() {
+        let shown: Vec<String> = silent
             .iter()
             .take(LEFT_OUT_SHOWN)
             // The numbers may be another claim's: a removed source shifts them.
             .map(|sentence| format!("- {}", automatic::drop_markers(sentence)))
             .collect();
         return Err(SteepError::Invalid(format!(
-            "the rewrite was not saved: it leaves out {} sentence(s) the page has and says \
-             nothing in their place. Put each back word for word, or, where a source now says \
-             otherwise, keep its wording and change only what is no longer so; cite each \
-             with this claim's numbers. Then commit once more with the same token, and release the page if that is refused too{}:\n{}",
-            left_out.len(),
-            if left_out.len() > shown.len() {
+            "the rewrite was not saved: {} sentence(s) of the page are gone and you did not say \
+             why. Put each back word for word, citing this claim's numbers, or list it in \
+             left_out with why: {}. Then commit once more with the same token, and release the \
+             page if that is refused too{}:\n{}",
+            silent.len(),
+            STEEP_LEFT_OUT_REASONS.join(", "),
+            if silent.len() > shown.len() {
                 format!(". The first {}", shown.len())
             } else {
                 String::new()
@@ -2073,6 +2125,7 @@ pub async fn commit(
             numbered: numbered.len(),
             attached: snapshot.attached_links.clone(),
         }),
+        left_out,
     )
     .await;
     release();

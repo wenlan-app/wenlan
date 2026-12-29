@@ -90,12 +90,16 @@ async fn the_claim_shows_the_base_before_and_now_and_the_rewrite_confirms_it() {
     assert_eq!(claim.bases[0].before.as_deref(), Some(LEAD_V1));
 
     // A sentence taken from the base page carries no [n].
-    let done = commit(
+    let done = commit_saying(
         &db,
         claim.token.as_deref().unwrap(),
         STEEP_ACTION_REWRITE,
         Some(CITER_V2),
         &[],
+        &[wenlan_types::steep::SteepLeftOut {
+            sentence: CITER_V1.to_string(),
+            why: "no_longer_true".to_string(),
+        }],
         None,
         Some("claude-code"),
     )

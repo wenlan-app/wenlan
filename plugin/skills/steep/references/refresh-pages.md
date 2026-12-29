@@ -62,9 +62,12 @@ them. Preserve a Mermaid diagram unless its content changed; fix invalid
 diagrams reported in `warnings`. A page that follows other pages keeps
 what they say; a locked one gets `plan="review_card"`.
 
-Commit with `steep(action="commit", token=..., content=...)`. A citation
-refusal may be fixed and retried once with the same token; otherwise release
-it. On a version conflict, reclaim once and redo the judgment. A `review_card`
+Commit with `steep(action="commit", token=..., content=..., left_out=[...])`.
+`left_out` names each sentence you take off the page or replace with a new one,
+as the page has it, and `why`: `no_longer_true`, `said_elsewhere`, `repeated` or
+`source_gone`. A sentence that stays with a word changed isn't one of them.
+A refusal for citations, and one for sentences left out unsaid, may each be fixed
+and retried once with the same token; otherwise release it. On a version conflict, reclaim once and redo the judgment. A `review_card`
 result means the saved page did not change; report it as pending. `warnings`
 names any sentence of the person's that the page kept. Report what the answer
 says was saved; don't read the page again. Do not bypass a review lock or the

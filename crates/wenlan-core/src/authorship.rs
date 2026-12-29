@@ -578,34 +578,6 @@ pub fn sentence_changes(before: &str, after: &str) -> Vec<SentenceChange> {
     out
 }
 
-/// Characters of a Chinese pair that says nothing about what a sentence is
-/// about.
-const CJK_COMMON: &str = "我你他她它們们的了是在可以也都就這这那和與与及但";
-
-/// The words two sentences at the same place must share one of for the new one
-/// to stand in for the old one: not a common word, a bare number, a word of
-/// the page's title, or one that three of its sentences use. A short fact
-/// ("CEO: Ana") has too few words to choose from, so any of them counts.
-fn telling_words(
-    sentence: &str,
-    title: &HashSet<String>,
-    page: &[HashSet<String>],
-) -> HashSet<String> {
-    let all = crate::post_ingest::overlap_terms(sentence);
-    if all.len() <= 2 {
-        return all;
-    }
-    all.into_iter()
-        .filter(|word| {
-            !crate::tags::STOP_WORDS.contains(&word.as_str())
-                && !word.chars().all(char::is_numeric)
-                && !word.chars().any(|c| CJK_COMMON.contains(c))
-                && !title.contains(word)
-                && page.iter().filter(|other| other.contains(word)).count() < 3
-        })
-        .collect()
-}
-
 /// `body` without its headings and its code blocks, diagrams among them. A
 /// block that never closes is text.
 fn prose_of(body: &str) -> String {
@@ -635,58 +607,38 @@ fn prose_of(body: &str) -> String {
     prose
 }
 
-/// The sentences of `before`, the page called `title`, that `after` has
-/// nowhere and says nothing in place of. A new sentence counts in place of one
-/// old sentence: a touch-up of it anywhere, or, at the same place, one that
-/// shares a telling word with it.
-pub(crate) fn left_out(title: &str, before: &str, after: &str) -> Vec<String> {
-    let (old, new) = (
-        sentence_units(&prose_of(before)),
-        sentence_units(&prose_of(after)),
-    );
-    let old_norms: Vec<&str> = old.iter().map(|u| u.norm.as_str()).collect();
-    let new_norms: Vec<&str> = new.iter().map(|u| u.norm.as_str()).collect();
-    // What did not stay where it was, with the stretch between two sentences
-    // that did.
-    let (mut gone, mut added, mut place) = (Vec::new(), Vec::new(), 0);
-    for op in align(&old_norms, &new_norms) {
-        match op {
-            AlignOp::Equal(..) => place += 1,
-            AlignOp::Replace(o, n) => {
-                gone.push((o, place));
-                added.push((n, place));
-            }
-            AlignOp::Delete(o) => gone.push((o, place)),
-            AlignOp::Insert(n) => added.push((n, place)),
-        }
-    }
-    // Moved, or said twice before and once now.
-    gone.retain(|&(o, _)| !new_norms.contains(&old_norms[o]));
-    added.retain(|&(n, _)| !old_norms.contains(&new_norms[n]));
-    let title = crate::post_ingest::overlap_terms(title);
-    let page: Vec<_> = old_norms
-        .iter()
-        .map(|norm| crate::post_ingest::overlap_terms(norm))
-        .collect();
-    let mut take = |stands_in: &dyn Fn((usize, usize), (usize, usize)) -> bool| {
-        gone.retain(
-            |&old| match added.iter().position(|&new| stands_in(old, new)) {
-                Some(at) => {
-                    added.remove(at);
-                    false
-                }
-                None => true,
-            },
-        );
+/// The sentences of `before` that are nowhere in `after`, as they were or
+/// touched up. One touched up sentence stands for one old sentence, so a near
+/// twin does not hide another one's loss.
+pub(crate) fn left_out(before: &str, after: &str) -> Vec<String> {
+    let norms = |body: &str| -> Vec<(String, String)> {
+        sentence_units(&prose_of(body))
+            .into_iter()
+            .map(|unit| (unit.norm, unit.text))
+            .collect()
     };
-    // The surest first, so a near twin does not take another one's place.
-    take(&|(o, _), (n, _)| similar(old_norms[o], new_norms[n]));
-    take(&|(o, at), (n, there)| {
-        at == there
-            && !telling_words(old_norms[o], &title, &page)
-                .is_disjoint(&crate::post_ingest::overlap_terms(new_norms[n]))
-    });
-    gone.into_iter().map(|(o, _)| old[o].text.clone()).collect()
+    let (mut gone, mut added) = (norms(before), norms(after));
+    let kept: HashSet<String> = added.iter().map(|(norm, _)| norm.clone()).collect();
+    added.retain(|(norm, _)| !gone.iter().any(|(old, _)| old == norm));
+    gone.retain(|(norm, _)| !kept.contains(norm));
+    gone.retain(
+        |(old, _)| match added.iter().position(|(new, _)| similar(old, new)) {
+            Some(at) => {
+                added.remove(at);
+                false
+            }
+            None => true,
+        },
+    );
+    gone.into_iter().map(|(_, text)| text).collect()
+}
+
+/// Whether `quoted` is `sentence`, give or take how it was copied: its list
+/// mark, its source numbers, a word or two.
+pub(crate) fn same_sentence(quoted: &str, sentence: &str) -> bool {
+    let norm = |text: &str| normalize_sentence(text.trim_start_matches(['-', '*', '>', ' ']));
+    let (quoted, sentence) = (norm(quoted), norm(sentence));
+    quoted == sentence || similar(&quoted, &sentence)
 }
 
 /// Replay `versions` (oldest first) into the authorship of the last one.

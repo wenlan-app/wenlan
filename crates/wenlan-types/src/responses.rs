@@ -1865,6 +1865,10 @@ pub struct PageChangelogEntry {
     /// The earlier version this one put back ("restored version N").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restored_from: Option<i64>,
+    /// The sentences an AI tool took off the page in this version, each with
+    /// its reason (UX-ASK-8).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<crate::steep::SteepLeftOut>,
 }
 
 impl PageChangelogEntry {
@@ -1986,6 +1990,10 @@ pub struct PageHistoryItem {
     /// For an edit that put an earlier version back: that version.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restored_from: Option<i64>,
+    /// The sentences an AI tool took off the page in this version, each with
+    /// its reason (UX-ASK-8).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<crate::steep::SteepLeftOut>,
     /// For the person's saves listed as one change (UX-HIST-3): the first
     /// version of the run. `version` is its last; every version in between is
     /// still stored. None for an entry that is a single version.

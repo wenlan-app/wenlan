@@ -201,6 +201,25 @@ pub struct SteepCodeAnswer {
     pub answer: String,
 }
 
+/// Why a rewrite takes a sentence off the page: a source says otherwise now,
+/// another sentence of the page says it, the page said it twice, or only a
+/// source that is gone said it.
+pub const STEEP_LEFT_OUT_REASONS: [&str; 4] = [
+    "no_longer_true",
+    "said_elsewhere",
+    "repeated",
+    "source_gone",
+];
+
+/// One sentence a rewrite takes off the page, and why (UX-ASK-8).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SteepLeftOut {
+    /// The sentence as the page has it.
+    pub sentence: String,
+    /// One of [`STEEP_LEFT_OUT_REASONS`].
+    pub why: String,
+}
+
 /// `POST /api/steep/commit`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SteepCommitRequest {
@@ -213,6 +232,9 @@ pub struct SteepCommitRequest {
     /// For `judge`: the answer to each check, by its `n`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub answers: Vec<SteepCodeAnswer>,
+    /// For `rewrite`: each sentence of the page the new body no longer has.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<SteepLeftOut>,
 }
 
 /// What a commit did.
@@ -293,6 +315,7 @@ mod tests {
         assert_eq!(req.action, STEEP_ACTION_RELEASE);
         assert_eq!(req.content, None);
         assert!(req.answers.is_empty());
+        assert!(req.left_out.is_empty());
     }
 
     #[test]

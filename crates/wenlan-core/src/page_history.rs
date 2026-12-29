@@ -111,6 +111,7 @@ pub fn fold_version_changes(
             .into_iter()
             .map(|save| PageHistoryItem {
                 restored_from: restored.get(&(page_id.clone(), save.version)).copied(),
+                left_out: Vec::new(),
                 kind: kind_of_edit(&save.edited_by),
                 at: save.at,
                 version: Some(save.version),
@@ -314,6 +315,11 @@ async fn build_page_history_inner(
             source: None,
             person_asked: entry.person_asked.clone(),
             restored_from: entry.restored_from,
+            left_out: if shared_scope.is_some() {
+                Vec::new()
+            } else {
+                entry.left_out.clone()
+            },
             first_version: None,
         })
         .collect();
@@ -365,6 +371,7 @@ async fn build_page_history_inner(
             },
             person_asked: None,
             restored_from: None,
+            left_out: Vec::new(),
             first_version: None,
         });
     }
@@ -425,6 +432,7 @@ async fn build_page_history_inner(
             changed_sentences: None,
             person_asked: None,
             restored_from: None,
+            left_out: Vec::new(),
             first_version: None,
         });
     }
@@ -477,6 +485,7 @@ async fn build_page_history_inner(
                 changed_sentences: None,
                 person_asked: None,
                 restored_from: None,
+                left_out: Vec::new(),
                 first_version: None,
             });
         }

@@ -167,19 +167,59 @@ async fn ux_ask_8_an_update_may_not_leave_out_a_sentence() {
     .unwrap_err();
     let said = error.to_string();
     assert!(matches!(error, SteepError::Invalid(_)), "{said}");
-    assert!(said.contains("leaves out 1 sentence"), "{said}");
+    assert!(
+        said.contains("1 sentence(s) of the page are gone"),
+        "{said}"
+    );
     assert!(said.ends_with(&format!("\n- {aside}")), "{said}");
     assert!(page(&db, "page_t").await.content.contains(aside));
 
-    // Moved, and with a sentence that says what is so now, it lands with the
-    // same token.
-    let now = BODY_AB.replace(
-        "Nightly backups copy the SQLite file to iCloud Drive [2].",
-        "Backups of the SQLite file go to iCloud Drive [2].",
+    // With a reason that is none, no; with one, it lands with the same token,
+    // and the page's history keeps what went and why.
+    let now = format!("{BODY_AB} The app writes no other files [1].");
+    let with = |why: &str| {
+        [SteepLeftOut {
+            sentence: format!("- {aside}"),
+            why: why.to_string(),
+        }]
+    };
+    let said = commit_saying(
+        &db,
+        &token,
+        STEEP_ACTION_REWRITE,
+        Some(&now),
+        &[],
+        &with("shorter"),
+        None,
+        None,
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(said.contains("\"shorter\" is not a reason"), "{said}");
+    let done = commit_saying(
+        &db,
+        &token,
+        STEEP_ACTION_REWRITE,
+        Some(&now),
+        &[],
+        &with("no_longer_true"),
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let history = wenlan_types::responses::PageChangelogEntry::parse_changelog(
+        &db.get_page_changelog("page_t").await.unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        history.last().unwrap().left_out,
+        [SteepLeftOut {
+            sentence: aside.to_string(),
+            why: "no_longer_true".to_string(),
+        }]
     );
-    let done = rewrite(&db, &token, &format!("{aside}\n\n{now}"))
-        .await
-        .unwrap();
     assert_eq!(done.outcome, "written");
 }
 
@@ -207,35 +247,15 @@ async fn ux_ask_8_only_what_a_gone_source_said_may_go_with_it() {
         .await
         .unwrap_err()
         .to_string();
-    assert!(error.contains("leaves out 1 sentence"), "{error}");
+    assert!(
+        error.contains("1 sentence(s) of the page are gone"),
+        "{error}"
+    );
     // Without its number: this claim may count its sources anew.
     assert!(
         error.ends_with("\n- One SQLite file holds every invoice of the .env app."),
         "{error}"
     );
-    assert_eq!(
-        commit(&db, &token, STEEP_ACTION_RELEASE, None, &[], None, None)
-            .await
-            .unwrap()
-            .outcome,
-        "released"
-    );
-    // Wenlan's own sweep clears the citations; what is left still counts.
-    db.test_primary_session()
-        .await
-        .execute("UPDATE pages SET citations = NULL WHERE id = 'page_t'", ())
-        .await
-        .unwrap();
-    let token = super::claim(&db, "page_t", &ReadScope::Global, None)
-        .await
-        .unwrap()
-        .token
-        .unwrap();
-    let error = rewrite(&db, &token, &format!("{BODY_A} {other}"))
-        .await
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("leaves out 1 sentence"), "{error}");
     let kept = format!("{BODY_A} {kept}");
     let done = rewrite(&db, &token, &kept).await.unwrap();
     assert_eq!(done.outcome, "written");
@@ -840,9 +860,21 @@ async fn ux_who_2_a_two_source_page_waits_only_when_the_person_wrote_it() {
         assert_eq!(item.human_owned, theirs, "{id}");
 
         let claim = claim(&db, id, &ReadScope::Global, None).await.unwrap();
-        let done = rewrite(&db, claim.token.as_deref().unwrap(), BODY_AB)
-            .await
-            .unwrap();
+        let done = commit_saying(
+            &db,
+            claim.token.as_deref().unwrap(),
+            STEEP_ACTION_REWRITE,
+            Some(BODY_AB),
+            &[],
+            &[SteepLeftOut {
+                sentence: "Tally stores invoices.".into(),
+                why: "said_elsewhere".into(),
+            }],
+            None,
+            None,
+        )
+        .await
+        .unwrap();
         let after = page(&db, id).await;
         if theirs {
             assert_eq!(claim.plan, STEEP_PLAN_REVIEW_CARD);
