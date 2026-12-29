@@ -915,7 +915,7 @@ pub(super) fn suggest_on(
                     outcome,
                     super::personal_rules::applied::AiPlanOutcome::Applied { .. }
                 );
-                let mut said = outcome.told_with_undo();
+                let said = outcome.told_with_undo();
                 if applied && waiting.is_some() {
                     // The record keeps following the one that still waits.
                     return Ok(WebSuggestResponse {
@@ -927,11 +927,6 @@ pub(super) fn suggest_on(
                         duplicate: false,
                         told: Some(said),
                     });
-                }
-                if !applied
-                    && (super::personal_rules::drop_older(setup, &plan.id)? || waiting.is_some())
-                {
-                    said = format!("{said} {}", super::personal_rules::REPLACED_OLDER);
                 }
                 told = Some(said);
                 (
@@ -1011,6 +1006,17 @@ pub(super) fn suggest_on(
             tracing::warn!(%undo, "[rules] could not withdraw an unrecorded web suggestion");
         }
         return Err(error);
+    }
+    // Only once this one is on record: until then the older one must stay.
+    if !applied && !key.starts_with(SKILL_KEY_PREFIX) {
+        let dropped = super::personal_rules::drop_older(setup, &card_id).unwrap_or_else(|error| {
+            tracing::warn!(%error, "[rules] could not withdraw a replaced web suggestion");
+            false
+        });
+        if dropped || waiting.is_some() {
+            told.get_or_insert_with(String::new)
+                .push_str(&format!(" {}", super::personal_rules::REPLACED_OLDER));
+        }
     }
     if let Some(older) = waiting.filter(|older| *older != card_id) {
         if let Err(error) = discard(setup, &older) {

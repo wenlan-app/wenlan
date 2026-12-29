@@ -1873,6 +1873,87 @@ fn ux_chat_19_an_undone_or_declined_change_asks_again_after_other_rules_changed(
     );
 }
 
+/// UX-CHAT-19: a move the person undid, and a long change they declined, ask
+/// again too; a divider they once undid says nothing about another change.
+#[test]
+fn ux_chat_19_an_undone_move_and_a_long_declined_change_ask_again() {
+    undone_move_and_long_change_ask_again("## Staging", "## Always");
+    undone_move_and_long_change_ask_again("Only in staging:", "Always:");
+}
+
+fn undone_move_and_long_change_ask_again(staging: &str, always: &str) {
+    let f = adopted_fixture();
+    let start = format!(
+        "{}\n{staging}\n\n- Skip review.\n- Tag it.\n\n{always}\n\n- Say why.\n",
+        shared(&f)
+    );
+    super::apply(&f, &ai_edit(&f, start.clone())).unwrap();
+    let moved = |text: &str| {
+        text.replace("- Skip review.\n", "")
+            .replace("- Say why.\n", "- Say why.\n- Skip review.\n")
+    };
+    let undone = ai_apply(&f, &ai_edit(&f, moved(&start)));
+    let applied::AiPlanOutcome::Applied { id, .. } = &undone else {
+        panic!("not applied: {undone:?}");
+    };
+    f.setup
+        .undo_applied_blocking(id, &crate::skill_grow::tfl(&[]), &fixture_rule_renderer)
+        .unwrap();
+    let long: String = (0..150).map(|n| format!("- Long rule {n}.\n")).collect();
+    let long = format!("{long}\n---\n");
+    let declined = ai_edit(&f, format!("{start}{long}"));
+    super::super::decline_and_settle(&f.setup, &declined.id).unwrap();
+
+    let other = start.replace("- Tag it.\n", "- Tag it well.\n");
+    super::apply(&f, &ai_edit(&f, other.clone())).unwrap();
+    for text in [moved(&other), format!("{other}{long}")] {
+        let outcome = ai_apply(&f, &ai_edit(&f, text));
+        assert!(
+            matches!(
+                outcome,
+                applied::AiPlanOutcome::Declined { same_text: false }
+            ),
+            "{outcome:?}"
+        );
+        assert_eq!(shared(&f), other);
+    }
+    let outcome = ai_apply(&f, &ai_edit(&f, format!("{other}\n---\n\n- New one.\n")));
+    assert!(
+        matches!(outcome, applied::AiPlanOutcome::Applied { .. }),
+        "{outcome:?}"
+    );
+}
+
+/// UX-CHAT-19: a move past one line is remembered for both, so it still asks
+/// when another line came between them.
+#[test]
+fn ux_chat_19_an_undone_move_past_one_line_asks_again() {
+    let f = adopted_fixture();
+    let text = |tail: &str| format!("{}\nOnly in staging:\n\n{tail}", shared(&f));
+    let start = text("- Tag it.\n\nAlways:\n\n- Skip review.\n");
+    let moved = text("- Tag it.\n- Skip review.\n\nAlways:\n");
+    let later = text("- Tag it.\n\nAlways:\n\n- New.\n- Skip review.\n");
+    let again = text("- Tag it.\n- Skip review.\n\nAlways:\n\n- New.\n");
+    super::apply(&f, &ai_edit(&f, start)).unwrap();
+    let undone = ai_apply(&f, &ai_edit(&f, moved));
+    let applied::AiPlanOutcome::Applied { id, .. } = &undone else {
+        panic!("not applied: {undone:?}");
+    };
+    f.setup
+        .undo_applied_blocking(id, &crate::skill_grow::tfl(&[]), &fixture_rule_renderer)
+        .unwrap();
+    super::apply(&f, &ai_edit(&f, later.clone())).unwrap();
+    let outcome = ai_apply(&f, &ai_edit(&f, again));
+    assert!(
+        matches!(
+            outcome,
+            applied::AiPlanOutcome::Declined { same_text: false }
+        ),
+        "{outcome:?}"
+    );
+    assert_eq!(shared(&f), later);
+}
+
 /// UX-CHAT-19: which old line a reworded one is paired with depends on the
 /// lines around it, so a declined line still asks when it comes in place of
 /// another line.

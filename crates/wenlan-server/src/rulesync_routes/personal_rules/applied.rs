@@ -1031,15 +1031,13 @@ pub(super) fn ai_change_hash(plan: &PersonalRulePlan) -> String {
     hex::encode(digest.finalize())[..16].to_owned()
 }
 
-/// The most changed lines remembered one by one. A bigger change is
-/// remembered as a whole, so what the person turned down stays a short list.
-const MOST_LINES_REMEMBERED: usize = 100;
-
-/// Each line a plan puts in or takes out, one hash each, so a line the
+/// Each line a plan puts in, takes out or moves, one
+/// hash each, so a line the
 /// person undid or declined asks again whatever else changed in the rules
 /// since, or comes with it (the whole text no longer reads the same then).
 /// A reworded line counts as one out and one in: which old line a new one is
-/// paired with depends on the lines around them.
+/// paired with depends on the lines around them. A line without words (a
+/// divider, a code fence) says nothing about which change it was.
 fn ai_line_hashes(plan: &PersonalRulePlan) -> BTreeSet<String> {
     let mut hashes = BTreeSet::new();
     for change in &plan.changes {
@@ -1047,26 +1045,60 @@ fn ai_line_hashes(plan: &PersonalRulePlan) -> BTreeSet<String> {
         let (was, now): (Vec<_>, Vec<_>) = diff.replaced.iter().cloned().unzip();
         let put_in = diff.added.iter().chain(&now).map(|line| ('+', line));
         let taken_out = diff.removed.iter().chain(&was).map(|line| ('-', line));
-        for (way, line) in put_in.chain(taken_out) {
-            let mut digest = Sha256::new();
-            digest.update(format!("{:?}", (&change.layer, way, line.trim())));
-            hashes.insert(hex::encode(digest.finalize())[..16].to_owned());
+        let moved = reordered(&change.before, &change.after);
+        let moved = moved.iter().map(|line| ('~', line));
+        for (way, line) in put_in.chain(taken_out).chain(moved) {
+            if line.chars().any(char::is_alphanumeric) {
+                hashes.insert(short_hash(&(&change.layer, way, line.trim())));
+            }
         }
     }
     hashes
 }
 
-/// What is remembered of an AI tool's change the person undid or declined.
-fn ai_memories_kept(plan: &PersonalRulePlan) -> Vec<String> {
-    let mut memories = ai_memories(plan);
-    if memories.len() > MOST_LINES_REMEMBERED + 1 {
-        memories.truncate(1);
+/// The lines both texts have whose order against another such line changed.
+/// Which of two lines "moved" past the other can't be told, so it is both.
+fn reordered(before: &str, after: &str) -> Vec<String> {
+    let lines = |text: &str| -> Vec<String> {
+        let lines = text.lines().map(|line| line.trim().to_owned());
+        lines.filter(|line| !line.is_empty()).collect()
+    };
+    let mut places: BTreeMap<String, std::collections::VecDeque<usize>> = BTreeMap::new();
+    for (at, line) in lines(after).into_iter().enumerate() {
+        places.entry(line).or_default().push_back(at);
     }
-    memories
+    let kept: Vec<(String, usize)> = lines(before)
+        .into_iter()
+        .filter_map(|line| {
+            let at = places.get_mut(&line)?.pop_front()?;
+            Some((line, at))
+        })
+        .collect();
+    let mut out: BTreeSet<&String> = BTreeSet::new();
+    let mut furthest = 0;
+    for (line, at) in &kept {
+        if *at < furthest {
+            out.insert(line);
+        }
+        furthest = furthest.max(*at);
+    }
+    let mut nearest = usize::MAX;
+    for (line, at) in kept.iter().rev() {
+        if *at > nearest {
+            out.insert(line);
+        }
+        nearest = nearest.min(*at);
+    }
+    out.into_iter().cloned().collect()
 }
 
-/// The whole text a change leaves, then each line it touches: what a new
-/// change is checked against, however big it is.
+fn short_hash(of: &impl std::fmt::Debug) -> String {
+    hex::encode(Sha256::digest(format!("{of:?}")))[..16].to_owned()
+}
+
+/// The whole text a change leaves, then each line it touches: what is kept of
+/// a change the person undid or declined, and what a new one is checked
+/// against.
 fn ai_memories(plan: &PersonalRulePlan) -> Vec<String> {
     std::iter::once(ai_change_hash(plan))
         .chain(ai_line_hashes(plan))
@@ -1084,7 +1116,9 @@ pub(super) fn remember_undone(
     undone: &mut BTreeSet<String>,
     new: impl IntoIterator<Item = String>,
 ) {
-    let new: BTreeSet<String> = new.into_iter().collect();
+    // The whole text comes first, so a change of many thousand lines still
+    // fits, remembered by it.
+    let new: BTreeSet<String> = new.into_iter().take(MOST_REMEMBERED / 3).collect();
     let mut over = undone.union(&new).count().saturating_sub(MOST_REMEMBERED);
     undone.retain(|entry| {
         let goes =
@@ -1252,7 +1286,7 @@ impl Setup {
         let _lock = self.lock()?;
         let mut manifest = self.load_if_present()?.unwrap_or_else(empty_manifest);
         let known = manifest.auto_undone.clone();
-        remember_undone(&mut manifest.auto_undone, ai_memories_kept(plan));
+        remember_undone(&mut manifest.auto_undone, ai_memories(plan));
         if manifest.auto_undone != known {
             self.save(&manifest)?;
         }
