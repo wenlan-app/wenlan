@@ -3746,7 +3746,7 @@ impl<'a> From<&'a wenlan_types::SearchResult> for RecallHit<'a> {
             source_agent: hit.source_agent.as_deref(),
             saved_from: None,
             confidence: hit.confidence,
-            // A fact or decision waits for nobody's yes, and "false" on it made
+            // A newly saved fact or decision waits for nobody's yes; "false" made
             // answers tell the person to go and check it (UX-CHAT-36).
             confirmed: hit.confirmed.filter(|confirmed| {
                 *confirmed

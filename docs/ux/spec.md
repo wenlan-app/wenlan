@@ -1809,8 +1809,9 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   not show who said it. Text written for others or kept (a mail, a page, code, a
   memory) never carries it. What was saved on the web is credited to "an AI tool on
   the web": Wenlan does not keep which app it was, so one web app gets no credit for
-  what another one saved. A saved fact or decision is not called unconfirmed: it
-  waits for nobody's yes, and the mark made answers send the person off to check it.
+  what another one saved. A newly saved fact or decision is not called
+  unconfirmed: it waits for nobody's yes, and the mark made answers send the person
+  off to check it.
   Check: save a price from Claude Code, ask for it in Codex and in a web AI tool:
   the answer has the credit once, inside the sentence. Ask it in Claude Code, and
   ask something that needs no memory: no credit. Tests
