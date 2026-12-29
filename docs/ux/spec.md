@@ -839,7 +839,9 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   not go through, a notice stays in view above the text, says why, and saving
   is tried again; it goes away once the text is saved. When the page changed
   elsewhere, "Save mine" keeps your text and the other version stays in the
-  page's history. Tests: `pageAutosave.test.ts`, `PageDetail.test.tsx`.
+  page's history. When you and an AI tool changed different paragraphs, both
+  changes stay without a question; the same paragraph still asks (proposed by
+  an agent, 2026-12-29, not yet settled by the maintainer). Tests: `pageAutosave.test.ts`, `PageDetail.test.tsx`.
 - **UX-SAVE-3** `shipped` When a name typed in a page's title field is
   refused, it says why and keeps the cursor there, with what you typed;
   Escape puts the old name back. A name changed in the page's own first
