@@ -1191,6 +1191,7 @@ fn undo_refuses_when_a_line_became_the_persons_after_the_read() {
     // The read saw the line as Wenlan's: nothing expected to stay.
     let stale = applied::AutoUpdate {
         by_wenlan: false,
+        from_library: false,
         record: None,
         undo: Some(change.id.clone()),
         undo_kept: BTreeSet::new(),
@@ -2123,7 +2124,7 @@ fn ux_chat_19_a_rule_kept_to_one_tool_never_reaches_more_unasked() {
     // When only that changes, the AI tool can ask about it, also for a list.
     let widened = before.replace("Only: codexcli\n", "");
     let plan = edit(&widened);
-    let listed = super::super::ai_tool::relayable_plans(&f.setup).unwrap();
+    let listed = super::super::ai_tool::relayable_plans(&f.setup, false).unwrap();
     assert!(listed.iter().any(|one| one.id == plan.id), "{listed:?}");
 
     // Its text still changes with no question, and so does keeping it to

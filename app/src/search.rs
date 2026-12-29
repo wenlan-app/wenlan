@@ -3891,7 +3891,7 @@ pub async fn stop_sharing_library(
     state: tauri::State<'_, State>,
 ) -> Result<responses::SuccessResponse, String> {
     let client = daemon_client(&state).await;
-    client.delete_path("/api/library/shared").await
+    client.delete_path_as_person("/api/library/shared").await
 }
 
 /// Makes one of the library's computers the main one.
@@ -5518,6 +5518,27 @@ pub async fn reorder_space(
     let req = requests::ReorderSpaceRequest { name, new_order };
     let _resp: responses::SuccessResponse = client.post_json("/api/spaces/reorder", &req).await?;
     Ok(())
+}
+
+#[tauri::command]
+pub async fn get_sidebar_order(
+    state: tauri::State<'_, State>,
+) -> Result<wenlan_types::sidebar_order::SidebarOrder, String> {
+    daemon_client(&state)
+        .await
+        .get_json("/api/sidebar/order")
+        .await
+}
+
+#[tauri::command]
+pub async fn set_sidebar_order(
+    state: tauri::State<'_, State>,
+    order: wenlan_types::sidebar_order::SidebarOrder,
+) -> Result<wenlan_types::sidebar_order::SidebarOrder, String> {
+    daemon_client(&state)
+        .await
+        .put_json("/api/sidebar/order", &order)
+        .await
 }
 
 #[tauri::command]

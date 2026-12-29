@@ -304,6 +304,8 @@ pub enum OpenItem<'a> {
     Memory(&'a str),
     Skill(&'a str),
     Rule(&'a str),
+    /// One waiting rule change, by its plan id. The link only opens it.
+    RuleChange(&'a str),
     Skills,
     /// Where changes that wait for the person's OK are answered.
     Review,
@@ -318,6 +320,7 @@ impl OpenItem<'_> {
             Self::Memory(v) => ("memory", *v, true),
             Self::Skill(v) => ("skill", *v, false),
             Self::Rule(v) => ("rule", *v, false),
+            Self::RuleChange(v) => ("rule-change", *v, true),
             Self::Skills => return Some("skills".into()),
             Self::Review => return Some("review".into()),
         };
@@ -457,7 +460,7 @@ impl Opener<'_> {
         self.terminal(crate::rulesync_skill::PENDING_SKILLS_COMMAND)
     }
 
-    /// Where a waiting rule change is answered; it has no address of its own.
+    /// Where a waiting rule change is answered, when it has no link of its own.
     pub fn answer_rule_line(&self) -> Option<String> {
         if self.team_member {
             return None;

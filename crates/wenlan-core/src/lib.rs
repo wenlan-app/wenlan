@@ -8,6 +8,7 @@
 
 pub use wenlan_types;
 
+pub mod account;
 pub mod agent_cli_llm;
 pub mod ai_memory_import;
 pub mod attachments;
@@ -54,6 +55,8 @@ pub mod faithfulness;
 pub mod folder_check;
 pub(crate) mod folder_looks;
 pub mod folder_read;
+pub mod github_folder;
+pub mod github_sign_in;
 pub mod home_bin;
 pub mod housekeeping;
 pub mod importer;
@@ -128,6 +131,7 @@ pub mod saved_rules;
 pub mod schema;
 pub mod sentences;
 pub mod shared_space;
+pub mod sidebar_order;
 pub mod skill_grow;
 pub mod skill_locations;
 pub mod skill_registry;

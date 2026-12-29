@@ -257,14 +257,6 @@ fn collapse_by_title(pages: &[PageEntry]) -> Vec<(String, usize)> {
         .collect()
 }
 
-fn is_connect_failure(error: &anyhow::Error) -> bool {
-    error.chain().any(|cause| {
-        cause
-            .downcast_ref::<reqwest::Error>()
-            .is_some_and(reqwest::Error::is_connect)
-    })
-}
-
 /// `wenlan pages list` lists pages, as people type it. A page titled "list"
 /// is still reached with `--print` or `--resolve-id`, which name one page.
 fn query_or_list(query: Option<String>, resolve_id: bool, print: bool) -> Option<String> {
@@ -287,7 +279,7 @@ pub async fn run(
         Ok(response) => PathBuf::from(response.path),
         // The default daemon keeps its pages where the local config says, so
         // its pages stay listable while it is stopped, as before.
-        Err(error) if client.is_default_host() && is_connect_failure(&error) => {
+        Err(error) if client.is_default_host() && crate::outbox::is_daemon_unreachable(&error) => {
             wenlan_core::config::load_config().knowledge_path_or_default()
         }
         Err(error) => return Err(error),

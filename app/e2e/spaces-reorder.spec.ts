@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, test, type Page, type Locator } from '@playwright/test';
+import { openPrimaryDestination } from "./helpers/primaryNavigation";
 import { installTauriMock, collectBrowserErrors } from './tauriMock';
 import { createSpacesNavigationFixture } from './fixtures/spacesNavigation';
 async function setup(page: Page, delay = 0) {
@@ -11,7 +12,7 @@ async function setup(page: Page, delay = 0) {
     await page.goto('/');
     if (page.viewportSize()!.width < 700)
         await page.locator('[data-sidebar-toggle]').click();
-    await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('button', { name: /^(All Spaces|More \(\d+\))$/ }).click();
+    await openPrimaryDestination(page, "Spaces");
     await expect(page.getByTestId('space-row-alpha')).toBeVisible();
     return { controller, errors };
 }

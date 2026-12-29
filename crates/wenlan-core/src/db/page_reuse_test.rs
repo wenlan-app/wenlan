@@ -95,8 +95,10 @@ async fn earlier_page(db: &MemoryDB, id: &str, title: &str, reader: &str) {
 
 /// Every file of a reading copy pass, joined.
 async fn reading_copy_pass(db: &MemoryDB, dir: &Path, state: &mut CopyState) -> String {
-    let pages = pages_for_copy(db, &HashSet::new(), state).await.unwrap();
-    write_reading_copy(dir, &pages, &HashSet::new(), state, "now", "Unfiled").unwrap();
+    let pages = pages_for_copy(db, &HashSet::new(), state, true)
+        .await
+        .unwrap();
+    write_reading_copy(dir, &pages, &HashSet::new(), state, "now", "Unfiled", true).unwrap();
     let mut text = String::new();
     for entry in walk(dir) {
         text.push_str(&std::fs::read_to_string(entry).unwrap_or_default());
