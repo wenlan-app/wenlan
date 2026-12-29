@@ -623,6 +623,12 @@ impl WenlanMcpServer {
         detail.memory
     }
 
+    fn memory_confirmed(&self, id: &str) {
+        if let Some(changes) = &self.message_changes {
+            changes.memory_confirmed(id);
+        }
+    }
+
     async fn is_confirmed(&self, id: &str) -> bool {
         self.memory_now(id).await.is_some_and(|now| now.confirmed)
     }
@@ -713,6 +719,7 @@ impl WenlanMcpServer {
             {
                 Ok(reply) if reply.updated && reply.confirmed => {
                     kept += 1;
+                    self.memory_confirmed(&memory.source_id);
                     rules_waiting += usize::from(reply.rule_plan.is_some());
                 }
                 // Its rule can fail after the memory itself was confirmed.
@@ -720,6 +727,7 @@ impl WenlanMcpServer {
                     if !changed_since(&error) && self.is_confirmed(&memory.source_id).await =>
                 {
                     kept += 1;
+                    self.memory_confirmed(&memory.source_id);
                     said.push(
                         "It could not be added to their shared rules, so not every AI tool \
                          has it yet. Tell the person; saving it as a rule tries that part again."

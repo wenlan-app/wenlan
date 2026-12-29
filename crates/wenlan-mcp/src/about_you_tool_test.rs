@@ -130,3 +130,29 @@ async fn a_change_and_an_undo_in_one_call_are_refused() {
         .is_err());
     assert!(mock.received_requests().await.unwrap().is_empty());
 }
+
+/// The card has no line for About you, so its change asks for no empty card.
+#[tokio::test]
+async fn ux_chat_29_an_about_you_change_asks_for_no_empty_card() {
+    let mock = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/about-you/change"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "page": {"text": "- New to code\n", "lines": ["New to code"], "version": "v2"},
+            "change": null,
+            "told": "Your About you page now says you are new to code."})))
+        .mount(&mock)
+        .await;
+    for (app, one_card) in [(Some("claude-desktop"), true), (None, false)] {
+        let result = server(&mock, TransportMode::Stdio, ToolProfile::Standard)
+            .with_entrypoint(app)
+            .about_you_impl(AboutYouParams {
+                add: vec![fact("New to code", "I am new to code")],
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let text = serde_json::to_string(&result.content).unwrap();
+        assert_eq!(text.contains("needs no show_changes"), one_card, "{text}");
+    }
+}

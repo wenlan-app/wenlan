@@ -101,6 +101,33 @@ pub(super) struct AnsweredCard<Content = Vec<u8>> {
     pub after_revision: String,
 }
 
+impl FlowedSave {
+    /// How the card in the AI tool names this record as it stands now.
+    fn undo(&self) -> SkillUndo {
+        let last = self.texts.last().map_or("", String::as_str);
+        let saves = self.texts.len();
+        SkillUndo {
+            code: wenlan_types::undo::undo_code(
+                "skill",
+                &format!("{}\n{}\n{last}", self.id, self.at),
+                i64::try_from(saves).unwrap_or(i64::MAX),
+            ),
+            saves,
+        }
+    }
+}
+
+/// The save [`SkillUndo::code`] names, while no later save joined it.
+pub(super) fn saved_as(data: &Path, code: &str) -> Result<Option<String>> {
+    Ok(SkillStore::open(data)?
+        .state
+        .flowed
+        .iter()
+        .filter(|flowed| flowed.answer.as_ref().is_none_or(|by| !by.dismissed))
+        .find(|flowed| flowed.undo().code == code)
+        .map(|flowed| flowed.id.clone()))
+}
+
 const ID: &str = "sent:skill:";
 /// How long a sent edit stays listed.
 pub(super) const LISTED_FOR: u64 = wenlan_types::rulesync::UNDO_KEPT_SECS;
@@ -196,7 +223,7 @@ pub(super) fn record_answer(
     state: &mut SkillState,
     mut answer: AnsweredCard,
     tools: Vec<SavedSkillTool>,
-) -> Result<()> {
+) -> Result<SkillUndo> {
     let draft = &answer.drafts[&answer.card_id];
     let Candidate::Agent { agent, files } = &draft.source else {
         unreachable!()
@@ -243,7 +270,7 @@ pub(super) fn record_answer(
             .is_none_or(|previous| previous.card_id != answer.card_id)
             && now().saturating_sub(old.at) < LISTED_FOR
     });
-    state.flowed.push(FlowedSave {
+    let record = FlowedSave {
         id: format!("{ID}answer:{}:{at}", answer.card_id),
         name,
         agent: agent.clone(),
@@ -258,8 +285,10 @@ pub(super) fn record_answer(
         texts: vec![key],
         at,
         answer: Some(answer),
-    });
-    Ok(())
+    };
+    let undo = record.undo();
+    state.flowed.push(record);
+    Ok(undo)
 }
 
 /// Cards Wenlan tried to send and could not; they stay questions.
@@ -1245,11 +1274,16 @@ pub(crate) struct FlowResult {
     pub id: String,
     pub added: bool,
     pub tools: usize,
+    pub undo: SkillUndo,
 }
 
 impl FlowResult {
     pub fn told(&self, name: &str) -> String {
-        let verb = if self.added { "Added" } else { "Updated" };
+        let verb = if self.added {
+            wenlan_types::rulesync_skill::SKILL_ADDED
+        } else {
+            "Updated"
+        };
         let to = if self.added { "to" } else { "in" };
         let tools = if self.tools == 1 { "tool" } else { "tools" };
         format!(
@@ -1440,6 +1474,7 @@ pub(crate) fn flow_agent_save_where(
         record.tools.dedup();
         record.texts.splice(0..0, old.texts);
     }
+    let undo = record.undo();
     store.state.flowed.push(record);
     let token = prepared.preview.token.clone();
     let result = accept_skill_review(setup, store, prepared, Some(&token))
@@ -1459,6 +1494,7 @@ pub(crate) fn flow_agent_save_where(
         id,
         added,
         tools: count,
+        undo,
     }))
 }
 

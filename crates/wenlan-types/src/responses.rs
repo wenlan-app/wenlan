@@ -785,6 +785,10 @@ pub struct ForgetMemoryResponse {
     /// False from an older daemon, which destroyed the memory.
     #[serde(default)]
     pub restorable: bool,
+    /// Names this one forgetting, for `?forgotten_version=` on the restore.
+    /// `None` when the memory was already forgotten.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forgotten_version: Option<i64>,
 }
 
 /// Result of `POST /api/memory/restore/{source_id}`.
@@ -3447,6 +3451,9 @@ pub struct KnowledgeFoldersResponse {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct CreateKnowledgeFolderResponse {
     pub path: String,
+    /// The folder was there before this call.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub existed: bool,
 }
 /// Where the renamed folder is now.
 #[derive(Debug, Serialize, Deserialize)]
