@@ -391,7 +391,7 @@ pub(super) async fn save_rule_in(
     }
     if moved && crate::rulesync_routes::require_local_person(headers).is_err() {
         // After the move a tool proposes; the page stays as it is.
-        let plan = crate::rulesync_routes::personal_rules::propose_shared_line(
+        let (plan, replaced) = crate::rulesync_routes::personal_rules::propose_shared_line(
             headers,
             super::ToolFileLines::read(&db, page_root).await?,
             skill_grow::tool_file_text(&text),
@@ -412,7 +412,7 @@ pub(super) async fn save_rule_in(
             revision_card_id: None,
             not_for_ai_tools: false,
             message: format!(
-                "This rule waits for the person to confirm personal-rule plan {plan}."
+                "This rule waits for the person to confirm personal-rule plan {plan}.{replaced}"
             ),
             sent_to: Vec::new(),
         });
@@ -727,7 +727,7 @@ pub(super) async fn remove_rule_in(
         && crate::rulesync_routes::require_local_person(headers).is_err()
     {
         // After the move a tool proposes; the page stays as it is.
-        let plan = crate::rulesync_routes::personal_rules::propose_shared_line(
+        let (plan, replaced) = crate::rulesync_routes::personal_rules::propose_shared_line(
             headers,
             super::ToolFileLines::read(&db, page_root).await?,
             skill_grow::tool_file_text(&line.text),
@@ -742,7 +742,7 @@ pub(super) async fn remove_rule_in(
             page_title: page.title,
             revision_card_id: None,
             message: format!(
-                "This removal waits for the person to confirm personal-rule plan {plan}."
+                "This removal waits for the person to confirm personal-rule plan {plan}.{replaced}"
             ),
             sent_to: Vec::new(),
         });

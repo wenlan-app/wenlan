@@ -342,14 +342,14 @@ async fn context_returns_the_decisions_a_prompt_touches() {
     .unwrap();
     assert_eq!(decisions.len(), 1, "{decisions:?}");
     assert_eq!(decisions[0].source.memory_id, "mem_storage");
-    let block = context_block(&decisions, &[]);
+    let block = context_block(&decisions, &[], None);
     assert!(block.starts_with("Past decisions in Wenlan"));
     assert!(block.contains("wenlan://memory/mem_storage"));
     assert!(decision_context(&db, "hello there", &ReadScope::Global)
         .await
         .unwrap()
         .is_empty());
-    assert_eq!(context_block(&[], &[]), "");
+    assert_eq!(context_block(&[], &[], None), "");
 }
 
 fn hit(source_id: &str, content: &str, score: f32) -> SearchResult {
@@ -601,7 +601,7 @@ async fn ux_mem_8_facts_come_from_the_projects_space_only_and_never_held_or_forg
     .unwrap()
     .is_empty());
 
-    let block = context_block(&[], &facts);
+    let block = context_block(&[], &facts, None);
     assert_eq!(
         block,
         "Wenlan remembers (from your earlier work):\n\
@@ -747,5 +747,48 @@ fn ux_mem_8_the_word_index_is_asked_for_every_form() {
             word_forms(&stem(word)).contains(&word.to_string()),
             "{word}"
         );
+    }
+}
+
+/// Every AI tool Wenlan has a name for can be credited; the two note apps are none.
+#[test]
+fn ux_chat_36_every_ai_tool_wenlan_names_can_be_credited() {
+    for (id, _) in crate::db::KNOWN_CLIENTS {
+        let named = wenlan_types::saved_from::ai_tool_name(id).is_some();
+        assert_eq!(named, !matches!(*id, "logseq" | "obsidian"), "{id}");
+    }
+}
+
+/// The facts and decisions that come with a request carry the credit too.
+#[test]
+fn ux_chat_36_facts_with_a_request_name_the_other_ai_tool() {
+    let source = DecisionSource {
+        memory_id: "mem_price".into(),
+        memory_version: 1,
+        page: None,
+        link: "wenlan://memory/mem_price".into(),
+        saved_by: Some("codex-mcp-client".into()),
+    };
+    let facts = [RememberedFact {
+        fact: "The hosted plan is $18 a month.".into(),
+        source: source.clone(),
+    }];
+    let decisions = [PastDecision {
+        decided: "The hosted plan is $18 a month.".into(),
+        decided_on: "2026-12-28".into(),
+        source,
+    }];
+    for (decisions, facts) in [(&decisions[..], &[][..]), (&[][..], &facts[..])] {
+        let block = context_block(decisions, facts, Some("claude-code"));
+        assert!(
+            block.contains("(wenlan://memory/mem_price) [saved from Codex]\n")
+                && block.contains(SAVED_FROM_NOTE),
+            "{block}"
+        );
+        // Codex's own, or a request that names no AI tool.
+        for caller in [Some("codex"), None] {
+            let block = context_block(decisions, facts, caller);
+            assert!(!block.contains("saved from"), "{block}");
+        }
     }
 }

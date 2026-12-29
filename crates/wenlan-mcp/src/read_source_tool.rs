@@ -110,6 +110,12 @@ fn refuse(message: &str) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(message)])
 }
 
+/// The daemon finds a Space whatever capitals its name is typed in, and
+/// answers with the name it has.
+fn same_space(name: &str, typed: &str) -> bool {
+    name.to_uppercase() == typed.trim().to_uppercase()
+}
+
 fn source_in_scope<'a>(
     files: &'a [IndexedFileInfo],
     params: &ReadSourceParams,
@@ -119,7 +125,9 @@ fn source_in_scope<'a>(
         if space == "uncategorized" {
             file.space.is_none()
         } else {
-            file.space.as_deref() == Some(space)
+            file.space
+                .as_deref()
+                .is_some_and(|name| same_space(name, space))
         }
     };
     // The generic chunks endpoint prefers a memory row over a file with the
@@ -225,7 +233,7 @@ impl WenlanMcpServer {
             if read.run_id != run_id
                 || read.source != params.source.as_str()
                 || read.source_id != params.source_id
-                || read.space != space
+                || !same_space(&read.space, space)
                 || read.offset != offset
                 || read.total_chars == 0
                 || offset > read.total_chars

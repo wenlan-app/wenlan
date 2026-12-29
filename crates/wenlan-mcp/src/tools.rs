@@ -3715,6 +3715,9 @@ struct RecallHit<'a> {
     space: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     source_agent: Option<&'a str>,
+    /// Another AI tool that saved this memory, by the name people know.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    saved_from: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     confidence: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3759,8 +3762,15 @@ impl<'a> From<&'a wenlan_types::SearchResult> for RecallHit<'a> {
             memory_type: hit.memory_type.as_deref(),
             space: hit.space.as_deref(),
             source_agent: hit.source_agent.as_deref(),
+            saved_from: None,
             confidence: hit.confidence,
-            confirmed: hit.confirmed,
+            // A newly saved fact or decision waits for nobody's yes; "false" made
+            // answers tell the person to go and check it (UX-CHAT-36).
+            confirmed: hit.confirmed.filter(|confirmed| {
+                *confirmed
+                    || hit.source == "page"
+                    || !matches!(hit.memory_type.as_deref(), Some("fact" | "decision"))
+            }),
             entity_name: hit.entity_name.as_deref(),
             supersedes: hit.supersedes.as_deref(),
             version: hit.version,
@@ -4861,16 +4871,26 @@ impl WenlanMcpServer {
         let client = self.session_client(params.session.as_deref()).await;
         let req = recall_search_request(params);
 
-        let resp: SearchMemoryResponse =
-            try_call!(client.post("/api/memory/search", &req), "search");
+        let resp: SearchMemoryResponse = match client.post("/api/memory/search", &req).await {
+            Ok(resp) => resp,
+            Err(e) => {
+                return Ok(self
+                    .space_read_error(e, "search", req.space.as_deref())
+                    .await)
+            }
+        };
+        let caller = self.agent_identity.current();
 
         if self.tool_profile.projects_query_output() {
-            return query_success(query_output::project_recall(&resp));
+            return query_success(query_output::project_recall(&resp, &caller));
         }
 
         // Hits come best first; keep as many as fit the reply budget and say
         // how many were left out and how to get them.
-        let all_hits = recall_hits(&resp.results);
+        let mut all_hits = recall_hits(&resp.results);
+        for (hit, result) in all_hits.iter_mut().zip(&resp.results) {
+            hit.saved_from = query_output::saved_from(result, &caller);
+        }
         let (shown, hit_budget_left) =
             fit_to_budget(&all_hits, crate::query_output::REPLY_BUDGET_TOKENS / 2)?;
         let json = serde_json::to_string_pretty(&shown)
@@ -4889,6 +4909,12 @@ impl WenlanMcpServer {
             output.push_str(&format!(
                 "\n\n`open_question: true`: {}",
                 wenlan_types::memory::OPEN_QUESTION_NOTE
+            ));
+        }
+        if shown.iter().any(|hit| hit.saved_from.is_some()) {
+            output.push_str(&format!(
+                "\n\n`saved_from`: {}",
+                wenlan_types::saved_from::SAVED_FROM_NOTE
             ));
         }
         if shown.iter().any(|hit| hit.shortened) {
@@ -8757,6 +8783,8 @@ mod research_dispute_tools;
 pub use research_dispute_tools::{ProposeResearchDisputeParams, ReadResearchDisputeParams};
 #[path = "personal_rule_tools.rs"]
 mod personal_rule_tools;
+#[path = "start_read.rs"]
+mod start_read;
 pub use personal_rule_tools::{
     PersonalRuleEditParam, PersonalRuleLayerParam, ProposePersonalRulesParams,
     ReadPersonalRulesParams,
@@ -10181,7 +10209,7 @@ impl WenlanMcpServer {
         self.read_research_dispute_impl(params).await
     }
     #[tool(
-        description = "Read personal rules. Name a shared, tool or read_when_needed layer; ask if unspecified. read_when_needed with no name lists those rules. Local stdio only.",
+        description = "Read personal rules by layer: shared, tool or read_when_needed; ask if unspecified. shared also names other rules, skills and open work. Local stdio only.",
         annotations(
             title = "Read personal rules",
             read_only_hint = true,
@@ -10716,7 +10744,7 @@ fn query_surface_description(name: &str, allows_writes: bool) -> String {
 /// basis tools, "local stdio only"). Tools not listed keep their own text.
 fn web_write_description(name: &str) -> Option<&'static str> {
     Some(match name {
-        "read_personal_rules" => "Read the person's own working rules, which they want every AI tool to follow. Pass layer {\"kind\":\"shared\"} (or just \"shared\") for the rules shared by all tools, or {\"kind\":\"tool\",\"tool\":NAME} (or just the tool name, such as \"claude-code\") for one tool's own lines. Read-only; changes are made by the person in Wenlan.",
+        "read_personal_rules" => "Read the person's own working rules, which they want every AI tool to follow. Pass layer {\"kind\":\"shared\"} (or just \"shared\") for the rules shared by all tools; this one read also names the rules read only when they fit, the person's skills and the current work, so read just the fitting ones by name. {\"kind\":\"tool\",\"tool\":NAME} (or just the tool name, such as \"claude-code\") gives one tool's own lines. Read-only; changes are made by the person in Wenlan.",
         "propose_personal_rules" => "Suggest a change to the person's own shared working rules. Send rules_block, the whole edited block from read_personal_rules, and base_version, the version that read returned. A plain change goes on at once, told after with Undo (say reply's `told`). One that takes out over 5 of the person's lines, replaces newer lines or holds hidden characters waits, and the person approves or declines it in the Wenlan app; a newer suggestion replaces a waiting one. A text the person declined or undid is refused.",
         "read_skill" => "Read the person's own skills, the how-to guides they keep for every AI tool. With no name, list them: name, one-line description, where it applies and its files. With a name, return that skill's SKILL.md and its file list; add file to read one of its text files. Read-only.",
         "save_skill" => "Suggest a new version of one of the person's saved skills, or a new skill. Send name and skill_md, the whole SKILL.md with its front matter, plus base_version, the version read_skill returned (leave it out for a new skill). Instructions only: no scripts or other files. The suggestion waits for the person, who approves or declines it in the Wenlan app; nothing changes until then.",
@@ -11057,7 +11085,7 @@ const OWNER_WEB_CAPTURE: &str = "Save one thing Wenlan should keep for the user:
 /// follow yet (the person has no shared rules), and the tool guidance.
 const OWNER_RULES_POINTER: &str =
     " Use read_personal_rules to read the person's own working rules.";
-const OWNER_RULES_TOOLS: &str = " Before a task, call read_skill with no name; read the fitting one. Suggest edits via propose_personal_rules or save_skill; withdraw_skill takes yours back. ask_to_sync_rules asks the person; answer_rule_plan is theirs.";
+const OWNER_RULES_TOOLS: &str = " First, read_personal_rules: it lists skills; read_skill what fits. Suggest edits via propose_personal_rules or save_skill; withdraw_skill undoes yours. ask_to_sync_rules asks the person; answer_rule_plan is theirs.";
 /// First line when the person's rules ride along. Codex CLI 0.172.0 gives the
 /// model only the first line of the instructions, cut near 170 characters
 /// (measured 2026-12-09), so this is one line of at most
@@ -12487,7 +12515,7 @@ mod tests {
                 "supplemental_pages": [], "took_ms": 1.0
             }))
             .unwrap();
-        let projected = crate::query_output::project_recall(&response);
+        let projected = crate::query_output::project_recall(&response, "test");
         assert_eq!(projected.results.len(), 1);
         assert_eq!(
             projected.results[0].source_id, "/notes/secret/plan.md",
@@ -14140,6 +14168,25 @@ mod tests {
     }
 
     #[test]
+    fn ux_chat_36_a_saved_fact_is_not_marked_unconfirmed() {
+        let shown = |source: &str, memory_type: &str, confirmed| {
+            let hit = wenlan_types::SearchResult {
+                source: source.into(),
+                memory_type: Some(memory_type.into()),
+                confirmed: Some(confirmed),
+                ..Default::default()
+            };
+            serde_json::to_value(RecallHit::from(&hit)).unwrap()["confirmed"].clone()
+        };
+        assert_eq!(shown("memory", "fact", false), serde_json::Value::Null);
+        assert_eq!(shown("memory", "decision", false), serde_json::Value::Null);
+        assert_eq!(shown("memory", "fact", true), true);
+        // These wait for the person's yes, and a page says who wrote it.
+        assert_eq!(shown("memory", "preference", false), false);
+        assert_eq!(shown("page", "fact", false), false);
+    }
+
+    #[test]
     fn lint_agent_work_cache_replaces_digest_and_evicts_oldest_above_capacity() {
         use wenlan_types::lint::LintDigest;
 
@@ -15458,6 +15505,63 @@ mod tests {
         assert!(!recall(false).await.contains("open_question"));
     }
 
+    /// The same for an AI tool on this computer and for one on the web.
+    #[tokio::test]
+    async fn ux_chat_36_recall_names_the_other_ai_tool_a_memory_was_saved_from() {
+        let _guard = crate::lock_state::ENV_LOCK.lock().await;
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let recall = |source: &'static str, saved_by: &'static str, (caller, profile)| async move {
+            let caller: &str = caller;
+            let mock = MockServer::start().await;
+            let hit = wenlan_types::SearchResult {
+                source: source.into(),
+                source_id: "mem_1".into(),
+                source_agent: Some(saved_by.into()),
+                ..Default::default()
+            };
+            Mock::given(method("POST"))
+                .and(path("/api/memory/search"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(serde_json::json!({ "results": [hit], "took_ms": 1.0 })),
+                )
+                .mount(&mock)
+                .await;
+            let server = WenlanMcpServer::new(
+                WenlanClient::new(mock.uri()),
+                TransportMode::Stdio,
+                caller.into(),
+                None,
+            )
+            .with_tool_profile(profile);
+            let params = serde_json::from_value(serde_json::json!({ "query": "price" })).unwrap();
+            text_of(&server.recall_impl(params).await.unwrap())
+        };
+        // The web servers ask under these two names, whichever app is behind them.
+        for asking in [
+            ("codex", ToolProfile::Standard),
+            ("web-ai", ToolProfile::WebWrite),
+            ("remote-mcp", ToolProfile::QueryOnly),
+        ] {
+            let text = recall("memory", "claude-code", asking).await;
+            assert!(
+                text.contains("\"saved_from\":") && text.contains("Claude Code"),
+                "{text}"
+            );
+            assert!(text.contains("in just these words"), "{text}");
+            // Its own memory, one that no AI tool saved, and a page: nothing.
+            for (source, saved_by) in [
+                ("memory", asking.0),
+                ("memory", "folder"),
+                ("page", "claude-code"),
+            ] {
+                let text = recall(source, saved_by, asking).await;
+                assert!(!text.contains("saved_from"), "{text}");
+            }
+        }
+    }
+
     #[test]
     fn ux_chat_8_capture_of_a_preference_says_it_waits_for_the_person_and_how() {
         let mut resp = StoreMemoryResponse {
@@ -16373,12 +16477,14 @@ mod tests {
             }])))
             .mount(&mock)
             .await;
-        Mock::given(wiremock::matchers::path_regex("^/api/(pages|brief)$"))
-            .respond_with(ResponseTemplate::new(422).set_body_json(serde_json::json!({
-                "error": "unknown Space: nosuchspace"
-            })))
-            .mount(&mock)
-            .await;
+        Mock::given(wiremock::matchers::path_regex(
+            "^/api/(pages|brief|memory/search)$",
+        ))
+        .respond_with(ResponseTemplate::new(422).set_body_json(serde_json::json!({
+            "error": "unknown Space: nosuchspace"
+        })))
+        .mount(&mock)
+        .await;
         let args = serde_json::json!({"space": "nosuchspace"});
         for result in [
             server
@@ -16386,6 +16492,14 @@ mod tests {
                 .await,
             server
                 .brief_impl(serde_json::from_value(args).unwrap())
+                .await,
+            server
+                .recall_impl(
+                    serde_json::from_value(
+                        serde_json::json!({"query": "rent", "space": "nosuchspace"}),
+                    )
+                    .unwrap(),
+                )
                 .await,
         ] {
             assert_eq!(
