@@ -610,3 +610,27 @@ fn ux_skill_50_a_different_version_still_waits_after_a_save_with_the_same_words(
     assert_eq!(card.id, waiting.id);
     assert_eq!(hold(&f), before);
 }
+
+/// A version that came up because the person left a newer one out keeps that
+/// reason to ask after a later save with the same words.
+#[test]
+fn ux_skill_50_a_left_out_version_is_remembered_after_a_save_with_the_same_words() {
+    let f = held_with_a_wrapped_description();
+    skills::propose_for_test(&f.setup, "cursor", &muse_save("An older idea.\n")).unwrap();
+    let newer = skills::propose_for_test(&f.setup, "codex", &muse_save("A newer idea.\n")).unwrap();
+    answer(&f, &newer.id, SkillReviewAction::Dismiss);
+    let left_out = |f: &Fixture| {
+        let state: serde_json::Value =
+            serde_json::from_slice(&fs::read(f.setup.data.join("skills.json")).unwrap()).unwrap();
+        let [card] = pending(f).try_into().unwrap();
+        state["state"]["saved"][&card.id]["from_parked"].clone()
+    };
+    assert_eq!(left_out(&f), true);
+    skills::save_skill_on(
+        &f.setup,
+        skills::Submitter::Agent("codex".into()),
+        muse_save("Hand small jobs to a helper.\n"),
+    )
+    .unwrap();
+    assert_eq!(left_out(&f), true);
+}

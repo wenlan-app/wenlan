@@ -1308,9 +1308,13 @@ pub(crate) fn flow_agent_save_where(
         draft.web.is_some(),
     );
     if already_saved(setup, &store.state, draft, &files)? {
-        // A different version another AI tool saved before waits as it did:
-        // the person did not leave it out.
-        let older = older_saves_beside(&store.state, card);
+        // A different version another AI tool saved before waits as it did,
+        // with the mark that the person left one out only if they did.
+        let mut older = older_saves_beside(&store.state, card);
+        older.retain(|id| {
+            let note = store.state.saved.get(id);
+            !note.is_some_and(|note| note.from_parked)
+        });
         store.state.proposals.remove(card);
         store.state.saved.remove(card);
         store.state.collapse_agent_drafts();

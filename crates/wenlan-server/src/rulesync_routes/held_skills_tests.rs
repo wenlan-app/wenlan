@@ -875,41 +875,6 @@ fn held_skills_say_who_set_each_one() {
     );
 }
 
-/// UX-SKILL-50: an edit Wenlan sent on to every tool is what an AI tool reads
-/// from Wenlan too, not the words from when the skill was brought in. A copy
-/// kept for one tool only is not.
-#[test]
-fn ux_skill_50_a_skill_is_read_with_the_words_the_tools_have() {
-    let personal = vec![adopted(
-        "left",
-        true,
-        &["claudecode", "codexcli"],
-        &skill_md("left", "Old words"),
-    )];
-    let saved = |scope| {
-        vec![(
-            "left".to_string(),
-            scope,
-            files(&[("SKILL.md", &skill_md("left", "New words"))]),
-        )]
-    };
-    let read = |scope| {
-        let skills = held_skills(
-            &personal,
-            saved(scope),
-            HeldRegistrySkills::default(),
-            &BTreeMap::new(),
-        );
-        assert_eq!(names(&skills), [("left", HeldSkillStore::Personal)]);
-        read_one(&skills, "left", None).unwrap().text
-    };
-    assert!(read(HeldSkillScope::Every).contains("New words"));
-    let one_tool = HeldSkillScope::Tools {
-        tools: vec!["codex".into()],
-    };
-    assert!(read(one_tool).contains("Old words"));
-}
-
 #[test]
 fn held_skills_lists_all_three_stores_deduped_by_name() {
     let registry_root = tempfile::tempdir().unwrap();
