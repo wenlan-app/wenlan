@@ -1808,6 +1808,34 @@ pub fn is_installed() -> bool {
     }
 }
 
+/// Whether Wenlan answers at `base_url`, and when it does not, why and the
+/// next command.
+async fn health_line(base_url: &str) -> String {
+    let url = format!("{base_url}/api/health");
+    let answer = reqwest::get(&url).await;
+    let why = match answer {
+        Ok(resp) if resp.status().is_success() => {
+            match resp.json::<wenlan_types::responses::HealthResponse>().await {
+                Ok(_) => return format!("Health: ok ({url})"),
+                Err(error) => format!("unreadable answer ({error})"),
+            }
+        }
+        Ok(resp) => format!("unhealthy (status {})", resp.status()),
+        Err(error) if error.is_connect() && is_service_url(base_url) => {
+            return if autostart_off_marker_exists() {
+                "Health: stopped with `wenlan stop`. `wenlan open` turns it back on.".into()
+            } else {
+                format!("Health: not running ({url}). `wenlan open` starts it.")
+            };
+        }
+        Err(error) => format!("not reachable ({error}). Next: `wenlan doctor`"),
+    };
+    match crate::client::recovery::another_program_at(base_url).await {
+        Some(another) => format!("Health: {another}"),
+        None => format!("Health: {why}"),
+    }
+}
+
 pub async fn print_status() -> Result<()> {
     #[cfg(target_os = "windows")]
     {
@@ -1834,18 +1862,7 @@ pub async fn print_status() -> Result<()> {
         Err(e) => println!("Service unit: unable to resolve ({})", e),
     }
 
-    let url = format!("{}/api/health", origin_host_from_env());
-    match reqwest::get(&url).await {
-        Ok(resp) if resp.status().is_success() => {
-            println!("Health: ok ({})", url);
-        }
-        Ok(resp) => {
-            println!("Health: unhealthy (status {})", resp.status());
-        }
-        Err(e) => {
-            println!("Health: not reachable ({e}). Next: `wenlan doctor`");
-        }
-    }
+    println!("{}", health_line(&origin_host_from_env()).await);
     println!("{}", icon::status_line(&wenlan_core::config::data_root()));
 
     Ok(())

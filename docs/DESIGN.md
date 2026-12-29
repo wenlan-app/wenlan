@@ -42,6 +42,11 @@ does it.
    pattern, such as picking side by side, can be supported. It is used when the person
    asks for it or it suits the task, never as the only way. Steps that need the person's
    own yes (`permission`) stay as they are, wherever they are shown.
+7. **Cut the person's work, not the value they see.** For each step, ask which it is: work
+   a person isn't needed for (cut it, or finish it for them), or a moment they see Wenlan
+   helped (keep it, or make it clearer). Where the UX spec shows what was done, show it
+   where they already are, in the fewest words. No boasts, and no notice when nothing
+   happened.
 
 | Step | The person | The agent, or Wenlan |
 |---|---|---|
