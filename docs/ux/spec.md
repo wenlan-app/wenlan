@@ -906,13 +906,14 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   and long pastes, when you typed it after that sentence was written, and when
   the answer quotes the words of it that decide (UX-ASK-7). A short paste with
   no mark looks typed; the AI that answers is told to leave out what only passes
-  on someone else's words. A line that seems to hold a secret or personal
-  details is not used. Otherwise, and
+  on someone else's words. A line that names a password or
+  key, or seems to hold personal details, is not used. Otherwise, and
   for an imported sentence, a locked page, a page others read, or a suggestion
   you said no to, nothing of yours changes; it is a suggestion as before. With
   automatic Steep on it stays a suggestion too, since nobody is there to show it
   to. Tests `ux_ask_5_a_decision_the_person_typed_changes_their_own_sentence`,
-  `ux_ask_7_their_sentence_stays_when_they_did_not_type_the_decision` and
+  `ux_ask_7_their_sentence_stays_when_they_did_not_type_the_decision`,
+  `ux_ask_1_a_page_others_read_never_changes_what_the_person_wrote` and
   `ux_ask_1_a_locked_page_still_asks_for_what_the_person_typed`. A restore is never refused because sources no longer back
   the old text; those citations are marked as weak. The Lock still holds: a
   locked page still waits as a card.

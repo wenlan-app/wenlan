@@ -2,6 +2,7 @@
 //! A changed decision reaches the pages that say the old one, one sentence at
 //! a time, through the automatic refresh.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -73,6 +74,10 @@ impl LlmProvider for Model {
             _ => return Ok("A page rewritten whole [1].".into()),
         }
         self.checks.lock().unwrap().push(request.user_prompt);
+        if self.reply == SHARES {
+            let _ = super::SHARED.try_with(|shared| shared.store(true, Ordering::SeqCst));
+            return Ok(TYPED_ANSWER.into());
+        }
         Ok(self.reply.into())
     }
     fn is_available(&self) -> bool {
@@ -2040,6 +2045,9 @@ const THEIRS: &str = "My banner says the living library.";
 const TYPED: &str = "the banner should say one brain from now on";
 const TYPED_ANSWER: &str = r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "living library", "now": "one brain", "text": "My banner says one brain.", "typed": "one brain"}]}"#;
 
+/// Answers as [`TYPED_ANSWER`], and the page is shared while it does.
+const SHARES: &str = "shares";
+
 /// A chat with the person: what they typed, and how many seconds from now.
 fn typed_turn(text: &str, seconds: i64) -> String {
     let at = chrono::Utc::now() + chrono::Duration::seconds(seconds);
@@ -2057,6 +2065,7 @@ struct Try {
     folder: &'static str,
     edited_by: &'static str,
     locked: bool,
+    shared: bool,
 }
 
 impl Try {
@@ -2067,6 +2076,7 @@ impl Try {
             folder: ".claude/projects/-work",
             edited_by: "manual_edit",
             locked: false,
+            shared: false,
         }
     }
 }
@@ -2160,7 +2170,12 @@ async fn change_theirs(how: Try) -> Came {
         at: Some(1),
     };
     db.keep_memory_said("new", &[said]).await.unwrap();
-    let (told, asked) = check(&db, &dir, how.reply).await;
+    let (told, asked) = super::SHARED
+        .scope(
+            Arc::new(AtomicBool::new(how.shared)),
+            check(&db, &dir, how.reply),
+        )
+        .await;
     let content = db.get_page("page_a").await.unwrap().unwrap().content;
     Came {
         db,
@@ -2226,7 +2241,7 @@ async fn ux_ask_7_their_sentence_stays_when_they_did_not_type_the_decision() {
         ),
         (
             "with a password",
-            new(format!("{TYPED}, password: hunter2secret")),
+            new(format!("{TYPED}, the staging password is hunter2")),
         ),
         ("an attachment", Try::new(attached)),
         ("another assistant typed it", Try::new(for_them)),
@@ -2274,4 +2289,24 @@ async fn ux_ask_1_a_locked_page_still_asks_for_what_the_person_typed() {
     .await;
     assert_eq!(came.content, theirs());
     assert_eq!((came.told[0].changed, came.told[0].suggested), (0, 1));
+}
+
+#[tokio::test]
+async fn ux_ask_1_a_page_others_read_never_changes_what_the_person_wrote() {
+    let before = change_theirs(Try {
+        shared: true,
+        ..Try::new(typed_turn(TYPED, 60))
+    })
+    .await;
+    assert_eq!(before.content, theirs());
+    assert!(!before.asked.contains(TYPED), "{}", before.asked);
+    // Shared while the conversation answered.
+    let meanwhile = change_theirs(Try {
+        reply: SHARES,
+        ..Try::new(typed_turn(TYPED, 60))
+    })
+    .await;
+    assert!(meanwhile.asked.contains(TYPED), "{}", meanwhile.asked);
+    assert_eq!(meanwhile.content, theirs());
+    assert!(meanwhile.told.iter().all(|page| page.own.is_empty()));
 }

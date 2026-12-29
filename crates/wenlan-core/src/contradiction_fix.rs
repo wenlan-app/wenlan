@@ -1027,6 +1027,13 @@ pub(crate) async fn may_quote_here(
 }
 
 async fn space_facts() -> Result<SpaceFacts, WenlanError> {
+    #[cfg(test)]
+    if SHARED
+        .try_with(|shared| shared.load(std::sync::atomic::Ordering::SeqCst))
+        .unwrap_or(false)
+    {
+        return Ok(SpaceFacts::default());
+    }
     tokio::task::spawn_blocking(SpaceFacts::here)
         .await
         .map_err(|e| WenlanError::Generic(format!("read the sharing settings: {e}")))
@@ -1449,6 +1456,8 @@ async fn only_theirs(page: &Page) -> Result<bool, WenlanError> {
 #[cfg(test)]
 tokio::task_local! {
     static ROOTS: wenlan_types::session_context::TranscriptRoots;
+    /// Whether others read every Space now.
+    static SHARED: std::sync::Arc<std::sync::atomic::AtomicBool>;
 }
 
 fn transcript_roots() -> wenlan_types::session_context::TranscriptRoots {

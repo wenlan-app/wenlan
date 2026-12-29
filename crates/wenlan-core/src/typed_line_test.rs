@@ -60,6 +60,39 @@ fn ux_ask_7_a_line_counts_only_when_it_stands_in_what_they_typed() {
 }
 
 #[test]
+fn ux_ask_7_a_line_typed_after_the_save_is_not_where_it_came_from() {
+    let named = anchor(
+        "Release ships on Friday.",
+        Some((ConversationSpeaker::You, "ship on Friday")),
+    );
+    let messages = [
+        (1, "let's ship on Friday".to_string()),
+        (
+            900,
+            "I know we said ship on Friday, but Thursday is right".to_string(),
+        ),
+    ];
+    let line = pick(&messages, &named).unwrap();
+    assert_eq!((line.text.as_str(), line.at), ("let's ship on Friday", 1));
+    assert_eq!(pick(&messages[1..], &named), None);
+}
+
+#[test]
+fn ux_ask_7_what_an_editor_put_before_the_request_was_not_typed() {
+    let named = anchor("Release ships on Friday.", None);
+    let open = "# Context from my IDE setup:\nship release ships on Friday";
+    assert_eq!(picked(&[open], &named), None);
+    let asked = format!("{open}\n\n## My request for Codex:\nwhat is this?");
+    assert_eq!(picked(&[&asked], &named), None);
+    let typed =
+        "# Context from my IDE setup:\nx\n## My request for Codex:\nrelease ships on Friday";
+    assert_eq!(
+        picked(&[typed], &named).as_deref(),
+        Some("release ships on Friday")
+    );
+}
+
+#[test]
 fn ux_ask_7_without_a_named_line_the_one_that_says_the_same_counts() {
     let memory = anchor("Release ships on Friday", None);
     assert_eq!(
@@ -71,7 +104,7 @@ fn ux_ask_7_without_a_named_line_the_one_that_says_the_same_counts() {
 
 #[test]
 fn ux_ask_7_the_words_that_decide_are_whole_and_new() {
-    let (before, after) = ("We ship on Monday.", "We ship on Friday.");
+    let (before, after) = ("Shipping: ship Monday.", "We ship on Friday.");
     assert!(decides(
         "let's ship on Friday!",
         "ship on friday",
@@ -80,6 +113,7 @@ fn ux_ask_7_the_words_that_decide_are_whole_and_new() {
     ));
     for (line, words) in [
         ("I know Fridays", "Friday"),
+        ("put this on the list", "on"),
         ("yes, ship", "yes"),
         ("yes, ship", "ship"),
         ("let's ship on Friday", ""),
@@ -120,8 +154,11 @@ fn ux_ask_7_a_conversation_someone_else_ran_says_nothing_for_the_person() {
                 "payload": {"type": "user_message", "message": message}}),
         ];
         std::fs::write(&path, lines.map(|l| l.to_string()).join("\n")).unwrap();
-        let line = typed_messages("codex", &path)
-            .and_then(|typed| pick(&typed, &anchor("ship on Friday", None)));
+        let line = typed_messages("codex", &path).and_then(|typed| {
+            let mut from = anchor("ship on Friday", None);
+            from.saved_at = i64::MAX / 2;
+            pick(&typed, &from)
+        });
         assert_eq!(
             line.map(|l| l.text).as_deref(),
             expected,

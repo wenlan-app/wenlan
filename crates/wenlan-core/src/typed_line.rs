@@ -22,7 +22,7 @@ use crate::error::WenlanError;
 use crate::post_ingest::overlap_terms;
 use crate::post_write::PERSON_ASKED_MAX_CHARS;
 use crate::read_scope::ReadScope;
-use crate::said_lines::{said_score, MIN_SAID_SCORE};
+use crate::said_lines::{said_score, MIN_SAID_SCORE, SAVE_SLACK_SECS};
 
 /// A longer message is taken for a pasted file, mail or log.
 const MAX_TYPED_CHARS: usize = 2_000;
@@ -89,8 +89,10 @@ fn kept_by_the_tool(tool: &str, id: &str, path: &Path, roots: &TranscriptRoots) 
 /// seems to hold a secret or personal details is not used: it would go to the
 /// model that checks the page and stay in the page's history.
 fn pick(messages: &[(i64, String)], anchor: &SaidAnchor) -> Option<TypedLine> {
+    // One typed later may speak of the decision and mean something else.
     let lines: Vec<TypedLine> = messages
         .iter()
+        .filter(|(at, _)| *at <= anchor.saved_at + SAVE_SLACK_SECS)
         .flat_map(|(at, message)| {
             own_words(message)
                 .lines()
@@ -118,7 +120,32 @@ fn pick(messages: &[(i64, String)], anchor: &SaidAnchor) -> Option<TypedLine> {
             .max_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, line)| line)
     })?;
-    (crate::skill_grow::redact_for_model(&found.text) == found.text).then(|| found.clone())
+    (!private(&found.text)).then(|| found.clone())
+}
+
+/// Whether the line seems to hold a secret or personal details. Naming one is
+/// enough: "the password is ..." needs no mark that says where it starts.
+fn private(line: &str) -> bool {
+    let lower = line.to_lowercase();
+    [
+        "password",
+        "passcode",
+        "passphrase",
+        "secret",
+        "token",
+        "api key",
+        "api-key",
+        "apikey",
+        "密碼",
+        "密码",
+        "口令",
+        "金鑰",
+        "密钥",
+        "パスワード",
+    ]
+    .iter()
+    .any(|word| lower.contains(word))
+        || crate::skill_grow::redact_for_model(line) != line
 }
 
 /// The line, or its sentences when it is too long to be kept with the change.
@@ -154,10 +181,17 @@ pub(crate) fn decides(line: &str, words: &str, before: &str, after: &str) -> boo
         });
     let (before, after) = (terms(before), terms(after));
     whole
-        && terms(&words)
-            .iter()
-            .any(|word| after.contains(word) && !before.contains(word))
+        && terms(&words).iter().any(|word| {
+            after.contains(word) && !before.contains(word) && !COMMON.contains(&word.as_str())
+        })
 }
+
+/// Words that stand in any sentence and decide nothing.
+const COMMON: &[&str] = &[
+    "the", "an", "and", "or", "is", "are", "be", "it", "its", "we", "our", "my", "your", "you",
+    "they", "their", "this", "that", "in", "on", "at", "by", "to", "of", "for", "from", "with",
+    "as", "so", "ok", "now", "will", "should", "can", "do", "does", "has", "have", "us",
+];
 
 /// Lowercased, with one space in place of everything that is no letter or digit.
 fn plain(text: &str) -> String {
@@ -190,6 +224,12 @@ fn squash(text: &str) -> String {
 /// blocks, and all of it when it is a mail, tagged as pasted, or too long to
 /// have been typed.
 fn own_words(message: &str) -> String {
+    // Codex in an editor puts the open files and the selected text in front.
+    let message = match message.split_once("My request for Codex:") {
+        Some((_, request)) => request,
+        None if message.trim_start().starts_with("# Context from my IDE") => "",
+        None => message,
+    };
     let passed_on = message.chars().count() > MAX_TYPED_CHARS
         || message.contains("<pasted")
         || message.contains("[Pasted text")
