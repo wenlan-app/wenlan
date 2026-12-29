@@ -15,6 +15,8 @@ Code and Codex runs, shortened.*
 - "Write a page about our launch plan from this chat."
 - "Where did we leave off?"
 
+To save and write, choose Search and write when you connect.
+
 What you save here is there for your other AI tools too, once you connect them to
 Wenlan. It is a free, open-source alternative to Notion and Obsidian, with the best
 of both: pages you can share with a team, kept as Markdown files on your computer.

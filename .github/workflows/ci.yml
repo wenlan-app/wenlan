@@ -442,6 +442,7 @@ jobs:
               # from the Agent Skills set.
               - 'tooling/plugin-directory/**'
               - 'app/icons/128x128.png'
+              - 'docs/assets/readme-demo.png'
               - '.agents/plugins/**'
               # The Claude marketplace is contract-checked too; without this
               # glob a PR touching only the storefront skips the guard.
