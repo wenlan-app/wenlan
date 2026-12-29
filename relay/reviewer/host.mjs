@@ -32,7 +32,11 @@ const BRIEF = { summary: 'Atlas uses signed requests.',
   items: [['Use signed requests', 'active'], ['Document offline fallback', 'backlog']] };
 
 const exists = path => access(path).then(() => true, () => false);
-const secretFile = (path, value) => writeFile(path, value, { mode: 0o600, flag: 'wx' });
+/** Whole or not at all: a restart never reads half a file. */
+async function secretFile(path, value) {
+  await writeFile(`${path}.partial`, value, { mode: 0o600 });
+  await rename(`${path}.partial`, path);
+}
 
 /** Seal the login so only the holder of the private key can read it from the log. */
 export function seal(publicKeyPem, text) {
@@ -77,8 +81,16 @@ async function call(method, path, body, headers = {}) {
   const response = await fetch(`${DAEMON}${path}`, { method, signal: AbortSignal.timeout(30_000),
     headers: { 'content-type': 'application/json', ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
   const text = await response.text();
-  if (!response.ok) throw new Error(`${method} ${path} returned ${response.status}: ${text.slice(0, 300)}`);
+  if (!response.ok) {
+    throw Object.assign(new Error(`${method} ${path} returned ${response.status}: ${text.slice(0, 300)}`), { status: response.status });
+  }
   return JSON.parse(text);
+}
+
+/** Null only when the library says it is not there; any other failure stops the round. */
+async function lookUp(api, path) {
+  try { return await api('GET', path); }
+  catch (error) { if (error.status === 404) return null; throw error; }
 }
 
 /** Put back whatever a reviewer removed; leave everything they added. */
@@ -96,15 +108,15 @@ export async function ensureLibrary(state, { api = call, addRule }) {
   for (const memory of MEMORIES) {
     const id = state.memories[memory.title];
     if (id) {
-      const found = await api('GET', `/api/memory/${encodeURIComponent(id)}/detail`).then(detail => detail?.memory, () => null);
+      const found = (await lookUp(api, `/api/memory/${encodeURIComponent(id)}/detail`))?.memory;
       if (found && found.supersede_mode !== 'evicted') continue;
-      if (found && await api('POST', `/api/memory/restore/${encodeURIComponent(id)}`, {}).then(() => true, () => false)) continue;
+      if (found) { await api('POST', `/api/memory/restore/${encodeURIComponent(id)}`, {}); continue; }
     }
     const saved = await api('POST', '/api/memory/store', { ...memory, memory_type: 'decision', space: SPACE, source_agent: 'reviewer-host' });
     state.memories[memory.title] = saved.source_id;
     if (memory === MEMORIES[0]) delete state.page;
   }
-  if (!state.page || !await api('GET', `/api/pages/${encodeURIComponent(state.page)}`).then(found => !!found, () => false)) {
+  if (!state.page || !await lookUp(api, `/api/pages/${encodeURIComponent(state.page)}`)) {
     const page = await api('POST', '/api/pages', { ...PAGE, space: SPACE, workspace: SPACE, creation_kind: 'authored',
       source_memory_ids: [state.memories[MEMORIES[0].title]] });
     state.page = page.id ?? page.attached_to;
@@ -113,11 +125,18 @@ export async function ensureLibrary(state, { api = call, addRule }) {
   return state;
 }
 
-/** Enroll this library as its own new device, once, and prepare the login for it. */
-async function connect(root, link, publicKey) {
+/** Enroll this library as its own new device, once ever, and prepare the login for
+ * it. A failed try is never repeated: enrollments share the relay's daily limit
+ * with everyone, so a restart loop must not use them up.
+ */
+export async function connect(root, link, publicKey, fetcher = fetch) {
   if (await exists(join(link, 'connection.dat'))) return;
+  const tried = join(root, 'enrollment-tried');
+  if (await exists(tried)) throw new Error('an earlier enrollment did not finish; start again with an empty volume');
+  seal(publicKey, 'check');
+  await secretFile(tried, new Date().toISOString());
   const backendToken = randomBytes(32).toString('hex');
-  const response = await fetch(`${RELAY}/devices/reverse`, { method: 'POST', redirect: 'error',
+  const response = await fetcher(`${RELAY}/devices/reverse`, { method: 'POST', redirect: 'error',
     headers: { 'content-type': 'application/json' }, body: JSON.stringify({ backendToken, space: '*' }) });
   if (response.status !== 201) throw new Error(`enrollment refused: ${response.status}`);
   const { id, managementToken, expiresAt } = await response.json();
@@ -125,7 +144,7 @@ async function connect(root, link, publicKey) {
   const prepared = await prepareNewDeviceSampleAccount(device,
     { username: 'reviewer', resource: `${RELAY}/mcp`, space: '*', access: 'write' });
   if (!prepared) throw new Error('could not prepare the sample login');
-  await secretFile(join(root, 'login.sealed'), seal(publicKey, JSON.stringify(prepared)));
+  await secretFile(join(root, 'login.sealed'), seal(publicKey, JSON.stringify({ ...prepared, device })));
   await secretFile(join(link, 'connection.dat'), JSON.stringify({ version: 1, revision: randomBytes(32).toString('hex'),
     relay_origin: RELAY, space: '*', backend_token: backendToken, enabled: true, device, write_enabled: true }));
 }
@@ -145,6 +164,8 @@ async function main() {
   if (!await exists(config)) {
     await secretFile(config, JSON.stringify({ knowledge_path: join(library, 'pages'), setup_completed: true, reranker_mode: 'off' }));
   }
+  const statePath = join(root, 'seeded.json');
+  const state = await exists(statePath) ? JSON.parse(await readFile(statePath, 'utf8')) : {};
   if (!offline) await connect(root, link, publicKey);
 
   const env = { PATH: `${bin}:${process.env.PATH}`, LANG: 'C.UTF-8', HOME: home, WENLAN_NO_AUTOSTART: '1',
@@ -159,8 +180,6 @@ async function main() {
     await delay(500);
   }
 
-  const statePath = join(root, 'seeded.json');
-  const state = await readFile(statePath, 'utf8').then(JSON.parse, () => ({}));
   // The made-up person's own rules file, brought into this library the ordinary way.
   const wenlan = (...args) => run(join(bin, 'wenlan'), args, env);
   const addRule = async text => {
@@ -178,7 +197,7 @@ async function main() {
       console.log('library ready');
       if (!offline) console.log(`relay ${JSON.stringify(await call('GET', '/api/remote-link/status', undefined, person))}`);
     } catch (error) { console.log(`check failed: ${error.message}`); }
-    await writeFile(statePath, JSON.stringify(state), { mode: 0o600 });
+    await secretFile(statePath, JSON.stringify(state));
     await delay(CHECK_MS);
   }
 }

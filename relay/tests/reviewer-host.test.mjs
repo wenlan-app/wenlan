@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { constants, createDecipheriv, generateKeyPairSync, privateDecrypt } from 'node:crypto';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
-import { ensureLibrary, MEMORIES, RULE, seal } from '../reviewer/host.mjs';
+import { connect, ensureLibrary, MEMORIES, RULE, seal } from '../reviewer/host.mjs';
 
 test('only the private key opens the sealed login', () => {
   const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048,
@@ -42,4 +45,39 @@ test('the sample library is filled once and gets back only what was removed', as
   await ensureLibrary(state, { api, addRule });
   assert.deepEqual(calls.filter(call => !call.startsWith('GET')), ['POST /api/memory/restore/mem_1']);
   assert.deepEqual(rules, [RULE]);
+});
+
+test('a failed lookup never saves a second copy', async () => {
+  const state = { brief: true, rule: true, page: 'page_1', memories: { [MEMORIES[0].title]: 'mem_0', [MEMORIES[1].title]: 'mem_1' } };
+  const calls = [];
+  const api = async (method, path) => {
+    calls.push(method);
+    if (path === '/api/spaces') return { spaces: [{ name: 'atlas-review' }] };
+    throw Object.assign(new Error('busy'), { status: 503 });
+  };
+  await assert.rejects(ensureLibrary(state, { api, addRule: async () => {} }), /busy/);
+  assert(!calls.includes('POST'));
+});
+
+test('enrollment is tried once, and not at all with an unusable key', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'wenlan-reviewer-host-'));
+  try {
+    const { publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048,
+      publicKeyEncoding: { type: 'spki', format: 'pem' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' } });
+    let asked = 0;
+    const refuse = async () => { asked++; return new Response(null, { status: 429 }); };
+    await assert.rejects(connect(root, root, 'BEGIN PUBLIC KEY', refuse));
+    assert.equal(asked, 0);
+    await assert.rejects(connect(root, root, publicKey, refuse), /refused: 429/);
+    await assert.rejects(connect(root, root, publicKey, refuse), /empty volume/);
+    assert.equal(asked, 1);
+    await rm(join(root, 'enrollment-tried'));
+    const accept = async () => Response.json({ id: 'a'.repeat(64), managementToken: 'b'.repeat(64),
+      expiresAt: Date.now() + 86_400_000, pendingUntil: 1 }, { status: 201 });
+    await connect(root, root, publicKey, accept);
+    const saved = JSON.parse(await readFile(join(root, 'connection.dat'), 'utf8'));
+    assert.equal(saved.space, '*');
+    assert.equal(saved.write_enabled, true);
+    assert(!(await readFile(join(root, 'login.sealed'), 'utf8')).includes('password'));
+  } finally { await rm(root, { recursive: true, force: true }); }
 });

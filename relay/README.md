@@ -1060,10 +1060,18 @@ release and checks its SHA-256, keeps everything under `REVIEWER_ROOT`, enrolls
 once as a new device for the whole made-up library, and opens no network port. It
 fills the library with the Atlas items, one rule and one old memory, and every hour
 puts back what a reviewer removed. It needs `REVIEWER_SYNTHETIC_LIBRARY=1` and
-`REVIEWER_LOGIN_PUBLIC_KEY`, an RSA public key in PEM. The prepared account and its
-password are printed only sealed for that key; open them on the operator's own
+`REVIEWER_LOGIN_PUBLIC_KEY`, an RSA public key in PEM. The prepared account, its
+password and the device credential are printed only sealed for that key; open them on the operator's own
 computer. `REVIEWER_OFFLINE=1` skips the relay for a local try. Running it does not
 turn the login on: that is still step 4 above.
+
+Memories and the Atlas page come back; edits, extra saves, Brief items and rules
+do not. Nothing renews the login: it ends 30 days after enrollment at the latest.
+To end a review, remove the `SAMPLE_ACCOUNT` secret, then revoke the device
+(`POST /devices/revoke` with the sealed device credential), and only then delete
+the volume. For a new
+login, end the old one and start with an empty volume. An enrollment that failed
+is not tried again on the same volume, because enrollments share a daily limit.
 
 The POSIX file-permission check intentionally fails closed on Windows; run this
 operator utility on the approved macOS/Linux host. This is not a restriction
