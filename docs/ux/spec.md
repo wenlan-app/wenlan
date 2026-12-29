@@ -2260,8 +2260,8 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
 
 - **UX-SPACE-4** `shipped` A Space is found whatever capitals its name is typed
   in, when an AI tool searches, saves, lists pages or reads rules; an exact name
-  still wins. A name no Space has comes back with the names of your Spaces, except
-  on a connection limited to one Space, which still needs the exact name.
+  still wins. When reading, a name no Space has comes back with the names of your
+  Spaces, except on a connection limited to one Space.
   Proposed by the agents, not yet confirmed by Qi-Xuan. Tests
   `ux_space_4_other_capitals_resolve_the_space` and
   `ux_space_4_a_save_finds_the_space_whatever_its_capitals`.
@@ -2420,7 +2420,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   原文："Even when the automatic sleep off, we still should be able to access both the access to other memory system in another AI agent, right? Why do we need to make it automatic to access the feature?"（2026-12-24 18:02Z）
 - **UX-MEM-15** `shipped` A memory a newer one replaced never waits for the
   person's yes: the lists of what waits, in the app, the terminal and AI tools,
-  leave it out. The normal list still shows it, marked as replaced.
+  leave it out. The normal list still shows a replaced decision.
   Proposed by the agents, not yet confirmed by Qi-Xuan. Test
   `ux_mem_15_a_note_a_newer_one_replaced_does_not_wait_for_a_yes`.
 
