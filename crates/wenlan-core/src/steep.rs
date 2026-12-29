@@ -1732,17 +1732,15 @@ fn not_shown_untrue(
             .max()
     };
     let still_said = newest(&still_says).is_some();
-    if bases
-        .iter()
-        .any(|text| says_otherwise(text) && (!still_said || answers_it(text)))
-    {
+    let against = |text: &str| says_otherwise(text) && (!still_said || answers_it(text));
+    if bases.iter().any(|text| against(text)) {
         return None;
     }
-    let Some(otherwise) = newest(&says_otherwise) else {
+    let Some(otherwise) = newest(&against) else {
         return Some(NOT_QUOTED);
     };
     // One source may tell both what was so and what is so now.
-    let still = newest(&|text| still_says(text) && !answers_it(text));
+    let still = newest(&|text| still_says(text) && !against(text));
     still
         .is_some_and(|still| still >= otherwise)
         .then_some("a source as new as that one still says it")
