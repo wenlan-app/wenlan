@@ -1394,32 +1394,33 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   resource-not-found for any other URI. Test
   `ux_chat_13_serves_updated_card_resource_with_no_network`.
   原文：Qi-Xuan 2026-11-29（in-chat proof card）。
-- **UX-CHAT-14** `shipped` `write_page`, `add_rule`, `remove_rule`, `save_skill`,
-  `propose_personal_rules`, and `capture` carry `_meta.ui.resourceUri` and
+- **UX-CHAT-14** `shipped` Every tool in `UPDATED_CARD_TOOL_NAMES` (saving, renaming,
+  moving, archiving or putting back a page, a memory, a source, a rule, a skill or a
+  folder) carries `_meta.ui.resourceUri` and
   `_meta["openai/outputTemplate"]` pointing to `ui://wenlan/updated.html` in
   `tools/list` on the person's own connection; team connections list and
   return no card yet. The web relay forwards `resources/list` and reads of
-  that one URI only. Tests `ux_chat_14_six_tools_carry_card_link_in_meta` and
+  that one URI only. Tests `ux_chat_14_changing_tools_carry_card_link_in_meta` and
   the relay's `relay/tests/proxy.test.ts` ("The card page alone can be listed and read").
   原文：Qi-Xuan 2026-11-29（in-chat proof card）。
-- **UX-CHAT-15** `shipped` On success, those six tools keep their own output
+- **UX-CHAT-15** `shipped` On success, those tools keep their own output
   and add the card as `_meta["wenlan/updated"]`, and as `structuredContent.updated`
   when the tool already returns structured output. A text-only tool gains none,
   so hosts that show the model structured output still show its text. The card
   names the change and the client it came from; which AI tools a rule
   reached comes only from the save's own reply (UX-CHAT-18), never from the
-  per-tool status, which answers the person alone. Errors return no card. A change that waits for the person (a
+  per-tool status, which answers the person alone. An error is never called a change. A change that waits for the person (a
   locked rules page, a skill or rules proposal, a memory or page edit held for
   review) is marked waiting and is never called updated or removed; a rule
   saved on a page marked not for AI tools says it was not sent to them; a write
-  that may have changed nothing gets no card: one that landed on a page already
+  that may have changed nothing says "No change to show" (UX-CHAT-31): one that landed on a page already
   there, a refresh whose body stayed the same (even with a new summary), or one
   whose daemon named no outcome. Tests
   `ux_chat_15_successful_save_returns_the_card_and_keeps_the_tools_own_output`,
   `ux_chat_15_a_change_that_waits_or_changed_nothing_is_not_called_updated` and
   `ux_chat_15_a_rule_kept_from_ai_tools_or_a_pending_change_is_never_claimed_done`.
   原文：Qi-Xuan 2026-11-29（in-chat proof card）。
-- **UX-CHAT-16** `shipped` On success, those six tools return a plain-text
+- **UX-CHAT-16** `shipped` On success, a tool that saves a page, a memory, a rule or a skill returns a plain-text
   receipt naming what happened and the item; waiting items say they wait for
   your OK. Multi-layer plans keep the count header and describe each layer.
   When its wording is available, a removed rule is named in quotes.
@@ -1837,6 +1838,101 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `UX-CHAT-25: a link to a rule-file review opens it on the Rules page`,
   `UX-CHAT-25: a link to a waiting change opens it on the Rules page and answers nothing` and
   `UX-CHAT-25 a link to a waiting rule change opens Rules at that change`.
+- **UX-CHAT-29** `shipped` Every change Wenlan makes for an AI tool is told on the
+  card in the word for what happened ("Page archived", "Renamed from Budget",
+  "Memory forgotten", "Skill added"), never "updated" for all of them. The item's
+  name is the card's one link; what is archived or forgotten is no link. A changed
+  page, rule, skill or memory shows its old and new sentences: at most two, then "and
+  6 more changes", or only counts when most of it is new. A change that was only
+  partly made says which part waits for your OK or stayed out because it is your
+  own words. This replaces, for finished changes, what UX-CHAT-15 and 22 put on the
+  card; the text of UX-CHAT-16 stays for AI tools that show no card.
+  About you has no line on the card yet: the AI tool tells that change in its own
+  line (UX-YOU-2), and asks for no empty card. The Space a project gets at its first
+  save (UX-CLI-5) is said in a line beside the card too; Undo on the card leaves it.
+  The card has Undo for what this chat added, changed, moved, archived or forgot:
+  pages (also text you asked for in your own words), folders, memories, rules and
+  skills. Your press on it is what counts: the key is on the card alone,
+  for that one change, and the AI never sees it, so no AI tool can undo (UX-CLI-19).
+  A program on this computer that poses as the AI tool could ask Wenlan itself, as for a yes (UX-CHAT-17).
+  Undo of an added page archives it, of a saved memory forgets it, and both can be
+  brought back.
+  An edit somebody else made in between is never shown, or undone, as this change.
+  When the item changed again since, was forgotten again, or is a memory you confirmed since, nothing is touched and
+  the card says so. What can't be undone from the card says so before you press:
+  "“Office lease” stays." beside "Undo 3 of 4", or "No Undo here. Change it in Wenlan."
+  Proposed by the agents, not yet confirmed by Qi-Xuan: a saved source, a deleted
+  folder, and a skill saved again in the week after an earlier save have no Undo on
+  the card (Wenlan keeps nothing to put back, or would take the earlier save back
+  too); the Undo key ends when the AI tool closes.
+  原文：「So for each operations like delete, add, or not just pages, but maybe skills,
+  rules, all the services, everything can be improved just like the page update
+  here.」（2026-12-28）; "Yes, build it" (their tap on the drawing, 2026-12-28).
+  Tests `ux_chat_29_an_updated_page_shows_its_old_and_new_sentences_and_undoes_that_version`,
+  `ux_chat_29_an_undo_after_a_later_change_touches_nothing_and_says_so`,
+  `ux_chat_29_archive_and_forget_are_told_and_undone`,
+  `ux_chat_29_an_about_you_change_asks_for_no_empty_card`,
+  `ux_chat_29_a_space_made_by_a_save_is_said_beside_the_one_card`,
+  `ux_chat_29_somebody_elses_edit_is_never_shown_or_undone_as_this_change`,
+  `ux_chat_29_a_card_undoes_three_changes_to_one_page`,
+  `ux_chat_29_undo_of_own_words_and_rules_is_asked_the_way_wenlan_takes_it`,
+  `ux_chat_29_undo_archives_a_page_an_ai_added_only_as_it_left_it`,
+  `ux_chat_29_undo_never_takes_what_was_there_before`,
+  `ux_chat_29_a_page_id_never_reaches_the_undo_of_an_added_page`,
+  `ux_chat_29_the_card_undoes_a_rule_change_only_while_the_rules_read_as_it_left_them`,
+  `ux_chat_29_the_card_undoes_the_skill_save_it_shows`,
+  `ux_chat_29_undo_takes_back_one_forgetting_and_not_a_later_one`,
+  `ux_chat_29_a_memory_the_person_said_yes_to_has_no_undo`,
+  `ux_chat_29_a_skill_they_already_have_is_not_told_as_updated`,
+  `ux_chat_29_one_change_is_shown_as_the_old_and_the_new_sentence` and
+  `app/e2e/updated-card-link.spec.ts` (`ux_chat_29 …`).
+- **UX-CHAT-30** `shipped` In the Claude app's Code tab everything one message
+  changed comes on one card, after the last change, however many tools were called;
+  a page whose text changed twice in a row is one line and one Undo. The AI asks for that card once
+  (`show_changes`), and Wenlan fills it from its own record, for that chat alone.
+  If the AI is stopped before it asks, those changes come on the chat's next card,
+  so none goes untold. Every other app that draws cards keeps a card per call,
+  since Wenlan can't tell its chats apart there; a terminal draws none and the AI
+  says it in words (UX-CHAT-16).
+  A card with several changes stays as short as a card with
+  one long change. It says what happened to all of them once ("30 pages updated", "4
+  changes"), gives each item one line with its name and its change ("March →
+  April"; one changed rule goes by its own words), shows four lines, and the rest on "Show 26 more", scrolling
+  inside the card. Undo names how many it takes back: "Undo all 30", "Undo 3 of 4", and
+  then says "3 undone. “Office lease” stays."
+  What waits for your OK stands on the same card, marked so, and is not counted as
+  made ("1 of 2 changes made"). Once you say yes to it in the chat (UX-CHAT-23) it is
+  told there as made, with Undo; other apps say it in words. What was answered
+  elsewhere, or replaced by a newer proposal, is not shown as waiting.
+  Proposed by the agents, not yet confirmed by Qi-Xuan: the number four.
+  原文：「multiple pages updated, how do we render on the cards for users to
+  know?」、「I'm just afraid if the change is too much, then it becomes really long.」（2026-12-28）
+  Tried with a stand-in for the tool: in 12 of 12 real Claude Code chats it asked for
+  the card exactly once, after its last change (2026-12-28).
+  Tests `ux_chat_30_several_changes_share_one_headline`,
+  `ux_chat_30_one_card_tells_all_of_a_message_and_no_other_chat`,
+  `ux_chat_30_the_same_change_made_twice_is_undone_twice`,
+  `ux_chat_30_a_page_changed_twice_reads_and_undoes_as_one_change`,
+  `ux_chat_30_a_new_page_written_on_stays_added_and_a_retry_replaces_its_refusal`,
+  `ux_chat_30_one_card_for_a_message_counts_what_waits_as_not_made`,
+  `ux_chat_30_a_yes_to_what_waited_is_told_as_made_on_the_one_card`,
+  `ux_chat_30_the_one_card_names_only_what_still_waits`,
+  `ux_chat_30_a_change_proposed_again_waits_once`,
+  `ux_chat_30_only_the_claude_app_gets_one_card_for_a_message` and
+  `app/e2e/updated-card-link.spec.ts` (`ux_chat_30 …`).
+- **UX-CHAT-31** `shipped` What did not happen comes first on the card, with its true
+  reason ("Not archived: you edited it", "it is locked"), and the title counts it as not done ("2 of 3 pages
+  archived"). When Wenlan can't tell why a page is yours, it says only you can,
+  never a guess; when Wenlan gave no clear answer, the card says that and not "nothing
+  changed". When only the AI tool got the reason, the card says to ask it. It holds for pages, folders and forgetting; when a new memory, source, rule or skill
+  is refused, the AI says so in words.
+  A change Wenlan never answered for stays on the card, whatever a later try says. A call that changed nothing says "No change to show", so the
+  place the AI app keeps for the card is never an empty box.
+  原文：the "Pricing, not archived" line of the drawing they approved with "Yes, build
+  it" (2026-12-28).
+  Tests `ux_chat_31_what_did_not_happen_comes_first_and_counts_as_not_done`,
+  `ux_chat_31_a_refused_archive_says_the_true_reason` and
+  `app/e2e/updated-card-link.spec.ts` (`ux_chat_31 …`).
 - **UX-CHAT-34** `shipped` A rule change too long for the AI tool's question box
   is asked there as a summary, not split up and not sent elsewhere. In at most
   four lines the box names everything a yes does: how many rules it adds,
@@ -6555,7 +6651,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `wenlan rules review` lists. A change that was already undone, changed again or
   is not found says so with the next step, and nothing is undone. One with only an
   archive and a put back after it says that. No AI tool (MCP)
-  has an undo tool. Receipts show a command only when it can reach the local
+  can undo; the person's own press on the card can (UX-CHAT-29). Receipts show a command only when it can reach the local
   daemon from that terminal, so an AI tool connected to another address on this
   computer shows none; remote daemons, team members and waiting items
   have no Undo line. Restoring a forgotten memory or archived page requires the

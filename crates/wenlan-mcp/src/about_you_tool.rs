@@ -3,7 +3,7 @@
 //! (UX-YOU-1). It belongs to no Space, so only their own AI tools reach it,
 //! like their personal rules.
 
-use super::{query_success, TransportMode, WenlanMcpServer};
+use super::{message_card, query_success, TransportMode, WenlanMcpServer};
 use crate::client::WenlanError;
 use rmcp::{model::CallToolResult, ErrorData as McpError};
 use serde::Deserialize;
@@ -63,7 +63,7 @@ impl WenlanMcpServer {
             let request = AboutYouUndoRequest {
                 id: (id != "last").then_some(id),
             };
-            return answer(
+            return self.told_in_a_line(
                 self.client
                     .post::<_, AboutYouChanged>("/api/about-you/undo", &request)
                     .await,
@@ -86,11 +86,30 @@ impl WenlanMcpServer {
                 .collect(),
             remove: params.remove,
         };
-        answer(
+        self.told_in_a_line(
             self.client
                 .post::<_, AboutYouChanged>("/api/about-you/change", &request)
                 .await,
         )
+    }
+
+    /// The card has no line for this page yet, so where one card tells a
+    /// message's changes, the AI tool is not to ask for an empty one.
+    fn told_in_a_line(
+        &self,
+        result: Result<AboutYouChanged, WenlanError>,
+    ) -> Result<CallToolResult, McpError> {
+        let mut reply = answer(result)?;
+        let empty = self
+            .message_changes
+            .as_ref()
+            .is_some_and(|changes| changes.is_empty());
+        if empty && reply.is_error != Some(true) {
+            reply.content.push(rmcp::model::ContentBlock::text(
+                message_card::TOLD_IN_A_LINE,
+            ));
+        }
+        Ok(reply)
     }
 }
 

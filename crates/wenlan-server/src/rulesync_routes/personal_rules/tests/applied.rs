@@ -1776,6 +1776,67 @@ fn ux_chat_19_a_local_proposal_goes_on_by_itself_and_undo_puts_it_back() {
     assert_eq!(super::super::waiting_plan_ids(&f.setup).unwrap().len(), 1);
 }
 
+/// Undo on the card in the AI tool: it takes back that tool's own change, let
+/// through or answered in its question box, and leaves newer rules alone.
+#[test]
+fn ux_chat_29_the_card_undoes_a_rule_change_only_while_the_rules_read_as_it_left_them() {
+    use wenlan_types::personal_rules::AiToolUndoRequest;
+    let f = adopted_fixture();
+    let before = shared(&f);
+    let undo = |request: &AiToolUndoRequest| {
+        f.setup.undo_from_card(
+            request,
+            &crate::skill_grow::tfl(&[]),
+            &fixture_rule_renderer,
+            &|_, _| unreachable!("no skill here"),
+        )
+    };
+    let apply = |line: &str| {
+        let applied = ai_apply(&f, &ai_edit(&f, format!("{}{line}\n", shared(&f))));
+        let applied::AiPlanOutcome::Applied { id, .. } = applied else {
+            panic!("not applied: {applied:?}");
+        };
+        AiToolUndoRequest::RuleChange {
+            code: wenlan_types::undo::undo_code("rules", &id, 0),
+        }
+    };
+    let answer = |line: &str| {
+        let plan = ai_edit(&f, format!("{}{line}\n", shared(&f)));
+        let made = f
+            .setup
+            .apply_plan_answered(
+                &plan.id,
+                Some(&plan),
+                &crate::skill_grow::tfl(&[]),
+                None,
+                super::super::Answer {
+                    with_also: true,
+                    via: Some(super::super::AnsweredVia::AiTool),
+                },
+                &fixture_rule_renderer,
+            )
+            .unwrap();
+        AiToolUndoRequest::RuleVersion {
+            id: made.summary.id,
+        }
+    };
+    for make in [&apply as &dyn Fn(&str) -> AiToolUndoRequest, &answer] {
+        let first = make("Say what you changed.");
+        let second = make("Name the file.");
+        let both = shared(&f);
+        let refused = undo(&first).unwrap_err();
+        assert!(
+            matches!(refused, crate::error::ServerError::Conflict(_)),
+            "{refused}"
+        );
+        assert_eq!(shared(&f), both);
+        undo(&second).unwrap();
+        undo(&first).unwrap();
+        assert_eq!(shared(&f), before);
+        assert!(undo(&first).is_err(), "once");
+    }
+}
+
 /// UX-CHAT-19: a line with a tab in it, or a very long one, that an AI tool
 /// adds never leaves saved rules Wenlan can't read again.
 #[test]

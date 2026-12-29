@@ -1012,6 +1012,7 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `POST` | `/api/rules/personal/apply` | main | no | not_applicable | `none` | — | person-confirmed local personal rule version; no Page records |
 | `GET` | `/api/rules/personal/ai-tool/waiting` | main | no | not_applicable | `none` | — | waiting page-move offer ids, rule counts, tool names and fingerprints for the local AI tool; no page text |
 | `POST` | `/api/rules/personal/ai-tool/answer` | main | no | not_applicable | `none` | — | person-answered local personal rule version summary relayed by the AI tool; no Page records |
+| `POST` | `/api/rules/personal/ai-tool/undo` | main | no | not_applicable | `none` | — | whether the AI tool's own rule or skill change was taken back; no Page records |
 | `GET` | `/api/rules/review/ai-tool/waiting` | main | no | not_applicable | `none` | — | local rule review cards for the AI tool's question box; no Page records |
 | `POST` | `/api/rules/review/ai-tool/answer` | main | no | not_applicable | `none` | — | receipt for a rule review answered in the AI tool's question box; no Page records |
 | `GET` | `/api/rules/personal/applied` | main | no | not_applicable | `none` | — | local record of rule changes Wenlan made by itself; no Page records |
@@ -1166,6 +1167,8 @@ must be demoted individually with a recorded reason. **Every MCP tool is
 | `ask_to_sync_rules` | no | not_applicable | `none` | waiting page-move offer: rule count and tool names; no page text |
 | `answer_rule_plan` | no | not_applicable | `none` | fixed outcome text for the person's answer; no page text |
 | `card_click` | no | not_applicable | `none` | fixed outcome text for a click on the card's link; no page text |
+| `card_undo` | no | not_applicable | `none` | fixed outcome text for a press of the card's Undo, plus the item's own name; no page text |
+| `show_changes` | no | not_applicable | `none` | counts only; the card repeats what this connection's own writes returned |
 | `ai_memory` | no | not_applicable | `none` | status of what the AI tools remember, and fixed outcome text for the person's turn off or take back; no page text |
 | `decide_held_memory` | no | not_applicable | `none` | held memories shown to the person in the host's own prompt, and fixed outcome text for their answer; no page text |
 | `add_rule` | no | not_applicable | `none` | receipt for the rule the tool just sent: status, rule id, the saved-rules page's title and where it was saved from; no other page text |
