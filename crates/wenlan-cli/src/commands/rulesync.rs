@@ -5503,6 +5503,7 @@ mod tests {
                 newer: SavedSkillTool::ClaudeCode,
                 older: vec![SavedSkillTool::Codex],
                 wordings: Vec::new(),
+                all_said: false,
             }),
             hold: None,
             same_in: Vec::new(),
@@ -6702,6 +6703,7 @@ mod tests {
             tool: "Claude Code".into(),
             tools: vec!["Codex".into()],
             from_ai_tool: false,
+            from_library: false,
             added: false,
             answer: None,
             changes: wenlan_types::text_change::text_changes(

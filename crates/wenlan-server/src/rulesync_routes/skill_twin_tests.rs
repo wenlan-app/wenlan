@@ -301,7 +301,10 @@ fn ux_skill_53_the_person_picks_either_wording_and_can_undo() {
     let f = taken_in(&[(CODEX, "Middle body."), (CLAUDE, "Newer body.")]);
     let own: Vec<String> = HOLDERS.iter().map(|path| f.text(path)).collect();
     let [card] = pending(&f).try_into().unwrap();
-    let wordings = card.twin.unwrap().wordings;
+    let (wordings, all_said) = card
+        .twin
+        .map(|twin| (twin.wordings, twin.all_said))
+        .unwrap();
     let shown: Vec<_> = wordings
         .iter()
         .map(|one| (one.tools[0], one.says.join(" ")))
@@ -310,6 +313,7 @@ fn ux_skill_53_the_person_picks_either_wording_and_can_undo() {
     assert_eq!(shown[1], (SavedSkillTool::Codex, "Middle body.".into()));
     // The two copies nobody changed are no choice.
     assert_eq!(shown.len(), 2);
+    assert!(all_said);
 
     let picked = SavedSkillScope::Tool {
         tool: SavedSkillTool::Codex,
@@ -333,6 +337,39 @@ fn ux_skill_53_the_person_picks_either_wording_and_can_undo() {
     f.sync_with("");
     let back: Vec<String> = HOLDERS.iter().map(|path| f.text(path)).collect();
     assert_eq!(back, own);
+}
+
+/// A copy Wenlan never saw is shown beside the changed ones: its text would go.
+#[test]
+fn ux_skill_53_a_copy_never_seen_is_a_choice_too() {
+    let f = older_copies_never_taken_in();
+    f.write(ANTIGRAVITY, &text("Newest body."));
+    f.sync_with("");
+    let [card] = pending(&f).try_into().unwrap();
+    let twin = card.twin.unwrap();
+    let says: Vec<_> = twin.wordings.iter().flat_map(|one| &one.says).collect();
+    assert_eq!(says, ["Newest body.", "Newer body.", "Older body."]);
+    assert!(!twin.all_said);
+}
+
+/// A text the person left out is asked about again, never sent by itself.
+#[test]
+fn ux_skill_53_a_text_left_out_before_is_not_sent() {
+    let f = taken_in(&[]);
+    let suggestion = SaveSkillRequest {
+        name: "eli5".into(),
+        description: "Explain it simply".into(),
+        body: "Left out body.\n".into(),
+        files: Vec::new(),
+        scope: SavedSkillScope::Shared,
+    };
+    skills::propose_for_test(&f.setup, "cursor", &suggestion).unwrap();
+    let [card] = pending(&f).try_into().unwrap();
+    answer(&f, &card.id, SkillReviewAction::Dismiss);
+    f.write(CLAUDE, &text("Left out body."));
+    f.sync_with("");
+    assert!(!send(&f));
+    assert_eq!(pending(&f).len(), 1, "{:#?}", pending(&f));
 }
 
 /// An answer cut off while it writes is finished with the text the person

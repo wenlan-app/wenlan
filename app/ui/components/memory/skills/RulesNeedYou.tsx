@@ -531,7 +531,7 @@ function TwinSkillRow({ rowKey, item, open, onToggle, onNote }: {
   const [failed, setFailed] = useState<string | null>(null);
   const wordings = (twin.wordings?.length ?? 0) > 1 ? twin.wordings! : [];
   /** The wordings already show every difference, so there is nothing more to open. */
-  const allSaid = wordings.length > 0 && wordings.every((one) => !one.more && !one.other_files?.length);
+  const allSaid = wordings.length > 0 && !!twin.all_said;
   /** The tool whose text every holder gets, or null to keep each tool's own. */
   async function answer(tool: string | null) {
     setBusy(true);

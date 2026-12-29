@@ -4176,6 +4176,7 @@ mod tests {
                 wording(SavedSkillTool::ClaudeCode, "Four sentences."),
                 wording(SavedSkillTool::OpenCode, "Two drawings."),
             ],
+            all_said: true,
         };
         assert_eq!(
             wordings_for_a_person(&twin),

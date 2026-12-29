@@ -854,6 +854,18 @@ fn use_the_newest(
     );
     let after = snapshot.files();
     let after_modes = snapshot.modes();
+    let keys = [
+        text_key(&name, &after)?,
+        text_key(&name, &as_suggested(&after))?,
+    ];
+    ensure!(
+        !store
+            .state
+            .declined
+            .iter()
+            .any(|old| old.name == name && keys.contains(&old.key)),
+        "the person left this text out before"
+    );
     let one_edit = twin.one_edit;
     let sent = one_text(setup, card, draft)?;
     let differing: BTreeSet<&Path> = twin
@@ -1451,6 +1463,29 @@ fn only_creates_plain_files(files: &[SkillDeliveryChange]) -> bool {
         file.renamed_from.is_none()
             && matches!((&file.before, &file.after), (None, after) if directory(after) || plain(after))
     })
+}
+
+/// The files with the description in quotes, the way `uploaded_files` writes a
+/// suggestion, so a tool's own copy of it is known as the same text.
+fn as_suggested(files: &BTreeMap<PathBuf, Vec<u8>>) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut files = files.clone();
+    if let Some(bytes) = files.get_mut(Path::new("SKILL.md")) {
+        if let Ok(text) = std::str::from_utf8(bytes) {
+            let mut quoted = false;
+            let lines: Vec<String> = text
+                .lines()
+                .map(|line| match line.strip_prefix("description: ") {
+                    Some(says) if !quoted && !says.starts_with(['"', '\'', '|', '>']) => {
+                        quoted = true;
+                        format!("description: {}", serde_json::json!(says.trim_end()))
+                    }
+                    _ => line.to_owned(),
+                })
+                .collect();
+            *bytes = lines.join("\n").into_bytes();
+        }
+    }
+    files
 }
 
 /// Which saved copy of a skill an AI tool's text is, for "undone before": a

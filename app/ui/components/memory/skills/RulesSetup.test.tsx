@@ -988,7 +988,7 @@ it("UX-SKILL-53: two different wordings each show their own words and button, an
   Object.assign(card.proposal.twin, { wordings: [
     { tools: ["claude_code"], says: ["Explain it in four sentences."] },
     { tools: ["codex"], says: ["Use two drawings."] },
-  ], older: ["cursor", "codex"] });
+  ], older: ["cursor", "codex"], all_said: true });
   mock.mockImplementation(async (command) => command === "rules_setup_status" ? status
     : command === "rules_setup_review_list" ? { items: [card], review_tools: {} }
       : command === "rules_setup_skill_review" ? { status: "review_preview", proposal: {}, delivery: { token: "t", files: [], blocked: [], cleared_overrides: [] } } : undefined);
@@ -1000,6 +1000,15 @@ it("UX-SKILL-53: two different wordings each show their own words and button, an
   expect(within(row).getByRole("button", { name: "Keep each tool’s own" })).toBeEnabled();
   await userEvent.click(within(row).getByRole("button", { name: "Use this one: Codex" }));
   await waitFor(() => expect(mock).toHaveBeenCalledWith("rules_setup_skill_review", { request: { id: "twin", action: "accept", scope: { kind: "tool", tool: "codex" }, token: "t" } }));
+});
+
+it("UX-SKILL-53: See changes stays when the wordings leave a difference out", async () => {
+  const card = twinCard();
+  Object.assign(card.proposal.twin, { wordings: [{ tools: ["claude_code"], says: ["Four sentences."] }, { tools: ["codex"], says: ["Two drawings."] }] });
+  mock.mockImplementation(async (command) => command === "rules_setup_status" ? status
+    : command === "rules_setup_review_list" ? { items: [card], review_tools: {} } : undefined);
+  mount(<RulesSetupSettings onSkills />);
+  expect(within(await needRow("Eli5 differs between Claude Code and Codex")).getByRole("button", { name: "See changes" })).toBeEnabled();
 });
 
 it("UX-SKILL-53: the twin card is worded in Chinese too", async () => {

@@ -189,6 +189,10 @@ pub struct SkillTwin {
     /// Empty when a copy changed since the question was made.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub wordings: Vec<SkillWording>,
+    /// `wordings` say every difference. Otherwise a screen offers the changes
+    /// too, so nobody picks a text with a part they were not shown.
+    #[serde(default)]
+    pub all_said: bool,
 }
 
 /// One text of a skill whose copies differ, in the words only it has.

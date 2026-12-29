@@ -49,8 +49,8 @@ pub(super) struct TwinInfo {
     /// text replaces the older ones even where those differ.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub one_edit: bool,
-    /// The tools that changed their copy since Wenlan last saw it. Empty when
-    /// it never took the copies in.
+    /// The tools whose copy changed since Wenlan last saw it, or that it never
+    /// saw. Empty when it never took any of the copies in.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub edited: BTreeSet<SavedSkillTool>,
 }
@@ -277,6 +277,7 @@ pub(super) fn settle_taken_in(
             continue;
         }
         let editors: BTreeSet<SavedSkillTool> = edited.iter().map(|copy| copy.tool).collect();
+        let unseen: BTreeSet<SavedSkillTool> = never_seen.iter().map(|copy| copy.tool).collect();
         let one_edit = one_way
             && !edited.is_empty()
             && one_text(&never_seen)
@@ -310,7 +311,7 @@ pub(super) fn settle_taken_in(
             if let Some(twin) = &mut draft.twin {
                 twin.one_edit = one_edit && from_an_editor;
                 twin.asks = !twin.one_edit;
-                twin.edited = editors.clone();
+                twin.edited = editors.union(&unseen).copied().collect();
                 one_card = true;
             }
             state.proposals.insert(fingerprint(&draft)?, draft);
@@ -469,12 +470,14 @@ pub(super) fn show(setup_home: &Path, draft: &Draft, proposal: &mut SkillProposa
     let Candidate::Tool { .. } = &draft.source else {
         return;
     };
+    let (wordings, all_said) = wordings(setup_home, draft, twin).unwrap_or_default();
     proposal.twin = Some(SkillTwin {
         newer: tool,
         // Every other tool that holds the skill, copies that read the same
         // as the newer one included: the card is about all of them.
         older: twin.copies.iter().map(|copy| copy.tool).collect(),
-        wordings: wordings(setup_home, draft, twin).unwrap_or_default(),
+        wordings,
+        all_said,
     });
     // What the newer copy changes against the next different one, when that
     // copy is still as it was read.
@@ -512,12 +515,32 @@ type SkillText = BTreeMap<PathBuf, Vec<u8>>;
 /// Sentences of one text a question lists; the rest are counted.
 const WORDS_IN_A_QUESTION: usize = 5;
 
+/// Whether `says`, the words listed for each of two texts, are the whole
+/// difference: every other line is the same and in the same place. Markdown
+/// marks, code and moved lines are not in the words, so they make it false.
+fn says_it_all(texts: [(&str, &[String]); 2]) -> bool {
+    let lines = |at: usize| -> Vec<&str> { texts[at].0.lines().map(str::trim_end).collect() };
+    let [first, second] = [lines(0), lines(1)];
+    let only = |own: &[&str], other: &[&str]| -> Vec<String> {
+        let own = own.iter().filter(|line| !other.contains(line));
+        own.map(|line| line.to_string()).collect()
+    };
+    let same = |own: &[&str], other: &[&str]| -> Vec<String> {
+        let own = own.iter().filter(|line| other.contains(line));
+        own.map(|line| line.to_string()).collect()
+    };
+    only(&first, &second) == texts[0].1
+        && only(&second, &first) == texts[1].1
+        && same(&first, &second) == same(&second, &first)
+}
+
 /// Every different text of the skill in its own words, the newest first. When
 /// two tools changed theirs, only those: a copy nobody touched is no choice.
-/// Nothing when a text differs only in ways these words do not show.
-fn wordings(home: &Path, draft: &Draft, twin: &TwinInfo) -> Result<Vec<SkillWording>> {
+/// Nothing when a text differs only in ways these words do not show. The flag
+/// is [`SkillTwin::all_said`].
+fn wordings(home: &Path, draft: &Draft, twin: &TwinInfo) -> Result<(Vec<SkillWording>, bool)> {
     let Candidate::Tool { snapshot, .. } = &draft.source else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), false));
     };
     let mut texts: Vec<(Vec<SavedSkillTool>, SkillText)> =
         vec![(vec![snapshot.tool], snapshot.files())];
@@ -538,7 +561,7 @@ fn wordings(home: &Path, draft: &Draft, twin: &TwinInfo) -> Result<Vec<SkillWord
         texts.retain(edited);
     }
     if texts.len() < 2 {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), false));
     }
     let words = |files: &SkillText| {
         files
@@ -585,10 +608,21 @@ fn wordings(home: &Path, draft: &Draft, twin: &TwinInfo) -> Result<Vec<SkillWord
             }
         })
         .collect();
-    let all_said = wordings
+    let each_says = wordings
         .iter()
         .all(|one| !(one.says.is_empty() && one.lacks.is_empty() && one.other_files.is_empty()));
-    Ok(if all_said { wordings } else { Vec::new() })
+    if !each_says {
+        return Ok((Vec::new(), false));
+    }
+    let complete = match (texts.as_slice(), wordings.as_slice()) {
+        ([(_, one), (_, two)], [first, second]) => {
+            let bare = |one: &SkillWording| one.more == 0 && one.other_files.is_empty();
+            let (one, two) = (words(one), words(two));
+            bare(first) && bare(second) && says_it_all([(&one, &first.says), (&two, &second.says)])
+        }
+        _ => false,
+    };
+    Ok((wordings, complete))
 }
 
 /// The same question with `tool`'s copy as the text every holder gets. `None`
@@ -689,4 +723,27 @@ pub(super) fn unchanged_same(
         read.push((copy.folder.clone(), current));
     }
     Ok(read)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::says_it_all;
+
+    #[test]
+    fn ux_skill_53_words_say_it_all_only_when_every_other_line_is_the_same() {
+        let said = |text: &str| vec![text.to_owned()];
+        let (one, two) = (said("Four sentences."), said("Two drawings."));
+        let all = |first: &str, second: &str| says_it_all([(first, &one), (second, &two)]);
+        assert!(all(
+            "Top.\nFour sentences.\nEnd.",
+            "Top.\nTwo drawings.\nEnd."
+        ));
+        // A fence that runs its code is not in the words.
+        assert!(!all(
+            "Four sentences.\n```\nls\n```",
+            "Two drawings.\n```!\nls\n```"
+        ));
+        // Nor is a moved line.
+        assert!(!all("A.\nB.\nFour sentences.", "B.\nA.\nTwo drawings."));
+    }
 }

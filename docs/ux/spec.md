@@ -5889,7 +5889,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   each tool's own". The newer one comes first and says so. Either answer is told with See what
   changed and Undo like an edit Wenlan sent by itself, unless the skill is
   one every tool is given or a tool got or lost a file: then the answer names Restore.
-  Only the copies changed since are shown; one nobody touched is no choice.
+  Only a copy nobody touched is left out: a changed one, and one Wenlan never saw, are shown.
+  "See changes" stays unless the wordings say every difference.
   The terminal shows both wordings and the command that uses the other one. After "Keep each tool's own" it asks, and so does an edit made while an
   AI tool's own suggestion for that skill waits. A copy with a file the others lack keeps
   its own card. A copy the
