@@ -12,6 +12,7 @@
   flex-direction: column;
   min-width: 0;
   overflow: hidden;
+  scroll-margin-top: 24px;
   border: 1px solid var(--mem-border);
   border-radius: var(--mem-r-12);
   background: var(--mem-surface);
@@ -19,6 +20,7 @@
 }
 
 .material-card[data-state="changed"] { border-color: var(--mem-accent-amber); }
+.material-card[data-dropped="elsewhere"] { border-color: var(--mem-accent-amber); }
 .material-card[data-state="missing"] { border-color: var(--mem-signal-red); }
 
 /* Drawn over the page's own picture styles, which size to the text column. */
@@ -42,7 +44,9 @@
   padding: 16px 12px 0;
 }
 
-.material-card[data-state="missing"] .material-card__cover { filter: grayscale(1) opacity(0.45); }
+/* A file that is shown is there, whatever another one of the card is. */
+.material-card[data-state="missing"] .material-card__cover:not(.material-card__cover--file),
+.material-card[data-dropped="here"] .material-card__cover { filter: grayscale(1) opacity(0.45); }
 
 .material-card__body {
   display: grid;
@@ -58,10 +62,60 @@
   line-height: 1.45 !important;
 }
 
+.material-card__body li { color: var(--mem-text-secondary) !important; font-size: 13px !important; line-height: 1.6 !important; }
+.material-card__body > :is(ul, ol) { margin: 0; padding-left: 1.2em !important; }
+
 .material-card__body > p.material-card__title {
   color: var(--mem-text) !important;
   font-size: 15px !important;
   font-weight: 600;
+}
+
+/* The file a person picked takes the place of the card's own picture. */
+.material-card__cover--file:has(img, video, audio) ~ .material-card__cover { display: none; }
+
+.material-card__body > p.material-card__files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 5px !important;
+}
+
+.material-card__file { color: var(--mem-text-secondary); font: 13px/1.45 var(--mem-font-body); overflow-wrap: anywhere; }
+.material-card__file[data-state="missing"] { text-decoration: line-through; }
+
+:is(.material-card__files > .material-card__file, button.material-card__file) {
+  padding: 2px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--mem-r-6);
+  background: var(--mem-hover);
+  text-align: start;
+}
+
+button.material-card__file { cursor: pointer; }
+button.material-card__file:hover { color: var(--mem-text); }
+button.material-card__file[aria-pressed="true"] { border-color: var(--mem-text-tertiary); color: var(--mem-text); }
+button.material-card__file[data-plays]::before { content: "▶" / ""; margin-right: 6px; font-size: 9px; vertical-align: 1px; }
+.material-card__file[data-state="changed"] { border-color: var(--mem-accent-amber); }
+
+.material-card__also {
+  margin: -8px 0 0;
+  padding: 0 14px 14px;
+  color: var(--mem-text-secondary);
+  font: 13px/1.45 var(--mem-font-body);
+  overflow-wrap: anywhere;
+}
+
+.material-card__also > button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--mem-text);
+  font: inherit;
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
 }
 
 .material-card__state {
@@ -83,12 +137,14 @@
   font: 13px/1.4 var(--mem-font-body);
 }
 
-.material-card:is([data-state="changed"], [data-state="missing"]) .material-card__state-text {
+.material-card:is([data-state="changed"], [data-state="missing"]) .material-card__state-text,
+.material-card__state--dropped .material-card__state-text {
   color: var(--mem-text);
   font-weight: 600;
 }
 
-.material-card:is([data-state="changed"], [data-state="missing"]) .material-card__state-text::before {
+.material-card:is([data-state="changed"], [data-state="missing"]) .material-card__state-text::before,
+.material-card__state--dropped .material-card__state-text::before {
   content: "";
   display: inline-block;
   width: 7px;
@@ -99,7 +155,7 @@
   vertical-align: 1px;
 }
 
-.material-card[data-state="missing"] .material-card__state-text::before { background: var(--mem-signal-red); }
+.material-card[data-state="missing"] .material-card__state:not(.material-card__state--dropped) .material-card__state-text::before { background: var(--mem-signal-red); }
 
 .page-files-dialog__head {
   display: flex;
