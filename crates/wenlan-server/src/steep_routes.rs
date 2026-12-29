@@ -55,6 +55,7 @@ pub(crate) fn steep_error(error: SteepError) -> ServerError {
         SteepError::NotWaiting(_)
         | SteepError::Held(_)
         | SteepError::Changed(_)
+        | SteepError::PageExists(_)
         | SteepError::TokenGone => ServerError::Conflict(message),
         SteepError::CitationGate(_) => ServerError::ValidationError(message),
         SteepError::Invalid(_) => ServerError::BadRequest(message),

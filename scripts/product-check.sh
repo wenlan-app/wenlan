@@ -11,10 +11,13 @@
 #   --fresh        a new setup: two AI tools with the same two rules and one
 #                  skill in one tool, then `wenlan setup --basic --yes`; plus a
 #                  scratch teammate (port 17983) that the memory check joins to
-#                  a loopback scratch team on port 18281
+#                  a loopback scratch team on port 18281,
+#                  and an install without a search model (port 17985)
 #   --your-setup   a private copy of this person's database, pages, AI tools'
 #                  rules, skills and Codex agents, and rules sync
 #                  (scripts/real-data-copy.sh); never writes the real folders
+#   --data DIR     with --your-setup: read the library from this data folder (a backup)
+#                  instead of the one in use
 #   --bin DIR      folder holding wenlan, wenlan-server and wenlan-mcp
 #   --embed-cache  a fastembed_cache folder to copy into the fresh setup, so
 #                  the daemon starts without downloading a model
@@ -31,6 +34,10 @@
 #                  check's results on the build of VERSION, the last release, made at
 #                  TIME (YYYYmmdd-HHMMSS). With --publish, a third status says whether
 #                  a promise got worse since: product-check/release
+#   --same-library OLD NEW
+#                  with --since, when that release cannot open today's library: the
+#                  results of --your-setup --data on one older library, by the last
+#                  release's build and by this one, to compare with each other
 #   --web-from DIR a checkout whose node_modules holds Playwright: each
 #                  setup's web screens (served by its own daemon from --bin) are
 #                  then walked. Without it, the web_* journeys are unchecked
@@ -59,7 +66,7 @@ set -euo pipefail
 umask 077 # the results and copies are for this user only
 
 REPO="$(cd "$(dirname "$0")/.." && pwd -P)"
-FRESH=0; YOURS=0; BIN=""; EMBED=""; PUBLISH=0; SHA=""; WEB_FROM=""; JUDGE=0; SINCE=()
+FRESH=0; YOURS=0; BIN=""; EMBED=""; PUBLISH=0; SHA=""; WEB_FROM=""; JUDGE=0; SINCE=(); COPY_FROM=()
 while (($#)); do
   case "$1" in
     --fresh) FRESH=1; shift ;;
@@ -70,8 +77,10 @@ while (($#)); do
     --sha) SHA="$2"; shift 2 ;;
     --web-from) WEB_FROM="$2"; shift 2 ;;
     --judge) JUDGE=1; shift ;;
-    --since) SINCE=(--since "$2" --before "$3" --since-time "$4"); shift 4 ;;
-    -h|--help) sed -n '4,53p' "$0"; exit 0 ;;
+    --since) SINCE+=(--since "$2" --before "$3" --since-time "$4"); shift 4 ;;
+    --same-library) SINCE+=(--same-library "$2" "$3"); shift 3 ;;
+    --data) COPY_FROM=(--data "$2"); shift 2 ;;
+    -h|--help) sed -n '4,64p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -183,7 +192,7 @@ ready() {
 check_setup() (
   unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME COPILOT_HOME \
     CLAUDE_CONFIG_DIR CODEX_HOME GEMINI_HOME CURSOR_HOME
-  local name="$1" dir="$2" port="$3" member="${4:-}"
+  local name="$1" dir="$2" port="$3" member="${4:-}" bare="${5:-}"
   # The daemons stop when this subshell does. One that has exited is only waited
   # for: its pid may be another program's by now. Not local: the trap reads them.
   daemon=""; mate_daemon=""
@@ -202,6 +211,7 @@ check_setup() (
   # The web walk uses Playwright from a checkout's node_modules, on the setup's
   # own daemon, which serves the built web screens.
   [[ -n $WEB_FROM ]] && web+=(--web-from "$WEB_FROM")
+  [[ -n $bare ]] && web+=(--no-model "$bare")
   # A teammate: a second fresh setup, joined to a scratch team this one starts.
   if [[ -n $member ]]; then
     start_daemon "$member" $((port + 2)); mate_daemon=$!
@@ -257,9 +267,15 @@ if ((FRESH)); then
   fi
   python3 "$REPO/scripts/real-data-copy-seal.py" seal "$mate" >>"$LOGF" 2>&1 \
     || log "fresh: the teammate was not sealed; see $LOGF"
-  run_step check_setup fresh "$dir" 17981 "$mate" || true
+  # An install whose search model is not there yet: nothing in it, and no model.
+  bare="$(mktemp -d "$SCRATCH/no-model.XXXXXX")"
+  new_setup "$bare"
+  python3 "$REPO/scripts/real-data-copy-seal.py" seal "$bare" >>"$LOGF" 2>&1 \
+    || log "fresh: the setup without a model was not sealed; see $LOGF"
+  run_step check_setup fresh "$dir" 17981 "$mate" "$bare" || true
   if [[ ${PRODUCT_CHECK_KEEP:-0} != 1 ]]; then
     remove_setup "$mate"
+    remove_setup "$bare"
     remove_setup "$dir"
   fi
 fi
@@ -269,11 +285,16 @@ if ((YOURS)); then
   copy="$SCRATCH/your-setup"
   mkdir -p "$copy"
   trap 'remove_setup "$copy"; rm -f "$RUNNING"' EXIT
-  if run_step bash "$REPO/scripts/real-data-copy.sh" --dest "$copy" >"$OUT/copy.out" 2>>"$LOGF"; then
+  if run_step bash "$REPO/scripts/real-data-copy.sh" --dest "$copy" ${COPY_FROM[@]+"${COPY_FROM[@]}"} >"$OUT/copy.out" 2>>"$LOGF"; then
     cat "$OUT/copy.out" >>"$LOGF"
     # Its last line is the copy it just made: never the folder's "last" one.
     dir="$(tail -n 1 "$OUT/copy.out")"
-    run_step check_setup your-setup "$dir" 17982 || true
+    # A backup can be removed while it is copied: an empty library is no result.
+    if [[ -n ${COPY_FROM[*]-} && ! -s $dir/data/memorydb/origin_memory.db ]]; then
+      log "your-setup: no library in the copy of ${COPY_FROM[1]}"
+    else
+      run_step check_setup your-setup "$dir" 17982 || true
+    fi
   else
     log "your-setup: the copy could not be made; see $LOGF"
   fi
