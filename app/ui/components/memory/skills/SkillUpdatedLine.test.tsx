@@ -43,6 +43,12 @@ it("UX-SKILL-53: names a tool that keeps another version, and never says all whe
   expect(document.body).toHaveTextContent("eli5 is now the same in every tool that has it.");
 });
 
+it("UX-SKILL-53: an earlier change whose own tool moved on never says all are the same", () => {
+  show({ earlier: true, tools: ["Codex", "Cursor"] });
+  expect(document.body).toHaveTextContent("An earlier change to eli5 is still in Codex and Cursor.");
+  expect(document.body).not.toHaveTextContent("the same");
+});
+
 it("UX-SKILL-53: Undo takes that update back and the line says so", async () => {
   undo.mockResolvedValue({});
   const undone = show();

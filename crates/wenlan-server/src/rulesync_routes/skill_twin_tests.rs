@@ -4,6 +4,7 @@
 
 use super::tests::{fixture_skill_renderer, Fixture};
 use crate::rulesync_registry as skills;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
@@ -481,6 +482,75 @@ fn ux_skill_53_a_second_edit_of_copies_taken_in_goes_on_too() {
     assert!(pending(&f).is_empty());
 }
 
+/// Two older wordings were replaced: both are named, and a second edit keeps
+/// the first Undo, so each tool can get its very first copy back (a try on a
+/// real setup, 2026-12-29: six tools' own line was replaced and not named).
+#[test]
+fn ux_skill_53_every_replaced_wording_is_named_and_undo_goes_back_twice() {
+    let f = taken_in(&[(CLAUDE, "Newer body.")]);
+    // A tool's header is laid out its own way, as the real renderer may.
+    let quoted = |renderer: &str, skills: &crate::rulesync_routes::SkillPackages| {
+        let mut out = fixture_skill_renderer(renderer, skills)?;
+        for bytes in out.values_mut() {
+            let text = String::from_utf8(bytes.clone()).unwrap();
+            let text = text.replace(": Explain it simply", ": \"Explain it simply\"");
+            *bytes = text.into_bytes();
+        }
+        Ok(out)
+    };
+    let send = |f: &Fixture| skills::send_tool_edits(&f.setup, quoted).unwrap().answered;
+    assert!(send(&f), "{:#?}", pending(&f));
+    assert!(f.text(CODEX).contains("\"Explain it simply\""));
+    let first = skills::sent_edit_lines(&f.setup.data).unwrap().remove(0);
+    let olds = |line: &wenlan_types::rulesync::ToolChangeSentLine| {
+        let mut olds: Vec<String> = line
+            .all_changes
+            .iter()
+            .filter_map(|c| c.old.clone())
+            .collect();
+        olds.sort();
+        olds
+    };
+    assert_eq!(olds(&first), ["First body.", "Older body."], "{first:#?}");
+    let new = first.all_changes.iter().filter(|c| c.new.is_some());
+    assert_eq!(new.count(), 1, "{first:#?}");
+    assert_eq!(first.changes.as_ref().unwrap().count, 2);
+
+    f.write(CLAUDE, &text("Newest body."));
+    f.sync_with("");
+    assert!(send(&f), "{:#?}", pending(&f));
+    let [second] = skills::sent_edit_lines(&f.setup.data)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    assert_eq!(olds(&second), ["Newer body."]);
+    assert!(!first.earlier && !second.earlier);
+    skills::undo_sent_edit(&f.setup, &second.id, quoted).unwrap();
+    f.sync_with("");
+    assert!(!send(&f) && pending(&f).is_empty(), "{:#?}", pending(&f));
+    assert!(f.text(CODEX).contains("Newer body"));
+
+    let [again] = skills::sent_edit_lines(&f.setup.data)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    assert_eq!(again.id, first.id);
+    // Claude Code has moved on, so the line may not say all are the same.
+    assert!(again.earlier);
+    skills::undo_sent_edit(&f.setup, &again.id, quoted).unwrap();
+    f.sync_with("");
+    assert!(!send(&f) && pending(&f).is_empty(), "{:#?}", pending(&f));
+    for (path, body) in [
+        (ANTIGRAVITY, "First body."),
+        (CODEX, "Older body."),
+        (OPENCODE, "Older body."),
+    ] {
+        assert_eq!(f.text(path), text(body), "{path}");
+    }
+    assert!(f.text(CLAUDE).contains("Newest body."));
+    assert!(skills::sent_edit_lines(&f.setup.data).unwrap().is_empty());
+}
+
 /// Taken in alike from two tools, older copies nobody took in in two others,
 /// then improved in Claude Code.
 fn older_copies_never_taken_in() -> Fixture {
@@ -636,7 +706,12 @@ fn ux_skill_53_undo_keeps_a_header_wrapped_its_own_way() {
     assert!(f.text(CODEX).contains("Newer body"));
     let line = skills::sent_edit_lines(&f.setup.data).unwrap().remove(0);
     // A header wrapped another way is no change of words.
-    assert_eq!(line.all_changes.len(), 1, "{line:#?}");
+    let olds: BTreeSet<_> = line
+        .all_changes
+        .iter()
+        .filter_map(|c| c.old.as_deref())
+        .collect();
+    assert_eq!(olds, ["First body.", "Older body."].into(), "{line:#?}");
     skills::undo_sent_edit(&f.setup, &line.id, relaid).unwrap();
     assert_eq!(f.text(CODEX), wrapped);
     f.sync_with("");

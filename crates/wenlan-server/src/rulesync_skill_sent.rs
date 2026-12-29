@@ -20,7 +20,7 @@ use wenlan_types::rulesync::{
 };
 
 use wenlan_types::rulesync_skill::{SaveSkillResult, SkillHold};
-use wenlan_types::text_change::{all_text_changes, text_changes, TextChange, TextChanges};
+use wenlan_types::text_change::{changes_from_each, TextChange, TextChanges};
 
 use super::*;
 
@@ -126,6 +126,8 @@ pub(super) struct AnsweredCard<Content = Vec<u8>> {
 const ID: &str = "sent:skill:";
 /// How long a sent edit stays listed.
 pub(super) const LISTED_FOR: u64 = wenlan_types::rulesync::UNDO_KEPT_SECS;
+/// The edits of one skill that can be undone one after the other.
+const MOST_UNDOS: usize = 5;
 const NOT_UNDOABLE: &str = "This change can no longer be undone";
 const MOST_REFUSED: usize = 256;
 static LAST_ANSWER_AT: AtomicU64 = AtomicU64::new(0);
@@ -337,20 +339,27 @@ pub(crate) fn sent_edit_lines(data: &Path) -> Result<Vec<ToolChangeSentLine>> {
     } else {
         None
     };
+    // Of one skill only the newest change that still holds: undoing it brings
+    // the one before back.
+    let mut told = BTreeSet::new();
     Ok(state
         .sent
         .iter()
         .rev()
         .filter(|sent| now.saturating_sub(sent.at) < LISTED_FOR)
         .filter(|sent| {
-            let same = |kept: &_, after: &_| same_stored_files(&root, kept, after);
             if sent.twin {
-                still_holds_newer(&state, sent, same)
+                still_holds_newer(&state, sent, |kept, after| {
+                    same_stored_reading(&root, kept, after)
+                })
             } else {
-                still_holds(&state, &sent.name, &sent.after, same)
+                still_holds(&state, &sent.name, &sent.after, |kept, after| {
+                    same_stored_files(&root, kept, after)
+                })
             }
         })
-        .map(|sent| (sent, changed_words(&root, &sent.before, &sent.after)))
+        .filter(|sent| told.insert(&sent.name))
+        .map(|sent| (sent, changed_words(&root, &replaced(sent), &sent.after)))
         .map(|(sent, (changes, all_changes))| ToolChangeSentLine {
             id: sent.id.clone(),
             name: sent.name.clone(),
@@ -362,8 +371,17 @@ pub(crate) fn sent_edit_lines(data: &Path) -> Result<Vec<ToolChangeSentLine>> {
             answer: None,
             changes,
             all_changes,
-            other_files: other_files(&sent.before, &sent.after),
+            other_files: replaced(sent)
+                .into_iter()
+                .flat_map(|before| other_files(before, &sent.after))
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect(),
             left_out: sent.left_out.clone(),
+            earlier: sent.twin
+                && !tool_holds(&state, &sent.name, sent.tool, &sent.after, |kept, after| {
+                    same_stored_reading(&root, kept, after)
+                }),
             at: sent.at,
         })
         .chain(
@@ -387,7 +405,12 @@ pub(crate) fn sent_edit_lines(data: &Path) -> Result<Vec<ToolChangeSentLine>> {
                         same_stored_files(&root, kept, after)
                     })
                 })
-                .map(|flowed| (flowed, changed_words(&root, &flowed.before, &flowed.after)))
+                .map(|flowed| {
+                    (
+                        flowed,
+                        changed_words(&root, &[&flowed.before], &flowed.after),
+                    )
+                })
                 .map(|(flowed, (changes, all_changes))| ToolChangeSentLine {
                     id: flowed.id.clone(),
                     name: flowed.name.clone(),
@@ -410,17 +433,27 @@ pub(crate) fn sent_edit_lines(data: &Path) -> Result<Vec<ToolChangeSentLine>> {
                     all_changes,
                     other_files: other_files(&flowed.before, &flowed.after),
                     left_out: None,
+                    earlier: false,
                     at: flowed.at,
                 }),
         )
         .collect())
 }
 
-/// The old and the new words of a skill's own text. Nothing for a new skill,
-/// or for a copy that cannot be read: the line then only says it changed.
+/// Every copy `sent` replaced.
+fn replaced(sent: &SentEdit<SkillBlobHash>) -> Vec<&BTreeMap<PathBuf, SkillBlobHash>> {
+    if sent.own.is_empty() {
+        return vec![&sent.before];
+    }
+    sent.own.values().map(|own| &own.files).collect()
+}
+
+/// The old words of every copy in `before` and the new ones of a skill's own
+/// text. Nothing for a new skill, or when a copy cannot be read: the line then
+/// only says it changed.
 fn changed_words(
     root: &FileRoot,
-    before: &BTreeMap<PathBuf, SkillBlobHash>,
+    before: &[&BTreeMap<PathBuf, SkillBlobHash>],
     after: &BTreeMap<PathBuf, SkillBlobHash>,
 ) -> (Option<TextChanges>, Vec<TextChange>) {
     let read = |files: &BTreeMap<PathBuf, SkillBlobHash>| {
@@ -432,13 +465,12 @@ fn changed_words(
             _ => None,
         }
     };
-    let (Some(before), Some(after)) = (read(before), read(after)) else {
+    let before: Option<BTreeSet<String>> = before.iter().map(|files| read(files)).collect();
+    let (Some(before), Some(after)) = (before, read(after)) else {
         return (None, Vec::new());
     };
-    (
-        text_changes(&before, &after),
-        all_text_changes(&before, &after, MOST_WORDS_SHOWN),
-    )
+    let before: Vec<String> = before.into_iter().collect();
+    changes_from_each(&before, &after, MOST_WORDS_SHOWN)
 }
 
 /// The files beside SKILL.md that differ.
@@ -535,6 +567,28 @@ fn same_stored_files(
         })
 }
 
+/// Two saved copies, by blob hash, read the same: a tool's header may be laid
+/// out its own way. One that cannot be read is a different one.
+fn same_stored_reading(
+    root: &FileRoot,
+    kept: &BTreeMap<PathBuf, SkillBlobHash>,
+    after: &BTreeMap<PathBuf, SkillBlobHash>,
+) -> bool {
+    let read =
+        |path: &PathBuf, hash: &SkillBlobHash| match root.read_private(&hash.path().ok()?, None) {
+            Ok(Snapshot::File { bytes, .. }) => Some(BTreeMap::from([(path.clone(), bytes)])),
+            _ => None,
+        };
+    kept.len() == after.len()
+        && kept.iter().all(|(path, hash)| {
+            after.get(path).is_some_and(|other| {
+                hash == other
+                    || matches!((read(path, hash), read(path, other)), (Some(first), Some(second))
+                        if same_skill_reading(&first, &second))
+            })
+        })
+}
+
 fn names(tools: &[SavedSkillTool]) -> Vec<String> {
     tools
         .iter()
@@ -577,23 +631,38 @@ fn still_holds<Content>(
         })
 }
 
-/// Every tool the newest copy went to, and the tool it came from, still
-/// keeps it as Wenlan wrote it (UX-SKILL-53).
+/// Every tool the newest copy went to still keeps it as Wenlan wrote it
+/// (UX-SKILL-53). The tool it came from may have moved on: Undo leaves its
+/// copy alone.
 fn still_holds_newer<Content>(
     state: &SkillState<Content>,
     sent: &SentEdit<Content>,
     same: impl Fn(&BTreeMap<PathBuf, Content>, &BTreeMap<PathBuf, Content>) -> bool,
 ) -> bool {
     !state.review_holds.contains_key(&sent.name)
-        && state.kept.get(&sent.name).is_some_and(|skill| {
-            skill.shared.is_none()
-                && std::iter::once(&sent.tool).chain(&sent.tools).all(|tool| {
-                    skill
-                        .tools
-                        .get(tool)
-                        .is_some_and(|kept| same(kept, &sent.after))
-                })
-        })
+        && state
+            .kept
+            .get(&sent.name)
+            .is_some_and(|skill| skill.shared.is_none())
+        && sent
+            .tools
+            .iter()
+            .all(|&tool| tool_holds(state, &sent.name, tool, &sent.after, &same))
+}
+
+/// `tool` keeps `after` as its own copy of the skill.
+fn tool_holds<Content>(
+    state: &SkillState<Content>,
+    name: &str,
+    tool: SavedSkillTool,
+    after: &BTreeMap<PathBuf, Content>,
+    same: impl Fn(&BTreeMap<PathBuf, Content>, &BTreeMap<PathBuf, Content>) -> bool,
+) -> bool {
+    state
+        .kept
+        .get(name)
+        .and_then(|skill| skill.tools.get(&tool))
+        .is_some_and(|kept| same(kept, after))
 }
 
 /// Send every plain skill edit on, retaining the files the review wrote.
@@ -1010,10 +1079,21 @@ pub(super) fn picked_text(
 }
 
 impl SkillState {
-    /// List `sent` among what Wenlan told, in place of the skill's last one.
+    /// List `sent` among what Wenlan told. The skill's last few earlier ones
+    /// stay, for Undo after Undo.
     pub(super) fn tell_sent(&mut self, sent: SentEdit) {
-        self.sent
-            .retain(|old| old.name != sent.name && sent.at.saturating_sub(old.at) < LISTED_FOR);
+        self.sent.retain(|old| {
+            old.id != sent.id
+                && (old.name != sent.name || old.twin && sent.twin)
+                && sent.at.saturating_sub(old.at) < LISTED_FOR
+        });
+        let of_it = self.sent.iter().filter(|old| old.name == sent.name).count();
+        let mut too_many = (of_it + 1).saturating_sub(MOST_UNDOS);
+        self.sent.retain(|old| {
+            let drop = too_many > 0 && old.name == sent.name;
+            too_many -= usize::from(drop);
+            !drop
+        });
         self.sent.push(sent);
     }
 }
@@ -1026,11 +1106,7 @@ fn undo_newest(
     render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
 ) -> Result<SkillUpdateTaken> {
     ensure!(
-        still_holds_newer(
-            &store.state,
-            &sent,
-            crate::rulesync_routes::skill_files_equal_ignoring_blank_lines
-        ),
+        still_holds_newer(&store.state, &sent, same_skill_reading),
         "The skill changed since, so {NOT_UNDOABLE}"
     );
     for &tool in &sent.tools {

@@ -1585,6 +1585,8 @@ export interface ToolChangeSentLine {
   other_files?: string[];
   /** The person's other tools that did not get it, and why. Absent when Wenlan did not note them. */
   left_out?: ToolLeftOut[];
+  /** The tool it was made in has moved on since, so it is only in `tools`. */
+  earlier?: boolean;
   at: number;
 }
 export interface TextChanges {

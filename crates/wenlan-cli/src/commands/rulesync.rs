@@ -3578,9 +3578,14 @@ fn sent_for_a_person(review: &RulesReviewList) -> String {
             out.push_str(&sent_words(line));
             continue;
         }
+        let (made, reached) = if line.earlier {
+            ("an earlier change from", "still in")
+        } else {
+            ("changed in", "now also in")
+        };
         writeln!(
             out,
-            "  {}, changed in {}, now also in {}.  Undo: {TO_REVIEW_COMMAND} {}",
+            "  {}, {made} {}, {reached} {}.  Undo: {TO_REVIEW_COMMAND} {}",
             one_line(&line.name),
             one_line(&line.tool),
             tool_names(&line.tools),
@@ -3598,17 +3603,24 @@ fn sent_words(line: &wenlan_types::rulesync::ToolChangeSentLine) -> String {
     use wenlan_types::rulesync::LeftOutReason;
     let mut out = String::new();
     if let Some(changes) = &line.changes {
-        for change in &changes.shown {
+        // Every old wording is named here: the terminal has no See what changed.
+        let whole = !line.all_changes.is_empty();
+        let shown = if whole {
+            &line.all_changes
+        } else {
+            &changes.shown
+        };
+        for change in shown {
             for (sign, words) in [("-", &change.old), ("+", &change.new)] {
                 if let Some(words) = words {
                     writeln!(out, "    {sign} {}", one_line(words)).unwrap();
                 }
             }
         }
-        if let Some(counts) = &changes.counts {
+        if let Some(counts) = changes.counts.as_ref().filter(|_| !whole) {
             writeln!(out, "    {}", one_line(counts)).unwrap();
         } else {
-            match changes.count.saturating_sub(changes.shown.len()) {
+            match changes.count.saturating_sub(shown.len()) {
                 0 => {}
                 1 => out.push_str("    and 1 more change\n"),
                 more => writeln!(out, "    and {more} more changes").unwrap(),
@@ -6646,6 +6658,7 @@ mod tests {
                 answer: None,
                 changes: None,
                 all_changes: Vec::new(),
+                earlier: false,
                 other_files: Vec::new(),
                 left_out: None,
                 at: 0,
@@ -6711,6 +6724,7 @@ mod tests {
                 "Use two drawings. Keep it short.",
             ),
             all_changes: Vec::new(),
+            earlier: false,
             other_files: vec!["notes.md".into()],
             left_out: Some(vec![
                 left("Cursor", LeftOutReason::OwnVersion),
@@ -6722,6 +6736,30 @@ mod tests {
             sent_words(&line),
             "    - Use one drawing.\n    + Use two drawings.\n    Also changed: notes.md\n    Cursor keeps its own version.\n"
         );
+        // Three tools' old wordings of one line are all named.
+        let befores = ["Say 80 words.", "Say 90 words.", "Say 100 words."].map(String::from);
+        let (changes, all_changes) =
+            wenlan_types::text_change::changes_from_each(&befores, "Say 120 words.", 30);
+        let many = ToolChangeSentLine {
+            changes,
+            all_changes,
+            other_files: Vec::new(),
+            left_out: None,
+            earlier: true,
+            ..line
+        };
+        let said = sent_words(&many);
+        for old in befores {
+            assert!(said.contains(&format!("    - {old}\n")), "{said}");
+        }
+        assert_eq!(said.matches("+ Say 120 words.").count(), 1, "{said}");
+        assert!(!said.contains("more change"), "{said}");
+        let review = RulesReviewList {
+            sent: vec![many],
+            ..RulesReviewList::default()
+        };
+        assert!(review_for_a_person(&review)
+            .contains("eli5, an earlier change from Claude Code, still in Codex.  Undo:"));
     }
 
     /// UX-SKILL-44: an edit Wenlan sent to the other tools is a line with
@@ -6740,6 +6778,7 @@ mod tests {
                 answer: None,
                 changes: None,
                 all_changes: Vec::new(),
+                earlier: false,
                 other_files: Vec::new(),
                 left_out: None,
                 at: 0,

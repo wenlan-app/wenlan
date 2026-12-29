@@ -23,7 +23,7 @@ export function SkillUpdatedLine({ line: raw, gone = false, onAnswer }: { readon
   const [open, setOpen] = useState(false);
   const words = useId();
   const own = (line.left_out ?? []).filter((left) => left.why === "own_version").map((left) => left.tool);
-  const said = own.length > 0
+  const said = line.earlier ? t("rulesSetup.skillList.earlierStays", { name: line.name, tools: toolList(i18n.resolvedLanguage, line.tools ?? []) }) : own.length > 0
     ? t("rulesSetup.skillList.sameExcept", { name: line.name, count: own.length, tools: toolList(i18n.resolvedLanguage, own) })
     : t(line.left_out?.length === 0 ? "rulesSetup.skillList.sameEverywhere" : "rulesSetup.skillList.sameWhereHeld", { name: line.name });
   const shown = line.all_changes ?? [];

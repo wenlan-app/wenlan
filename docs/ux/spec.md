@@ -5890,6 +5890,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   changed and Undo like an edit Wenlan sent by itself, unless the skill is
   one every tool is given or a tool got or lost a file: then the answer names Restore.
   Only a copy nobody touched is left out: a changed one, and one Wenlan never saw, are shown.
+  See what changed names the old words of every copy that was replaced, not of one of them. A
+  later edit made in the same tool does not take the earlier Undo away: once the later one is
+  undone, the earlier one is offered again (the last five), and it says that an earlier change
+  is still in the other tools, not that all are the same.
   "See changes" stays unless the wordings say every difference.
   The terminal shows both wordings and the command that uses the other one. After "Keep each tool's own" it asks, and so does an edit made while an
   AI tool's own suggestion for that skill waits. A copy with a file the others lack keeps

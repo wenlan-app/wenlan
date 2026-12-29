@@ -949,6 +949,9 @@ pub struct ToolChangeSentLine {
     /// Wenlan did not note them, so nothing may say "all your tools".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub left_out: Option<Vec<ToolLeftOut>>,
+    /// The tool it was made in has moved on since, so it is only in `tools`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub earlier: bool,
     /// Seconds since 1970.
     pub at: u64,
 }

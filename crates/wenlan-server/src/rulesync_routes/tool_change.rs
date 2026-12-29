@@ -107,6 +107,7 @@ pub(super) fn sent_lines(manifest: &Manifest) -> Vec<ToolChangeSentLine> {
             all_changes: Vec::new(),
             other_files: Vec::new(),
             left_out: None,
+            earlier: false,
             at: sent.at,
         })
         .collect()
