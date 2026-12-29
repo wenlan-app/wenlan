@@ -300,9 +300,10 @@ async fn ux_hand_17_a_saved_change_brings_its_page_to_the_same_chat() {
         ..Default::default()
     }));
     let db = state.read().await.db.clone().unwrap();
-    let call = |answer: Option<AiMemoryAnswer>, decision: Option<&str>| {
+    let as_chat = |session: &str, answer: Option<AiMemoryAnswer>, decision: Option<&str>| {
         let mut headers = axum::http::HeaderMap::new();
         headers.insert("x-agent-name", "codex".parse().unwrap());
+        headers.insert(wenlan_types::SESSION_HEADER, session.parse().unwrap());
         handle_next(
             axum::extract::State(state.clone()),
             headers,
@@ -312,6 +313,7 @@ async fn ux_hand_17_a_saved_change_brings_its_page_to_the_same_chat() {
             }),
         )
     };
+    let call = |answer, decision| as_chat("codex:one", answer, decision);
     save(&db, "new", "The launch is in April.", Some("old")).await;
     let off = call(None, Some("new")).await.unwrap().0;
     assert_eq!((off.state, off.question), (AiMemorySessionState::Off, None));
@@ -322,6 +324,22 @@ async fn ux_hand_17_a_saved_change_brings_its_page_to_the_same_chat() {
     assert_eq!(none.state, AiMemorySessionState::Done);
     let question = call(None, Some("new")).await.unwrap().0.question.unwrap();
     assert!(question.text.contains("S0: The launch is in March."));
+    // Another chat is not given this one's question; its pages are put first.
+    save(&db, "size", "The launch has a month.", None).await;
+    let budget = write(&db, "Budget", "The launch has a month.\n", "size").await;
+    save(&db, "longer", "The launch has two months.", Some("size")).await;
+    let other = as_chat("codex:two", None, Some("longer")).await.unwrap().0;
+    assert_eq!(
+        (other.state, &other.question),
+        (AiMemorySessionState::Unfinished, &None)
+    );
+    assert!(
+        other
+            .waits
+            .iter()
+            .any(|page| page.page_id == budget && !page.tried),
+        "{other:?}"
+    );
     let answer = AiMemoryAnswer {
         id: question.id,
         text: r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "March", "now": "April", "text": "The launch is in April."}]}"#.into(),

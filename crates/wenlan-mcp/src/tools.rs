@@ -8363,9 +8363,11 @@ impl WenlanMcpServer {
         // not give: its source may be deleted, or in another Space.
         for entry in &mut resp.entries {
             entry.left_out.clear();
+            entry.decision = None;
         }
         for item in &mut resp.history {
             item.left_out.clear();
+            item.decision = None;
         }
         let pretty = serde_json::to_string_pretty(&resp)
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;

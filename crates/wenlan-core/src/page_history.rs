@@ -267,9 +267,11 @@ pub async fn build_member_page_history(
 }
 
 /// The decisions the page changed for, by id, in the saved words. One forgotten
-/// since has none left to show.
+/// since has none left to show, and one from another Space than the page's is
+/// left out: a tool held to this one may be asking.
 async fn decisions_of(
     db: &MemoryDB,
+    page: &Page,
     entries: &[PageChangelogEntry],
 ) -> Result<HashMap<String, PageChangeDecision>, WenlanError> {
     let mut found = HashMap::new();
@@ -280,6 +282,12 @@ async fn decisions_of(
         let Some(memory) = db.get_memory_detail(id).await? else {
             continue;
         };
+        if page.space != memory.space
+            && !crate::sentences::same_space(db, page.space.as_deref(), memory.space.as_deref())
+                .await
+        {
+            continue;
+        }
         found.insert(
             id.clone(),
             PageChangeDecision {
@@ -327,7 +335,7 @@ async fn build_page_history_inner(
     let decisions = if shared_scope.is_some() {
         HashMap::new()
     } else {
-        decisions_of(db, entries).await?
+        decisions_of(db, page, entries).await?
     };
     let mut items: Vec<PageHistoryItem> = entries
         .iter()

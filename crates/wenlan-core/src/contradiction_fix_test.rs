@@ -2371,6 +2371,19 @@ async fn more_pages(db: &MemoryDB) {
     }
 }
 
+/// What the server does for the conversation that saved the decision.
+async fn own_pages(db: &MemoryDB, decision: &str, chat: &Chat) -> Result<usize, String> {
+    let mut changed = 0;
+    let pages = super::put_first(db, decision).await.unwrap();
+    for id in pages.iter().take(super::PAGES_IN_CHAT) {
+        let report = super::settle_first_page(db, id, chat, None).await;
+        changed += report.map_err(|e| e.to_string())?.map_or(0, |r| r.changed);
+    }
+    Ok(changed)
+}
+
+const ALL: [&str; 5] = ["page_a", "page_0", "page_1", "page_2", "page_3"];
+
 #[tokio::test]
 async fn ux_hand_17_the_chat_that_changes_a_decision_fixes_its_pages_and_names_the_rest() {
     let (db, _dir) = test_db().await;
@@ -2379,15 +2392,14 @@ async fn ux_hand_17_the_chat_that_changes_a_decision_fixes_its_pages_and_names_t
     refresh(&db, NOTHING).await; // marks where to start
     let text = "The banner says one brain for you.";
     save(&db, "apart", text, "decision", None).await;
-    let chat_ = chat(9);
-    let fix = |id: &'static str| super::fix_pages_for_decision(&db, id, &chat_, None);
     // It replaced nothing, so it costs the conversation nothing.
-    assert!(fix("apart").await.unwrap().is_none());
+    assert!(super::put_first(&db, "apart").await.unwrap().is_empty());
 
     save(&db, "new", text, "decision", Some("old")).await;
-    let report = fix("new").await.unwrap().unwrap();
+    let first = chat(9);
+    assert_eq!(own_pages(&db, "new", &first).await, Ok(3));
 
-    assert_eq!((report.changed, chat_.asked.lock().unwrap().len()), (3, 3));
+    assert_eq!(first.asked.lock().unwrap().len(), 3);
     let cites = db.get_page("page_a").await.unwrap().unwrap();
     assert_eq!(cites.content, FIXED, "the page that rests on it goes first");
     assert_eq!(cites.stale_reason, None);
@@ -2396,14 +2408,17 @@ async fn ux_hand_17_the_chat_that_changes_a_decision_fixes_its_pages_and_names_t
     assert!(waits.iter().all(|page| !page.tried));
     // Every page it changed carries the same decision in its history.
     let mut same = 0;
-    for id in ["page_a", "page_0", "page_1", "page_2", "page_3"] {
+    for id in ALL {
         let raw = db.get_page_changelog(id).await.unwrap();
         same += usize::from(raw.contains(r#""decision":"new""#));
     }
     assert_eq!(same, 3);
 
-    // The next conversation takes the two that waited and nothing twice.
+    // The next conversation takes the two that waited before anything else,
+    // and nothing twice.
     let next = chat(9);
+    super::check_next(&db, &next, None).await.unwrap().unwrap();
+    assert_eq!(super::waiting_for(&db, "new").await.unwrap().len(), 1);
     while super::check_next(&db, &next, None).await.unwrap().is_some() {}
     assert_eq!(next.asked.lock().unwrap().len(), 2);
     assert!(super::waiting_for(&db, "new").await.unwrap().is_empty());
@@ -2419,21 +2434,62 @@ async fn ux_hand_17_a_chat_that_ends_early_marks_nothing_done() {
     let text = "The banner says one brain for you.";
     save(&db, "new", text, "decision", Some("old")).await;
 
-    let left = chat(1);
-    assert!(super::fix_pages_for_decision(&db, "new", &left, None)
-        .await
-        .is_err());
-    assert_eq!(super::waiting(&db).await.unwrap().decisions, 1);
+    assert!(own_pages(&db, "new", &chat(1)).await.is_err());
+    assert_eq!(super::waiting_for(&db, "new").await.unwrap().len(), 4);
 
-    // The next one finishes it.
+    // The next one finishes it, asking about no page twice.
     let next = chat(9);
-    super::fix_pages_for_decision(&db, "new", &next, None)
-        .await
-        .unwrap()
-        .unwrap();
     while super::check_next(&db, &next, None).await.unwrap().is_some() {}
-    for id in ["page_a", "page_0", "page_1", "page_2", "page_3"] {
+    assert_eq!(next.asked.lock().unwrap().len(), 4);
+    for id in ALL {
         let page = db.get_page(id).await.unwrap().unwrap();
         assert_eq!(page.content, FIXED, "{id}");
     }
+}
+
+#[tokio::test]
+async fn ux_hand_17_a_decision_edited_after_its_pages_were_put_first_is_checked_again() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    refresh(&db, NOTHING).await;
+    save(
+        &db,
+        "new",
+        "The banner is one brain.",
+        "decision",
+        Some("old"),
+    )
+    .await;
+    super::put_first(&db, "new").await.unwrap();
+    assert_eq!(super::waiting(&db).await.unwrap().decisions, 0);
+    db.age_memories(-5).await;
+    assert_eq!(super::waiting(&db).await.unwrap().decisions, 1);
+}
+
+/// A page others read never gets a private decision, although it cites the one
+/// that was replaced.
+#[tokio::test]
+async fn ux_hand_17_a_private_decision_is_not_put_to_a_shared_page() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    refresh(&db, NOTHING).await;
+    save(
+        &db,
+        "new",
+        "The banner is one brain.",
+        "decision",
+        Some("old"),
+    )
+    .await;
+    let cites = db.get_page("page_a").await.unwrap().unwrap();
+    assert!(cites.source_memory_ids.contains(&"new".to_string()));
+    db.create_space("private", None, false).await.unwrap();
+    db.update_memory_space("new", "private").await.unwrap();
+    let memory = db.get_memory_detail("new").await.unwrap().unwrap();
+    assert!(super::still_its_to_say(&db, &cites, &memory).await.unwrap());
+    let shared = super::SHARED.scope(Arc::new(AtomicBool::new(true)), async {
+        assert!(!super::still_its_to_say(&db, &cites, &memory).await.unwrap());
+        super::put_first(&db, "new").await.unwrap()
+    });
+    assert!(shared.await.is_empty());
 }

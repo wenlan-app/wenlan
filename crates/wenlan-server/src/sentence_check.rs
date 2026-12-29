@@ -13,7 +13,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use wenlan_core::contradiction_fix::{
-    check_next, fix_pages_for_decision, telling, waiting, waiting_for,
+    check_next, put_first, settle_first_page, telling, waiting, waiting_for, PAGES_IN_CHAT,
 };
 use wenlan_core::db::MemoryDB;
 use wenlan_core::llm_provider::LlmProvider;
@@ -36,27 +36,27 @@ struct Checked {
     told: bool,
 }
 
-/// The decisions a conversation just saved (UX-HAND-17), which go first.
-struct Decisions {
-    /// Not checked yet.
-    next: Vec<String>,
-    /// The ones this pass checked to the end.
-    done: Vec<String>,
-}
-
-static DECISIONS: Mutex<Decisions> = Mutex::new(Decisions {
-    next: Vec::new(),
-    done: Vec::new(),
-});
-
-fn decisions() -> MutexGuard<'static, Decisions> {
-    DECISIONS.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 static CHECKED: Mutex<Checked> = Mutex::new(Checked {
     pages: Vec::new(),
     told: true,
 });
+
+/// The pages one conversation checks for decisions it just saved (UX-HAND-17).
+#[derive(Default)]
+struct OwnPass {
+    /// The conversation, when it said which one it is.
+    session: Option<String>,
+    decisions: Vec<String>,
+    /// Pages it did not get to yet.
+    pages: Vec<String>,
+}
+
+/// `None` while the pass is over everything that waits.
+static OWN: Mutex<Option<OwnPass>> = Mutex::new(None);
+
+fn own() -> MutexGuard<'static, Option<OwnPass>> {
+    OWN.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 impl Checked {
     fn add(&mut self, page: CheckedPage) {
@@ -198,6 +198,9 @@ pub async fn handle_next(
     axum::Json(request): axum::Json<SentenceCheckRequest>,
 ) -> Result<axum::Json<SentenceCheck>, ServerError> {
     refuse_other_tools(&state, &headers, SENTENCE_CHECK_OTHER_READER).await?;
+    if let Some(decision) = request.decision {
+        return own_pages(&state, &headers, decision).await;
+    }
     if let Some(why) = not_now() {
         SENTENCES.end();
         return Ok(axum::Json(SentenceCheck {
@@ -207,31 +210,6 @@ pub async fn handle_next(
     }
     let (db, page_root) = open_db(&state).await?;
     let answered = request.answer.is_some();
-    if let Some(decision) = request.decision {
-        // Off until turned on, and a save that replaced nothing asks nothing.
-        if !wenlan_core::config::load_config().decision_fixes_pages_in_chat() {
-            return Ok(axum::Json(nothing(AiMemorySessionState::Off)));
-        }
-        if !db.decision_replaced_one(&decision).await? {
-            return Ok(axum::Json(nothing(AiMemorySessionState::Done)));
-        }
-        let mut list = decisions();
-        if !SENTENCES.running.load(Ordering::SeqCst) {
-            list.done.clear();
-        }
-        list.next.push(decision);
-        drop(list);
-        if !SENTENCES.running.load(Ordering::SeqCst) {
-            if checked().told {
-                checked().pages.clear();
-            }
-            let db = db.clone();
-            let page_root = page_root.clone();
-            SENTENCES.start(|model| async move {
-                check_decisions(&db, &model, page_root).await;
-            });
-        }
-    }
     if let Some(answer) = request.answer {
         SENTENCES.give(answer)?;
     }
@@ -248,7 +226,7 @@ pub async fn handle_next(
             }));
         }
         checked().pages.clear();
-        decisions().done.clear();
+        *own() = None;
         let db = db.clone();
         SENTENCES.start(|model| async move { check_all(&db, &model, page_root).await });
     }
@@ -265,23 +243,8 @@ pub async fn handle_next(
             ..nothing(AiMemorySessionState::Question)
         },
         Next::NotReady => nothing(AiMemorySessionState::Waiting),
-        // The decisions this conversation saved are what it was asked for.
-        Next::Over if !decisions().done.is_empty() && decisions().next.is_empty() => {
-            let done = decisions().done.clone();
-            let mut reply = nothing(AiMemorySessionState::Done);
-            for decision in done {
-                for page in waiting_for(&db, &decision).await? {
-                    if !reply
-                        .waits
-                        .iter()
-                        .any(|known| known.page_id == page.page_id)
-                    {
-                        reply.waits.push(page);
-                    }
-                }
-            }
-            reply
-        }
+        // What this conversation was asked for: its own decisions.
+        Next::Over if own().is_some() => own_over(&db).await?,
         // Say what it left rather than call it done.
         Next::Over => left(&db, AiMemorySessionState::Unfinished).await?,
     };
@@ -289,37 +252,117 @@ pub async fn handle_next(
     Ok(axum::Json(reply))
 }
 
-/// The decisions conversations just saved, one after the other. `false` once
-/// the conversation is gone; what is left keeps its turn in [`check_all`].
-async fn check_decisions(
-    db: &MemoryDB,
-    model: &dyn LlmProvider,
-    page_root: Option<PathBuf>,
-) -> bool {
-    loop {
-        let Some(decision) = decisions().next.first().cloned() else {
-            return true;
-        };
-        let fix = fix_pages_for_decision(db, &decision, model, page_root.as_deref());
-        let fixed = telling(|page| checked().add(page), fix).await;
-        let mut list = decisions();
-        list.next.retain(|id| *id != decision);
-        if let Err(error) = fixed {
-            tracing::warn!("[sentence-check] a conversation's pass stopped: {error}");
-            list.next.clear();
-            list.done.clear();
-            return false;
+/// Asked with a save that replaced a decision: its first pages for this
+/// conversation, and the rest put ahead for the next one.
+async fn own_pages(
+    state: &SharedState,
+    headers: &axum::http::HeaderMap,
+    decision: String,
+) -> Result<axum::Json<SentenceCheck>, ServerError> {
+    if !wenlan_core::config::load_config().decision_fixes_pages_in_chat() {
+        return Ok(axum::Json(nothing(AiMemorySessionState::Off)));
+    }
+    if let Some(why) = not_now() {
+        return Ok(axum::Json(nothing(why)));
+    }
+    let (db, page_root) = open_db(state).await?;
+    let mut pages = put_first(&db, &decision).await?;
+    if pages.is_empty() {
+        return Ok(axum::Json(nothing(AiMemorySessionState::Done)));
+    }
+    pages.truncate(PAGES_IN_CHAT);
+    let session = headers
+        .get(wenlan_types::SESSION_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string);
+    let running = SENTENCES.running.load(Ordering::SeqCst);
+    let mine = {
+        let mut own = own();
+        match own.as_mut() {
+            // A second change in the same conversation joins its check.
+            Some(pass) if running && session.is_some() && pass.session == session => {
+                pass.decisions.push(decision.clone());
+                pages.retain(|id| !pass.pages.contains(id));
+                pass.pages.append(&mut pages);
+                true
+            }
+            _ if running => false,
+            _ => {
+                *own = Some(OwnPass {
+                    session,
+                    decisions: vec![decision.clone()],
+                    pages,
+                });
+                true
+            }
         }
-        list.done.push(decision);
+    };
+    if !mine {
+        // Another conversation is at it, and its question is not this one's.
+        return Ok(axum::Json(SentenceCheck {
+            waits: waiting_for(&db, &decision).await?,
+            ..nothing(AiMemorySessionState::Unfinished)
+        }));
+    }
+    if !running {
+        if checked().told {
+            checked().pages.clear();
+        }
+        let db = db.clone();
+        SENTENCES.start(|model| async move { check_own(&db, &model, page_root).await });
+    }
+    let mut reply = match SENTENCES.next(NEXT_WITHIN).await {
+        Next::Question(question) => SentenceCheck {
+            question: Some(question),
+            ..nothing(AiMemorySessionState::Question)
+        },
+        Next::NotReady => nothing(AiMemorySessionState::Waiting),
+        Next::Over => own_over(&db).await?,
+    };
+    reply.checked = checked().tell();
+    Ok(axum::Json(reply))
+}
+
+/// The check of its own decisions is over: the pages that still wait.
+async fn own_over(db: &MemoryDB) -> Result<SentenceCheck, ServerError> {
+    let decisions = own()
+        .as_ref()
+        .map(|pass| pass.decisions.clone())
+        .unwrap_or_default();
+    let mut reply = nothing(AiMemorySessionState::Done);
+    for decision in decisions {
+        for page in waiting_for(db, &decision).await? {
+            if !reply
+                .waits
+                .iter()
+                .any(|known| known.page_id == page.page_id)
+            {
+                reply.waits.push(page);
+            }
+        }
+    }
+    Ok(reply)
+}
+
+/// The pages of the conversation's own decisions, until it is gone. What it
+/// leaves stays ahead of everything else.
+async fn check_own(db: &MemoryDB, model: &dyn LlmProvider, page_root: Option<PathBuf>) {
+    loop {
+        let next = match own().as_mut() {
+            Some(pass) if !pass.pages.is_empty() => pass.pages.remove(0),
+            _ => return,
+        };
+        let check = settle_first_page(db, &next, model, page_root.as_deref());
+        if let Err(error) = telling(|page| checked().add(page), check).await {
+            tracing::warn!("[sentence-check] a conversation's pass stopped: {error}");
+            return;
+        }
     }
 }
 
 /// Everything that waits, one after the other, until the conversation is gone.
 async fn check_all(db: &MemoryDB, model: &dyn LlmProvider, page_root: Option<PathBuf>) {
     while model.is_available() {
-        if !check_decisions(db, model, page_root.clone()).await {
-            return;
-        }
         let next = check_next(db, model, page_root.as_deref());
         match telling(|page| checked().add(page), next).await {
             Ok(Some(_)) => {}

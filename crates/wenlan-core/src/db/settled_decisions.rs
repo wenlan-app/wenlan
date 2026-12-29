@@ -23,8 +23,9 @@ pub struct DecisionCursor {
 /// closest pages.
 const CONFIRMED_KEY: &str = "contradiction_fix_confirmed_v1:";
 
-/// Before the id of each decision a conversation checked ahead of the pass over
-/// them all, which skips it when it gets there.
+/// Before the id of each decision whose pages were put first ahead of the pass
+/// over them all, with its date then. The pass skips it when it gets there
+/// unless it changed since.
 const AHEAD_KEY: &str = "contradiction_fix_ahead_v1:";
 
 /// Remember a decision that is about to be confirmed; no-op for any other
@@ -282,7 +283,9 @@ impl MemoryDB {
             "SELECT COUNT(*) FROM memories m
               WHERE (m.last_modified > ?1 OR (m.last_modified = ?1 AND m.source_id > ?2)
                      OR EXISTS (SELECT 1 FROM app_metadata WHERE key = ?3 || m.source_id))
-                AND NOT EXISTS (SELECT 1 FROM app_metadata WHERE key = ?4 || m.source_id)
+                AND NOT EXISTS (SELECT 1 FROM app_metadata
+                                 WHERE key = ?4 || m.source_id
+                                   AND value = CAST(m.last_modified AS TEXT))
                 AND {}",
             settled()
         );
@@ -345,36 +348,53 @@ impl MemoryDB {
         Ok(())
     }
 
-    /// Whether this decision took another one's place and nothing took its own.
-    pub async fn decision_replaced_one(&self, id: &str) -> Result<bool, WenlanError> {
+    /// This decision, when it took another one's place and nothing took its own.
+    pub async fn decision_that_replaced(
+        &self,
+        id: &str,
+    ) -> Result<Option<DecisionCursor>, WenlanError> {
         let sql = format!(
-            "SELECT 1 FROM memories m
+            "SELECT m.last_modified FROM memories m
               WHERE m.source_id = ?1 AND m.supersedes IS NOT NULL AND {} LIMIT 1",
             settled()
         );
         let err = |e: libsql::Error| WenlanError::VectorDb(format!("replacing decision: {e}"));
         let conn = self.conn.lock().await;
         let mut rows = conn.query(&sql, libsql::params![id]).await.map_err(err)?;
-        Ok(rows.next().await.map_err(err)?.is_some())
+        let Some(row) = rows.next().await.map_err(err)? else {
+            return Ok(None);
+        };
+        Ok(Some(DecisionCursor {
+            at: row.get(0).map_err(err)?,
+            id: id.to_string(),
+        }))
     }
 
-    /// A conversation checked this decision's pages before its turn came.
-    pub async fn checked_ahead(&self, id: &str) -> Result<(), WenlanError> {
-        self.checked_confirmed_decision(id).await?;
-        self.set_app_metadata(&format!("{AHEAD_KEY}{id}"), "").await
+    /// This decision's pages were put first before its turn came.
+    pub(crate) async fn checked_ahead(&self, decision: &DecisionCursor) -> Result<(), WenlanError> {
+        self.checked_confirmed_decision(&decision.id).await?;
+        let key = format!("{AHEAD_KEY}{}", decision.id);
+        self.set_app_metadata(&key, &decision.at.to_string()).await
     }
 
-    /// Whether it was, which is then forgotten: its turn came.
-    pub async fn take_checked_ahead(&self, id: &str) -> Result<bool, WenlanError> {
-        let conn = self.conn.lock().await;
-        let taken = conn
-            .execute(
-                "DELETE FROM app_metadata WHERE key = ?1 || ?2",
-                libsql::params![AHEAD_KEY, id],
+    /// Whether they were, as the decision still stands. Its turn came, so that
+    /// is forgotten.
+    pub(crate) async fn take_checked_ahead(
+        &self,
+        decision: &DecisionCursor,
+    ) -> Result<bool, WenlanError> {
+        let key = format!("{AHEAD_KEY}{}", decision.id);
+        let was = self.get_app_metadata(&key).await?;
+        if was.is_some() {
+            let conn = self.conn.lock().await;
+            conn.execute(
+                "DELETE FROM app_metadata WHERE key = ?1",
+                libsql::params![key],
             )
             .await
             .map_err(|e| WenlanError::VectorDb(format!("checked ahead: {e}")))?;
-        Ok(taken > 0)
+        }
+        Ok(was.is_some_and(|at| at == decision.at.to_string()))
     }
 
     /// Record the decision one version of a page was changed for.

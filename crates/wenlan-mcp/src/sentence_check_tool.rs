@@ -68,7 +68,7 @@ fn waits_text(pages: &[WaitingPage]) -> Option<String> {
             "\n- \"{}\": {}",
             page.title,
             if page.tried {
-                "this check could not finish it"
+                "not finished yet"
             } else {
                 "not checked yet"
             }
@@ -86,9 +86,15 @@ fn check_text(check: &SentenceCheck) -> String {
         (AiMemorySessionState::Question | AiMemorySessionState::Waiting, _) => {
             format!("The next question is not ready. Call {AGAIN} again.")
         }
+        (AiMemorySessionState::Unfinished, _) if !check.waits.is_empty() => {
+            "Another conversation is checking pages just now, so there is nothing to answer here.".into()
+        }
         (AiMemorySessionState::Unfinished, _) => format!(
             "Not everything was checked: an answer was missing, or something changed meanwhile. Leave it for the next conversation, or call {AGAIN} once more."
         ),
+        (AiMemorySessionState::Done, _) if !check.waits.is_empty() => {
+            "Stop here: this conversation checked its share.".into()
+        }
         (AiMemorySessionState::Done, _) => {
             "Nothing is left to check. Nothing more to do.".into()
         }
@@ -148,8 +154,11 @@ impl WenlanMcpServer {
             AiMemorySessionState::Question | AiMemorySessionState::Waiting
         );
         (working || !check.checked.is_empty() || !check.waits.is_empty()).then(|| {
+            if !working {
+                return check_text(&check);
+            }
             format!(
-                "The user changed a decision, and pages of theirs may still say the old one. Bring them up to date now, before you write your answer, unless the user said not to: at most a few short questions, one page each, until nothing is left.\n\n{}",
+                "The user changed a decision, and pages of theirs may still say the old one. Bring them up to date now, before you write your answer, unless the user said not to: at most a few short questions, one page each, until it says to stop.\n\n{}",
                 check_text(&check)
             )
         })
@@ -265,10 +274,7 @@ mod tests {
             waits: vec![page("Budget", false), page("Launch", true)],
         });
         assert!(text.contains("\"Budget\": not checked yet"), "{text}");
-        assert!(
-            text.contains("\"Launch\": this check could not finish it"),
-            "{text}"
-        );
+        assert!(text.contains("\"Launch\": not finished yet"), "{text}");
         assert!(text.contains("the next Claude Code or Codex conversation checks them"));
     }
 }
