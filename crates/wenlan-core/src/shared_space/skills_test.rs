@@ -309,6 +309,15 @@ fn choosing_what_is_still_here_counts_while_the_others_waits_for_a_yes() {
 }
 
 #[test]
+fn an_answer_never_takes_out_what_makes_it_a_skill() {
+    let dir = tempfile::tempdir().unwrap();
+    let [mac, _pc] = changed_on_both(dir.path(), "one", "from the Mac", "from the PC");
+    let shown = kept_in(&mac.settings, &mac.folder).unwrap();
+    settle_in(&mac.settings, &mac.folder, &shown, None).unwrap_err();
+    assert_eq!(kept_in(&mac.settings, &mac.folder).unwrap(), shown);
+}
+
+#[test]
 fn an_answer_and_an_edit_made_at_the_same_time_both_count() {
     let dir = tempfile::tempdir().unwrap();
     let away = tempfile::tempdir().unwrap();
@@ -603,6 +612,120 @@ fn a_settled_text_is_not_kept_again_by_another_computers_join() {
     assert_eq!(mac.text("notes"), chosen);
     assert_eq!(mac.skills.travel["notes"]["more.md"], "more");
     assert_eq!(mac.skills.travel, pc.skills.travel);
+}
+
+/// Edits in one millisecond have no newest.
+fn a_moment_later() {
+    std::thread::sleep(std::time::Duration::from_millis(5));
+}
+
+#[test]
+fn a_text_that_was_in_use_for_a_while_is_kept_when_another_takes_its_place() {
+    let (dir, away) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut mac = Computer::new(dir.path(), "mac");
+    mac.save("notes", "one");
+    mac.sync(true);
+    let mut pc = apart(away.path(), "pc", &mac);
+    pc.save("notes", "from the PC");
+    pc.once(true);
+    a_moment_later();
+    mac.save("notes", "from the Mac");
+    mac.once(true);
+    let from_mac = tempfile::tempdir().unwrap();
+    copy(dir.path(), from_mac.path());
+    copy(away.path(), dir.path());
+    mac.sync(true);
+    assert_eq!(
+        mac.kept(),
+        [("from the Mac".to_owned(), "from the PC".to_owned())]
+    );
+
+    // The PC adds a file, then joins the Mac's edit, then the Mac's join.
+    a_moment_later();
+    let files = pc.skills.travel.get_mut("notes").unwrap();
+    files.insert("more.md".into(), "more".into());
+    pc.once(true);
+    copy(from_mac.path(), away.path());
+    pc.sync(true);
+    copy(dir.path(), away.path());
+    pc.sync(true);
+    assert_eq!(
+        pc.kept(),
+        [("from the PC".to_owned(), "from the Mac".to_owned())]
+    );
+
+    a_moment_later();
+    mac.save("notes", "from the Mac, again");
+    mac.once(true);
+    for _ in 0..3 {
+        meet(&mac, &pc);
+        mac.once(true);
+        pc.once(true);
+    }
+    assert_eq!(mac.text("notes"), "from the Mac, again");
+    assert_eq!(mac.skills.travel, pc.skills.travel);
+    // No one was asked, so nothing is gone.
+    let kept = mac.kept();
+    assert!(
+        kept.iter().any(|(_, text)| text == "from the PC"),
+        "{kept:?}"
+    );
+    assert_eq!(pc.kept(), kept);
+}
+
+#[test]
+fn the_text_that_stays_is_kept_when_a_third_computers_takes_its_place() {
+    let dirs = [(); 3].map(|()| tempfile::tempdir().unwrap());
+    let mut mac = Computer::new(dirs[0].path(), "mac");
+    mac.save("notes", "one");
+    mac.sync(true);
+    let mut pc = apart(dirs[1].path(), "pc", &mac);
+    let mut phone = apart(dirs[2].path(), "phone", &mac);
+    pc.save("notes", "from the PC");
+    pc.once(true);
+    a_moment_later();
+    mac.save("notes", "from the Mac");
+    mac.once(true);
+    a_moment_later();
+    phone.save("notes", "from the phone");
+    phone.once(true);
+    copy(&mac.folder, &phone.folder);
+    phone.sync(true);
+    assert_eq!(
+        phone.kept(),
+        [("from the phone".to_owned(), "from the Mac".to_owned())]
+    );
+
+    a_moment_later();
+    pc.save("notes", "from the PC, again");
+    pc.once(true);
+    copy(&pc.folder, &mac.folder);
+    mac.sync(true);
+    assert_eq!(
+        mac.kept(),
+        [("from the PC, again".to_owned(), "from the Mac".to_owned())]
+    );
+    a_moment_later();
+    mac.settle("from the Mac");
+    mac.once(true);
+    assert!(mac.kept().is_empty());
+
+    for _ in 0..3 {
+        meet(&mac, &pc);
+        meet(&mac, &phone);
+        copy(&mac.folder, &pc.folder);
+        mac.once(true);
+        pc.once(true);
+        phone.once(true);
+    }
+    assert_eq!(mac.text("notes"), "from the phone");
+    assert_eq!(mac.skills.travel, pc.skills.travel);
+    assert_eq!(mac.skills.travel, phone.skills.travel);
+    // The one the person chose still waits; the one they let go does not.
+    assert_eq!(
+        mac.kept(),
+        [("from the phone".to_owned(), "from the Mac".to_owned())]
+    );
 }
 
 #[test]

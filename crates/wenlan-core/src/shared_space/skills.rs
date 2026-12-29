@@ -360,11 +360,16 @@ fn join(
     }
     let mut version = that_joins(&[newest, other], text);
     [version.kept, version.settled] = kept_by(versions, &both, &files);
+    is_whole(name, files).ok()?;
+    Some(version)
+}
+
+/// Every computer could save the skill with these files.
+fn is_whole(name: &str, files: SkillTexts) -> anyhow::Result<()> {
     let files = files
         .into_iter()
         .map(|(path, text)| (path.into(), text.into_bytes()));
-    preview(name, &files.collect()).ok()?;
-    Some(version)
+    preview(name, &files.collect()).map(|_| ())
 }
 
 fn files_of(version: &RuleVersion) -> Option<SkillTexts> {
@@ -422,7 +427,8 @@ fn brought_in(versions: &[RuleVersion], version: &RuleVersion, file: String) -> 
 }
 
 /// What a version that replaces `parents` and holds `files` goes on keeping,
-/// and what is settled: also every kept text that is in use by now.
+/// and what is settled. A text that is in use is neither: it needs no keeping,
+/// and it is kept again if another computer's edit takes its place.
 fn kept_by(
     versions: &[RuleVersion],
     parents: &[RuleVersion],
@@ -435,13 +441,11 @@ fn kept_by(
             .cloned()
             .collect()
     };
-    let mut settled = all(|file| &file.settled);
-    let (in_use, kept): (BTreeSet<Kept>, BTreeSet<Kept>) = all(|file| &file.kept)
-        .into_iter()
-        .partition(|one| text_of(versions, one).as_ref() == files.get(&one.file));
-    settled.extend(in_use);
-    let kept = kept.difference(&settled).cloned().collect();
-    [kept, settled.into_iter().collect()]
+    let in_use = |one: &Kept| text_of(versions, one).as_ref() == files.get(&one.file);
+    let (mut settled, mut kept) = (all(|file| &file.settled), all(|file| &file.kept));
+    settled.retain(|one| !in_use(one));
+    kept.retain(|one| !settled.contains(one) && !in_use(one));
+    [kept.into_iter().collect(), settled.into_iter().collect()]
 }
 
 fn text_of(versions: &[RuleVersion], kept: &Kept) -> Option<String> {
@@ -606,6 +610,8 @@ fn settle_in(
     if in_use.is_some() && in_use != stays {
         settled.push(brought_in(versions, winner, file.clone()));
     }
+    // The one that stays is in use now, not turned down.
+    settled.retain(|one| stays.is_none() || text_of(versions, one) != stays);
     settled.extend(winner.file.settled.iter().cloned());
     settled.sort();
     settled.dedup();
@@ -614,6 +620,7 @@ fn settle_in(
         None => files.remove(file),
     };
     let text = serde_json::to_string(&files)?;
+    is_whole(skill, files).map_err(|error| WenlanError::Validation(error.to_string()))?;
     let parents = vec![winner.sha.clone()];
     let kept = [kept, settled];
     let written = write_text(settings, folder, SKILLS_DIR, skill, parents, text, kept)?;
