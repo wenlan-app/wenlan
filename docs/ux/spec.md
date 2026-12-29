@@ -496,7 +496,8 @@ says otherwise, build to these.
   `ux_skill_53_the_newest_copy_is_used_everywhere_with_undo`.
   On the Skills page such an edit of the person's own skill is, on the day it happened,
   one line over the tiles: "eli5 is now the same in all your tools. · See what changed ·
-  Undo". The words open in place. It is not a box, which is only for a question. It
+  Undo". The old and the new sentences open in place, all of them up to 30, with the
+  names of other files that changed; a header that is only wrapped another way is no change. It is not a box, which is only for a question. It
   says "all your tools" only when that is so, and names a tool that keeps its own version.
   After Undo the line says what came back, or why it could not. Later the skill's tile says it,
   with Undo while it is kept. Tests in `SkillUpdatedLine.test.tsx`.

@@ -15,10 +15,12 @@ use std::time::Duration;
 
 use wenlan_core::rulesync_skill::same_skill_reading;
 use wenlan_types::personal_rules::WebSuggestionStatus;
-use wenlan_types::rulesync::{LeftOutReason, SkillUpdateTaken, ToolChangeSentLine, ToolLeftOut};
+use wenlan_types::rulesync::{
+    LeftOutReason, SkillUpdateTaken, ToolChangeSentLine, ToolLeftOut, MOST_WORDS_SHOWN,
+};
 
 use wenlan_types::rulesync_skill::{SaveSkillResult, SkillHold};
-use wenlan_types::text_change::{text_changes, TextChanges};
+use wenlan_types::text_change::{all_text_changes, text_changes, TextChange, TextChanges};
 
 use super::*;
 
@@ -348,7 +350,8 @@ pub(crate) fn sent_edit_lines(data: &Path) -> Result<Vec<ToolChangeSentLine>> {
                 still_holds(&state, &sent.name, &sent.after, same)
             }
         })
-        .map(|sent| ToolChangeSentLine {
+        .map(|sent| (sent, changed_words(&root, &sent.before, &sent.after)))
+        .map(|(sent, (changes, all_changes))| ToolChangeSentLine {
             id: sent.id.clone(),
             name: sent.name.clone(),
             tool: sent.tool.display_name().to_owned(),
@@ -357,7 +360,9 @@ pub(crate) fn sent_edit_lines(data: &Path) -> Result<Vec<ToolChangeSentLine>> {
             from_library: false,
             added: false,
             answer: None,
-            changes: changed_words(&root, &sent.before, &sent.after),
+            changes,
+            all_changes,
+            other_files: other_files(&sent.before, &sent.after),
             left_out: sent.left_out.clone(),
             at: sent.at,
         })
@@ -382,7 +387,8 @@ pub(crate) fn sent_edit_lines(data: &Path) -> Result<Vec<ToolChangeSentLine>> {
                         same_stored_files(&root, kept, after)
                     })
                 })
-                .map(|flowed| ToolChangeSentLine {
+                .map(|flowed| (flowed, changed_words(&root, &flowed.before, &flowed.after)))
+                .map(|(flowed, (changes, all_changes))| ToolChangeSentLine {
                     id: flowed.id.clone(),
                     name: flowed.name.clone(),
                     tool: String::new(),
@@ -400,7 +406,9 @@ pub(crate) fn sent_edit_lines(data: &Path) -> Result<Vec<ToolChangeSentLine>> {
                         }
                         .to_owned()
                     }),
-                    changes: changed_words(&root, &flowed.before, &flowed.after),
+                    changes,
+                    all_changes,
+                    other_files: other_files(&flowed.before, &flowed.after),
                     left_out: None,
                     at: flowed.at,
                 }),
@@ -414,15 +422,64 @@ fn changed_words(
     root: &FileRoot,
     before: &BTreeMap<PathBuf, SkillBlobHash>,
     after: &BTreeMap<PathBuf, SkillBlobHash>,
-) -> Option<TextChanges> {
+) -> (Option<TextChanges>, Vec<TextChange>) {
     let read = |files: &BTreeMap<PathBuf, SkillBlobHash>| {
         let path = files.get(Path::new("SKILL.md"))?.path().ok()?;
         match root.read_private(&path, None) {
-            Ok(Snapshot::File { bytes, .. }) => String::from_utf8(bytes).ok(),
+            Ok(Snapshot::File { bytes, .. }) => {
+                String::from_utf8(bytes).ok().map(|text| words_of(&text))
+            }
             _ => None,
         }
     };
-    text_changes(&read(before)?, &read(after)?)
+    let (Some(before), Some(after)) = (read(before), read(after)) else {
+        return (None, Vec::new());
+    };
+    (
+        text_changes(&before, &after),
+        all_text_changes(&before, &after, MOST_WORDS_SHOWN),
+    )
+}
+
+/// The files beside SKILL.md that differ.
+fn other_files(
+    before: &BTreeMap<PathBuf, SkillBlobHash>,
+    after: &BTreeMap<PathBuf, SkillBlobHash>,
+) -> Vec<String> {
+    let paths: BTreeSet<&PathBuf> = before.keys().chain(after.keys()).collect();
+    paths
+        .into_iter()
+        .filter(|path| path.as_path() != Path::new("SKILL.md"))
+        .filter(|path| !before.is_empty() && before.get(*path) != after.get(*path))
+        .map(|path| path.to_string_lossy().replace('\\', "/"))
+        .collect()
+}
+
+/// What a person reads in a SKILL.md: its description on one line, however
+/// the header wraps it, the header's other lines, and the text under it.
+fn words_of(skill_md: &str) -> String {
+    let Some(front) = skill_registry::front_matter_text(skill_md) else {
+        return skill_md.to_owned();
+    };
+    let description =
+        skill_registry::front_matter_field(skill_md, "description").unwrap_or_default();
+    let mut words = description.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut in_description = false;
+    for line in front.lines() {
+        if !line.starts_with(char::is_whitespace) && !line.is_empty() {
+            in_description = line.starts_with("description:");
+        }
+        if !in_description {
+            words.push('\n');
+            words.push_str(line);
+        }
+    }
+    let body = skill_md
+        .split_once(front)
+        .map_or(skill_md, |(_, rest)| rest);
+    words.push('\n');
+    words.push_str(body);
+    words
 }
 
 /// The connected tools that did not get `after`: those without the skill and
@@ -2336,4 +2393,20 @@ pub(crate) fn undo_sent_edit(
         tools: names(&sent.tools),
         waiting: Vec::new(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// See what changed leaves no part out: a header line other than the
+    /// description counts, and a wrapped description does not.
+    #[test]
+    fn ux_skill_53_what_changed_covers_the_whole_header() {
+        let before = "---\nname: eli5\ndescription: Explain it simply\nmodel: small\n---\nBody.\n";
+        let wrapped = before.replace("Explain it simply", ">-\n  Explain it\n  simply");
+        assert_eq!(words_of(before), words_of(&wrapped));
+        let other = before.replace("model: small", "model: large");
+        assert_ne!(words_of(before), words_of(&other));
+    }
 }

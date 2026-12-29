@@ -3615,6 +3615,14 @@ fn sent_words(line: &wenlan_types::rulesync::ToolChangeSentLine) -> String {
             }
         }
     }
+    if !line.other_files.is_empty() {
+        writeln!(
+            out,
+            "    Also changed: {}",
+            one_line(&line.other_files.join(", "))
+        )
+        .unwrap();
+    }
     let own: Vec<String> = line
         .left_out
         .iter()
@@ -6635,6 +6643,8 @@ mod tests {
                 added: false,
                 answer: None,
                 changes: None,
+                all_changes: Vec::new(),
+                other_files: Vec::new(),
                 left_out: None,
                 at: 0,
             }],
@@ -6697,6 +6707,8 @@ mod tests {
                 "Use one drawing. Keep it short.",
                 "Use two drawings. Keep it short.",
             ),
+            all_changes: Vec::new(),
+            other_files: vec!["notes.md".into()],
             left_out: Some(vec![
                 left("Cursor", LeftOutReason::OwnVersion),
                 left("Gemini CLI", LeftOutReason::NotThere),
@@ -6705,7 +6717,7 @@ mod tests {
         };
         assert_eq!(
             sent_words(&line),
-            "    - Use one drawing.\n    + Use two drawings.\n    Cursor keeps its own version.\n"
+            "    - Use one drawing.\n    + Use two drawings.\n    Also changed: notes.md\n    Cursor keeps its own version.\n"
         );
     }
 
@@ -6724,6 +6736,8 @@ mod tests {
                 added: false,
                 answer: None,
                 changes: None,
+                all_changes: Vec::new(),
+                other_files: Vec::new(),
                 left_out: None,
                 at: 0,
             }],

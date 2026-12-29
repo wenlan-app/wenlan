@@ -907,6 +907,9 @@ pub struct RuleLinesSharedLine {
     pub at: u64,
 }
 
+/// The most changes a page shows in full; the rest are counted.
+pub const MOST_WORDS_SHOWN: usize = 30;
+
 /// `Wenlan sent your <tool> change to <name> to <tools>`, with Undo.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolChangeSentLine {
@@ -935,6 +938,13 @@ pub struct ToolChangeSentLine {
     /// only its layout changed, or Wenlan could not read an earlier copy.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changes: Option<crate::text_change::TextChanges>,
+    /// The same changes in whole sentences, for "See what changed"; the first
+    /// [`MOST_WORDS_SHOWN`] of them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub all_changes: Vec<crate::text_change::TextChange>,
+    /// The skill's other files that changed with it, by path in its folder.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_files: Vec<String>,
     /// The person's other tools that did not get it, and why. `None` when
     /// Wenlan did not note them, so nothing may say "all your tools".
     #[serde(default, skip_serializing_if = "Option::is_none")]

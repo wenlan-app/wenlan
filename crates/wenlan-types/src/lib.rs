@@ -73,6 +73,7 @@ pub mod steep_new;
 pub mod system_info;
 pub mod team;
 pub mod team_library;
+pub mod text_change;
 pub mod theme;
 pub mod things;
 pub mod this_computer;

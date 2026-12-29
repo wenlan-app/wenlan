@@ -12,7 +12,7 @@ vi.mock("../../../lib/tauri", async (original) => ({ ...await original<typeof im
 
 const line: DoneLine = {
   id: "sent:skill:one", name: "eli5", tool: "Claude Code", at: Math.floor(Date.now() / 1000), left_out: [],
-  changes: { count: 3, shown: [{ old: "Use one drawing", new: "Use two drawings" }, { new: "Keep it short" }] },
+  changes: { count: 3 }, all_changes: [{ old: "Use one drawing", new: "Use two drawings" }, { new: "Keep it short" }], other_files: ["notes.md"],
 };
 
 function show(over: Partial<DoneLine> = {}) {
@@ -29,7 +29,7 @@ it("UX-SKILL-53: a skill given to every tool says so; See what changed shows the
   expect(document.body).toHaveTextContent("eli5 is now the same in all your tools.");
   expect(screen.getByText("Use one drawing")).not.toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "See what changed in eli5" }));
-  for (const words of ["Use one drawing", "Use two drawings", "Keep it short", "and 1 more change"]) expect(screen.getByText(words)).toBeVisible();
+  for (const words of ["Use one drawing", "Use two drawings", "Keep it short", "and 1 more change", "Also changed: notes.md"]) expect(screen.getByText(words)).toBeVisible();
 });
 
 it("UX-SKILL-53: names a tool that keeps another version, and never says all when a tool lacks the skill", () => {
@@ -65,5 +65,13 @@ it("UX-SKILL-53: only today's own edits with words get the line", () => {
   expect(hasUpdatedLine(line)).toBe(true);
   expect(hasUpdatedLine({ ...line, at: line.at - 2 * 86400 })).toBe(false);
   expect(hasUpdatedLine({ ...line, from_ai_tool: true })).toBe(false);
-  expect(hasUpdatedLine({ ...line, changes: undefined })).toBe(false);
+  expect(hasUpdatedLine({ ...line, changes: undefined, other_files: [] })).toBe(false);
+});
+
+it("UX-SKILL-53: once the change is gone, a failed Undo leaves only the reason", async () => {
+  undo.mockRejectedValue(new Error("The skill changed since"));
+  render(<QueryClientProvider client={new QueryClient()}><SkillUpdatedLine line={line} gone onAnswer={vi.fn()} /></QueryClientProvider>);
+  await userEvent.click(screen.getByRole("button", { name: /undo/i }));
+  expect(await screen.findByRole("alert")).toBeVisible();
+  expect(document.body).not.toHaveTextContent("now the same");
 });

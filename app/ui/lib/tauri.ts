@@ -1569,6 +1569,10 @@ export interface ToolChangeSentLine {
   answer?: "accepted" | "added" | "dismissed";
   /** The old and the new words of the skill's text (UX-ASK-5). */
   changes?: TextChanges;
+  /** The same changes in whole sentences, up to a limit. */
+  all_changes?: { old?: string; new?: string }[];
+  /** The skill's other files that changed with it. */
+  other_files?: string[];
   /** The person's other tools that did not get it, and why. Absent when Wenlan did not note them. */
   left_out?: ToolLeftOut[];
   at: number;
