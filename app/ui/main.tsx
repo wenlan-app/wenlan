@@ -9,10 +9,13 @@ import TrayPanelWindow from "./components/TrayPanelWindow";
 import { initializeI18n } from "./i18n";
 import { applyTheme } from "./lib/theme";
 import { refuseStrayFileDrops } from "./lib/fileDropGuard";
+import { recoverFromRestart } from "./lib/recoverFromRestart";
+import { getDaemonVersion } from "./lib/tauri";
 import "./devTools";
 import "./index.css";
 import { isWebBuild } from "./web/runtime";
 import { initializeWebI18n } from "./web/language";
+import { isTeamMemberMode } from "./web/team";
 import { isTrayHost } from "./web/trayHost";
 
 // Apply theme before first render to prevent flash
@@ -59,6 +62,8 @@ async function bootstrap() {
         },
       },
     });
+    // A team member's page is served by the team, not by this computer's Wenlan.
+    if (!isTeamMemberMode()) recoverFromRestart(queryClient, getDaemonVersion);
 
     ReactDOM.createRoot(document.getElementById("root")!).render(
       <React.StrictMode>
