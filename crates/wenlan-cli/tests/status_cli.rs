@@ -67,9 +67,9 @@ fn ux_find_12_status_says_the_search_model_is_missing() {
             ("GET /api/health", HEALTH.into()),
             (
                 "GET /api/linked-vaults",
-                r#"404:{"error":"not found"}"#.into(),
+                json!({"notes_added": 0, "vaults": []}).to_string(),
             ),
-            ("GET /api/sources", r#"404:{"error":"not found"}"#.into()),
+            ("GET /api/sources", "[]".into()),
             ("GET /api/status", daemon.to_string()),
         ])
     };
