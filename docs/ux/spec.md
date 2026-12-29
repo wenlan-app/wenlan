@@ -6749,8 +6749,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   one computer stays on the others and comes back only when it changes there.
   原文：「Yes, but I mean, pages/skills/rules, if they sync the gdrive, how is it different than wenlan's account」（2026-12-27 16:44Z）；「We'll still need to handle the integration of accounts and metadata and logic beyond pages/memories/and all the data」（2026-12-27 16:59Z）
 - **UX-SIGN-16** `shipped` The person's own order of the sidebar (UX-FIND-4)
-  comes along with the library: Spaces, folders, what is under More, and the
-  folders inside a folder. The newest move wins, whole, whichever computer
+  comes along with the library, once people can sign in (UX-SIGN-17): Spaces,
+  folders, what is under More, and the folders inside a folder. The newest move wins, whole, whichever computer
   synced first; the order inside a folder that only one computer arranged
   stays too. Only a move counts: renaming or deleting something on one
   computer never undoes a move made on another. A Space that has not arrived
@@ -6761,8 +6761,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   Sync, with the cloud folder, where Account will be, and the terminal and AI
   tools name no way to sign in. Whoever is signed in on a computer already keeps
   their row and their syncing. A library kept in a cloud folder takes along
-  what it did before, without rules and skills. All of it opens by itself once
-  the service is live.
+  what it did before, without rules, skills or the sidebar's order. All of it
+  opens by itself once the service is live.
   原文：「If things like sign in to cross-device, then that's the bigger release. Later. For now, I think if the sign is ready, then we can publish the next big release. If not, we can have some smaller like fixed improvements on features」（2026-12-29 07:24Z）
 
 ## History

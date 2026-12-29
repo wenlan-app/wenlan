@@ -23,7 +23,7 @@ use wenlan_types::sidebar_order::SidebarOrder;
 
 use super::rules::{read_versions, write_text};
 use super::version::ORDER_DIR;
-use super::ShareSettings;
+use super::{share_settings_at, Scope};
 use crate::db::MemoryDB;
 use crate::error::WenlanError;
 use crate::sidebar_order::{self, Moved};
@@ -31,12 +31,16 @@ use crate::sidebar_order::{self, Moved};
 const SIDEBAR: &str = "sidebar";
 const SPACE: &str = "space:";
 
-/// Put the order here and the library's in step.
-pub(super) async fn exchange(
-    db: &MemoryDB,
-    settings: &ShareSettings,
-    folder: &Path,
-) -> Result<(), WenlanError> {
+/// Put the order here and the library's in step. The caller decides whether
+/// the order goes along yet.
+pub async fn exchange(db: &MemoryDB, settings_path: &Path) -> Result<(), WenlanError> {
+    let Some(settings) = share_settings_at(settings_path, &Scope::Library)? else {
+        return Ok(());
+    };
+    let folder = &super::library::engine_folder(Path::new(&settings.folder));
+    if settings.read_only || !matches!(super::read_space_file(folder), Ok(Some(_))) {
+        return Ok(());
+    }
     let here = sidebar_order::load_moved(db).await?;
     let at = folder.to_path_buf();
     let library = tokio::task::spawn_blocking(move || newest(&at))
@@ -55,7 +59,7 @@ pub(super) async fn exchange(
     if here.mark() > library.mark() {
         let order = spaces.as_library(&here.order, &library.order);
         let text = serde_json::to_string(&Moved { order, ..here })?;
-        write_text(settings, folder, ORDER_DIR, SIDEBAR, Vec::new(), text)?;
+        write_text(&settings, folder, ORDER_DIR, SIDEBAR, Vec::new(), text)?;
         return Ok(());
     }
     let order = spaces.as_here(&library, &here);

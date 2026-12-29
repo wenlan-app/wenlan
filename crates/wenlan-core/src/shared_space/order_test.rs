@@ -63,6 +63,7 @@ async fn computers(folder: &Path) -> (Member, Member) {
 async fn pass(one: &Member, folder: &Path) {
     let me = one.library_member_id();
     one.lib_sync(folder, Some(&me)).await.unwrap();
+    exchange(&one.db, &one.settings()).await.unwrap();
 }
 
 /// The files of the order in the folder.
@@ -98,6 +99,21 @@ async fn ux_sign_16_an_order_made_on_one_computer_shows_on_the_other() {
     assert_eq!(mac.shows().await, ["space:A", "space:C", "space:B"]);
     pass(&pc, folder).await;
     assert_eq!(files(folder).len(), 2, "in step, nothing is written");
+}
+
+/// It carries the names of teams and linked folders, so a sync started before
+/// people could sign in must not begin to send it by itself.
+#[tokio::test]
+async fn ux_sign_17_a_sync_by_itself_sends_no_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path();
+    let (mac, _pc) = computers(folder).await;
+    mac.arrange(&["space:B", "space:A"], &["space:C"]).await;
+    let me = mac.library_member_id();
+    mac.lib_sync(folder, Some(&me)).await.unwrap();
+    assert!(files(folder).is_empty());
+    exchange(&mac.db, &mac.settings()).await.unwrap();
+    assert_eq!(files(folder).len(), 1);
 }
 
 #[tokio::test]

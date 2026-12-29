@@ -9,10 +9,10 @@ whole library in a private repository of its own. Google and iCloud follow the
 same shape later.
 
 **Not open yet.** Nobody new is offered any of this before Wenlan's account
-service is live ([UX-SIGN-17](../ux/spec.md#signing-in-to-sync)), and rules and
-skills do not come along with a library in a cloud folder yet. To try it on
-one computer, start Wenlan with `WENLAN_ACCOUNT_URL` set to an address on that
-computer.
+service is live ([UX-SIGN-17](../ux/spec.md#signing-in-to-sync)), and rules,
+skills and the sidebar's order do not come along with a library in a cloud
+folder yet. To try it on one computer, start Wenlan with `WENLAN_ACCOUNT_URL`
+set to an address on that computer.
 
 ## What must be true
 
