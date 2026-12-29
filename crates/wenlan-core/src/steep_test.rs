@@ -1487,3 +1487,45 @@ async fn ux_ask_8_a_refused_update_says_why_and_can_be_put_right() {
     let done = rewrite(&db, &token, BODY_A).await.unwrap();
     assert_eq!(done.outcome, "written");
 }
+
+/// The old memory still says it; the newer one says otherwise.
+#[tokio::test]
+async fn ux_ask_8_a_newer_source_wins_over_one_that_still_says_it() {
+    for (quote, lands) in [("$12", true), ("$15", false), ("The fee is $9.", false)] {
+        let (db, _dir) = test_db().await;
+        memory(
+            &db,
+            "mem_a",
+            "The fee is $9. Members pay by card every month.",
+        )
+        .await;
+        db.age_memories(3600).await;
+        memory(&db, "mem_b", "The fee is now $12.").await;
+        stale_page(&db, "page_t", &["mem_a", "mem_b"]).await;
+        let before = "The fee is $9. Members pay by card every month.";
+        db.update_page_content("page_t", before, &["mem_a", "mem_b"], "distill")
+            .await
+            .unwrap();
+        db.set_page_stale("page_t", "source_updated").await.unwrap();
+        let claimed = claim(&db, "page_t", &ReadScope::Global, None)
+            .await
+            .unwrap();
+        let said = [SteepLeftOut {
+            sentence: "The fee is $9.".into(),
+            why: "no_longer_true".into(),
+            quote: Some(quote.into()),
+        }];
+        let done = commit_saying(
+            &db,
+            &claimed.token.unwrap(),
+            STEEP_ACTION_REWRITE,
+            Some("Members pay by card every month [1]. New price: the fee is now $12 [2]."),
+            &[],
+            &said,
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(done.is_ok(), lands, "{quote}: {:?}", done.err());
+    }
+}

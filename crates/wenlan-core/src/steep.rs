@@ -1662,9 +1662,6 @@ async fn judge(
     })
 }
 
-/// Fewest characters of a quote that show anything.
-const QUOTE_CHARS: usize = 6;
-
 /// Text as a quote is compared: no markers, marks or line breaks, one case.
 fn quotable(text: &str) -> String {
     crate::citations::strip_markers(text)
@@ -1675,42 +1672,59 @@ fn quotable(text: &str) -> String {
         .to_lowercase()
 }
 
-fn quoted_in<'a>(said: &SteepLeftOut, mut texts: impl Iterator<Item = &'a str>) -> bool {
+/// The words `said` quotes, when they are enough to show anything: "$12" and
+/// "週五" are.
+fn quote_of(said: &SteepLeftOut) -> Option<String> {
     let quote = quotable(said.quote.as_deref().unwrap_or_default());
-    quote.chars().count() >= QUOTE_CHARS && texts.any(|text| quotable(text).contains(&quote))
+    let cjk = crate::retrieval::integrity::cjk_count(&quote);
+    (cjk >= 2 || quote.chars().count() >= 3).then_some(quote)
 }
 
 /// What is wrong with a sentence called no longer true: a source has to say
-/// otherwise, in words that are really there, and none may still say it.
+/// otherwise, in words that are really there, and none that is as new may
+/// still say the sentence. `changed` tells when each source last did.
 fn not_shown_untrue(
     sentence: &str,
     said: &SteepLeftOut,
     snapshot: &Snapshot,
     bases: &[String],
+    changed: &std::collections::HashMap<String, i64>,
 ) -> Option<&'static str> {
-    let sources = || {
-        let bases = bases.iter().map(String::as_str);
-        bases.chain(snapshot.sources.iter().map(|(_, text)| text.as_str()))
+    const NOT_QUOTED: &str = "quote the source's own words that say otherwise, or keep it";
+    let Some(quote) = quote_of(said) else {
+        return Some(NOT_QUOTED);
+    };
+    if bases.iter().any(|text| quotable(text).contains(&quote)) {
+        return None;
+    }
+    let newest = |says: &dyn Fn(&str) -> bool| {
+        let told = snapshot.sources.iter().filter(|(_, text)| {
+            // Wenlan's own note under a long one is not what the source says.
+            says(text.split(SOURCE_GOES_ON).next().unwrap_or(text))
+        });
+        told.map(|(id, _)| changed.get(id).copied().unwrap_or(i64::MAX))
+            .max()
+    };
+    let Some(otherwise) = newest(&|text| quotable(text).contains(&quote)) else {
+        return Some(NOT_QUOTED);
     };
     let sentence = quotable(sentence);
-    let still_said = sentence.chars().count() >= QUOTE_CHARS
-        && snapshot
-            .sources
+    let still = newest(&|text| {
+        crate::authorship::sentence_units(text)
             .iter()
-            .any(|(_, text)| quotable(text).contains(&sentence));
-    if still_said {
-        Some("a source still says it")
-    } else if !quoted_in(said, sources()) {
-        Some("quote the source's own words that say otherwise, or keep it")
-    } else {
-        None
-    }
+            .any(|unit| quotable(&unit.text) == sentence)
+    });
+    still
+        .is_some_and(|still| still >= otherwise)
+        .then_some("a source as new as that one still says it")
 }
 
 /// The same for one said elsewhere: the page, or one it relies on, has to say it.
 fn not_shown_elsewhere(said: &SteepLeftOut, body: &str, bases: &[String]) -> Option<&'static str> {
-    let texts = bases.iter().map(String::as_str).chain([body]);
-    (!quoted_in(said, texts)).then_some("quote the sentence that says it, or keep it")
+    let mut texts = bases.iter().map(String::as_str).chain([body]);
+    let there =
+        quote_of(said).is_some_and(|quote| texts.any(|text| quotable(text).contains(&quote)));
+    (!there).then_some("quote the sentence that says it, or keep it")
 }
 
 /// The sentences a rewrite takes off the page without saying why (UX-ASK-8):
@@ -1759,6 +1773,12 @@ async fn sentences_left_out(
         .into_iter()
         .map(|base| base.content)
         .collect();
+    let mut changed = std::collections::HashMap::new();
+    for (id, _) in &snapshot.sources {
+        if let Some(memory) = db.get_memory_detail(id).await? {
+            changed.insert(id.clone(), memory.last_modified);
+        }
+    }
     for (text, why) in left_out.into_iter().zip(reasons) {
         let known = sentences
             .sentences
@@ -1779,13 +1799,13 @@ async fn sentences_left_out(
         });
         if let Some(said) = why {
             let missing = match said.why.as_str() {
-                "source_gone" => (!(source_gone && (cited_only_what_is_gone || !cited)))
+                "source_gone" => (!(cited_only_what_is_gone || (source_gone && !cited)))
                     .then_some("its source is still there"),
-                "no_longer_true" => not_shown_untrue(&text, said, snapshot, &bases),
+                "no_longer_true" => not_shown_untrue(&text, said, snapshot, &bases, &changed),
                 _ => not_shown_elsewhere(said, body, &bases),
             };
             match missing {
-                Some(missing) => silent.push(format!("{text} ({missing})")),
+                Some(missing) => silent.push(format!("{text}\n  Not accepted: {missing}.")),
                 None => explained.push(SteepLeftOut {
                     sentence: text,
                     ..said.clone()

@@ -481,8 +481,8 @@ UX-HAND-12). When an AI tool brings a page up to date with Steep, every sentence
 the page had is still there, moved or touched up, or the tool says why it goes: no
 longer true, said elsewhere, repeated, or its source is gone. It quotes what shows
 it: the source's words that say otherwise, or the page's sentence that says the same,
-and Wenlan checks that the words are there, that no source still says the sentence,
-and that a source called gone is gone. One that goes unsaid is named and nothing is
+and Wenlan checks that the words are there, that no source as new as that one still
+says the sentence, and that a source called gone is gone. One that goes unsaid is named and nothing is
 saved. The tool reads each source whole, and hears when one was forgotten. The
 reasons are kept with the page's version, which can be undone; the screens do not show
 them yet, and an update that waits as a card does not keep them. When a source was
