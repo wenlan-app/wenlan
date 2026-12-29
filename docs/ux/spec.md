@@ -2271,6 +2271,16 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   When it changed or is gone, a few words and one button stand right after its
   name; a fine one, or one never seen on this computer, says nothing. Any other
   file or folder is followed only on a card, because code changes all the time.
+- **UX-MATERIAL-10** `shipped` What was picked or dropped, and why, is plain words
+  after the file's name in any layout: `Picked: calmer`, `Dropped for Hall: too
+  dark`. An AI tool writes and reads them, and a person can too. They belong to
+  the page that says them, so a clip dropped from one film is free for another.
+  Only a card's own `Dropped` line (UX-MATERIAL-6) speaks for every page.
+- **UX-MATERIAL-11** `shipped` When a page has a card for a folder, an AI tool or
+  the terminal can ask what came right into it since it was first seen or last
+  said to be fine, except what the page already follows. Saying "fine" accepts
+  those files and names them. The page itself says nothing about them. A folder
+  that already held 5,000 files or more by then is not told apart this way.
 
 ## A page's look
 

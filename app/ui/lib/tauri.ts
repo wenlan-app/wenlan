@@ -4824,6 +4824,8 @@ export interface PageFileUse {
   title: string;
   /** That card's title. */
   card: string;
+  /** What that page says came of it, such as `Picked: calmer`. */
+  said?: string;
 }
 
 /** One original file a page's material card names, as it is on this computer now. */
@@ -4836,10 +4838,14 @@ export interface PageFile {
   state: PageFileState;
   /** Files of a changed folder that changed or are gone, by name. */
   changed_files?: string[];
+  /** Files that came into a folder since then and that the page does not name. */
+  new_files?: string[];
   /** Other pages with a card for it. */
   also_in?: PageFileUse[];
   /** Why the version was dropped; `on` is absent when this page's own card says so. */
   dropped?: { reason: string; picked?: string; on?: PageFileUse };
+  /** What this page says came of it. */
+  said?: string;
   /** How many files of a very big folder are not followed. */
   not_checked?: number;
 }
