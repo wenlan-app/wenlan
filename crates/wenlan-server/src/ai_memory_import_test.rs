@@ -101,7 +101,7 @@ impl LlmProvider for Judge {
                                 "conflict"
                             };
                             answers.push(if verdict == "conflict" {
-                                conflict_answer(&prompt, &m, text, &with)
+                                conflict_answer(&prompt, &m, text, with)
                             } else {
                                 format!(r#"{{"m":"{m}","verdict":"same","with":"{with}"}}"#)
                             });
