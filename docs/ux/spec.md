@@ -1784,6 +1784,30 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   原文：Qi-Xuan 2026-12-28（"I'm just afraid if the change is too much, then it
   becomes really long. No one."；「may your yes count for a long change from a
   summary? … only if the summary names everything your yes does」→ "Yes"）。
+- **UX-CHAT-33** `shipped` A memory that waits for the person's yes (a
+  preference, tool problem or lesson, UX-CHAT-5) is asked about in the AI tool
+  on this computer, in its own question box: right after a preference is saved,
+  when the person wants to confirm one, or one after the other when they ask
+  what waits (`decide_held_memory`, `confirm_memory`), at most 5 at a time and
+  after memories on hold (UX-MEM-7). The box shows all of the memory, and the yes
+  counts only for those words, kept there and of that kind: if any of it changed
+  meanwhile, nothing is confirmed.
+  A preference outside every Space is asked as "Make this a rule for all your AI
+  tools?", and the yes makes it one. In a Space the box names the Space, and a
+  rule for all tools waits for a yes of its own, which the reply says.
+  If only adding the rule fails, the AI tool says the memory is confirmed and the
+  rule is not there yet.
+  A no leaves the memory waiting (UX-CHAT-32); closing the box stops.
+  One the box would cut, or with hidden letters, is not asked there and is said
+  to wait. An AI tool still can't confirm one itself, and over the web nothing
+  changes. Tests
+  `ux_chat_33_each_waiting_memory_is_asked_and_answered_on_its_own`,
+  `ux_chat_33_confirming_one_asks_the_person_there_and_then`,
+  `ux_chat_33_a_yes_whose_rule_failed_says_both_parts`,
+  `ux_chat_33_a_yes_that_makes_no_rule_is_not_told_as_one` and
+  `ux_chat_33_a_yes_in_the_box_confirms_only_the_memory_it_showed`.
+  原文：Qi-Xuan 2026-12-28（"And that includes the skills rule and everything,
+  should be able to be approved here, making our life easier."）。
 - **UX-CHAT-32** `shipped` A yes-or-no question in an AI tool's own box has just
   that tool's two buttons, no menu above them, and its last line says what each
   does: "Accept makes this change. Decline changes nothing." This holds only
