@@ -40,6 +40,7 @@ pub mod db;
 pub mod decay;
 mod derived_artifact_state;
 pub mod diagrams;
+pub mod disk;
 pub mod document_enrichment;
 #[cfg(test)]
 mod drift_guard;
@@ -66,6 +67,7 @@ pub mod kg_quality;
 pub mod linked_vault;
 pub mod lint;
 pub mod llm_provider;
+pub mod loosens;
 pub mod maintenance;
 pub mod member_view;
 pub mod memory_projects;

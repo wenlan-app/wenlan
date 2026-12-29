@@ -521,7 +521,7 @@ fn print_list(shown: &[(String, usize)], total_titles: usize) {
     if total_titles == 0 {
         println!("(no pages)");
         println!(
-            "  Ask your AI tool to write pages from what you saved (/wenlan steep in Claude Code, $wenlan steep in Codex), or write one in the Wenlan app."
+            "  Ask your AI tool to write pages from what you saved (/wenlan steep in Claude Code, $wenlan steep in Codex), or write one yourself: wenlan pages write --title \"My page\" --file notes.md"
         );
         return;
     }

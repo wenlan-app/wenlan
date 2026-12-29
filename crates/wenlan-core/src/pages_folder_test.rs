@@ -267,3 +267,21 @@ fn a_missing_old_folder_moves_nothing() {
     );
     assert!(to.is_dir());
 }
+
+#[test]
+#[cfg(unix)]
+fn ux_cli_4_a_pages_folder_that_takes_no_file_is_noticed() {
+    // Folders the system refuses even to an administrator, which test runners
+    // often are.
+    let refused = if cfg!(target_os = "macos") {
+        "/System"
+    } else {
+        "/sys"
+    };
+    assert!(refuses_new_files(Path::new(refused)));
+
+    let dir = tempfile::tempdir().unwrap();
+    assert!(!refuses_new_files(dir.path()));
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    assert!(!refuses_new_files(&dir.path().join("not/yet")));
+}

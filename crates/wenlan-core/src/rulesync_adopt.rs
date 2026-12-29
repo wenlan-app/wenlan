@@ -1403,6 +1403,10 @@ fn discover_rules(
                 }
                 input.generated = true;
             }
+            input.body = crate::skill_grow::without_memory_pointer(&input.body);
+            for source in input.sources.values_mut() {
+                *source = crate::skill_grow::without_memory_pointer(source);
+            }
             if linked && input.sources.is_empty() {
                 input
                     .sources
