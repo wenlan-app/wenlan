@@ -3011,7 +3011,10 @@ async fn ux_hand_17_a_no_on_their_own_sentence_keeps_the_page_marked() {
     )
     .await;
     let mine = wrong(1, "Redis", Some("Postgres"));
-    let model = in_turn(&[answer(&[mine.clone()]), answer(&[mine.clone()])]);
+    let model = in_turn(&[
+        answer(std::slice::from_ref(&mine)),
+        answer(std::slice::from_ref(&mine)),
+    ]);
     let (report, after) = settle_store(&db, &model).await;
     assert_eq!((report.proposed, after.stale_reason), (1, None));
     let view = crate::sentences::page_sentences(&db, "page_store")

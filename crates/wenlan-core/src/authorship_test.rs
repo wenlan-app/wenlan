@@ -528,10 +528,10 @@ fn ux_ask_8_what_counts_as_left_out() {
     let both = [eu.to_string(), us.to_string()];
     let why = |gone: &[String], said: &[(&str, &'static str)]| reasons_for(gone, said, twins);
     let (first, second) = (Some("repeated"), Some("source_gone"));
-    assert_eq!(why(&both, &[(us, "source_gone")]), [None, second.clone()]);
+    assert_eq!(why(&both, &[(us, "source_gone")]), [None, second]);
     assert_eq!(
         why(&both, &[(us, "source_gone"), (eu, "repeated")]),
-        [first.clone(), second]
+        [first, second]
     );
     assert_eq!(why(&both[..1], &[(us, "repeated")]), [None]);
     // Copied with its list mark, an old source number or a slip, it is still
@@ -541,17 +541,17 @@ fn ux_ask_8_what_counts_as_left_out() {
             &both[..1],
             &[("- Refunds in the EU take five days [3].", "repeated")]
         ),
-        [first.clone()]
+        std::slice::from_ref(&first)
     );
     assert_eq!(
         why(
             &both[..1],
             &[("Refunds in the EU take five days, always.", "repeated")]
         ),
-        [first.clone()]
+        std::slice::from_ref(&first)
     );
     let copies = [eu.to_string(), eu.to_string()];
-    assert_eq!(why(&copies, &[(eu, "repeated")]), [first.clone(), first]);
+    assert_eq!(why(&copies, &[(eu, "repeated")]), [first, first]);
     // Merged, and one of the two explained: the other one is the one kept.
     assert_eq!(left_out(twins, "Refunds take five days.", &[eu]), [eu]);
     // One replaced and explained does not hide the loss of the other.
