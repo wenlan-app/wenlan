@@ -247,7 +247,11 @@ async fn finish(client: &WenlanClient, args: &SetupArgs) -> anyhow::Result<()> {
             super::rulesync::share_during_setup(args.details, &args.keep_rule).await;
         }
     }
-    let asked = running && std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+    // Setup is also how Wenlan is updated: whoever connected a folder is not
+    // asked for one again.
+    let has_folder = running && client.list_sources().await.is_ok_and(|all| !all.is_empty());
+    let asked =
+        running && !has_folder && std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
     if asked {
         if let Some(folder) = ask_folder()? {
             let added = super::ingest::run(
@@ -265,7 +269,7 @@ async fn finish(client: &WenlanClient, args: &SetupArgs) -> anyhow::Result<()> {
                 );
             }
         }
-    } else {
+    } else if !has_folder {
         println!("`wenlan sources add <folder>` brings a folder of notes or docs in.");
     }
 
@@ -519,6 +523,7 @@ pub async fn run_doctor(repair: bool) -> anyhow::Result<()> {
     println!();
     print_data_root();
     let daemon_version = print_daemon_health().await;
+    super::service::print_what_is_missing().await;
     super::home_bin::print_doctor_binaries(daemon_version, repair);
     #[cfg(target_os = "macos")]
     print_daemon_log_paths();
@@ -544,6 +549,14 @@ fn print_data_root() {
     let tmpdir = std::env::var_os("TMPDIR").map(PathBuf::from);
     if let Some(warning) = scratch_data_root_warning(&root, tmpdir.as_deref()) {
         println!("{warning}");
+    }
+    let pages = config::load_config().knowledge_path_or_default();
+    println!("Pages folder: {}", pages.display());
+    if wenlan_core::pages_folder::refuses_new_files(&pages) {
+        println!(
+            "  This terminal may not write there. If Wenlan cannot either, pages are not \
+             saved: give your user account write access to that folder."
+        );
     }
 }
 

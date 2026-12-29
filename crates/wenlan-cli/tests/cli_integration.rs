@@ -253,6 +253,59 @@ fn open_with_autostart_off_and_no_daemon_prints_one_hint_and_opens_nothing() {
     );
 }
 
+#[test]
+fn ux_cli_4_a_command_wenlan_does_not_have_names_the_one_that_does_it() {
+    let tip = |args: &[&str]| {
+        let output = cli().args(args).output().unwrap();
+        assert!(!output.status.success());
+        String::from_utf8(output.stderr).unwrap()
+    };
+    assert!(tip(&["update"]).contains("tip: to update Wenlan, run `npx -y wenlan setup`"));
+    assert!(tip(&["--quiet", "remember", "x"]).contains("`wenlan capture"));
+    // A close spelling is still named, the closest first.
+    let typo = tip(&["capure"]);
+    assert!(typo.contains("'capture', 'curate'"), "{typo}");
+    assert!(tip(&["memories", "list"]).contains("`wenlan memories` lists them."));
+    assert!(tip(&["backup", "now"]).contains("makes them by itself"));
+    // Only the command itself: `pages update` is not an update of Wenlan.
+    assert!(!tip(&["pages", "write", "--nothing", "update"]).contains("npx"));
+}
+
+#[cfg(unix)]
+#[test]
+fn ux_cli_4_a_reader_that_stops_early_is_not_a_crash() {
+    let runtime = IsolatedRuntime::new();
+    let script = runtime.root.path().join("piped.sh");
+    fs::write(&script, "\"$1\" doctor | true\n").unwrap();
+    in_isolated_runtime(Command::new("sh"), &runtime)
+        .arg(&script)
+        .arg(assert_cmd::cargo::cargo_bin("wenlan"))
+        .assert()
+        .success()
+        .stderr("");
+}
+
+#[test]
+fn ux_cli_4_a_damaged_settings_file_is_named() {
+    let runtime = IsolatedRuntime::new();
+    let config = runtime.data.path().join("config.json");
+    fs::write(&config, "{ not json").unwrap();
+    let damaged = format!("Wenlan's settings file {} is damaged", config.display());
+    for command in ["status", "doctor"] {
+        cli_with_isolated_runtime(&runtime)
+            .args(["--format", "table", command])
+            .assert()
+            .success()
+            .stdout(predicate::str::contains(&damaged));
+    }
+    cli_with_isolated_runtime(&runtime)
+        .args(["setup", "--basic", "--config-only"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(&damaged));
+    assert_eq!(fs::read_to_string(&config).unwrap(), "{ not json");
+}
+
 /// Another program on Wenlan's port: every connection gets `answer`.
 fn another_program(answer: &'static str) -> String {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -333,6 +386,50 @@ fn ux_cli_4_another_program_on_the_port_is_named_and_a_capture_is_kept() {
             .collect::<String>();
         assert!(queued.contains("Kept while the port was taken"), "{queued}");
     }
+}
+
+/// With a proxy set, as company and VPN tools do, Wenlan on this computer is
+/// still asked directly.
+#[test]
+fn ux_cli_4_a_proxy_does_not_hide_a_wenlan_that_runs() {
+    const OK: &str = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 62\r\nConnection: close\r\n\r\n{\"status\":\"ok\",\"db_initialized\":true,\"version\":\"9.9.9-direct\"}";
+    let runtime = IsolatedRuntime::new();
+    let output = cli_with_isolated_runtime(&runtime)
+        .env("WENLAN_HOST", another_program(OK))
+        .envs(["HTTP_PROXY", "http_proxy", "ALL_PROXY"].map(|name| (name, "http://127.0.0.1:9")))
+        .env_remove("NO_PROXY")
+        .env_remove("no_proxy")
+        .arg("status")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert!(said.contains("9.9.9-direct"), "{said}");
+}
+
+#[test]
+fn ux_cli_4_a_wenlan_that_stops_midway_is_not_a_transport_error() {
+    let runtime = IsolatedRuntime::new();
+    let address = another_program("");
+    let said = |args: &[&str]| {
+        let output = cli_with_isolated_runtime(&runtime)
+            .env("WENLAN_HOST", &address)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        String::from_utf8(output.stderr).unwrap().trim().to_string()
+    };
+    assert_eq!(
+        said(&["spaces", "add", "garden"]),
+        "Error: Wenlan closed the connection before it answered, so this may not have been \
+         done. `wenlan status` says whether it is running; check before you try again."
+    );
+    // A read has nothing half done.
+    assert_eq!(
+        said(&["recall", "garden"]),
+        "Error: Wenlan closed the connection before it answered. `wenlan status` says whether \
+         it is running; then try again."
+    );
 }
 
 #[test]
@@ -1742,6 +1839,33 @@ fn ux_cli_6_setup_connects_every_ai_tool_it_finds_and_says_what_to_try() {
     );
     assert!(calls.contains("codex\tmcp\tadd\twenlan"), "{calls}");
 }
+
+/// Setup is also the update, so it runs many times: a folder that is already
+/// connected ends the talk about bringing one in.
+#[cfg(unix)]
+#[test]
+fn ux_cli_6_setup_does_not_ask_for_a_folder_again() {
+    for (sources, offered) in [("[]", true), (NOTES_SOURCE, false)] {
+        let runtime = IsolatedRuntime::new();
+        let health = serde_json::json!({"status":"ok","db_initialized":true,"version":"99.0.0"});
+        let mut routes = vec![("GET /api/health", health.to_string()); 12];
+        routes.push(("GET /api/sources", sources.into()));
+        let (host, _requests) = common::spawn_stub(routes);
+        let output = cli_with_isolated_runtime(&runtime)
+            .env("PATH", only_fake_tools_on_path(&runtime))
+            .env("WENLAN_HOST", host)
+            .args(["setup", "--finish"])
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(said.contains("wenlan sources add"), offered, "{said}");
+    }
+}
+
+#[cfg(unix)]
+const NOTES_SOURCE: &str =
+    r#"[{"id":"directory-notes","source_type":"directory","path":"/notes","last_sync":null}]"#;
 
 #[cfg(unix)]
 #[test]
