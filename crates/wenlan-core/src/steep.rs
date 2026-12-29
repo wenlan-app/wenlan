@@ -1691,7 +1691,8 @@ fn not_shown_untrue(
     bases: &[String],
     changed: &std::collections::HashMap<String, i64>,
 ) -> Option<&'static str> {
-    const NOT_QUOTED: &str = "quote the source's own words that say otherwise, or keep it";
+    const NOT_QUOTED: &str =
+        "quote two or more of the source's own words that say otherwise, or keep it";
     let Some(quote) = quote_of(said) else {
         return Some(NOT_QUOTED);
     };
@@ -1711,9 +1712,17 @@ fn not_shown_untrue(
                     unit != sentence && unit.contains(&quote)
                 }))
     };
-    if bases.iter().any(|text| says_otherwise(text)) {
-        return None;
-    }
+    // Beside a source that still says the sentence, only words about the same
+    // thing show anything: "by card" says nothing against a fee.
+    let words = crate::chat_check::tokens(&sentence);
+    let answers_it = |text: &str| {
+        crate::authorship::sentence_units(text).iter().any(|unit| {
+            let unit = bare(&unit.text);
+            unit != sentence
+                && unit.contains(&quote)
+                && !crate::chat_check::tokens(&unit).is_disjoint(&words)
+        })
+    };
     let newest = |says: &dyn Fn(&str) -> bool| {
         let told = snapshot.sources.iter().filter(|(_, text)| {
             // Wenlan's own note under a long one is not what the source says.
@@ -1722,11 +1731,18 @@ fn not_shown_untrue(
         told.map(|(id, _)| changed.get(id).copied().unwrap_or(i64::MAX))
             .max()
     };
+    let still_said = newest(&still_says).is_some();
+    if bases
+        .iter()
+        .any(|text| says_otherwise(text) && (!still_said || answers_it(text)))
+    {
+        return None;
+    }
     let Some(otherwise) = newest(&says_otherwise) else {
         return Some(NOT_QUOTED);
     };
     // One source may tell both what was so and what is so now.
-    let still = newest(&|text| still_says(text) && !says_otherwise(text));
+    let still = newest(&|text| still_says(text) && !answers_it(text));
     still
         .is_some_and(|still| still >= otherwise)
         .then_some("a source as new as that one still says it")
