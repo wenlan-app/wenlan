@@ -40,7 +40,7 @@ export function MovePageDialog({ page, onClose, onMoved }: { readonly page: Page
       onMoved?.(destination); onClose();
     } catch { setError(true); } finally { setPending(false); }
   };
-  return <dialog ref={dialogRef} className="wiki-move-dialog" aria-labelledby="wiki-move-title" onCancel={event => { event.preventDefault(); if (!pending) onClose(); }}>
+  return <dialog ref={dialogRef} className="wiki-move-dialog" data-sidebar-escape-scope="true" aria-labelledby="wiki-move-title" onCancel={event => { event.preventDefault(); if (!pending) onClose(); }}>
     <form onSubmit={move}><h2 id="wiki-move-title">{t("pages.folders.move")}</h2><p className="wiki-move-note">{page.title}</p>
       {folders.isPending ? <p role="status">{t("pages.overview.loading")}</p> : folders.isError || folders.data?.truncated ? <p role="status">{t("pages.folders.unavailable")}</p> : <label>{t("pages.folders.destination")}<select autoFocus value={destination} onChange={event => { setDestination(event.target.value); setError(false); }} disabled={pending}>{!member && <option value="">{t("pages.folders.rootDestination")}</option>}{choices.map(folder => <option key={folder.path} value={folder.path}>{folder.path}</option>)}</select></label>}
       {error && <p role="alert">{t("pages.folders.moveError")}</p>}

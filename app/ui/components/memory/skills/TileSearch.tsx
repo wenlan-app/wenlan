@@ -21,7 +21,7 @@ export function TileSearch({ value, onChange, label }: {
   readonly label: string;
 }) {
   return (
-    <label className="skills-list-search">
+    <label className="skills-list-search" data-sidebar-escape-scope={value ? "true" : undefined}>
       <MagnifyingGlass size={16} aria-hidden="true" />
       <input type="search" value={value} aria-label={label} placeholder={label} onChange={(event) => onChange(event.target.value)}
         onKeyDown={(event) => { if (event.key === "Escape" && value && !event.nativeEvent.isComposing) { event.preventDefault(); event.stopPropagation(); onChange(""); } }} />
