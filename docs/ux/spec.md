@@ -902,8 +902,12 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   what your sentence says: the conversation that brings your pages up to date
   (UX-HAND-9) changes the sentence and shows you the old and the new words,
   with undo. It counts only when Wenlan finds your line in the transcript your
-  AI tool keeps on this computer, outside quotes, code, mails and pasted text,
-  and the answer quotes the words of it that decide (UX-ASK-7). Otherwise, and
+  AI tool keeps on this computer, outside quoted lines, code, mails, attachments
+  and long pastes, when you typed it after that sentence was written, and when
+  the answer quotes the words of it that decide (UX-ASK-7). A short paste with
+  no mark looks typed; the AI that answers is told to leave out what only passes
+  on someone else's words. A line that seems to hold a secret or personal
+  details is not used. Otherwise, and
   for an imported sentence, a locked page, a page others read, or a suggestion
   you said no to, nothing of yours changes; it is a suggestion as before. With
   automatic Steep on it stays a suggestion too, since nobody is there to show it

@@ -50,6 +50,7 @@ use crate::error::WenlanError;
 use crate::llm_provider::{LlmBackend, LlmProvider, LlmRequest};
 use crate::pages::Page;
 use crate::read_scope::ReadScope;
+use crate::typed_line::TypedLine;
 use wenlan_types::authorship::{PageSentence, SentenceAuthor, SentenceProposeRequest};
 use wenlan_types::requests::UpdatePageRequest;
 use wenlan_types::steep::{CheckedPage, OwnSentenceChange};
@@ -156,8 +157,24 @@ struct Contradiction<'a> {
     typed: bool,
 }
 
-/// The line the person typed that each point comes from, by memory.
-type Typed = HashMap<String, String>;
+/// What the person typed, for changing their own sentences.
+#[derive(Default)]
+struct Typed {
+    /// The line each point comes from, by memory.
+    lines: HashMap<String, TypedLine>,
+    /// When each version of the page was written.
+    written: HashMap<i64, i64>,
+}
+
+impl Typed {
+    /// The line that decides `item`, when it was typed after the sentence was
+    /// written: what they wrote on the page since is newer.
+    fn decides(&self, item: &Contradiction<'_>) -> Option<&TypedLine> {
+        let line = self.lines.get(&item.point.memory_id)?;
+        let written = *self.written.get(&item.sentence.since_version)?;
+        (item.typed && may_be_theirs(item.sentence) && line.at > written).then_some(line)
+    }
+}
 
 /// What came of checking pages.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -1205,6 +1222,7 @@ async fn check_page(
     let mut in_place = Vec::new();
     for item in found {
         let (sentence, point) = (item.sentence, item.point);
+        let said = typed.decides(&item);
         let new_text = item.text;
         let stands = match standing.get(point.memory_id.as_str()) {
             Some(stands) => *stands,
@@ -1236,14 +1254,16 @@ async fn check_page(
         }
         // Their own words, and they typed what is so now. One they said no to
         // stays with them.
-        let said = typed
-            .get(&point.memory_id)
-            .filter(|_| item.typed && may_be_theirs(sentence));
         if let Some(said) = said {
             if !crate::sentences::answered_before(db, &page.id, &sentence.hash, &point.memory_id)
                 .await?
             {
-                in_place.push((sentence, point, text, Some(said.as_str())));
+                in_place.push((sentence, point, text, Some(said.text.as_str())));
+            } else {
+                log::info!(
+                    "[contradiction-fix] the person already said no on {}; their sentence stays",
+                    page.id
+                );
             }
             continue;
         }
@@ -1285,7 +1305,12 @@ async fn check_page(
     let mut written: Vec<&String> = Vec::new();
     let mut waiting = in_place.len();
     let mut own = Vec::new();
+    let mut failed = None;
     for (sentence, point, text, said) in in_place {
+        // Shared while the model answered: it waits, and is a suggestion then.
+        if said.is_some() && !only_theirs(page).await.unwrap_or(false) {
+            continue;
+        }
         match change_in_place(
             db,
             page,
@@ -1322,7 +1347,13 @@ async fn check_page(
                 if written.iter().copied().filter(same).count()
                     == shown.iter().map(|s| &s.hash).filter(same).count()
                 {
-                    note_changed(db, &page.id, &point.memory_id, &sentence.hash).await?;
+                    // The change landed, so it is told before this stops.
+                    if let Err(error) =
+                        note_changed(db, &page.id, &point.memory_id, &sentence.hash).await
+                    {
+                        failed = Some(error);
+                        break;
+                    }
                 }
             }
             Ok(InPlace::Moved) => {
@@ -1378,6 +1409,9 @@ async fn check_page(
             })
         });
     }
+    if let Some(error) = failed {
+        return Err(error);
+    }
     if report.changed > 0 {
         // A sentence changed is not the page brought up to date: one that
         // waited for a source, or waits now, still does.
@@ -1397,10 +1431,32 @@ async fn check_page(
 /// origin on a page of theirs. An imported one says what someone else wrote.
 fn may_be_theirs(sentence: &PageSentence) -> bool {
     sentence.protected
+        && sentence.shared_by.is_none()
         && matches!(
             sentence.author,
             SentenceAuthor::Person | SentenceAuthor::Unknown
         )
+}
+
+/// Whether nobody else reads the page, alone or with its Space (UX-ASK-1).
+async fn only_theirs(page: &Page) -> Result<bool, WenlanError> {
+    let facts = space_facts().await?;
+    let filed = crate::space_context::normalize_unfiled_space(page.space.clone());
+    Ok(!facts.shared_alone(&page.id)
+        && filed.is_none_or(|space| facts.is_shared(&space) == Some(false)))
+}
+
+#[cfg(test)]
+tokio::task_local! {
+    static ROOTS: wenlan_types::session_context::TranscriptRoots;
+}
+
+fn transcript_roots() -> wenlan_types::session_context::TranscriptRoots {
+    #[cfg(test)]
+    if let Ok(roots) = ROOTS.try_with(Clone::clone) {
+        return roots;
+    }
+    wenlan_types::session_context::TranscriptRoots::from_env(dirs::home_dir())
 }
 
 /// What the person typed that these points come from. Empty when none of it may
@@ -1412,24 +1468,27 @@ async fn typed_for(
     shown: &[&PageSentence],
     points: &[Vec<&SettledPoint>],
 ) -> Result<Typed, WenlanError> {
-    let mut typed = Typed::new();
+    let mut typed = Typed::default();
     if TELL.try_with(|_| ()).is_err()
         || page.review_required
         || !shown.iter().any(|s| may_be_theirs(s))
+        || !only_theirs(page).await?
     {
         return Ok(typed);
     }
-    let facts = space_facts().await?;
-    let filed = crate::space_context::normalize_unfiled_space(page.space.clone());
-    if facts.shared_alone(&page.id)
-        || filed.is_some_and(|space| facts.is_shared(&space) != Some(false))
-    {
-        return Ok(typed);
-    }
+    let roots = transcript_roots();
     for point in points.iter().flatten() {
-        if let Some(line) = crate::typed_line::typed_line(db, &point.memory_id).await? {
-            typed.insert(point.memory_id.clone(), line);
+        if let Some(line) = crate::typed_line::typed_line(db, &point.memory_id, &roots).await? {
+            typed.lines.insert(point.memory_id.clone(), line);
         }
+    }
+    if !typed.lines.is_empty() {
+        typed.written = db
+            .list_page_history(&page.id, 2_000)
+            .await?
+            .into_iter()
+            .map(|entry| (entry.version, entry.created_at))
+            .collect();
     }
     Ok(typed)
 }
@@ -1662,7 +1721,10 @@ fn prompt(sentences: &[&PageSentence], points: &[&SettledPoint], typed: &Typed) 
          \"now\": \"...\", \"text\": \"...\"}]}. \
          Answer {\"contradicted\": []} when nothing is contradicted.\n\n",
     );
-    if points.iter().any(|p| typed.contains_key(&p.memory_id)) {
+    if points
+        .iter()
+        .any(|p| typed.lines.contains_key(&p.memory_id))
+    {
         out.push_str(
             "Under some points stands the line the user typed. Where that line itself decides \
              what the sentence should now say, add `typed`: the words of the line that do, \
@@ -1676,8 +1738,8 @@ fn prompt(sentences: &[&PageSentence], points: &[&SettledPoint], typed: &Typed) 
         if let Some(replaced) = &point.replaced {
             out.push_str(&format!("    (it replaces: {replaced})\n"));
         }
-        if let Some(line) = typed.get(&point.memory_id) {
-            out.push_str(&format!("    (the user typed: {line})\n"));
+        if let Some(line) = typed.lines.get(&point.memory_id) {
+            out.push_str(&format!("    (the user typed: {})\n", line.text));
         }
     }
     out.push_str("\nSentences of the note:\n");
@@ -1766,14 +1828,17 @@ fn parse<'a>(
         {
             continue;
         }
+        let typed = item
+            .typed
+            .zip(typed.lines.get(&point.memory_id))
+            .is_some_and(|(words, line)| {
+                crate::typed_line::decides(&line.text, &words, &sentence.text, &text)
+            });
         out.push(Contradiction {
             sentence,
             point,
             text: Some(text),
-            typed: item
-                .typed
-                .zip(typed.get(&point.memory_id))
-                .is_some_and(|(words, line)| quotes(line, &words)),
+            typed,
         });
     }
     for (sentence, point) in unanswered {

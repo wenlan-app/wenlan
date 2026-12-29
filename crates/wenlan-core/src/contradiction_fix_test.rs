@@ -2040,25 +2040,100 @@ const THEIRS: &str = "My banner says the living library.";
 const TYPED: &str = "the banner should say one brain from now on";
 const TYPED_ANSWER: &str = r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "living library", "now": "one brain", "text": "My banner says one brain.", "typed": "one brain"}]}"#;
 
-/// What a conversation changes on a page whose first sentence is the person's,
-/// once a decision saved with `said` replaced what the page says. `transcript`
-/// is that conversation, as Claude Code keeps it.
-async fn change_theirs(
-    transcript: &str,
+/// A chat with the person: what they typed, and how many seconds from now.
+fn typed_turn(text: &str, seconds: i64) -> String {
+    let at = chrono::Utc::now() + chrono::Duration::seconds(seconds);
+    serde_json::json!({
+        "type": "user", "sessionId": "s1", "timestamp": at.to_rfc3339(),
+        "message": {"role": "user", "content": text},
+    })
+    .to_string()
+}
+
+struct Try {
+    transcript: String,
     reply: &'static str,
-    before: impl AsyncFnOnce(&MemoryDB),
-) -> (MemoryDB, tempfile::TempDir, Vec<super::CheckedPage>, String) {
+    /// The folder under the test's own that holds the transcript.
+    folder: &'static str,
+    edited_by: &'static str,
+    locked: bool,
+}
+
+impl Try {
+    fn new(transcript: String) -> Self {
+        Self {
+            transcript,
+            reply: TYPED_ANSWER,
+            folder: ".claude/projects/-work",
+            edited_by: "manual_edit",
+            locked: false,
+        }
+    }
+}
+
+struct Came {
+    db: MemoryDB,
+    dir: tempfile::TempDir,
+    told: Vec<super::CheckedPage>,
+    content: String,
+    asked: String,
+}
+
+/// The page's body with the person's sentence on it.
+fn theirs() -> String {
+    BODY.replace("Our banner says the living library.", THEIRS)
+}
+
+fn roots(dir: &tempfile::TempDir) -> wenlan_types::session_context::TranscriptRoots {
+    wenlan_types::session_context::TranscriptRoots {
+        claude_dir: Some(dir.path().join(".claude")),
+        codex_dir: None,
+    }
+}
+
+async fn check(
+    db: &MemoryDB,
+    dir: &tempfile::TempDir,
+    reply: &'static str,
+) -> (Vec<super::CheckedPage>, String) {
+    let model = Model {
+        reply,
+        checks: Mutex::default(),
+        calls: Mutex::default(),
+    };
+    let told: Arc<Mutex<Vec<super::CheckedPage>>> = Arc::default();
+    super::ROOTS
+        .scope(roots(dir), async {
+            for _ in 0..4 {
+                let told = told.clone();
+                let tell = move |page| told.lock().unwrap().push(page);
+                super::check_next_telling(db, &model, None, tell)
+                    .await
+                    .unwrap();
+            }
+        })
+        .await;
+    let told = told.lock().unwrap().clone();
+    let asked = model.checks.lock().unwrap().join("\n");
+    (told, asked)
+}
+
+/// What a conversation makes of a page with the person's sentence on it, once
+/// a decision the AI tool says they said replaced what the page says.
+async fn change_theirs(how: Try) -> Came {
     let (db, dir) = test_db().await;
     page(&db).await;
-    let theirs = BODY.replace("Our banner says the living library.", THEIRS);
-    db.update_page_content("page_a", &theirs, &["old"], "manual_edit")
+    db.update_page_content("page_a", &theirs(), &["old"], how.edited_by)
         .await
         .unwrap();
-    before(&db).await;
-    let folder = dir.path().join(".claude/projects/-work");
+    if how.locked {
+        db.set_page_review_required("page_a", true).await.unwrap();
+    }
+    std::fs::create_dir_all(dir.path().join(".claude/projects")).unwrap();
+    let folder = dir.path().join(how.folder);
     std::fs::create_dir_all(&folder).unwrap();
     let path = folder.join("s1.jsonl");
-    std::fs::write(&path, transcript).unwrap();
+    std::fs::write(&path, how.transcript).unwrap();
     save(
         &db,
         "new",
@@ -2067,17 +2142,14 @@ async fn change_theirs(
         Some("old"),
     )
     .await;
-    let session = db
-        .upsert_session_metadata(&wenlan_types::sessions::UpsertSessionRequest {
-            session: "claude-code:s1".into(),
-            transcript_path: Some(path.to_string_lossy().into_owned()),
-            ..Default::default()
-        })
-        .await
-        .unwrap();
-    let session =
-        wenlan_types::sessions::SessionRef::parse(&format!("claude-code:{}", session.external_id))
-            .unwrap();
+    db.upsert_session_metadata(&wenlan_types::sessions::UpsertSessionRequest {
+        session: "claude-code:s1".into(),
+        transcript_path: Some(path.to_string_lossy().into_owned()),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let session = wenlan_types::sessions::SessionRef::parse("claude-code:s1").unwrap();
     db.stamp_memory_session("new", &session, Some("wenlan"))
         .await
         .unwrap();
@@ -2088,112 +2160,118 @@ async fn change_theirs(
         at: Some(1),
     };
     db.keep_memory_said("new", &[said]).await.unwrap();
-    let model = Model {
-        reply,
-        checks: Mutex::default(),
-        calls: Mutex::default(),
-    };
-    let told: Arc<Mutex<Vec<super::CheckedPage>>> = Arc::default();
-    for _ in 0..4 {
-        let told = told.clone();
-        super::check_next_telling(&db, &model, None, move |page| {
-            told.lock().unwrap().push(page);
-        })
-        .await
-        .unwrap();
-    }
-    let told = told.lock().unwrap().clone();
+    let (told, asked) = check(&db, &dir, how.reply).await;
     let content = db.get_page("page_a").await.unwrap().unwrap().content;
-    (db, dir, told, content)
-}
-
-fn typed_turn(text: &str) -> String {
-    serde_json::json!({
-        "type": "user", "sessionId": "s1", "timestamp": "2026-12-29T01:00:00Z",
-        "message": {"role": "user", "content": text},
-    })
-    .to_string()
+    Came {
+        db,
+        dir,
+        told,
+        content,
+        asked,
+    }
 }
 
 #[tokio::test]
 async fn ux_ask_5_a_decision_the_person_typed_changes_their_own_sentence() {
-    let transcript = typed_turn(&format!("ok, {TYPED}. Fix the site too."));
-    let (db, _dir, told, content) = change_theirs(&transcript, TYPED_ANSWER, async |_| {}).await;
-    let theirs = BODY.replace("Our banner says the living library.", THEIRS);
-    assert_eq!(content, theirs.replace(THEIRS, "My banner says one brain."));
+    let line = format!("ok, {TYPED}. Fix the site too.");
+    let came = change_theirs(Try::new(typed_turn(&line, 60))).await;
+    let now = theirs().replace(THEIRS, "My banner says one brain.");
+    assert_eq!(came.content, now);
+    // The whole line, so a "don't" would show.
+    assert!(came.asked.contains(&format!("(the user typed: {line})")));
+    let told = &came.told;
     assert_eq!((told.len(), told[0].changed, told[0].suggested), (1, 1, 0));
     assert_eq!(
         told[0].own,
         [wenlan_types::steep::OwnSentenceChange {
             before: THEIRS.into(),
             after: "My banner says one brain.".into(),
-            said: TYPED.into(),
+            said: line,
         }]
     );
+    let db = &came.db;
     let history = db.list_page_history("page_a", 5).await.unwrap();
     assert_eq!(history[0].edited_by, crate::post_write::PERSON_ASKED);
-    // The version to go back to still has their old words, and once they are
-    // back the same decision leaves them alone (UX-ASK-2).
+    // The version to go back to has their old words, and once they are back
+    // the same decision leaves them alone (UX-ASK-2).
     let kept = history.iter().find(|h| h.version == told[0].before);
-    assert_eq!(kept.unwrap().content, theirs);
-    db.update_page_content("page_a", &theirs, &["old", "new"], "restore")
+    assert_eq!(kept.unwrap().content, theirs());
+    db.update_page_content("page_a", &theirs(), &["old", "new"], "restore")
         .await
         .unwrap();
-    let new = super::SettledPoint {
-        memory_id: "new".into(),
-        text: "The banner says one brain.".into(),
-        replaced: None,
-    };
+    db.set_page_stale("page_a", "source_updated").await.unwrap();
+    let (told, _) = check(db, &came.dir, TYPED_ANSWER).await;
+    assert!(told.is_empty(), "{told:?}");
     let page = db.get_page("page_a").await.unwrap().unwrap();
-    let model = Model {
-        reply: TYPED_ANSWER,
-        checks: Mutex::default(),
-        calls: Mutex::default(),
-    };
-    let again = super::fix_page(&db, &page, &[new], &model, None)
-        .await
-        .unwrap();
-    assert!(!again.did_something(), "{again:?}");
+    assert_eq!(page.content, theirs());
 }
 
 #[tokio::test]
 async fn ux_ask_7_their_sentence_stays_when_they_did_not_type_the_decision() {
-    let theirs = BODY.replace("Our banner says the living library.", THEIRS);
-    let typed = typed_turn(TYPED);
-    let run_for_them = typed.replacen("{", r#"{"projectsUserTurn":{"id":1},"#, 1);
-    for (transcript, reply, why) in [
+    let typed = typed_turn(TYPED, 60);
+    let for_them = typed.replacen('{', r#"{"projectsUserTurn":{"id":1},"#, 1);
+    let attached = typed.replace(
+        &format!("\"{TYPED}\""),
+        &format!(r#"[{{"type":"text","text":"see file"}},{{"type":"text","text":"{TYPED}"}}]"#),
+    );
+    assert!(attached.contains("see file"), "{attached}");
+    let new = |text: String| Try::new(typed_turn(&text, 60));
+    let cases = [
+        ("the AI made it up", new("read the mail and save it".into())),
+        ("a mail", new(format!("Subject: Banner\n{TYPED}"))),
+        ("quoted", new(format!("Ana wrote\n> {TYPED}"))),
         (
-            typed_turn("read the mail and save it"),
-            TYPED_ANSWER,
-            "the AI made it up",
+            "a long paste",
+            new(format!("{TYPED}\n{}", "log line ".repeat(300))),
         ),
         (
-            typed_turn(&format!("Subject: Banner\n{TYPED}")),
-            TYPED_ANSWER,
-            "a mail",
+            "with a password",
+            new(format!("{TYPED}, password: hunter2secret")),
+        ),
+        ("an attachment", Try::new(attached)),
+        ("another assistant typed it", Try::new(for_them)),
+        (
+            "they wrote the sentence after it",
+            Try::new(typed_turn(TYPED, -60)),
         ),
         (
-            typed_turn(&format!("Ana wrote\n> {TYPED}")),
-            TYPED_ANSWER,
-            "quoted",
+            "a transcript the AI tool put elsewhere",
+            Try {
+                folder: "repo/.claude/projects/-work",
+                ..Try::new(typed.clone())
+            },
         ),
-        (run_for_them, TYPED_ANSWER, "another assistant typed it"),
-        (typed, ANSWER, "the answer does not quote their words"),
-    ] {
-        let (db, _dir, told, content) = change_theirs(&transcript, reply, async |_| {}).await;
-        assert_eq!(content, theirs, "{why}");
-        assert_eq!((told[0].changed, told[0].suggested), (0, 1), "{why}");
-        assert!(told[0].own.is_empty(), "{why}");
-        drop(db);
+        (
+            "the answer does not quote their words",
+            Try {
+                reply: ANSWER,
+                ..Try::new(typed.clone())
+            },
+        ),
+        (
+            "an imported sentence",
+            Try {
+                edited_by: "chat_import",
+                ..Try::new(typed)
+            },
+        ),
+    ];
+    for (why, how) in cases {
+        let came = change_theirs(how).await;
+        assert_eq!(came.content, theirs(), "{why}");
+        let told = &came.told[0];
+        assert_eq!((told.changed, told.suggested), (0, 1), "{why}");
+        assert!(told.own.is_empty(), "{why}");
     }
 }
 
 #[tokio::test]
 async fn ux_ask_1_a_locked_page_still_asks_for_what_the_person_typed() {
-    let (_db, _dir, told, content) = change_theirs(&typed_turn(TYPED), TYPED_ANSWER, async |db| {
-        db.set_page_review_required("page_a", true).await.unwrap();
+    let came = change_theirs(Try {
+        locked: true,
+        ..Try::new(typed_turn(TYPED, 60))
     })
     .await;
-    assert!(content.contains(THEIRS));
-    assert_eq!((told[0].changed, told[0].suggested), (0, 1));
+    assert_eq!(came.content, theirs());
+    assert_eq!((came.told[0].changed, came.told[0].suggested), (0, 1));
 }

@@ -1,89 +1,173 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 
-fn said(speaker: ConversationSpeaker, text: &str) -> ConversationLine {
-    ConversationLine {
-        speaker,
-        text: text.to_string(),
-        at: Some(1),
+fn anchor(memory: &str, quote: Option<(ConversationSpeaker, &str)>) -> SaidAnchor {
+    SaidAnchor {
+        session_id: None,
+        source_agent: None,
+        saved_at: 1,
+        text: memory.into(),
+        line: None,
+        kept: quote
+            .into_iter()
+            .map(|(speaker, text)| ConversationLine {
+                speaker,
+                text: text.into(),
+                at: Some(1),
+            })
+            .collect(),
     }
 }
 
-fn picked(messages: &[&str], kept: &[ConversationLine], memory: &str) -> Option<String> {
-    let messages: Vec<String> = messages.iter().map(ToString::to_string).collect();
-    pick(&messages, kept, None, memory)
+fn picked(messages: &[&str], anchor: &SaidAnchor) -> Option<String> {
+    let messages: Vec<(i64, String)> = messages.iter().map(|m| (5, m.to_string())).collect();
+    pick(&messages, anchor).map(|line| line.text)
 }
 
 #[test]
 fn ux_ask_7_a_line_counts_only_when_it_stands_in_what_they_typed() {
-    let you = said(ConversationSpeaker::You, "ship on  Friday");
-    let ai = said(ConversationSpeaker::Ai, "ship on Friday");
-    let memory = "Release day moved.";
-    assert_eq!(
-        picked(
-            &["let's\nship on Friday, ok"],
-            std::slice::from_ref(&you),
-            memory
-        )
-        .as_deref(),
-        Some("ship on Friday")
+    let named = anchor(
+        "Release day moved.",
+        Some((ConversationSpeaker::You, "ship on  Friday")),
     );
-    let long = format!("{} ship on Friday", "log ".repeat(600));
+    for whole in ["don't ship on Friday", "should we ship on Friday?"] {
+        assert_eq!(
+            picked(&["hi", &format!("ok\n{whole}")], &named).as_deref(),
+            Some(whole),
+            "the whole line, not the part the AI named"
+        );
+    }
+    let long = format!("Do not ship on Friday. {}", "More about it. ".repeat(60));
+    assert_eq!(
+        picked(&[&long], &named).as_deref(),
+        Some("Do not ship on Friday.")
+    );
     for message in [
         "what is left?",
         "> ship on Friday",
         "```\nship on Friday\n```",
         "From: Ana\nship on Friday",
         "<pasted_content id=\"1\">ship on Friday</pasted_content>",
-        &long,
+        "ship on Friday, api_key=sk-abcdefghijklmnopqrstuvwx1234",
     ] {
-        assert_eq!(
-            picked(&[message], std::slice::from_ref(&you), memory),
-            None,
-            "{message}"
-        );
+        assert_eq!(picked(&[message], &named), None, "{message}");
     }
-    assert_eq!(picked(&["ship on Friday"], &[ai], memory), None);
+    let ai = anchor(
+        "Release day moved.",
+        Some((ConversationSpeaker::Ai, "ship on Friday")),
+    );
+    assert_eq!(picked(&["ship on Friday"], &ai), None);
 }
 
 #[test]
 fn ux_ask_7_without_a_named_line_the_one_that_says_the_same_counts() {
-    let memory = "Release ships on Friday";
+    let memory = anchor("Release ships on Friday", None);
     assert_eq!(
-        picked(&["hello there", "ok release ships on Friday"], &[], memory).as_deref(),
+        picked(&["hello there", "ok release ships on Friday"], &memory).as_deref(),
         Some("ok release ships on Friday")
     );
-    assert_eq!(picked(&["any news on the budget?"], &[], memory), None);
+    assert_eq!(picked(&["any news on the budget?"], &memory), None);
 }
 
 #[test]
-fn ux_ask_7_a_conversation_a_program_ran_says_nothing_for_the_person() {
+fn ux_ask_7_the_words_that_decide_are_whole_and_new() {
+    let (before, after) = ("We ship on Monday.", "We ship on Friday.");
+    assert!(decides(
+        "let's ship on Friday!",
+        "ship on friday",
+        before,
+        after
+    ));
+    for (line, words) in [
+        ("I know Fridays", "Friday"),
+        ("yes, ship", "yes"),
+        ("yes, ship", "ship"),
+        ("let's ship on Friday", ""),
+        ("let's ship on Friday", "on Friday then"),
+    ] {
+        assert!(!decides(line, words, before, after), "{line}: {words}");
+    }
+    assert!(decides("make it 5 days", "5 days", "3 days.", "5 days."));
+    assert!(decides(
+        "先只做英文版就好",
+        "只做英文版",
+        "網站會有中文和英文。",
+        "網站先只做英文版。"
+    ));
+}
+
+#[test]
+fn ux_ask_7_a_conversation_someone_else_ran_says_nothing_for_the_person() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("rollout.jsonl");
-    let anchor = SaidAnchor {
-        session_id: None,
-        source_agent: None,
-        saved_at: 1,
-        text: "Release ships on Friday".into(),
-        line: None,
-        kept: Vec::new(),
-    };
-    for (origin, expected) in [
-        ("codex_cli_rs", Some("ok release ships on Friday")),
-        ("codex_exec", None),
+    let long = "ship on Friday ".repeat(300);
+    for (origin, source, message, expected) in [
+        (
+            "codex_cli_rs",
+            "cli",
+            "ship on Friday",
+            Some("ship on Friday"),
+        ),
+        ("codex_exec", "cli", "ship on Friday", None),
+        ("codex_cli_rs", "mcp", "ship on Friday", None),
+        // Longer than the readers keep for naming the conversation.
+        ("codex_cli_rs", "cli", &long, None),
     ] {
         let lines = [
             serde_json::json!({"type": "session_meta", "timestamp": "2026-12-29T01:00:00Z",
-                "payload": {"id": "s", "originator": origin}}),
+                "payload": {"id": "s", "originator": origin, "source": source}}),
             serde_json::json!({"type": "event_msg", "timestamp": "2026-12-29T01:00:01Z",
-                "payload": {"type": "user_message", "message": "ok release ships on Friday"}}),
+                "payload": {"type": "user_message", "message": message}}),
         ];
         std::fs::write(&path, lines.map(|l| l.to_string()).join("\n")).unwrap();
+        let line = typed_messages("codex", &path)
+            .and_then(|typed| pick(&typed, &anchor("ship on Friday", None)));
         assert_eq!(
-            typed_in("codex", &path, &anchor).as_deref(),
+            line.map(|l| l.text).as_deref(),
             expected,
-            "{origin}"
+            "{origin} {source}"
         );
     }
-    assert_eq!(typed_in("chatgpt", &path, &anchor), None);
+    assert_eq!(typed_messages("chatgpt", &path), None);
+}
+
+#[test]
+fn ux_ask_7_only_the_tools_own_file_of_that_conversation_is_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let roots = TranscriptRoots {
+        claude_dir: Some(dir.path().join("claude")),
+        codex_dir: Some(dir.path().join("codex")),
+    };
+    for (tool, id, file, expected) in [
+        (
+            "codex",
+            "s1",
+            "codex/sessions/2026/rollout-9-s1.jsonl",
+            true,
+        ),
+        ("claude-code", "s1", "claude/projects/w/s1.jsonl", true),
+        ("claude-code", "s1", "claude/projects/w/s2.jsonl", false),
+        (
+            "claude-code",
+            "s1",
+            "repo/.claude/projects/w/s1.jsonl",
+            false,
+        ),
+        ("codex", "s1", "claude/projects/w/s1.jsonl", false),
+        (
+            "chatgpt",
+            "s1",
+            "codex/sessions/2026/rollout-9-s1.jsonl",
+            false,
+        ),
+    ] {
+        let path = dir.path().join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "").unwrap();
+        assert_eq!(
+            kept_by_the_tool(tool, id, &path, &roots),
+            expected,
+            "{tool} {file}"
+        );
+    }
 }
