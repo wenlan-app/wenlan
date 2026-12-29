@@ -110,6 +110,35 @@ async fn rewrite(db: &MemoryDB, token: &str, body: &str) -> Result<SteepCommit, 
     commit(db, token, STEEP_ACTION_REWRITE, Some(body), &[], None, None).await
 }
 
+/// The page keeps the person's sentence, and the commit says so: nobody has to
+/// open the page again to find out.
+#[tokio::test]
+async fn a_rewrite_that_leaves_out_the_persons_sentence_says_it_was_kept() {
+    let (db, _dir) = test_db().await;
+    two_source_page(&db).await;
+    // Theirs because they said yes to it, on a page they never edited by hand.
+    let mine = "I never want invoices in the cloud.";
+    db.update_page_content(
+        "page_t",
+        &format!("old body\n\n{mine}"),
+        &["mem_a", "mem_b"],
+        "revision_accept",
+    )
+    .await
+    .unwrap();
+    db.set_page_stale("page_t", "source_updated").await.unwrap();
+    let claim = claim(&db, "page_t", &ReadScope::Global, None)
+        .await
+        .unwrap();
+    let token = claim.token.unwrap();
+
+    let done = rewrite(&db, &token, BODY_AB).await.unwrap();
+    assert_eq!(done.outcome, "written");
+    assert!(page(&db, "page_t").await.content.contains(mine));
+    assert_eq!(done.edits_not_applied.len(), 1);
+    assert_eq!(done.edits_not_applied[0].before, mine);
+}
+
 async fn page_with_unreadable_middle_source(db: &MemoryDB) {
     memory(db, "mem_a", SRC_A).await;
     memory(db, "mem_b", SRC_B).await;
