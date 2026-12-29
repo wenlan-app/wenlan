@@ -129,9 +129,12 @@ async fn lines_gone(db: &MemoryDB, page: &Page, ids: &[String]) -> Result<bool, 
     let mut corrected: HashMap<String, bool> = HashMap::new();
     let view = crate::sentences::page_sentences(db, &page.id).await?;
     let gone = view.sentences.iter();
+    let mut old_words = Vec::new();
+    let mut unexplained = Vec::new();
     'lines: for sentence in gone.filter(|s| !s.protected && cut.contains(&s.text)) {
         let said = noted.get(&sentence.hash);
-        if said.is_some_and(|said| said.has_a_new_wording(&now, &sentence.text)) {
+        if let Some(old) = said.and_then(|said| said.new_wording(&now, &sentence.text)) {
+            old_words.push(old);
             continue;
         }
         let from: BTreeSet<String> = match said {
@@ -160,9 +163,12 @@ async fn lines_gone(db: &MemoryDB, page: &Page, ids: &[String]) -> Result<bool, 
                 continue 'lines;
             }
         }
-        return Ok(true);
+        unexplained.push(&sentence.text);
     }
-    Ok(false)
+    // The page can say the same old value in more than one line.
+    Ok(unexplained
+        .iter()
+        .any(|line| !old_words.iter().any(|old| old.explain(&now, line))))
 }
 
 /// Whether a new memory may be added to this page: only a decision, and only

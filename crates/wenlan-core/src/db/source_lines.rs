@@ -60,6 +60,17 @@ impl Passage {
         self.numbers.extend(other.numbers.iter().cloned());
     }
 
+    /// What of it none of the `others` has.
+    fn without(mut self, others: &[&Self]) -> Self {
+        for other in others {
+            self.words.retain(|word| !other.words.contains(word));
+            self.short.retain(|word| !other.short.contains(word));
+            self.numbers
+                .retain(|number| !other.numbers.contains(number));
+        }
+        self
+    }
+
     fn len(&self) -> usize {
         self.words.len() + self.short.len()
     }
@@ -87,8 +98,48 @@ fn close(line: &Passage, sentence: &Passage) -> bool {
     if line.words.is_empty() {
         half(&line.short, &sentence.short)
     } else {
-        half(&line.words, &sentence.words)
+        half(&line.words, &sentence.words) || same_subject(line, sentence)
     }
+}
+
+/// Whether a new memory is about something the page says and says it another
+/// way: with another value, or in words the page does not have.
+pub(crate) fn may_correct(page: &str, memory: &str) -> bool {
+    let units = |text: &str| crate::authorship::sentence_units(text).into_iter();
+    let page_says = SourceText::new(page);
+    let lines: Vec<Passage> = units(page)
+        .map(|unit| Passage::new(&crate::authorship::bare(&unit.text)))
+        .collect();
+    units(memory)
+        .map(|unit| (page_says.best(&unit.text), Passage::new(&unit.text)))
+        .filter(|(said, new)| said.is_none_or(|said| said < new.len()))
+        .any(|(_, new)| lines.iter().any(|line| same_subject(line, &new)))
+}
+
+/// Whether a sentence of one text and one of the other are about the same.
+pub(crate) fn same_thing(one: &str, other: &str) -> bool {
+    let said = |text: &str| -> Vec<Passage> {
+        let units = crate::authorship::sentence_units(text).into_iter();
+        units
+            .map(|unit| Passage::new(&crate::authorship::bare(&unit.text)))
+            .collect()
+    };
+    let others = said(other);
+    said(one)
+        .iter()
+        .any(|line| others.iter().any(|other| same_subject(line, other)))
+}
+
+/// Whether two sentences share half of what the shorter one says, and more
+/// than a single word of a longer one.
+fn same_subject(one: &Passage, other: &Passage) -> bool {
+    let shared = one.shares(other);
+    let (short, long) = (one.len().min(other.len()), one.len().max(other.len()));
+    // Chinese comes in pieces of two characters, and each word that changes
+    // breaks those beside it too.
+    let pieces = one.words.iter().filter(|word| !word.is_ascii()).count();
+    let part = if pieces * 2 > one.words.len() { 3 } else { 2 };
+    shared * part >= short && (shared > 1 || (shared == 1 && long < 4))
 }
 
 /// The sentences of one source, to tell a new one from those it had before.
@@ -162,13 +213,36 @@ impl SourceText {
     /// The same, also over a blank line that came between its words.
     fn best_over_a_break(&self, line: &str) -> Option<usize> {
         let words = Passage::new(&crate::authorship::bare(line));
-        let split = self.passages.windows(2).filter_map(|two| {
+        let shares: Vec<usize> = self.passages.iter().map(|p| p.shares(&words)).collect();
+        let split = self.passages.windows(2).zip(shares.windows(2));
+        // Joined only where each has something of the line.
+        let split = split.filter(|(_, shares)| shares.iter().all(|count| *count > 0));
+        let split = split.filter_map(|(two, shares)| {
             let mut both = Passage::default();
             two.iter().for_each(|passage| both.join(passage));
-            let apart = two.iter().map(|passage| passage.shares(&words)).max();
-            both.says(&words).filter(|count| Some(*count) > apart)
+            both.says(&words)
+                .filter(|count| *count > shares[0].max(shares[1]))
         });
         split.max().max(self.best(line))
+    }
+}
+
+/// The words and numbers of a line that its new wording does not have.
+pub(crate) struct OldWords(Passage);
+
+impl OldWords {
+    /// Whether this line went for the same reason: it has some of those old
+    /// words, and one sentence still says half of what else it says.
+    pub(crate) fn explain(&self, now: &[Sentences], line: &str) -> bool {
+        let line = Passage::new(&crate::authorship::bare(line));
+        let same = self.0.shares(&line) + self.0.numbers.intersection(&line.numbers).count();
+        let rest = line.without(&[&self.0]);
+        let mut said = now.iter().flat_map(|source| source.all.iter());
+        same > 0
+            && rest.len() > 0
+            && said.any(|(_, said)| {
+                said.shares(&rest) * 2 >= rest.len() && rest.numbers.is_subset(&said.numbers)
+            })
     }
 }
 
@@ -198,14 +272,17 @@ impl Said {
 
     /// Whether a source that said the line has a new sentence about the same
     /// thing: its new wording, or its new value.
-    pub(crate) fn has_a_new_wording(&self, now: &[Sentences], line: &str) -> bool {
+    /// What of the line is in none of them comes back: the old words.
+    pub(crate) fn new_wording(&self, now: &[Sentences], line: &str) -> Option<OldWords> {
         let line = Passage::new(&crate::authorship::bare(line));
-        now.iter()
-            .filter(|source| self.from.contains(&source.source_id))
-            .any(|source| {
-                let mut near = source.close_to(&line);
-                near.any(|hash| !self.before.contains(hash))
-            })
+        let sources = now.iter();
+        let sources = sources.filter(|source| self.from.contains(&source.source_id));
+        let new: Vec<&Passage> = sources
+            .flat_map(|source| source.all.iter())
+            .filter(|(hash, said)| !self.before.contains(hash) && close(&line, said))
+            .map(|(_, said)| said)
+            .collect();
+        (!new.is_empty()).then(|| OldWords(line.without(&new)))
     }
 
     /// Whether the sources still say that much of the line. Another source that

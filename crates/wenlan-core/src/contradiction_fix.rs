@@ -90,6 +90,15 @@ const PAGES_IN_ALL: usize = 8;
 /// Where the pass over settled decisions stopped, as a [`DecisionCursor`].
 const DECISION_CURSOR_KEY: &str = "contradiction_fix_decision_cursor_v1";
 
+/// Before the id of each page that waits for its title, with that title.
+const OLD_TITLE_KEY: &str = "contradiction_fix_old_title_v1:";
+
+/// Where the pass over saved facts stopped, as a [`DecisionCursor`].
+const FACT_CURSOR_KEY: &str = "contradiction_fix_fact_cursor_v1";
+
+/// How long a chat that asks what waits may spend on them.
+const FACTS_TIME: std::time::Duration = std::time::Duration::from_millis(150);
+
 /// Pages that are not finished, by id, as [`Unfinished`].
 const UNFINISHED_KEY: &str = "contradiction_fix_unfinished_v1";
 
@@ -261,6 +270,8 @@ pub struct FixReport {
     /// Sentences changed, and the page writes that did it.
     pub changed: usize,
     writes: usize,
+    /// The points those writes were for.
+    wrote_for: HashSet<String>,
     pub proposed: usize,
     /// Whole-page revision cards the write path staged instead of landing.
     pub staged: usize,
@@ -270,8 +281,8 @@ pub struct FixReport {
     /// Those of `left` that were not even tried, because not everything on the
     /// page that rests on the same point could change with them.
     pub held: usize,
-    /// What no other try would settle either: a sentence or point too long
-    /// for the model.
+    /// What no other try would settle either: a line of the page or a point
+    /// the model was not shown, such as one too long for it.
     pub too_long: usize,
     /// Where to go on, when the model went away part way.
     so_far: Option<SoFar>,
@@ -287,7 +298,8 @@ impl FixReport {
 /// What is waiting to be checked.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Waiting {
-    /// Settled decisions not checked against the pages closest to them.
+    /// Settled decisions not checked against the pages closest to them, and
+    /// saved facts nobody looked at yet.
     pub decisions: usize,
     /// Pages whose own sources were replaced, or that are to be tried again.
     pub pages: usize,
@@ -299,6 +311,7 @@ pub async fn waiting(db: &MemoryDB) -> Result<Waiting, WenlanError> {
         Some(cursor) => db.count_unchecked_decisions(&cursor).await?,
         None => 0,
     };
+    let facts = look_at_facts(db, Some(FACTS_TIME)).await;
     let mut pages: HashSet<String> = HashSet::new();
     for page in db.list_stale_pages("source_updated").await? {
         if only_replaced(db, &page).await? {
@@ -307,7 +320,7 @@ pub async fn waiting(db: &MemoryDB) -> Result<Waiting, WenlanError> {
     }
     pages.extend(unfinished_pages(db).await?);
     Ok(Waiting {
-        decisions,
+        decisions: decisions + facts,
         pages: pages.len(),
     })
 }
@@ -336,6 +349,10 @@ pub async fn check_next(
     model: &dyn LlmProvider,
     knowledge_path: Option<&std::path::Path>,
 ) -> Result<Option<FixReport>, WenlanError> {
+    // First of all, so a check of the page for something else sees them too.
+    if model.corrects_sentences() {
+        look_at_facts(db, None).await;
+    }
     if let Some(report) = Box::pin(settle_first_pages(db, model, knowledge_path)).await? {
         return Ok(Some(report));
     }
@@ -462,6 +479,7 @@ async fn settle(
     // something else would still be out of date then.
     let mut settles = false;
     let mut stays = false;
+    let mut unsure = Vec::new();
     if page.stale_reason.as_deref() == Some("source_updated") {
         let changed = changed_sources(db, &page, asked).await?;
         let news = crate::page_catch_up::news(db, page_id, &changed.to_add).await?;
@@ -476,6 +494,7 @@ async fn settle(
         settles = blocked || all_changes || (changed.only_replaced && !follows);
         if settles {
             stays = follows || news.refused || news.next.is_some() || changed.incomplete();
+            unsure = changed.may_correct;
             points = changed.points;
         }
         if blocked {
@@ -486,7 +505,9 @@ async fn settle(
     }
     for id in &unfinished.points {
         if let Some(memory) = db.get_memory_detail(id).await? {
-            if still_its_to_say(db, &page, &memory).await? {
+            if still_its_to_say(db, &page, &memory).await?
+                && !outdated_fact(db, &page, &memory).await?
+            {
                 add_point(&mut points, point(db, memory).await?);
             }
         }
@@ -550,6 +571,7 @@ async fn settle(
             return Ok((!rewrites).then(FixReport::default));
         }
     };
+    let title_left = title_left(db, &page).await?;
     // Each write that landed moved the page on by one version and one source
     // revision; any other change since the fence keeps it waiting.
     let landed = i64::try_from(report.writes).unwrap_or(0);
@@ -599,7 +621,11 @@ async fn settle(
             return Ok(None);
         }
     } else if settles
-        && (stays || report.too_long > 0 || crate::steep::says_what_was_cut(db, page_id).await?)
+        && (stays
+            || report.too_long > 0
+            || title_left
+            || !still_open(db, page_id, &unsure, &report).await?.is_empty()
+            || crate::steep::says_what_was_cut(db, page_id).await?)
     {
         still_outdated(db, &page, true).await?;
         leave(db, page_id, revision, ids).await?;
@@ -631,9 +657,121 @@ async fn settle(
             // What it was waiting for is still to come.
             still_outdated(db, &page, false).await?;
         }
-        finished(db, page_id).await?;
+        if page.stale_reason.is_none() && (title_left || report.too_long > 0) {
+            // The title, or a line that was not shown, may say the old thing.
+            still_outdated(db, &page, true).await?;
+            leave(db, page_id, revision, ids).await?;
+        } else {
+            finished(db, page_id).await?;
+        }
+    }
+    if report.writes > 0 {
+        if let Some(now) = db.get_page(page_id).await? {
+            // Links to a heading that changed follow it.
+            let space = crate::space_context::normalize_unfiled_space(now.space.clone());
+            let scope = space.map_or(ReadScope::Uncategorized, ReadScope::Space);
+            crate::post_write::update_links_to_renamed_headings(
+                db,
+                page_id,
+                &page.content,
+                &now.content,
+                &scope,
+                knowledge_path,
+            )
+            .await;
+        }
     }
     Ok(Some(report))
+}
+
+/// The facts that may correct the page and changed nothing on it: what they
+/// say is not there yet.
+async fn still_open(
+    db: &MemoryDB,
+    page_id: &str,
+    facts: &[String],
+    report: &FixReport,
+) -> Result<Vec<String>, WenlanError> {
+    let mut open = facts.to_vec();
+    open.retain(|id| !report.wrote_for.contains(id));
+    if !open.is_empty() {
+        if let Some(now) = db.get_page(page_id).await? {
+            // Written in an earlier turn.
+            open.retain(|id| !now.citations.iter().any(|cited| cited.locator == *id));
+            // Another one said the same, and the page has it from there.
+            if report.writes > 0 {
+                let mut unsaid = Vec::new();
+                for id in open {
+                    let fact = db.get_memory_detail(&id).await?;
+                    if fact.is_some_and(|fact| {
+                        crate::db::source_lines::may_correct(&now.content, &fact.content)
+                    }) {
+                        unsaid.push(id);
+                    }
+                }
+                open = unsaid;
+            }
+        }
+    }
+    Ok(open)
+}
+
+/// Whether the heading that repeated the page's title changed, and the title
+/// still says the old thing. Kept until the title or that heading changes: a
+/// later check finds nothing more to correct.
+async fn title_left(db: &MemoryDB, before: &Page) -> Result<bool, WenlanError> {
+    let repeats = |content: &str| {
+        let first = content.lines().find(|line| !line.trim().is_empty());
+        let heading = first.and_then(|line| line.strip_prefix('#'));
+        heading.is_some_and(|line| {
+            let line = crate::citations::strip_markers(line);
+            line.trim_start_matches('#').trim() == before.title.trim()
+        })
+    };
+    let key = format!("{OLD_TITLE_KEY}{}", before.id);
+    let known = db.get_app_metadata(&key).await?;
+    let left = known.is_some_and(|title| title == before.title) || repeats(&before.content);
+    let now = db.get_page(&before.id).await?;
+    let left = left && now.is_some_and(|now| !repeats(&now.content));
+    let keep = if left { before.title.as_str() } else { "" };
+    if db.get_app_metadata(&key).await?.unwrap_or_default() != keep {
+        db.set_app_metadata(&key, keep).await?;
+    }
+    Ok(left)
+}
+
+/// Whether the page has newer word than this memory on what it says, so it has
+/// nothing to correct there: a source that stands says something about the same
+/// thing and is newer, or none does and the page is. The day a page was last
+/// written tells nothing: a typo corrected is no newer word. A decision always
+/// has something to correct.
+async fn outdated_fact(
+    db: &MemoryDB,
+    page: &Page,
+    memory: &wenlan_types::memory::MemoryItem,
+) -> Result<bool, WenlanError> {
+    if memory.memory_type.as_deref() == Some("decision") || memory.supersedes.is_some() {
+        return Ok(false);
+    }
+    let written = db.first_written(&memory.source_id).await?;
+    let mut others = page.source_memory_ids.clone();
+    others.retain(|id| *id != memory.source_id);
+    let texts = db.get_refresh_source_contents_by_ids(&others).await?;
+    // One already on the page came there after it was made.
+    let mut told = others.len() < page.source_memory_ids.len()
+        && page.citations.iter().any(|c| c.locator == memory.source_id);
+    for (id, text) in texts {
+        if !crate::db::source_lines::same_thing(&text, &memory.content) {
+            continue;
+        }
+        let source = db.get_memory_detail(&id).await?;
+        if source.is_none_or(|source| source.last_modified > written) {
+            return Ok(true);
+        }
+        told = true;
+    }
+    let made = chrono::DateTime::parse_from_rfc3339(&page.created_at);
+    Ok(!told && made.is_ok_and(|made| made.timestamp() > written))
 }
 
 /// Have the sentence check take the page up again, although no source changed
@@ -723,6 +861,9 @@ pub(crate) struct ChangedSources {
     unexplained: bool,
     /// A memory was put on the page since and is not added.
     new_detail: bool,
+    /// Those of them about something the page says, which they may correct:
+    /// only a check of the sentences tells.
+    may_correct: Vec<String>,
     /// Nothing but that happened.
     pub(crate) only_new_detail: bool,
 }
@@ -746,7 +887,8 @@ const MATCHED: [&str; 4] = [
 
 ///
 /// Unless the person `asked`, a memory put on the page since that is no
-/// decision is not added: the page waits (UX-ASK-10).
+/// decision is not added: the page waits (UX-ASK-10), unless it may correct
+/// something the page says.
 pub(crate) async fn changed_sources(
     db: &MemoryDB,
     page: &Page,
@@ -762,7 +904,9 @@ pub(crate) async fn changed_sources(
     let (mut gone, mut edited, mut documents) = (false, false, false);
     let mut to_add: Vec<crate::page_catch_up::SourceToAdd> = Vec::new();
     let (mut new_detail, mut only_new_detail) = (false, true);
+    let mut may_correct = Vec::new();
     let mut explained = page.sources_updated_count <= 0;
+    let put_there = all_changed(db).await?.remove(&page.id).unwrap_or_default();
     let evidence = db.get_page_evidence(&page.id).await?;
     let kinds = db.resolve_source_kinds(&page.source_memory_ids).await?;
     for id in &page.source_memory_ids {
@@ -802,6 +946,17 @@ pub(crate) async fn changed_sources(
         if (memory.last_modified < compiled && !joined) || gained {
             continue;
         }
+        let decision = memory.memory_type.as_deref() == Some("decision");
+        if joined
+            && !decision
+            && (page.citations.iter().any(|cited| cited.locator == *id)
+                || put_there.iter().any(|(memory, _)| memory == id))
+        {
+            // A check of the sentences put it there, with what it says. A
+            // heading cites nothing.
+            explained = true;
+            continue;
+        }
         // Its text goes into the page as it stands, so it has to be from
         // where the page's readers may already read.
         if !may_quote(db, &facts, page, memory.space.as_deref()).await {
@@ -829,11 +984,15 @@ pub(crate) async fn changed_sources(
                 matched,
             });
         }
-        let decision = memory.memory_type.as_deref() == Some("decision");
         if joined && never_said && !decision && !more {
-            new_detail = true;
             to_add.retain(|source| source.id != memory.source_id);
-            continue;
+            if !crate::db::source_lines::may_correct(&page.content, &memory.content)
+                || outdated_fact(db, page, &memory).await?
+            {
+                new_detail = true;
+                continue;
+            }
+            may_correct.push(memory.source_id.clone());
         }
         only_new_detail = false;
         points.push(point(db, memory).await?);
@@ -860,6 +1019,7 @@ pub(crate) async fn changed_sources(
     Ok(ChangedSources {
         unexplained,
         new_detail,
+        may_correct,
         only_new_detail,
         points,
         only_replaced,
@@ -1028,6 +1188,24 @@ async fn wait_for(
         .await
 }
 
+/// Have the page checked against a plain fact, after what goes first.
+async fn wait_for_fact(db: &MemoryDB, page_id: &str, fact: &str) -> Result<(), WenlanError> {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let mut all = all_unfinished(db).await?;
+    let waits = all.entry(page_id.to_string()).or_default();
+    for points in [&mut waits.points, &mut waits.fresh] {
+        if !points.iter().any(|id| id == fact) {
+            points.push(fact.to_string());
+        }
+    }
+    if waits.after != Some(AFTER_ITS_UPDATE) {
+        waits.after = Some(0);
+        waits.tries = 0;
+    }
+    db.set_app_metadata(UNFINISHED_KEY, &serde_json::to_string(&all)?)
+        .await
+}
+
 /// Check the page against `points` again after a while, unless it was tried
 /// too often already.
 async fn try_again(
@@ -1180,6 +1358,17 @@ async fn unfinished_pages(db: &MemoryDB) -> Result<Vec<String>, WenlanError> {
     let all = all_unfinished(db).await?;
     let mut stuck = db.list_stale_pages("source_updated").await?;
     stuck.retain(|page| page.refresh_blocked_reason.is_some());
+    let mut renamed = Vec::new();
+    for page in &stuck {
+        let key = format!("{OLD_TITLE_KEY}{}", page.id);
+        let title = db.get_app_metadata(&key).await?.unwrap_or_default();
+        if !title.is_empty() && title != page.title {
+            // What it waited for came: checked once more, with all it waits for.
+            db.set_app_metadata(&key, "").await?;
+            check_again(db, &page.id).await?;
+            renamed.push(page.id.clone());
+        }
+    }
     let stuck: Vec<String> = stuck.into_iter().map(|page| page.id).collect();
     let mut waiting: Vec<String> = Vec::new();
     for (id, unfinished) in &all {
@@ -1201,11 +1390,17 @@ async fn unfinished_pages(db: &MemoryDB) -> Result<Vec<String>, WenlanError> {
     }
     for id in stuck {
         let revision = db.get_page_source_revision(&id).await?;
-        if all.get(&id).is_none_or(|u| u.revision != revision) {
+        if renamed.contains(&id) || all.get(&id).is_none_or(|u| u.revision != revision) {
             waiting.push(id);
         }
     }
     Ok(waiting)
+}
+
+/// Mark where the pass over what is saved starts, unless it is under way: what
+/// is saved from now on is checked, whoever asks first.
+pub async fn start_here(db: &MemoryDB) -> Result<(), WenlanError> {
+    decision_cursor(db).await.map(|_| ())
 }
 
 /// Where the pass over settled decisions is. `None` the first time, which
@@ -1238,7 +1433,7 @@ pub async fn fix_pages_for_next_decision(
     if !model.corrects_sentences() {
         return Ok(None);
     }
-    let Some(cursor) = decision_cursor(db).await? else {
+    let Some(mut cursor) = decision_cursor(db).await? else {
         return Ok(None);
     };
     // One the person said yes to after the pass had gone by it comes first.
@@ -1247,7 +1442,6 @@ pub async fn fix_pages_for_next_decision(
         db.checked_confirmed_decision(&id).await?;
         return Ok(Some(report));
     }
-    let mut cursor = cursor;
     let next = loop {
         let Some(next) = db.next_settled_decision(&cursor).await? else {
             return Ok(None);
@@ -1265,6 +1459,78 @@ pub async fn fix_pages_for_next_decision(
     Ok(Some(report))
 }
 
+/// [`note_facts`], which nothing else waits for: it needs the embedding model.
+async fn look_at_facts(db: &MemoryDB, time: Option<std::time::Duration>) -> usize {
+    note_facts(db, time).await.unwrap_or_else(|error| {
+        log::info!("[contradiction-fix] saved facts are looked at later: {error}");
+        0
+    })
+}
+
+/// Have each plain fact saved since the last time wait on the pages it may
+/// correct (UX-ASK-10): those close to it in its Space that say something about
+/// the same thing and have no newer word on it. No model is asked here, and a
+/// decision never waits for these. Stops once `time` is up and says how many
+/// are left; the next call goes on from there.
+async fn note_facts(
+    db: &MemoryDB,
+    time: Option<std::time::Duration>,
+) -> Result<usize, WenlanError> {
+    // The first time from where the pass over decisions is, once that began.
+    let kept = match db.get_app_metadata(FACT_CURSOR_KEY).await? {
+        Some(kept) => Some(kept),
+        None => db.get_app_metadata(DECISION_CURSOR_KEY).await?,
+    };
+    let kept = kept.and_then(|raw| serde_json::from_str::<DecisionCursor>(&raw).ok());
+    let Some(mut cursor) = kept else {
+        return Ok(0);
+    };
+    let began = std::time::Instant::now();
+    let facts = space_facts().await?;
+    while time.is_none_or(|time| began.elapsed() < time) {
+        let Some(next) = db.next_saved_fact(&cursor).await? else {
+            return Ok(0);
+        };
+        if let Some(memory) = db.get_memory_detail(&next.id).await? {
+            for page in closest_pages(db, &facts, &memory).await? {
+                if crate::db::source_lines::may_correct(&page.content, &memory.content)
+                    && !outdated_fact(db, &page, &memory).await?
+                {
+                    wait_for_fact(db, &page.id, &next.id).await?;
+                }
+            }
+        }
+        db.set_app_metadata(FACT_CURSOR_KEY, &serde_json::to_string(&next)?)
+            .await?;
+        cursor = next;
+    }
+    db.count_saved_facts(&cursor).await
+}
+
+/// The closest pages in the memory's own Space, and any of the next ones that
+/// say something about the same thing. Not one that cites it: it already
+/// followed it, or waits to.
+async fn closest_pages(
+    db: &MemoryDB,
+    facts: &SpaceFacts,
+    memory: &wenlan_types::memory::MemoryItem,
+) -> Result<Vec<Page>, WenlanError> {
+    let Some(place) = own_place(facts, memory.space.clone()) else {
+        return Ok(Vec::new());
+    };
+    let mut pages = db
+        .search_pages_scoped(&memory.content, PAGES_IN_ALL, None, &place)
+        .await?;
+    let mut at = 0;
+    pages.retain(|page| {
+        at += 1;
+        let close = at <= CLOSEST_PAGES
+            || crate::db::source_lines::may_correct(&page.content, &memory.content);
+        close && !page.source_memory_ids.contains(&memory.source_id) && !not_for_it(facts, page)
+    });
+    Ok(pages)
+}
+
 /// An error leaves the decision where it is: the model went away. A page that
 /// could not be finished is kept as [`Unfinished`] instead.
 async fn fix_closest_pages(
@@ -1274,22 +1540,12 @@ async fn fix_closest_pages(
     knowledge_path: Option<&std::path::Path>,
 ) -> Result<FixReport, WenlanError> {
     let mut report = FixReport::default();
-    let facts = space_facts().await?;
     let Some(memory) = db.get_memory_detail(decision).await? else {
         return Ok(report);
     };
-    let Some(place) = own_place(&facts, memory.space.clone()) else {
-        return Ok(report);
-    };
-    let pages = db
-        .search_pages_scoped(&memory.content, CLOSEST_PAGES, None, &place)
-        .await?;
+    let pages = closest_pages(db, &space_facts().await?, &memory).await?;
     let points = [point(db, memory).await?];
     for page in pages {
-        // One that cites it already followed it, or waits to.
-        if page.source_memory_ids.iter().any(|id| id == decision) || not_for_it(&facts, &page) {
-            continue;
-        }
         let Some(_hold) = crate::steep::hold_for_automatic(db, &page.id) else {
             // Someone is writing it just now.
             wait_for(db, &page.id, decision, false).await?;
@@ -1323,6 +1579,7 @@ pub async fn put_first(db: &MemoryDB, decision: &str) -> Result<Vec<String>, Wen
     let Some(settled) = db.decision_that_replaced(decision).await? else {
         return Ok(Vec::new());
     };
+    look_at_facts(db, Some(FACTS_TIME)).await;
     let facts = space_facts().await?;
     let Some(memory) = db.get_memory_detail(decision).await? else {
         return Ok(Vec::new());
@@ -1561,11 +1818,9 @@ async fn check_page(
     knowledge_path: Option<&std::path::Path>,
 ) -> Result<FixReport, WenlanError> {
     let sentences = crate::sentences::page_sentences(db, &page.id).await?;
-    let shown: Vec<&PageSentence> = sentences
-        .sentences
-        .iter()
-        .filter(|s| !s.text.starts_with('#'))
-        .collect();
+    // Every line, headings too: what is left out may still say the old thing,
+    // and the page would count as up to date.
+    let shown: Vec<&PageSentence> = sentences.sentences.iter().collect();
     let mut so_far = so_far
         .filter(|so_far| so_far.version == sentences.version)
         .unwrap_or_default();
@@ -1876,6 +2131,7 @@ async fn check_page(
             Ok(InPlace::Wrote(next)) => {
                 version = next;
                 report.writes += 1;
+                report.wrote_for.insert(point.memory_id.clone());
                 report.changed += group.len();
                 waiting -= group.len();
                 // As the page has them now, with their citation.
@@ -2400,7 +2656,8 @@ fn prompt(
          were (\"A and B are opt-in\" becomes \"A is on by default; B stays opt-in\"). A reason for the earlier choice can be told as what was so \
          before. Leave `becomes` out where the point does not say what is true instead, and \
          for a quotation or a line of a drawing: those are never changed. A line of code \
-         that uses the old value is changed like a sentence, and stays code.\n\n\
+         that uses the old value is changed like a sentence, and stays code. So is a \
+         heading, which keeps its #.\n\n\
          Answer with JSON only: \
          {\"contradicted\": [{\"sentence\": 0, \"point\": 0, \"now\": \"...\", \
          \"changes\": [{\"was\": \"...\", \"becomes\": \"...\"}]}]}. \
@@ -2560,7 +2817,8 @@ fn tells(sentence: &str, wrong: &str) -> bool {
 /// `sentence` with each `was` put right, and without citation marks. `None`
 /// when one of them does not stand there as words of its own exactly once, so
 /// that nothing shows which place is meant, stands in a link, has nothing to
-/// put in its place, or when two overlap.
+/// put in its place, or when two overlap, or when a heading would be none or
+/// one of another level.
 fn with_changes(sentence: &str, changes: &[Change]) -> Option<String> {
     static LINK: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"\]\([^)]*\)|\[\[[^\]]*\]\]|https?://\S+").unwrap()
@@ -2596,12 +2854,18 @@ fn with_changes(sentence: &str, changes: &[Change]) -> Option<String> {
         at = end;
     }
     out.push_str(&sentence[at..]);
-    Some(out.trim().to_string())
+    let out = out.trim().to_string();
+    let level = |line: &str| line.chars().take_while(|c| *c == '#').count();
+    let same = level(&sentence) == level(&out)
+        && (level(&out) == 0
+            || sentence[level(&sentence)..].starts_with(' ')
+                == out[level(&out)..].starts_with(' '));
+    same.then_some(out)
 }
 
 /// The contradictions the answer names that hold up. One with nothing to put
 /// in place of the wrong words is kept as such, unless another gives that. Kept
-/// out: a heading, one that does not quote what it corrects from the sentence
+/// out: one that does not quote what it corrects from the sentence
 /// and from the point (its point then changes nothing), a change that leaves
 /// the sentence as it was, and a second one of the same sentence for the same
 /// point. `None` when the answer cannot be read, or names a sentence or point
@@ -2643,9 +2907,6 @@ fn parse<'a>(
         // The number is the sentence's own `idx`, as the prompt printed it.
         let wanted = number(&item.sentence)?;
         let sentence = *shown.iter().find(|s| s.idx as usize == wanted)?;
-        if sentence.text.starts_with('#') {
-            continue;
-        }
         let mut changes = item.changes;
         for change in &mut changes {
             // An empty place is no answer: a sentence loses nothing here.

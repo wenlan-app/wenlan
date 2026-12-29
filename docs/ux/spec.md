@@ -475,14 +475,24 @@ says otherwise, build to these.
   chat and in Wenlan's background, a page waits, and says why, when: a source of it was
   removed, forgotten or put on hold and nothing that stands took its place; a line it
   uses is gone from its source, and neither a new wording of it there nor a new decision
-  came instead; all that is new is a memory that is no decision; or only a page it
+  came instead; all that is new is a memory that is no decision and is not about
+  anything the page says (one that is may correct it: the AI that reads both tells, and
+  where it finds nothing to correct, a chat leaves the page marked); or only a page it
   builds on changed. For the same reason Wenlan adds a newly saved memory to a page that
   exists only when it is a decision (UX-HAND-12); the rest is offered under "Not written
-  yet". When Wenlan can't tell, the page waits. A page that waits for one of
-  the first two is not changed by a new decision or by changed code either. "Update from sources", which
-  the person presses, does what it did. How Wenlan reads "simple" here is proposed by
-  the agents, not yet confirmed by Qi-Xuan. Each other case opens after its own test and
-  their yes.
+  yet". When Wenlan can't tell, the page waits. A page that waits for one of the first
+  two is not changed by a new decision or by changed code either. "Update from sources",
+  which the person presses, does what it did. A chat often saves a correction as a plain
+  fact that does not say what it corrects, so in a chat and in the background such a
+  fact is also checked against the closest pages that say something about the same
+  thing, and an AI tells whether it corrects them. A page that has newer word on the
+  same thing is not asked about an older fact. Every fact and decision saved is looked
+  at, in order, and what is not yet looked at counts as still to check. A check is shown
+  every line of a page, headings too, and a page with a line that was not shown is
+  marked; so is one whose title still says the old thing. In Steep, what the user
+  decided is never called unverified, and the old statement does not stay beside the new
+  one. How Wenlan reads "simple" here is proposed by the agents, not yet confirmed by
+  Qi-Xuan. Each other case opens after its own test and their yes.
 
 What waits today for safety still waits, such as hidden characters, text that looks
 like a key, a change that would replace newer lines, a tool's file under review, and a

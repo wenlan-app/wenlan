@@ -506,11 +506,14 @@ fn source_texts(whole: &[String]) -> Vec<crate::db::source_lines::SourceText> {
 /// A heading, the mark of a code block, or a line without a word: nothing a
 /// source has to say.
 fn no_claim(text: &str) -> bool {
+    text.trim_start().starts_with('#') || only_a_mark(text)
+}
+
+/// Where a code block starts or ends, also with a source number after it, or a
+/// line without a word.
+fn only_a_mark(text: &str) -> bool {
     let text = text.trim_start();
-    ["#", "```", "~~~"]
-        .iter()
-        .any(|mark| text.starts_with(mark))
-        || !text.contains(char::is_alphabetic)
+    text.starts_with("```") || text.starts_with("~~~") || !text.contains(char::is_alphabetic)
 }
 
 /// What to do with a sentence [`cut_from_sources`] names.
@@ -616,12 +619,8 @@ async fn cut_from_sources(
     // First as at the commit, by what the sentence cites alone: joined with the
     // others, a short source no longer counts as said in full.
     let supports = |text: &str, one: &dyn Fn(&str) -> bool| {
-        let cited: Vec<_> = numbered
-            .iter()
-            .filter(|s| one(&s.locator))
-            .cloned()
-            .collect();
-        crate::citations::claim_support(text, text, &cited, &Default::default()).0
+        let cited: Vec<_> = numbered.iter().filter(|s| one(&s.locator)).collect();
+        crate::citations::supported(text, &cited)
     };
     // Those of `read` that a sentence cites, by their place in it.
     let cited = |sentence: &wenlan_types::authorship::PageSentence| -> Vec<usize> {
@@ -668,6 +667,7 @@ async fn cut_from_sources(
         let cites = &sentence.citations;
         let text = crate::citations::strip_markers(&sentence.text);
         !sentence.protected
+            && !only_a_mark(&text)
             && cites.iter().all(|cite| readable(&cite.locator, &text))
             && cites.iter().any(|cite| said.contains(&cite.occurrence))
             && !supports(&text, &|id| cites.iter().any(|cite| cite.locator == id))
@@ -1134,7 +1134,11 @@ async fn claim_as(
         String::from(
             "Rewrite the page from the numbered sources only. Cite each claim with its source \
              number, like [1]. Keep the title and the page's language, and every sentence \
-             the sources do not contradict word for word.",
+             the sources do not contradict word for word. The sources are what the user \
+             saved: where a new one, or one that changed, says otherwise than the page, the \
+             page says the new thing in its place. Do not keep the old statement beside it, \
+             and never call what the user decided unverified, unconfirmed or disputed, even \
+             where a writing rule of theirs asks to mark what has no proof.",
         )
     };
     note.push_str(

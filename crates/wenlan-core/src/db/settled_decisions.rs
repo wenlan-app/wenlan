@@ -63,6 +63,22 @@ fn settled() -> String {
     )
 }
 
+/// A plain fact someone saved: a chat often saves a correction as one that does
+/// not say what it corrects.
+fn saved_fact() -> String {
+    format!(
+        "m.source = 'memory' AND m.chunk_index = 0 AND m.memory_type = 'fact'
+         AND m.pending_revision = 0 AND COALESCE(m.is_recap, 0) = 0 AND m.is_open_question = 0
+         AND COALESCE(m.source_agent, '') <> 'folder' AND substr(m.source_id, 1, 7) <> 'import_'
+         AND {self_ok} AND {not_held} AND {not_hidden} AND NOT {archived} AND NOT ({settled})",
+        settled = settled(),
+        self_ok = super::not_self_archived("m"),
+        not_held = super::not_held("m"),
+        not_hidden = super::not_hidden_by_superseder(&ReadScope::Global, "m"),
+        archived = super::superseder_archives(&ReadScope::Global, "m"),
+    )
+}
+
 /// A page update for a write that read no sources: a page waiting for one that
 /// changed keeps the day it was last checked against them, and one held for the
 /// sentence check stays held. Without that the change would look checked and
@@ -246,9 +262,66 @@ impl MemoryDB {
         done
     }
 
+    /// When a memory was first written down: one from another computer only
+    /// arrived here later. Long ago for an imported one, whose day is unknown.
+    pub(crate) async fn first_written(&self, id: &str) -> Result<i64, WenlanError> {
+        if id.starts_with("import_") {
+            return Ok(0);
+        }
+        let sql = "SELECT MIN(last_modified, COALESCE(created_at, last_modified)) FROM memories
+                    WHERE source_id = ?1 AND source = 'memory' AND chunk_index = 0";
+        let err = |e: libsql::Error| WenlanError::VectorDb(format!("first written: {e}"));
+        let conn = self.conn.lock().await;
+        let mut rows = conn.query(sql, [id]).await.map_err(err)?;
+        match rows.next().await.map_err(err)? {
+            Some(row) => row.get(0).map_err(err),
+            None => Ok(0),
+        }
+    }
+
+    /// The first plain fact saved after `cursor`, oldest first.
+    pub(crate) async fn next_saved_fact(
+        &self,
+        cursor: &DecisionCursor,
+    ) -> Result<Option<DecisionCursor>, WenlanError> {
+        self.next_one(&saved_fact(), cursor).await
+    }
+
+    /// How many plain facts [`Self::next_saved_fact`] would still give.
+    pub(crate) async fn count_saved_facts(
+        &self,
+        cursor: &DecisionCursor,
+    ) -> Result<usize, WenlanError> {
+        let sql = format!(
+            "SELECT COUNT(*) FROM memories m
+              WHERE (m.last_modified > ?1 OR (m.last_modified = ?1 AND m.source_id > ?2)) AND {}",
+            saved_fact()
+        );
+        let err = |e: libsql::Error| WenlanError::VectorDb(format!("saved facts: {e}"));
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(&sql, libsql::params![cursor.at, cursor.id.as_str()])
+            .await
+            .map_err(err)?;
+        let count: i64 = match rows.next().await.map_err(err)? {
+            Some(row) => row.get(0).map_err(err)?,
+            None => 0,
+        };
+        Ok(usize::try_from(count).unwrap_or(0))
+    }
+
     /// The first decision settled after `cursor`, oldest first.
     pub async fn next_settled_decision(
         &self,
+        cursor: &DecisionCursor,
+    ) -> Result<Option<DecisionCursor>, WenlanError> {
+        self.next_one(&settled(), cursor).await
+    }
+
+    /// The first memory after `cursor` of which `such` is so.
+    async fn next_one(
+        &self,
+        such: &str,
         cursor: &DecisionCursor,
     ) -> Result<Option<DecisionCursor>, WenlanError> {
         let sql = format!(
@@ -256,7 +329,7 @@ impl MemoryDB {
               WHERE (m.last_modified > ?1 OR (m.last_modified = ?1 AND m.source_id > ?2))
                 AND {}
               ORDER BY m.last_modified, m.source_id LIMIT 1",
-            settled()
+            such
         );
         let err = |e: libsql::Error| WenlanError::VectorDb(format!("next settled decision: {e}"));
         let conn = self.conn.lock().await;

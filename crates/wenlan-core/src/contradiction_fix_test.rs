@@ -3245,3 +3245,267 @@ async fn a_decision_waits_with_the_page(deleted: bool) {
     assert_eq!(content().await, if deleted { BODY } else { FIXED });
     assert_eq!(super::waiting(&db).await.unwrap().pages, 0);
 }
+
+/// The old value stands in a heading and in a line of code that starts like
+/// one: both are shown, and change.
+#[tokio::test]
+async fn ux_hand_17_a_heading_with_the_old_value_changes_too() {
+    let body = "# Queue on Redis\n\nWe use Redis for the queue [1].\n\n#[cfg(Redis)]\n";
+    let all = |heading: &str| {
+        answer(&[
+            wrong(0, "Redis", Some("Postgres")),
+            wrong(1, "Redis", Some("Postgres")),
+            wrong(2, heading, Some("Postgres")),
+        ])
+    };
+    let (db, _dir) = test_db().await;
+    store_page(&db, body).await;
+    let model = in_turn(&[all("Redis")]);
+    let (report, after) = settle_store(&db, &model).await;
+    assert!(model.asked.lock().unwrap()[0].contains("S0: # Queue on Redis"));
+    assert_eq!((report.left, report.held), (0, 0));
+    assert!(after.content.starts_with("# Queue on Postgres\n"));
+    assert!(after.content.contains("#[cfg(Postgres)]"));
+    assert!(!after.content.contains("Redis"));
+    assert_eq!(after.stale_reason, None);
+    // One that would lose its # changes nothing.
+    let (db, _dir) = test_db().await;
+    store_page(&db, body).await;
+    let flat = answer(&[wrong(0, "# Queue on Redis", Some("Queue on Postgres"))]);
+    let (report, after) = settle_store(&db, &in_turn(&[flat.clone(), flat])).await;
+    assert!(report.held > 0);
+    assert_eq!(after.content, body);
+    assert!(after.stale_reason.is_some());
+}
+
+/// A plain fact that gives another value corrects the sentence; one that only
+/// sounds like it leaves the page as it is, marked.
+#[tokio::test]
+async fn ux_ask_10_a_fact_with_another_value_corrects_the_page() {
+    for right in [true, false] {
+        let (db, _dir) = test_db().await;
+        old_store_page(&db, "We use Redis for the queue [1].\n").await;
+        save(
+            &db,
+            "db_new",
+            "We use Postgres for the queue.",
+            "fact",
+            None,
+        )
+        .await;
+        db.link_page_source("page_store", "db_new", "steep_attach")
+            .await
+            .unwrap();
+        let found = [wrong(0, "Redis", Some("Postgres"))];
+        let model = in_turn(&[answer(if right { &found } else { &[] })]);
+        let page = super::settle_changed_page(&db, "page_store", &model, None, false).await;
+        page.unwrap().unwrap();
+        let after = db.get_page("page_store").await.unwrap().unwrap();
+        assert_eq!(after.content.contains("Postgres"), right);
+        assert_eq!(after.stale_reason.is_none(), right);
+    }
+}
+
+async fn check_all(db: &MemoryDB, model: &InTurn<'_>) {
+    while super::check_next(db, model, None).await.unwrap().is_some() {}
+}
+
+/// A chat saves the correction as a plain fact that names nothing, and nobody
+/// links it: it still reaches the page that says otherwise, and no other. A
+/// link to the heading that changes with it still opens it.
+#[tokio::test]
+async fn ux_ask_10_a_plain_fact_reaches_the_page_that_says_otherwise() {
+    let (db, _dir) = test_db().await;
+    let body = "# Store\n\n## Queue on Redis\n\nWe use Redis for the queue [1].\n";
+    old_store_page(&db, body).await;
+    let then = chrono::Utc::now().to_rfc3339();
+    let links = "Read [[Store#Queue on Redis]] first.\n";
+    let wenlan = Some("wenlan");
+    db.insert_page(
+        "page_links",
+        "Start",
+        None,
+        links,
+        None,
+        wenlan,
+        &["db_old"],
+        &then,
+    )
+    .await
+    .unwrap();
+    check_all(&db, &in_turn(&[])).await;
+    save(&db, "aside", "The office plants need water.", "fact", None).await;
+    let nothing = super::Waiting::default();
+    assert_eq!(super::waiting(&db).await.unwrap(), nothing);
+    let fix = "The queue is on Postgres, not Redis.";
+    save(&db, "fix", fix, "fact", None).await;
+    let waits = super::waiting(&db).await.unwrap();
+    assert_eq!((waits.decisions, waits.pages), (0, 2));
+    let model = in_turn(&[
+        answer(&[]),
+        answer(&[
+            wrong(1, "Redis", Some("Postgres")),
+            wrong(2, "Redis", Some("Postgres")),
+        ]),
+    ]);
+    check_all(&db, &model).await;
+    let after = db.get_page("page_store").await.unwrap().unwrap();
+    assert_eq!(after.content.matches("Postgres").count(), 2);
+    assert!(!after.content.contains("Redis"));
+    assert!(after.stale_reason.is_none());
+    let links = db.get_page("page_links").await.unwrap().unwrap();
+    assert!(links.content.contains("[[Store#Queue on Postgres]]"));
+    assert_eq!(super::waiting(&db).await.unwrap(), nothing);
+}
+
+/// The title says the old thing too, and stays: so does the mark.
+#[tokio::test]
+async fn ux_ask_10_a_page_whose_title_has_the_old_value_stays_marked() {
+    let (db, _dir) = test_db().await;
+    old_store_page(&db, "# Store\n\nWe use Redis for the queue [1].\n").await;
+    check_all(&db, &in_turn(&[])).await;
+    save(
+        &db,
+        "fix",
+        "The Store is called Postgres now.",
+        "fact",
+        None,
+    )
+    .await;
+    let point = super::point(&db, db.get_memory_detail("fix").await.unwrap().unwrap())
+        .await
+        .unwrap();
+    let model = in_turn(&[answer(&[wrong(0, "Store", Some("Postgres"))])]);
+    super::settle_page(&db, "page_store", &[point], &model, None)
+        .await
+        .unwrap();
+    // Also after the next check, which finds nothing more to correct.
+    for again in [false, true] {
+        if again {
+            save(
+                &db,
+                "more",
+                "We use Redis for the queue in Paris.",
+                "fact",
+                None,
+            )
+            .await;
+            check_all(&db, &in_turn(&[answer(&[])])).await;
+        }
+        let after = db.get_page("page_store").await.unwrap().unwrap();
+        assert!(after.content.starts_with("# Postgres"));
+        assert!(after.stale_reason.is_some());
+    }
+    // Their new title is what it waited for.
+    let page = db.get_page("page_store").await.unwrap().unwrap();
+    let scope = crate::read_scope::ReadScope::Space("wenlan".into());
+    crate::post_write::rename_page(&db, "page_store", "Postgres", page.version, &scope, None)
+        .await
+        .unwrap();
+    check_all(&db, &in_turn(&[answer(&[])])).await;
+    let after = db.get_page("page_store").await.unwrap().unwrap();
+    assert!(after.stale_reason.is_none());
+}
+
+/// A page touched after a fact was noted for it is still asked about it, unless
+/// a newer source says something about the same thing.
+#[tokio::test]
+async fn ux_ask_10_only_newer_word_on_the_same_thing_drops_a_fact() {
+    for newer in [false, true] {
+        let (db, _dir) = test_db().await;
+        old_store_page(&db, "We use Redis for the queue [1].\n\nMore to com.\n").await;
+        check_all(&db, &in_turn(&[])).await;
+        save(&db, "fact", "We use Postgres for the queue.", "fact", None).await;
+        assert_eq!(super::waiting(&db).await.unwrap().pages, 1);
+        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+        if newer {
+            save(&db, "back", "We use Redis for the queue.", "fact", None).await;
+            db.link_page_source("page_store", "back", "steep_attach")
+                .await
+                .unwrap();
+        } else {
+            let req = crate::contradiction_fix::UpdatePageRequest {
+                content: "We use Redis for the queue [1].\n\nMore to come.\n".into(),
+                source_memory_ids: vec!["db_old".into()],
+                expected_version: None,
+                caller_id: None,
+                operation_id: None,
+            };
+            crate::post_write::update_page(&db, "page_store", req, "user", false, None, None)
+                .await
+                .unwrap();
+        }
+        let replies = [answer(&[wrong(0, "Redis", Some("Postgres"))])];
+        check_all(&db, &in_turn(if newer { &[] } else { &replies })).await;
+        let after = db.get_page("page_store").await.unwrap().unwrap();
+        assert_eq!(after.content.contains("Postgres"), !newer);
+    }
+}
+
+/// A fact from before the page was written corrects nothing there, found by
+/// its words or linked since.
+#[tokio::test]
+async fn ux_ask_10_a_fact_older_than_the_page_corrects_nothing() {
+    for linked in [false, true] {
+        let (db, _dir) = test_db().await;
+        old_store_page(&db, "Nothing yet.\n").await;
+        check_all(&db, &in_turn(&[])).await;
+        save(
+            &db,
+            "old",
+            "We use Postgres for the queue in Paris.",
+            "fact",
+            None,
+        )
+        .await;
+        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+        let written = chrono::Utc::now().to_rfc3339();
+        let body = "We use Redis for the queue [1].\n";
+        let wenlan = Some("wenlan");
+        db.insert_page(
+            "page_new",
+            "Queue",
+            None,
+            body,
+            None,
+            wenlan,
+            &["db_old"],
+            &written,
+        )
+        .await
+        .unwrap();
+        if linked {
+            db.link_page_source("page_new", "old", "steep_attach")
+                .await
+                .unwrap();
+        }
+        assert_eq!(super::waiting(&db).await.unwrap().pages, 0);
+        check_all(&db, &in_turn(&[])).await;
+        let after = db.get_page("page_new").await.unwrap().unwrap();
+        assert_eq!(after.content, body);
+    }
+}
+
+/// Of two facts put on a page, one corrects it and the other found nothing to
+/// correct: what that one says is not on the page yet, so it stays marked.
+#[tokio::test]
+async fn ux_ask_10_a_fact_that_changed_nothing_keeps_the_mark() {
+    let (db, _dir) = test_db().await;
+    let body = "We use Redis for the queue [1].\n\nMembers get a card at New Year.\n";
+    old_store_page(&db, body).await;
+    for (id, text) in [
+        ("queue", "We use Postgres for the queue."),
+        ("card", "Members get a card on their birthday."),
+    ] {
+        save(&db, id, text, "fact", None).await;
+        db.link_page_source("page_store", id, "steep_attach")
+            .await
+            .unwrap();
+    }
+    let model = in_turn(&[answer(&[wrong(0, "Redis", Some("Postgres"))])]);
+    let page = super::settle_changed_page(&db, "page_store", &model, None, false).await;
+    page.unwrap().unwrap();
+    let after = db.get_page("page_store").await.unwrap().unwrap();
+    assert!(after.content.contains("Postgres"));
+    assert!(after.stale_reason.is_some());
+}
