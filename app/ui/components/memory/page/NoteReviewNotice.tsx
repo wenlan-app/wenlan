@@ -160,7 +160,7 @@ export function NoteReviewNotice({ page, onReview, onShowSources, disabled = fal
       ? "sourceSelectionChanged"
     : refreshBlocked
       ? "updateBlocked"
-      : waitsForAiTool(page.refresh_blocked_reason) && page.stale_reason && !pageRevisionPending
+      : (page.stale_reason === "source_removed" || waitsForAiTool(page.refresh_blocked_reason) && page.stale_reason) && !pageRevisionPending
         ? "waitsForAiTool"
       : page.stale_reason === "source_updated" && !pageRevisionPending
         ? "sourceUpdated"

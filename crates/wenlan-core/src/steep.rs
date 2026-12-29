@@ -80,11 +80,11 @@ pub const AUTOMATIC_HOLD: Duration = Duration::from_secs(10 * 60);
 pub const NEEDS_YOU_NO_SOURCES: &str = "no_sources_left";
 
 /// Most sources one on-demand rewrite takes, the same cap the automatic run
-/// uses. A bigger note is rebuilt with "Update from sources" in the app.
+/// uses. A bigger note takes "Update from sources" in the app.
 pub const STEEP_SOURCE_CAP: usize = crate::synthesis::distill::AUTOMATIC_PAGE_REFRESH_SOURCE_CAP;
 
 fn source_limit_note() -> String {
-    format!("This page has more than {STEEP_SOURCE_CAP} source links. Its owner can choose Update from sources in Wenlan.")
+    format!("This page has more than {STEEP_SOURCE_CAP} source links, more than an AI tool takes. Its owner can choose Update from sources in Wenlan, with Claude as the model for pages.")
 }
 
 /// Who holds a note.

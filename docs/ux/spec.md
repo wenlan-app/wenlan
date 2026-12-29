@@ -550,13 +550,17 @@ and wait for evidence that people need them.
   decision that contradicts a sentence is UX-HAND-7's work. The same holds for
   a memory put on a page later by Wenlan, an AI tool or a person, and for what
   an edited one says that is new, on a page the person edited too; every source
-  stays on the page. Two pages are
-  still written anew without anyone asking: one made from files alone, which
+  stays on the page. "Update from sources" does the same, as much as
+  fits in a few minutes, with nothing to confirm first; an AI tool asks before
+  it does so on a page made from files alone, which is written anew. On a page
+  that follows other pages it makes a card. Two pages are
+  still written anew, asked or not: one made from files alone, which
   follows them, and never with a version shorter than the page; and a locked
   one, where the result is only a card. Tests
   `ux_hand_12_a_new_memory_only_adds_text_and_every_citation_keeps_its_source`,
   `ux_hand_12_a_memory_with_nothing_new_or_off_the_subject_leaves_the_page`,
   `ux_hand_12_memories_put_on_a_page_only_add_to_it`,
+  `ux_hand_12_update_from_sources_keeps_every_sentence`,
   `ux_hand_12_closeness_puts_nothing_on_a_page_unless_the_model_may_judge`,
   `ux_hand_12_a_new_page_on_a_subject_that_has_one_changes_nothing`,
   `ux_hand_12_a_page_that_has_some_of_the_memories_gets_the_rest_only_from_a_model_that_may_judge`,
@@ -1473,8 +1477,16 @@ and wait for evidence that people need them.
   connections and items without their own address have no Open line. A memory
   correction that waits opens Review. A rule change that waits for an answer says where to answer it.
   The card links the item when there is a web address.
+  Clicking it opens the item in your browser, also in an app that opens no link to
+  this computer, such as the Claude app's Code tab: Wenlan opens it itself, only
+  after your click and only the address already on that card. When nothing
+  opens, the card names the address and tries no other way. Only a card from
+  before Wenlan last started asks the AI app to open the link instead.
   The rule text was written by AI. Owner words: 「Sounds good, let's go build, you as the lead」(2026-12-16).
-  Tests `ux_chat_22_open_item_addresses_match_core` and `ux_chat_16_updated_plain_text_describes_only_the_change`.
+  Tests `ux_chat_22_open_item_addresses_match_core`,
+  `ux_chat_22_only_the_key_on_a_card_opens_that_cards_page`,
+  `ux_chat_16_updated_plain_text_describes_only_the_change` and
+  `app/e2e/updated-card-link.spec.ts`.
 
 ## The big map
 
