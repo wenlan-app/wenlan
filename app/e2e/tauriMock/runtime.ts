@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type {
+  SidebarOrder,
   AgentConnection,
   ArchiveEntitiesRequest,
   KnowledgeFolder,
@@ -140,6 +141,7 @@ export class TauriMockRuntime {
   private readonly research = new ResearchFixtureStore();
   private readonly skills = new SkillsFixture();
   private spaces: Space[];
+  private sidebarOrder: SidebarOrder = { shown: null, more: [], inside: {} };
   private folders: KnowledgeFolder[];
   private readonly folderMoveReceipts = new Map<string, {id:string;expectedStoragePath:string;folderPath:string;storage_path:string}>();
   private pages: KnowledgePage[];
@@ -253,7 +255,8 @@ export class TauriMockRuntime {
     if (this.research.supports(command)) return this.research.invoke(command, args, this.spaces, this.pages, (this.fixture.documents ?? []).map(document => document.file), this.refinements);
 
     switch (command) {
-      case "knowledge_folders_list": return { folders: structuredClone(this.folders), truncated: false };
+      // As the daemon says it: the folders whose pages are Rules and Skills are kept by those sections.
+      case "knowledge_folders_list": return { folders: this.folders.map(folder => ({ ...folder, ...(["Rules", "Skills"].includes(folder.path) ? { kept_by: "section" as const, kept_name: folder.name } : {}) })), truncated: false };
       case "knowledge_folder_create": {
         const parentPath = stringValue(command, args, "parentPath");
         const name = requiredString(command, args, "name");
@@ -337,6 +340,8 @@ export class TauriMockRuntime {
       case "confirm_space": return this.confirmSpace(args);
       case "toggle_space_starred": return this.toggleSpace(args);
       case "reorder_space": return this.reorderSpace(args);
+      case "get_sidebar_order": return this.sidebarOrder;
+      case "set_sidebar_order": return this.sidebarOrder = (args as { order: SidebarOrder }).order;
       case "daemon_version": return this.pageScenario.daemonVersion ?? "0.14.1";
       case "get_system_info": return {
         total_ram_gb: 32,

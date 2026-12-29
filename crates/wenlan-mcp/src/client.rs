@@ -812,6 +812,9 @@ const FOLDER_REFUSALS: [&str; 14] = [
     "folder_page_stays",
 ];
 
+/// The daemon's refusal of skill and tool steps while tool sync is off.
+pub(crate) const TOOL_SYNC_OFF: &str = "Tool sync is off. Turn it on with `wenlan rules on`.";
+
 pub(crate) fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
     #[derive(serde::Deserialize)]
     struct ApiErrorBody {
@@ -852,6 +855,7 @@ pub(crate) fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
     if matches!(
         reason.as_str(),
         "This memory changed. Ask again to see the current versions."
+            | TOOL_SYNC_OFF
             | "A tool's rule file needs review first. Review it in Rules, then confirm this preference again."
             | "This link is already saved outside the Space this connection is limited to. Nothing was saved or changed. Tell the person"
     ) {
@@ -1284,6 +1288,7 @@ mod open_item_tests {
             OpenItem::Memory("m-1"),
             OpenItem::Skill("write notes"),
             OpenItem::Rule("shared-h:你好, it's me"),
+            OpenItem::RuleChange("ab12"),
             OpenItem::Skills,
             OpenItem::Review,
         ] {

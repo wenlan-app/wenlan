@@ -35,17 +35,20 @@ interface RulesSetupSettingsProps {
   readonly onOpenPageId?: (pageId: string) => void;
   /** Rules page: opens Skills, where a skill answer that holds back a rules change waits. */
   readonly onOpenSkills?: () => void;
+  /** Rules page: the waiting change a link from an AI tool opens. */
+  readonly openChange?: string | null;
+  readonly onChangeOpened?: () => void;
 }
 
-export function RulesSetupSettings({ onSkills = false, menuSlot, onOpenPageId, onOpenSkills, skillSearch }: RulesSetupSettingsProps = {}) {
+export function RulesSetupSettings({ onSkills = false, menuSlot, onOpenPageId, onOpenSkills, openChange, onChangeOpened, skillSearch }: RulesSetupSettingsProps = {}) {
   const setup = useRulesSetup();
   const offer = useRulesSetupOffer(!onSkills);
   const status = setup ?? offer;
   return status ? <EnabledRulesSetupSettings status={status} onSkills={onSkills} skillSearch={skillSearch} menuSlot={menuSlot} onOpenPageId={onOpenPageId}
-    onOpenSkills={onOpenSkills} /> : null;
+    onOpenSkills={onOpenSkills} openChange={openChange} onChangeOpened={onChangeOpened} /> : null;
 }
 
-function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, onOpenSkills, skillSearch }: RulesSetupSettingsProps & { readonly status: RulesSetupStatus; readonly onSkills: boolean }) {
+function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, onOpenSkills, openChange, onChangeOpened, skillSearch }: RulesSetupSettingsProps & { readonly status: RulesSetupStatus; readonly onSkills: boolean }) {
   const { t, i18n } = useTranslation();
   const client = useQueryClient();
   // Rules and Skills each hold one list of what waits for the person, with
@@ -237,7 +240,7 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
   const list = <>
     <RulesAppliedLine lines={rulesPage ? reviewData?.applied ?? [] : []} setAside={onSkills ? reviewData?.set_aside ?? [] : []}
       onUndone={() => setUndone((count) => count + 1)} />
-    <RulesNeedYou rows={rows} review={reviewData} focusTool={focusTool} onFocused={focused}
+    <RulesNeedYou rows={rows} review={reviewData} focusTool={focusTool} onFocused={focused} openChange={rulesPage ? openChange : null} onChangeOpened={onChangeOpened}
       onOpenPage={onOpenPageId ?? (() => undefined)} skillTools={skillHold?.tools} clearNote={undone} />
     {rulesPage && <RuleLinesShared lines={reviewData?.shared_lines ?? []} />}
   </>;

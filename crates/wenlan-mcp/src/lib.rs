@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod card_click;
 pub mod client;
 pub mod folder_space;
 pub mod lock_state;

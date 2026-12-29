@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { saveOpenPage } from "./helpers/pageReading";
 import { expect, test } from "@playwright/test";
+import { openPrimaryDestination } from "./helpers/primaryNavigation";
 import { installTauriMock } from "./tauriMock";
 import { box, openCanvas, seedLargeMap } from "./helpers/pageCanvas";
 import { openPageTool } from "./helpers/pageTools";
@@ -159,10 +160,7 @@ for (const theme of THEMES) {
       // Deliberately NOT openCanvas: it waits for the map region, which is the
       // one thing that does not exist while the canvas is still loading.
       await page.goto("/");
-      await page
-        .getByRole("navigation", { name: "Primary navigation" })
-        .getByRole("button", { name: "Pages", exact: true })
-        .click();
+      await openPrimaryDestination(page, "Docs");
       await openWikiNote(page, "Fixture architecture");
       await saveOpenPage(page);
       await openPageTool(page, "Mind map");
@@ -178,10 +176,7 @@ for (const theme of THEMES) {
         failures: [{ command: "get_page_map", message: "daemon unreachable", times: 99 }],
       });
       await page.goto("/");
-      await page
-        .getByRole("navigation", { name: "Primary navigation" })
-        .getByRole("button", { name: "Pages", exact: true })
-        .click();
+      await openPrimaryDestination(page, "Docs");
       await openWikiNote(page, "Fixture architecture");
       await saveOpenPage(page);
       await openPageTool(page, "Mind map");

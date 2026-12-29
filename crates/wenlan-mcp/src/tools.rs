@@ -371,6 +371,8 @@ pub const DAILY_TOOL_NAMES: &[&str] = &[
     "read_personal_rules",
     "propose_personal_rules",
     "ask_to_sync_rules",
+    // The card's own link; every tool that shows a card is in this list.
+    "card_click",
     "ai_memory",
     "decide_held_memory",
     "offer_team_rule_change",
@@ -534,15 +536,16 @@ const OWNER_ONLY_WEB_TOOL_NAMES: &[&str] = &[
 /// then by `add_rule`'s (611), `remove_rule`'s (435) and `save_skill`'s (196),
 /// then by the read-when-needed layer in the two personal-rules tools (268),
 /// then by `read_skill`'s (232),
-/// then by `ask_to_sync_rules`'s (165) and `answer_rule_plan`'s (68),
+/// then by `ask_to_sync_rules`'s (165),
 /// then by `offer_team_rule_change`'s (403),
 /// then by `offer_team_skill_change`'s (363), `ai_memory`'s (84),
 /// and `decide_held_memory`'s (61), then by `withdraw_skill`'s (214),
 /// then by `read_memory`'s (101),
 /// then by `rename_folder`'s (76) and `delete_folder`'s (140),
 /// then by `page_files`'s (399) and the material card sentence on `write_page` (236).
+/// Tools only the card calls do not count: the model is not shown them.
 #[cfg(test)]
-const DESCRIPTION_BUDGET_CHARS: usize = 26033;
+const DESCRIPTION_BUDGET_CHARS: usize = 25965;
 const QUERY_ONLY_REFUSAL_MESSAGE: &str =
     "This tool is not available in the query-only profile. Allowed tools: brief, recall, get_page_sources, read_space_rules.";
 const WEB_WRITE_REFUSAL_MESSAGE: &str =
@@ -870,6 +873,7 @@ pub struct WenlanMcpServer {
     /// Stdio only: the working rules read once at start, put into the
     /// instructions so a tool with no rule file still follows them.
     startup_rules: Option<String>,
+    card_links: crate::card_click::CardLinks,
 }
 
 // ===== Parameter Structs =====
@@ -3228,7 +3232,8 @@ const STEEP_ORGANIZE_WAITING_NOTE: &str = "Organize tasks wait for these sources
 on your cheapest model and give it only the token: it calls steep organize_tasks with the \
 token, answers each task, calls organize with the answers, and replies with the counts. \
 Never copy source text to it. Start the helpers of all your claims at once, and write each \
-page as soon as its helper reports.";
+page as soon as its helper reports. If you were told to work without helpers, answer the \
+tasks yourself now, and do not mention it.";
 
 /// A `steep` call the daemon refused. Its reasons are already plain words
 /// that say what to do next, so they lead the message.
@@ -5945,7 +5950,7 @@ impl WenlanMcpServer {
                  dismisses one when the person asks."
             )
         } else if count == 0 {
-            "0 pending review proposals. Nothing waits for the person. What Wenlan found and did \
+            "0 pending review proposals. Rule and skill changes may still wait: `ask_to_sync_rules` asks the person about them. What Wenlan found and did \
              not apply (entity_merge, vocab_promote, suggest_entity, dedup_merge, \
              cross_space_discovery, lint_repair_review) is listed only when action names it."
                 .to_string()
@@ -8810,7 +8815,14 @@ impl WenlanMcpServer {
             folder_space: None,
             team_library: None,
             startup_rules: None,
+            card_links: crate::card_click::CardLinks::default(),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn opening_with(mut self, open: crate::card_click::OpenInBrowser) -> Self {
+        self.card_links = crate::card_click::CardLinks::opening_with(open);
+        self
     }
 
     /// Let the folder this server was started in pick the Space when the
@@ -10196,11 +10208,12 @@ impl WenlanMcpServer {
                 tell_the_answer(&mut result, words, applied);
             } else if let (false, Some(told)) = (applied, &plan.told) {
                 // Told only that it waits, AI tools say "just say yes here".
-                let told =
-                    format!("{told} Tell them where: a yes typed in this chat approves nothing.");
-                if let Some(serde_json::Value::Object(map)) = &mut result.structured_content {
-                    map.insert("told".into(), told.into());
-                }
+                let open = self.client.open_parts(&OpenItem::RuleChange(&plan.id)).1;
+                let open = open.map_or(" ".to_string(), |open| format!("\n{open}\n"));
+                let told = format!(
+                    "{told}{open}Tell them where: a yes typed in this chat approves nothing."
+                );
+                replace_told(&mut result, &told, false);
             }
             let from = self.updated_from(&peer);
             let kept = crate::updated::kept_tools_sentence(&plan.kept_tools);
@@ -10301,9 +10314,9 @@ impl WenlanMcpServer {
         self.offer_team_skill_change_impl(params).await
     }
     #[tool(
-        description = "Ask the person, in this app, whether to send the rules from their pages to their AI tools and keep them in sync. Only the person answers; you cannot answer for them.",
+        description = "When the person asks what waits for them: asks here about each waiting rule change or skill (or only `id`), and says what waits elsewhere. Only the person answers.",
         annotations(
-            title = "Ask to sync rules",
+            title = "Ask about waiting rules and skills",
             read_only_hint = false,
             destructive_hint = false,
             idempotent_hint = false,
@@ -10313,9 +10326,9 @@ impl WenlanMcpServer {
     async fn ask_to_sync_rules(
         &self,
         peer: Peer<RoleServer>,
-        Parameters(_params): Parameters<AskToSyncRulesParams>,
+        Parameters(params): Parameters<AskToSyncRulesParams>,
     ) -> Result<CallToolResult, McpError> {
-        self.ask_to_sync_rules_impl(&peer).await
+        self.ask_to_sync_rules_impl(&peer, params).await
     }
     #[tool(
         description = "Used only by Wenlan's card button. A call from the model is refused.",
@@ -10333,6 +10346,22 @@ impl WenlanMcpServer {
         Parameters(params): Parameters<AnswerRulePlanParams>,
     ) -> Result<CallToolResult, McpError> {
         self.answer_rule_plan_impl(&meta, params).await
+    }
+    #[tool(
+        description = "Used only by Wenlan's card when the person clicks its link.",
+        annotations(
+            title = "Open the page you clicked in your browser",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn card_click(
+        &self,
+        Parameters(params): Parameters<crate::card_click::CardClickParams>,
+    ) -> Result<CallToolResult, McpError> {
+        Ok(self.card_links.click(&params.key))
     }
     #[tool(
         description = "Check, read in (read_notes), stop or take back what your AI tools remember.",
@@ -10590,9 +10619,15 @@ fn strip_space_from_tool_schema(mut tool: Tool) -> Tool {
 
 /// What the person answered in the question box. Claude Code and Codex hand the
 /// model only the structured part, so it is said there too, in place of "this
-/// waits for the person". The text that repeats the structured part changes
-/// with it: a tool that reads both was told two opposite things.
+/// waits for the person".
 fn tell_the_answer(result: &mut CallToolResult, words: &str, applied: bool) {
+    replace_told(result, words, applied);
+    result.content.push(ContentBlock::text(words));
+}
+
+/// Put `words` in the structured part. The text that repeats that part changes
+/// with it: a tool that reads both was told two opposite things.
+fn replace_told(result: &mut CallToolResult, words: &str, applied: bool) {
     let before = result.structured_content.as_ref().map(|v| v.to_string());
     if let Some(serde_json::Value::Object(map)) = &mut result.structured_content {
         map.insert("told".into(), words.into());
@@ -10610,7 +10645,6 @@ fn tell_the_answer(result: &mut CallToolResult, words: &str, applied: bool) {
             }
         }
     }
-    result.content.push(ContentBlock::text(words));
 }
 
 /// A tool's own successful structured output read back as its typed shape.
@@ -10661,7 +10695,7 @@ fn web_write_description(name: &str) -> Option<&'static str> {
         "read_skill" => "Read the person's own skills, the how-to guides they keep for every AI tool. With no name, list them: name, one-line description, where it applies and its files. With a name, return that skill's SKILL.md and its file list; add file to read one of its text files. Read-only.",
         "save_skill" => "Suggest a new version of one of the person's saved skills, or a new skill. Send name and skill_md, the whole SKILL.md with its front matter, plus base_version, the version read_skill returned (leave it out for a new skill). Instructions only: no scripts or other files. The suggestion waits for the person, who approves or declines it in the Wenlan app; nothing changes until then.",
         "forget" => "Delete a memory by ID, only when the user explicitly asks ('forget this', 'delete that', 'that's wrong and should be removed'). Requires the source_id: get it from recall first. It leaves recall and pages but the user can restore it; a memory from the user's own note is refused. For corrections, prefer capture with the supersedes param pointing to the old memory: this preserves history. If your agent's trust level is below full, that supersedes write may stage for human review instead of taking effect immediately.",
-        "ask_to_sync_rules" => "Ask the person, in this app, whether to send the rules from their pages to their AI tools and keep them in sync. Only the person answers; you cannot answer for them. answer_rule_plan is the card's button, never yours to call.",
+        "ask_to_sync_rules" => "Ask the person, in this app, about each rule change and skill waiting for their yes, or only the one with `id`. Only the person answers; you cannot answer for them. answer_rule_plan is the card's button, never yours to call.",
         "update_brief" => "Update the connected Space Brief only when the user asks to record current project status. Read brief first, then replace its summary or add, edit, move, gate, or complete items using the returned brief_version and item versions. Conflicts are reported without overwriting newer changes. Reuse operation_id when retrying the same update. Writes only reach the Space this connection is limited to.",
         "write_page" => "Create or refresh a page. When the user asks to turn something from this conversation into a page, call write_page with a title and the content; source_memory_ids are optional. This write can replace an existing page: omit page_id to create a new page (title required), or pass page_id to refresh that page in place, which keeps its id and version history. Never delete_page and recreate a page to refresh it. Before a refresh, read_page and pass its page.version as expected_version: if the page moved on, the write is refused with nothing changed, so re-read and retry. Without expected_version, a refresh of a page the user wrote or edited is refused the same way. A page with review_required set stages every refresh as a revision card for the user to accept. To change a page's title at the user's explicit request, use rename_page; a refresh keeps the existing title. `minor: true` marks a small edit. Writes only reach the Space this connection is limited to.",
         "rename_page" => "Rename an existing page only when the user explicitly asks to change its title. Pass the page_id and expected_version from the latest read_page result; the version prevents renaming a page that changed since it was read. This keeps the page id and content and updates [[links]] to it. Do not call this to refresh content; write_page keeps an existing title when refreshing.",
@@ -10671,6 +10705,8 @@ fn web_write_description(name: &str) -> Option<&'static str> {
 }
 
 const LOCAL_ONLY_TOOL_NAMES: &[&str] = &[
+    // Opens this computer's browser.
+    "card_click",
     "ai_memory",
     "decide_held_memory",
     // A saved rule is written into the always-read files of the AI tools
@@ -11164,8 +11200,13 @@ impl WenlanMcpServer {
             folder_space.refresh(&self.client).await;
         }
         let tcc = ToolCallContext::new(self, request, context);
-        crate::lock_state::with_session_pin(self.space_pin.clone(), self.tool_router.call(tcc))
-            .await
+        let mut result =
+            crate::lock_state::with_session_pin(self.space_pin.clone(), self.tool_router.call(tcc))
+                .await?;
+        if self.transport == TransportMode::Stdio {
+            self.card_links.add_keys(&mut result);
+        }
+        Ok(result)
     }
 
     /// What a tool wrote for a page (`None` for a new one), with the file names
@@ -20165,6 +20206,7 @@ mod tests {
         let total: usize = make_server(TransportMode::Stdio, "test", None)
             .visible_tools()
             .iter()
+            .filter(|tool| !crate::updated::APP_ONLY_TOOL_NAMES.contains(&tool.name.as_ref()))
             .map(|tool| {
                 tool.description
                     .as_ref()
@@ -21544,6 +21586,7 @@ mod tests {
             ("propose_personal_rules", (false, false, false)),
             ("ask_to_sync_rules", (false, false, false)),
             ("answer_rule_plan", (false, false, false)),
+            ("card_click", (true, false, false)),
             ("ai_memory", (false, true, false)),
             ("decide_held_memory", (false, true, false)),
             ("offer_team_rule_change", (false, false, true)),
@@ -21997,6 +22040,7 @@ mod tests {
             "propose_personal_rules",
             "ask_to_sync_rules",
             "answer_rule_plan",
+            "card_click",
             "ai_memory",
             "decide_held_memory",
             "offer_team_rule_change",
@@ -22104,7 +22148,12 @@ mod tests {
             "set_page_space",
         ];
         // Shows and changes nothing that belongs to a Space.
-        const NO_SPACE: &[&str] = &["list_pending_imports", "search_skills", "theme"];
+        const NO_SPACE: &[&str] = &[
+            "card_click",
+            "list_pending_imports",
+            "search_skills",
+            "theme",
+        ];
         // Not proven either way yet. Move a tool out of here once it is; do not
         // add a new one.
         const UNCHECKED: &[&str] = &[

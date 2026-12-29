@@ -87,6 +87,7 @@ fn canonical_matrix_freezes_exact_global_and_scoped_keys() {
         (Method::Get, "/api/memory/stats"),
         (Method::Get, "/api/spaces"),
         (Method::Get, "/api/spaces/default"),
+        (Method::Get, "/api/sidebar/order"),
         (Method::Get, "/api/zotero/collections"),
         (Method::Get, "/api/zotero/items"),
         (Method::Get, "/api/zotero/sources/{id}/disconnect-preview"),

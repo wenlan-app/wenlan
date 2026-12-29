@@ -18,7 +18,7 @@ function windowWidth() {
  * not fit side by side. The wiki list lives in the labelled rail. The saved preference is untouched, so
  * the labels return as soon as the space does.
  */
-export function useAutoCompactSidebar(preferences: SidebarPreferences, enabled: boolean) {
+export function useAutoCompactSidebar(preferences: SidebarPreferences, enabled: boolean, listStaysInSidebar = false) {
   const [reports, setReports] = useState<DemandReports>({});
   const demand = useMemo<WorkspaceDemand>(() => ({
     report: (key, kind, width) => setReports((current) => {
@@ -52,7 +52,7 @@ export function useAutoCompactSidebar(preferences: SidebarPreferences, enabled: 
   const fits = labelsWidth + info + READING_LANE_MIN_WIDTH <= width;
   // Folding moves the list out of the sidebar. Where it would then dock as a
   // column beside the note, it takes more than the folded labels gave back.
-  const listDocked = (railWidth: number) => list > 0 && width - railWidth > WIKI_LIST_STACK_MAX_WIDTH;
+  const listDocked = (railWidth: number) => !listStaysInSidebar && list > 0 && width - railWidth > WIKI_LIST_STACK_MAX_WIDTH;
   const foldDocksList = listDocked(ICONS_SIDEBAR_WIDTH);
   const compact = enabled && preferences.visible && preferences.mode === "labels" && !fits && !foldDocksList && keptExpanded !== situation;
   const [settled, setSettled] = useState(compact);
