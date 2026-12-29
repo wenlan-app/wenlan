@@ -551,6 +551,11 @@ pub struct AiToolWaitingPlan {
     /// by display name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped_tools: Vec<String>,
+    /// Other tools that will not get the change: they keep their own version
+    /// of their rule file, or Wenlan no longer writes it. Sent only to a
+    /// caller that asks about long changes; `None` is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_out_tools: Option<Vec<String>>,
     /// The plan's "Also does" lines, as plain text.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub also_does: Vec<String>,
@@ -581,6 +586,18 @@ impl PersonalRulePlanChange {
     /// not show as itself.
     pub fn shown_lines(&self) -> Option<Vec<ShownRuleLine<'_>>> {
         shown_text_lines_impl(&self.before, &self.after, true)
+    }
+
+    /// Whether all this change does is give a read-when-needed rule kept to
+    /// some tools to more of them: every other line of it stays. A question
+    /// can say that whole, also where [`Self::shown_lines`] can't (a list
+    /// right under the `Only:` line).
+    pub fn only_reaches_more_tools(&self) -> bool {
+        let (was, now) = (only_tools(&self.before), only_tools(&self.after));
+        matches!(self.layer, PersonalRuleLayer::ReadWhenNeeded { .. })
+            && !was.is_empty()
+            && (now.is_empty() || now.iter().any(|tool| !was.contains(tool)))
+            && without_only(&self.before) == without_only(&self.after)
     }
 }
 
@@ -944,6 +961,22 @@ pub(crate) fn hidden_char(c: char) -> bool {
         | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xAC00..=0xD7A3
         | 0xFF01..=0xFF60 | 0xFFE0..=0xFFE6 | 0xFFE8..=0xFFEE
         | 0x1F300..=0x1FAFF)
+}
+
+/// The tool ids on a read-when-needed rule's `Only:` line, its second line.
+/// Empty when the rule is for every tool.
+pub fn only_tools(document: &str) -> Vec<&str> {
+    let line = document.lines().nth(1).unwrap_or_default();
+    let ids = line.strip_prefix("Only:").unwrap_or_default().split(',');
+    ids.map(str::trim).filter(|id| !id.is_empty()).collect()
+}
+
+/// The rule's document with its `Only:` line left out.
+fn without_only(document: &str) -> Vec<&str> {
+    let limited = !only_tools(document).is_empty();
+    let lines = document.split('\n').enumerate();
+    let kept = lines.filter(|(nth, _)| !(limited && *nth == 1));
+    kept.map(|(_, line)| line).collect()
 }
 
 /// Each line of a rules text that is not blank or a heading, with where it
@@ -1626,6 +1659,40 @@ mod shown_lines_tests {
         )
         .is_none());
         assert!(try_shown("- a\n", "- a\n- b  \n").is_none());
+    }
+
+    #[test]
+    fn ux_chat_19_only_who_a_rule_is_for_changes() {
+        let before = "When: deploying.\nOnly: codexcli\n\n- Ask first.\n";
+        let only = |after: &str| {
+            PersonalRulePlanChange {
+                layer: PersonalRuleLayer::ReadWhenNeeded {
+                    name: "deploys".into(),
+                },
+                before: before.into(),
+                after: after.into(),
+                diff: String::new(),
+                affected_tools: Vec::new(),
+            }
+            .only_reaches_more_tools()
+        };
+        assert!(only("When: deploying.\n\n- Ask first.\n"));
+        assert!(only(&before.replace("codexcli", "codexcli, claudecode")));
+        assert!(only(&before.replace("codexcli", "claudecode")));
+        for more in [
+            before.to_string(),
+            String::new(),
+            before.replace("Only: codexcli", "This one is for Codex."),
+            before.replace("Only: codexcli\n\n", "\nOnly: codexcli\n"),
+            before
+                .replace("Only: codexcli\n", "")
+                .replace("first", "last"),
+            before
+                .replace("Only: codexcli\n", "")
+                .replace("deploying", "always"),
+        ] {
+            assert!(!only(&more), "{more}");
+        }
     }
 
     #[test]

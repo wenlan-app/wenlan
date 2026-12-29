@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, type Locator, type Page } from "@playwright/test";
+import { openPrimaryDestination } from "./primaryNavigation";
 import { openPageTool } from "./pageTools";
 import { openWikiNote } from "./wikiWorkspace";
 
 /** Open the "Fixture architecture" page and its mind map pane. */
 export async function openCanvas(page: Page): Promise<void> {
   await page.goto("/");
-  await page
-    .getByRole("navigation", { name: "Primary navigation" })
-    .getByRole("button", { name: "Pages", exact: true })
-    .click();
+  await openPrimaryDestination(page, "Docs");
   await openWikiNote(page, "Fixture architecture");
   await expect(page.getByRole("textbox", { name: "Page editor", exact: true })).toBeVisible();
   await openPageTool(page, "Mind map");

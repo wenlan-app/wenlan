@@ -92,7 +92,7 @@ test("closing a pending destination does not reopen it after the current save fi
 });
 
 
-test("Docs keeps its folder tree beside the start and the page, and Home has none (UX-FIND-4)",async({page})=>{
+test("the list of pages stays in the sidebar, beside every page and the start (UX-FIND-4)",async({page})=>{
  await page.setViewportSize({width:1280,height:900});
  const errors=collectBrowserErrors(page);
  const runtime=await installTauriMock(page,{locale:"en",rawActions:[],fixture:createReviewDecisionFixture("wiki-folders"),localStorage:{"wenlan-wiki-view-mode":"cards"}});
@@ -101,24 +101,23 @@ test("Docs keeps its folder tree beside the start and the page, and Home has non
  await expect(tree.getByRole("button",{name:"Work",exact:true})).toBeVisible();
  await expect(reading.getByRole("table")).toHaveCount(0);
  await expect(reading.locator(".asset-card, .wiki-folder-lenses")).toHaveCount(0);
- // Docs shows its folder tree beside the page, as in Obsidian.
- const directory=page.locator(".wiki-workspace .wiki-workspace-directory");
+ // One sidebar holds the folders; no second column stands beside the page.
+ await expect(page.locator(".wiki-workspace .wiki-workspace-directory")).toHaveCount(0);
+ const directory=page.locator(".notes-workspace-sidebar .wiki-sidebar-directory");
  await expect(directory).toBeVisible();await expect(directory.getByText("Work",{exact:true})).toBeVisible();
  await tree.getByRole("button",{name:"Work",exact:true}).click();
  await expect(tree.getByRole("button",{name:"Open Fixture architecture",exact:true})).toBeVisible();
- // The left side itself never lists pages.
- await expect(page.locator(".notes-rail-nav")).not.toContainText("Fixture architecture");await expect(reading.getByTestId("wiki-new-pages")).toHaveCount(0);
  expect(runtime.calls().filter(c=>c.command==="get_page_explicit_browse")).toHaveLength(0);
  await tree.getByRole("button",{name:"Open Fixture architecture",exact:true}).click();
  await expect(reading.locator(".page-detail")).toBeVisible();
  await expect(page.getByRole("tab",{name:"Fixture architecture",exact:true})).toHaveAttribute("aria-selected","true");
  await expect(directory).toBeVisible();
  await page.getByRole("button",{name:"Close Fixture architecture",exact:true}).click();
- // Closing the last page goes Home: recent pages, and no directory beside them.
+ // Closing the last page goes Home: recent pages, with the list still in the sidebar.
  await expect(reading.getByRole("heading",{name:"Open a page",exact:true})).toBeVisible();
  await expect(reading.getByRole("table")).toHaveCount(0);
  await expect(reading.locator(".asset-card, .wiki-folder-lenses")).toHaveCount(0);
- await expect(page.locator(".wiki-workspace .wiki-workspace-directory")).toBeHidden();
+ await expect(directory).toBeVisible();
  await expect(reading.getByText("Fixture architecture",{exact:true})).toHaveCount(1);await expect(reading.getByTestId("wiki-new-pages").getByText("Fixture architecture",{exact:true})).toBeVisible();
  await expect(page.locator(".note-tab-create")).toBeVisible();
  await expect(page.locator(".note-tab-create")).toBeFocused();

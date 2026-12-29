@@ -85,11 +85,11 @@ test("renders the Planet Space mark across light, dark, mobile, focus, and physi
       "M18.816 13.58c2.292 2.138 3.546 4 3.092 4.9c-.745 1.46 -5.783 -.259 -11.255 -3.838c-5.47 -3.579 -9.304 -7.664 -8.56 -9.123c.464 -.91 2.926 -.444 5.803 .805",
       "M5 12a7 7 0 1 0 14 0a7 7 0 1 0 -14 0",
     ],
-    strokeWidth: "1.4px",
+    strokeWidth: "1.3px",
     tertiaryToken: "#5D687A",
     viewBox: "0 0 24 24",
   });
-  expect(lightDefault.box).toMatchObject({ height: 21, width: 21 });
+  expect(lightDefault.box).toMatchObject({ height: 18, width: 18 });
   screenshots.push(await capture(page, "space-mark-wiki-default-light-1280x900"));
 
   await defaultButton.click();
@@ -111,7 +111,7 @@ test("renders the Planet Space mark across light, dark, mobile, focus, and physi
 
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
-  await openPrimaryDestination(page, "Docs");
+  await openPrimaryDestination(page, "Activity");
   const darkDefault = await markState(spacesButton(page).locator(markSelector));
   expect(darkDefault).toMatchObject({
     color: "rgb(201, 200, 209)",
@@ -163,17 +163,17 @@ test("renders the Planet Space mark across light, dark, mobile, focus, and physi
   const dpr2DefaultMark = spacesButton(dpr2Page).locator(markSelector);
   const dpr2DefaultPath = path.join(evidenceDir, "space-mark-default-light-dpr2.png");
   await dpr2DefaultMark.screenshot({ path: dpr2DefaultPath });
-  expect((await pngDimensions(dpr2DefaultPath)).width).toBe(44);
+  expect((await pngDimensions(dpr2DefaultPath)).width).toBe(36);
   screenshots.push(dpr2DefaultPath);
   await spacesButton(dpr2Page).click();
   const dpr2SelectedMark = spacesButton(dpr2Page).locator(markSelector);
   const dpr2SelectedPath = path.join(evidenceDir, "space-mark-selected-light-dpr2.png");
   await dpr2SelectedMark.screenshot({ path: dpr2SelectedPath });
-  expect((await pngDimensions(dpr2SelectedPath)).width).toBe(44);
+  expect((await pngDimensions(dpr2SelectedPath)).width).toBe(36);
   screenshots.push(dpr2SelectedPath);
   expect(await markState(dpr2SelectedMark)).toMatchObject({
     ariaHidden: "true",
-    box: { height: 21, width: 21 },
+    box: { height: 18, width: 18 },
     color: "rgb(26, 26, 46)",
     viewBox: "0 0 24 24",
   });

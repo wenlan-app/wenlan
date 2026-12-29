@@ -254,6 +254,9 @@ pub fn machine_write_requires_review(
     }
     match writer {
         Writer::Agent(_) | Writer::Pipeline(PipelineStage::LinkRename) if version_checked => false,
+        // So does what a changed source adds to an outdated page: computed from
+        // the exact version, and every sentence it had stays.
+        Writer::Pipeline(PipelineStage::PageGrowth) if version_checked => false,
         // A page following a source that changed is not held back as a whole
         // because the person edited it: the AI's own sentences change in
         // place and the sentence gate keeps the person's, proposing on them

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { test, expect, type Page, type Locator } from "@playwright/test";
+import { openPrimaryDestination } from "./helpers/primaryNavigation";
 import { installTauriMock, collectBrowserErrors } from "./tauriMock";
 import { createReviewDecisionFixture } from "./fixtures/reviewDecisions";
 import { openWikiNote } from "./helpers/wikiWorkspace";
@@ -138,7 +139,7 @@ test("empty search offers actual recently opened pages and Spaces, and clearing 
  await start(page);await emitSearch(page);await expect(dialog(page).getByText("Recently opened",{exact:true})).toHaveCount(0);await page.keyboard.press("Escape");
  await openWikiNote(page,"Fixture architecture");
  await expect.poll(()=>page.evaluate(()=>JSON.parse(localStorage.getItem('wenlan:recent-pages:v1')??'{"entries":[]}').entries.length)).toBe(1);
- await page.getByRole('navigation',{name:'Primary navigation'}).getByRole('button',{name:/^(All Spaces|More \(\d+\))$/}).click();
+ await openPrimaryDestination(page, "Spaces");
  await page.getByRole('button',{name:'Open Research',exact:true}).click();
  await expect(page.getByRole('heading',{name:'Research',exact:true})).toBeVisible();
  await emitSearch(page);await expect(dialog(page).getByText("Recently opened",{exact:true})).toBeVisible();

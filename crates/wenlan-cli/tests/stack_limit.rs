@@ -40,3 +40,22 @@ fn version_runs_with_a_small_main_thread_stack() {
     );
     assert!(String::from_utf8_lossy(&output.stdout).contains(env!("CARGO_PKG_VERSION")));
 }
+
+/// The Mac tests run on another machine than the build, so a test that starts
+/// `wenlan` from its build path passes on Linux and fails only there.
+#[test]
+fn tests_find_the_program_at_run_time() {
+    let root = std::env::var("CARGO_MANIFEST_DIR").expect("run by cargo");
+    let fixed_path = concat!("env!(\"CARGO_BIN", "_EXE_");
+    for entry in std::fs::read_dir(std::path::Path::new(&root).join("tests")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|ext| ext == "rs") {
+            let source = std::fs::read_to_string(&path).unwrap();
+            assert!(
+                !source.contains(fixed_path) || source.contains("NEXTEST_BIN_EXE_wenlan\""),
+                "{} starts wenlan from its build path; use assert_cmd's cargo_bin",
+                path.display()
+            );
+        }
+    }
+}

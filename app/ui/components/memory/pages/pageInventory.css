@@ -189,6 +189,7 @@
 
 /* Where a dragged page would land: a folder's row, or the top level. */
 .notes-inventory-collection-row[data-drop="true"],
+.notes-inventory-panel--sidebar [data-top-level][data-drop="true"],
 .notes-inventory-panel--file-tree .notes-list-scroll[data-drop="true"] { background: var(--mem-indigo-bg); outline: 1px solid var(--mem-accent-page); outline-offset: -1px; border-radius: var(--mem-r-8); }
 
 /* A folder's name while it is typed: the row keeps its height and place. */
@@ -224,3 +225,35 @@
   .notes-inventory-panel--file-tree .notes-inventory-folder-action { height: 30px; }
   .notes-inventory-panel--file-tree .notes-inventory-collection-row:not(:hover, :focus-within) .notes-inventory-folder-action { flex-basis: 1px; width: 1px; overflow: hidden; }
 }
+
+/* In the sidebar a row's plus and "…" sit at its end, so the row, not the
+   name's button, is what lights up. */
+.notes-inventory-panel--sidebar [data-page-id] { display: flex; align-items: center; border-radius: var(--mem-r-8); }
+.notes-inventory-panel--sidebar [data-page-id]:is(:hover, :has(:focus-visible), :has(> [data-active="true"])) { background: var(--mem-hover); color: var(--mem-text); }
+.notes-inventory-panel--sidebar [data-page-id] > .notes-inventory-page { flex: 1; background: transparent; }
+.notes-inventory-panel--sidebar .notes-inventory-page { padding-inline: 8px; border-radius: var(--mem-r-8); }
+.notes-inventory-panel--sidebar .notes-inventory-pages { margin-left: 32px; }
+.notes-inventory-panel--sidebar .notes-inventory-root-pages .notes-inventory-page,
+.notes-inventory-panel--sidebar .notes-inventory-more { padding-left: 26px; }
+.notes-inventory-panel--sidebar .notes-inventory-collections { margin-top: 0; }
+.notes-inventory-panel--sidebar .notes-inventory-folder-action { flex: 0 0 24px; width: 24px; }
+.notes-inventory-panel--sidebar .notes-inventory-folder-action:last-child { margin-right: 4px; }
+.notes-inventory-panel--sidebar [data-page-id]:is(:hover, :has(:focus-visible)) .notes-inventory-folder-action { opacity: 1; }
+.notes-inventory-panel--sidebar .notes-inventory-collection-row[data-active="true"] { background: var(--mem-hover); }
+/* A row clicked with the mouse is not left lit; one reached by keyboard is. */
+.notes-inventory-panel--sidebar .notes-inventory-collection-row:focus-within:not(:hover, :has(:focus-visible), [data-active="true"]) { background: transparent; }
+.notes-inventory-panel--sidebar .notes-inventory-collection-row:focus-within:not(:hover, :has(:focus-visible), [data-active="true"]) > button { color: var(--mem-text-secondary); }
+.notes-inventory-panel--sidebar :is(.notes-inventory-scope, .notes-inventory-page) > svg { width: 18px; height: 18px; }
+.notes-inventory-panel--sidebar svg[data-space-mark] :is(path, circle) { stroke-width: 1.3px; vector-effect: non-scaling-stroke; }
+@media (pointer: fine) {
+  .notes-inventory-panel--sidebar [data-page-id]:not(:hover, :has(:focus-visible)) > .notes-inventory-folder-action,
+  .notes-inventory-panel--sidebar .notes-inventory-collection-row:not(:hover, :has(:focus-visible)) .notes-inventory-folder-action { flex-basis: 0; width: 0; margin: 0; overflow: hidden; }
+}
+/* Where a dragged Space or folder would land: a line between two rows, or More. */
+.notes-inventory-panel--sidebar [data-row] { position: relative; }
+.notes-inventory-panel--sidebar [data-dragging="true"] > .notes-inventory-collection-row { opacity: .45; }
+.notes-inventory-panel--sidebar [data-drop-line]::after { position: absolute; right: 0; left: 0; height: 2px; background: var(--mem-accent-page); content: ""; pointer-events: none; }
+.notes-inventory-panel--sidebar [data-drop-line="before"]::after { top: -1px; }
+.notes-inventory-panel--sidebar [data-drop-line="after"]::after { bottom: -1px; }
+.notes-inventory-panel--sidebar [data-sidebar-more][data-drop="true"] > .notes-inventory-more { outline: 1px solid var(--mem-accent-page); outline-offset: -1px; background: var(--mem-indigo-bg); }
+.notes-inventory-panel--sidebar [data-sidebar-more] .skills-list-search { margin: 4px 0; }

@@ -11,6 +11,8 @@ TMP_ROOT=$(mktemp -d)
 # The product check refuses a home reached through a link, and macOS's temp folder is one.
 TMP_ROOT=$(cd "$TMP_ROOT" && pwd -P)
 trap 'chmod -R u+rwX "$TMP_ROOT" 2>/dev/null; rm -rf "$TMP_ROOT"' EXIT
+# Without this, a command that fails outside a check ends the run with no message.
+trap 'echo "STOPPED at line $LINENO: $BASH_COMMAND" >&2' ERR
 
 VERSION=0.22.10
 STABLE_EXE=/Applications/Wenlan.app/Contents/MacOS/wenlan-server
@@ -869,6 +871,31 @@ check "the release check tries the last release, then main's build against it" \
    && ! head -1 "$log" | grep -q -- --publish \
    && tail -1 "$log" | grep -Eq -- "--bin $(dev "$root")/builds/[0-9a-f]+ .*--publish --sha .* --since v0.0.9 $root/state/results\\.[^ ]+ " \
    && grep -q "nothing worse since v0.0.9" <<<"$got"'
+# The last release can't open a library in a newer format: then both builds are also tried on
+# the newest backup it can open, and the result is told where to find that.
+library() { mkdir -p "$1/memorydb" && python3 -c 'import sys; open(sys.argv[1], "wb").write(bytes(60) + int(sys.argv[2]).to_bytes(4, "big"))' "$1/memorydb/origin_memory.db" "$2"; }
+cp "$src/scripts/product-check.sh" "$root/state/plain-check.sh"
+echo 'case "$*" in *"--data"*) touch "$out/your-setup.json" ;; esac' >>"$src/scripts/product-check.sh"
+backups="$(dev "$root")/backups"
+library "$root/home/Library/Application Support/wenlan" 178
+library "$backups/20260101-000000-1/data" 176; library "$backups/20260102-000000-1/data" 177
+library "$backups/20260103-000000-1/data" 178
+rm -f "$log"; run "$root" release-check >/dev/null 2>&1 || true
+check "a release that cannot open today's library is compared on one it can" \
+  '[ "$(wc -l <"$log")" -eq 4 ] && [ "$(grep -c -- "--your-setup --data .*/20260102-000000-1/data --bin" "$log")" -eq 2 ] \
+   && sed -n 2p "$log" | grep -q -- "--bin .*/last$" && sed -n 3p "$log" | grep -Eq -- "/builds/[0-9a-f]+$" \
+   && ! sed -n 2,3p "$log" | grep -q -- --publish \
+   && tail -1 "$log" | grep -Eq -- "--since .* --same-library $root/state/results\\.[^ ]+ $root/state/results\\.[^ ]+$"'
+sed -i.bak 's/"--data"\*)/"--data"*last)/' "$src/scripts/product-check.sh"
+rm -f "$log"; run "$root" release-check >/dev/null 2>&1 || true
+check "main's build giving no result on it is told, not left out" \
+  'tail -1 "$log" | grep -Eq -- "--same-library $root/state/results\\.[^ ]+ .*/no-result$"'
+rm -rf "${backups:?}"/2026010[12]-000000-1
+rm -f "$log"; got="$(run "$root" release-check 2>&1)" || true
+check "with no such backup it says so and goes by earlier nights" \
+  '[ "$(wc -l <"$log")" -eq 2 ] && ! grep -q -- --same-library "$log" && grep -q "comparing with earlier nights" <<<"$got"'
+rm -rf "$backups/20260103-000000-1" "$root/home/Library/Application Support/wenlan/memorydb/origin_memory.db"
+mv "$root/state/plain-check.sh" "$src/scripts/product-check.sh"
 # The nightly check does the same, so a release of last night's build needs no check of its own.
 rm -rf "$log" "$(dev "$root")/product-check"
 NIGHTLY_HOUR=03 run "$root" nightly >/dev/null 2>&1 || true

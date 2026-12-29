@@ -18,6 +18,23 @@ function arg(name) {
   return i > 0 ? process.argv[i + 1] : undefined;
 }
 
+// What a line on a screen says about it: "waiting" while it is still loading, "failed" when
+// the screen could not be shown, null for anything else. `own` is a line only Wenlan writes (a
+// status or an alert); any other may be the person's own text, which can say anything.
+function says(text, own) {
+  if (/^(Loading|Laying out|Opening)\b[^\n]{0,60}(…|\.\.\.)$/.test(text)) return "waiting";
+  if (/^Wenlan is (still )?busy\. /.test(text)) return "waiting";
+  if (!own) return null;
+  if (/^Loading\b[^\n]{0,60}$/.test(text) || /^(Checking|Reading)\b[^\n]{0,60}…$/.test(text)) return "waiting";
+  return /^(Couldn['’]t|Could not) (load|open|read|check)\b/.test(text)
+    || /^(\w+ )?\w+ could(n['’]t| not) be loaded\b/.test(text) ? "failed" : null;
+}
+// For product_check.test.py: one JSON list of [line, own] in, what each says out.
+if (process.argv.includes("--says")) {
+  process.stdout.write(JSON.stringify(JSON.parse(arg("--says")).map(([line, own]) => says(line, own))) + "\n");
+  process.exit(0);
+}
+
 let chromium;
 try {
   // Playwright lives in the checkout's node_modules (the working folder), not
@@ -55,64 +72,108 @@ async function look(page) {
 }
 
 // Waits until the main area is no longer loading or busy for a moment, and throws if that
-// never comes: a screen still loading was not looked at. Skills can load with no line that
-// says so, so it also needs a tile or a line in their place. All waits share ten minutes, and
-// a screen that ran out once gets a short wait, so a slow library cannot use up the night.
+// never comes: a screen still loading was not looked at. Returns whether it then says that
+// something couldn't be shown; only the walk that judges that screen fails on it (`mustShow`).
+// Skills can load with no line that says so, so it also needs a tile or a line in their place.
+// All waits share ten minutes, and a screen that ran out once gets a short wait, so a slow
+// library cannot use up the night.
 const stuck = new Set();
+// Requests with no answer yet. A part of a screen can stay out until its answer is there, and
+// "networkidle" is over after the first page load: it does not wait for a screen opened later.
+const unanswered = new Set();
+function follow(page) {
+  page.on("request", (r) => {
+    // A reload drops what the old page asked for, and nothing says so.
+    if (r.isNavigationRequest() && r.frame() === page.mainFrame()) unanswered.clear();
+    unanswered.add(r);
+  });
+  for (const end of ["requestfinished", "requestfailed"]) page.on(end, (r) => unanswered.delete(r));
+}
+// Screens whose requests were waited for. Later visits show what is kept and only refresh it.
+const visited = new Set();
 let patience = 600000;
 async function settled(page, what) {
   const start = Date.now();
   const most = stuck.has(what) || patience <= 0 ? 3000 : 60000;
+  let failed;
   for (let calm = 0; calm < 3;) {
     if (Date.now() - start > most) {
       stuck.add(what);
+      visited.add(what);
       patience -= Date.now() - start;
       throw new Error("still loading");
     }
     await page.waitForTimeout(200);
-    const waiting = await page.evaluate((skills) => {
+    const seen = await page.evaluate((skills) => {
       const main = document.querySelector("main") || document.body;
-      if (main.querySelector(".section-list[aria-busy=true]")) return true;
-      if (skills && !main.querySelector("li.skills-list-tile, button[aria-label^='Open '], .bundled-skill, .section-list-state")
-        && !/No skills yet/.test(main.innerText || "")) return true;
-      return [...main.querySelectorAll("[role=status], p, span, .spaces-state, .atlas-laying-out")].some((e) => {
-        if (!e.getClientRects().length || e.closest("button, h1, h2, h3, .content-renderer")) return false;
-        const text = (e.innerText || "").trim();
-        return /^(Loading|Laying out|Opening)\b[^\n]{0,60}(…|\.\.\.)$/.test(text) || /^Wenlan is (still )?busy\. /.test(text)
-          || (e.matches("[role=status], .spaces-state") && /^Loading\b[^\n]{0,60}$/.test(text));
-      });
+      const busy = !!main.querySelector(".section-list[aria-busy=true]")
+        || (skills && !main.querySelector("li.skills-list-tile, button[aria-label^='Open '], .bundled-skill, .section-list-state")
+          && !/No skills yet/.test(main.innerText || ""));
+      const lines = [...main.querySelectorAll("[role=status], [role=alert], p, span, .spaces-state, .atlas-laying-out")]
+        .filter((e) => e.getClientRects().length && !e.closest("button, h1, h2, h3, .content-renderer, .rules-store-body"))
+        .map((e) => ({ text: (e.innerText || "").trim(), own: e.matches("[role=status], [role=alert], .spaces-state") }));
+      return { busy, lines };
     }, what === "Skills");
+    const waiting = (unanswered.size > 0 && !visited.has(what)) || seen.busy || seen.lines.some((l) => says(l.text, l.own) === "waiting");
+    failed = seen.lines.some((l) => says(l.text, l.own) === "failed");
     calm = waiting ? 0 : calm + 1;
   }
   patience -= Date.now() - start;
+  visited.add(what);
+  return failed;
+}
+function mustShow(failed) {
+  if (failed) throw new Error("the screen says something couldn't be shown");
+}
+
+// The one list of Spaces, folders and pages stands in the sidebar; its last row, More, opens
+// in place and holds the filter, the pages in no row and All Spaces (UX-FIND-4). It is there
+// only once the pages are read, not while loading or after an error.
+async function openMore(page) {
+  const more = page.locator("nav .notes-inventory-more");
+  await more.waitFor({ timeout: 20000 });
+  if (await more.getAttribute("aria-expanded") !== "true") await more.click({ timeout: 20000 });
+  const held = page.locator("nav [data-sidebar-more]");
+  const filter = held.locator("input");
+  // A page that failed to open can leave its title in the filter, which hides All Spaces.
+  if (await filter.count()) await filter.fill("", { timeout: 20000 });
+  await held.getByRole("button", { name: "All Spaces", exact: true }).waitFor({ timeout: 20000 });
+  return held;
+}
+
+// Opens a page from the sidebar by its title, wherever it lies, through the filter.
+async function openPage(page, title) {
+  const more = await openMore(page);
+  const filter = more.locator("input");
+  await filter.fill(title, { timeout: 20000 });
+  await more.getByText(title, { exact: true }).first().click({ timeout: 20000 });
+  await page.getByRole("heading", { name: title, exact: true }).first().waitFor({ timeout: 20000 });
+  await filter.fill("");
 }
 
 // Opens a screen from the sidebar and waits until it is really there: its row is
 // the current one, the network is quiet and the main area shows text. Throws if
-// not. Plugins and Connectors are tabs beside Skills, Spaces is the last row
-// under the Spaces, and Graph opens from the top of the folder tree (UX-FIND-4).
+// not. Plugins and Connectors are tabs beside Skills, All Spaces is the last row
+// under More, and Graph opens from the heading Pages, which is no screen of its own.
 async function nav(page, label) {
   const tab = ["Plugins", "Skills", "Connectors"].includes(label);
-  const row = label === "Spaces" ? page.locator("nav .notes-new-sidebar-space-list button").last()
-    : page.locator("nav").getByRole("button", { name: tab ? "Skills" : label === "Graph" ? "Pages" : label, exact: true }).first();
-  await row.click({ timeout: 20000 });
-  if (label === "Pages" || label === "Graph") {
-    // Pages opens the page read last, whose own Recent row is then the current one: look for the folder tree.
-    // Its list is there only once the pages are read, not while loading or after an error.
-    await page.locator(".wiki-workspace-directory ul").first().waitFor({ state: "attached", timeout: 20000 });
-  } else {
-    await row.and(page.locator("[aria-current=page]")).waitFor({ timeout: 20000 });
-  }
-  if (label === "Graph") {
-    await page.locator("main").getByRole("button", { name: "Graph", exact: true }).first().click({ timeout: 20000 });
+  if (label === "Pages") {
+    await openMore(page);
+  } else if (label === "Graph") {
+    await page.locator("nav .wiki-workspace-graph").click({ timeout: 20000 });
     // The drawn map: loading, empty and error screens carry the same test id without this class.
     await page.locator(".atlas-canvas[data-testid=atlas-view]").waitFor({ timeout: 20000 });
+  } else {
+    const row = label === "Spaces" ? (await openMore(page)).getByRole("button", { name: "All Spaces", exact: true })
+      : page.locator("nav").getByRole("button", { name: tab ? "Skills" : label, exact: true }).first();
+    await row.click({ timeout: 20000 });
+    await row.and(page.locator("[aria-current=page]")).waitFor({ timeout: 20000 });
   }
   if (tab) await page.getByRole("tab", { name: label, exact: true }).click({ timeout: 20000 });
   await page.waitForLoadState("networkidle", { timeout: 20000 }).catch(() => {});
   await page.waitForFunction(() => ((document.querySelector("main") || document.body).innerText || "").trim().length > 0,
     null, { timeout: 20000 });
-  await settled(page, label);
+  return settled(page, label);
 }
 
 // Errors never carry the one-time pass.
@@ -156,13 +217,17 @@ function anotherBrowser() {
   const out = { screens: [], skills: null, recent: null };
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    follow(page);
     await page.goto(url);
     await page.waitForLoadState("networkidle", { timeout: 30000 }).catch(() => {});
     const shot = async (n) => shots && page.screenshot({ path: path.join(shots, n + ".png") });
     for (const screen of ["Activity", "Pages", "Rules", "Skills", "Plugins", "Connectors", "Spaces", "Graph"]) {
       try {
-        await nav(page, screen);
+        const failed = await nav(page, screen);
         await shot(screen.toLowerCase());
+        // Pages opens in the sidebar and leaves the main area as it was: looked at already.
+        if (screen === "Pages") continue;
+        mustShow(failed);
         out.screens.push(Object.assign({ name: screen }, await look(page)));
       } catch (e) {
         out.screens.push({ name: screen, error: clean(e) });
@@ -190,8 +255,9 @@ function anotherBrowser() {
           await page.waitForLoadState("networkidle", { timeout: 20000 }).catch(() => {});
           // A team skill's tile reads "Open <name>, <team>"; its screen's heading is the name.
           await page.getByRole("heading", { name: s.split(", ")[0], exact: true }).first().waitFor({ timeout: 20000 });
-          await settled(page, "a skill");
+          const failed = await settled(page, "a skill");
           await shot("skill-" + s.replace(/[^a-z0-9-]/gi, "_"));
+          mustShow(failed);
           out.screens.push(Object.assign({ name: "skill " + s }, await look(page)));
           out.skills.walked += 1;
         } catch (e) {
@@ -214,22 +280,25 @@ function anotherBrowser() {
     } catch (e) {
       out.skills = { error: clean(e) };
     }
-    // Recent holds the last three pages opened (UX-FIND-4).
+    // Recent holds the last three pages opened (UX-FIND-4), without those still open in a tab.
     if (pages.length) {
       try {
         for (const t of pages) {
-          await nav(page, "Pages");
-          await page.getByText(t, { exact: true }).first().click({ timeout: 20000 });
-          await page.getByRole("heading", { name: t, exact: true }).first().waitFor({ timeout: 20000 });
-          await settled(page, "a page");
+          await openPage(page, t);
+          mustShow(await settled(page, "a page"));
         }
         await shot("recent");
         const listed = await page.evaluate(() => {
           const g = document.querySelector("[role=group].notes-recent-pages");
-          return g ? [...g.querySelectorAll("button")].map((b) => b.getAttribute("aria-label") || "") : null;
+          return g ? [...g.querySelectorAll(".notes-recent-page")].map((b) => b.getAttribute("aria-label") || "") : null;
         });
+        const closed = [];
+        for (const t of pages) {
+          if (!await page.getByRole("button", { name: "Close " + t, exact: true }).count()) closed.push(t);
+        }
+        if (closed.length < 3) throw new Error("fewer than three opened pages were closed again");
         out.recent = listed === null ? { found: false } :
-          { found: true, opened: pages.length, rows: listed.length, shown: pages.slice(-3).filter((t) => listed.includes(t)).length };
+          { found: true, opened: closed.length, rows: listed.length, shown: closed.slice(-3).filter((t) => listed.includes(t)).length };
       } catch (e) {
         out.recent = { error: clean(e) };
       }
@@ -308,10 +377,7 @@ function anotherBrowser() {
       }
     };
     if (pages.length) {
-      await reopened("a doc", async () => {
-        await nav(page, "Pages");
-        await page.getByText(pages[0], { exact: true }).first().click({ timeout: 20000 });
-      }, pages[0]);
+      await reopened("a doc", () => openPage(page, pages[0]), pages[0]);
     }
     // A registered Space (named by the CLI), so a suggested one is never opened.
     const spaces = (arg("--spaces") || "").split("\n").filter(Boolean);
@@ -375,7 +441,7 @@ function anotherBrowser() {
         icons.push({ name, size });
       }
       await page.evaluate(() => { document.documentElement.style.zoom = ""; });
-      const rows = await page.evaluate(() => [...document.querySelectorAll("[role=group].notes-recent-pages button")].map((b) => {
+      const rows = await page.evaluate(() => [...document.querySelectorAll(".notes-recent-pages .notes-recent-page")].map((b) => {
         const title = b.getAttribute("aria-label") || "";
         const text = b.innerText.trim();
         return { title, extra: text !== title ? text.replace(title, "").trim() : "" };
