@@ -23,6 +23,7 @@ import { SHARES_KEY, cloudName, shortFolder, useShares } from "../../sharing/sha
 import { SettingsGroup } from "../SettingsView";
 import { Button, SettingRow } from "../primitives";
 import { pickFolder } from "../../../../lib/pickFolder";
+import { useSyncSectionName } from "./accountQueries";
 import { isWebBuild } from "../../../../web/runtime";
 import "../../sharing/sharing.css";
 import "./librarySync.css";
@@ -48,6 +49,7 @@ function syncLine(share: SharedStatus, t: TFunction, locale: string): string {
   if (!last) return t("sharing.syncing");
   if (last.paused) return t("sharing.paused");
   if (last.counts.skipped > 0) return t("sharing.waiting", { count: last.counts.skipped });
+  if (last.counts.waiting) return `${cloudLabel} · ${t("sharing.syncing")}`;
   const when = relativeMs(Date.parse(last.at), locale);
   return `${cloudLabel} · ${t("librarySync.synced", { when })}`;
 }
@@ -153,6 +155,7 @@ function readNextDone(folder: string): boolean {
  *  the person closes the row). */
 function NextSteps({ share, t }: { readonly share: SharedStatus; readonly t: TFunction }) {
   const [doneFor, setDoneFor] = useState<string | null>(null);
+  const section = useSyncSectionName();
   const done = doneFor === share.folder || readNextDone(share.folder);
   const [howTo, setHowTo] = useState(false);
   if (done) return null;
@@ -176,7 +179,7 @@ function NextSteps({ share, t }: { readonly share: SharedStatus; readonly t: TFu
             <li>
               <span className="library-sync-dot" data-done={Boolean(other)} aria-hidden="true" />
               <span className="library-sync-who">{t("librarySync.nextOther")}</span>
-              <span>{other ? t("librarySync.nextOtherDone", { name: other.name }) : t("librarySync.nextOtherTodo")}</span>
+              <span>{other ? t("librarySync.nextOtherDone", { name: other.name }) : t("librarySync.nextOtherTodo", { section })}</span>
             </li>
             <li>
               <span className="library-sync-dot" aria-hidden="true" />

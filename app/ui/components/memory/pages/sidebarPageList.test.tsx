@@ -55,6 +55,18 @@ describe("the sidebar's list of Spaces, folders and pages (UX-FIND-4)", () => {
     expect(screen.queryByRole("button", { name: "Expand Empty" })).toBeNull();
   });
 
+  it("ux_you_4 puts About you first in the person's own list, and nowhere on a team's side", async () => {
+    const onOpenAboutYou = vi.fn();
+    const view = render(shell({ sidebar: { ...sidebar(), onOpenAboutYou } }));
+    await userEvent.click(await screen.findByRole("button", { name: "About you" }));
+    expect(onOpenAboutYou).toHaveBeenCalledOnce();
+    expect(document.querySelector(".notes-list-scroll button")).toHaveTextContent("About you");
+    view.unmount();
+    render(shell({ sidebar: sidebar() }));
+    await waitFor(() => expect(rows()).toEqual(LIST));
+    expect(screen.queryByRole("button", { name: "About you" })).toBeNull();
+  });
+
   it("remembers the folders the person opened after a reload", async () => {
     const first = render(shell({ sidebar: sidebar() }));
     await userEvent.click(await screen.findByRole("button", { name: "Expand Notes" }));
@@ -84,6 +96,21 @@ describe("the sidebar's list of Spaces, folders and pages (UX-FIND-4)", () => {
     await userEvent.click(screen.getByRole("button", { name: "More actions for Notes" }));
     await userEvent.click(screen.getByRole("menuitem", { name: "Move out of More" }));
     expect(vi.mocked(setSidebarOrder).mock.lastCall?.[0]).toEqual({ shown: [LIST[0], LIST[2], LIST[1]], more: [], inside: {} });
+  });
+
+  it("keeps the list it had while Wenlan is away, and says so", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><PageInventoryPanel fileTree onOpenPage={vi.fn()} onBrowse={vi.fn()} onOpenDraft={vi.fn()} onCreatePage={vi.fn()} sidebar={sidebar()}/></QueryClientProvider>);
+    await waitFor(() => expect(rows()).toEqual(LIST));
+    active.mockRejectedValue(new Error("offline"));
+    vi.mocked(knowledgeFoldersList).mockRejectedValueOnce(new Error("offline"));
+    await act(() => client.invalidateQueries());
+    expect(await screen.findByRole("alert")).toHaveTextContent("Pages couldn't be loaded.");
+    expect(screen.queryByText(/Folder browsing is unavailable/)).toBeNull();
+    expect(rows()).toEqual(LIST);
+    active.mockResolvedValue([page("Trip", "Travel/Trip.md", { space: "Travel" })]);
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   });
 
   it("does not offer moves while the saved order could not be read, so it is never overwritten", async () => {

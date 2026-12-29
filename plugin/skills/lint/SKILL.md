@@ -40,8 +40,9 @@ statically lists repair tools, plain and deep modes may call only
 ## Plain and deep diagnostics
 
 General uses exactly one lint MCP call with the resolved scope; it returns the
-same text `wenlan lint` prints, whose `Lint:` line carries the check, finding,
-advisory and incomplete counts. `/wenlan lint deep` uses the Agent-assisted Deep
+same text `wenlan lint` prints, whose `Lint:` line counts the checks, the
+actionable findings (`to fix`), the advisories (`worth knowing`) and the
+incomplete ones (`not finished`). `/wenlan lint deep` uses the Agent-assisted Deep
 protocol below and returns the typed report. Render only the final canonical
 report in canonical order. State is `incomplete` when `complete` is false,
 otherwise `findings` when actionable findings are nonzero, otherwise `clean`.
@@ -104,10 +105,10 @@ something is actually wrong:
 
 | code | say |
 |---|---|
-| `review_finding` | Look at the listed records and fix or dismiss them. |
-| `restore_prerequisite` | Restore the missing piece this check needs, then run `wenlan lint` again. |
-| `rerun_after_snapshot_stabilizes` | Run `wenlan lint` again once writes have settled. |
-| `inspect_runtime` | Check the daemon logs for the error behind this, then run `wenlan lint` again. |
+| `review_finding` | Ask your AI tool to run Wenlan's lint repair. It shows what it can fix, and changes no memory or page before you say so. |
+| `restore_prerequisite` | Run `wenlan doctor` to see what is missing, then run `wenlan lint` again. |
+| `rerun_after_snapshot_stabilizes` | Run `wenlan lint` again in a minute. |
+| `inspect_runtime` | Run `wenlan doctor` to see how Wenlan itself is doing, then run `wenlan lint` again. |
 
 `action_code` -- an optional field carrying something the owner can do about a
 check that is **not** a defect. It may be absent entirely, and older daemons

@@ -67,8 +67,11 @@ pub(crate) async fn waiting(
     work_on_disk(move || {
         let setup = Setup::system().map_err(validation)?;
         let session = RenderSession::new(&setup.binary);
+        let renders = CardRenders::new(|renderers: &[&str], skills: &SkillPackages| {
+            setup.render_skills_for(&session, renderers, skills)
+        });
         let mut listed = waiting_skills(&setup, refuse_installed_name, |target, skills| {
-            setup.render_skills(&session, target, skills)
+            renders.render(target, skills)
         })
         .map_err(failed_store)?;
         if query.with_unshown {
@@ -94,8 +97,11 @@ pub(crate) async fn answer(
     work_on_disk(move || {
         let setup = Setup::system().map_err(validation)?;
         let session = RenderSession::new(&setup.binary);
+        let renders = CardRenders::new(|renderers: &[&str], skills: &SkillPackages| {
+            setup.render_skills_for(&session, renderers, skills)
+        });
         answer_shown(&setup, &request, refuse_installed_name, |target, skills| {
-            setup.render_skills(&session, target, skills)
+            renders.render(target, skills)
         })
     })
     .await

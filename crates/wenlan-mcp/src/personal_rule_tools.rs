@@ -360,7 +360,11 @@ impl WenlanMcpServer {
             .await
         {
             Ok(value) => {
-                let mut result = query_success(value)?;
+                let mut result = if matches!(request.layer, PersonalRuleLayer::Shared) {
+                    query_success(self.start_read(value).await)?
+                } else {
+                    query_success(value)?
+                };
                 self.add_applied_changes(&mut result).await;
                 Ok(result)
             }
@@ -878,6 +882,39 @@ mod tests {
         assert_eq!(
             output,
             "Codex needs review first, so this change can't reach it. Only the person can answer it, with `wenlan rules review` or in the Wenlan app. No rule change was applied."
+        );
+    }
+
+    /// Rules sent back unchanged are not a broken daemon.
+    #[tokio::test]
+    async fn rules_sent_back_unchanged_are_told_so() {
+        let mock = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/rules/personal/propose"))
+            .respond_with(ResponseTemplate::new(409).set_body_json(serde_json::json!({
+                "error": wenlan_types::personal_rules::refusal::RULES_ALREADY_SAY_THIS
+            })))
+            .mount(&mock)
+            .await;
+        let result = server(&mock.uri(), TransportMode::Stdio)
+            .propose_personal_rules_impl(ProposePersonalRulesParams {
+                merge_pages: false,
+                rules_block: None,
+                base_version: None,
+                edits: vec![PersonalRuleEditParam {
+                    layer: PersonalRuleLayerParam::Shared,
+                    text: "- Keep replies short.\n".into(),
+                    remove: false,
+                }],
+            })
+            .await
+            .unwrap();
+        let rmcp::model::ContentBlock::Text(output) = &result.content[0] else {
+            panic!("{result:?}");
+        };
+        assert_eq!(
+            output.text,
+            "The rules already say this, so nothing changed."
         );
     }
 

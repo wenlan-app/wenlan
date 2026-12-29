@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{ensure, Context, Result};
 use sha2::{Digest, Sha256};
 use wenlan_types::personal_rules::{
-    PersonalRuleEdit, PersonalRuleLayer, PersonalRuleLayerOrigins, PersonalRuleOrigin,
+    refusal, PersonalRuleEdit, PersonalRuleLayer, PersonalRuleLayerOrigins, PersonalRuleOrigin,
     PersonalRulePlanChange,
 };
 
@@ -50,7 +50,7 @@ fn layer_text(master: &PersonalMaster, layer: &PersonalRuleLayer) -> Result<Stri
     match layer {
         PersonalRuleLayer::Shared => Ok(master.shared.clone()),
         PersonalRuleLayer::Tool { tool } => {
-            ensure!(personal_target(tool).is_some(), "Unknown AI tool.");
+            ensure!(personal_target(tool).is_some(), refusal::UNKNOWN_TOOL);
             Ok(master.overlays.get(tool).cloned().unwrap_or_default())
         }
         PersonalRuleLayer::ReadWhenNeeded { name } => {
@@ -68,21 +68,18 @@ fn layer_text(master: &PersonalMaster, layer: &PersonalRuleLayer) -> Result<Stri
 /// rewritten into its canonical document, and its removal is empty text.
 fn edit_text(master: &PersonalMaster, edit: &PersonalRuleEdit) -> Result<String> {
     let PersonalRuleLayer::ReadWhenNeeded { name } = &edit.layer else {
-        ensure!(!edit.remove, "Only a read-when-needed rule can be removed.");
+        ensure!(!edit.remove, refusal::REMOVES_ONLY_READ_WHEN_NEEDED);
         return Ok(edit.text.clone());
     };
     if edit.remove {
-        ensure!(edit.text.is_empty(), "A removal carries no text.");
+        ensure!(edit.text.is_empty(), refusal::REMOVAL_HAS_TEXT);
         ensure!(
             master.read_when_needed.contains_key(name),
-            "There is no read-when-needed rule named {name} to remove."
+            refusal::NO_RULE_TO_REMOVE
         );
         return Ok(String::new());
     }
-    ensure!(
-        !edit.text.is_empty(),
-        "Write the rule text, or remove the rule."
-    );
+    ensure!(!edit.text.is_empty(), refusal::RULE_EMPTY);
     Ok(ReadWhenNeeded::parse_document(&edit.text)?.document())
 }
 
@@ -116,7 +113,7 @@ pub fn preview_personal_rule_edits(
     edits: &[PersonalRuleEdit],
 ) -> Result<Vec<PersonalRulePlanChange>> {
     let changes = personal_rule_edit_diffs(master, edits)?;
-    ensure!(!changes.is_empty(), "There are no rule changes to propose.");
+    ensure!(!changes.is_empty(), refusal::RULES_ALREADY_SAY_THIS);
     Ok(changes)
 }
 
@@ -133,10 +130,7 @@ pub fn personal_rule_edit_diffs(
     let mut layers = BTreeSet::new();
     let mut changes = Vec::new();
     for edit in edits {
-        ensure!(
-            layers.insert(&edit.layer),
-            "Each layer can appear only once in a plan."
-        );
+        ensure!(layers.insert(&edit.layer), refusal::LAYER_TWICE);
         let before = layer_text(master, &edit.layer)?;
         check_safe_text(&edit.layer, &before)?;
         check_safe_text(&edit.layer, &edit.text)?;
@@ -291,6 +285,91 @@ mod tests {
         assert_eq!(master.shared, "Shared rule.\n");
         assert_eq!(master.overlays["cursor"], "Cursor rule.\n");
         assert_eq!(master.overlays["codexcli"], "Codex rule.\n");
+    }
+
+    /// An AI tool can only fix its edit if it hears what was wrong with it.
+    #[test]
+    fn rulesync_rule_plan_says_what_is_wrong_with_an_edit_in_words_an_ai_tool_gets() {
+        let edit = |layer, text: &str, remove| PersonalRuleEdit {
+            layer,
+            text: text.into(),
+            remove,
+        };
+        let rule = |name: &str| PersonalRuleLayer::ReadWhenNeeded { name: name.into() };
+        let tool = |tool: &str| PersonalRuleLayer::Tool { tool: tool.into() };
+        let shared = PersonalRuleLayer::Shared;
+        let long_when = format!("When: {}\n\nText.\n", "a".repeat(201));
+        let long_body = format!("When: now.\n\n{}\n", "a".repeat(64 * 1024));
+        let unchanged = master().shared.clone();
+        for (edits, reason) in [
+            (
+                vec![edit(shared.clone(), &unchanged, false)],
+                refusal::RULES_ALREADY_SAY_THIS,
+            ),
+            (
+                vec![
+                    edit(shared.clone(), "One.\n", false),
+                    edit(shared.clone(), "Two.\n", false),
+                ],
+                refusal::LAYER_TWICE,
+            ),
+            (
+                vec![edit(shared, "", true)],
+                refusal::REMOVES_ONLY_READ_WHEN_NEEDED,
+            ),
+            (
+                vec![edit(tool("cursr"), "One.\n", false)],
+                refusal::UNKNOWN_TOOL,
+            ),
+            (
+                vec![edit(rule("Bad Name"), "One.\n", false)],
+                refusal::RULE_NAME,
+            ),
+            (
+                vec![edit(rule("none"), "", true)],
+                refusal::NO_RULE_TO_REMOVE,
+            ),
+            (
+                vec![edit(rule("none"), "One.\n", true)],
+                refusal::REMOVAL_HAS_TEXT,
+            ),
+            (vec![edit(rule("new"), "", false)], refusal::RULE_EMPTY),
+            (
+                vec![edit(rule("new"), "One.\n", false)],
+                refusal::RULE_NEEDS_WHEN,
+            ),
+            (
+                vec![edit(rule("new"), &long_when, false)],
+                refusal::RULE_WHEN_LENGTH,
+            ),
+            (
+                vec![edit(
+                    rule("new"),
+                    "When: now.\nOnly: cursr\n\nOne.\n",
+                    false,
+                )],
+                refusal::RULE_ONLY_TOOLS,
+            ),
+            (
+                vec![edit(rule("new"), "When: now.\n", false)],
+                refusal::RULE_NO_BODY,
+            ),
+            (
+                vec![edit(rule("new"), &long_body, false)],
+                refusal::RULE_TOO_LONG,
+            ),
+        ] {
+            let error = preview_personal_rule_edits(&master(), &edits).unwrap_err();
+            assert_eq!(format!("{error:#}"), reason);
+            assert!(refusal::is_fixed(reason), "{reason}");
+        }
+        for target in PERSONAL_TARGETS {
+            assert!(
+                refusal::RULE_ONLY_TOOLS.contains(target.id),
+                "{}",
+                target.id
+            );
+        }
     }
 
     #[test]

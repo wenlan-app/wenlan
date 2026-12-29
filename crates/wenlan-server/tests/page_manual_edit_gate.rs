@@ -941,6 +941,41 @@ async fn a_renamed_space_reaches_its_page_files_and_the_page_can_be_renamed() {
     panic!("the files still name the Space's old name");
 }
 
+/// UX-CLI-5: a page of a project's removed Space is in no Space, and so is its file.
+#[tokio::test]
+async fn ux_cli_5_a_removed_project_space_leaves_its_page_files() {
+    let (app, tmp, db) = common::test_app().await;
+    let project = wenlan_types::folder_space::Project {
+        name: "Lisbon".into(),
+        root: "/work/Lisbon".into(),
+        remote: None,
+    };
+    db.project_space(&project).await.unwrap();
+    let id = common::create_page_fixture(&db, "Tram", "Notes.", Some("Lisbon"), &[], "authored");
+    let id = id.await;
+    let root = tmp.path().join("pages");
+    KnowledgeProjectionWrite::new(root.clone(), &db)
+        .write_page(&db.get_page(&id).await.unwrap().unwrap())
+        .unwrap();
+    let file = projected_page_path(&root, &db, &id);
+    assert!(std::fs::read_to_string(&file).unwrap().contains("Lisbon"));
+
+    let remove = Request::builder()
+        .method("DELETE")
+        .uri("/api/spaces/Lisbon")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(app.oneshot(remove).await.unwrap().status(), StatusCode::OK);
+    for _ in 0..200 {
+        let file = projected_page_path(&root, &db, &id);
+        if std::fs::read_to_string(file).is_ok_and(|raw| !raw.contains("Lisbon")) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("the file still names the removed Space");
+}
+
 /// Putting an earlier version back is listed as that, and never folds into the
 /// saves around it, so the text it replaced stays in the history (UX-HIST-1).
 #[tokio::test]

@@ -95,6 +95,9 @@ const PARTS: &[Part] = &[
     part(Root::Home, "skills"),
     part(Root::Home, "spaces"),
     part(Root::Home, "spaces.toml"),
+    // The person's own page and what changed on it, so Undo still works.
+    part(Root::Home, "USER.md"),
+    part(Root::Home, "about-you.json"),
     part(Root::Data, DATABASE),
     // After the database, so none it names is missing.
     part(Root::Data, "originals"),

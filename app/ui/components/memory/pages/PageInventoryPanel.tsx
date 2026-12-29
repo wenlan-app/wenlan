@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { hostPlatform } from "../../../lib/windowChrome";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Archive, CaretRight, DotsThree, Folder, FolderPlus, MagnifyingGlass, Plus, Stack } from "@phosphor-icons/react";
+import { Archive, CaretRight, DotsThree, Folder, FolderPlus, MagnifyingGlass, Plus, Stack, User } from "@phosphor-icons/react";
 import { PageIcon } from "../assets/PageIcon";
 import { PeopleIcon } from "../sharing/SharedWithLine";
 import { others, pageShare, spaceShare, useShares } from "../sharing/sharing";
@@ -91,6 +91,9 @@ export type SidebarList = {
   readonly onOpenSpace: (id: string, name: string) => void;
   readonly onOpenAllSpaces: () => void;
   readonly onOpenArchived?: () => void;
+  /** The person's page about themself: first in their own list, absent on a team's side. */
+  readonly onOpenAboutYou?: () => void;
+  readonly aboutYouOpen?: boolean;
   readonly onOpenTeamPage?: (teamId: string, pageId: string) => void;
   readonly onPageRenamed?: (id: string, title: string) => void;
 };
@@ -557,6 +560,10 @@ function PageInventoryPanelBody({ place, side, sidebar, currentPageId = null, cu
     const title = draft && !page.title.trim() ? t("pages.overview.untitledDraft") : displayTitle(howIWorkPageTitle(page, t));
     return <li key={page.id} data-folder-path={pageFolderPath(page) ?? ""} data-page-id={page.id} data-page-status={page.status} {...(renamingPageId === page.id ? undefined : drag.rowProps(page))}>{renamingPageId === page.id ? <PageRenameForm page={page} onSaveOpenPages={onSaveOpenPages} onRenamed={sidebar?.onPageRenamed} onClose={closePageRename}/> : <button type="button" className="notes-page-button notes-inventory-page" aria-label={t("pages.overview.openPage", { title })} aria-current={currentPageId === page.id ? "page" : undefined} data-active={currentPageId === page.id ? "true" : undefined} title={title} disabled={draft ? !onOpenDraft : !onOpenPage} onClick={event => draft ? onOpenDraft?.(page.id, pageSpaceContext(page) ?? null) : wantsNewTab(event) ? onOpenPage?.(page, true) : onOpenPage?.(page)} onMouseDown={event => { if (event.button === 1) event.preventDefault(); }} onAuxClick={event => { if (event.button !== 1) return; if (draft) onOpenDraft?.(page.id, pageSpaceContext(page) ?? null); else onOpenPage?.(page, true); }}><PageIcon size={16}/><span className="notes-page-title">{title}</span>{pageFailed(page) && failedDot(t("pages.inventory.markFailed"))}{sharedMark(page)}</button>}{sidebar && renamingPageId !== page.id && !exampleWiki && menuButton(pageFolderPath(page) ?? "", title, page.id)}</li>;
   };
+  const readFailed = <div className="notes-list-state" role="alert"><p>{t("pages.overview.error")}</p><button type="button" onClick={() => { void active.refetch(); void drafts.refetch(); }}>{t("pageDetail.retry")}</button></div>;
+  // While Wenlan is away, the list it gave before stays in place. A teammate's
+  // list goes, since a refusal can also mean it is no longer theirs to see.
+  const nothingRead = member ? active.isError || drafts.isError : active.isLoadingError || drafts.isLoadingError;
   // A small amber dot after the title of a page whose last update failed.
   const failedDot = (label: string) => <span className="notes-page-mark" role="img" aria-label={label} title={label}/>;
   // A small people mark on a page shared with people, alone or with its Space.
@@ -691,6 +698,7 @@ function PageInventoryPanelBody({ place, side, sidebar, currentPageId = null, cu
     const hidden = !treeFilter ? list.hidden : list.all.filter(row => matchesQuery(treeQuery, row.name) || holdsMatch(row));
     const loose = looseInMore || treeFilter ? loosePages(shownPages) : [];
     return <>
+      {sidebar?.onOpenAboutYou && <ul className="notes-page-list notes-inventory-root-pages"><li><button type="button" className="notes-page-button notes-inventory-page" data-active={sidebar.aboutYouOpen ? "true" : undefined} aria-current={sidebar.aboutYouOpen ? "page" : undefined} onClick={sidebar.onOpenAboutYou}><User aria-hidden="true" size={16}/><span className="notes-page-title">{t("aboutYou.title")}</span></button></li></ul>}
       {folderFormParentPath === "" && folderCreateForm}
       <ul className="notes-inventory-collections">{!treeFilter && list.shown.map(row => renderRow(row))}</ul>
       {list.looseShown && !treeFilter && <ul className="notes-page-list notes-inventory-root-pages" data-top-level data-drop={rootDrop}>{loosePages(pages).map(renderPage)}</ul>}
@@ -730,7 +738,8 @@ function PageInventoryPanelBody({ place, side, sidebar, currentPageId = null, cu
     {!fileTree && <label className="notes-list-filter"><span className="sr-only">{t("pages.folders.searchAll")}</span><MagnifyingGlass aria-hidden="true" size={14}/><input aria-label={t("pages.folders.searchAll")} placeholder={t("pages.folders.searchAll")} onChange={event => setFilter(event.target.value)} type="search" value={filter}/></label>}
     {fileTree && !sidebar && <TileSearch value={treeQuery} onChange={setTreeQuery} label={t("pages.folders.filterTree")} />}
     <div className="notes-list-scroll" ref={scrollRef} {...treeDrag} data-drop={sidebar ? undefined : rootDrop} tabIndex={fileTree ? sidebar ? -1 : 0 : undefined} role={fileTree ? "group" : undefined} aria-label={fileTree ? t("pages.folders.title") : undefined} onContextMenu={fileTree ? handleContextMenu : undefined} onKeyDown={fileTree ? handleContextMenuKey : undefined}>
-      {(active.isPending || drafts.isPending || sidebar && !list.settled) ? <p className="notes-list-state" role="status">{t("pages.overview.loading")}</p> : (active.isError || drafts.isError) ? <div className="notes-list-state" role="alert"><p>{t("pages.overview.error")}</p><button type="button" onClick={() => { void active.refetch(); void drafts.refetch(); }}>{t("pageDetail.retry")}</button></div> : <>
+      {(active.isPending || drafts.isPending || sidebar && !list.settled) ? <p className="notes-list-state" role="status">{t("pages.overview.loading")}</p> : nothingRead ? readFailed : <>
+      {(active.isError || drafts.isError) && readFailed}
         {!fileTree && <button type="button" className="notes-inventory-scope notes-inventory-all" aria-label={t("pages.inventory.all")} data-active={selectedPath === null ? "true" : undefined} aria-current={selectedPath === null ? "page" : undefined} onClick={() => { setFilter(""); onBrowse?.("all"); }} disabled={!onBrowse}><Stack aria-hidden="true" size={16}/><span>{t("pages.inventory.all")}</span></button>}
         {sidebar ? sidebarList() : hasFilter ? <><p className="notes-folder-parent">{t("pages.folders.searchAll")}</p><ul className="notes-page-list">{filterPageInventory(pages, filter, i18n.language).map(renderPage)}</ul>{!filterPageInventory(pages, filter, i18n.language).length && <p className="notes-list-state">{t("pages.overview.noMatches")}</p>}</> : <>
           {folders.data && !folders.data.truncated && (fileTree ? <ul className="notes-inventory-collections">
@@ -741,7 +750,7 @@ function PageInventoryPanelBody({ place, side, sidebar, currentPageId = null, cu
           {treeFilter && !shownPages.length && <p className="notes-list-state">{t("pages.folders.filterNothing")}</p>}
           {fileTree && folderFormParentPath === "" && folderCreateForm}
         </>}
-        {folderUnavailable && <p className="notes-list-state" role="status">{t("pages.folders.unavailable")}</p>}
+        {folderUnavailable && !active.isError && !drafts.isError && <p className="notes-list-state" role="status">{t("pages.folders.unavailable")}</p>}
       </>}
     </div>
     {contextMenu && createPortal(<div className="mem-popover-surface notes-folder-context-menu" data-sidebar-escape-scope="true" role="menu" aria-label={t("pages.folders.title")} ref={contextMenuRef} style={{ left: contextMenu.x, top: contextMenu.y }} onKeyDown={event => {
