@@ -524,9 +524,10 @@ and wait for evidence that people need them.
   still say the old thing are corrected in that same chat, without being asked
   to. Wenlan finds the pages and hands their sentences to the AI with the save;
   the AI already in the chat judges and words the change, and a sentence that
-  only looks alike is left alone. The AI's own sentences change at once; the
-  person's own wait for their yes, in the AI tool's own Accept and Decline box
-  where it has one. Everything one save changed stands on one card, old words
+  only looks alike is left alone. Most changes are simply made, and shown. Which
+  sentences are only shown and which are asked about, the person's own
+  included, follows the one rule being settled for all of Wenlan
+  （原文："most of the stuff just get updated, even the things I saved"，2026-12-29 00:05Z）. Everything one save changed stands on one card, old words
   and new, with one Undo. Every page the decision may touch waits its turn: what
   this chat does not reach, or skips, stays on the list, the next chat takes it
   first, and `wenlan steep status` counts it. A page is never marked done
