@@ -116,6 +116,19 @@ describe("ImportFlow", () => {
     expect(getByText("400 conversations imported from chatgpt")).toBeTruthy();
   });
 
+  it("never shows the number of an import that was already running as its own", async () => {
+    (open as ReturnType<typeof vi.fn>).mockResolvedValue("/tmp/export.zip");
+    mockImportChatExport.mockReturnValue(new Promise(() => {}));
+    mockListPendingImports.mockResolvedValue([
+      { id: "imp_other", vendor: "claude", stage: "stage_a", processed_conversations: 120, total_conversations: 400 },
+    ]);
+    const { getByRole, getByText } = render(<ImportFlow />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+    expect(getByText("Importing conversations: 120 of 400")).toBeTruthy();
+    await act(async () => { getByRole("button", { name: /choose file/i }).click(); await vi.advanceTimersByTimeAsync(5000); });
+    expect(getByText("Importing conversations...")).toBeTruthy();
+  });
+
   it("keeps a dismissed refining strip hidden across polls that keep reporting the same import", async () => {
     mockListPendingImports.mockResolvedValue([
       { id: "imp_1", vendor: "chatgpt", stage: "stage_b", total_conversations: 77 },

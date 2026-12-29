@@ -79,6 +79,8 @@ export function ImportFlow({ onBusyChange, onImportAccepted, onLeave }: ImportFl
   const [pollLost, setPollLost] = useState(false);
   const [pollNonce, setPollNonce] = useState(0);
   const prevPendingRef = useRef<PendingImport | null>(null);
+  // The import that was running when this one began: its number is not ours.
+  const earlierImportRef = useRef<string | null>(null);
   const busyRef = useRef(false);
   const pollFailuresRef = useRef(0);
   // What Retry re-runs. Held as the operation, not the path, so a dropped
@@ -100,7 +102,8 @@ export function ImportFlow({ onBusyChange, onImportAccepted, onLeave }: ImportFl
       Promise.resolve()
         .then(() => listPendingImports())
         .then((imports) => {
-          if (!alive) return;
+          // An answer asked for before the import was accepted is out of date.
+          if (!alive || askedAt < doneAtRef.current) return;
           const previous = prevPendingRef.current;
           if (imports.length > 0) {
             const next = imports[0];
@@ -110,8 +113,7 @@ export function ImportFlow({ onBusyChange, onImportAccepted, onLeave }: ImportFl
             // Both done and failed imports leave this list. Only the explicit
             // import response can establish success; enrichment runs separately.
             setPending(null);
-            // Only an answer asked for after the import was accepted counts.
-            if (localActionRef.current?.kind === "done" && askedAt >= doneAtRef.current) setSettledAfterDone(true);
+            if (localActionRef.current?.kind === "done") setSettledAfterDone(true);
           }
           prevPendingRef.current = imports[0] ?? null;
           pollFailuresRef.current = 0;
@@ -160,6 +162,7 @@ export function ImportFlow({ onBusyChange, onImportAccepted, onLeave }: ImportFl
     if (busyRef.current) return;
     busyRef.current = true;
     lastOperationRef.current = operation;
+    earlierImportRef.current = prevPendingRef.current?.id ?? null;
     // A new import does not inherit the last one's lost poll. Without this
     // the strip opens in the error style, with "lost track of this import"
     // still on it, before the new import has done anything at all.
@@ -272,7 +275,7 @@ export function ImportFlow({ onBusyChange, onImportAccepted, onLeave }: ImportFl
             minWidth: 0,
             color: errored ? "var(--mem-status-danger-text)" : "var(--mem-text-secondary)",
           }}>
-            {localAction?.kind === "reading" && (formatProgress(t, pending) ?? t("chatImport.importFlow.importing"))}
+            {localAction?.kind === "reading" && (formatProgress(t, pending?.id === earlierImportRef.current ? null : pending) ?? t("chatImport.importFlow.importing"))}
             {localAction?.kind === "done" && [formatDoneMessage(t, localAction.result, isRefining, pending), unreadableChats(t, localAction.result)].filter(Boolean).join(" · ")}
             {localAction?.kind === "error" && (
               <>
