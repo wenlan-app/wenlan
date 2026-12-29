@@ -42,6 +42,10 @@ does it.
    pattern, such as picking side by side, can be supported. It is used when the person
    asks for it or it suits the task, never as the only way. Steps that need the person's
    own yes (`permission`) stay as they are, wherever they are shown.
+7. **Cut the person's work, not the value they see.** For each step, ask which it is: work
+   put on the person (cut it, or finish it for them), or a moment they see Wenlan helped
+   (keep it, or make it clearer). Show what was done where they already are, in the
+   fewest words, and never as a boast or an extra notice when nothing happened.
 
 | Step | The person | The agent, or Wenlan |
 |---|---|---|
