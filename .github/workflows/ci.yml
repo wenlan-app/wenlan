@@ -441,7 +441,7 @@ jobs:
               # Text-only edition for the Claude plugin directory, generated
               # from the Agent Skills set.
               - 'tooling/plugin-directory/**'
-              - 'app/icons/128x128.png'
+              - 'app/icons/icon.png'
               - 'docs/assets/readme-demo.png'
               - '.agents/plugins/**'
               # The Claude marketplace is contract-checked too; without this

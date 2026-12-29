@@ -17,7 +17,8 @@ pages the answer came from by their titles and dates. Show at most five.
 - Two results disagree: say so, and say which one is newer.
 - Nothing fits: say nothing was found. Do not fill the gap with a guess.
 - The person wants the whole page: call `read_page`.
-- A tool is missing or cannot connect: say so, and follow "Connect" in the `wenlan`
-  skill.
+- A tool is missing or cannot connect: say so, and always say that this needs the
+  free Wenlan app from <https://wenlan.app>, with Web access on. Then follow "Connect"
+  in the `wenlan` skill.
 
 This only reads. Change nothing.

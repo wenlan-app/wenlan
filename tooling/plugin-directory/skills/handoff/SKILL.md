@@ -21,4 +21,6 @@ If two Wenlan connections offer the tool, use the one that is not `wenlan-web`.
 4. If it reports a conflict, call `brief` again and redo only that part, once.
 
 Then say in one or two lines what was saved. If the tool is missing or cannot
-connect, say it was not saved, and follow "Connect" in the `wenlan` skill.
+connect, say it was not saved, and always say that this needs the free Wenlan app
+from <https://wenlan.app>, with Web access on. Then follow "Connect" in the `wenlan`
+skill.

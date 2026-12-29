@@ -17,7 +17,7 @@ const skillFile = (root, name) => join(root, `tooling/plugin-directory/skills/${
 function withTree(body) {
   const root = mkdtempSync(join(tmpdir(), "gen-directory-plugin-"));
   try {
-    for (const f of ["plugin/.claude-plugin/plugin.json", "tooling/plugin-directory", "app/icons/128x128.png", "docs/assets/readme-demo.png"]) {
+    for (const f of ["plugin/.claude-plugin/plugin.json", "tooling/plugin-directory", "app/icons/icon.png", "docs/assets/readme-demo.png"]) {
       mkdirSync(dirname(join(root, f)), { recursive: true });
       cpSync(join(repo, f), join(root, f), { recursive: true });
     }
@@ -122,4 +122,15 @@ test("the listing page shows a picture that ships with it, and says the app is n
   assert.deepEqual([...readFileSync(join(base, picture)).subarray(1, 4)], [...Buffer.from("PNG")]);
   assert.match(readme, /You need the free Wenlan app/);
   assert.match(readme, /Already set up Wenlan in Claude Code\? You don't need this plugin there\./);
+});
+
+test("the listing has our icon: the manifest names a picture that ships", () => {
+  const base = join(repo, "tooling/plugin-directory");
+  const { icon } = JSON.parse(readFileSync(join(base, ".claude-plugin/plugin.json"), "utf8"));
+  assert.match(icon, /^\.\//);
+  assert.deepEqual([...readFileSync(join(base, icon)).subarray(1, 4)], [...Buffer.from("PNG")]);
+});
+
+test("every shortcut tells a person without Wenlan where to get the app", () => {
+  for (const name of SKILLS) assert.match(readFileSync(skillFile(repo, name), "utf8"), /free\s+Wenlan\s+app\s+from\s+<https:\/\/wenlan\.app>/, name);
 });

@@ -16,7 +16,8 @@ and version numbers.
 
 - No project was found: ask which project they mean. Do not guess.
 - The project has no brief yet: say that `/wenlan:handoff` writes the first one.
-- A tool is missing or cannot connect: say so, and follow "Connect" in the `wenlan`
-  skill.
+- A tool is missing or cannot connect: say so, and always say that this needs the
+  free Wenlan app from <https://wenlan.app>, with Web access on. Then follow "Connect"
+  in the `wenlan` skill.
 
 This only reads. Change nothing.
