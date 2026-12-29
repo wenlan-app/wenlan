@@ -1216,6 +1216,8 @@ crates/wenlan-core/src/steep_test.rs|crate::steep::steep_test::memory|TestDbSess
 crates/wenlan-core/src/steep_test.rs|crate::steep::steep_test::memory|test_primary_session|1
 crates/wenlan-core/src/steep_test.rs|crate::steep::steep_test::set_page_space|TestDbSession::execute|1
 crates/wenlan-core/src/steep_test.rs|crate::steep::steep_test::set_page_space|test_primary_session|1
+crates/wenlan-core/src/steep_test.rs|crate::steep::steep_test::ux_ask_8_only_what_a_gone_source_said_may_go_with_it|TestDbSession::execute|1
+crates/wenlan-core/src/steep_test.rs|crate::steep::steep_test::ux_ask_8_only_what_a_gone_source_said_may_go_with_it|test_primary_session|1
 crates/wenlan-core/src/steep_new_automatic_test.rs|crate::steep_new::automatic::steep_new_automatic_test::page_changed_at|TestDbSession::execute|1
 crates/wenlan-core/src/steep_new_automatic_test.rs|crate::steep_new::automatic::steep_new_automatic_test::page_changed_at|test_primary_session|1
 crates/wenlan-core/src/steep_new_automatic_test.rs|crate::steep_new::automatic::steep_new_automatic_test::page_count|TestDbRow::get|1

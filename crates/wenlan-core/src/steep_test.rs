@@ -208,7 +208,34 @@ async fn ux_ask_8_only_what_a_gone_source_said_may_go_with_it() {
         .unwrap_err()
         .to_string();
     assert!(error.contains("leaves out 1 sentence"), "{error}");
-    assert!(error.contains("One SQLite file holds"), "{error}");
+    // Without its number: this claim may count its sources anew.
+    assert!(
+        error.ends_with("\n- One SQLite file holds every invoice of the app."),
+        "{error}"
+    );
+    assert_eq!(
+        commit(&db, &token, STEEP_ACTION_RELEASE, None, &[], None, None)
+            .await
+            .unwrap()
+            .outcome,
+        "released"
+    );
+    // Wenlan's own sweep clears the citations; what is left still counts.
+    db.test_primary_session()
+        .await
+        .execute("UPDATE pages SET citations = NULL WHERE id = 'page_t'", ())
+        .await
+        .unwrap();
+    let token = super::claim(&db, "page_t", &ReadScope::Global, None)
+        .await
+        .unwrap()
+        .token
+        .unwrap();
+    let error = rewrite(&db, &token, &format!("{BODY_A} {other}"))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("leaves out 1 sentence"), "{error}");
     let kept = format!("{BODY_A} {kept}");
     let done = rewrite(&db, &token, &kept).await.unwrap();
     assert_eq!(done.outcome, "written");

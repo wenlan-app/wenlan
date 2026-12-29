@@ -1599,12 +1599,12 @@ const LEFT_OUT_SHOWN: usize = 50;
 
 /// The sentences a rewrite takes off the page with nothing in their place
 /// (UX-HAND-7): an update changes what the news is about, and what it does not
-/// mention stays. A new sentence stands in for an old one only when it keeps
-/// a word of it, and only for one: otherwise anything added would hide
-/// something lost.
+/// mention stays. A new sentence stands in for an old one only when it shares
+/// a telling word with it, and only for one: otherwise anything added would
+/// hide something lost.
 ///
 /// Not counted: a heading, a diagram or code, a sentence of the person's,
-/// which stays anyway, and, when a source is gone, one that cites nothing that
+/// which stays anyway, and, when a source is gone, one that rests on nothing that
 /// is left. A page written again for its code may lose what the code no longer
 /// has, a page made from files alone follows them whole, and what becomes of a
 /// locked one is a card the person reads.
@@ -1620,12 +1620,19 @@ async fn sentences_left_out(
     {
         return Ok(Vec::new());
     }
-    let left_out = crate::authorship::left_out(&page.content, body);
+    let left_out = crate::authorship::left_out(&page.title, &page.content, body);
     if left_out.is_empty() {
         return Ok(left_out);
     }
     let sentences = crate::sentences::page_sentences(db, &page.id).await?;
     let source_gone = snapshot.stale_reason == "source_removed";
+    // Wenlan's own sweep of deleted sources clears the page's citations with
+    // them; then the words say what rests on a source that is left.
+    let cited = sentences
+        .sentences
+        .iter()
+        .flat_map(|sentence| &sentence.citations)
+        .any(|cite| !cite.locator.is_empty());
     let norm = crate::authorship::normalize_sentence;
     Ok(left_out
         .into_iter()
@@ -1634,14 +1641,17 @@ async fn sentences_left_out(
                 .sentences
                 .iter()
                 .find(|sentence| norm(&sentence.text) == norm(text));
-            let cites_what_is_left = known.is_some_and(|sentence| {
-                sentence
-                    .citations
-                    .iter()
-                    .any(|cite| snapshot.sources.iter().any(|(id, _)| *id == cite.locator))
-            });
+            let rests_on = |(id, source): &(String, String)| {
+                if cited {
+                    known.is_some_and(|sentence| {
+                        sentence.citations.iter().any(|cite| *id == cite.locator)
+                    })
+                } else {
+                    crate::faithfulness::overlap_fraction(&norm(text), source) >= 0.5
+                }
+            };
             !known.is_some_and(|sentence| sentence.protected)
-                && (!source_gone || cites_what_is_left)
+                && (!source_gone || snapshot.sources.iter().any(rests_on))
         })
         .collect())
 }
@@ -1995,13 +2005,17 @@ pub async fn commit(
         let shown: Vec<String> = left_out
             .iter()
             .take(LEFT_OUT_SHOWN)
-            .map(|sentence| format!("- {sentence}"))
+            // The numbers may be another claim's: a removed source shifts them.
+            .map(|sentence| {
+                let text = crate::citations::strip_markers(sentence);
+                format!("- {}", text.replace(" .", ".").replace(" ,", ","))
+            })
             .collect();
         return Err(SteepError::Invalid(format!(
             "the rewrite was not saved: it leaves out {} sentence(s) the page has and says \
              nothing in their place. Put each back word for word, or, where a source now says \
-             otherwise, keep its wording and change only what is no longer so; then commit \
-             once more with the same token, and release the page if that is refused too{}:\n{}",
+             otherwise, keep its wording and change only what is no longer so; cite each \
+             with this claim's numbers. Then commit once more with the same token, and release the page if that is refused too{}:\n{}",
             left_out.len(),
             if left_out.len() > shown.len() {
                 format!(". The first {}", shown.len())

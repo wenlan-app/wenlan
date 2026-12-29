@@ -479,12 +479,14 @@ Built so far for UX-ASK-8: when a memory or a decision changed, Wenlan's
 background corrects one sentence at a time or adds a passage (UX-HAND-7,
 UX-HAND-12). An AI tool that brings a page up to date with Steep is refused when
 its text leaves out a sentence and says nothing in its place, and told which
-ones. A new sentence stands in for one old sentence, and only when it is
-about the same thing. A sentence moved elsewhere counts as kept. When a source was
-removed, what cites nothing that is left may go. Not covered yet: a page written
-again because its code changed, a page made from files alone, diagrams, a page
-an AI tool edits outside Steep, and rewording a sentence the news does not
-mention, which is asked not to happen but not stopped. Tests
+ones. A new sentence stands in for one old sentence: a touch-up of it, or one at
+the same place that shares a telling word with it, not a common word or the page's
+own subject. A sentence moved elsewhere counts as kept. When a source was removed,
+what rests on nothing that is left may go, and so may a sentence that cites nothing.
+Not covered yet: a page written again because its code changed, a page made from
+files alone, a locked page (its update is a card), diagrams, a page an AI tool edits
+outside Steep, facts that ended (each old sentence needs one that says so), and
+rewording a sentence the news does not mention, which is asked not to happen but not stopped. Tests
 `ux_ask_8_an_update_may_not_leave_out_a_sentence`,
 `ux_ask_8_what_counts_as_left_out` and
 `ux_ask_8_only_what_a_gone_source_said_may_go_with_it`.

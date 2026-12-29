@@ -45,6 +45,21 @@ pub fn suggest_tags_for_document(
     suggestions.into_iter().collect()
 }
 
+/// Words that stand in any sentence and say nothing about what it is about.
+pub(crate) const STOP_WORDS: &[&str] = &[
+    "the", "a", "an", "is", "are", "was", "were", "be", "been", "being", "have", "has", "had",
+    "do", "does", "did", "will", "would", "could", "should", "may", "might", "shall", "can",
+    "need", "dare", "ought", "to", "of", "in", "for", "on", "with", "at", "by", "from", "as",
+    "into", "through", "during", "before", "after", "above", "below", "between", "out", "off",
+    "over", "under", "again", "further", "then", "once", "here", "there", "when", "where", "why",
+    "how", "all", "each", "every", "both", "few", "more", "most", "other", "some", "such", "no",
+    "nor", "not", "only", "own", "same", "so", "than", "too", "very", "and", "but", "or", "if",
+    "while", "because", "until", "that", "which", "who", "whom", "this", "these", "those", "what",
+    "just", "about", "also", "it", "its", "they", "them", "their", "we", "our", "you", "your",
+    "he", "she", "him", "her", "his", "my", "me", "i", "up", "down", "new", "one", "two", "get",
+    "got", "like", "make", "see", "use", "used", "using",
+];
+
 /// Extract meaningful keywords from document content using word frequency.
 ///
 /// Ports the pre-split `extract_keywords` helper: filters stop words,
@@ -52,20 +67,6 @@ pub fn suggest_tags_for_document(
 /// that appear at least twice; ranks by descending frequency.
 fn extract_keywords(text: &str) -> Vec<String> {
     use std::collections::HashMap;
-
-    const STOP_WORDS: &[&str] = &[
-        "the", "a", "an", "is", "are", "was", "were", "be", "been", "being", "have", "has", "had",
-        "do", "does", "did", "will", "would", "could", "should", "may", "might", "shall", "can",
-        "need", "dare", "ought", "to", "of", "in", "for", "on", "with", "at", "by", "from", "as",
-        "into", "through", "during", "before", "after", "above", "below", "between", "out", "off",
-        "over", "under", "again", "further", "then", "once", "here", "there", "when", "where",
-        "why", "how", "all", "each", "every", "both", "few", "more", "most", "other", "some",
-        "such", "no", "nor", "not", "only", "own", "same", "so", "than", "too", "very", "and",
-        "but", "or", "if", "while", "because", "until", "that", "which", "who", "whom", "this",
-        "these", "those", "what", "just", "about", "also", "it", "its", "they", "them", "their",
-        "we", "our", "you", "your", "he", "she", "him", "her", "his", "my", "me", "i", "up",
-        "down", "new", "one", "two", "get", "got", "like", "make", "see", "use", "used", "using",
-    ];
 
     let stop: std::collections::HashSet<&str> = STOP_WORDS.iter().copied().collect();
 
