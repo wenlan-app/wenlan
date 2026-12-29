@@ -2022,6 +2022,7 @@ carrying the authority of agreement.
 | `core/kg_quality.rs::verify_entity` | `pub` | no | no | — | `core/kg_quality.rs::entity_self_retrieval` |
 | `core/lint/semantic.rs::run_agent_submit` | `private` | no | no | — | `core/truth_adapter.rs::verdicts` |
 | `core/maintenance/page_merge_order.rs::load_candidate` | `private` | no | no | — | `core/db.rs::get_page` |
+| `core/page_catch_up.rs::add_next` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/page_catch_up.rs::catch_up` | `pub(crate)` | no | no | — | `core/db.rs::get_page`, `core/synthesis/distill.rs::refresh_page` |
 | `core/page_catch_up.rs::catch_up_now` | `pub(crate)` | no | no | — | `core/db.rs::get_page`, `core/synthesis/distill.rs::refresh_page` |
 | `core/post_write.rs::restore_page` | `pub` | yes | no | — | `core/post_write.rs::restore_page_for` |
@@ -2069,6 +2070,7 @@ carrying the authority of agreement.
 | `core/steep_new.rs::attach_sources` | `private` | no | no | — | `core/db.rs::get_page`, `core/steep_new.rs::unused_link_targets` |
 | `core/steep_new.rs::claim_new` | `pub` | no | no | — | `core/steep_new.rs::claim_new_on` |
 | `core/steep_new_automatic.rs::keep_on_subject` | `private` | no | no | — | `core/steep_new.rs::claim_new_on` |
+| `core/steep_new_automatic.rs::that_belong` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/steep_organize.rs::plan` | `pub` | yes | no | — | `core/db.rs::entity_enrichment_for_claim` |
 | `core/store/export/run.rs::export_lossless` | `pub` | no | **yes** | `server/cmd_export.rs::run` | `core/store/export/run.rs::export_into` |
 | `core/store/export/run.rs::refresh_lossless` | `pub` | no | **yes** | `server/cmd_export.rs::run` | `core/store/export/run.rs::export_into` |

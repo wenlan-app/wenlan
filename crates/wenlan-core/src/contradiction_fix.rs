@@ -537,6 +537,15 @@ impl ChangedSources {
     }
 }
 
+/// Links made because a memory looked like the page's subject, not because
+/// someone chose the page for it.
+const MATCHED: [&str; 4] = [
+    "steep_attach",
+    "detect_attach",
+    "distill_attach",
+    "distill_partial_overlap",
+];
+
 pub(crate) async fn changed_sources(
     db: &MemoryDB,
     page: &Page,
@@ -576,6 +585,14 @@ pub(crate) async fn changed_sources(
                     && edge.linked_at > compiled
                     && edge.linked_at >= memory.last_modified
             });
+        let matched = !page.citations.iter().any(|cited| cited.locator == *id)
+            && evidence.iter().any(|edge| {
+                edge.locator.as_deref() == Some(id.as_str())
+                    && edge
+                        .link_reason
+                        .as_deref()
+                        .is_some_and(|reason| MATCHED.contains(&reason))
+            });
         if (memory.last_modified < compiled && !joined) || gained {
             continue;
         }
@@ -603,6 +620,7 @@ pub(crate) async fn changed_sources(
                 text: memory.content.clone(),
                 last_modified: memory.last_modified,
                 put_on_since: joined && never_said,
+                matched,
             });
         }
         points.push(point(db, memory).await?);
