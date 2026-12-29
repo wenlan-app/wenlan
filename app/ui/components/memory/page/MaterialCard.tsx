@@ -4,7 +4,7 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { showPageFile, type PageFile, type PageFileState } from "../../../lib/tauri";
-import { fileNames } from "../../../lib/materialCards";
+import { fileNames, mediaKind } from "../../../lib/materialCards";
 import { videoSource } from "../../../lib/pageAttachments";
 import { Button } from "../settings/primitives";
 import "./MaterialCard.css";
@@ -23,14 +23,6 @@ export interface PageFilesValue {
 export const PageFilesContext = createContext<PageFilesValue | null>(null);
 
 export const needsALook = (file: PageFile) => file.state === "changed" || file.state === "missing";
-
-const mediaKind = (name: string): "image" | "video" | "audio" | null => {
-  const extension = name.split(".").pop()?.toLowerCase() ?? "";
-  if (["png", "jpg", "jpeg", "gif", "webp", "avif", "heic"].includes(extension)) return "image";
-  if (["mp4", "m4v", "mov", "webm"].includes(extension)) return "video";
-  if (["mp3", "m4a", "wav", "flac", "ogg", "aac"].includes(extension)) return "audio";
-  return null;
-};
 
 /** Whether the original can be shown: a picture, a video or a sound. */
 export const isShowable = (path: string) => mediaKind(path) !== null;
@@ -88,6 +80,21 @@ export function MaterialFile({ path, children }: { path: string; children?: Reac
     aria-pressed={card.shown === path}
     onClick={() => card.show(path)}
   >{words}</button>;
+}
+
+/** What there is to say about a file the page's own text names, right after its name; nothing while it is fine. */
+export function TextFileState({ path }: { path: string }) {
+  const { t } = useTranslation();
+  const page = useContext(PageFilesContext);
+  const file = page?.files.get(path);
+  if (!page || !file || file.state === "ok" || file.state === "not_here") return null;
+  const press = needsALook(file)
+    ? page.onOpen && { label: t(file.state === "missing" ? "pageFiles.find" : "pageFiles.look"), run: () => page.onOpen?.([file]) }
+    : file.state === "stopped" && page.onTrackAgain && { label: t("pageFiles.trackAgain"), run: () => page.onTrackAgain?.([file]) };
+  return <span className="text-file-state" data-state={file.state}>
+    {t(`pageFiles.state.${file.state}`)}
+    {press && <>{" "}<button type="button" aria-label={`${press.label}: ${fileNames([path])[0]}`} onClick={press.run}>{press.label}</button></>}
+  </span>;
 }
 
 interface CardShown { cover: boolean; paths: string[]; dropped: boolean }
