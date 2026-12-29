@@ -519,6 +519,21 @@ and wait for evidence that people need them.
   `ux_hand_9_a_page_changed_twice_has_one_way_back` and
   `ux_hand_9_a_check_names_each_page_it_changed_and_the_way_back`.
   原文："Sounds good, so eli5 the chmages"（2026-12-26 03:43Z，回答：I'd build it and use that test to judge it. OK to start?）；"I like the idea, so keep going"（2026-12-26 03:46Z，看過開關怎麼分工之後）
+- **UX-HAND-17** `planned` Draft, waits for Qi-Xuan's yes; nothing is built.
+  When a chat saves a decision that replaces an earlier one, the pages that
+  still say the old thing are corrected in that same chat, without being asked
+  to. Wenlan finds the pages and hands their sentences to the AI with the save;
+  the AI already in the chat judges and words the change, and a sentence that
+  only looks alike is left alone. The AI's own sentences change at once; the
+  person's own wait for their yes, in the AI tool's own Accept and Decline box
+  where it has one. Everything one save changed stands on one card, old words
+  and new, with one Undo. Every page the decision may touch waits its turn: what
+  this chat does not reach, or skips, stays on the list, the next chat takes it
+  first, and `wenlan steep status` counts it. A page is never marked done
+  because the chat ended. Nightly runs stay until a test shows that nothing is
+  missed without them. The switches, locked pages, shared Spaces and private
+  text of UX-HAND-7, 9 and 10 hold here too. It would replace "as the last step
+  of the person's first request" in UX-HAND-9 for these decisions.
 - **UX-HAND-10** `shipped` With automatic Steep on and an AI for pages that is
   not Claude (on this computer, or at the person's own address), or none
   chosen, the background leaves the sentences a newer decision made wrong, and
