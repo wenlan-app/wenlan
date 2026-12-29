@@ -653,28 +653,28 @@ fn bare_sentences(body: &str) -> Vec<(String, String)> {
     };
     sentence_units(&prose_of(body))
         .into_iter()
-        .filter(|unit| !number(&unit.norm))
         .map(|unit| (bare(&unit.norm), unit.text))
+        .filter(|(norm, _)| !number(norm))
         .collect()
 }
 
 /// The sentences of `before` that are nowhere in `after`, as they were or
 /// touched up. One touched up sentence stands for one old sentence, so a near
-/// twin does not hide another one's loss. One that is `explained` needs none.
+/// twin does not hide another one's loss. Between two equally close, the one
+/// not `explained` counts as kept.
 pub(crate) fn left_out(before: &str, after: &str, explained: &[&str]) -> Vec<String> {
     let (mut gone, mut added) = (bare_sentences(before), bare_sentences(after));
     let kept: HashSet<String> = added.iter().map(|(norm, _)| norm.clone()).collect();
     added.retain(|(norm, _)| !gone.iter().any(|(old, _)| old == norm));
     gone.retain(|(norm, _)| !kept.contains(norm));
     let explained: HashSet<String> = explained.iter().map(|text| bare(text)).collect();
-    let open: Vec<usize> = (0..gone.len())
-        .filter(|&at| !explained.contains(&gone[at].0))
-        .collect();
-    let old: Vec<&str> = open.iter().map(|&at| gone[at].0.as_str()).collect();
+    let mut order: Vec<usize> = (0..gone.len()).collect();
+    order.sort_by_key(|&at| explained.contains(&gone[at].0));
+    let old: Vec<&str> = order.iter().map(|&at| gone[at].0.as_str()).collect();
     let new: Vec<&str> = added.iter().map(|(norm, _)| norm.as_str()).collect();
     let touched_up: HashSet<usize> = closest_pairs(&old, &new)
         .into_iter()
-        .map(|(at, _)| open[at])
+        .map(|(at, _)| order[at])
         .collect();
     gone.into_iter()
         .enumerate()
