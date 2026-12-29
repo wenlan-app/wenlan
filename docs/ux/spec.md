@@ -6355,6 +6355,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_cli_8_setup_text_wraps_without_splitting_words`,
   `ux_cli_8_setup_share_requires_person_tty_and_successful_adoption`,
   `ux_cli_8_setup_share_previews_numbered_rules_and_uses_one_yes`,
+  `ux_cli_8_the_line_wenlan_writes_is_not_one_of_your_rules`,
   `ux_cli_8_setup_shares_without_asking_unless_there_are_hooks`,
   `ux_cli_8_setup_noninteractive_yes_never_requests_share`,
   `ux_cli_8_adoption_does_not_create_an_empty_rule_file_for_an_installed_tool`,

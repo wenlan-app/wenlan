@@ -21,13 +21,15 @@ pub(super) struct ToolContents(BTreeMap<&'static str, Contents>);
 impl ToolContents {
     pub(super) fn read(home: &Path) -> Self {
         let read = |target: &wenlan_core::rulesync_personal::PersonalTarget| Contents {
-            rules: std::fs::read_to_string(home.join(target.rules.destination))
-                .unwrap_or_default()
-                .lines()
-                .map(str::trim)
-                .filter(|line| !line.is_empty() && !line.starts_with('#'))
-                .map(str::to_string)
-                .collect(),
+            // The pointer Wenlan writes into every file is not the person's rule.
+            rules: wenlan_core::skill_grow::without_memory_pointer(
+                &std::fs::read_to_string(home.join(target.rules.destination)).unwrap_or_default(),
+            )
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .map(str::to_string)
+            .collect(),
             skills: target
                 .skill_roots()
                 .filter_map(|root| std::fs::read_dir(home.join(root)).ok())
@@ -171,6 +173,34 @@ mod tests {
         assert_eq!(
             before.received(&now, &[shared]),
             ["Codex follows your 2 Claude Code rules and has your release-notes skill, 2 of your commands and 1 of your MCP servers."]
+        );
+    }
+
+    /// Left by an earlier Wenlan in one tool, written again into the other.
+    #[test]
+    fn ux_cli_8_the_line_wenlan_writes_is_not_one_of_your_rules() {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        let pointer = wenlan_core::skill_grow::memory_pointer_section();
+        write(home, ".claude/CLAUDE.md", &pointer);
+        let before = ToolContents::read(home);
+        write(home, ".codex/AGENTS.md", &pointer);
+        assert!(before.received(&ToolContents::read(home), &[]).is_empty());
+
+        write(
+            home,
+            ".claude/CLAUDE.md",
+            &format!("- Be brief.\n\n{pointer}"),
+        );
+        let before = ToolContents::read(home);
+        write(
+            home,
+            ".codex/AGENTS.md",
+            &format!("- Be brief.\n\n{pointer}"),
+        );
+        assert_eq!(
+            before.received(&ToolContents::read(home), &[]),
+            ["Codex follows your 1 Claude Code rule."]
         );
     }
 }
