@@ -64,10 +64,18 @@ A change to what a person sees is not done on green tests. Walk the changed scre
 your own browser on a copy of real data, screenshot them, answer the questions in
 `docs/before-a-person-sees-it.md`, and have an independent agent answer them again. A
 report leads with the preview link, checked to be running the PR's latest commit. Rules,
-skills, sync, delivery and keys work also runs the checks named there. A terminal or AI-tool
+skills, sync, delivery and keys work also runs the checks named there. A CLI or AI-tool
 change answers the same questions on its real output. Changes nobody sees need no
-screen. Live testing is in the browser; use the desktop app only for native changes, and
-say why.
+screen. Walk Wenlan's own screens in the browser, and in its desktop app only for native
+changes, and say why. This does not limit AI-tool checks.
+
+What a check covers:
+
+- AI tool: every surface we support, at least its CLI and its desktop app. Claude Code:
+  the CLI and the Claude desktop app. Codex: the CLI and the ChatGPT desktop app.
+- Wenlan UI: Wenlan's own desktop app and web UI. The maintainer may say "app UI" or
+  "web". This is a separate check.
+- A report names each surface that was tried and each one that wasn't.
 
 ## Real data, logins and worktrees
 
@@ -109,6 +117,9 @@ through: `.github/ci-time-budget.txt` waits for the maintainer's yes. The rest i
 
 ## Writing changes
 
+- When the maintainer settles or corrects how the product behaves, whoever hears it writes
+  the rule and its check into `docs/ux/spec.md` in the same turn, before building and
+  unasked (`docs/how-we-check.md`, "Settled decisions"). Done means that check passed.
 - Everything a person or AI does through an AI tool (MCP) or the CLI works fully without
   the app or web UI. The app may offer the same step, but it is never the only way;
   person-only confirms appear inside the AI tool where it can prove the person answered.

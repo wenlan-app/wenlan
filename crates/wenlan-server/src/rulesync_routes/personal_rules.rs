@@ -6,7 +6,7 @@ pub(crate) mod applied;
 mod carry;
 mod pages;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 pub(crate) use pages::{
     merged_page_rules, page_change_ready, page_rules_merged, page_rules_unanswered, PageRule,
     PageRuleSnapshot, PageRulesState,
@@ -3654,6 +3654,7 @@ fn checkpoint_master_change_inner(
     )? {
         update.commit(&mut next);
     }
+    restore_rules::forget_replaced_shared(&mut next, &manifest.master);
     *manifest = next;
     if let Err(error) = save_rule_checkpoint(setup, manifest) {
         recover_unconfirmed_checkpoint(setup)?;

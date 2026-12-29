@@ -100,17 +100,18 @@ import AboutWenlanDialog from "./AboutWenlanDialog";
 import PairingApprovalDialog from "./PairingApprovalDialog";
 import RemoteAccessNotifier from "./RemoteAccessNotifier";
 import { searchResultTarget } from "../../lib/searchResultTarget";
+import { renamePinnedPage } from "./navigation/pinnedPages";
 import { forgetRecentPage, readRecentPageHistory, recordRecentPageVisit, renameRecentPage } from "../../lib/recentPages";
 import { deleteRecentSpace, readRecentSpaceHistory, recordRecentSpaceVisit, renameRecentSpace } from "../../lib/recentSpaces";
 import { createSpaceDetailCopy, createSpacesOverviewLabels } from "./navigation/copy";
-import { activeNavigationForView, navigationForSection, type View } from "./navigation/viewState";
+import { activeNavigationForView, navigationForSection, withoutOpenChange, type View } from "./navigation/viewState";
 import { ReviewEnvironmentBadge } from "./navigation/ReviewEnvironmentBadge";
 import QuickCaptureScrim from "./QuickCaptureScrim";
 import QuickCapture from "../QuickCapture";
 import { usePersonReadRefused } from "../../web/NotConnectedNote";
 import { parseOpenTarget } from "../../web/openTarget";
 import { HELD_SKILLS_KEY, LOCAL_SKILLS_KEY } from "./skills/FindSkillsView";
-import { RULES_OVERVIEW_QUERY_KEY } from "./skills/useRulesSetup";
+import { RULES_OVERVIEW_QUERY_KEY, RULES_REVIEW_QUERY_KEY } from "./skills/useRulesSetup";
 import { useResponsiveSidebar } from "./navigation/useResponsiveSidebar";
 import { SidebarResizeHandle } from "./navigation/SidebarResizeHandle";
 import { useAutoCompactSidebar } from "./navigation/useAutoCompactSidebar";
@@ -476,8 +477,8 @@ export default function Main({
   const [viewForward, setViewForward] = useState<View[]>([]);
   const viewForwardRef = useRef<View[]>([]);
   const updateHistory = (past: View[], forward: View[]) => {
-    // A link's open fold and the row's new visit answer one arrival: Back and Forward show Activity without them.
-    const plain = (entry: View): View => entry.kind === "activity" ? { kind: "activity" } : entry;
+    // A link's open fold, its waiting change and the row's new visit answer one arrival: Back and Forward show Activity without them.
+    const plain = (entry: View): View => entry.kind === "activity" ? { kind: "activity" } : withoutOpenChange(entry);
     viewHistoryRef.current = past.map(plain);
     viewForwardRef.current = forward.map(plain);
     setViewHistory(viewHistoryRef.current);
@@ -941,6 +942,7 @@ export default function Main({
     if (sameDestination(viewRef.current, next)) {
       // Already on Activity, a link that promises the background work still opens it.
       if (next.kind === "activity" && next.openBackground) showView(next);
+      if (next.kind === "pages" && next.openChange) showView(next);
       if (onAccepted || query || pendingDraftSearchQuery || mobileSearchOpen) {
         afterNavigationGuards(() => { onAccepted?.(); dismissSearch(); }, onRefused);
       }
@@ -956,7 +958,8 @@ export default function Main({
       // A skill or rule tab that was closed (it is gone) is not a place to come back to.
       const sourceGone = isTileView(sourceView) && !noteTabsRef.current.some(tab => tab.key === tileTabKey(sourceView));
       // The "no longer here" line answers one address: Back shows the list without it.
-      const source = "gone" in sourceView ? { ...sourceView, gone: undefined } : sourceView;
+      const unanswered = "gone" in sourceView ? { ...sourceView, gone: undefined } : sourceView;
+      const source = withoutOpenChange(unanswered);
       updateHistory(sourceGone ? viewHistoryRef.current : [...viewHistoryRef.current, source], []);
       // Allocate only after the current editor's save guard succeeds.
       showView(existingTab?.view ?? (next.kind === "page-draft" && next.sessionKey == null
@@ -1199,7 +1202,7 @@ export default function Main({
   const [sidebarPreferences, setSidebarPreferences] = useState<SidebarPreferences>(readSidebarPreferences);
   useEffect(() => writeSidebarPreferences(sidebarPreferences), [sidebarPreferences]);
   const [sidebarPreview, setSidebarPreview] = useState<SidebarPreferences | null>(null);
-  const autoSidebar = useAutoCompactSidebar(sidebarPreferences, view.kind !== "connect-agent");
+  const autoSidebar = useAutoCompactSidebar(sidebarPreferences, view.kind !== "connect-agent", newSidebarOn);
   const shownSidebarPreferences: SidebarPreferences = autoSidebar.compact ? { ...sidebarPreferences, mode: "icons" } : sidebarPreferences;
   const effectiveSidebar = sidebarPreview ?? shownSidebarPreferences;
   const { query, setQuery, debouncedQuery, results, isLoading: memorySearchLoading, error: memorySearchError } = useSearch();
@@ -1331,7 +1334,7 @@ export default function Main({
   };
   // The pages already loaded for Recent tell which section an open page
   // lights, and which folder a new page beside it lands in.
-  const { data: shellPages, isSuccess: shellPagesLoaded, refetch: listShellPages } = useQuery({ queryKey: SHELL_PAGES_QUERY_KEY, queryFn: listAllActivePages, staleTime: 30_000 });
+  const { data: shellPages, isSuccess: shellPagesLoaded, isPending: shellPagesPending, refetch: listShellPages } = useQuery({ queryKey: SHELL_PAGES_QUERY_KEY, queryFn: listAllActivePages, staleTime: 30_000 });
   // Once, on the first good page list: a page deleted since the refresh leaves no tab behind.
   const restoredPageIds = useRef<Set<string> | null>(null);
   restoredPageIds.current ??= new Set([...noteTabs, ...(restoredView ? [{ view }] : []), ...[...startParked.values()].flatMap(side => [side, ...side.tabs])]
@@ -1478,7 +1481,8 @@ export default function Main({
   // area (UX-FIND-4), so no directory sits in the sidebar or beside it.
   const spacesOverviewLabels = createSpacesOverviewLabels(t);
   const spaceDetailCopy = createSpaceDetailCopy(t);
-  const { data: spaces } = useQuery({ queryKey: ["spaces"], queryFn: listSpaces });
+  const { data: spaces, isPending: spacesPending } = useQuery({ queryKey: ["spaces"], queryFn: listSpaces });
+  const spacesOnSide = useMemo(() => (spaces ?? []).filter((space) => !space.suggested && scope.inScope(space.name)), [spaces, scope]);
   const gettingStarted = useGettingStartedState();
   const exampleWikiSwitch = useExampleWikiSwitch();
   // Opening or leaving the example changes which wiki every read answers
@@ -1547,9 +1551,11 @@ export default function Main({
       // Settings belongs to no side: starting or joining a team there stays there,
       // and each side keeps the screen behind Settings, which Back then opens.
       const inSettings = sourceView.kind === "settings";
-      // The review list, open here and to arrive on Private, leaves this side's
-      // trail: it is never this side's screen. Activity is.
-      const trail = [...viewHistoryRef.current, ...(arrive?.kind === "distill-review" && sameDestination(sourceView, arrive) ? [] : [sourceView])].filter(entry => entry.kind !== "settings")
+      // The review list, or Rules at a link's waiting change, open here and to
+      // arrive on Private, leaves this side's trail: it is never this side's
+      // screen. Activity is, and so is Rules the person opened here.
+      const onlyPassing = arrive?.kind === "distill-review" || (sourceView.kind === "pages" && sourceView.openChange !== undefined);
+      const trail = [...viewHistoryRef.current, ...(onlyPassing && arrive && sameDestination(sourceView, arrive) ? [] : [withoutOpenChange(sourceView)])].filter(entry => entry.kind !== "settings")
         .filter((entry, index, all) => index === 0 || !sameDestination(entry, all[index - 1]));
       if (workspaceSide.current !== null) {
         parkedSides.current.set(workspaceSide.current, {
@@ -1606,6 +1612,19 @@ export default function Main({
   openBackgroundWorkRef.current = openBackgroundWork;
   const openReviewListRef = useRef(openReviewList);
   openReviewListRef.current = openReviewList;
+  // And the waiting rule changes, looked for in a list read anew: an older one
+  // may not hold this one yet.
+  const openRuleChange = (planId: string) => {
+    void queryClient.resetQueries({ queryKey: RULES_REVIEW_QUERY_KEY, exact: true });
+    openOnPrivate({ kind: "pages", section: "rules", openChange: planId });
+  };
+  const openRuleChangeRef = useRef(openRuleChange);
+  openRuleChangeRef.current = openRuleChange;
+  // Opened once: neither Back nor a refresh opens it again.
+  const changeOpened = () => {
+    const shown = viewRef.current;
+    if (shown.kind === "pages" && shown.openChange) showView(withoutOpenChange(shown), false);
+  };
   // The side can also change by itself: a team joined, left or no longer
   // shared. The tabs then follow it. When a save holds them back, the window
   // goes back to the side they belong to; if that side is gone, they stay open.
@@ -1615,9 +1634,9 @@ export default function Main({
       // After a refresh this window shows its own side again, with its tabs,
       // also when another window chose another side since (UX-HOME-8).
       const shown = startSides.shown;
-      // The review list, or the background work, showing when the sides become
+      // The review list, the background work, or a waiting rule change showing when the sides become
       // known opens on Private.
-      if ((view.kind === "distill-review" || (view.kind === "activity" && view.openBackground)) && (shown ?? side) !== SCOPE_PRIVATE) {
+      if ((view.kind === "distill-review" || (view.kind === "activity" && view.openBackground) || (view.kind === "pages" && view.openChange)) && (shown ?? side) !== SCOPE_PRIVATE) {
         workspaceSide.current = shown ?? side;
         keepParkedSides();
         switchSide(SCOPE_PRIVATE, undefined, view);
@@ -1905,6 +1924,7 @@ export default function Main({
       else if (target.kind === "review") openReviewListRef.current();
       else if (target.kind === "search") focusSearch();
       else if (target.kind === "skills") open({ kind: "pages", section: "skills" });
+      else if (target.kind === "rule-change") openRuleChangeRef.current(target.planId);
       else if (target.kind === "activity") openBackgroundWorkRef.current();
       else if (target.kind === "memories") open({ kind: "settings", section: "memories" });
       else if (target.kind === "memory") {
@@ -2051,12 +2071,67 @@ export default function Main({
   const docsTreeShown = (view.kind === "pages" && (view.section ?? "docs") === "docs")
     || (view.kind === "page" && (!openPage || pageSection(openPage, shellLayout, savedRulesPages) === "docs"))
     || (view.kind === "page-draft" && folderSection(view.folderPath ?? null, shellLayout) === "docs");
-  const wikiDirectoryShown = !scopeBlocked(scope) && (wikiInventoryMode === "archived" || docsTreeShown);
+  // The new sidebar holds that list itself, on every screen.
+  const wikiDirectoryShown = !newSidebarOn && !scopeBlocked(scope) && (wikiInventoryMode === "archived" || docsTreeShown);
   const wikiDirectoryTarget = isWikiWorkspaceView && wikiDirectoryShown ? workspaceDirectoryHost : null;
   const openGraph = newSidebarOn && !teamAccess.member && scope.teamData?.ready && !teamSide
     ? () => navigateTo({ kind: "graph" }) : undefined;
+  // New page beside the open page, or in the open Space.
+  const createPageHere = () => {
+    if (view.kind === "team-page") { toast.error(t("sidebar.cannotCreateInTeam")); return; }
+    if (exampleWiki) { showExampleWikiReadOnly(); return; }
+    const currentPage = view.kind === "page" ? pagesOnSide.find((page) => page.id === view.pageId) : undefined;
+    const archivedPage = newSidebarOn && view.kind === "page" && loadedPageStatusRef.current.get(view.pageId) === "archived";
+    if (view.kind === "page" && !currentPage && !archivedPage) { toast.error(t("sidebar.cannotCreateFromPage")); return; }
+    const currentPageSpace = archivedPage ? null : currentPage?.space;
+    const currentSpace = view.kind === "space" ? view.spaceName
+      : view.kind === "page" ? currentPageSpace ?? null
+        : view.kind === "page-draft" ? view.space : null;
+    if (!teamSide && currentSpace && !scope.inScope(currentSpace)) { toast.error(t("sidebar.cannotCreateInCurrentSpace")); return; }
+    if (teamSide && currentSpace && !scope.teamWritable.includes(currentSpace)) { toast.error(t("sidebar.cannotCreateInTeam")); return; }
+    const createSpace = teamSide
+      ? currentSpace ?? scope.teamWritable[0] ?? null
+      : currentSpace && scope.inScope(currentSpace) ? currentSpace : null;
+    // The owner writes in every Space of the team, so an empty list
+    // means the team has none yet, not that this person may not write.
+    if (teamSide && createSpace === null) { toast.error(t(teamSide.hosted && scope.teamWritable.length === 0 ? "sidebar.teamHasNoSpace" : "sidebar.cannotCreateInTeam", { team: teamLabel(t, teamSide.team) }), { id: "team-new-page" }); return; }
+    navigateTo({
+      kind: "page-draft",
+      space: createSpace,
+      folderPath: wikiInventoryMode === "folders" ? creationFolderPath ?? undefined : undefined,
+      inventoryScope: wikiInventoryMode === "folders" && (view.kind === "pages" || view.kind === "page" || view.kind === "page-draft")
+        ? view.inventoryScope : undefined,
+    });
+  };
+  // The sidebar's list back in view: in a narrow window its drawer opens,
+  // shrunk to icons it widens, hidden it returns.
+  const showSidebarList = () => {
+    if (responsiveSidebar.isNarrow) { if (!responsiveSidebar.open) responsiveSidebar.toggle(); return; }
+    setSidebarPreview(null);
+    if (autoSidebar.compact) autoSidebar.keepExpanded();
+    setSidebarPreferences((current) => ({ ...current, visible: true, mode: "labels" }));
+  };
+  // With the list in view in the sidebar, the pages screen holds only a start.
+  // The example has nothing to start: it opens on its pages, in the main area.
+  const pagesInSidebar = newSidebarOn && sidebarLayout === "labels" && !exampleWiki;
   const wikiDirectory = (
     <WikiDirectory
+      sidebar={newSidebarOn ? {
+        spaces: spacesOnSide,
+        ready: !spacesPending && !shellPagesPending,
+        activeSpaceId: view.kind === "space" ? view.spaceId ?? spacesOnSide.find((space) => space.name === view.spaceName)?.id : null,
+        allSpacesOpen: view.kind === "spaces",
+        onOpenSpace: (spaceId, spaceName) => navigateTo({ kind: "space", spaceId, spaceName }),
+        onOpenAllSpaces: () => navigateSpaces(false),
+        onOpenTeamPage: (teamId, pageId) => navigateTo({ kind: "team-page", teamId, pageId }),
+        onPageRenamed: (id, title) => {
+          renameRecentPage(id, title);
+          renamePinnedPage(id, title);
+          updateNoteTabs(noteTabsRef.current.map((tab) => tab.view.kind === "page" && tab.view.pageId === id ? { ...tab, title } : tab));
+          secondaryGroupRef.current?.renamePage(id, title);
+        },
+      } : undefined}
+      onNewPage={newSidebarOn ? createPageHere : undefined}
       onOpenGraph={openGraph}
       archivedEntry={noHome && !exampleWiki && !teamAccess.member && !scope.team}
       key={exampleWiki ? "example" : "own"}
@@ -2070,15 +2145,18 @@ export default function Main({
       filter={pageInventoryFilter}
       onFilterChange={setPageInventoryFilter}
       onBrowse={(scope) => navigateTo({ kind: "pages", inventoryScope: scope })}
-      onCreatePage={(folderPath) => navigateTo({ kind: "page-draft", space: null, folderPath, inventoryScope: retainWikiScope ? view.inventoryScope : undefined })}
+      onCreatePage={(folderPath, space) => navigateTo({ kind: "page-draft", space: space ?? null, folderPath, inventoryScope: retainWikiScope ? view.inventoryScope : undefined })}
       onOpenDraft={openWikiDraft}
       onOpenPage={openWikiPage}
       onDeletePage={handleDirectoryNoteDeleted}
       onArchiveOpenPage={archiveOpenPage}
       onSaveOpenPages={saveOpenPages}
       onRestorePage={handlePageRestored}
-      onNavigate={() => setWikiDirectoryCloseRequest(request => request + 1)}
-      onRevealRequest={() => setWikiDirectoryOpenRequest(request => request + 1)}
+      onNavigate={() => {
+        setWikiDirectoryCloseRequest(request => request + 1);
+        if (newSidebarOn && responsiveSidebar.presentation === "overlay") responsiveSidebar.close();
+      }}
+      onRevealRequest={newSidebarOn ? showSidebarList : () => setWikiDirectoryOpenRequest(request => request + 1)}
     />
   );
 
@@ -2200,7 +2278,7 @@ export default function Main({
             activityNeedsYou={activityNeedsYou}
             onConnectTool={() => navigateTo({ kind: "connect-agent" })}
             onNavigateHome={noHome ? undefined : navigateHome}
-            onNavigatePages={openPagesRow}
+            onNavigatePages={newSidebarOn ? showSidebarList : openPagesRow}
             // The old sidebar names this row Plugins; the new one names it Skills.
             onNavigateSkills={() => openDirectory(newSidebarOn ? "skills" : "plugins")}
             onNavigateRules={() => navigateSection("rules")}
@@ -2209,7 +2287,6 @@ export default function Main({
             onOpenPinnedPage={teamSide && !newSidebarOn ? undefined : (pageId) => navigateTo({ kind: "page", pageId })}
             onOpenSpace={(spaceId, spaceName) => navigateTo({ kind: "space", spaceId, spaceName })}
             activePageId={view.kind === "page" ? view.pageId : null}
-            activeSpaceId={view.kind === "space" ? view.spaceId : null}
             activeRecentTile={view.kind === "skill-tile" ? { kind: "skill", id: view.name } : view.kind === "rule-tile" ? { kind: "rule", id: view.key } : null}
             // The graph and topics read the whole library, so a team's side
             // leaves them out.
@@ -2217,32 +2294,8 @@ export default function Main({
             onNavigateGraph={teamSide ? undefined : () => navigateTo({ kind: "graph" })}
             onNavigateSpaces={navigateSpaces}
             newSidebar={newSidebarOn}
-            onCreatePage={newSidebarOn && exampleWiki ? undefined : () => {
-              if (view.kind === "team-page") { toast.error(t("sidebar.cannotCreateInTeam")); return; }
-              if (exampleWiki) { showExampleWikiReadOnly(); return; }
-              const currentPage = view.kind === "page" ? pagesOnSide.find((page) => page.id === view.pageId) : undefined;
-              const archivedPage = newSidebarOn && view.kind === "page" && loadedPageStatusRef.current.get(view.pageId) === "archived";
-              if (view.kind === "page" && !currentPage && !archivedPage) { toast.error(t("sidebar.cannotCreateFromPage")); return; }
-              const currentPageSpace = archivedPage ? null : currentPage?.space;
-              const currentSpace = view.kind === "space" ? view.spaceName
-                : view.kind === "page" ? currentPageSpace ?? null
-                  : view.kind === "page-draft" ? view.space : null;
-              if (!teamSide && currentSpace && !scope.inScope(currentSpace)) { toast.error(t("sidebar.cannotCreateInCurrentSpace")); return; }
-              if (teamSide && currentSpace && !scope.teamWritable.includes(currentSpace)) { toast.error(t("sidebar.cannotCreateInTeam")); return; }
-              const createSpace = teamSide
-                ? currentSpace ?? scope.teamWritable[0] ?? null
-                : currentSpace && scope.inScope(currentSpace) ? currentSpace : null;
-              // The owner writes in every Space of the team, so an empty list
-              // means the team has none yet, not that this person may not write.
-              if (teamSide && createSpace === null) { toast.error(t(teamSide.hosted && scope.teamWritable.length === 0 ? "sidebar.teamHasNoSpace" : "sidebar.cannotCreateInTeam", { team: teamLabel(t, teamSide.team) }), { id: "team-new-page" }); return; }
-              navigateTo({
-                kind: "page-draft",
-                space: createSpace,
-                folderPath: wikiInventoryMode === "folders" ? creationFolderPath ?? undefined : undefined,
-                inventoryScope: wikiInventoryMode === "folders" && (view.kind === "pages" || view.kind === "page" || view.kind === "page-draft")
-                  ? view.inventoryScope : undefined,
-              });
-            }}
+            pagesSection={newSidebarOn && !scopeBlocked(scope) ? wikiDirectory : undefined}
+            isPageOpen={(pageId) => !!findPrimaryNoteTab({ kind: "page", pageId }) || !!secondaryGroupRef.current?.contains({ kind: "page", pageId })}
             switcher={web && (!newSidebarOn || teamAccess.member) ? undefined : (compact) => (
               <ScopeSwitcher
                 compact={compact}
@@ -2337,6 +2390,7 @@ export default function Main({
               // Home holds what is in motion; the directory of every page
               // belongs to the Wiki.
               directoryHidden={!wikiDirectoryShown}
+              pagesListed={pagesInSidebar}
               tabs={noteTabStrip} onGroupFocus={focusPrimaryGroup} onGlobalToolsHost={setGroupToolsHost}
               onSharedReadingHost={setSharedReadingHost} onSharedToolsHost={setSharedToolsHost}
               secondaryOpen={secondaryOpen} onSecondaryHost={setSecondaryHost}
@@ -2375,6 +2429,8 @@ export default function Main({
                 onArchiveOpenPage={archiveOpenPage}
                 onFindSkills={() => navigateTo({ kind: "skills" })}
                 onOpenSkills={() => navigateSection("skills")}
+                openChange={view.openChange}
+                onChangeOpened={changeOpened}
                 onOpenSkill={openSkillTile}
                 onOpenRule={openRuleTile}
                 onCreationFolderPathChange={setWikiCreationFolderPath}
@@ -2383,7 +2439,7 @@ export default function Main({
                 onOpenGraph={openGraph}
                 onBrowseArchived={noHome ? () => {
                   setWikiInventoryMode("archived");
-                  setWikiDirectoryOpenRequest(request => request + 1);
+                  if (newSidebarOn) showSidebarList(); else setWikiDirectoryOpenRequest(request => request + 1);
                 } : undefined}
               /> : <PagesOverview
                 onNoHome={leaveHome}
@@ -2391,7 +2447,7 @@ export default function Main({
                 onBrowseArchived={() => {
                   // A browse mode for now only: the app never reopens in it.
                   setWikiInventoryMode("archived");
-                  setWikiDirectoryOpenRequest(request => request + 1);
+                  if (newSidebarOn) showSidebarList(); else setWikiDirectoryOpenRequest(request => request + 1);
                 }}
                 onBrowseAll={() => {
                   // The home lists only the newest pages; every page is in the

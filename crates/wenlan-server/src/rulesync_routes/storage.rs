@@ -261,6 +261,7 @@ impl StoredSetup {
             return Ok(manifest);
         }
         filter_key_skills(&mut manifest, &cache)?;
+        super::restore_rules::forget_leftover_shared(&mut manifest);
         check_saved_rules_and_skills(&manifest)?;
         if let Some(key) = key {
             *LOADED_SETUP

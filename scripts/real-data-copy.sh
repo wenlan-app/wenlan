@@ -2,7 +2,10 @@
 # Make a private, throwaway copy of this person's real Wenlan setup for
 # everyday-use checks. Reads the real folders; never writes to them.
 #
-#   scripts/real-data-copy.sh [--dest DIR]
+#   scripts/real-data-copy.sh [--dest DIR] [--data DIR]
+#
+# --data reads the library from that data folder (a backup, say) instead of the one in
+# use; the AI tools' rules and skills are still today's.
 #
 # Layout of <dest>/<stamp>/:
 #   ai-tools/home/   fake HOME, with the AI tools' rules and skills. The daemon
@@ -37,10 +40,12 @@ umask 077 # the copy is for this user only
 REAL_HOME="${HOME:?HOME is not set}"
 # Outside ~/Repos: AI tool folders inside a Git checkout read as project folders.
 DEST_ROOT="${WENLAN_REAL_COPY_ROOT:-$REAL_HOME/wenlan-real-copy}"
+DATA=""
 while (($#)); do
   case "$1" in
     --dest) DEST_ROOT="$2"; shift 2 ;;
-    -h|--help) sed -n '2,33p' "$0"; exit 0 ;;
+    --data) DATA="$2"; shift 2 ;;
+    -h|--help) sed -n '2,36p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -49,6 +54,7 @@ case "$(uname -s)" in
   Darwin) REAL_DATA="$REAL_HOME/Library/Application Support/wenlan" ;;
   *) REAL_DATA="${XDG_DATA_HOME:-$REAL_HOME/.local/share}/wenlan" ;;
 esac
+[[ -z $DATA ]] || REAL_DATA="$DATA"
 # All the file work: names from the disk never pass through this shell.
 FILES="$(dirname "$0")/real-data-copy-seal.py"
 COPY="$DEST_ROOT/$(date +%Y%m%d-%H%M%S)"
