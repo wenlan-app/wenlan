@@ -557,6 +557,11 @@ fn ux_ask_8_what_counts_as_left_out() {
     assert_eq!(why(&copies, &[(eu, "repeated")]), [first.clone(), first]);
     // Merged, and one of the two explained: the other one is the one kept.
     assert_eq!(left_out(twins, "Refunds take five days.", &[eu]), [eu]);
+    // One replaced and explained does not hide the loss of the other.
+    assert_eq!(
+        left_out(twins, "Refunds in the EU take four days.", &[eu]),
+        ["Refunds in the US take five days."]
+    );
     // The same in a list, whose marks and numbers are no words of a sentence.
     let list = "- Refunds in the EU take five days.\n- Refunds in the US take five days.";
     let item = ["- Refunds in the EU take five days.".to_string()];
@@ -568,4 +573,10 @@ fn ux_ask_8_what_counts_as_left_out() {
         left_out(steps, "- Pack the box.\n- Print a label.", &[]),
         ["Refunds are made by hand."]
     );
+    assert!(left_out(
+        "> 3. Refunds are made by hand.",
+        "Refunds are made by hand.",
+        &[]
+    )
+    .is_empty());
 }
