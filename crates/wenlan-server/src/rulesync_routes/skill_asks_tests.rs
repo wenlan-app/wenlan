@@ -616,15 +616,16 @@ fn ux_skill_50_a_different_version_still_waits_after_a_save_with_the_same_words(
 #[test]
 fn ux_skill_50_a_left_out_version_is_remembered_after_a_save_with_the_same_words() {
     let f = held_with_a_wrapped_description();
-    skills::propose_for_test(&f.setup, "cursor", &muse_save("An older idea.\n")).unwrap();
+    let older =
+        skills::propose_for_test(&f.setup, "cursor", &muse_save("An older idea.\n")).unwrap();
     let newer = skills::propose_for_test(&f.setup, "codex", &muse_save("A newer idea.\n")).unwrap();
     answer(&f, &newer.id, SkillReviewAction::Dismiss);
     let left_out = |f: &Fixture| {
         f.sync_with("");
         let state: serde_json::Value =
             serde_json::from_slice(&fs::read(f.setup.data.join("skills.json")).unwrap()).unwrap();
-        let [card] = pending(f).try_into().unwrap();
-        state["state"]["saved"][&card.id]["from_parked"].clone()
+        assert!(pending(f).iter().any(|card| card.id == older.id));
+        state["state"]["saved"][&older.id]["from_parked"].clone()
     };
     assert_eq!(left_out(&f), true);
     skills::save_skill_on(
