@@ -48,6 +48,20 @@ async fn registered_selector_resolves_exact_space() {
 }
 
 #[tokio::test]
+async fn ux_space_4_other_capitals_resolve_the_space() {
+    let (db, _dir) = test_db().await;
+    db.create_space("Zeewind", None, false).await.unwrap();
+
+    for typed in ["zeewind", "ZEEWIND", "Zeewind"] {
+        assert_eq!(
+            resolve_read_scope(&db, Some(typed)).await.unwrap(),
+            ReadScope::Space("Zeewind".into()),
+            "{typed}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn unknown_selector_is_rejected() {
     let (db, _dir) = test_db().await;
 

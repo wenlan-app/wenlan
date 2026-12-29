@@ -2323,6 +2323,14 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   版面：「感覺版面啥的不夠好看 UI/UX」（2026-11-11 00:24Z）後，選擇卡「1 淡色底一塊」（2026-11-11 00:30Z）：Brief 一塊，筆記用卡片、上方有「筆記」標題；底色選擇卡「C 白底細框」（2026-11-11 01:02Z）。
   與首頁一致：選 A，「首頁和空間的排版要一致，譬如間距和周遭」（2026-11-11）。首頁對齊空間頁：兩頁用同一條 840px 欄、第一行同高（「我以為是對其 space?」，2026-11-11 02:04Z）；區塊小標題、間距與卡片樣式（細框、無陰影、無圖示）和首頁相同。
 
+- **UX-SPACE-4** `shipped` A Space is found whatever capitals its name is typed
+  in, when an AI tool searches, saves, lists pages or reads rules; an exact name
+  still wins. When reading, a name no Space has comes back with the names of your
+  Spaces, except on a connection limited to one Space.
+  Proposed by the agents, not yet confirmed by Qi-Xuan. Tests
+  `ux_space_4_other_capitals_resolve_the_space` and
+  `ux_space_4_a_save_finds_the_space_whatever_its_capitals`.
+
 ## Memories shared across your AI tools
 
 Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
@@ -2475,6 +2483,11 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   One that stops halfway leaves the rest for the next. Test
   `ux_mem_14_a_conversation_reads_the_notes_with_no_background_ai`.
   原文："Even when the automatic sleep off, we still should be able to access both the access to other memory system in another AI agent, right? Why do we need to make it automatic to access the feature?"（2026-12-24 18:02Z）
+- **UX-MEM-15** `shipped` A memory a newer one replaced never waits for the
+  person's yes: the lists of what waits, in the app, the terminal and AI tools,
+  leave it out. The normal list still shows a replaced decision.
+  Proposed by the agents, not yet confirmed by Qi-Xuan. Test
+  `ux_mem_15_a_note_a_newer_one_replaced_does_not_wait_for_a_yes`.
 
 ## Sharing pages with a team
 
@@ -6069,6 +6082,12 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
   Test to write:
   `ux_cloud_4_a_tool_moved_to_a_direct_connection_keeps_its_setup`.
   原文：「if one day Muse have the local ways to access it, then can make things easier to just swap」（2026-12-29）
+- **UX-CLOUD-7** `shipped` The small plugin in Claude's directory never replaces
+  the connection of a person who already has the regular plugin: its connection has
+  its own name (`wenlan-web`), and with both present its shortcuts use the other
+  one. Its page says who doesn't need it. Proposed by the agents, not yet confirmed
+  by Qi-Xuan.
+  Test: `scripts/gen-directory-plugin.test.mjs` ("UX-CLOUD-7").
 
 - **UX-CLOUD-5** `planned` Setting up a web tool is easy to find and easy to do,
   and then it just works, with nothing to look after: for example by adding Wenlan
