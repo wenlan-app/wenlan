@@ -370,7 +370,7 @@ pub async fn settle_page(
     if !model.corrects_sentences() {
         return leave_for_an_ai_tool(db, page_id, model).await;
     }
-    settle(db, page_id, also, model, knowledge_path, false).await
+    settle(db, page_id, also, model, knowledge_path, false, false).await
 }
 
 /// [`settle_page`] for a page whose sources also changed in another way than
@@ -381,11 +381,52 @@ pub(crate) async fn settle_changed_page(
     page_id: &str,
     model: &dyn LlmProvider,
     knowledge_path: Option<&std::path::Path>,
+    asked: bool,
 ) -> Result<Option<FixReport>, WenlanError> {
-    settle(db, page_id, &[], model, knowledge_path, true).await
+    settle(db, page_id, &[], model, knowledge_path, true, asked).await
 }
 
-/// `all_changes` settles the page whatever way its sources changed.
+/// The page keeps its text; what it was to be checked against is kept, and not
+/// asked about again until a source changes.
+async fn stays_as_it_is(
+    db: &MemoryDB,
+    page: &Page,
+    fence: &crate::db::PageFence,
+    unfinished: Unfinished,
+    also: &[SettledPoint],
+) -> Result<Option<FixReport>, WenlanError> {
+    let mut points = unfinished.points;
+    for point in also {
+        if !points.contains(&point.memory_id) {
+            points.push(point.memory_id.clone());
+        }
+    }
+    if points.is_empty() {
+        // Nothing asks for it again until a source changes.
+        if page.stale_reason.as_deref() == Some("source_updated") {
+            db.set_page_refresh_blocked_reason_at_fence(&page.id, HELD, fence)
+                .await?;
+        }
+        return Ok(None);
+    }
+    still_outdated(db, page, true).await?;
+    let left = points.len();
+    let waiting = Unfinished {
+        revision: fence.source_revision,
+        after: Some(AFTER_ITS_UPDATE),
+        points,
+        ..Unfinished::default()
+    };
+    set_unfinished(db, &page.id, Some(waiting)).await?;
+    Ok(Some(FixReport {
+        left,
+        held: left,
+        ..FixReport::default()
+    }))
+}
+
+/// `all_changes` settles the page whatever way its sources changed; `asked`
+/// is the person's own press ([`crate::page_waits`]).
 async fn settle(
     db: &MemoryDB,
     page_id: &str,
@@ -393,6 +434,7 @@ async fn settle(
     model: &dyn LlmProvider,
     knowledge_path: Option<&std::path::Path>,
     all_changes: bool,
+    asked: bool,
 ) -> Result<Option<FixReport>, WenlanError> {
     let Some(mut fence) = db.try_get_page_fence(page_id).await? else {
         return Ok(None);
@@ -409,13 +451,19 @@ async fn settle(
         return Ok(None);
     }
     let unfinished = begin(db, page_id).await?;
+    if !asked && page.stale_reason.is_some() {
+        let waits = crate::page_waits::waits(db, &page).await?;
+        if waits.is_some_and(crate::page_waits::Waits::whole_page) {
+            return stays_as_it_is(db, &page, &fence, unfinished, also).await;
+        }
+    }
     let mut points = Vec::new();
     // Whether checking the points brings the page up to date, and whether
     // something else would still be out of date then.
     let mut settles = false;
     let mut stays = false;
     if page.stale_reason.as_deref() == Some("source_updated") {
-        let changed = changed_sources(db, &page).await?;
+        let changed = changed_sources(db, &page, asked).await?;
         let news = crate::page_catch_up::news(db, page_id, &changed.to_add).await?;
         let mut blocked = page.refresh_blocked_reason.is_some();
         if blocked && news.next.is_some() && !page.review_required {
@@ -673,13 +721,17 @@ pub(crate) struct ChangedSources {
     /// change: a memory put on the page in the second it was written, or taken
     /// off and put back, is missed then.
     unexplained: bool,
+    /// A memory was put on the page since and is not added.
+    new_detail: bool,
+    /// Nothing but that happened.
+    pub(crate) only_new_detail: bool,
 }
 
 impl ChangedSources {
     /// Whether the page is still out of date once every memory here was added
     /// and checked.
     pub(crate) fn incomplete(&self) -> bool {
-        self.unreadable || self.gone || self.documents || self.unexplained
+        self.unreadable || self.gone || self.documents || self.unexplained || self.new_detail
     }
 }
 
@@ -692,10 +744,15 @@ const MATCHED: [&str; 4] = [
     "distill_partial_overlap",
 ];
 
+///
+/// Unless the person `asked`, a memory put on the page since that is no
+/// decision is not added: the page waits (UX-ASK-10).
 pub(crate) async fn changed_sources(
     db: &MemoryDB,
     page: &Page,
+    asked: bool,
 ) -> Result<ChangedSources, WenlanError> {
+    let more = asked || crate::page_waits::more_pages(db).await?;
     let compiled = compiled_at(page);
     let facts = space_facts().await?;
     let mut points = Vec::new();
@@ -703,7 +760,8 @@ pub(crate) async fn changed_sources(
     let mut replacements = 0;
     let mut unreadable = false;
     let (mut gone, mut edited, mut documents) = (false, false, false);
-    let mut to_add = Vec::new();
+    let mut to_add: Vec<crate::page_catch_up::SourceToAdd> = Vec::new();
+    let (mut new_detail, mut only_new_detail) = (false, true);
     let mut explained = page.sources_updated_count <= 0;
     let evidence = db.get_page_evidence(&page.id).await?;
     let kinds = db.resolve_source_kinds(&page.source_memory_ids).await?;
@@ -771,8 +829,16 @@ pub(crate) async fn changed_sources(
                 matched,
             });
         }
+        let decision = memory.memory_type.as_deref() == Some("decision");
+        if joined && never_said && !decision && !more {
+            new_detail = true;
+            to_add.retain(|source| source.id != memory.source_id);
+            continue;
+        }
+        only_new_detail = false;
         points.push(point(db, memory).await?);
     }
+    only_new_detail &= new_detail && !gone && !unreadable;
     // More changes than replacements: one also changed in its own words.
     let changes = usize::try_from(page.sources_updated_count).unwrap_or(0);
     only_replaced &= replacements > 0 && !unreadable && changes <= replacements;
@@ -793,6 +859,8 @@ pub(crate) async fn changed_sources(
     }
     Ok(ChangedSources {
         unexplained,
+        new_detail,
+        only_new_detail,
         points,
         only_replaced,
         unreadable,
@@ -1009,6 +1077,31 @@ async fn due_later(db: &MemoryDB, page_id: &str, now: i64) -> Result<bool, Wenla
         .is_some_and(|after| after > now))
 }
 
+/// A page that was looked at after its update, and had nothing to check: what
+/// it waited for is gone, or it waits for another update.
+async fn nothing_to_check(db: &MemoryDB, page_id: &str) -> Result<(), WenlanError> {
+    let known = all_unfinished(db).await?.remove(page_id);
+    let Some(known) = known.filter(|known| known.after == Some(AFTER_ITS_UPDATE)) else {
+        return Ok(());
+    };
+    let page = db.get_page(page_id).await?;
+    let Some(page) = page.filter(|page| page.status == "active") else {
+        return finished(db, page_id).await;
+    };
+    if crate::truth_adapter::page_write_permit(db, page_id)
+        .await?
+        .is_none()
+    {
+        return Ok(());
+    }
+    if page.stale_reason.is_none() {
+        return finished(db, page_id).await;
+    }
+    let revision = db.get_page_source_revision(page_id).await?;
+    let again = Unfinished { revision, ..known };
+    set_unfinished(db, page_id, Some(again)).await
+}
+
 async fn finished(db: &MemoryDB, page_id: &str) -> Result<(), WenlanError> {
     set_unfinished(db, page_id, None).await
 }
@@ -1017,7 +1110,7 @@ async fn finished(db: &MemoryDB, page_id: &str) -> Result<(), WenlanError> {
 /// sources were only replaced.
 async fn only_replaced(db: &MemoryDB, page: &Page) -> Result<bool, WenlanError> {
     Ok(page.refresh_blocked_reason.is_none()
-        && changed_sources(db, page).await?.only_replaced
+        && changed_sources(db, page, false).await?.only_replaced
         && !db.page_has_basis(&page.id).await?)
 }
 
@@ -1068,7 +1161,7 @@ pub async fn settle_next_unfinished_page(
         match Box::pin(settle_page(db, id, &[], model, knowledge_path)).await? {
             Some(report) => return Ok(Some(report)),
             // Tried and to be tried again: it also waits for a rewrite.
-            None if due_later(db, id, now).await? => {}
+            None if due_later(db, id, now).await? => nothing_to_check(db, id).await?,
             None => {
                 let points = all.get(id).map(|u| u.points.clone());
                 let revision = db.try_get_page_fence(id).await?;

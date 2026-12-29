@@ -248,6 +248,7 @@ async fn ux_ask_8_an_update_may_not_leave_out_a_sentence() {
 #[tokio::test]
 async fn ux_ask_8_only_what_a_gone_source_said_may_go_with_it() {
     let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     two_source_page(&db).await;
     let token = claim(&db, "page_t", &ReadScope::Global, None)
         .await
@@ -301,6 +302,7 @@ async fn page_with_unreadable_middle_source(db: &MemoryDB) {
 #[tokio::test]
 async fn updated_page_keeps_unreadable_active_memory_link_without_numbering_it() {
     let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     page_with_unreadable_middle_source(&db).await;
 
     let claim = claim(&db, "page_t", &ReadScope::Global, None)
@@ -360,6 +362,7 @@ async fn pending_refresh(db: &MemoryDB) -> String {
 #[tokio::test]
 async fn accepted_refresh_rechecks_numbered_sources_and_keeps_link_only_sources() {
     let (db, _dir) = crate::db::tests::test_db().await;
+    crate::page_waits::open_all(&db).await;
     let card = pending_refresh(&db).await;
     crate::post_write::accept_pending_revision(&db, &card, "user")
         .await
@@ -378,6 +381,7 @@ async fn accepted_refresh_rechecks_numbered_sources_and_keeps_link_only_sources(
 #[tokio::test]
 async fn adjusted_refresh_rechecks_only_the_edited_sentence() {
     let (db, _dir) = crate::db::tests::test_db().await;
+    crate::page_waits::open_all(&db).await;
     let card = pending_refresh(&db).await;
     let staged = db
         .pending_memory_revision_payload(&card)
@@ -403,6 +407,7 @@ async fn adjusted_refresh_rechecks_only_the_edited_sentence() {
 #[tokio::test]
 async fn accepted_refresh_refuses_retyping_after_staging() {
     let (db, _dir) = crate::db::tests::test_db().await;
+    crate::page_waits::open_all(&db).await;
     let card = pending_refresh(&db).await;
     // A link-only source changes kind without advancing the page's revision.
     db.test_primary_session()
@@ -428,6 +433,7 @@ async fn accepted_refresh_cannot_verify_outside_the_current_space() {
     for shared in [false, true] {
         in_a_library(async |root: &std::path::Path| {
             let (db, _dir) = crate::db::tests::test_db().await;
+            crate::page_waits::open_all(&db).await;
             let card = pending_refresh(&db).await;
             db.test_primary_session()
                 .await
@@ -490,6 +496,7 @@ fn share_page_t(root: &std::path::Path) {
 #[tokio::test]
 async fn removing_unreadable_link_after_claim_invalidates_rewrite() {
     let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     page_with_unreadable_middle_source(&db).await;
     let token = claim(&db, "page_t", &ReadScope::Global, None)
         .await
@@ -543,6 +550,7 @@ async fn updated_page_keeps_unreadable_external_url_link() {
 #[tokio::test]
 async fn orphaned_external_link_cannot_be_retyped_by_rewrite() {
     let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     memory(&db, "folder_chunk", "External text").await;
     db.test_primary_session().await.execute(
         "UPDATE memories SET source_id='folder::orphan', source_agent='folder' WHERE id='folder_chunk'",
@@ -619,6 +627,7 @@ async fn file_links(db: &MemoryDB) -> Vec<String> {
 async fn a_page_that_lost_a_whole_file_can_be_rewritten() {
     for how in ["deleted", "left behind", "renamed"] {
         let (db, _dir) = test_db().await;
+        crate::page_waits::open_all(&db).await;
         page_with_a_folder_file(&db).await;
         assert_eq!(file_links(&db).await, ["folder::notes.md"]);
         let (left, reason): (&[&str], _) = match how {
@@ -984,6 +993,7 @@ async fn ux_who_2_a_two_source_page_waits_only_when_the_person_wrote_it() {
 #[tokio::test]
 async fn a_note_with_no_sources_left_needs_the_user() {
     let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     memory(&db, "mem_a", SRC_A).await;
     stale_page(&db, "page_t", &["mem_a"]).await;
     db.delete_by_source_id("memory", "mem_a").await.unwrap();
@@ -1005,6 +1015,7 @@ async fn a_note_with_no_sources_left_needs_the_user() {
 #[tokio::test]
 async fn a_removed_source_is_rewritten_out_and_never_waved_through() {
     let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     page_with_unreadable_middle_source(&db).await;
     db.delete_by_source_id("memory", "mem_b").await.unwrap();
 
@@ -1215,6 +1226,7 @@ async fn a_token_taken_over_after_expiry_is_refused() {
 #[tokio::test]
 async fn work_list_uses_link_count_for_rewrite_limit() {
     let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     memory(&db, "mem_a", SRC_A).await;
     // Only one linked memory is available for both pages. The rewrite limit
     // counts links before filtering the ones that can supply text.
@@ -1487,6 +1499,7 @@ async fn ux_ask_8_a_long_source_is_read_to_its_end() {
 #[tokio::test]
 async fn ux_ask_8_the_tool_hears_that_a_source_was_forgotten_and_what_rested_on_it() {
     let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     two_source_page(&db).await;
     let token = claim(&db, "page_t", &ReadScope::Global, None)
         .await
@@ -1526,6 +1539,7 @@ async fn ux_ask_8_the_tool_hears_that_a_source_was_forgotten_and_what_rested_on_
 #[tokio::test]
 async fn ux_ask_8_a_refused_update_says_why_and_can_be_put_right() {
     let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     two_source_page(&db).await;
     let token = claim(&db, "page_t", &ReadScope::Global, None)
         .await
@@ -1622,6 +1636,7 @@ async fn ux_ask_8_a_newer_source_wins_over_one_that_still_says_it() {
 #[tokio::test]
 async fn ux_ask_8_a_page_that_says_what_its_source_cut_stays_marked() {
     let (db, _dir) = crate::db::tests::test_db().await;
+    crate::page_waits::open_all(&db).await;
     let cut = "Refunds are approved by hand every Friday.";
     memory(&db, "mem_a", &format!("{SRC_A} {cut}")).await;
     stale_page(&db, "page_t", &["mem_a"]).await;
@@ -1731,6 +1746,7 @@ async fn ux_ask_8_uncited_lines_from_a_cut_part_are_named() {
     let section = "Refunds are approved by hand every Friday.\n\nbilling refund --approve";
     for whole in [false, true] {
         let (db, _dir) = crate::db::tests::test_db().await;
+        crate::page_waits::open_all(&db).await;
         let fee = "Members pay by card every month.";
         let one = if whole {
             fee.into()
@@ -1862,6 +1878,7 @@ async fn ux_ask_8_each_line_of_what_went_is_named_and_no_other() {
         ),
     ] {
         let (db, _dir) = crate::db::tests::test_db().await;
+        crate::page_waits::open_all(&db).await;
         memory(&db, "mem_a", &one).await;
         memory(&db, "mem_b", &two).await;
         stale_page(&db, "page_t", &["mem_a", "mem_b"]).await;
@@ -1889,6 +1906,7 @@ async fn ux_ask_8_each_line_of_what_went_is_named_and_no_other() {
 #[tokio::test]
 async fn ux_ask_8_a_line_wenlan_cannot_check_keeps_the_page_marked() {
     let (db, _dir) = crate::db::tests::test_db().await;
+    crate::page_waits::open_all(&db).await;
     memory(&db, "mem_a", "Members pay by card every month.").await;
     memory(&db, "mem_b", "Refunds are approved by hand every Friday.").await;
     let odd = "Money goes back once someone looks at it.";

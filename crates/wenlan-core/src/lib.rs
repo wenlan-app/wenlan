@@ -88,6 +88,7 @@ pub mod page_markdown;
 pub mod page_outline;
 pub mod page_projection_tracker;
 pub mod page_titles;
+pub mod page_waits;
 pub mod pages;
 pub mod pages_folder;
 pub mod palace;

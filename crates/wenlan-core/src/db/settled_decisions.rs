@@ -484,6 +484,39 @@ impl MemoryDB {
         Ok(usize::try_from(count).unwrap_or(0))
     }
 
+    /// Whether a memory that took this one's place, at once or through others,
+    /// stands.
+    pub(crate) async fn replaced_by_one_that_stands(&self, id: &str) -> Result<bool, WenlanError> {
+        let err = |e: libsql::Error| WenlanError::VectorDb(format!("replaced by: {e}"));
+        let mut later = Vec::new();
+        {
+            let conn = self.conn.lock().await;
+            let mut rows = conn
+                .query(
+                    "WITH RECURSIVE later(id) AS (
+                       SELECT source_id FROM memories
+                        WHERE source = 'memory' AND supersedes = ?1 AND chunk_index = 0
+                       UNION
+                       SELECT m.source_id FROM later
+                         JOIN memories m ON m.supersedes = later.id
+                        WHERE m.source = 'memory' AND m.chunk_index = 0)
+                     SELECT id FROM later",
+                    libsql::params![id],
+                )
+                .await
+                .map_err(err)?;
+            while let Some(row) = rows.next().await.map_err(err)? {
+                later.push(row.get::<String>(0).map_err(err)?);
+            }
+        }
+        for id in later {
+            if self.memory_stands(&id).await? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Whether the page was ever written from a memory this one replaced, itself
     /// or through others.
     pub(crate) async fn replaced_a_source_of(

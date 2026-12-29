@@ -35038,6 +35038,13 @@ impl MemoryDB {
                 )
                 .await?;
                 for page_id in &citing_pages {
+                    source_lines::follow_renamed_source_on(
+                        &conn,
+                        page_id,
+                        old_source_id,
+                        new_source_id,
+                    )
+                    .await?;
                     citation_provenance::follow_renamed_source_on(
                         &conn,
                         page_id,

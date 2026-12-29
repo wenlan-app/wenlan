@@ -468,6 +468,21 @@ says otherwise, build to these.
 - **UX-ASK-9** `planned` A change made while the person is away is shown in their next
   chat. Proposed by the agents, not yet confirmed by Qi-Xuan: it also stays in Activity,
   with Undo where UX-CLI-19 allows it.
+- **UX-ASK-10** `shipped` For now, Wenlan updates pages only after a new decision, a
+  corrected fact or an edited file. All other pages stay as they are, marked as out of
+  date (Qi-Xuan, 2026-12-29, on the card "Run the page update test a fourth time, with
+  Wenlan doing less by itself?": "Yes, start with the simple cases"). So, in Steep, in a
+  chat and in Wenlan's background, a page waits, and says why, when: a source of it was
+  removed, forgotten or put on hold and nothing that stands took its place; a line it
+  uses is gone from its source, and neither a new wording of it there nor a new decision
+  came instead; all that is new is a memory that is no decision; or only a page it
+  builds on changed. For the same reason Wenlan adds a newly saved memory to a page that
+  exists only when it is a decision (UX-HAND-12); the rest is offered under "Not written
+  yet". When Wenlan can't tell, the page waits. A page that waits for one of
+  the first two is not changed by a new decision or by changed code either. "Update from sources", which
+  the person presses, does what it did. How Wenlan reads "simple" here is proposed by
+  the agents, not yet confirmed by Qi-Xuan. Each other case opens after its own test and
+  their yes.
 
 What waits today for safety still waits, such as hidden characters, text that looks
 like a key, a change that would replace newer lines, a tool's file under review, and a

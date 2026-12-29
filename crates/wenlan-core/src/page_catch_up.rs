@@ -150,6 +150,19 @@ pub(crate) async fn catch_up(
     page_id: &str,
     knowledge_path: Option<&std::path::Path>,
 ) -> Result<RefreshOutcome, WenlanError> {
+    turn(db, llm, prompts, page_id, knowledge_path, false).await
+}
+
+/// `asked`: the person pressed "Update from sources", so it also takes pages
+/// that wait ([`crate::page_waits`]).
+async fn turn(
+    db: &MemoryDB,
+    llm: &Arc<dyn LlmProvider>,
+    prompts: &PromptRegistry,
+    page_id: &str,
+    knowledge_path: Option<&std::path::Path>,
+    asked: bool,
+) -> Result<RefreshOutcome, WenlanError> {
     let nothing = RefreshOutcome::default;
     // The fence first, so what is read after it is what it guards.
     let Some(fence) = db.try_get_page_fence(page_id).await? else {
@@ -158,6 +171,13 @@ pub(crate) async fn catch_up(
     let Some(page) = db.get_page(page_id).await? else {
         return Ok(nothing());
     };
+    if !asked && page.status == "active" {
+        if let Some(waits) = crate::page_waits::waits(db, &page).await? {
+            db.set_page_refresh_blocked_reason_at_fence(page_id, HELD, &fence)
+                .await?;
+            return Ok(left(waits.why()));
+        }
+    }
     if page.review_required || only_files(db, &page).await? {
         let reason = RefreshReason::SourceChanged;
         return refresh_page(db, llm, prompts, page_id, reason, knowledge_path).await;
@@ -170,7 +190,7 @@ pub(crate) async fn catch_up(
         return Ok(nothing());
     }
 
-    let changed = changed_sources(db, &page).await?;
+    let changed = changed_sources(db, &page, asked).await?;
     let news = news(db, page_id, &changed.to_add).await?;
     let corrects = llm.corrects_sentences();
     if let Some(source) = news.next.filter(|_| corrects) {
@@ -191,7 +211,7 @@ pub(crate) async fn catch_up(
         });
     }
     if corrects {
-        let settle = settle_changed_page(db, page_id, llm.as_ref(), knowledge_path);
+        let settle = settle_changed_page(db, page_id, llm.as_ref(), knowledge_path, asked);
         if let Some(report) = Box::pin(settle).await? {
             return Ok(RefreshOutcome {
                 wrote: report.did_something(),
@@ -285,7 +305,7 @@ pub(crate) async fn catch_up_now(
                     .into(),
             ));
         };
-        let turn = match catch_up(db, llm, prompts, page_id, knowledge_path).await {
+        let turn = match turn(db, llm, prompts, page_id, knowledge_path, true).await {
             Ok(turn) => turn,
             // What landed before it stays, and is what the person is told.
             Err(error) if all.wrote => {

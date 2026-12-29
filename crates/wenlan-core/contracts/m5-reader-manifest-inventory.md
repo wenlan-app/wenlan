@@ -1526,7 +1526,7 @@ carrying the authority of agreement.
 | `core/db.rs::set_page_citations_with_changelog_at_version` | `pub` | no | no | — | `core/db/sentence_history.rs::stamp_page_citations` |
 | `core/db.rs::try_update_page_content` | `private` | no | no | — | `core/db/sentence_history.rs::stamp_page_citations` |
 | `core/db/citation_provenance.rs::capture_kind_on` | `private` | no | no | — | `core/db/citation_provenance.rs::page_on` |
-| `core/db/citation_provenance.rs::follow_renamed_source_on` | `pub(super)` | no | no | — | `core/db/citation_provenance.rs::page_on` |
+| `core/db/citation_provenance.rs::follow_renamed_source_on` | `pub(super)` | yes | no | — | `core/db/citation_provenance.rs::page_on` |
 | `core/db/citation_provenance.rs::once_said#2` | `pub(crate)` | yes | no | — | `core/db/citation_provenance.rs::page_on` |
 | `core/db/citation_provenance.rs::preserved_on` | `private` | no | no | — | `core/db/citation_provenance.rs::page_on` |
 | `core/db/citation_provenance.rs::restore_member_projection_on` | `pub(super)` | no | no | — | `core/db/citation_provenance.rs::page_on` |
@@ -1623,6 +1623,7 @@ carrying the authority of agreement.
 | `core/steep.rs::basis_work` | `private` | no | no | — | `core/db/page_basis.rs::list_basis_pending` |
 | `core/steep.rs::claim_as` | `private` | yes | no | — | `core/db/steep.rs::list_steep_code_pages` |
 | `core/steep.rs::claim_bases` | `private` | no | no | — | `core/db/page_basis.rs::list_basis_context` |
+| `core/steep.rs::code_goes_first` | `private` | no | no | — | `core/db/steep.rs::list_steep_code_pages` |
 | `core/steep.rs::commit_saying` | `pub` | no | **yes** | `server/steep_routes.rs::handle_steep_commit` | `core/db/page_basis.rs::list_basis_context` |
 | `core/steep.rs::current_bases` | `private` | no | no | — | `core/db/page_basis.rs::list_basis_context` |
 | `core/steep.rs::cut_from_sources` | `private` | no | no | — | `core/db/page_basis.rs::list_basis_context` |
@@ -1855,6 +1856,7 @@ carrying the authority of agreement.
 | `core/source_check.rs::readable_sources` | `private` | no | no | — | `core/db/citation_sources.rs::citation_page_source` |
 | `core/steep.rs::commit` | `pub` | yes | no | — | `core/steep.rs::commit_saying` |
 | `core/steep.rs::list_work` | `pub` | no | **yes** | `server/steep_routes.rs::handle_steep_worklist` | `core/steep.rs::steep_work` |
+| `core/steep.rs::said_no_more` | `pub(crate)` | no | no | — | `core/steep.rs::cut_from_sources` |
 | `core/steep.rs::says_what_was_cut` | `pub(crate)` | no | no | — | `core/steep.rs::cut_from_sources` |
 | `core/steep_new.rs::attach_new` | `pub` | no | **yes** | `server/steep_new_routes.rs::handle_steep_new_commit_inner` | `core/steep_new.rs::existing_page` |
 | `core/steep_new.rs::claim_new_on` | `pub` | no | **yes** | `server/steep_new_routes.rs::handle_steep_new_claim` | `core/steep_new.rs::existing_page`, `core/steep_new.rs::link_targets` |
@@ -1945,6 +1947,7 @@ carrying the authority of agreement.
 | `core/contradiction_fix.rs::check_page` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/contradiction_fix.rs::fix_closest_pages` | `private` | no | no | — | `core/db/scoped_pages.rs::search_pages_scoped` |
 | `core/contradiction_fix.rs::leave_for_an_ai_tool` | `private` | no | no | — | `core/db.rs::get_page` |
+| `core/contradiction_fix.rs::nothing_to_check` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/contradiction_fix.rs::put_first` | `pub` | no | **yes** | `server/sentence_check.rs::own_pages` | `core/db.rs::get_page`, `core/db/scoped_pages.rs::search_pages_scoped` |
 | `core/contradiction_fix.rs::settle` | `private` | yes | no | — | `core/contradiction_fix.rs::decisions_close_to`, `core/db.rs::get_page`, `core/steep.rs::says_what_was_cut` |
 | `core/contradiction_fix.rs::settle_next_unfinished_page` | `pub` | no | no | — | `core/contradiction_fix.rs::unfinished_pages` |
@@ -2041,8 +2044,9 @@ carrying the authority of agreement.
 | `core/lint/semantic.rs::run_agent_submit` | `private` | no | no | — | `core/truth_adapter.rs::verdicts` |
 | `core/maintenance/page_merge_order.rs::load_candidate` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/page_catch_up.rs::add_next` | `private` | no | no | — | `core/db.rs::get_page` |
-| `core/page_catch_up.rs::catch_up` | `pub(crate)` | no | no | — | `core/db.rs::get_page`, `core/steep.rs::says_what_was_cut`, `core/synthesis/distill.rs::refresh_page` |
 | `core/page_catch_up.rs::catch_up_now` | `pub(crate)` | no | no | — | `core/db.rs::get_page`, `core/synthesis/distill.rs::refresh_page` |
+| `core/page_catch_up.rs::turn` | `private` | no | no | — | `core/db.rs::get_page`, `core/steep.rs::says_what_was_cut`, `core/synthesis/distill.rs::refresh_page` |
+| `core/page_waits.rs::lines_gone` | `private` | no | no | — | `core/steep.rs::said_no_more` |
 | `core/post_write.rs::restore_page` | `pub` | yes | no | — | `core/post_write.rs::restore_page_for` |
 | `core/post_write/entity_graph.rs::add_observation` | `pub` | yes | no | — | `core/post_write/entity_graph.rs::add_observation_from` |
 | `core/post_write/page_create.rs::attach_page_sources_checked` | `pub(super)` | no | no | — | `core/db.rs::link_page_sources_with_citation_snapshot` |

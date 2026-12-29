@@ -5,10 +5,11 @@
 //! can tell which lines of a page came from it: a heading, a list item or a
 //! line that cites nothing names no source. So each change of a source notes
 //! them while the old text is still there. Only the fingerprints of the page's
-//! own lines are kept, each with a count of words, never a word of the source.
+//! own lines are kept, each with a count of words, and those of the source's
+//! sentences that were close to one, never a word of the source.
 use super::{metadata_json, MemoryDB};
 use crate::{pages::Page, WenlanError};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 fn sql(error: libsql::Error) -> WenlanError {
     WenlanError::VectorDb(format!("source lines: {error}"))
@@ -16,6 +17,16 @@ fn sql(error: libsql::Error) -> WenlanError {
 
 pub(super) fn key(page_id: &str) -> String {
     format!("page_said_lines:{page_id}")
+}
+
+/// Under which name the date the page was written is kept beside its lines.
+const WRITTEN: &str = "written";
+
+/// What was noted since the page was last brought up to date; what was cut
+/// before that is settled.
+fn since(noted: &BTreeMap<String, Said>, last_compiled: &str) -> bool {
+    let written = noted.get(WRITTEN);
+    written.is_none_or(|written| written.from.contains(last_compiled))
 }
 
 /// A source's text, ready to be asked for one line after another.
@@ -66,6 +77,60 @@ impl Passage {
     }
 }
 
+/// Whether a sentence is about what the line says, whatever value it gives.
+/// A line of short words only, such as "Fee: $12", goes by those.
+fn close(line: &Passage, sentence: &Passage) -> bool {
+    let half = |line: &HashSet<String>, sentence: &HashSet<String>| {
+        let shared = line.intersection(sentence).count();
+        shared > 0 && shared * 2 >= line.len()
+    };
+    if line.words.is_empty() {
+        half(&line.short, &sentence.short)
+    } else {
+        half(&line.words, &sentence.words)
+    }
+}
+
+/// The sentences of one source, to tell a new one from those it had before.
+pub(crate) struct Sentences {
+    pub(crate) source_id: String,
+    /// Fingerprint and words of each.
+    all: Vec<(String, Passage)>,
+}
+
+impl Sentences {
+    pub(crate) fn new(source_id: &str, text: &str) -> Self {
+        let units = crate::authorship::sentence_units(text).into_iter();
+        Self {
+            source_id: source_id.to_string(),
+            all: units
+                .map(|unit| (unit.hash, Passage::new(&unit.text)))
+                .collect(),
+        }
+    }
+
+    fn close_to<'a>(&'a self, line: &'a Passage) -> impl Iterator<Item = &'a String> {
+        let all = self.all.iter();
+        all.filter(|(_, said)| close(line, said))
+            .map(|(hash, _)| hash)
+    }
+
+    fn touches(&self, line: &Passage) -> bool {
+        self.all.iter().any(|(_, said)| said.shares(line) > 0)
+    }
+
+    /// Whether every sentence is new: with one that was there `before`, the
+    /// others may be about something else.
+    pub(crate) fn all_new(&self, before: &BTreeSet<String>) -> bool {
+        !self.all.is_empty() && self.all.iter().all(|(hash, _)| !before.contains(hash))
+    }
+}
+
+/// Under which name a memory's sentences are kept beside the page's lines.
+pub(crate) fn memory_key(source_id: &str) -> String {
+    format!("memory:{source_id}")
+}
+
 impl SourceText {
     pub(crate) fn new(text: &str) -> Self {
         let text = text.replace('\r', "");
@@ -109,10 +174,16 @@ impl SourceText {
 
 /// How many words of a line one source says, or all of them together where no
 /// single one says it.
-#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Said {
     alone: Option<usize>,
     together: Option<usize>,
+    /// The sources that said it, while they did.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) from: BTreeSet<String>,
+    /// Fingerprints of their sentences about the same thing, while they said it.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) before: BTreeSet<String>,
 }
 
 impl Said {
@@ -120,8 +191,21 @@ impl Said {
         let said = Self {
             alone: texts.iter().filter_map(|text| text.best(line)).max(),
             together: say_together(texts, line),
+            ..Self::default()
         };
         said.alone.or(said.together).map(|_| said)
+    }
+
+    /// Whether a source that said the line has a new sentence about the same
+    /// thing: its new wording, or its new value.
+    pub(crate) fn has_a_new_wording(&self, now: &[Sentences], line: &str) -> bool {
+        let line = Passage::new(&crate::authorship::bare(line));
+        now.iter()
+            .filter(|source| self.from.contains(&source.source_id))
+            .any(|source| {
+                let mut near = source.close_to(&line);
+                near.any(|hash| !self.before.contains(hash))
+            })
     }
 
     /// Whether the sources still say that much of the line. Another source that
@@ -219,17 +303,24 @@ pub(super) async fn note_lines_on(
     sources: &[(String, String)],
 ) -> Result<(), WenlanError> {
     let mut rows = conn
-        .query("SELECT content FROM pages WHERE id = ?1", [page_id])
+        .query(
+            "SELECT content, stale_reason IS NULL, last_compiled FROM pages WHERE id = ?1",
+            [page_id],
+        )
         .await
         .map_err(sql)?;
     let Some(row) = rows.next().await.map_err(sql)? else {
         return Ok(());
     };
     let units = crate::authorship::sentence_units(&row.get::<String>(0).map_err(sql)?);
+    let up_to_date = row.get::<i64>(1).map_err(sql)? != 0;
+    let written: String = row.get(2).map_err(sql)?;
     drop(rows);
     let key = key(page_id);
-    let noted: BTreeMap<String, Said> = metadata_json::load(conn, &key, sql)
-        .await?
+    let kept: Option<BTreeMap<String, Said>> = metadata_json::load(conn, &key, sql).await?;
+    let noted = kept
+        .clone()
+        .filter(|noted| !up_to_date && since(noted, &written))
         .unwrap_or_default();
     // All of this page's own sources: a line can rest on two of them.
     let mut rows = conn
@@ -258,6 +349,8 @@ pub(super) async fn note_lines_on(
         return Ok(());
     }
     let mut texts = Vec::new();
+    let mut parts = Vec::new();
+    let mut memories = Vec::new();
     for (source, source_id) in &own {
         let mut rows = conn
             .query(
@@ -272,25 +365,88 @@ pub(super) async fn note_lines_on(
             chunks.push(row.get::<String>(0).map_err(sql)?);
         }
         if !chunks.is_empty() {
-            texts.push(SourceText::new(&chunks.join("\n\n")));
+            let text = chunks.join("\n\n");
+            texts.push(SourceText::new(&text));
+            parts.push(Sentences::new(source_id, &text));
+            let kind = MemoryDB::resolve_one_source_kind(conn, source_id)
+                .await
+                .map_err(sql)?;
+            if kind == "memory" {
+                memories.push(parts.len() - 1);
+            }
         }
     }
-    let now: BTreeMap<String, Said> = units
+    let mut now: BTreeMap<String, Said> = units
         .into_iter()
         .filter_map(|unit| {
-            let now = Said::by(&texts, &unit.text);
-            let most = match (noted.get(&unit.hash).copied(), now) {
-                (Some(was), Some(now)) => Said {
-                    alone: was.alone.max(now.alone),
-                    together: was.together.max(now.together),
-                },
+            let mut now = Said::by(&texts, &unit.text);
+            if let Some(now) = &mut now {
+                let line = Passage::new(&crate::authorship::bare(&unit.text));
+                for (text, part) in texts.iter().zip(&parts) {
+                    // One that rests on several: each that has a part of it.
+                    let part_of_it = now.alone.is_none() && part.touches(&line);
+                    if part_of_it || text.says(&unit.text) {
+                        now.from.insert(part.source_id.clone());
+                        now.before.extend(part.close_to(&line).cloned());
+                    }
+                }
+            }
+            let most = match (noted.get(&unit.hash).cloned(), now) {
+                (Some(mut was), Some(now)) => {
+                    // Once they stopped saying it, what they say about it is
+                    // the new wording, not one from before.
+                    if was.still(&texts, &unit.text) {
+                        was.from.extend(now.from);
+                        was.before.extend(now.before);
+                    }
+                    was.alone = was.alone.max(now.alone);
+                    was.together = was.together.max(now.together);
+                    was
+                }
                 (was, now) => was.or(now)?,
             };
             Some((unit.hash, most))
         })
         .collect();
-    if now != noted {
+    for part in memories.iter().map(|at| &parts[*at]) {
+        let key = memory_key(&part.source_id);
+        let mut said = noted.get(&key).cloned().unwrap_or_default();
+        said.before
+            .extend(part.all.iter().map(|(hash, _)| hash.clone()));
+        now.insert(key, said);
+    }
+    let written = Said {
+        from: BTreeSet::from([written]),
+        ..Said::default()
+    };
+    now.insert(WRITTEN.to_string(), written);
+    if Some(&now) != kept.as_ref() {
         metadata_json::save(conn, &key, &now, sql).await?;
+    }
+    Ok(())
+}
+
+/// Keep what was noted about a source that gets a new id.
+pub(super) async fn follow_renamed_source_on(
+    conn: &libsql::Connection,
+    page_id: &str,
+    old: &str,
+    new: &str,
+) -> Result<(), WenlanError> {
+    let key = key(page_id);
+    let Some(mut noted) = metadata_json::load::<BTreeMap<String, Said>>(conn, &key, sql).await?
+    else {
+        return Ok(());
+    };
+    let mut renamed = false;
+    for said in noted.values_mut() {
+        if said.from.remove(old) {
+            said.from.insert(new.to_string());
+            renamed = true;
+        }
+    }
+    if renamed {
+        metadata_json::save(conn, &key, &noted, sql).await?;
     }
     Ok(())
 }
@@ -318,9 +474,10 @@ impl MemoryDB {
         page: &Page,
     ) -> Result<HashMap<String, Said>, WenlanError> {
         let conn = self.conn.lock().await;
-        Ok(metadata_json::load(&conn, &key(&page.id), sql)
-            .await?
-            .unwrap_or_default())
+        let noted: Option<BTreeMap<String, Said>> =
+            metadata_json::load(&conn, &key(&page.id), sql).await?;
+        let noted = noted.filter(|noted| since(noted, &page.last_compiled));
+        Ok(noted.unwrap_or_default().into_iter().collect())
     }
 }
 

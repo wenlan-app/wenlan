@@ -3356,15 +3356,22 @@ fn steep_new_text(new_total: u32, transport: &TransportMode) -> Option<String> {
 
 /// For `read_page`: what to do about this page when it is waiting for steep.
 fn steep_page_hint(stale_reason: Option<&str>, transport: &TransportMode) -> Option<String> {
-    let why = match stale_reason? {
-        "source_updated" => "a source it was written from changed",
-        "source_removed" => "a source it was written from was removed",
-        _ => return None,
-    };
+    let why =
+        match stale_reason? {
+            "source_updated" => "a source it was written from changed",
+            "source_removed" => return Some(
+                "This page may be out of date: a source it was written from was removed. Wenlan \
+                 leaves its text as it is. Say so if it matters to the user; change it only when \
+                 they ask."
+                    .into(),
+            ),
+            _ => return None,
+        };
     Some(match transport {
         TransportMode::Stdio => format!(
             "This page is waiting for steep: {why}. To update it now, call `steep` with \
-             action claim and this page_id, then commit the rewrite. Do not use write_page for it."
+             action claim and this page_id, then commit the rewrite. If it says that Wenlan \
+             leaves the page as it is, stop there. Do not use write_page for it."
         ),
         TransportMode::Http => format!(
             "This page is waiting for steep: {why}. A local AI tool or automatic steep \
@@ -19468,7 +19475,9 @@ mod tests {
         assert_eq!(steep_page_hint(Some("lint"), &TransportMode::Stdio), None);
         let removed = steep_page_hint(Some("source_removed"), &TransportMode::Stdio).unwrap();
         assert!(removed.contains("was removed"), "{removed}");
-        assert!(removed.contains("action claim"), "{removed}");
+        assert!(!removed.contains("action claim"), "{removed}");
+        let updated = steep_page_hint(Some("source_updated"), &TransportMode::Stdio).unwrap();
+        assert!(updated.contains("action claim"), "{updated}");
         let remote = steep_page_hint(Some("source_updated"), &TransportMode::Http).unwrap();
         assert!(!remote.contains("action claim"), "{remote}");
     }

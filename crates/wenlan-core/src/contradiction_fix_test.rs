@@ -304,6 +304,7 @@ async fn ux_hand_7_a_page_that_waits_is_not_rewritten_when_its_decision_changes_
 #[tokio::test]
 async fn ux_hand_7_a_page_that_waits_does_not_grow_with_a_model_that_may_not_correct_it() {
     let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     page(&db).await;
     let text = "The banner says one brain for you.";
     save(&db, "new", text, "decision", Some("old")).await;
@@ -341,6 +342,7 @@ async fn ux_hand_7_a_page_that_waits_does_not_grow_with_a_model_that_may_not_cor
 #[tokio::test]
 async fn ux_hand_12_a_page_that_grew_is_still_corrected_sentence_by_sentence() {
     let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     page(&db).await;
     save(
         &db,
@@ -493,6 +495,7 @@ async fn ux_ask_8_a_line_from_two_sources_with_one_old_number_stays_marked() {
 #[tokio::test]
 async fn ux_hand_12_memories_put_on_a_page_only_add_to_it() {
     let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     page(&db).await;
     put_two_on_the_page(&db).await;
 
@@ -525,6 +528,7 @@ async fn put_two_on_the_page(db: &MemoryDB) {
 #[tokio::test]
 async fn ux_hand_12_a_memory_that_does_not_belong_on_the_page_adds_nothing() {
     let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     page(&db).await;
     save(&db, "stray", STRAY, "fact", None).await;
     db.link_page_source("page_a", "stray", "steep_attach")
@@ -599,6 +603,7 @@ async fn ux_mem_7_a_page_is_current_again_once_a_hold_is_released() {
 #[tokio::test]
 async fn ux_hand_12_a_page_is_judged_without_what_was_added_to_it() {
     let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     page(&db).await;
     save(&db, "one", "The new banner is blue.", "fact", None).await;
     save(&db, "two", FOLLOWS, "fact", None).await;
@@ -642,6 +647,7 @@ async fn a_memory_that_was_not_read_against_the_page_leaves_it_marked() {
 #[tokio::test]
 async fn ux_hand_12_a_model_that_may_not_judge_a_page_leaves_it_as_it_is() {
     let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     page(&db).await;
     put_two_on_the_page(&db).await;
 
@@ -992,6 +998,7 @@ async fn a_page_that_could_not_take_the_news_is_not_called_up_to_date() {
 #[tokio::test]
 async fn a_memory_that_belongs_and_cannot_be_added_is_tried_twice() {
     let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     page(&db).await;
     save(&db, "one", "The new banner is blue.", "fact", None).await;
     db.link_page_source("page_a", "one", "steep_attach")
@@ -1091,6 +1098,7 @@ async fn ux_hand_12_a_model_that_may_not_judge_a_page_does_not_grow_it() {
 #[tokio::test]
 async fn a_page_that_keeps_failing_does_not_hold_up_the_next() {
     let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     page(&db).await;
     let then = (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339();
     let said = format!("{BODY}\nGood.\n");
@@ -1124,6 +1132,7 @@ async fn a_page_that_keeps_failing_does_not_hold_up_the_next() {
 #[tokio::test]
 async fn a_memory_put_on_a_held_page_still_reaches_it() {
     let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     page(&db).await;
     let text = "The banner says the living library. The new banner is blue.";
     db.update_memory("old", text).await.unwrap();
@@ -1856,7 +1865,7 @@ async fn a_sentence_changed_for_another_decision_leaves_an_edited_source_to_chec
     let after = db.get_page("page_a").await.unwrap().unwrap();
     assert_eq!(after.content, FIXED);
     assert_eq!(after.stale_reason.as_deref(), Some("source_updated"));
-    let changed = super::changed_sources(&db, &after).await.unwrap();
+    let changed = super::changed_sources(&db, &after, false).await.unwrap();
     assert!(changed.points.iter().any(|p| p.memory_id == "old"));
 }
 
@@ -2847,7 +2856,7 @@ async fn ux_hand_17_the_same_question_is_not_asked_twice() {
 
     // Nor does "Update from sources", and the page is not called current.
     let model = in_turn(&[NOTHING.to_string()]);
-    let report = super::settle_changed_page(&db, "page_store", &model, None)
+    let report = super::settle_changed_page(&db, "page_store", &model, None, false)
         .await
         .unwrap()
         .expect("it still waits");
@@ -3136,4 +3145,100 @@ async fn ux_hand_17_a_decision_saved_during_a_check_still_waits() {
         assert_eq!(waits.len(), 1);
         assert!(!waits[0].tried);
     }
+}
+
+/// A fact that joined the page is no decision: no check reads it against the
+/// page, and it is not added when it is saved.
+#[tokio::test]
+async fn ux_ask_10_a_new_fact_changes_no_sentence_and_adds_none() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    let model = Model {
+        reply: ANSWER,
+        checks: Mutex::default(),
+        calls: Mutex::default(),
+    };
+    while super::check_next(&db, &model, None)
+        .await
+        .unwrap()
+        .is_some()
+    {}
+    save(&db, "near", "The banner is blue.", "fact", None).await;
+    db.record_enrichment_step_at_version("near", "entity_extract", "ok", None, 1)
+        .await
+        .unwrap();
+    let model: Arc<dyn LlmProvider> = Arc::new(model);
+    let prompts = PromptRegistry::default();
+    let report = crate::post_ingest::run_page_growth_slice(&db, &model, &prompts, -1.0, None)
+        .await
+        .unwrap();
+    assert!(report.selected && report.terminal_no_match);
+    assert_eq!(report.llm_calls, 0);
+    db.link_page_source("page_a", "near", "steep_attach")
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        crate::page_catch_up::catch_up(&db, &model, &prompts, "page_a", None)
+            .await
+            .unwrap();
+        while super::check_next(&db, model.as_ref(), None)
+            .await
+            .unwrap()
+            .is_some()
+        {}
+    }
+    assert_eq!(super::waiting(&db).await.unwrap().pages, 0);
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(after.content, BODY);
+    assert!(after.stale_reason.is_some());
+}
+
+/// A decision that came while a source was gone is checked once it is back.
+#[tokio::test]
+async fn ux_ask_10_a_decision_waits_with_the_page() {
+    for deleted in [false, true] {
+        a_decision_waits_with_the_page(deleted).await;
+    }
+}
+
+async fn a_decision_waits_with_the_page(deleted: bool) {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    let model = Model {
+        reply: ANSWER,
+        checks: Mutex::default(),
+        calls: Mutex::default(),
+    };
+    while super::check_next(&db, &model, None)
+        .await
+        .unwrap()
+        .is_some()
+    {}
+    let now = chrono::Utc::now().timestamp();
+    db.hold_memory("old", "contradicted", now).await.unwrap();
+    let text = "The banner says one brain for you.";
+    save(&db, "new", text, "decision", None).await;
+    let memory = db.get_memory_detail("new").await.unwrap().unwrap();
+    let new = super::point(&db, memory).await.unwrap();
+    super::settle_page(&db, "page_a", &[new], &model, None)
+        .await
+        .unwrap();
+    while super::check_next(&db, &model, None)
+        .await
+        .unwrap()
+        .is_some()
+    {}
+    let content = async || db.get_page("page_a").await.unwrap().unwrap().content;
+    assert_eq!(content().await, BODY);
+    if deleted {
+        db.delete_by_source_id("memory", "new").await.unwrap();
+    }
+    db.release_hold("old").await.unwrap();
+    while super::check_next(&db, &model, None)
+        .await
+        .unwrap()
+        .is_some()
+    {}
+    assert_eq!(content().await, if deleted { BODY } else { FIXED });
+    assert_eq!(super::waiting(&db).await.unwrap().pages, 0);
 }

@@ -267,7 +267,7 @@ impl SteepLeases {
 
     /// Give the note back. Only the token's own lease is removed, never one
     /// that took over after it.
-    fn release(&self, page_id: &str, token: &str) {
+    pub(crate) fn release(&self, page_id: &str, token: &str) {
         let mut leases = self.lock();
         if leases
             .get(page_id)
@@ -418,7 +418,7 @@ pub struct SteepWorklist {
 
 /// The current source ids of a note: the citation edges first, the legacy
 /// JSON list for a note that has none.
-async fn current_source_ids(
+pub(crate) async fn current_source_ids(
     db: &MemoryDB,
     page: &crate::pages::Page,
 ) -> Result<Vec<String>, WenlanError> {
@@ -544,6 +544,19 @@ pub(crate) async fn says_what_was_cut(db: &MemoryDB, page_id: &str) -> Result<bo
     }
     let asked = crate::sentences::sentences_waiting(db, page_id).await?;
     Ok(cut.gone.iter().any(|text| !asked.contains(text)))
+}
+
+/// All the page's sentences and lines that its sources said before they changed
+/// and do not say any more, also those Wenlan can't be sure of.
+pub(crate) async fn said_no_more(
+    db: &MemoryDB,
+    page: &crate::pages::Page,
+) -> Result<Vec<String>, WenlanError> {
+    let sources = surviving_sources(db, &current_source_ids(db, page).await?).await?;
+    let links = typed_links(db.get_page_evidence(&page.id).await?);
+    let mut cut = cut_from_sources(db, page, &sources, &links, false).await?;
+    cut.gone.append(&mut cut.unsure);
+    Ok(cut.gone)
 }
 
 /// What of a page its sources do not say any more.
@@ -837,8 +850,16 @@ pub async fn list_work(
         let over_cap = !is_judging(reason) && ids.len() > STEEP_SOURCE_CAP;
         let shared_with_others =
             !is_judging(reason) && !SourcesOutside::read(db, page, &ids).await?.allowed;
-        let needs_you =
-            over_cap || shared_with_others || (!code_work && !has_basis && source_count == 0);
+        // Changed code is an edited file.
+        let waits = if code_work {
+            None
+        } else {
+            crate::page_waits::waits(db, page).await?
+        };
+        let needs_you = waits.is_some()
+            || over_cap
+            || shared_with_others
+            || (!code_work && !has_basis && source_count == 0);
         let human_owned = if reason == STEEP_REASON_BASIS_CHANGED {
             page.review_required
         } else if code_work {
@@ -853,9 +874,9 @@ pub async fn list_work(
             stale_reason: reason.clone(),
             human_owned,
             needs_you,
-            blocked_reason: page
-                .refresh_blocked_reason
-                .clone()
+            blocked_reason: waits
+                .map(|waits| waits.why().to_string())
+                .or_else(|| page.refresh_blocked_reason.clone())
                 // It waits for the caller, so nothing is in the way.
                 .filter(|reason| reason != crate::contradiction_fix::WAITS_FOR_AI_TOOL)
                 .or_else(|| over_cap.then(source_limit_note))
@@ -981,6 +1002,21 @@ pub async fn claim(
     .await
 }
 
+/// Whether the page has changed code to follow while it waits for the page it
+/// builds on: that wait does not hold up an edited file.
+async fn code_goes_first(
+    db: &MemoryDB,
+    page: &crate::pages::Page,
+    judge_instructions: Option<&str>,
+) -> Result<bool, SteepError> {
+    if crate::page_waits::more_pages(db).await? {
+        return Ok(false);
+    }
+    let code = db.list_steep_code_pages().await?;
+    let mut code = code.iter().filter(|(waiting, ..)| waiting.id == page.id);
+    Ok(code.any(|(_, rewrite, _)| *rewrite > 0 || judge_instructions.is_some()))
+}
+
 /// [`claim`] for `holder`: the automatic run claims through the same path.
 async fn claim_as(
     db: &MemoryDB,
@@ -1009,7 +1045,10 @@ async fn claim_as(
         Some(reason) if reason == "source_updated" || reason == "source_removed" => reason,
         // Only a caller's own AI tool brings a note in line with a changed
         // base; the automatic run takes code work alone.
-        _ if holder == SteepHolder::OnDemand && basis_changed(db, &page).await? => {
+        _ if holder == SteepHolder::OnDemand
+            && basis_changed(db, &page).await?
+            && !code_goes_first(db, &page, judge_instructions).await? =>
+        {
             STEEP_REASON_BASIS_CHANGED.to_string()
         }
         _ => {
@@ -1029,6 +1068,9 @@ async fn claim_as(
             return claim_code(db, page, fence, scope, judge_instructions, holder).await;
         }
     };
+    if let Some(waits) = crate::page_waits::waits(db, &page).await? {
+        return Ok(needs_you(&page, waits.why().into()));
+    }
     let basis_work = stale_reason == STEEP_REASON_BASIS_CHANGED;
     // Forgetting a memory marks the page like any change of a source; the tool
     // has to hear that it is gone.
@@ -1192,7 +1234,10 @@ async fn claim_as(
 
 /// Whether a page the note relies on changed since the note last agreed
 /// with it.
-async fn basis_changed(db: &MemoryDB, page: &crate::pages::Page) -> Result<bool, WenlanError> {
+pub(crate) async fn basis_changed(
+    db: &MemoryDB,
+    page: &crate::pages::Page,
+) -> Result<bool, WenlanError> {
     Ok(db
         .list_page_basis(&page.id)
         .await?
