@@ -2407,7 +2407,7 @@ fn ux_ask_1_an_ai_tool_taking_out_a_limit_waits() {
     );
     assert_eq!(shared(&f), before);
     for goes in [
-        with(&format!("{limit}")),
+        with(limit),
         with("Never push to main or staging without asking me.\n"),
     ] {
         let outcome = ai_apply(&f, &ai_edit(&f, goes.clone()));

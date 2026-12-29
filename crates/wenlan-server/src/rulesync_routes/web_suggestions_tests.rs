@@ -357,14 +357,14 @@ fn ux_skill_36_a_waiting_rules_suggestion_is_never_dropped_silently() {
     };
 
     assert_eq!(refusal(web.rules(&declined, &base)), WebRefusal::DECLINED);
-    assert_eq!(waiting(), [waits.card_id.clone()]);
+    assert_eq!(waiting(), std::slice::from_ref(&waits.card_id));
 
     let went_on = web
         .rules(&web.rules_with("Reply in plain words."), &base)
         .unwrap();
     assert_eq!(went_on.status, WebSuggestionStatus::Accepted);
     assert!(web.shared().text.contains("Reply in plain words."));
-    assert_eq!(waiting(), [waits.card_id.clone()]);
+    assert_eq!(waiting(), std::slice::from_ref(&waits.card_id));
     assert_eq!(
         web.shared().last_suggestion.map(|state| state.status),
         Some(WebSuggestionStatus::Pending)
