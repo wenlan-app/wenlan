@@ -177,6 +177,10 @@ export function baseResponse(command: string, args: unknown, context: BaseRespon
     // No Obsidian vaults on a fixture computer and none linked yet.
     case "detect_obsidian_vaults": return [];
     case "list_linked_vaults": return { vaults: [] };
+    case "list_folders_on_github": return { folders: [] };
+    case "github_sign_in": return { state: "signed_out" };
+    case "library_on_github": return { create: "https://github.com/new", allow: "https://github.com/apps/wenlan-app/installations/new" };
+    case "wenlan_account": return { state: "off", sign_ins: [], computers: [] };
     default: throw new UnknownTauriCommandError(command);
   }
 }

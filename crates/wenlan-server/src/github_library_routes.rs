@@ -1,0 +1,330 @@
+// SPDX-License-Identifier: Apache-2.0
+//! `/api/library/github…`: the person's library in a private GitHub
+//! repository of their own. The folder in between is Wenlan's own copy of the
+//! repository (`wenlan_core::github_folder::library`); two loops that already
+//! run keep it: the scheduler's, between the library and the folder, and
+//! [`crate::github_folder_routes`], between the folder and GitHub.
+//!
+//! Only the person may connect or sync it, or use these routes; an AI tool
+//! sees how it stands in `GET /api/shared` ([`stands`]). No answer holds page
+//! text or a token.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard};
+
+use axum::extract::State;
+use axum::http::HeaderMap;
+use axum::Json;
+use wenlan_core::github_folder::library::{self, Which};
+use wenlan_core::github_folder::Pass;
+use wenlan_core::shared_space::{leave_at, settings_path, share_settings_at, Scope};
+use wenlan_types::github_folder::{
+    ConnectLibraryRequest, FolderSyncProblem, FolderSyncState, LibraryOnGithub, MayDelete,
+    SyncLibraryRequest,
+};
+use wenlan_types::shared_space::SharedSyncRequest;
+
+use crate::error::ServerError;
+use crate::github_folder_routes::{look_in_turn, only_the_person, status_at, turn};
+use crate::route_registry::{get, post, TrackedRouter};
+use crate::state::SharedState;
+
+/// Where the person makes the repository, with the name and Private filled in.
+const CREATE: &str = "https://github.com/new?name=wenlan&visibility=private&owner=@me";
+/// Where the person lets Wenlan use it.
+const ALLOW: &str = "https://github.com/apps/wenlan-app/installations/new";
+/// The refusal while the library already syncs some other way.
+pub(crate) const LIBRARY_SYNCS_ELSEWHERE: &str =
+    "Your library already syncs another way. Stop that first.";
+
+/// How often the person stopped it. Bringing both sides together takes
+/// minutes, and must not turn on again what was stopped meanwhile.
+static STOPS: AtomicU64 = AtomicU64::new(0);
+/// How many first times are under way: sharing is not on yet, and can still
+/// be stopped.
+static STARTING: AtomicU64 = AtomicU64::new(0);
+
+/// Why the last first time ended without the library on GitHub. It can end
+/// long after the box that started it was closed, and Settings says it then.
+static ENDED_WITH: Mutex<Option<FolderSyncProblem>> = Mutex::new(None);
+
+fn ended_with() -> MutexGuard<'static, Option<FolderSyncProblem>> {
+    ENDED_WITH.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// What is worth saying later. The two others are steps the person is still
+/// taking.
+fn worth_saying(
+    ended: &Result<Option<FolderSyncProblem>, ServerError>,
+) -> Option<FolderSyncProblem> {
+    match ended {
+        Ok(Some(FolderSyncProblem::NotAllowed | FolderSyncProblem::SignInAgain)) => None,
+        Ok(problem) => problem.clone(),
+        // The screen shows that other way by itself.
+        Err(ServerError::ValidationError(said)) if said == LIBRARY_SYNCS_ELSEWHERE => None,
+        Err(ServerError::Upstream(said)) => {
+            Some(FolderSyncProblem::KeepsFailing { said: said.clone() })
+        }
+        Err(error) => Some(FolderSyncProblem::KeepsFailing {
+            said: error.to_string(),
+        }),
+    }
+}
+
+struct Starting;
+
+impl Starting {
+    fn now() -> Self {
+        STARTING.fetch_add(1, Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Drop for Starting {
+    fn drop(&mut self) {
+        STARTING.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<SharedState> {
+    router
+        .route("/api/library/github", get(status).post(connect))
+        .route("/api/library/github/sync", post(sync_now))
+}
+
+/// The folder the library syncs through, if any.
+fn library_folder() -> Option<PathBuf> {
+    let share = share_settings_at(&settings_path(), &Scope::Library).ok()??;
+    Some(share.folder.into())
+}
+
+/// The repository whose copy this folder is. One of that shape anywhere but
+/// in the data folder is not Wenlan's.
+fn own(folder: &Path) -> Option<String> {
+    let repository = library::repository_of(folder)?;
+    let there = library::folder_for(&wenlan_core::config::data_root(), &repository)?;
+    (there == folder).then_some(repository)
+}
+
+/// The library's copy of its repository, and the repository.
+pub(crate) fn connected() -> Option<(PathBuf, String)> {
+    let folder = library_folder()?;
+    let repository = own(&folder)?;
+    Some((folder, repository))
+}
+
+/// How the library stands with its repository, for anyone on this computer:
+/// an AI tool can tell the person what is wrong. It cannot change it.
+pub(crate) fn stands() -> Option<wenlan_types::github_folder::FolderSyncStatus> {
+    connected().map(|(folder, repository)| status_at(&folder, repository))
+}
+
+/// Only the person starts it, and only here, where the repository is looked
+/// at first. Nor does another folder take its place before they stop it.
+pub(crate) fn not_a_way_in(folder: &str) -> Result<(), ServerError> {
+    let folder = Path::new(folder);
+    match connected() {
+        Some((now, _)) if now == folder => Ok(()),
+        Some(_) => Err(ServerError::ValidationError(LIBRARY_SYNCS_ELSEWHERE.into())),
+        None if own(folder).is_some() => Err(ServerError::ValidationError(
+            "Run `wenlan github library` to keep your library on GitHub.".into(),
+        )),
+        None => Ok(()),
+    }
+}
+
+/// Whether the library is kept on GitHub, or is on its way there.
+pub(crate) fn on_or_starting() -> bool {
+    STARTING.load(Ordering::SeqCst) > 0 || connected().is_some()
+}
+
+/// Stop keeping the library on GitHub: the person signed out or stopped it.
+/// The pages, the copy and the repository stay as they are.
+pub(crate) fn stop() -> Result<(), ServerError> {
+    STOPS.fetch_add(1, Ordering::SeqCst);
+    *ended_with() = None;
+    leave()
+}
+
+fn leave() -> Result<(), ServerError> {
+    if connected().is_some() {
+        leave_at(&settings_path(), &Scope::Library)?;
+    }
+    Ok(())
+}
+
+async fn answer(
+    state: &SharedState,
+    problem: Option<FolderSyncProblem>,
+) -> Result<Json<LibraryOnGithub>, ServerError> {
+    let sign_in = state.read().await.github_sign_in.clone();
+    let of_the_account = crate::account_routes::repository_of_the_account(state).await;
+    tokio::task::spawn_blocking(move || {
+        let login = sign_in.and_then(|sign_in| sign_in.status().login);
+        let library = connected().map(|(folder, repository)| status_at(&folder, repository));
+        let other_folder = library_folder().filter(|_| library.is_none());
+        let starting = library.is_none() && STARTING.load(Ordering::SeqCst) > 0;
+        let nowhere = library.is_none() && other_folder.is_none() && !starting;
+        let problem = problem.or_else(|| ended_with().clone().filter(|_| nowhere));
+        Json(LibraryOnGithub {
+            // Where the person's other computers have it, if they do.
+            suggested: login.map(|login| {
+                of_the_account.unwrap_or_else(|| format!("{login}/{}", library::REPOSITORY))
+            }),
+            create: CREATE.into(),
+            allow: ALLOW.into(),
+            starting,
+            library,
+            other_folder: other_folder.map(|folder| folder.to_string_lossy().into_owned()),
+            problem,
+        })
+    })
+    .await
+    .map_err(|e| ServerError::Internal(e.to_string()))
+}
+
+/// GET /api/library/github: where it stands, without asking GitHub.
+pub async fn status(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+) -> Result<Json<LibraryOnGithub>, ServerError> {
+    only_the_person(&headers)?;
+    answer(&state, None).await
+}
+
+/// POST /api/library/github: keep the library in this repository from now on,
+/// and bring both sides together once. A repository that cannot be used is
+/// answered with why, and nothing changed.
+pub async fn connect(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Json(request): Json<ConnectLibraryRequest>,
+) -> Result<Json<LibraryOnGithub>, ServerError> {
+    only_the_person(&headers)?;
+    let suggested = answer(&state, None).await?.0.suggested;
+    let named = request.repository.map(|name| name.trim().to_owned());
+    let Some(repository) = named.filter(|name| !name.is_empty()).or(suggested) else {
+        return answer(&state, Some(FolderSyncProblem::SignInAgain)).await;
+    };
+    if library_folder().is_some() {
+        let same = connected().is_some_and(|(_, there)| there.eq_ignore_ascii_case(&repository));
+        if !same {
+            return Err(ServerError::ValidationError(LIBRARY_SYNCS_ELSEWHERE.into()));
+        }
+    }
+    // On its own, so that a page closed meanwhile does not end it halfway.
+    let shared = state.clone();
+    let problem = tokio::spawn(async move {
+        *ended_with() = None;
+        let since = STOPS.load(Ordering::SeqCst);
+        let ended = first(&shared, repository).await;
+        if STOPS.load(Ordering::SeqCst) == since {
+            *ended_with() = worth_saying(&ended);
+        }
+        ended
+    })
+    .await
+    .map_err(|e| ServerError::Internal(e.to_string()))??;
+    answer(&state, problem).await
+}
+
+/// The first time on this computer. What another computer has put on GitHub
+/// must be here before the library looks at the folder, or the library would
+/// start a second one.
+async fn first(
+    state: &SharedState,
+    repository: String,
+) -> Result<Option<FolderSyncProblem>, ServerError> {
+    let Some(sign_in) = state.read().await.github_sign_in.clone() else {
+        return Ok(Some(FolderSyncProblem::SignInAgain));
+    };
+    let since = STOPS.load(Ordering::SeqCst);
+    let _starting = Starting::now();
+    let _turn = turn().await;
+    let root = wenlan_core::config::data_root();
+    let sync = |which| library::sync(&root, &repository, MayDelete::default(), which, &sign_in);
+    let mut pass = sync(Which::Here).await;
+    // A copy left from before says nothing about what the person wants now.
+    if let Pass::Stopped(
+        FolderSyncProblem::ManyGone { .. } | FolderSyncProblem::TakenBackOnGithub,
+    ) = pass
+    {
+        pass = sync(Which::New).await;
+    }
+    match pass {
+        Pass::Same { .. } => {}
+        Pass::Stopped(problem) => return Ok(Some(problem)),
+        Pass::Later(why) | Pass::Failed(why) | Pass::Busy(why) => {
+            return Err(ServerError::Upstream(why));
+        }
+    }
+    let folder = library::folder_for(&root, &repository)
+        .ok_or_else(|| ServerError::Internal("the repository has no folder".into()))?;
+    library_with(state, &folder, since).await?;
+    look_in_turn(state, &folder, MayDelete::default(), Which::Here).await;
+    if connected().is_some() {
+        crate::account_routes::library_is(state, &repository).await;
+    }
+    Ok(None)
+}
+
+/// One pass between the library and its folder, unless the person stopped it
+/// since then: the pass itself would start it again.
+async fn library_with(state: &SharedState, folder: &Path, since: u64) -> Result<(), ServerError> {
+    let stopped = || STOPS.load(Ordering::SeqCst) != since;
+    if stopped() {
+        return Ok(());
+    }
+    // The person may have chosen another folder meanwhile.
+    if library_folder().is_some_and(|now| now != folder) {
+        return Err(ServerError::ValidationError(LIBRARY_SYNCS_ELSEWHERE.into()));
+    }
+    let request = SharedSyncRequest {
+        folder: folder.to_string_lossy().into_owned(),
+        host: None,
+        member_id: None,
+        member_name: None,
+    };
+    let done = crate::spaces_routes::shared_sync(state, Scope::Library, request).await;
+    if stopped() {
+        return leave();
+    }
+    done.map(|_counts| ())
+}
+
+/// POST /api/library/github/sync: bring both sides together now.
+pub async fn sync_now(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Json(request): Json<SyncLibraryRequest>,
+) -> Result<Json<LibraryOnGithub>, ServerError> {
+    only_the_person(&headers)?;
+    let since = STOPS.load(Ordering::SeqCst);
+    let (folder, repository) =
+        connected().ok_or_else(|| ServerError::NotFound("the library is not on GitHub".into()))?;
+    let shared = state.clone();
+    tokio::spawn(async move {
+        let _turn = turn().await;
+        look_in_turn(&shared, &folder, request.may_delete, Which::Here).await;
+        let mut now = status_at(&folder, repository.clone());
+        if now.problem == Some(FolderSyncProblem::TakenBackOnGithub) {
+            look_in_turn(&shared, &folder, MayDelete::default(), Which::New).await;
+            now = status_at(&folder, repository);
+        }
+        // Not after a stop: the library must not write over what the person
+        // is being asked about.
+        if now.state == FolderSyncState::Synced {
+            library_with(&shared, &folder, since).await?;
+            look_in_turn(&shared, &folder, MayDelete::default(), Which::Here).await;
+        }
+        Ok::<_, ServerError>(())
+    })
+    .await
+    .map_err(|e| ServerError::Internal(e.to_string()))??;
+    answer(&state, None).await
+}
+
+#[cfg(test)]
+#[path = "github_library_routes_test.rs"]
+mod github_library_routes_test;

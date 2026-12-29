@@ -20,6 +20,7 @@ vi.mock("../../../../lib/tauri", async () => {
   const actual =
     await vi.importActual<typeof import("../../../../lib/tauri")>("../../../../lib/tauri");
   return {
+  githubSignIn: vi.fn().mockResolvedValue({ state: "signed_out" }),
   // The real parsers: the row must read the exact string a rejected command
   // carries, not a test double's idea of it.
   daemonErrorMessage: actual.daemonErrorMessage,

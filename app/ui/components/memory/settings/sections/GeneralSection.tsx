@@ -39,6 +39,8 @@ import {
 } from "../primitives";
 import { SettingsGroup } from "../SettingsView";
 import ProfileAvatar from "../../ProfileAvatar";
+import { AccountPicture } from "./AccountPicture";
+import { isKnown, useGithubSignIn } from "./accountQueries";
 import { replayPageTour, usePageTourState } from "../../../onboarding/PageTour";
 import { resetTabIntros } from "../../../onboarding/TabIntro";
 import { isWebBuild } from "../../../../web/runtime";
@@ -57,6 +59,7 @@ function ProfileSettingsBlock() {
     queryKey: ["profile"],
     queryFn: getProfile,
   });
+  const { data: signIn } = useGithubSignIn(60_000);
   const [nameDraft, setNameDraft] = useState("");
 
   const displayName = profile?.display_name || profile?.name || "";
@@ -120,12 +123,16 @@ function ProfileSettingsBlock() {
               </div>
             </div>
             <div className="settings-profile-controls flex items-center gap-2">
-              <ProfileAvatar
-                avatarPath={profile.avatar_path}
-                displayName={displayName}
-                size={32}
-                fontSize={13}
-              />
+              {profile.avatar_path || !isKnown(signIn) ? (
+                <ProfileAvatar
+                  avatarPath={profile.avatar_path}
+                  displayName={displayName}
+                  size={32}
+                  fontSize={13}
+                />
+              ) : (
+                <AccountPicture signIn={signIn} size={32} />
+              )}
               <Button variant="secondary" size="sm" onClick={handlePickAvatar}>
                 {t("settings.profile.changePhoto")}
               </Button>

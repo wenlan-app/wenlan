@@ -12,6 +12,7 @@ In the order of "What matters now":
 - [It remembers, and finds it again](memory.md)
 - [Stays right by itself](stays-right.md)
 - [The first day](first-day.md)
+- [Sign in to sync](sign-in.md)
 
 Each page has the same five parts: the story it serves, what must be true,
 about ten examples with their expected results, what falls short today, and
