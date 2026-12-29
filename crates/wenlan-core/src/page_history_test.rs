@@ -398,15 +398,22 @@ async fn ux_hist_3_the_history_route_lists_a_burst_of_saves_once() {
 }
 
 #[tokio::test]
-async fn ux_ask_9_only_pages_in_use_written_since_the_mark_are_looked_at() {
+async fn ux_ask_9_only_pages_written_since_the_mark_are_looked_at() {
     use crate::read_scope::ReadScope;
     let (db, _dir) = test_db().await;
-    for id in ["old", "gone", "thing", "first", "last"] {
+    for id in ["old", "gone", "binned", "thing", "first", "last"] {
         page(&db, id, id, "Text.").await;
     }
+    // By an AI tool, and by nobody known.
+    let version = db.archive_page_versioned("gone").await.unwrap().unwrap();
+    db.stamp_page_history_actor("gone", version, "ai:codex")
+        .await
+        .unwrap();
+    db.archive_page("binned").await.unwrap();
     // The way each is written in real libraries.
     for (id, at) in [
         ("gone", "2026-01-02T00:00:00Z"),
+        ("binned", "2026-01-02T00:00:00Z"),
         ("thing", "2026-01-02T00:00:00Z"),
         ("first", "2026-01-01T00:00:01.123456789+00:00"),
         ("last", "2026-01-03T00:00:00+00:00"),
@@ -414,19 +421,16 @@ async fn ux_ask_9_only_pages_in_use_written_since_the_mark_are_looked_at() {
         let sql = format!("UPDATE pages SET last_modified = '{at}' WHERE id = '{id}'");
         exec(&db, &sql).await;
     }
-    exec(
-        &db,
-        "UPDATE pages SET status = 'archived' WHERE id = 'gone'",
-    )
-    .await;
     exec(&db, "UPDATE pages SET kind = 'entity' WHERE id = 'thing'").await;
     let since = 1_767_225_600; // 2026-01-01T00:00:00Z
     let read = |limit, scope: ReadScope| {
         let db = &db;
         async move { db.pages_changed_since(since, limit, &scope).await.unwrap() }
     };
-    assert_eq!(read(9, ReadScope::Global).await, ["last", "first"]);
-    assert_eq!(read(1, ReadScope::Global).await, ["last"]);
-    assert_eq!(read(9, ReadScope::Space("sp".into())).await.len(), 2);
+    let all = [("last", false), ("gone", true), ("first", false)];
+    let all = all.map(|(id, archived)| (id.to_string(), archived));
+    assert_eq!(read(9, ReadScope::Global).await, all);
+    assert_eq!(read(1, ReadScope::Global).await, all[..1]);
+    assert_eq!(read(9, ReadScope::Space("sp".into())).await.len(), 3);
     assert!(read(9, ReadScope::Space("other".into())).await.is_empty());
 }

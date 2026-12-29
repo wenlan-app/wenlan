@@ -63,6 +63,9 @@ pub struct UntoldPage {
     /// The page did not exist before.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub added: bool,
+    /// An AI tool archived it. Undo puts it back from `version`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub archived: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<TextChanges>,
     /// The version these changes left, and the one Undo puts back: 0 for an
@@ -98,6 +101,36 @@ impl Told {
             let oldest = times[MOST_CODES];
             self.codes.retain(|_, at| *at > oldest);
         }
+    }
+
+    /// The same for a page that is archived at version `current`.
+    pub fn archived_page(
+        &self,
+        id: &str,
+        title: &str,
+        current: i64,
+        history: &[PageHistoryItem],
+    ) -> Option<UntoldPage> {
+        let archived = history
+            .iter()
+            .find(|item| item.kind == PageHistoryKind::Archived && item.version == Some(current))?;
+        // Only what an AI tool did; an archive with no name on it can be the
+        // person's own.
+        let by = archived.edited_by.as_deref()?.strip_prefix("ai:")?;
+        let code = undo_code("page", id, current);
+        (!self.covers(archived.at, &code)).then(|| UntoldPage {
+            id: id.to_owned(),
+            title: title.to_owned(),
+            by: Some(by.to_owned()),
+            at: archived.at,
+            added: false,
+            archived: true,
+            text: None,
+            version: current,
+            back_to: Some(current - 1),
+            persons: false,
+            codes: vec![code],
+        })
     }
 
     /// What is still untold of a page at version `current`, from its history
@@ -196,6 +229,7 @@ impl Told {
             by: newest.agent.clone().or_else(|| newest.edited_by.clone()),
             at: newest.at,
             added,
+            archived: false,
             text: text.filter(|_| !added),
             version,
             // One Undo takes back all this tells, and nothing else.
@@ -429,5 +463,31 @@ mod tests {
         // Anything newer, such as the page put back from the archive: no Undo.
         let page = told(15).page("p", "Plan", 5, &history).unwrap();
         assert_eq!(page.back_to, None);
+    }
+
+    #[test]
+    fn ux_ask_6_a_page_an_ai_tool_archived_is_told_until_shown() {
+        let mut archived = write(PageHistoryKind::Archived, 3, "");
+        archived.edited_by = Some("ai:codex".into());
+        let history = [
+            archived.clone(),
+            write(AiEdit, 2, "We launch on Friday."),
+            write(AiEdit, 1, "We launch on Monday."),
+        ];
+        let told_of = |told: &Told, history: &[_]| told.archived_page("p", "Plan", 3, history);
+        let page = told_of(&told(15), &history).unwrap();
+        assert!(page.archived && page.text.is_none());
+        assert_eq!((page.by.as_deref(), page.version), (Some("codex"), 3));
+        assert_eq!(told_of(&told(30), &history), None);
+        let mut told_once = told(15);
+        told_once.tell(shown(3), 40);
+        assert_eq!(told_of(&told_once, &history), None);
+        // Made since as well: they may have seen it elsewhere.
+        assert!(told_of(&told(5), &history).is_some());
+        // The person's own, and one with no name on it.
+        for by in [Some("manual_edit".to_owned()), None] {
+            archived.edited_by = by;
+            assert_eq!(told_of(&told(15), &[archived.clone()]), None);
+        }
     }
 }

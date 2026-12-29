@@ -82,11 +82,11 @@ pub async fn handle_untold(
     let mut more = changed.len() > PAGES;
     changed.truncate(PAGES);
     let changed =
-        wenlan_core::truth_adapter::filter_page_refs(&db, &view.grant, changed, String::as_str)
+        wenlan_core::truth_adapter::filter_page_refs(&db, &view.grant, changed, |(id, _)| id)
             .await?;
     let started = std::time::Instant::now();
     let mut pages = Vec::new();
-    for id in changed {
+    for (id, archived) in changed {
         if started.elapsed() > READ_FOR {
             more = true;
             break;
@@ -110,8 +110,17 @@ pub async fn handle_untold(
         )
         .await?;
         // The page Wenlan makes to keep a rule in is no news of its own.
-        history.retain(|item| item.agent.as_deref() != Some(PAGE_MAKER));
-        pages.extend(told.page(&now.id, &now.title, now.version, &history));
+        for item in &mut history {
+            if item.agent.as_deref() == Some(PAGE_MAKER) {
+                item.edited_by = Some(wenlan_core::skill_grow::RULE_SAVE.into());
+            }
+        }
+        let read = if archived {
+            Told::archived_page
+        } else {
+            Told::page
+        };
+        pages.extend(read(&told, &now.id, &now.title, now.version, &history));
     }
     pages.sort_by_key(|page| std::cmp::Reverse(page.at));
     // Nothing is told by a card with no line on it.

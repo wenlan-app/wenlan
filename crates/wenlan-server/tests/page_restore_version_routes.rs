@@ -139,9 +139,8 @@ const AI_BODY: &str =
 const MY_LINE: &str = "I prefer the current-thread runtime.";
 const QUOTE: &str = "請把我那句改成 multi-thread runtime，我改主意了";
 
-/// An AI-written page (version 1) that the person then adds one line to over
-/// the app's save route (version 2).
-async fn page_with_my_line(router: &common::AppRouter, db: &Arc<MemoryDB>) -> String {
+/// A page an AI tool wrote (version 1).
+async fn ai_page(db: &Arc<MemoryDB>, title: &str) -> String {
     for id in SOURCES {
         common::insert_memory(
             db,
@@ -155,8 +154,13 @@ async fn page_with_my_line(router: &common::AppRouter, db: &Arc<MemoryDB>) -> St
         )
         .await;
     }
-    let id = common::create_page_fixture(db, "Tokio Runtime", AI_BODY, None, &SOURCES, "distilled")
-        .await;
+    common::create_page_fixture(db, title, AI_BODY, None, &SOURCES, "distilled").await
+}
+
+/// An AI-written page (version 1) that the person then adds one line to over
+/// the app's save route (version 2).
+async fn page_with_my_line(router: &common::AppRouter, db: &Arc<MemoryDB>) -> String {
+    let id = ai_page(db, "Tokio Runtime").await;
     let (status, body) = call(
         router,
         Method::POST,
@@ -391,6 +395,38 @@ async fn ux_ask_9_a_change_is_told_until_a_card_showed_it() {
     let (_, body) = call(&router, Method::GET, uri, None, held).await;
     assert_eq!(body["pages"][0]["title"], "Tokio Runtime", "{body}");
     assert!(body.get("until").is_none(), "{body}");
+}
+
+#[tokio::test]
+async fn ux_ask_6_a_page_an_ai_tool_archived_is_told_with_its_undo() {
+    let _guard = data_dir_lock().lock().await;
+    let _vault = ScratchVault::new();
+    let (router, _tmp, db) = common::test_app_no_gate().await;
+    let id = ai_page(&db, "Old plan").await;
+    let now = chrono::Utc::now().timestamp();
+    let first = wenlan_types::undo::undo_code("page", &id, 1);
+    let earlier = json!({"until": now - 100, "codes": {first: now}}).to_string();
+    db.set_app_metadata("changes_told", &earlier).await.unwrap();
+
+    let uri = format!("/api/pages/{id}?added_version=1");
+    let (status, body) = call(&router, Method::DELETE, &uri, None, Caller::Agent).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let uri = "/api/changes/untold";
+    let (_, body) = call(&router, Method::GET, uri, None, Caller::LocalMcp).await;
+    let page = &body["pages"][0];
+    assert_eq!(
+        (&page["title"], &page["archived"], &page["version"]),
+        (&json!("Old plan"), &json!(true), &json!(2)),
+        "{body}"
+    );
+    let uri = format!("/api/pages/{id}/restore");
+    let undo = json!({"expected_version": 2});
+    let (status, body) = call(&router, Method::POST, &uri, Some(undo), Caller::Agent).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let uri = "/api/changes/untold";
+    let (_, body) = call(&router, Method::GET, uri, None, Caller::LocalMcp).await;
+    assert_eq!(body["pages"], json!([]), "put back: {body}");
 }
 
 #[tokio::test]

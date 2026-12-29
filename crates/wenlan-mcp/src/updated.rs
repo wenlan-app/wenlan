@@ -111,6 +111,8 @@ pub enum CardNote {
     FolderHalfDeleted,
     FolderDeleted {
         archived: usize,
+        /// Those pages, and the version each was left at.
+        pages: Vec<(String, i64)>,
     },
     Archived {
         version: i64,

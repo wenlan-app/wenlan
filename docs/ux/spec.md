@@ -476,8 +476,12 @@ says otherwise, build to these.
   they said yes to are not on it. A page the person also wrote on in between, or changed
   more often than Wenlan keeps versions of, is on it without Undo. Past 100 pages, or when
   reading them takes too long, the line ends in "and more", and the rest is not
-  listed later. Not yet on it: archived pages, memories, rules, skills.
-  Checked by `ux_ask_6_several_updates_of_a_page_are_one_change_with_one_undo` and
+  listed later. A page an AI tool archived is on it too, without
+  what it changed there just before; one Wenlan archived by itself, or with no
+  name recorded, is not.
+  Not yet on it: memories, rules, skills.
+  Checked by `ux_ask_6_several_updates_of_a_page_are_one_change_with_one_undo`,
+  `ux_ask_6_a_page_an_ai_tool_archived_is_told_with_its_undo` and
   `ux_ask_6 what changed outside the chat is one line, with a list and an Undo of its own`.
 - **UX-ASK-7** `planned` "The person said it" means Wenlan finds the line in a message
   they typed: pasted text, a file, or an AI's report of what they said does not count.

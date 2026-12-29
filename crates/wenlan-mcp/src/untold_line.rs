@@ -20,6 +20,7 @@ fn codes(item: &UpdatedItem) -> Vec<String> {
             ..
         }) => Some((id, back_to + 1..=*version)),
         Some(UndoStep::AddedPage { id, version }) => Some((id, 1..=*version)),
+        Some(UndoStep::ArchivedPage { id, version }) => Some((id, *version..=*version)),
         _ => None,
     };
     taken_back
@@ -55,7 +56,7 @@ impl WenlanMcpServer {
         EarlierChanges::new(items.collect(), untold.more)
     }
 
-    async fn tell(&self, shown: ToldRequest) -> Option<Told> {
+    pub(super) async fn tell(&self, shown: ToldRequest) -> Option<Told> {
         self.client
             .post_with_header("/api/changes/told", &shown, CALLER_HEADER, MCP_CALLER_VALUE)
             .await
@@ -76,6 +77,14 @@ impl WenlanMcpServer {
     fn earlier_page(&self, page: UntoldPage) -> UpdatedItem {
         let from = page.by.unwrap_or_else(|| "Wenlan".into());
         let mut item = UpdatedItem::new(UpdatedKind::Page, page.title, from);
+        if page.archived {
+            item.action = Some("archived".into());
+            item.undo = Some(UndoStep::ArchivedPage {
+                id: page.id,
+                version: page.version,
+            });
+            return item;
+        }
         item.action = Some(if page.added { "created" } else { "updated" }.into());
         (item.open_url, item.open_line) = self.client.open_parts(&OpenItem::Page(&page.id));
         item.text = page.text;
@@ -92,5 +101,31 @@ impl WenlanMcpServer {
             },
         });
         item
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ux_ask_9_every_page_version_of_this_chat_is_named_once() {
+        let mut item = UpdatedItem::new(UpdatedKind::Page, "Plan", "codex");
+        item.undo = Some(UndoStep::PageText {
+            id: "p".into(),
+            version: 5,
+            back_to: 3,
+            persons: false,
+        });
+        // The same write, and one before somebody else's.
+        item.wrote = vec![("p".into(), 2), ("p".into(), 5)];
+        let mut named = [2, 4, 5].map(|version| undo_code("page", "p", version));
+        named.sort();
+        assert_eq!(codes(&item), named);
+
+        // A deleted folder names the pages it archived.
+        let mut folder = UpdatedItem::new(UpdatedKind::Folder, "Work", "codex");
+        folder.wrote = vec![("q".into(), 7)];
+        assert_eq!(codes(&folder), [undo_code("page", "q", 7)]);
     }
 }

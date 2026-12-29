@@ -10,7 +10,8 @@ use wenlan_types::personal_rules::{AiToolUndoRequest, PersonalRuleLayer, Persona
 use wenlan_types::receipt::{OpenItem, UpdatedItem, UpdatedKind};
 use wenlan_types::rulesync_skill::{AiToolWaitingSkill, SkillUndo};
 use wenlan_types::text_change::text_changes;
-use wenlan_types::undo::{ChangedPage, UndoStep};
+use wenlan_types::undo::{undo_code, ChangedPage, UndoStep};
+use wenlan_types::untold::ToldRequest;
 
 use super::{held_changes, message_card, url_encode_simple, TransportMode, WenlanMcpServer};
 use crate::card_click::{CARD_UNDO_KEY_META_KEY, EARLIER_UNDO_KEY_META_KEY};
@@ -491,7 +492,8 @@ impl WenlanMcpServer {
             return self.show_on_card(result, vec![item]);
         }
         match note {
-            Some(CardNote::FolderDeleted { archived }) => {
+            Some(CardNote::FolderDeleted { archived, pages }) => {
+                item.wrote = pages;
                 item.said = match archived {
                     0 => None,
                     1 => Some("Folder removed, 1 page archived".into()),
@@ -523,6 +525,7 @@ impl WenlanMcpServer {
         };
         let all = steps.len();
         let mut left = Vec::new();
+        let mut taken_back = Vec::new();
         // Taking back a later change to a page gives it a new version, which
         // an earlier change of the same card then starts from.
         let mut moved = std::collections::HashMap::<String, (i64, i64)>::new();
@@ -553,12 +556,23 @@ impl WenlanMcpServer {
             tried.push((asked, went.map(|_| ())));
             match went {
                 Ok(now) => {
+                    if let (UndoStep::AddedPage { id, .. }, Some(now)) = (&step, now) {
+                        taken_back.push(undo_code("page", id, now));
+                    }
                     if let (Some((id, _)), Some(before), Some(now)) = (step.page(), before, now) {
                         moved.insert(id.to_owned(), (before, now));
                     }
                 }
                 Err(why) => left.push((title, why)),
             }
+        }
+        // Archiving a page the person just took back is their doing, not news.
+        if !taken_back.is_empty() {
+            let told = ToldRequest {
+                until: None,
+                codes: taken_back,
+            };
+            let _ = tokio::time::timeout(CARD_READ_DEADLINE, self.tell(told)).await;
         }
         if left.is_empty() {
             return CallToolResult::success(vec![ContentBlock::text("Undone.")]);

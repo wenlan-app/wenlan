@@ -1654,7 +1654,10 @@ async fn ux_ask_9_changes_from_outside_the_chat_are_one_line_on_the_next_card() 
     // No clear answer to the second: the line still shows, rather than never.
     for (told, status) in [
         (json!({"codes": [own]}), 200),
-        (json!({"until": 90, "codes": ["aaaaaa", "bbbbbb"]}), 500),
+        (
+            json!({"until": 90, "codes": ["aaaaaa", "bbbbbb", "cccccc"]}),
+            500,
+        ),
     ] {
         Mock::given(method("POST"))
             .and(path("/api/changes/told"))
@@ -1670,7 +1673,8 @@ async fn ux_ask_9_changes_from_outside_the_chat_are_one_line_on_the_next_card() 
         .and(wiremock::matchers::header("x-wenlan-caller", "ai-tool"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"until": 90, "pages": [
             {"id": "page_2", "title": "Hiring", "by": "codex", "at": 80, "version": 9, "back_to": 7, "codes": ["aaaaaa"]},
-            {"id": "page_3", "title": "Pricing", "at": 70, "version": 3, "codes": ["bbbbbb"]}
+            {"id": "page_3", "title": "Pricing", "at": 70, "version": 3, "codes": ["bbbbbb"]},
+            {"id": "page_4", "title": "Old plan", "by": "codex", "at": 60, "archived": true, "version": 6, "back_to": 5, "codes": ["cccccc"]}
         ]})))
         .mount(&mock)
         .await;
@@ -1683,6 +1687,17 @@ async fn ux_ask_9_changes_from_outside_the_chat_are_one_line_on_the_next_card() 
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "restored_from": 7,
             "write": {"ok": true, "write_outcome": "wrote", "version": 10}
+        })))
+        .expect(1)
+        .mount(&mock)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/pages/page_4/restore"))
+        .and(wiremock::matchers::body_partial_json(
+            json!({"expected_version": 6}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "page_4", "title": "Old plan", "status": "active", "version": 7, "projection_status": "synced"
         })))
         .expect(1)
         .mount(&mock)
@@ -1700,12 +1715,12 @@ async fn ux_ask_9_changes_from_outside_the_chat_are_one_line_on_the_next_card() 
     let card = card_of(&shown);
     assert_eq!(card.items.len(), 1, "{shown}");
     let earlier = card.earlier.unwrap();
-    assert_eq!(earlier.line, "Meanwhile: 2 pages updated");
+    assert_eq!(earlier.line, "Meanwhile: 2 pages updated, 1 archived");
     assert_eq!(earlier.items[0].title, "Hiring");
     let offer = &shown["result"]["_meta"]["wenlan/card-undo-earlier"];
     assert_eq!(
         (&offer["count"], &offer["stay"]),
-        (&json!(1), &json!(["Pricing"]))
+        (&json!(2), &json!(["Pricing"]))
     );
     let undone = client
         .call_tool("card_undo", json!({"key": offer["key"]}))

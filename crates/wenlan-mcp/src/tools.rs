@@ -8087,7 +8087,7 @@ impl WenlanMcpServer {
             path: params.path,
             archive_pages: params.archive_pages,
         };
-        let response: wenlan_types::responses::DeleteKnowledgeFolderResponse = match self
+        let mut response: wenlan_types::responses::DeleteKnowledgeFolderResponse = match self
             .client
             .post("/api/knowledge/folders/delete", &request)
             .await
@@ -8109,6 +8109,8 @@ impl WenlanMcpServer {
         };
         crate::updated::note_change(crate::updated::CardNote::FolderDeleted {
             archived: response.archived_pages,
+            // For the card alone.
+            pages: std::mem::take(&mut response.archived),
         });
         let value = serde_json::to_value(response)
             .map_err(|error| McpError::internal_error(error.to_string(), None))?;
