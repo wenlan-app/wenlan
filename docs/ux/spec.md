@@ -2208,8 +2208,8 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   the place of the pages. Five show; "Show more" brings the rest there. Opening one opens
   that memory. Left out: what waits on hold, what a newer save replaced, imported chat
   turns and old recaps. Only the person's own Space shows them, never one shared with
-  other people. They go once the Space has a page; Search and Memories in Settings still
-  have each one. With nothing saved it says "No pages yet". No count.
+  other people. They go once the Space has a page; Memories in Settings, by project, still
+  has each one (Search leaves saves out, UX-FIND-1). With nothing saved it says "No pages yet". No count.
   Asked for by the project's coordinator on 2026-12-29; not yet seen by the maintainer.
   Test `UX-SPACE-4 a Space with no page yet shows what was saved in it`.
 
