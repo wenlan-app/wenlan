@@ -95,6 +95,17 @@ impl LlmProvider for Model {
 }
 
 async fn save(db: &MemoryDB, id: &str, text: &str, kind: &str, replaces: Option<&str>) {
+    save_in(db, id, text, kind, replaces, Some("wenlan")).await;
+}
+
+async fn save_in(
+    db: &MemoryDB,
+    id: &str,
+    text: &str,
+    kind: &str,
+    replaces: Option<&str>,
+    space: Option<&str>,
+) {
     db.upsert_documents(vec![crate::sources::RawDocument {
         source: "memory".into(),
         source_id: id.into(),
@@ -102,7 +113,7 @@ async fn save(db: &MemoryDB, id: &str, text: &str, kind: &str, replaces: Option<
         content: text.into(),
         last_modified: chrono::Utc::now().timestamp(),
         memory_type: Some(kind.into()),
-        space: Some("wenlan".into()),
+        space: space.map(Into::into),
         supersedes: replaces.map(Into::into),
         ..Default::default()
     }])
@@ -2443,6 +2454,36 @@ async fn ux_hand_17_a_chat_that_ends_early_marks_nothing_done() {
     for id in ALL {
         let page = db.get_page(id).await.unwrap().unwrap();
         assert_eq!(page.content, FIXED, "{id}");
+    }
+}
+
+/// In no Space, a decision goes with the pages in no Space, and only those.
+#[tokio::test]
+async fn ux_hand_17_a_decision_in_no_space_reaches_the_pages_in_no_space() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    more_pages(&db).await;
+    refresh(&db, NOTHING).await;
+    for id in ["page_0", "page_1"] {
+        let version = db.get_page(id).await.unwrap().unwrap().version;
+        db.set_page_space(id, None, version, &crate::read_scope::ReadScope::Global)
+            .await
+            .unwrap();
+    }
+    for (id, text, before) in [
+        ("loose", "The banner says the living library.", None),
+        ("new", "The banner says one brain for you.", Some("loose")),
+    ] {
+        save_in(&db, id, text, "decision", before, None).await;
+    }
+
+    let chat = chat(9);
+    assert_eq!(own_pages(&db, "new", &chat).await, Ok(2));
+    while super::check_next(&db, &chat, None).await.unwrap().is_some() {}
+
+    for (id, body) in [("page_0", FIXED), ("page_1", FIXED), ("page_2", BODY)] {
+        let page = db.get_page(id).await.unwrap().unwrap();
+        assert_eq!(page.content, body, "{id}");
     }
 }
 

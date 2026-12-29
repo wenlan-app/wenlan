@@ -503,7 +503,15 @@ proposed by the agents, not yet confirmed by Qi-Xuan. Not covered yet: a page wr
 because its code changed, a page made from files alone, a locked page (its update is
 a card), diagrams, a page an AI tool edits outside Steep, whether the quoted words
 really say otherwise, and rewording a sentence the news does not mention, which is
-asked not to happen but not stopped. Tests
+asked not to happen but not stopped. A sentence most of whose words were in
+its source and are gone from it is named to the tool, and the page is not marked up to
+date while it is there in those words; a very short one, or one in another script than
+its source, is not noticed. When a value was changed in one sentence and the page still has the old one in
+another about the same thing, the tool is asked once. The tool answers for the
+sentences it writes, not for old ones its sources never said, and a refusal names each
+sentence it is about. Tests
+`ux_ask_8_a_page_that_says_what_its_source_cut_stays_marked`,
+`ux_ask_8_a_value_left_in_another_place_is_asked_about_once`,
 `ux_ask_8_an_update_may_not_leave_out_a_sentence`,
 `ux_ask_8_what_counts_as_left_out`,
 `ux_ask_8_a_long_source_is_read_to_its_end`,
@@ -694,8 +702,15 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   argue for it, the page stays as it was and marked, and an AI tool brings it up to
   date with Steep. Wenlan puts the new words where the wrong ones stand and changes
   nothing else of a sentence. Where one of the sentences is the person's own, they are
-  asked about that one as before, and one they said no to keeps the page as it is, still marked. The first test on new pages (12-29) damaged 3 of the 10 pages this way
-  changed; these rules answer that and are not tested on new pages yet. Tests
+  asked about that one as before, and one they said no to keeps the page
+  as it is, still marked. A decision in no Space goes with the pages in no Space, and a
+  decision that replaces one is saved in the earlier one's Space unless another was
+  named or other people read that one. The first test on new pages (12-29) damaged 3
+  of the 10 pages this way changed; the second, on 47, damaged none, but 9 kept
+  something wrong and were called up to date, nearly all with a decision in no Space.
+  Tests
+  `ux_hand_17_a_decision_in_no_space_reaches_the_pages_in_no_space`,
+  `ux_hand_17_a_replacement_lands_in_the_space_of_the_old_one`,
   `ux_hand_17_all_that_rests_on_the_old_decision_changes_or_nothing_does`,
   `ux_hand_17_a_quotation_that_still_says_the_old_thing_keeps_the_page_as_it_is`,
   `ux_hand_17_a_sentence_it_did_not_name_is_asked_about`,

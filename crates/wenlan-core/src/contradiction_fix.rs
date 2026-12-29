@@ -776,8 +776,8 @@ async fn still_its_to_say(
         return Ok(may_quote(db, &facts, page, memory.space.as_deref()).await);
     }
     Ok(!facts.shared_alone(&page.id)
-        && own_space(&facts, page.space.clone()).is_some()
-        && crate::sentences::same_space(db, page.space.as_deref(), memory.space.as_deref()).await)
+        && own_place(&facts, page.space.clone()).is_some()
+        && same_place(db, page.space.as_deref(), memory.space.as_deref()).await)
 }
 
 fn compiled_at(page: &Page) -> i64 {
@@ -1123,16 +1123,11 @@ async fn fix_closest_pages(
     let Some(memory) = db.get_memory_detail(decision).await? else {
         return Ok(report);
     };
-    let Some(space) = own_space(&facts, memory.space.clone()) else {
+    let Some(place) = own_place(&facts, memory.space.clone()) else {
         return Ok(report);
     };
     let pages = db
-        .search_pages_scoped(
-            &memory.content,
-            CLOSEST_PAGES,
-            None,
-            &ReadScope::Space(space),
-        )
+        .search_pages_scoped(&memory.content, CLOSEST_PAGES, None, &place)
         .await?;
     let points = [point(db, memory).await?];
     for page in pages {
@@ -1181,14 +1176,9 @@ pub async fn put_first(db: &MemoryDB, decision: &str) -> Result<Vec<String>, Wen
     for id in db.pages_from_replaced(decision).await? {
         pages.extend(db.get_page(&id).await?);
     }
-    if let Some(space) = own_space(&facts, memory.space.clone()) {
+    if let Some(place) = own_place(&facts, memory.space.clone()) {
         let close = db
-            .search_pages_scoped(
-                &memory.content,
-                PAGES_IN_ALL,
-                None,
-                &ReadScope::Space(space),
-            )
+            .search_pages_scoped(&memory.content, PAGES_IN_ALL, None, &place)
             .await?;
         for page in close {
             if pages.len() < PAGES_IN_ALL && !pages.iter().any(|known| known.id == page.id) {
@@ -1302,11 +1292,25 @@ async fn space_facts() -> Result<SpaceFacts, WenlanError> {
         .map_err(|e| WenlanError::Generic(format!("read the sharing settings: {e}")))
 }
 
-/// The Space, when it is one nobody else reads. A page of a shared Space is
-/// changed only by what it cites.
-fn own_space(facts: &SpaceFacts, space: Option<String>) -> Option<String> {
-    let space = crate::space_context::normalize_unfiled_space(space)?;
-    (facts.is_shared(&space) == Some(false)).then_some(space)
+/// Where the other pages are that a decision or page of `space` goes with: its
+/// Space, or the ones in no Space, which nobody else reads. `None` in a shared
+/// Space, where a page is changed only by what it cites.
+fn own_place(facts: &SpaceFacts, space: Option<String>) -> Option<ReadScope> {
+    match crate::space_context::normalize_unfiled_space(space) {
+        None => Some(ReadScope::Uncategorized),
+        Some(space) => (facts.is_shared(&space) == Some(false)).then_some(ReadScope::Space(space)),
+    }
+}
+
+/// Whether both are in one Space, or both in none.
+async fn same_place(db: &MemoryDB, a: Option<&str>, b: Option<&str>) -> bool {
+    let filed = |space: Option<&str>| {
+        crate::space_context::normalize_unfiled_space(space.map(str::to_string))
+    };
+    match (filed(a), filed(b)) {
+        (None, None) => true,
+        (a, b) => crate::sentences::same_space(db, a.as_deref(), b.as_deref()).await,
+    }
 }
 
 async fn point(
@@ -1334,11 +1338,11 @@ async fn decisions_close_to(
     if facts.shared_alone(&page.id) {
         return Ok(Vec::new());
     }
-    let Some(space) = own_space(&facts, page.space.clone()) else {
+    let Some(place) = own_place(&facts, page.space.clone()) else {
         return Ok(Vec::new());
     };
     let settled = db
-        .settled_decisions_since(&space, compiled_at(page))
+        .settled_decisions_since(&place, compiled_at(page))
         .await?;
     if settled.is_empty() {
         return Ok(Vec::new());
@@ -1353,7 +1357,7 @@ async fn decisions_close_to(
             about.trim(),
             CLOSEST_DECISIONS * 8,
             None,
-            &ReadScope::Space(space),
+            &place,
             None,
             None,
             None,

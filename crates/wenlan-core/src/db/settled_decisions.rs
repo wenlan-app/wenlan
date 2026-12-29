@@ -548,18 +548,20 @@ impl MemoryDB {
     /// The decisions of `space` settled at or after `since`.
     pub async fn settled_decisions_since(
         &self,
-        space: &str,
+        place: &ReadScope,
         since: i64,
     ) -> Result<std::collections::HashSet<String>, WenlanError> {
         let sql = format!(
             "SELECT m.source_id FROM memories m
-              WHERE m.space = ?1 AND m.last_modified >= ?2 AND {}",
-            settled()
+              WHERE (?1 IS NULL OR COALESCE(m.space, '{unfiled}') = ?1)
+                AND m.last_modified >= ?2 AND {}",
+            settled(),
+            unfiled = super::UNFILED_SPACE_ID
         );
         let err = |e: libsql::Error| WenlanError::VectorDb(format!("settled decisions: {e}"));
         let conn = self.conn.lock().await;
         let mut rows = conn
-            .query(&sql, libsql::params![space, since])
+            .query(&sql, libsql::params![place.stored_space(), since])
             .await
             .map_err(err)?;
         let mut out = std::collections::HashSet::new();

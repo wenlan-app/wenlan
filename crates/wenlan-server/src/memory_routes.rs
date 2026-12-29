@@ -581,6 +581,22 @@ async fn handle_store_memory_inner(
     let mut resolved_write_space = db
         .resolve_write_space(&req.space, header_space.as_deref())
         .await?;
+    // A memory that replaces one, saved without naming a Space, goes where that
+    // one is: pages there follow only what their own Space holds. A Space other
+    // people read is only ever used when named.
+    if let Some(old) = req.supersedes.as_deref() {
+        if req.space.is_inherit() && header_space.is_none() {
+            if let Some(old) = db.get_memory_detail(old).await? {
+                if space_is_private(old.space.as_deref()).await {
+                    req.space = match old.space {
+                        Some(space) => wenlan_types::WriteSpaceTarget::Named(space),
+                        None => wenlan_types::WriteSpaceTarget::Uncategorized,
+                    };
+                    resolved_write_space = db.resolve_write_space(&req.space, None).await?;
+                }
+            }
+        }
+    }
     let trimmed_content = req.content.trim();
     if trimmed_content.chars().count() < 10 {
         return Err(ServerError::ValidationError(
@@ -5426,6 +5442,57 @@ mod gated_store_tests {
             serde_json::from_slice(&bytes).unwrap();
         let memory = db.get_memory_detail(&saved.source_id).await.unwrap();
         assert_ne!(memory.unwrap().space.as_deref(), Some("team"));
+    }
+
+    /// A decision that replaces one is saved beside it when nobody named a
+    /// Space, so the pages there follow it; named, it goes where they said.
+    #[tokio::test]
+    async fn ux_hand_17_a_replacement_lands_in_the_space_of_the_old_one() {
+        let (state, _tmp) = build_state_with_db().await;
+        let db = state.read().await.db.clone().unwrap();
+        for name in ["work", "home"] {
+            db.create_space(name, None, false).await.unwrap();
+        }
+        let app = crate::router::build_router(state);
+        let save = |content: &str, more: serde_json::Value| {
+            let mut body = serde_json::json!({"content": content, "memory_type": "decision"});
+            body.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            let request = Request::builder()
+                .method("POST")
+                .uri("/api/memory/store")
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap();
+            let (app, db) = (app.clone(), db.clone());
+            async move {
+                let resp = app.oneshot(request).await.unwrap();
+                assert_eq!(resp.status(), StatusCode::OK);
+                let bytes = axum::body::to_bytes(resp.into_body(), 1_048_576).await;
+                let saved: wenlan_types::responses::StoreMemoryResponse =
+                    serde_json::from_slice(&bytes.unwrap()).unwrap();
+                let memory = db.get_memory_detail(&saved.source_id).await.unwrap();
+                (saved.source_id, memory.unwrap().space)
+            }
+        };
+        let (old, _) = save(
+            "Orders are backed up to Oslo",
+            serde_json::json!({"space": "work"}),
+        )
+        .await;
+        let (new, space) = save(
+            "Orders are backed up to Bergen from now on",
+            serde_json::json!({"supersedes": old}),
+        )
+        .await;
+        assert_eq!(space.as_deref(), Some("work"));
+        let (_, space) = save(
+            "Orders are backed up to Tromso, says the family",
+            serde_json::json!({"supersedes": new, "space": "home"}),
+        )
+        .await;
+        assert_eq!(space.as_deref(), Some("home"));
     }
 
     /// A write that names its tool only by its AI session gets the trust the

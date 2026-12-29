@@ -67,10 +67,13 @@ Commit with `steep(action="commit", token=..., content=..., left_out=[...])`.
 as the page has it, `why`, and a `quote` that shows it, copied word for word:
 `no_longer_true` with the source's words that say otherwise, `said_elsewhere` or
 `repeated` with the page's sentence that says it, or `source_gone` without one.
-A sentence no source mentions stays: silence isn't "no longer true". One that
-stays with a word changed isn't left out.
-A refusal for citations, and one for sentences left out unsaid, may each be
-fixed and retried once with the same token; otherwise release it. On a version
+A sentence no source mentions stays: silence isn't "no longer true". The claim's
+note names any its source no longer says in those words: use the source's words
+if it still says it, or take it off with `source_gone`. A sentence that stays with a word changed isn't left out. When a value
+changes, change it everywhere the page says it of the same thing.
+Each kind of refusal (citations, sentences left out unsaid, sentences no source
+says any more, a value left in another place) may be fixed and retried once with
+the same token; otherwise release it. On a version
 conflict, reclaim once and redo the judgment. A `review_card` result means the
 saved page did not change; report it as pending. `warnings` names any sentence
 of the person's that the page kept. Report what the answer says was saved; don't
