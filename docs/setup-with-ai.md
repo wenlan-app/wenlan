@@ -47,7 +47,7 @@ wenlan status
 
 For Claude Code or Claude Desktop, use the plugin instructions below or [connect through MCP](#mcp-only-setup-and-other-clients).
 
-Install the Wenlan plugin from the Claude directory (claude.ai, Cowork, or Claude Code) or from its public marketplace:
+Install the full Wenlan plugin from our own marketplace. The one in Claude's plugin directory is a smaller edition that reaches your library through Web access and does not set Wenlan up:
 
 ```bash
 claude plugin marketplace add wenlan-app/wenlan
