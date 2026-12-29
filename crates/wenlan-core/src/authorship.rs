@@ -592,7 +592,7 @@ fn telling_words(
     page: &[HashSet<String>],
 ) -> HashSet<String> {
     let all = crate::post_ingest::overlap_terms(sentence);
-    if all.len() <= 3 {
+    if all.len() <= 2 {
         return all;
     }
     all.into_iter()

@@ -522,6 +522,7 @@ fn ux_ask_8_what_counts_as_left_out() {
             "Refunds are made by hand with a form.",
             "Exports are saved with a date.",
         ),
+        ("Refunds are manual.", "Exports are saved as CSV files."),
         ("We moved to Lisbon in 2026.", "The 2026 budget is open."),
         ("我們可以手動退款。", "我們可以匯出檔案。"),
     ] {

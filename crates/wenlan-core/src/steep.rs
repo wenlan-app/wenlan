@@ -2006,10 +2006,7 @@ pub async fn commit(
             .iter()
             .take(LEFT_OUT_SHOWN)
             // The numbers may be another claim's: a removed source shifts them.
-            .map(|sentence| {
-                let text = crate::citations::strip_markers(sentence);
-                format!("- {}", text.replace(" .", ".").replace(" ,", ","))
-            })
+            .map(|sentence| format!("- {}", automatic::drop_markers(sentence)))
             .collect();
         return Err(SteepError::Invalid(format!(
             "the rewrite was not saved: it leaves out {} sentence(s) the page has and says \

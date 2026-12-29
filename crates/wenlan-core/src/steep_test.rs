@@ -192,7 +192,7 @@ async fn ux_ask_8_only_what_a_gone_source_said_may_go_with_it() {
         .unwrap()
         .token
         .unwrap();
-    let kept = "One SQLite file holds every invoice of the app [1].";
+    let kept = "One SQLite file holds every invoice of the .env app [1].";
     rewrite(&db, &token, &format!("{BODY_AB} {kept}"))
         .await
         .unwrap();
@@ -210,7 +210,7 @@ async fn ux_ask_8_only_what_a_gone_source_said_may_go_with_it() {
     assert!(error.contains("leaves out 1 sentence"), "{error}");
     // Without its number: this claim may count its sources anew.
     assert!(
-        error.ends_with("\n- One SQLite file holds every invoice of the app."),
+        error.ends_with("\n- One SQLite file holds every invoice of the .env app."),
         "{error}"
     );
     assert_eq!(
