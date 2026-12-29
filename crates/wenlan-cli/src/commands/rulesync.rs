@@ -5484,6 +5484,7 @@ mod tests {
             twin: Some(SkillTwin {
                 newer: SavedSkillTool::ClaudeCode,
                 older: vec![SavedSkillTool::Codex],
+                wordings: Vec::new(),
             }),
             hold: None,
             same_in: Vec::new(),

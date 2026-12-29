@@ -5735,8 +5735,13 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   was changed in one tool, that text goes to every other tool that holds the skill
   without a question, also where the older copies differ from each other, and it is told
   once with Undo, which gives each tool its own old copy back exactly, a header wrapped its own way included. It asks only when
-  two tools changed it differently: one card with both wordings, and one yes puts the
-  newer in every tool that holds it. After "Keep each tool's own" it asks, and so does an edit made while an
+  two tools changed it differently: one card with both wordings, each with the words only it
+  has and "Use this one", which puts that text in every tool that holds the skill, plus "Keep
+  each tool's own". The newer one comes first and says so. Either answer is told with See what
+  changed and Undo like an edit Wenlan sent by itself, unless the skill is
+  one every tool is given or a tool got or lost a file: then the answer names Restore.
+  Only the copies changed since are shown; one nobody touched is no choice.
+  The terminal shows both wordings and the command that uses the other one. After "Keep each tool's own" it asks, and so does an edit made while an
   AI tool's own suggestion for that skill waits. A copy with a file the others lack keeps
   its own card. A copy the
   person left as it is stays out, and a skill that follows an author or can run
@@ -5748,6 +5753,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `ux_skill_53_copies_taken_in_can_each_stay_as_they_are`,
   `ux_skill_53_one_tools_edit_goes_to_every_copy_taken_in_and_undo_is_exact`,
   `ux_skill_53_two_different_edits_of_copies_taken_in_ask`,
+  `ux_skill_53_the_person_picks_either_wording_and_can_undo`,
+  `ux_skill_53_only_a_tool_that_holds_the_skill_can_be_picked`,
+  `ux_skill_53_a_pick_cut_off_halfway_finishes_with_the_picked_text`,
   `ux_skill_53_an_edit_also_replaces_older_copies_never_taken_in`,
   `ux_skill_53_two_different_edits_of_a_shared_skill_are_one_question`,
   `ux_skill_53_undo_keeps_a_header_wrapped_its_own_way`,

@@ -176,6 +176,34 @@ pub struct SkillTwin {
     /// The other tools that hold the skill, newest first; a copy that reads
     /// the same as the newer one is named too.
     pub older: Vec<SavedSkillTool>,
+    /// Each different text, the newest first, so the person can pick either.
+    /// Empty when a copy changed since the question was made.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wordings: Vec<SkillWording>,
+}
+
+/// One text of a skill whose copies differ, in the words only it has.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillWording {
+    /// The tools whose copy reads this way, newest first. Answering with the
+    /// first one's scope puts this text in every tool that holds the skill.
+    pub tools: Vec<SavedSkillTool>,
+    /// The sentences this text has and the one it is compared with lacks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub says: Vec<String>,
+    /// Set when `says` is empty: the sentences this text does without.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lacks: Vec<String>,
+    /// Sentences that differ beyond the ones listed.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub more: usize,
+    /// Other files of the skill that differ, by path in its folder.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_files: Vec<String>,
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 /// The check that stopped an AI tool's save from going to the tools by itself.

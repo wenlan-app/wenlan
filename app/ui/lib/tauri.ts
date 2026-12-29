@@ -1394,6 +1394,16 @@ export interface AdoptedSkillUpdate {
 }
 
 export type SavedSkillScope = { kind: "shared" } | { kind: "tool"; tool: string };
+/** One text of a skill whose copies differ, in the words only it has (UX-SKILL-53). */
+export interface SkillWording {
+  tools: string[];
+  says?: string[];
+  /** Set when `says` is empty: the sentences this text does without. */
+  lacks?: string[];
+  more?: number;
+  other_files?: string[];
+}
+
 export interface RulesSkillProposal {
   id: string;
   name: string;
@@ -1419,7 +1429,7 @@ export interface RulesSkillProposal {
   /** Why an AI tool's save asks instead of going on by itself: the check that stopped it (UX-SKILL-50). */
   hold?: RulesSkillHold;
   /** Several tools keep their own, different copy of this new skill: one card, the newest copy as its text (UX-SKILL-53). */
-  twin?: { newer: string; older: string[] };
+  twin?: { newer: string; older: string[]; wordings?: SkillWording[] };
 }
 
 export type RulesSkillHold = "runs_command" | "looks_like_key" | "hidden_text" | "file_added_or_removed" | "other_version"
