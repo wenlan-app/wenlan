@@ -12,18 +12,23 @@ use super::WenlanMcpServer;
 
 /// The page versions `item` is the card for, as the daemon names them.
 fn codes(item: &UpdatedItem) -> Vec<String> {
-    let (id, first, last) = match &item.undo {
+    let taken_back = match &item.undo {
         Some(UndoStep::PageText {
             id,
             version,
             back_to,
             ..
-        }) => (id, back_to + 1, *version),
-        Some(UndoStep::AddedPage { id, version }) => (id, 1, *version),
-        _ => return Vec::new(),
+        }) => Some((id, back_to + 1..=*version)),
+        Some(UndoStep::AddedPage { id, version }) => Some((id, 1..=*version)),
+        _ => None,
     };
-    (first..=last)
-        .map(|version| undo_code("page", id, version))
+    taken_back
+        .into_iter()
+        .flat_map(|(id, versions)| versions.map(move |version| (id, version)))
+        .chain(item.wrote.iter().map(|(id, version)| (id, *version)))
+        .map(|(id, version)| undo_code("page", id, version))
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
         .collect()
 }
 
@@ -32,53 +37,40 @@ impl WenlanMcpServer {
     /// A daemon that is slow, or older than this, leaves the line out: it is
     /// told next time.
     pub(super) async fn earlier_changes(&self, own: &[UpdatedItem]) -> Option<EarlierChanges> {
-        tokio::time::timeout(CARD_READ_DEADLINE, self.untold(own))
+        let untold = tokio::time::timeout(CARD_READ_DEADLINE, self.untold(own))
             .await
-            .ok()?
+            .ok()??;
+        let shown = ToldRequest {
+            until: untold.until,
+            codes: untold
+                .pages
+                .iter()
+                .flat_map(|page| page.codes.clone())
+                .collect(),
+        };
+        // Without a clear answer the line stays on the card: told twice is
+        // better than never.
+        let _ = tokio::time::timeout(CARD_READ_DEADLINE, self.tell(shown)).await;
+        let items = untold.pages.into_iter().map(|page| self.earlier_page(page));
+        EarlierChanges::new(items.collect(), untold.more)
     }
 
-    async fn untold(&self, own: &[UpdatedItem]) -> Option<EarlierChanges> {
-        let told = |told: ToldRequest| async move {
-            self.client
-                .post_with_header::<_, Told>(
-                    "/api/changes/told",
-                    &told,
-                    CALLER_HEADER,
-                    MCP_CALLER_VALUE,
-                )
-                .await
-                .ok()
-        };
+    async fn tell(&self, shown: ToldRequest) -> Option<Told> {
+        self.client
+            .post_with_header("/api/changes/told", &shown, CALLER_HEADER, MCP_CALLER_VALUE)
+            .await
+            .ok()
+    }
+
+    async fn untold(&self, own: &[UpdatedItem]) -> Option<UntoldChanges> {
         let codes: Vec<_> = own.iter().flat_map(codes).collect();
         if !codes.is_empty() {
-            told(ToldRequest { until: None, codes }).await?;
+            self.tell(ToldRequest { until: None, codes }).await?;
         }
-        let untold: UntoldChanges = self
-            .client
+        self.client
             .get_with_header("/api/changes/untold", CALLER_HEADER, MCP_CALLER_VALUE)
             .await
-            .ok()?;
-        let until = untold.until;
-        // A change of this chat that has no Undo, such as one that needed a
-        // yes, is on the card above without its version.
-        let shown = |page: &UntoldPage| {
-            own.iter().any(|item| {
-                item.undo.is_none() && item.page.as_ref().is_some_and(|own| own.id == page.id)
-            })
-        };
-        let codes = untold
-            .pages
-            .iter()
-            .flat_map(|page| page.codes.clone())
-            .collect();
-        let items = untold
-            .pages
-            .into_iter()
-            .filter(|page| !shown(page))
-            .map(|page| self.earlier_page(page))
-            .collect();
-        told(ToldRequest { until, codes }).await?;
-        EarlierChanges::new(items)
+            .ok()
     }
 
     fn earlier_page(&self, page: UntoldPage) -> UpdatedItem {

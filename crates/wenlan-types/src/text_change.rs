@@ -39,6 +39,25 @@ pub struct TextChanges {
     pub counts: Option<String>,
 }
 
+impl TextChanges {
+    /// These changes and `later` ones to the same text, as one.
+    pub fn and(mut self, later: Self) -> Self {
+        let count = self.count + later.count;
+        self.shown.extend(later.shown);
+        self.shown.truncate(SHOWN_CHANGES);
+        Self {
+            count,
+            // Neither fits as sentences.
+            counts: self
+                .shown
+                .is_empty()
+                .then(|| format!("{count} sentences changed")),
+            shown: self.shown,
+            brief: None,
+        }
+    }
+}
+
 /// What changed from `before` to `after`, or `None` when no sentence did (only
 /// layout, spacing or source numbers).
 pub fn text_changes(before: &str, after: &str) -> Option<TextChanges> {

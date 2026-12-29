@@ -9574,6 +9574,9 @@ impl WenlanMcpServer {
                 .await;
                 item.left_out = change_card::left_out(held.0, held.1);
             }
+            if change != wenlan_types::SavedPageChange::Proposal {
+                item.wrote = version.map(|v| (page_id.clone(), v)).into_iter().collect();
+            }
             if let (wenlan_types::SavedPageChange::New, Some(version)) = (change, version) {
                 item.undo = Some(wenlan_types::undo::UndoStep::AddedPage {
                     id: page_id.clone(),
@@ -10659,6 +10662,9 @@ impl WenlanMcpServer {
         } else {
             crate::updated::UpdatedCard::of_message(items)
         };
+        if card.items.is_empty() && earlier.is_some() {
+            card.headline = None;
+        }
         card.earlier = earlier;
         let mut result =
             CallToolResult::success(vec![ContentBlock::text(message_card::told(&card))]);

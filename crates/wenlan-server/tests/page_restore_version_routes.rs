@@ -65,6 +65,10 @@ enum Caller {
     AgentInSpace(&'static str),
     /// `wenlan-mcp` on this computer.
     LocalMcp,
+    /// The same for a chat held to one Space.
+    LocalMcpInSpace(&'static str),
+    /// Says it is `wenlan-mcp`, from no known address.
+    ClaimsLocalMcp,
 }
 
 async fn call(
@@ -92,15 +96,20 @@ async fn call(
         Caller::AgentInSpace(space) => request
             .header("x-agent-name", "claude-code")
             .header("x-wenlan-space", space),
-        Caller::LocalMcp => request
-            .header(
+        Caller::LocalMcp | Caller::LocalMcpInSpace(_) | Caller::ClaimsLocalMcp => {
+            request = request.header(
                 wenlan_types::requests::CALLER_HEADER,
                 wenlan_types::requests::MCP_CALLER_VALUE,
-            )
-            .extension(axum::extract::ConnectInfo(std::net::SocketAddr::from((
-                [127, 0, 0, 1],
-                50_000,
-            )))),
+            );
+            if let Caller::LocalMcpInSpace(space) = caller {
+                request = request.header("x-wenlan-space", space);
+            }
+            if !matches!(caller, Caller::ClaimsLocalMcp) {
+                let local = std::net::SocketAddr::from(([127, 0, 0, 1], 50_000));
+                request = request.extension(axum::extract::ConnectInfo(local));
+            }
+            request
+        }
     };
     let response = router
         .clone()
@@ -303,7 +312,10 @@ async fn ux_ask_9_a_change_is_told_until_a_card_showed_it() {
     let id = page_with_my_line(&router, &db).await;
     assert!(untold().await.pages.is_empty(), "nothing on the first day");
 
-    let earlier = json!({"until": chrono::Utc::now().timestamp() - 100}).to_string();
+    // The page itself was told already.
+    let now = chrono::Utc::now().timestamp();
+    let first = wenlan_types::undo::undo_code("page", &id, 1);
+    let earlier = json!({"until": now - 100, "codes": {first: now}}).to_string();
     db.set_app_metadata("changes_told", &earlier).await.unwrap();
     let mine = db.get_page(&id).await.unwrap().unwrap();
     let changed = mine.content.replace("work-stealing", "fair");
@@ -338,10 +350,29 @@ async fn ux_ask_9_a_change_is_told_until_a_card_showed_it() {
         (Method::GET, "/api/changes/untold"),
         (Method::POST, "/api/changes/told"),
     ] {
-        let body = (method == Method::POST).then(|| json!({}));
-        let (status, _) = call(&router, method, uri, body, Caller::Agent).await;
-        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{uri}");
+        for caller in [Caller::Agent, Caller::ClaimsLocalMcp] {
+            let body = (method == Method::POST).then(|| json!({}));
+            let (status, _) = call(&router, method.clone(), uri, body, caller).await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{uri}");
+        }
     }
+
+    // A rule the person asked to keep is no page news.
+    let rule = json!({"text": "Keep releases on Tuesdays.", "every_space": true,
+        "person_asked": "save a rule: keep releases on Tuesdays"});
+    let uri = "/api/skills/rules";
+    let (status, body) = call(&router, Method::POST, uri, Some(rule), Caller::Agent).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(untold().await.pages, first.pages);
+
+    // A chat held to one Space hears of that Space, and ticks off no more.
+    db.create_space("work", None, false).await.unwrap();
+    let uri = "/api/changes/untold";
+    let held = Caller::LocalMcpInSpace("work");
+    let (status, body) = call(&router, Method::GET, uri, None, held).await;
+    assert_eq!((status, &body), (StatusCode::OK, &json!({"pages": []})));
+    told(json!({"codes": []})).await;
+    assert_eq!(untold().await.pages, first.pages);
 
     told(json!({"codes": page.codes})).await;
     assert!(untold().await.pages.is_empty(), "its own chat showed it");

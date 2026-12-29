@@ -473,7 +473,10 @@ says otherwise, build to these.
   another chat, another AI tool or Wenlan itself changed is one line under the chat's own
   changes ("Meanwhile: 3 pages updated, 1 added"), with Show for each page and an Undo that
   leaves the chat's own changes. The person's own edits, a change already undone and one
-  they said yes to are not on it. Not yet on it: archived pages, memories, rules, skills.
+  they said yes to are not on it. A page the person also wrote on in between, or changed
+  more often than Wenlan keeps versions of, is on it without Undo. Past 100 pages, or when
+  reading them takes too long, the line ends in "and more". Not yet on it: archived pages,
+  memories, rules, skills.
   Checked by `ux_ask_6_several_updates_of_a_page_are_one_change_with_one_undo` and
   `ux_ask_6 what changed outside the chat is one line, with a list and an Undo of its own`.
 - **UX-ASK-7** `planned` "The person said it" means Wenlan finds the line in a message
@@ -490,9 +493,13 @@ says otherwise, build to these.
 - **UX-ASK-9** `planned` A change made while the person is away is shown in their next
   chat. Proposed by the agents, not yet confirmed by Qi-Xuan: it also stays in Activity,
   with Undo where UX-CLI-19 allows it. Built for pages: Wenlan remembers what a card
-  showed, so each change is told once, by whichever chat shows a card first; nothing is
-  told on the first day, and a chat held to one Space ticks off only what it showed.
-  Checked by `ux_ask_9_a_change_is_told_until_a_card_showed_it`. Not yet: a chat that
+  was given, so a change is told by whichever chat shows a card first and not again; nothing
+  is told on the first day, and a chat held to one Space ticks off only what it showed. Two
+  chats that draw a card at the same moment, or a card Wenlan got no clear answer for, may
+  tell a change twice. A chat stopped before its card appears loses the line; the change
+  stays in the page's history.
+  Checked by `ux_ask_9_a_change_is_told_until_a_card_showed_it` and
+  `ux_ask_9_a_refused_write_does_not_hide_what_another_tool_changed`. Not yet: a chat that
   changes nothing itself shows no card, so it does not tell.
 
 What waits today for safety still waits, such as hidden characters, text that looks

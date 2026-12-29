@@ -17,7 +17,11 @@ use crate::state::SharedState;
 
 const TOLD_KEY: &str = "changes_told";
 /// Pages looked at, newest first.
-const PAGES: i64 = 100;
+const PAGES: usize = 100;
+/// The chat waits for its card, so what is not read by then is "and more".
+const READ_FOR: std::time::Duration = std::time::Duration::from_secs(1);
+/// A change is stamped a little before others can read it.
+const SETTLE_SECS: i64 = 10;
 
 /// Two chats may draw a card at the same moment.
 static MARK: Mutex<()> = Mutex::const_new(());
@@ -54,8 +58,7 @@ pub async fn handle_untold(
     )?;
     let db = state.read().await.db.clone();
     let db = db.ok_or(ServerError::DbNotInitialized)?;
-    // A change in this very second may not be in the list yet.
-    let until = chrono::Utc::now().timestamp() - 1;
+    let now = chrono::Utc::now().timestamp();
     let told = {
         let _one = MARK.lock().await;
         match told(&db).await? {
@@ -63,7 +66,7 @@ pub async fn handle_untold(
             // Nobody waits for a list of all that ever changed.
             None => {
                 let told = Told {
-                    until: until + 1,
+                    until: now,
                     ..Told::default()
                 };
                 save(&db, &told).await?;
@@ -72,20 +75,28 @@ pub async fn handle_untold(
         }
     };
     let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
-    let mut changed = db.list_recent_changes_scoped(PAGES, &scope).await?;
-    changed.retain(|page| {
-        page.change_kind != wenlan_types::PageChangeKind::Archived
-            && page.changed_at_ms / 1000 > told.until
-    });
+    let mut changed = db.list_recent_changes_scoped(PAGES as i64, &scope).await?;
+    changed.retain(|page| page.changed_at_ms / 1000 > told.until);
+    let mut more = changed.len() == PAGES;
+    changed.retain(|page| page.change_kind != wenlan_types::PageChangeKind::Archived);
     let changed = wenlan_core::truth_adapter::filter_page_refs(&db, &view.grant, changed, |page| {
         page.page_id.as_str()
     })
     .await?;
+    let started = std::time::Instant::now();
     let mut pages = Vec::new();
     for page in changed {
+        if started.elapsed() > READ_FOR {
+            more = true;
+            break;
+        }
         let Some(now) = db.get_page_scoped(&page.page_id, &scope).await? else {
             continue;
         };
+        // Wenlan's own notes on a person or a thing, not a page they read.
+        if now.kind == "entity" {
+            continue;
+        }
         let changelog = db.get_page_changelog_scoped(&page.page_id, &scope).await?;
         let mut entries = wenlan_types::responses::PageChangelogEntry::parse_changelog(&changelog)
             .map_err(|e| ServerError::Internal(format!("parse changelog: {e}")))?;
@@ -101,8 +112,11 @@ pub async fn handle_untold(
         pages.extend(told.page(&now.id, &now.title, &history));
     }
     pages.sort_by_key(|page| std::cmp::Reverse(page.at));
-    let until = matches!(scope, wenlan_core::read_scope::ReadScope::Global).then_some(until);
-    Ok(Json(UntoldChanges { pages, until }))
+    // Nothing is told by a card with no line on it.
+    let until = (matches!(scope, wenlan_core::read_scope::ReadScope::Global)
+        && !(pages.is_empty() && more))
+        .then_some(now - SETTLE_SECS);
+    Ok(Json(UntoldChanges { pages, until, more }))
 }
 
 /// POST /api/changes/told

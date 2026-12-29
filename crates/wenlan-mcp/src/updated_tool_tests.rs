@@ -1651,15 +1651,16 @@ async fn ux_ask_9_changes_from_outside_the_chat_are_one_line_on_the_next_card() 
         .mount(&mock)
         .await;
     let own = wenlan_types::undo::undo_code("page", "page_1", 5);
-    for told in [
-        json!({"codes": [own]}),
-        json!({"until": 90, "codes": ["aaaaaa", "bbbbbb"]}),
+    // No clear answer to the second: the line still shows, rather than never.
+    for (told, status) in [
+        (json!({"codes": [own]}), 200),
+        (json!({"until": 90, "codes": ["aaaaaa", "bbbbbb"]}), 500),
     ] {
         Mock::given(method("POST"))
             .and(path("/api/changes/told"))
             .and(wiremock::matchers::header("x-wenlan-caller", "ai-tool"))
             .and(wiremock::matchers::body_json(told))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"until": 90})))
+            .respond_with(ResponseTemplate::new(status).set_body_json(json!({"until": 90})))
             .expect(1)
             .mount(&mock)
             .await;
@@ -1710,6 +1711,51 @@ async fn ux_ask_9_changes_from_outside_the_chat_are_one_line_on_the_next_card() 
         .call_tool("card_undo", json!({"key": offer["key"]}))
         .await;
     assert_eq!(said(&undone), "Undone.", "{undone}");
+    task.abort();
+}
+
+/// This chat tried the same page and was refused: what another tool did to it
+/// is still told, and not as this chat's.
+#[tokio::test]
+async fn ux_ask_9_a_refused_write_does_not_hide_what_another_tool_changed() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let mock = MockServer::start().await;
+    page_before_and_after(&mock, page_body(5, json!({})), page_body(5, json!({}))).await;
+    Mock::given(method("PUT"))
+        .and(path("/api/pages/page_1"))
+        .respond_with(ResponseTemplate::new(409).set_body_json(json!({"error": "moved on"})))
+        .mount(&mock)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/changes/untold"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"until": 90, "more": true,
+            "pages": [{"id": "page_1", "title": "Plan", "by": "codex", "at": 80, "version": 5, "back_to": 4, "codes": ["aaaaaa"]}]
+        })))
+        .mount(&mock)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/changes/told"))
+        .and(wiremock::matchers::body_json(
+            json!({"until": 90, "codes": ["aaaaaa"]}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"until": 90})))
+        .expect(1)
+        .mount(&mock)
+        .await;
+    let (mut client, _, task) = McpTestClient::connect(
+        server(mock.uri()).with_entrypoint(Some("claude-desktop")),
+        json!({"name": "claude-code", "version": "1.0"}),
+    )
+    .await;
+    let write =
+        json!({"page_id": "page_1", "content": "We launch on April 14.", "expected_version": 4});
+    client.call_tool("write_page", write).await;
+    let shown = client.call_tool("show_changes", json!({})).await;
+    let card = card_of(&shown);
+    assert!(card.items[0].not_done.is_some(), "{shown}");
+    let earlier = card.earlier.unwrap();
+    assert_eq!(earlier.line, "Meanwhile: 1 page updated, and more");
+    assert_eq!(earlier.items[0].from, "codex");
     task.abort();
 }
 

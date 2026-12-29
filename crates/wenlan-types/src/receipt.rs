@@ -106,6 +106,9 @@ pub struct UpdatedItem {
     pub undo: Option<UndoStep>,
     #[serde(skip)]
     pub page: Option<ChangedPage>,
+    /// Each page version this change left behind, by page.
+    #[serde(skip)]
+    pub wrote: Vec<(String, i64)>,
     /// The waiting change this is, so that its answer is told in its place.
     #[serde(skip)]
     pub waits_as: Option<String>,
@@ -135,7 +138,8 @@ pub struct EarlierChanges {
 }
 
 impl EarlierChanges {
-    pub fn new(items: Vec<UpdatedItem>) -> Option<Self> {
+    /// `more`: not all that changed is in `items`.
+    pub fn new(items: Vec<UpdatedItem>, more: bool) -> Option<Self> {
         if items.is_empty() {
             return None;
         }
@@ -165,7 +169,11 @@ impl EarlierChanges {
             })
             .collect();
         Some(Self {
-            line: format!("Meanwhile: {}", what.join(", ")),
+            line: format!(
+                "Meanwhile: {}{}",
+                what.join(", "),
+                if more { ", and more" } else { "" }
+            ),
             items: UpdatedCard::of_message(items).items,
         })
     }
@@ -206,6 +214,7 @@ impl UpdatedItem {
             not_done: None,
             undo: None,
             page: None,
+            wrote: Vec::new(),
             waits_as: None,
         }
     }
@@ -1124,7 +1133,7 @@ mod tests {
             item.action = Some(action.into());
             item
         };
-        let line = |items| EarlierChanges::new(items).map(|earlier| earlier.line);
+        let line = |items| EarlierChanges::new(items, false).map(|earlier| earlier.line);
         let page = |action| item(UpdatedKind::Page, action);
         assert_eq!(
             line(vec![
@@ -1137,5 +1146,11 @@ mod tests {
             Some("Meanwhile: 2 pages updated, 1 added, 1 rule updated")
         );
         assert_eq!(line(vec![]), None);
+        assert_eq!(
+            EarlierChanges::new(vec![page("updated")], true)
+                .unwrap()
+                .line,
+            "Meanwhile: 1 page updated, and more"
+        );
     }
 }
