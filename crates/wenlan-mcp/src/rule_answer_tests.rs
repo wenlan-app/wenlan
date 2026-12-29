@@ -3465,7 +3465,7 @@ async fn said_when_left(answers: serde_json::Value, only_changed_lines: bool) ->
             "cards": [{
                 "id": "review-id", "token": "review-token",
                 "reason": "Codex changed a rule.", "tool": "Codex",
-                "before": "", "after": "New rule.\n",
+                "before": "Old rule.\n", "after": "New rule.\n",
                 "answers": answers, "leaves_shared": false,
                 "only_changed_lines": only_changed_lines
             }]

@@ -11797,7 +11797,7 @@ const OWNER_WEB_CAPTURE: &str = "Save one thing Wenlan should keep for the user:
 /// follow yet (the person has no shared rules), and the tool guidance.
 const OWNER_RULES_POINTER: &str =
     " Use read_personal_rules to read the person's own working rules.";
-const OWNER_RULES_TOOLS: &str = " First, read_personal_rules: it lists skills; read_skill what fits. Suggest edits via propose_personal_rules or save_skill; withdraw_skill undoes yours. ask_to_sync_rules shows them what waits; answer_rule_plan is theirs. about_you: who they are; update it.";
+const OWNER_RULES_TOOLS: &str = " First, read_personal_rules: it lists skills; read_skill what fits. Suggest edits via propose_personal_rules or save_skill; withdraw_skill undoes yours. ask_to_sync_rules: what waits; answer_rule_plan is theirs. about_you: who they are; update it.";
 /// First line when the person's rules ride along. Codex CLI 0.172.0 gives the
 /// model only the first line of the instructions, cut near 170 characters
 /// (measured 2026-12-09), so this is one line of at most
@@ -12316,7 +12316,7 @@ impl ServerHandler for WenlanMcpServer {
 }
 
 /// Where the questions that wait for the person are (UX-CHAT-23).
-const ASK_WHAT_WAITS: &str = "When they ask what waits for their answer, call ask_to_sync_rules.";
+const ASK_WHAT_WAITS: &str = "Asked what waits for them? ask_to_sync_rules.";
 
 /// A plain reply for a read tool called without the one argument it needs.
 fn missing_argument_reply(
