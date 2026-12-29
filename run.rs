@@ -1,4 +1,6 @@
 mod loosens; use std::io::BufRead;
-// before \x1f after per line (escaped newlines); prints ask/ok and why
+// before \x1f after per line (escaped newlines); RULE=1, 2 or 3: only a limit taken out whole
 fn un(s:&str)->String{s.replace("\\n","\n").replace("\\t","\t")}
-fn main(){for l in std::io::stdin().lock().lines(){let l=l.unwrap();let mut p=l.split('\u{1f}');let b=un(p.next().unwrap());let a=un(p.next().unwrap());println!("{:?}",(if std::env::var_os("CLEAR").is_some() {loosens::clearly_loosened} else {loosens::loosened})(&b,&a));}}
+fn main(){let rule:Option<u8>=std::env::var("RULE").ok().and_then(|v|v.parse().ok());
+for l in std::io::stdin().lock().lines(){let l=l.unwrap();let mut p=l.split('\u{1f}');let b=un(p.next().unwrap());let a=un(p.next().unwrap());
+let r=match rule{Some(k)=>loosens::limit_taken_out(&b,&a,k),None if std::env::var_os("CLEAR").is_some()=>loosens::clearly_loosened(&b,&a),None=>loosens::loosened(&b,&a)};println!("{r:?}");}}

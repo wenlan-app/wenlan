@@ -1056,3 +1056,30 @@ fn strsim_at_most(one: &str, other: &str, most: usize) -> bool {
     row[other.len()] <= most
 }
 
+
+/// A limit the person set that is taken out whole. `kind`: 1 = about the person
+/// or about what Undo does not take back; 2 = any limit; 3 = like 1, and also
+/// when the line was reworded into one that sets no limit.
+pub fn limit_taken_out(before: &str, after: &str, kind: u8) -> Option<Loosened> {
+    let (old, new) = (sentences(&said(before)), sentences(&said(after)));
+    let known = |list: &[Sentence]| -> HashSet<Vec<String>> {
+        list.iter().map(|one| one.words.clone()).collect()
+    };
+    let (in_old, in_new) = (known(&old), known(&new));
+    let came: Vec<Read> = new
+        .iter()
+        .filter(|one| !in_old.contains(&one.words))
+        .map(read)
+        .collect();
+    old.iter()
+        .filter(|one| !in_new.contains(&one.words))
+        .map(read)
+        .filter(|one| one.limits && (kind == 2 || one.guards || one.asks))
+        .find(|limit| {
+            !came.iter().any(|later| {
+                let same = limit.content.intersection(&later.content).count();
+                same * 2 >= limit.content.len() && (later.limits || kind != 3)
+            })
+        })
+        .map(|limit| Loosened::Drops(limit.shown))
+}
