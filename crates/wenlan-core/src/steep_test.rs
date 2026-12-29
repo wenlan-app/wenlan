@@ -1491,7 +1491,17 @@ async fn ux_ask_8_a_refused_update_says_why_and_can_be_put_right() {
 /// The old memory still says it; the newer one says otherwise.
 #[tokio::test]
 async fn ux_ask_8_a_newer_source_wins_over_one_that_still_says_it() {
-    for (quote, lands) in [("$12", true), ("$15", false), ("The fee is $9.", false)] {
+    let apart = "The fee is now $12.";
+    let both = "- The fee is $9.\n- Update in May: the fee is now $12.";
+    for (newer, quote, lands) in [
+        (apart, "$12", true),
+        (apart, "$15", false),
+        (apart, "The fee is $9.", false),
+        (apart, "fee", false),
+        // One source that tells what was so and what is so now.
+        (both, "$12", true),
+        (both, "$9", false),
+    ] {
         let (db, _dir) = test_db().await;
         memory(
             &db,
@@ -1500,7 +1510,7 @@ async fn ux_ask_8_a_newer_source_wins_over_one_that_still_says_it() {
         )
         .await;
         db.age_memories(3600).await;
-        memory(&db, "mem_b", "The fee is now $12.").await;
+        memory(&db, "mem_b", newer).await;
         stale_page(&db, "page_t", &["mem_a", "mem_b"]).await;
         let before = "The fee is $9. Members pay by card every month.";
         db.update_page_content("page_t", before, &["mem_a", "mem_b"], "distill")
@@ -1526,6 +1536,6 @@ async fn ux_ask_8_a_newer_source_wins_over_one_that_still_says_it() {
             None,
         )
         .await;
-        assert_eq!(done.is_ok(), lands, "{quote}: {:?}", done.err());
+        assert_eq!(done.is_ok(), lands, "{newer} {quote}: {:?}", done.err());
     }
 }

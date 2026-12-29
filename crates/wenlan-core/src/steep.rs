@@ -1672,12 +1672,13 @@ fn quotable(text: &str) -> String {
         .to_lowercase()
 }
 
-/// The words `said` quotes, when they are enough to show anything: "$12" and
-/// "週五" are.
+/// The words `said` quotes, when they are enough to show anything: "$12",
+/// "週五" and "by card" are, "the" is not.
 fn quote_of(said: &SteepLeftOut) -> Option<String> {
     let quote = quotable(said.quote.as_deref().unwrap_or_default());
-    let cjk = crate::retrieval::integrity::cjk_count(&quote);
-    (cjk >= 2 || quote.chars().count() >= 3).then_some(quote)
+    let short_but_clear = crate::retrieval::integrity::cjk_count(&quote) >= 2
+        || quote.contains(|c: char| c.is_ascii_digit());
+    (short_but_clear || quote.split(' ').count() >= 2).then_some(quote)
 }
 
 /// What is wrong with a sentence called no longer true: a source has to say
@@ -1694,7 +1695,23 @@ fn not_shown_untrue(
     let Some(quote) = quote_of(said) else {
         return Some(NOT_QUOTED);
     };
-    if bases.iter().any(|text| quotable(text).contains(&quote)) {
+    let bare = |text: &str| quotable(&crate::authorship::bare(text));
+    let sentence = bare(sentence);
+    let still_says = |text: &str| {
+        crate::authorship::sentence_units(text)
+            .iter()
+            .any(|unit| bare(&unit.text) == sentence)
+    };
+    // The words of the sentence itself show nothing against it.
+    let says_otherwise = |text: &str| {
+        quotable(text).contains(&quote)
+            && (!sentence.contains(&quote)
+                || crate::authorship::sentence_units(text).iter().any(|unit| {
+                    let unit = bare(&unit.text);
+                    unit != sentence && unit.contains(&quote)
+                }))
+    };
+    if bases.iter().any(|text| says_otherwise(text)) {
         return None;
     }
     let newest = |says: &dyn Fn(&str) -> bool| {
@@ -1705,15 +1722,11 @@ fn not_shown_untrue(
         told.map(|(id, _)| changed.get(id).copied().unwrap_or(i64::MAX))
             .max()
     };
-    let Some(otherwise) = newest(&|text| quotable(text).contains(&quote)) else {
+    let Some(otherwise) = newest(&says_otherwise) else {
         return Some(NOT_QUOTED);
     };
-    let sentence = quotable(sentence);
-    let still = newest(&|text| {
-        crate::authorship::sentence_units(text)
-            .iter()
-            .any(|unit| quotable(&unit.text) == sentence)
-    });
+    // One source may tell both what was so and what is so now.
+    let still = newest(&|text| still_says(text) && !says_otherwise(text));
     still
         .is_some_and(|still| still >= otherwise)
         .then_some("a source as new as that one still says it")
