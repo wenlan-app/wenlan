@@ -1828,6 +1828,8 @@ export interface SharedSyncCounts {
   conflicts: number;
   skipped: number;
   held_back?: number;
+  /** The library's new pages left for the next pass. */
+  waiting?: number;
 }
 
 export interface SharedSyncRun {

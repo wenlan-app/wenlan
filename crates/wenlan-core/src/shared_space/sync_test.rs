@@ -111,7 +111,7 @@ impl Member {
 
     /// Every automatic pass, by scope key.
     async fn auto_all(&self, person_name: Option<&str>) -> Vec<(String, SharedSyncRun)> {
-        sync_shared_spaces(&self.db, &self.settings(), None, person_name, &[]).await
+        sync_shared_spaces(&self.db, &self.settings(), None, person_name, &[], None).await
     }
 
     pub(super) async fn write(
@@ -184,7 +184,7 @@ impl Member {
 
     /// The daemon's pass of every shared Space, as the scheduler runs it.
     async fn auto(&self) -> SharedSyncRun {
-        sync_shared_spaces(&self.db, &self.settings(), None, None, &[])
+        sync_shared_spaces(&self.db, &self.settings(), None, None, &[], None)
             .await
             .into_iter()
             .find(|(space, _)| space == SPACE)
@@ -796,14 +796,6 @@ async fn settle(a: &Member, b: &Member, folder: &Path) {
         }
     }
     panic!("the two members did not settle");
-}
-
-#[test]
-fn ux_quiet_1_a_warm_or_full_computer_takes_a_large_library_in_turns() {
-    use super::{enough_for_now, EASY_TURN};
-    assert!(enough_for_now(true, EASY_TURN));
-    assert!(!enough_for_now(true, EASY_TURN / 2));
-    assert!(!enough_for_now(false, EASY_TURN * 9), "with room, at once");
 }
 
 fn counts(exported: u32, applied: u32) -> SharedSyncCounts {
@@ -1738,6 +1730,40 @@ pub(super) async fn lib_settle(a: &Member, b: &Member, folder: &Path) {
         }
     }
     panic!("the two computers did not settle");
+}
+
+#[tokio::test]
+async fn ux_quiet_1_a_warm_or_full_computer_takes_a_large_library_in_turns() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, b) = library_pair(folder.path()).await;
+    let known = a.write("Known", "One.", SPACE.to_string().into()).await;
+    lib_settle(&a, &b, folder.path()).await;
+    let mut new = Vec::new();
+    for title in ["Ferry", "Hotel", "Lisbon"] {
+        new.push(a.write(title, title, SPACE.to_string().into()).await);
+    }
+    a.lib_sync(folder.path(), None).await.unwrap();
+    let mine = b
+        .write("Mine", "Made here.", SPACE.to_string().into())
+        .await;
+    b.edit(&known, "One and two.").await;
+
+    // Each turn is over after one new page; what the person did here still goes.
+    let turn = Some(std::time::Duration::from_nanos(1));
+    let mut waited = Vec::new();
+    for _ in 0..4 {
+        let (settings, me) = (b.settings(), Some(b.name));
+        let runs = sync_shared_spaces(&b.db, &settings, None, me, &[], turn).await;
+        let counts = &runs[0].1.counts;
+        waited.push((counts.applied, counts.exported, counts.waiting));
+    }
+    assert_eq!(waited, [(1, 2, 2), (1, 0, 1), (1, 0, 0), (0, 0, 0)]);
+    lib_settle(&a, &b, folder.path()).await;
+    for id in &new {
+        assert_eq!(a.content(id).await, b.content(id).await);
+    }
+    assert_eq!(a.content(&mine).await, "Made here.");
+    assert_eq!(a.content(&known).await, "One and two.");
 }
 
 #[tokio::test]
@@ -3788,9 +3814,17 @@ async fn a_pass_that_began_before_a_delete_does_not_share_the_new_space() {
     me.db.delete_space(SPACE, "keep").await.unwrap();
     leave_at(&me.settings(), &space()).unwrap();
     me.db.create_space(SPACE, None, false).await.unwrap();
-    let ran = run_pass(&me.db, &space(), begun, &me.settings(), None, true, &[])
-        .await
-        .unwrap();
+    let ran = run_pass(
+        &me.db,
+        &space(),
+        begun,
+        &me.settings(),
+        None,
+        Pace::ByItself { turn: None },
+        &[],
+    )
+    .await
+    .unwrap();
     assert!(ran.is_err());
 }
 

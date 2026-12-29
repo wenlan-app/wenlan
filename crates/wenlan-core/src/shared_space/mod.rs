@@ -123,7 +123,6 @@ pub mod version;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
 
 use serde::{Deserialize, Serialize};
@@ -1569,23 +1568,20 @@ struct SpaceRun {
     progress: std::sync::Mutex<Option<wenlan_types::shared_space::SharedSyncProgress>>,
 }
 
-/// Whether this computer is warm or short of memory now, as the daemon last
-/// saw it.
-static GO_EASY: AtomicBool = AtomicBool::new(false);
-/// How long such a computer takes the library's pages in one pass. The next
-/// pass comes 30 seconds later, so a first copy of a large library keeps it
-/// busy about a quarter of the time.
-const EASY_TURN: std::time::Duration = std::time::Duration::from_secs(10);
+/// How long a computer that is warm or short of memory takes the library's
+/// new pages in one automatic pass. The next pass comes 30 seconds later, so a
+/// first copy of a large library keeps it busy about a quarter of the time.
+pub const EASY_TURN: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// Say whether a pass goes easy on this computer.
-pub fn go_easy(easy: bool) {
-    GO_EASY.store(easy, Ordering::Relaxed);
-}
-
-/// Whether a pass that spent `taking` on the pages it took leaves the rest to
-/// the next one.
-fn enough_for_now(easy: bool, taking: std::time::Duration) -> bool {
-    easy && taking >= EASY_TURN
+/// Who a pass is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pace {
+    /// The person asked and waits for it.
+    Asked,
+    /// Wenlan's own pass. It waits for the folder to be whole ([`ready`]) and
+    /// for typing to stop, and after `turn` leaves the library's other new
+    /// pages to the next one.
+    ByItself { turn: Option<std::time::Duration> },
 }
 
 /// Keeps a running pass's progress where its status reads it, and clears
@@ -2087,7 +2083,7 @@ pub async fn sync_space(
             settings,
             target.settings_path,
             target.knowledge_path,
-            false,
+            Pace::Asked,
             target.rules_edit_proposals,
         )
         .await
@@ -2119,15 +2115,14 @@ pub async fn sync_space(
 /// One pass of `scope`, with the team server's pull before it and push
 /// after it when the Space syncs through one. `Ok(Err(reason))` when it is
 /// paused: the server or the folder cannot be reached, nothing was
-/// changed here. `automatic` passes also wait for the folder to be whole
-/// ([`ready`]).
+/// changed here.
 async fn run_pass(
     db: &MemoryDB,
     scope: &Scope,
     mut settings: ShareSettings,
     settings_path: &Path,
     knowledge_path: Option<&Path>,
-    automatic: bool,
+    pace: Pace,
     rules_edit_proposals: &[String],
 ) -> Result<Result<SharedSyncCounts, SyncPause>, WenlanError> {
     let folder = folder_for(scope, &settings.folder);
@@ -2183,7 +2178,7 @@ async fn run_pass(
     if let Some(reason) = share_ended(db, settings_path, scope, &settings).await? {
         return Ok(Err(reason.into()));
     }
-    if automatic {
+    if pace != Pace::Asked {
         if let Err(reason) = ready(db, scope, &settings).await {
             return Ok(Err(reason.into()));
         }
@@ -2202,7 +2197,6 @@ async fn run_pass(
             list_team_members(settings_path, &folder, space).await;
         }
     }
-    let edit_settle = if automatic { EDIT_SETTLE_SECS } else { 0 };
     let deleted_pages = listed
         .as_ref()
         .map(|(_, listed)| listed.deleted_pages.as_slice())
@@ -2213,7 +2207,7 @@ async fn run_pass(
         &settings,
         settings_path,
         knowledge_path,
-        edit_settle,
+        pace,
         deleted_pages,
     )
     .await?;
@@ -2304,13 +2298,15 @@ async fn stop_page_shares_in(
 /// is paused: nothing here is changed, and the next pass that finds the
 /// folder carries on. `person_name` is the name in this Wenlan's profile:
 /// when it is set and differs, every share takes it. Returns each one's
-/// result, by [`Scope::key`].
+/// result, by [`Scope::key`]. With `turn`, each takes the library's new pages
+/// for that long and leaves the others to the next pass.
 pub async fn sync_shared_spaces(
     db: &MemoryDB,
     settings_path: &Path,
     knowledge_path: Option<&Path>,
     person_name: Option<&str>,
     rules_edit_proposals: &[String],
+    turn: Option<std::time::Duration>,
 ) -> Vec<(String, SharedSyncRun)> {
     follow::follow_teams(db, settings_path, false).await;
     let shares = match shares_at(settings_path) {
@@ -2366,7 +2362,7 @@ pub async fn sync_shared_spaces(
             settings,
             settings_path,
             knowledge_path,
-            true,
+            Pace::ByItself { turn },
             rules_edit_proposals,
         )
         .await
@@ -2701,9 +2697,13 @@ async fn pass(
     settings: &ShareSettings,
     settings_path: &Path,
     knowledge_path: Option<&Path>,
-    edit_settle: i64,
+    pace: Pace,
     deleted_pages: &[String],
 ) -> Result<SharedSyncCounts, WenlanError> {
+    let (edit_settle, turn) = match pace {
+        Pace::Asked => (0, None),
+        Pace::ByItself { turn } => (EDIT_SETTLE_SECS, turn),
+    };
     let folder = folder_for(scope, &settings.folder);
     let me = SpaceMember {
         id: settings.member_id.clone(),
@@ -2987,6 +2987,11 @@ async fn pass(
         }
         let versions = read.pages.get(id).unwrap_or(&empty);
         let before = held.get(id).cloned();
+        let new_here = ctx.library && before.is_none() && !local.contains_key(id);
+        if new_here && turn.is_some_and(|turn| taking >= turn) {
+            counts.waiting += 1;
+            continue;
+        }
         let (exported, applied) = (counts.exported, counts.applied);
         let began = std::time::Instant::now();
         let now = match local.get(id) {
@@ -3021,12 +3026,8 @@ async fn pass(
             save_held(db, &key, &held).await?;
             unsaved = false;
         }
-        if ctx.library && counts.applied != applied {
+        if new_here && counts.applied != applied {
             taking += began.elapsed();
-            if enough_for_now(GO_EASY.load(Ordering::Relaxed), taking) {
-                counts.waiting += u32::try_from(total - done - 1).unwrap_or(u32::MAX);
-                break;
-            }
         }
     }
     if unsaved {
@@ -3500,7 +3501,6 @@ impl Pass<'_> {
             if still_typing(last.first(), base_at, now, self.edit_settle) {
                 // Written once the typing stops; the head waits too, so it
                 // is never taken over the edit.
-                counts.waiting += 1;
                 return Ok(None);
             }
         }
