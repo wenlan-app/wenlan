@@ -91,6 +91,11 @@ try {
     Get-Process -Name wenlan-server -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$Work*" } | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Seconds 1
     Collect $OutLog $ErrLog
+    # The daemon opens its icon helper, which outlives it and keeps files under
+    # $Work in use: the delete below and the findings upload both fail then.
+    Get-Process -Name "wenlan-tray" -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -eq (Join-Path $Bin "wenlan-tray.exe") } |
+        ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue; [void]$_.WaitForExit(5000) }
     # Reported rather than dropped: this channel's Remove-Retry used to swallow
     # every error and return nothing, so ten failed deletes read exactly like a
     # success. It has no ledger row here -- this channel makes no claim about
