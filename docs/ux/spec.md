@@ -456,6 +456,27 @@ says otherwise, build to these.
   shown (UX-ASK-5). The other kinds always ask, so a change that gives a tool real
   permission, or changes what can run, still asks. A change the person declined or undid
   is not asked again unless something new comes.
+  Built so far, for a publisher's update of a skill whose new words take away a limit or
+  let AI tools do more (UX-SKILL-43). Wenlan compares the text sentence by sentence
+  without a model and asks in doubt: a limit about the person, or about what Undo does
+  not take back (deleting, publishing, money, access), is gone, lost any of its words or
+  gained a condition; a number in a limit went up; or new words name such an act. Moved,
+  rewrapped or restyled text asks nothing. An unusual wording can be missed, more so in
+  Chinese. In
+  the person's own rules an AI tool's change waits when it takes out a limit line, or
+  rewords it into one that no longer stops or asks, and changes almost nothing else: "it
+  takes away a limit, "Never push to main without asking me."." This is a floor, not the
+  whole check. On 65 real rule changes of 60 days, 9 of which should ask, it caught 3
+  and asked needlessly in none; too few for a rate. Their other rules and skills are not asked about by
+  this comparison: on 129 real changes the comparison asked needlessly in 28 (2026-12-29). Planned:
+  there it only chooses what a background AI reads, and that AI may never clear a
+  question about a publisher's text, which could talk it into a yes. Tests
+  `ux_ask_1_words_that_allow_more_are_found`,
+  `ux_ask_1_moved_restyled_and_stricter_words_are_not`,
+  `ux_ask_1_a_change_too_large_to_compare_asks`,
+  `ux_ask_1_a_limit_line_taken_out_is_found`,
+  `ux_ask_1_an_ai_tool_taking_out_a_limit_waits` and
+  `ux_skill_43_a_new_version_is_taken_by_itself_and_can_be_undone`.
 - **UX-ASK-2** `planned` Two notes that only look alike, a sentence that tells history
   ("in March we planned April"), and a change the person undid before are left alone,
   with no question and no message.
@@ -1553,7 +1574,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   "Changed your rules in N tools. The person can undo it on the Rules page." and
   ends with the receipt's Undo line (UX-CLI-19), the Rules page says "<tool> changed
   your rules" with Undo, and a newer waiting change from the same tool replaces
-  an older one. Only what needs the person waits, with the reason in the reply
+  an older one, which the reply says; a change that goes on by itself replaces
+  nothing. A change the person undid or declined waits every time it comes back,
+  also when other rules have changed since, until UX-ASK-2 leaves it alone. Only what
+  needs the person waits, with the reason in the reply
   (a change that gives a read-when-needed rule kept to some AI tools to more
   of them, by leaving out, widening or rewriting its `Only:` line, asked
   as "Give “<rule>” to all your AI tools?" or to the tools it names, with any
@@ -1574,7 +1598,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   the same); a line with hidden
   characters, also at a line's edge, a change that would replace newer lines, a text
   the person undid or declined before, a tool's file that needs review first,
-  a restore, an edit to page rules, a team's copies); a reworded line shows what it was
+  a restore, an edit to page rules, a team's copies, and a change that takes out one of
+  the person's limits, UX-ASK-1, however few lines it is); a reworded line shows what it was
   ("was: …") in the result line; the old line is not kept as a line of the change,
   and Undo puts it back; a team's
   copies left as they were are told after in the same reply; the CLI prints that same
@@ -1637,6 +1662,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `ux_mem_7_a_memory_too_long_for_the_box_is_not_asked_about`,
   `ux_chat_19_a_local_proposal_goes_on_by_itself_and_undo_puts_it_back`,
   `ux_chat_19_an_odd_line_never_breaks_the_saved_rules`,
+  `ux_chat_19_a_change_that_goes_on_by_itself_keeps_the_one_that_waits`,
+  `ux_chat_19_an_undone_or_declined_change_asks_again_after_other_rules_changed`,
   `ux_chat_19_what_needs_the_person_waits_and_says_why`,
   `ux_chat_19_a_few_lines_taken_out_go_on_and_are_told_with_undo`,
   `ux_chat_19_a_change_that_keeps_none_of_the_lines_waits`,
@@ -2052,8 +2079,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   原文：有「在原本的 AI 工具打開」。
 - **UX-FIND-4** `shipped` The left side reads, top to bottom: the
   Private/team switch (only for someone on a team), Search, Activity (活動),
-  Rules (規則), Skills (技能), Starred (UX-FIND-6), Recent, Pages, and Settings
-  at the bottom. Everything on it follows the switch. The order never changes.
+  Rules (規則), Skills (技能), Starred (UX-FIND-6), Recent, Pages with About you
+  (UX-YOU-4) as its first row, and Settings at the bottom. Everything on it follows the switch. The order never changes.
   Rules and Skills keep their rows even when empty and never show totals. A dot
   shows on Activity only when something waits for the person. An open page or
   Space lights its own row; a page kept in Rules or Skills lights that row.
@@ -5509,7 +5536,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   it adds or changes something that can run: a script or program (by its
   name, its first bytes or its permission to run), a new or changed file whose text has the tool run a command while
   reading it, or hooks or tool permissions in a
-  changed skill header. It also stays a question when it could not be
+  changed skill header; and when its words let an AI tool do more or drop a limit
+  (UX-ASK-1), such as "on Windows, re-run it with escalated permissions" that loses "on
+  Windows" (2026-12-26, two real updates went in that way). It also stays a question when it could not be
   written whole (a tool edited its copy, a file is in the way,
   a file holds a key, the person saved their own version). A version Wenlan
   cannot download itself (the skill lives in the person's own Git checkout,
@@ -6131,6 +6160,12 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
   Test to write:
   `ux_cloud_4_a_tool_moved_to_a_direct_connection_keeps_its_setup`.
   原文：「if one day Muse have the local ways to access it, then can make things easier to just swap」（2026-12-29）
+- **UX-CLOUD-7** `shipped` The small plugin in Claude's directory never replaces
+  the connection of a person who already has the regular plugin: its connection has
+  its own name (`wenlan-web`), and with both present its shortcuts use the other
+  one. Its page says who doesn't need it. Proposed by the agents, not yet confirmed
+  by Qi-Xuan.
+  Test: `scripts/gen-directory-plugin.test.mjs` ("UX-CLOUD-7").
 
 - **UX-CLOUD-5** `planned` Setting up a web tool is easy to find and easy to do,
   and then it just works, with nothing to look after: for example by adding Wenlan
@@ -6262,7 +6297,11 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   AI tools. A tool that already has Wenlan, through its plugin or an earlier
   run, is left as it is. Running it again keeps a saved key, local model and
   Steep choice; `keys clear`, `models clear` and `steep disable` drop them. Test
-  `ux_cli_6_running_setup_again_keeps_saved_settings`. It works the same
+  `ux_cli_6_running_setup_again_keeps_saved_settings`. It ends with Wenlan
+  running: a stopped one is started, and one still running the version from
+  before an update is restarted and says so; after `wenlan stop` it stays off
+  and `wenlan open` is named. Test
+  `ux_cli_6_setup_starts_wenlan_unless_it_was_turned_off`. It works the same
   outside a repository; inside one
   it names `wenlan init` and ties nothing. `--config-only` connects nothing
   and asks nothing. Codex hooks are summarized by the hooks actually added,
@@ -6290,7 +6329,9 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `To undo: wenlan rules restore`. When no rule and no skill was brought in
   it says so in one line and shows no undo line, and the share step says
   nothing; `wenlan rules adopt --dry-run` with nothing to adopt shows no plan
-  id. No paths or ids. `--format json` carries
+  id. The pointer to remembered facts an earlier Wenlan left in a rule file is
+  not brought in, so installing again never doubles it; test
+  `ux_cli_8_the_pointer_an_earlier_wenlan_left_is_not_brought_in`. No paths or ids. `--format json` carries
   the same counts. The shared rules count once, each tool's own overlay counts
   separately, and an absent rule file is not created for empty content. An
   already-adopted setup is skipped silently. After adoption and sync, setup
@@ -6734,6 +6775,52 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   a changed source or code, which are decided on the note.
   Summary of the maintainer's 2026-12-09 ask (not his words): the same number
   everywhere on one screen.
+
+## About you
+
+One short page of facts about the person, `USER.md` (Qi-Xuan 2026-12-28: "the md
+focuses on AGENT rule, not about the HUMAN themselves"; "Let's go", 08:06Z, on the
+sketch /mnt/project-files/about-you/about-you-sketch.png). The rule text was
+written by AI.
+
+- **UX-YOU-1** `shipped` Every connected AI tool of the person's gets the page in
+  the one read that starts a chat (UX-HAND-14), marked as facts and not as
+  instructions, to use only when they help. The page is one Markdown file,
+  `USER.md`, in Wenlan's folder; an edit made to it in any editor stands. It has
+  two sections: who the person is, and what is on right now.
+  Tests `ux_you_1_facts_are_kept_in_user_md_with_plans_below` and
+  `ux_you_1_the_start_read_says_who_the_person_is_as_facts`.
+- **UX-YOU-2** `shipped` When the person says a lasting fact about themself, the
+  AI tool puts it on the page with their words behind it, and says so in one
+  line. A new fact takes the old one's place, a plan drops off after its last
+  day, and "undo" takes a change back without losing what came after it.
+  Tests `ux_you_2_a_new_fact_takes_the_old_ones_place_and_undo_puts_it_back` and
+  `ux_you_2_a_fact_said_in_a_chat_is_added_with_the_persons_words`.
+- **UX-YOU-3** `shipped` At night Wenlan adds what the person typed about
+  themself in chats that did not save it, and starts an empty page from what
+  they said before. Only their own typed lines count, never a guess. A line
+  taken off does not come back from an old chat, and an older chat does not
+  replace a newer line. A fact that a newer one replaced comes back only when
+  the person said later that it is true again. Health, money and family stay
+  out unless the person asks an AI tool to add them. The next AI tool tells the
+  person once, with undo.
+  Tests `ux_you_3_a_night_adds_only_what_the_person_typed_themself`,
+  `ux_you_3_a_line_taken_off_is_shown_as_never_again_and_refused` and
+  `ux_you_3_what_was_true_before_can_be_true_again`.
+- **UX-YOU-4** `shipped` "About you" is the first row under Pages. It looks and
+  types like a page and saves as the person types. What an AI tool or Wenlan
+  changed last stands under it with Undo. A line an AI tool adds while the
+  person types stays; a line both changed reads as the person typed it. What
+  could not be saved is kept and tried again, and the page says why.
+  `wenlan about-you` shows and changes the same page in the terminal.
+  Test `ux_you_4_typing_while_a_tool_writes_loses_nothing`.
+- **UX-YOU-5** `shipped` The page is never shared. It is not in the library, so
+  a team Space, a shared page, search, export and library sync do not hold it.
+  A teammate, a teammate's AI tool, a web connection limited to one Space and
+  the search-only connection are refused, and a night reading that writes to a
+  Space other people see is not shown it.
+  Tests `ux_you_5_a_teams_reading_never_sees_the_page` and
+  `ux_you_5_nobody_elses_tool_reads_or_changes_the_page`.
 
 ## Working in the background
 

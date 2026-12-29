@@ -433,7 +433,7 @@ fn cannot_link(error: anyhow::Error, folder: &str) -> anyhow::Error {
         ),
         (
             "linked_vault_overlaps_pages_folder",
-            "it overlaps the folder Wenlan keeps its own pages in",
+            "it is one of Wenlan's own folders, or overlaps one",
         ),
         (
             "linked_vault_folder_taken",
