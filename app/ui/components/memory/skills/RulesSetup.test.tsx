@@ -208,11 +208,11 @@ it("UX-CHAT-25: a link to a waiting change opens it on the Rules page and answer
   mock.mockImplementation(async (command) => {
     if (command === "rules_setup_status") return status;
     // The third is the first one proposed again: one row stands for both.
-    if (command === "rules_setup_review_list") return { items: [item("a", "-- One."), item("b", "-- Two.\n-- Three."), item("c", "-- One.")], review_tools: {} };
+    if (command === "rules_setup_review_list") return { items: [item("a", "-- One."), item("b0123456789abcdef", "-- Two.\n-- Three."), item("c", "-- One.")], review_tools: {} };
     return undefined;
   });
   const opened = vi.fn();
-  const first = mount(<RulesSetupSettings openChange="b" onChangeOpened={opened} />);
+  const first = mount(<RulesSetupSettings openChange="b0123456789a" onChangeOpened={opened} />);
   const card = await screen.findByRole("article");
   expect(card).toHaveTextContent("Two.");
   expect(card).toHaveTextContent("Three.");
@@ -904,6 +904,18 @@ it("UX-SKILL-55: a yes turned off as outdated stays off while it is checked agai
   void client.refetchQueries({ queryKey: ["rules-skill-preview"] });
   await waitFor(() => expect(previews).toBe(3));
   expect(within(row).queryByRole("button", { name: "Update in all tools" })).toBeNull();
+});
+
+it("UX-SIGN-13: a held change from the person's other computer says so", async () => {
+  const change = heldChange("runs_command");
+  const proposal = { ...change.proposal, origin: { kind: "agent", agent: "another computer" } };
+  mock.mockImplementation(async (command) => command === "rules_setup_status" ? status
+    : command === "rules_setup_review_list" ? { items: [{ ...change, proposal }], review_tools: {} } : undefined);
+  mount(<RulesSetupSettings onSkills />);
+  const row = await needRow("Muse delegate: change from your other computer");
+  await userEvent.click(within(row).getByRole("button", { name: "See changes" }));
+  expect(within(row).getAllByText(/From your other computer\./u)).toHaveLength(1);
+  expect(row.textContent).not.toMatch(/AI tool on this computer/u);
 });
 
 it("UX-SKILL-50: a held change says why it asks once, reads as an update, and keeps code and the other version in the same view", async () => {

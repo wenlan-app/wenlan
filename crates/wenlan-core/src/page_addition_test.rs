@@ -279,6 +279,44 @@ fn a_sentence_the_memory_does_not_back_is_left_out() {
 }
 
 #[test]
+fn ux_hand_12_a_number_the_memory_does_not_say_is_not_added() {
+    let memory = NumberedSource {
+        text: "The trial lasts 30 days, costs $1,000 and starts 2026-12-08 for three teams. \
+               One person has forty minutes and .5 GB until Jan 9. \
+               Decision made."
+            .into(),
+        ..source()
+    };
+    let adds = |answer: &str| {
+        let answer = format!("NEW\n{answer}");
+        match add_to_page(&page("The trial is new."), &memory, &answer) {
+            Addition::Adds { content, .. } => content.contains("trial lasts"),
+            _ => false,
+        }
+    };
+    for right in [
+        "The trial lasts 30 days.",
+        "The trial lasts 30 days and costs 1000 dollars.",
+        "The trial lasts from December 8, 2026 for 3 teams.",
+        "The trial lasts 30.0 days.",
+        "1. The trial lasts 30 days.",
+        "The trial lasts thirty days, with 40 minutes and 0.5 GB for 1 person.",
+        "The trial lasts until 01-09.",
+    ] {
+        assert!(adds(right), "{right}");
+    }
+    for wrong in [
+        "The trial lasts 90 days.",
+        "The trial lasts ninety days.",
+        "The trial lasts 5 days for 3 teams on December 30.",
+        "The trial lasts 3 days for four teams.",
+        "The trial lasts 30 days and costs $100.",
+    ] {
+        assert!(!adds(wrong), "{wrong}");
+    }
+}
+
+#[test]
 fn a_number_the_text_uses_for_something_else_is_never_given_to_the_new_memory() {
     // This [3] stood for a source that is gone.
     assert_eq!(marker_for(&page("Old text.[3] From [2024]."), "new"), 4);

@@ -1918,7 +1918,7 @@ fn a_handoff_file_session_does_not_stand_in_for_the_caller() {
     assert!(!output.status.success(), "{output:?}");
     let said = String::from_utf8_lossy(&output.stderr);
     // The stub's refusal sentence, shown to the caller as it is.
-    assert!(said.contains("auth required"), "{output:?}");
+    assert!(said.contains("the stub requires auth"), "{output:?}");
     assert_eq!(lines, ["GET /api/health"]);
 
     // It accepts the caller: the write is credited to the file's session.

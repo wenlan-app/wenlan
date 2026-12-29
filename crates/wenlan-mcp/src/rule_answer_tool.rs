@@ -27,7 +27,7 @@ use wenlan_types::rulesync::{
 use wenlan_types::rulesync_skill::{AiToolSkillAnswerRequest, AiToolWaitingSkill, SaveSkillResult};
 
 use super::WenlanMcpServer;
-use crate::client::{OpenItem, WenlanError, TOOL_SYNC_OFF};
+use crate::client::{OpenItem, WenlanClient, WenlanError, TOOL_SYNC_OFF};
 use crate::plan_answer::{
     plan_answer_source, AnswerSource, HostAnswer, AI_TOOL_MARKER, ASK_TOOL_NAME,
     CARD_ANSWER_TOOL_NAME,
@@ -45,7 +45,7 @@ pub(crate) use rule_change_question::ChangeQuestion;
 /// "Also does". We can show unchanged blank lines between paragraphs too,
 /// `with_proposer` who proposed a change, and `with_unshown` changes to count
 /// though the box can't show them (they come with no text). A daemon from before these options ignores them.
-const WAITING_PATH: &str = "/api/rules/personal/ai-tool/waiting?with_skipped=true&with_changes=true&with_also=true&with_kept_blanks=true&with_proposer=true&with_unshown=true";
+const WAITING_PATH: &str = "/api/rules/personal/ai-tool/waiting?with_skipped=true&with_changes=true&with_also=true&with_kept_blanks=true&with_proposer=true&with_unshown=true&with_long=true";
 const ANSWER_PATH: &str = "/api/rules/personal/ai-tool/answer";
 /// How long the host's prompt may wait for the person.
 const HOST_PROMPT_TIMEOUT: Duration = Duration::from_secs(300);
@@ -394,9 +394,63 @@ fn refusal(message: &str) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(message)])
 }
 
-/// Ask through the host's own prompt. `None` when no answer came.
-pub(super) async fn ask_host(peer: &Peer<RoleServer>, question: &str) -> Option<HostAnswer> {
-    ask_form(peer, host_question(question)).await
+/// How a yes-or-no question is asked in the host's box.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BoxForm {
+    /// Nothing but the host's own two buttons, which the last line explains.
+    TwoButtons,
+    /// A choice that starts on "Not now".
+    Choice,
+}
+
+/// The first Claude Code measured to start a box with two buttons on Decline.
+/// 2.1.337 starts on Accept, and 2.1.338 was not tried.
+const STARTS_ON_DECLINE: [u64; 3] = [2, 1, 339];
+
+impl BoxForm {
+    /// Two buttons only where a stray Enter was seen to mean no: Claude Code's
+    /// terminal, which says so in `entrypoint`. Its desktop app gives the same
+    /// name and was not tried, and Codex starts on yes.
+    pub(crate) fn of(name: &str, version: &str, entrypoint: Option<&str>) -> Self {
+        let version: Option<Vec<u64>> = version.split('.').map(|part| part.parse().ok()).collect();
+        let new_enough = version
+            .is_some_and(|version| version.len() == 3 && version[..] >= STARTS_ON_DECLINE[..]);
+        if name == "claude-code" && entrypoint == Some("cli") && new_enough {
+            Self::TwoButtons
+        } else {
+            Self::Choice
+        }
+    }
+
+    /// The question a line each, else in one line, which the box wraps, with
+    /// what the buttons do last. `None` when the box would cut both.
+    pub(crate) fn lay_out(self, lines: &[&str], accept: &str) -> Option<String> {
+        let last = match self {
+            Self::TwoButtons => two_buttons(accept),
+            Self::Choice => ONLY_YOU.to_string(),
+        };
+        let lines = [lines, &[last.as_str()]].concat();
+        let wraps = !lines.iter().any(|line| line.contains('\n'));
+        [Some(lines.join("\n")), wraps.then(|| lines.join(" "))]
+            .into_iter()
+            .flatten()
+            .find(|question| shows_whole(question))
+    }
+
+    /// What a rule change's question ends with.
+    pub(crate) fn ends_change(self) -> Option<String> {
+        (self == Self::TwoButtons).then(|| two_buttons("makes this change"))
+    }
+
+    /// `None` when no answer came.
+    pub(super) async fn ask(self, peer: &Peer<RoleServer>, question: String) -> Option<HostAnswer> {
+        ask_form(peer, question, self).await
+    }
+}
+
+/// The buttons keep the host's own names, so the words say what each does.
+fn two_buttons(accept: &str) -> String {
+    format!("Accept {accept}. Decline changes nothing.")
 }
 
 /// What Claude Code shows of a question in an 80-column window, measured in
@@ -444,12 +498,6 @@ fn wrapped_rows(line: &str) -> usize {
     rows
 }
 
-/// A question of one line stays one line, which the box wraps, not cuts.
-fn host_question(question: &str) -> String {
-    let gap = if question.contains('\n') { "\n" } else { " " };
-    format!("{question}{gap}{ONLY_YOU}")
-}
-
 /// Which of the waiting changes a question is about.
 struct Turn {
     nth: usize,
@@ -465,6 +513,8 @@ impl Turn {
     }
 }
 
+/// How much of a waiting change's id its address in the box holds.
+const SHORT_ID: usize = 12;
 const CHOOSE_YES: &str = "Yes";
 const CHOOSE_NO: &str = "Not now";
 
@@ -484,7 +534,13 @@ impl Waiting<'_> {
     }
 
     /// Whether the question box can show it whole, with its turn in front.
-    fn fits_the_box(&self, this_tool: &str, alone: bool) -> bool {
+    fn fits_the_box(
+        &self,
+        this_tool: &str,
+        alone: bool,
+        client: &WenlanClient,
+        form: BoxForm,
+    ) -> bool {
         // As wide as a turn gets: how many are asked is not known yet. The
         // only one waiting is asked without a turn.
         let widest = if alone { 1 } else { 99 };
@@ -493,15 +549,46 @@ impl Waiting<'_> {
             total: widest,
         }
         .opens();
-        let shows = |asked: String| shows_whole(&host_question(&format!("{opens}{asked}")));
         match self {
-            Waiting::Offer(plan) => shows(question(plan, this_tool)),
-            Waiting::Change(plan) => {
-                change_question(plan).is_some_and(|asked| asked.for_the_box(&opens).is_some())
-            }
-            Waiting::Skill(skill) => skill_question(skill).is_some_and(shows),
+            Waiting::Offer(plan) => offer_in_the_box(plan, this_tool, &opens, form).is_some(),
+            Waiting::Change(plan) => asked_in_the_box(plan, &opens, client, form).is_some(),
+            Waiting::Skill(skill) => skill_in_the_box(skill, &opens, form).is_some(),
         }
     }
+}
+
+fn offer_in_the_box(
+    offer: &AiToolWaitingPlan,
+    this_tool: &str,
+    opens: &str,
+    form: BoxForm,
+) -> Option<String> {
+    let asked = format!("{opens}{}", question(offer, this_tool));
+    form.lay_out(&[&asked], "turns this on")
+}
+
+fn skill_in_the_box(skill: &AiToolWaitingSkill, opens: &str, form: BoxForm) -> Option<String> {
+    let asked = format!("{opens}{}", skill_question(skill)?);
+    form.lay_out(&[&asked], "makes this change")
+}
+
+/// The box's words for a rule change: all of it, else its summary with where
+/// to read all of it. `None` when the box would cut both.
+fn asked_in_the_box(
+    plan: &AiToolWaitingPlan,
+    opens: &str,
+    client: &WenlanClient,
+    form: BoxForm,
+) -> Option<String> {
+    let asked = change_question(plan)?;
+    let ends = form.ends_change();
+    asked.for_the_box(opens, ends.as_deref()).or_else(|| {
+        // The Rules page finds it by how its id starts: a whole one leaves no
+        // room on the line.
+        let id = plan.id.get(..SHORT_ID).unwrap_or(&plan.id);
+        let address = client.open_parts(&OpenItem::RuleChange(id)).0?;
+        asked.summed_up(opens, &address, ends.as_deref())
+    })
 }
 
 /// What the AI tool is told about one answer.
@@ -601,21 +688,25 @@ impl Asked {
 /// The person must pick "Yes" in the form: a box can come up while they type,
 /// and a stray Enter must not approve it. Codex starts on the first choice
 /// unless told another, so "Not now" is picked beforehand.
-async fn ask_form(peer: &Peer<RoleServer>, message: String) -> Option<HostAnswer> {
+///
+/// With [`BoxForm::TwoButtons`] there is no form: the buttons are the answer.
+async fn ask_form(peer: &Peer<RoleServer>, message: String, form: BoxForm) -> Option<HostAnswer> {
     use rmcp::model::{EnumSchema, PrimitiveSchemaDefinition};
     let answers = vec![CHOOSE_YES.to_string(), CHOOSE_NO.to_string()];
     let mut schema = ElicitationSchema::new(BTreeMap::new());
-    schema.properties.insert(
-        "answer".into(),
-        PrimitiveSchemaDefinition::Enum(
-            EnumSchema::builder(answers)
-                .title("Your answer")
-                .with_default(CHOOSE_NO)
-                .expect("one of the answers")
-                .build(),
-        ),
-    );
-    schema.required = Some(vec!["answer".into()]);
+    if form == BoxForm::Choice {
+        schema.properties.insert(
+            "answer".into(),
+            PrimitiveSchemaDefinition::Enum(
+                EnumSchema::builder(answers)
+                    .title("Your answer")
+                    .with_default(CHOOSE_NO)
+                    .expect("one of the answers")
+                    .build(),
+            ),
+        );
+        schema.required = Some(vec!["answer".into()]);
+    }
     let params = ElicitRequestParams::FormElicitationParams {
         meta: None,
         message,
@@ -627,8 +718,9 @@ async fn ask_form(peer: &Peer<RoleServer>, message: String) -> Option<HostAnswer
     {
         Ok(result) => match result.action {
             ElicitationAction::Accept
-                if result.content.as_ref().and_then(|v| v["answer"].as_str())
-                    == Some(CHOOSE_YES) =>
+                if form == BoxForm::TwoButtons
+                    || result.content.as_ref().and_then(|v| v["answer"].as_str())
+                        == Some(CHOOSE_YES) =>
             {
                 Some(HostAnswer::Accept)
             }
@@ -729,8 +821,9 @@ impl WenlanMcpServer {
             .into_iter()
             .find(|plan| plan.id == plan_id && plan.kind == AiToolPlanKind::Change)?;
         let opens = turn.map(Turn::opens).unwrap_or_default();
-        let question = change_question(&plan)?.for_the_box(&opens)?;
-        let answer = ask_form(peer, question).await;
+        let form = self.box_form(peer);
+        let question = asked_in_the_box(&plan, &opens, &self.client, form)?;
+        let answer = form.ask(peer, question).await;
         let Ok(source) = plan_answer_source(ASK_TOOL_NAME, None, answer) else {
             return Some(Asked::unanswered(answer));
         };
@@ -790,11 +883,9 @@ impl WenlanMcpServer {
         };
         let skill = skills.into_iter().find(|skill| skill.id == id)?;
         let opens = turn.map(Turn::opens).unwrap_or_default();
-        let question = host_question(&format!("{opens}{}", skill_question(&skill)?));
-        if !shows_whole(&question) {
-            return None;
-        }
-        let answer = ask_form(peer, question).await;
+        let form = self.box_form(peer);
+        let question = skill_in_the_box(&skill, &opens, form)?;
+        let answer = form.ask(peer, question).await;
         let Ok(AnswerSource::HostPrompt) = plan_answer_source(ASK_TOOL_NAME, None, answer) else {
             return Some(Asked::unanswered(answer));
         };
@@ -846,6 +937,18 @@ impl WenlanMcpServer {
                 .contains(&ElicitationMode::Form)
     }
 
+    /// Only a server the tool itself started learns from its surroundings
+    /// which program that is.
+    pub(super) fn box_form(&self, peer: &Peer<RoleServer>) -> BoxForm {
+        let entrypoint = (self.transport == super::TransportMode::Stdio)
+            .then(|| std::env::var("CLAUDE_CODE_ENTRYPOINT").ok())
+            .flatten();
+        peer.peer_info().map_or(BoxForm::Choice, |info| {
+            let host = &info.client_info;
+            BoxForm::of(&host.name, &host.version, entrypoint.as_deref())
+        })
+    }
+
     /// Put what waits for the person in front of them, one question at a
     /// time: Wenlan's sync offer, each rule change and skill an AI tool
     /// proposed, then the first rule review. With `id`, only that one.
@@ -888,17 +991,18 @@ impl WenlanMcpServer {
         }
 
         let this_tool = self.this_tool_name(peer);
+        let form = self.box_form(peer);
         let alone = waiting.len() == 1;
         let (askable, unshown): (Vec<_>, Vec<_>) = waiting
             .into_iter()
-            .partition(|one| one.fits_the_box(&this_tool, alone));
+            .partition(|one| one.fits_the_box(&this_tool, alone, &self.client, form));
         let total = askable.len();
         let mut open = total;
         let (mut said, mut any_done, mut any_refused) = (Vec::new(), false, false);
         for (at, one) in askable.iter().enumerate() {
             let turn = Turn { nth: at + 1, total };
             let asked = match one {
-                Waiting::Offer(offer) => Some(self.ask_offer(peer, offer, &turn).await),
+                Waiting::Offer(offer) => self.ask_offer(peer, offer, &turn).await,
                 Waiting::Change(plan) => self
                     .ask_change_in_box(peer, &plan.id, Some(&turn))
                     .await
@@ -968,9 +1072,10 @@ impl WenlanMcpServer {
         peer: &Peer<RoleServer>,
         offer: &AiToolWaitingPlan,
         turn: &Turn,
-    ) -> Told {
-        let question = question(offer, &self.this_tool_name(peer));
-        let answer = ask_host(peer, &format!("{}{question}", turn.opens())).await;
+    ) -> Option<Told> {
+        let form = self.box_form(peer);
+        let question = offer_in_the_box(offer, &self.this_tool_name(peer), &turn.opens(), form)?;
+        let answer = form.ask(peer, question).await;
         let (words, refused) = match plan_answer_source(ASK_TOOL_NAME, None, answer) {
             Ok(source) => {
                 self.answered(source, offer.id.clone(), offer.fingerprint.clone())
@@ -979,12 +1084,12 @@ impl WenlanMcpServer {
             Err(_) if answer.is_none() => (NO_ANSWER.to_string(), false),
             Err(_) => (LEFT_WAITING_HERE.to_string(), false),
         };
-        Told {
+        Some(Told {
             waits: words != GONE && (refused || answer != Some(HostAnswer::Accept)),
             words,
             refused,
             stops: matches!(answer, None | Some(HostAnswer::Cancel)),
-        }
+        })
     }
 
     /// The first rule-file review, asked in the box when it can show it whole

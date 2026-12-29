@@ -215,6 +215,10 @@ pub(crate) fn register_extended(router: TrackedRouter<SharedState>) -> TrackedRo
         .route("/api/spaces/{name}/pin", post(handle_pin_space))
         .route("/api/spaces/{name}/confirm", post(handle_confirm_space))
         .route("/api/spaces/reorder", post(handle_reorder_space))
+        .route(
+            "/api/sidebar/order",
+            get(handle_get_sidebar_order).put(handle_set_sidebar_order),
+        )
         .route("/api/spaces/{name}/star", post(handle_toggle_space_starred))
         .route("/api/spaces/{name}/shared/sync", post(handle_shared_sync))
         .route(
@@ -323,7 +327,7 @@ fn shared_folder_path(folder: &str) -> Result<std::path::PathBuf, ServerError> {
     Ok(path)
 }
 
-async fn shared_sync(
+pub(crate) async fn shared_sync(
     state: &Arc<RwLock<ServerState>>,
     scope: wenlan_core::shared_space::Scope,
     req: wenlan_types::shared_space::SharedSyncRequest,
@@ -721,6 +725,7 @@ pub async fn handle_library_shared_sync(
     State(state): State<Arc<RwLock<ServerState>>>,
     Json(req): Json<wenlan_types::shared_space::SharedSyncRequest>,
 ) -> Result<Json<wenlan_types::shared_space::SharedSyncCounts>, ServerError> {
+    crate::github_library_routes::not_a_way_in(req.folder.trim())?;
     shared_sync(&state, wenlan_core::shared_space::Scope::Library, req).await
 }
 
@@ -750,9 +755,16 @@ pub async fn handle_library_shared_main(
 }
 
 /// DELETE /api/library/shared — stops sharing the library from here; the
-/// pages and the folder stay as they are.
+/// pages and the folder stay as they are. Only the person stops one that is
+/// kept on GitHub.
 pub async fn handle_library_shared_leave(
+    headers: axum::http::HeaderMap,
 ) -> Result<Json<wenlan_types::responses::SuccessResponse>, ServerError> {
+    if crate::github_library_routes::on_or_starting() {
+        crate::github_folder_routes::only_the_person(&headers)?;
+        crate::github_library_routes::stop()?;
+        return Ok(Json(wenlan_types::responses::SuccessResponse { ok: true }));
+    }
     shared_leave(&wenlan_core::shared_space::Scope::Library)
 }
 
@@ -763,7 +775,13 @@ pub async fn handle_shared_list(
     let settings = wenlan_core::shared_space::settings_path();
     // Off the async runtime: each share's `space.json` is read.
     let shares = tokio::task::spawn_blocking(move || {
-        wenlan_core::shared_space::share_statuses_at(&settings)
+        let mut shares = wenlan_core::shared_space::share_statuses_at(&settings)?;
+        for share in &mut shares {
+            if share.kind == wenlan_types::shared_space::SharedKind::Library {
+                share.github = crate::github_library_routes::stands();
+            }
+        }
+        Ok::<_, wenlan_core::error::WenlanError>(shares)
     })
     .await
     .map_err(|e| ServerError::Internal(e.to_string()))??;
@@ -836,6 +854,43 @@ pub async fn handle_reorder_space(
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))?;
     Ok(Json(wenlan_types::responses::SuccessResponse { ok: true }))
+}
+
+/// GET /api/sidebar/order
+///
+/// The person's own order for the app's list of Spaces and folders. A caller
+/// limited to one Space gets none: the order names the other folders.
+pub async fn handle_get_sidebar_order(
+    State(state): State<Arc<RwLock<ServerState>>>,
+    crate::space_header::SpaceHeader(limited): crate::space_header::SpaceHeader,
+) -> Result<Json<wenlan_types::sidebar_order::SidebarOrder>, ServerError> {
+    let db = {
+        let s = state.read().await;
+        s.db.clone().ok_or(ServerError::DbNotInitialized)?
+    };
+    if limited.is_some() {
+        return Ok(Json(Default::default()));
+    }
+    Ok(Json(wenlan_core::sidebar_order::load(&db).await?))
+}
+
+/// PUT /api/sidebar/order
+pub async fn handle_set_sidebar_order(
+    State(state): State<Arc<RwLock<ServerState>>>,
+    crate::space_header::SpaceHeader(limited): crate::space_header::SpaceHeader,
+    Json(order): Json<wenlan_types::sidebar_order::SidebarOrder>,
+) -> Result<Json<wenlan_types::sidebar_order::SidebarOrder>, ServerError> {
+    let db = {
+        let s = state.read().await;
+        s.db.clone().ok_or(ServerError::DbNotInitialized)?
+    };
+    if limited.is_some() {
+        return Err(ServerError::ValidationError(
+            "this caller is limited to one Space, so it cannot arrange the whole list".into(),
+        ));
+    }
+    wenlan_core::sidebar_order::save(&db, &order).await?;
+    Ok(Json(order))
 }
 
 /// POST /api/spaces/{name}/star — toggle starred state

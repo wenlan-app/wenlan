@@ -63,6 +63,8 @@ STORIES = [
      "lines": ["first-day", "every-tool"]},
     {"story": "two-tools", "text": "A decision told to one tool is used by the other.",
      "lines": ["memory-private", "real-answers", "other-computer"]},
+    {"story": "laptop-closed", "text": "A closed laptop does not keep the library from your other devices and tools.",
+     "lines": ["asleep"]},
     {"story": "only-decided", "text": "An idea that was dropped is never treated as decided.",
      "lines": ["idea-stays"]},
     {"story": "changed-decision", "text": "A decision changes, and the pages catch up.",
@@ -126,6 +128,9 @@ LINES = [
     {"id": "other-computer", "promise": "tell-one",
      "text": "With library sync on, a decision reaches your other computer.",
      "checks": [], "why": "No check yet."},
+    {"id": "asleep", "promise": "tell-one",
+     "text": "While one computer sleeps, your other devices and web AI tools find and change what it saved.",
+     "checks": [], "why": "Planned, not built (UX-ANYWHERE-1)."},
     {"id": "page-catches-up", "promise": "pages-current",
      "text": "When a decision changes, a page that cites it is updated or flagged.",
      "checks": ["page_catches_up"]},
@@ -938,7 +943,7 @@ def web_recent_all(s):
                                                       or "no probe pages were opened"), []
     if not recent.get("found"):
         return UNCHECKED, "No Recent list was found in the sidebar after opening pages.", []
-    proof = ["opened %d probe pages; Recent shows %d of them" % (recent["opened"], recent["shown"])]
+    proof = ["%d probe pages opened and closed again; Recent shows %d of the last three" % (recent["opened"], recent["shown"])]
     due = min(recent["opened"], RECENT_LISTED)
     if recent["shown"] < due:
         return NOT_YET, "Recent shows %d of the last %d pages opened." % (recent["shown"], due), proof

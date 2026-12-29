@@ -293,7 +293,7 @@ const NETWORK_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// [`run`], stopping the command when it takes longer than `limit`: a stalled
 /// remote must not hold the daily run. For commands with little output.
-fn run_within(
+pub(crate) fn run_within(
     mut command: Command,
     what: &str,
     limit: std::time::Duration,

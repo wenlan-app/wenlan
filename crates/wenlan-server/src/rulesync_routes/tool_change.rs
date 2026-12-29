@@ -100,6 +100,7 @@ pub(super) fn sent_lines(manifest: &Manifest) -> Vec<ToolChangeSentLine> {
             tool: sent.tool.clone(),
             tools: sent.tools.clone(),
             from_ai_tool: false,
+            from_library: false,
             added: false,
             answer: None,
             at: sent.at,

@@ -541,6 +541,9 @@ load-bearing: the shape gate holds even when this one is bypassed.
 
 | Method | Path | Builder | Page-bearing | Class | Marker-shape | Adapter | Evidence |
 |---|---|---|---|---|---|---|---|
+| `GET` | `/api/account` | main | no | not_applicable | `none` | — | AccountStatus: person only; how the person signs in, where the library is and their computers' names; never the session, no page text |
+| `DELETE` | `/api/account` | main | no | not_applicable | `none` | — | AccountStatus: person only; how the person signs in, where the library is and their computers' names; never the session, no page text |
+| `DELETE` | `/api/account/computers/{id}` | main | no | not_applicable | `none` | — | AccountStatus: person only; how the person signs in, where the library is and their computers' names; never the session, no page text |
 | `GET` | `/api/activity` | main | no | not_applicable | `none` | — | no prose fields |
 | `GET` | `/api/trust/scan` | main | yes | automatic | `none` | `handle_trust_scan` | DamagedPage.excerpt, PageRef.title |
 | `POST` | `/api/pages/{id}/citations/requeue` | main | no | not_applicable | `none` | — | no prose fields |
@@ -612,6 +615,12 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `POST` | `/api/linked-vaults` | main | no | not_applicable | `none` | — | links a vault; returns vault folders and a count only |
 | `DELETE` | `/api/linked-vaults` | main | no | not_applicable | `none` | — | unlinks a vault; returns vault folders only |
 | `POST` | `/api/linked-vaults/ai-edits` | main | no | not_applicable | `none` | — | locks or unlocks a vault's pages; returns vault folders only |
+| `GET` | `/api/linked-vaults/github` | main | no | not_applicable | `none` | — | linked folders that belong to a GitHub repository, and its name; no page text |
+| `POST` | `/api/linked-vaults/github` | main | no | not_applicable | `none` | — | LinkedVaultsResponse: person only; linked folders, their GitHub repository and why syncing stopped, which can name files; no page text |
+| `POST` | `/api/linked-vaults/github/sync` | main | no | not_applicable | `none` | — | LinkedVaultsResponse: person only; linked folders, their GitHub repository and why syncing stopped, which can name files; no page text |
+| `GET` | `/api/library/github` | main | no | not_applicable | `none` | — | LibraryOnGithub: person only; the library's repository on GitHub, a folder name and why syncing stopped, which can name files; never a token, no page text |
+| `POST` | `/api/library/github` | main | no | not_applicable | `none` | — | LibraryOnGithub: person only; the library's repository on GitHub, a folder name and why syncing stopped, which can name files; never a token, no page text |
+| `POST` | `/api/library/github/sync` | main | no | not_applicable | `none` | — | LibraryOnGithub: person only; the library's repository on GitHub, a folder name and why syncing stopped, which can name files; never a token, no page text |
 | `GET` | `/api/lint` | main + repair | yes | automatic | `none` | `handle_lint` | LintAgentRecord.excerpt, LintAgentRecord.source_excerpt, LintCheck |
 | `POST` | `/api/lint` | main + repair | yes | automatic | `none` | `handle_lint_submission` | LintAgentRecord.excerpt, LintAgentRecord.source_excerpt, LintCheck |
 | `POST` | `/api/llm/test` | main | no | not_applicable | `none` | — | no prose fields |
@@ -792,6 +801,8 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `GET` | `/api/things/{id}/map` | main | no | not_applicable | `none` | — | ThingMapResponse: point labels written for the map and conversation ids, no page prose |
 | `GET` | `/api/conversations/search` | main | no | not_applicable | `none` | — | ConversationSearchResponse: sentences from AI tool transcripts with conversation and thing titles, no page prose |
 | `GET` | `/api/sessions/{id}/lines` | main | no | not_applicable | `none` | — | ConversationLinesResponse: one AI tool transcript's lines with its conversation and thing titles, no page prose |
+| `GET` | `/api/sidebar/order` | main | no | not_applicable | `none` | — | no prose fields |
+| `PUT` | `/api/sidebar/order` | main | no | not_applicable | `none` | — | no prose fields |
 | `POST` | `/api/skills/refresh` | main | no | not_applicable | `none` | — | SkillsRefreshResponse contains counts only |
 | `GET` | `/api/skills/rules` | main | yes | automatic | `none` | `handle_read_rules` | approved Space rule lines and source page titles; only accepted, eligible rules are returned |
 | `GET` | `/api/skills/delivery` | main | no | not_applicable | `none` | — | RulesDeliveryResponse: AI tool names, file paths, states, a time and a count; no rule or page text |
@@ -822,6 +833,10 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `POST` | `/api/person/browser-pass` | main | no | not_applicable | `none` | — | BrowserPassResponse: a one-time pass for wenlan open; never the person key, no page text |
 | `GET` | `/api/person/here` | main | no | not_applicable | `none` | — | PersonHereResponse: whether the asking tab counts as the person; a yes or no, no page text |
 | `GET` | `/api/fs/folder-check` | main | no | not_applicable | `none` | — | FolderCheckResponse: whether a typed path is there and is a folder, and its full path; person only, no page text |
+| `GET` | `/api/github/sign-in` | main | no | not_applicable | `none` | — | GithubSignInStatus: person only; the sign-in's state, the GitHub name and a waiting short code; never a token, no page text |
+| `POST` | `/api/github/sign-in/check` | main | no | not_applicable | `none` | — | GithubSignInStatus: person only; the sign-in's state, the GitHub name and a waiting short code; never a token, no page text |
+| `POST` | `/api/github/sign-in/start` | main | no | not_applicable | `none` | — | GithubSignInStatus: person only; the sign-in's state, the GitHub name and a waiting short code; never a token, no page text |
+| `POST` | `/api/github/sign-out` | main | no | not_applicable | `none` | — | GithubSignInStatus: person only; the sign-in's state, the GitHub name and a waiting short code; never a token, no page text |
 | `GET` | `/api/memories/{source_id}/said` | main | no | not_applicable | `none` | — | MemorySaidResponse: the transcript lines one memory came from with its conversation and thing titles, no page prose |
 | `POST` | `/api/things/{id}/map/ops` | main | no | not_applicable | `none` | — | ThingMapOpsResponse: point labels written for the map and conversation ids, no page prose |
 | `PATCH` | `/api/things/{id}` | main | no | not_applicable | `none` | — | ThingSummary: thing title, Brief status line and Space names, no page prose |
@@ -1182,6 +1197,8 @@ the projection-directory reader.
 | `wenlan rules` | yes | automatic | `none` | subcommand renderer |
 | `wenlan skills` | yes | automatic | `none` | subcommand renderer |
 | `wenlan pages` | yes | automatic | **`collection` + `named_page`** | enforce_projection_directory_invariant |
+| `wenlan github` | no | not_applicable | `none` | subcommand renderer |
+| `wenlan account` | no | not_applicable | `none` | subcommand renderer |
 | `wenlan sources` | yes | automatic | `none` | subcommand renderer |
 | `wenlan capture` | yes | automatic | `none` | subcommand renderer |
 | `wenlan memories` | yes | automatic | `none` | subcommand renderer |
@@ -1609,7 +1626,7 @@ carrying the authority of agreement.
 | `core/repair_plan/deterministic.rs::target_still_actionable` | `pub(super)` | no | no | — | `core/repair_plan/deterministic.rs::renamed_page_title_still_actionable`, `core/repair_plan/deterministic.rs::resolve_orphan_links`, `core/repair_plan/deterministic.rs::resolve_source_pages` |
 | `core/shared_space/mod.rs::export_page` | `private` | no | no | — | `core/db/scoped_pages.rs::shared_page_stay_token` |
 | `core/shared_space/mod.rs::export_tombstone` | `private` | yes | no | — | `core/db/scoped_pages.rs::shared_folder_pages` |
-| `core/shared_space/mod.rs::pass` | `private` | no | no | `server/conversation_model.rs::start` | `core/db.rs::list_pages_by_space`, `core/db/scoped_pages.rs::shared_folder_pages` |
+| `core/shared_space/mod.rs::pass` | `private` | yes | no | — | `core/db.rs::list_pages_by_space`, `core/db/scoped_pages.rs::shared_folder_pages` |
 | `core/shared_space/mod.rs::rename_holder` | `private` | no | no | — | `core/db.rs::list_pages_by_space` |
 | `core/shared_space/mod.rs::sync_page` | `private` | no | no | — | `core/db/scoped_pages.rs::shared_page_stay_token` |
 | `core/shared_space/mod.rs::taken_titles` | `private` | no | no | — | `core/db.rs::list_pages_by_space` |
@@ -1838,7 +1855,6 @@ carrying the authority of agreement.
 | `core/shared_space/mod.rs::apply_sources` | `private` | no | no | — | `core/db.rs::set_page_citations` |
 | `core/shared_space/mod.rs::free_title` | `private` | no | no | — | `core/shared_space/mod.rs::rename_holder`, `core/shared_space/mod.rs::taken_titles` |
 | `core/shared_space/mod.rs::keep_as_second_page` | `private` | no | no | — | `core/shared_space/mod.rs::taken_titles` |
-| `core/shared_space/mod.rs::run_pass` | `private` | no | no | — | `core/shared_space/mod.rs::pass` |
 | `core/shared_space/mod.rs::take_merged_lock` | `private` | no | no | — | `core/db/member_sync.rs::take_lock` |
 | `core/shared_space/mod.rs::write_merged` | `private` | no | no | — | `core/db.rs::set_page_citations` |
 | `core/shared_space/review.rs::decide` | `private` | yes | no | — | `core/db/member_sync.rs::publish_current_review` |
@@ -1871,7 +1887,6 @@ carrying the authority of agreement.
 | `server/activity_routes.rs::handle_activity` | `pub` | no | no | — | `server/activity_routes.rs::add_review_waiting` |
 | `server/ai_memory_import.rs::candidates` | `private` | yes | no | — | `core/db.rs::search_memory` |
 | `server/brief_routes.rs::handle_read_brief` | `pub` | no | **yes** | `server/routes.rs::handle_context` | `core/db.rs::search_memory` |
-| `server/conversation_model.rs::start` | `pub(crate)` | yes | no | — | `core/shared_space/mod.rs::pass` |
 | `server/entity_graph_routes.rs::handle_add_entity_alias` | `pub` | no | no | — | `core/db.rs::add_entity_alias_in_scope` |
 | `server/entity_graph_routes.rs::handle_get_knowledge_graph` | `pub` | no | no | — | `core/db/scoped_entities.rs::get_knowledge_graph_scoped`, `core/db/scoped_entities.rs::get_page_graph_scoped` |
 | `server/main.rs::run_daemon` | `private` | no | no | `server/main.rs::daemon_main` | `server/main/startup.rs::prepare_startup_state` |
@@ -2021,6 +2036,7 @@ carrying the authority of agreement.
 | `core/kg_quality.rs::verify_entity` | `pub` | no | no | — | `core/kg_quality.rs::entity_self_retrieval` |
 | `core/lint/semantic.rs::run_agent_submit` | `private` | no | no | — | `core/truth_adapter.rs::verdicts` |
 | `core/maintenance/page_merge_order.rs::load_candidate` | `private` | no | no | — | `core/db.rs::get_page` |
+| `core/page_catch_up.rs::add_next` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/page_catch_up.rs::catch_up` | `pub(crate)` | no | no | — | `core/db.rs::get_page`, `core/synthesis/distill.rs::refresh_page` |
 | `core/page_catch_up.rs::catch_up_now` | `pub(crate)` | no | no | — | `core/db.rs::get_page`, `core/synthesis/distill.rs::refresh_page` |
 | `core/post_write.rs::restore_page` | `pub` | yes | no | — | `core/post_write.rs::restore_page_for` |
@@ -2055,8 +2071,7 @@ carrying the authority of agreement.
 | `core/shared_space/mod.rs::reload` | `private` | yes | no | — | `core/db.rs::get_page` |
 | `core/shared_space/mod.rs::stop_page_shares_in` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/shared_space/mod.rs::sync_missing` | `private` | yes | no | — | `core/db.rs::get_page`, `core/shared_space/member_import.rs::apply_hosted_create` |
-| `core/shared_space/mod.rs::sync_shared_spaces` | `pub` | no | **yes** | `server/scheduler.rs::spawn_scheduler` | `core/shared_space/mod.rs::run_pass` |
-| `core/shared_space/mod.rs::sync_space` | `pub` | no | **yes** | `server/spaces_routes.rs::host_sync`, `server/spaces_routes.rs::shared_sync` | `core/db.rs::get_page`, `core/shared_space/mod.rs::run_pass` |
+| `core/shared_space/mod.rs::sync_space` | `pub` | no | **yes** | `server/spaces_routes.rs::host_sync`, `server/spaces_routes.rs::shared_sync` | `core/db.rs::get_page` |
 | `core/source_check.rs::claim` | `pub(crate)` | yes | no | — | `core/source_check.rs::readable_sources` |
 | `core/sources/page_watcher.rs::archive_deleted_pages` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/sources/page_watcher.rs::bring_back_archived_page` | `private` | no | no | — | `core/db.rs::get_page` |
@@ -2068,6 +2083,7 @@ carrying the authority of agreement.
 | `core/steep_new.rs::attach_sources` | `private` | no | no | — | `core/db.rs::get_page`, `core/steep_new.rs::unused_link_targets` |
 | `core/steep_new.rs::claim_new` | `pub` | no | no | — | `core/steep_new.rs::claim_new_on` |
 | `core/steep_new_automatic.rs::keep_on_subject` | `private` | no | no | — | `core/steep_new.rs::claim_new_on` |
+| `core/steep_new_automatic.rs::that_belong` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/steep_organize.rs::plan` | `pub` | yes | no | — | `core/db.rs::entity_enrichment_for_claim` |
 | `core/store/export/run.rs::export_lossless` | `pub` | no | **yes** | `server/cmd_export.rs::run` | `core/store/export/run.rs::export_into` |
 | `core/store/export/run.rs::refresh_lossless` | `pub` | no | **yes** | `server/cmd_export.rs::run` | `core/store/export/run.rs::export_into` |

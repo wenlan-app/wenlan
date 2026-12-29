@@ -183,7 +183,7 @@ async function pairSampleAccount(runtime, account, password) {
   const cookie = authorization.headers.get('set-cookie')?.split(';')[0];
   assert(cookie, 'Worker creates a pending browser pairing');
   const paired = await post('/pairing/sample', { username: account.username, password,
-    approved: true, clientId: client.client_id, resource: `${publicOrigin}/mcp`, space: account.space },
+    approved: true, clientId: client.client_id, resource: `${publicOrigin}/mcp`, space: account.space, access: account.access ?? 'query' },
   { cookie, origin: publicOrigin, 'sec-fetch-site': 'same-origin' });
   assert.equal(paired.status, 200, await paired.clone().text());
   const callback = new URL((await paired.json()).redirectTo);

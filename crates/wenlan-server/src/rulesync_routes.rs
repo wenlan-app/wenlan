@@ -67,6 +67,7 @@ mod key_shares;
 mod new_tool_skills;
 mod personal_files;
 pub(crate) mod personal_rules;
+pub(crate) use personal_rules::library::library_tick;
 mod personal_settings;
 mod read_when_needed;
 #[cfg(test)]
@@ -8869,7 +8870,7 @@ impl Setup {
         let rules = personal_target(target)
             .context("unknown personal rule target")?
             .rules;
-        let rendered = self.render_tree(session, rules.renderer, &["rules"], |input| {
+        let rendered = self.render_tree(session, &[rules.renderer], &["rules"], |input| {
             write_root_rule(input, source)
         })?;
         personal_rule_destination(rules, rendered)
@@ -8881,7 +8882,18 @@ impl Setup {
         renderer: &str,
         skills: &SkillPackages,
     ) -> Result<SkillFiles> {
-        self.render_tree(session, renderer, &["skills"], |input| {
+        self.render_skills_for(session, &[renderer], skills)
+    }
+
+    /// One renderer run for several tools: each tool's files are the same as
+    /// from a run of its own, in that tool's own folder of the output.
+    pub(crate) fn render_skills_for(
+        &self,
+        session: &RenderSession<'_>,
+        renderers: &[&str],
+        skills: &SkillPackages,
+    ) -> Result<SkillFiles> {
+        self.render_tree(session, renderers, &["skills"], |input| {
             for (name, files) in skills {
                 write_skill_files(input, name, files)?;
             }
@@ -8901,7 +8913,7 @@ impl Setup {
     fn render_tree(
         &self,
         session: &RenderSession<'_>,
-        target: &str,
+        targets: &[&str],
         features: &[&str],
         stage_input: impl FnOnce(&Path) -> Result<()>,
     ) -> Result<BTreeMap<PathBuf, Vec<u8>>> {
@@ -8918,7 +8930,10 @@ impl Setup {
             &[input],
             &output,
             true,
-            &[target.into()],
+            &targets
+                .iter()
+                .map(|target| (*target).into())
+                .collect::<Vec<_>>(),
             features,
         )?;
         let mut rendered = BTreeMap::new();
@@ -21052,6 +21067,42 @@ mod tests {
             );
             assert!(!content.contains(&layers[0].markdown), "{path}: {content}");
         }
+    }
+
+    /// The pinned renderer gives each tool the same files in one run for all
+    /// tools as in a run of its own.
+    #[test]
+    #[ignore = "requires WENLAN_TEST_RULESYNC_BINARY pointing to the pinned renderer"]
+    fn one_run_for_all_tools_equals_a_run_per_tool_with_the_pinned_renderer() {
+        let binary = PathBuf::from(std::env::var_os("WENLAN_TEST_RULESYNC_BINARY").unwrap());
+        let home = tempfile::tempdir().unwrap();
+        let setup = Setup {
+            home: home.path().join("home"),
+            data: home.path().join("data"),
+            binary,
+        };
+        let session = RenderSession::new(&setup.binary);
+        let text = "---\nname: demo\ndescription: \"A: b\"\nclaudecode:\n  model: opus\ncursor:\n  metadata:\n    a: b\n---\n\n# Demo\n\n- one\n";
+        let files: SkillFiles = [
+            (PathBuf::from("SKILL.md"), text.as_bytes().to_vec()),
+            (PathBuf::from("scripts/run.sh"), b"echo 1\n".to_vec()),
+        ]
+        .into();
+        let skills: SkillPackages = [("demo".to_owned(), files)].into();
+        let renderers = crate::rulesync_registry::all_renderers();
+        let together = setup
+            .render_skills_for(&session, &renderers, &skills)
+            .unwrap();
+        let mut apart = SkillFiles::new();
+        for renderer in renderers {
+            let own = setup.render_skills(&session, renderer, &skills).unwrap();
+            assert!(!own.is_empty(), "{renderer}");
+            for path in own.keys() {
+                assert!(!apart.contains_key(path), "{renderer} shares {path:?}");
+            }
+            apart.extend(own);
+        }
+        assert_eq!(together, apart);
     }
 
     /// The same check through the pinned renderer and the production render

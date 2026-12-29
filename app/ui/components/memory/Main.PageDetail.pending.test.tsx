@@ -178,6 +178,8 @@ vi.mock("./Sidebar", () => ({
     searchDisabled?: boolean;
     searchOpen?: boolean;
     switcher?: (compact: boolean) => React.ReactNode;
+    /** The new sidebar's own list of pages, in place of a Pages row. */
+    pagesSection?: React.ReactElement<{ onBrowse: (scope: "all") => void }>;
   }) => (
     <aside>
       {props.switcher?.(false)}
@@ -192,7 +194,7 @@ vi.mock("./Sidebar", () => ({
       <button type="button" onClick={props.onNavigateHome}>
         Sidebar Home
       </button>
-      <button type="button" onClick={props.onNavigatePages}>
+      <button type="button" onClick={() => props.pagesSection ? props.pagesSection.props.onBrowse("all") : props.onNavigatePages()}>
         Sidebar Wiki
       </button>
       <button type="button" onClick={props.onActivityRow}>
@@ -447,11 +449,11 @@ describe("Main published PageDetail navigation guards", () => {
     await user.click(screen.getByRole("button", { name: "Sidebar Activity" }));
     expect(await feed()).toHaveAttribute("data-new-visit", "false");
 
-    await user.click(screen.getByRole("button", { name: "Sidebar Wiki" }));
-    await user.click(screen.getByRole("button", { name: "Sidebar Activity" }));
+    await user.click(screen.getByRole("button", { name: i18n.t("main.back") }));
+    await user.click(await screen.findByRole("button", { name: "Sidebar Activity" }));
     expect(await feed()).toHaveAttribute("data-new-visit", "true");
 
-    await user.click(screen.getByRole("button", { name: "Sidebar Wiki" }));
+    await user.click(screen.getByRole("button", { name: "Sidebar Settings" }));
     await user.click(screen.getByRole("button", { name: i18n.t("main.back") }));
     expect(await feed()).toHaveAttribute("data-new-visit", "false");
   });

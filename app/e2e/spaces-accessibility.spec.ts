@@ -279,11 +279,11 @@ test("switches exactly at the management and dossier breakpoints", async ({ page
   await page.setViewportSize({ width: 899, height: 900 });
   await openSidebar(page);
   const primaryNavigation = page.getByRole("navigation", { name: "Primary navigation" });
-  for (const name of ["Activity", "Pages", "Rules", "Skills"]) {
+  for (const name of ["Activity", "Rules", "Skills"]) {
     await expect(primaryNavigation.getByRole("button", { name, exact: true })).toBeVisible();
   }
   await expect(primaryNavigation.locator('[aria-current="page"]')).toHaveCount(1);
-  await expect(primaryNavigation.locator(".notes-new-sidebar-spaces").locator('[aria-current="page"]')).toHaveCount(1);
+  await expect(primaryNavigation.locator(".wiki-sidebar-directory").locator('[aria-current="page"]')).toHaveCount(1);
   await expect(page.getByRole("navigation", { name: "Recent spaces" })).toHaveCount(0);
   await expect(dossierGrid).toHaveCSS("flex-direction", "column");
   await assertNoPageOverflow(page);
@@ -305,7 +305,7 @@ test("meets computed browser contrast on redesigned surfaces in both themes", as
       { label: `${theme} spaces search focus`, selector: ".spaces-filter.collection-search", foregroundProperty: "outline-color", minimum: 3 },
     ]));
     await page.getByTestId("space-row-space-wenlan").hover();
-    await page.getByRole("button", { name: "Actions for Wenlan" }).click();
+    await page.getByRole("button", { name: "Actions for Wenlan", exact: true }).click();
     results.push(...await renderedContrast(page, [
       { label: `${theme} spaces page count`, selector: ".spaces-row-pages", foregroundProperty: "color", minimum: 4.5 },
       { label: `${theme} spaces search text`, selector: ".spaces-filter input", foregroundProperty: "color", minimum: 4.5 },
@@ -349,7 +349,6 @@ test("supports keyboard-only drawer and dossier navigation with visible focus", 
   await page.keyboard.press("Enter");
   const aside = page.locator('aside[aria-label="Primary navigation"]');
   await expect(aside).toHaveAttribute("aria-hidden", "false");
-  await expect(primaryNavigation.getByRole("button", { name: "Pages", exact: true })).toBeVisible();
   const search = aside.getByRole("button", { name: "Search", exact: true });
   const rules = page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: "Rules", exact: true });
   await expect(aside.locator("button:focus")).toHaveCount(1);
@@ -363,12 +362,16 @@ test("supports keyboard-only drawer and dossier navigation with visible focus", 
   await expect(page.getByTitle("Show sidebar")).toBeFocused();
 
   await page.keyboard.press("Enter");
-  const spaces = page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: /^(All Spaces|More \(\d+\))$/ });
+  const more = primaryNavigation.locator(".notes-inventory-more");
+  const spaces = primaryNavigation.getByRole("button", { name: "All Spaces", exact: true });
   // The drawer opens on its first control; Search is next, then the rows.
   await tabTo(page, search);
   await page.keyboard.press("Tab");
   await expect(primaryNavigation.getByRole("button", { name: "Activity", exact: true })).toBeFocused();
   await tabTo(page, rules);
+  await tabTo(page, more);
+  await assertFocusOutline(page);
+  await page.keyboard.press("Enter");
   await tabTo(page, spaces);
   await assertFocusOutline(page);
   await page.keyboard.press("Enter");
@@ -401,7 +404,7 @@ test("reaches management, dossier, graph, ledger, observation, and linked-memory
   await page.keyboard.press("ControlOrMeta+A");
   await page.keyboard.press("Backspace");
 
-  const menuTrigger = page.getByRole("button", { name: "Actions for Wenlan" });
+  const menuTrigger = page.getByRole("button", { name: "Actions for Wenlan", exact: true });
   await tabTo(page, menuTrigger);
   await page.keyboard.press("Enter");
   const rename = page.getByRole("menuitem", { name: "Rename" });
@@ -448,12 +451,13 @@ test("reaches management, dossier, graph, ledger, observation, and linked-memory
   await page.keyboard.press("Enter");
   await expect(infoToggle).toBeFocused();
   const addNote = page.getByRole("button", { name: "Add information" });
-  await tabTo(page, addNote, 24);
+  // The sidebar's list of pages stands between the toolbar and the topic.
+  await tabTo(page, addNote);
   await page.keyboard.press("Enter");
   await expect(page.getByRole("textbox", { name: "Add information", exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("heading", { level: 1, name: "Ada Lovelace" })).toBeVisible();
-  await tabTo(page, infoToggle, 60);
+  await tabTo(page, infoToggle);
   await page.keyboard.press("Enter");
   await expect(topicContext).toBeVisible();
   const linkedMemory = page.locator(".memory-detail-related-card").first();
@@ -471,9 +475,6 @@ test("reaches management, dossier, graph, ledger, observation, and linked-memory
   await expect(page.getByTestId("atlas-view")).toBeVisible();
   await tabTo(page, back);
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("heading", { level: 1, name: "Pages", exact: true })).toBeVisible();
-  await tabTo(page, back);
-  await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { level: 1, name: "Wenlan" })).toBeVisible();
 });
 
@@ -484,7 +485,10 @@ test("records the durable keyboard focus sequence and representative captures", 
   await page.goto("/");
   const sequence = [];
 
-  const primarySpaces = page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: /^(All Spaces|More \(\d+\))$/ });
+  const navigation = page.getByRole("navigation", { name: "Primary navigation" });
+  await tabTo(page, navigation.locator(".notes-inventory-more"));
+  await page.keyboard.press("Enter");
+  const primarySpaces = navigation.getByRole("button", { name: "All Spaces", exact: true });
   await tabTo(page, primarySpaces);
   sequence.push(await focusedElementEvidence(page, "primary navigation Spaces"));
   await page.screenshot({ path: path.join(screenshotEvidenceDir, "focus-primary-navigation-spaces.png"), fullPage: false });
@@ -497,7 +501,7 @@ test("records the durable keyboard focus sequence and representative captures", 
   sequence.push(await focusedElementEvidence(page, "Spaces filter"));
   await page.screenshot({ path: path.join(screenshotEvidenceDir, "focus-spaces-filter.png"), fullPage: false });
 
-  const menuTrigger = page.getByRole("button", { name: "Actions for Wenlan" });
+  const menuTrigger = page.getByRole("button", { name: "Actions for Wenlan", exact: true });
   await tabTo(page, menuTrigger);
   sequence.push(await focusedElementEvidence(page, "Wenlan row action menu trigger"));
   await page.screenshot({ path: path.join(screenshotEvidenceDir, "focus-spaces-row-action-trigger.png"), fullPage: false });
@@ -556,8 +560,6 @@ test("preserves the Entity signature and CJK dossiers at 200 percent zoom", asyn
   await expect(page.getByRole("heading", { level: 1, name: "主題", exact: true })).toBeVisible();
   await historyBack.click();
   await expect(page.getByTestId("atlas-view")).toBeVisible();
-  await historyBack.click();
-  await expect(page.getByRole("heading", { level: 1, name: "頁面", exact: true })).toBeVisible();
   await historyBack.click();
   await expect(spaceHeading).toBeVisible();
 
