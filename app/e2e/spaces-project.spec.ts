@@ -30,10 +30,10 @@ test("UX-SPACE-1 UX-HAND-3 a Space opens on its Brief above its pages, with no t
   await expect(page.locator(".space-dossier-page-list")).toBeVisible();
   expect(controller.calls().filter(call => call.command === "get_space_brief").at(-1)?.args).toEqual({ name: "Wenlan" });
   expect(controller.calls().filter(call => ["list_memories_cmd", "list_entities_cmd"].includes(call.command) && JSON.stringify(call.args).includes('"Wenlan"'))).toEqual([]);
-  await page.getByRole("button", { name: "Actions for Wenlan" }).press("ArrowDown");
+  await page.getByRole("button", { name: "Actions for Wenlan", exact: true }).press("ArrowDown");
   await expect(page.getByRole("menuitem", { name: "Review page changes" })).toBeFocused();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("button", { name: "Actions for Wenlan" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Actions for Wenlan", exact: true })).toBeFocused();
   expect(errors.pageErrors).toEqual([]); expect(errors.consoleErrors).toEqual([]);
 });
 
@@ -43,7 +43,7 @@ test("a Space's Show on the big map opens the map on that Space alone, with its 
   await page.goto("/");
   await openPrimaryDestination(page, "Spaces");
   await page.getByTestId("space-row-project-wenlan").getByRole("button", { name: "Wenlan", exact: true }).click();
-  await page.getByRole("button", { name: "Actions for Wenlan" }).click();
+  await page.getByRole("button", { name: "Actions for Wenlan", exact: true }).click();
   await page.getByRole("menuitem", { name: "Show on the big map", exact: true }).click();
   await expect(page.getByTestId("atlas-view")).toBeVisible();
   await expect(page.locator(".atlas-count-line")).toHaveText(/^Wenlan · /);

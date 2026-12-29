@@ -1,7 +1,7 @@
 {
   "name": "wenlan",
   "displayName": "Wenlan",
-  "description": "Tell one agent, and the others know it. Wenlan remembers your decisions, keeps docs current with sources, and syncs rules and skills to your agents. Needs the free Wenlan app on your computer.",
+  "description": "Tell one agent, and the others know it. Wenlan remembers your decisions and keeps docs current with sources. Needs the free Wenlan app on your computer.",
   "author": {
     "name": "Qi-Xuan Lu",
     "url": "https://github.com/7xuanlu"
@@ -15,8 +15,6 @@
     "second-brain",
     "knowledge-base",
     "llm-wiki",
-    "rules",
-    "skills",
     "mcp",
     "local-first"
   ]

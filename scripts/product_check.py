@@ -141,6 +141,9 @@ LINES = [
     {"id": "team-page", "promise": "team-brain",
      "text": "A teammate's AI tool finds a page you shared.",
      "checks": [], "why": "No check yet."},
+    {"id": "opens-again", "promise": "your-library",
+     "text": "Your library opens again after a restart, also when the search model could not load.",
+     "checks": ["opens_again"]},
     {"id": "ways-out", "promise": "your-library",
      "text": "Nothing leaves the computer except in the ways the privacy page lists.",
      "checks": [], "why": "No check yet."},
@@ -935,7 +938,7 @@ def web_recent_all(s):
                                                       or "no probe pages were opened"), []
     if not recent.get("found"):
         return UNCHECKED, "No Recent list was found in the sidebar after opening pages.", []
-    proof = ["opened %d probe pages; Recent shows %d of them" % (recent["opened"], recent["shown"])]
+    proof = ["%d probe pages opened and closed again; Recent shows %d of the last three" % (recent["opened"], recent["shown"])]
     due = min(recent["opened"], RECENT_LISTED)
     if recent["shown"] < due:
         return NOT_YET, "Recent shows %d of the last %d pages opened." % (recent["shown"], due), proof
@@ -1269,6 +1272,77 @@ def wait_until(check, seconds=180):
         time.sleep(5)
         got = check()
     return got
+
+
+def opens_again(s):
+    """An install without its search model (offline, or still downloading) saves something with
+    a name in it and stops; the library must open at the next start, with the memory in it."""
+    folder, env_file = s.no_model, os.path.join(s.no_model or "", "scratch.env")
+    if not folder:
+        return UNCHECKED, "Not tried: there is no setup without a search model here.", []
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "real-data-daemon.sh")
+    env = dict(os.environ, WENLAN_BIN_DIR=s.env["WENLAN_BIN"])
+    port = str(int(s.env["WENLAN_PORT"]) + 4)
+    log = os.path.join(folder, "opens-again.log")
+
+    def said(start):
+        with open(log, errors="replace") as f:
+            f.seek(start)
+            return f.read()
+
+    def stop(daemon):
+        if daemon.poll() is None:
+            daemon.terminate()  # the script stops its daemon before it ends
+        daemon.wait(timeout=60)
+
+    def start():
+        """The daemon script once its daemon answers, else what it said when it gave up."""
+        with open(log, "a") as f:
+            at = f.tell()
+            daemon = subprocess.Popen(["bash", script, folder, "--port", port], env=env,
+                                      stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT)
+        end = time.time() + 300
+        while "ready: kill" not in said(at):
+            if daemon.poll() is not None or time.time() > end:
+                stop(daemon)
+                return None, " ".join(said(at).split())
+            time.sleep(1)
+        return daemon, ""
+
+    daemon, why = start()
+    if not daemon:
+        return UNCHECKED, "Not tried: the setup without a search model did not start.", [why[-300:]]
+    try:
+        mine = Setup(env_file)
+        if mine.search_by_meaning():
+            return UNCHECKED, "Not tried: the search model loaded, so this was no install without one.", []
+        body = {"content": "Probe Orchard uses blue signs.", "memory_type": "fact",
+                "entity": "Probe Orchard", "entity_type": "project", "source_agent": "claude-code"}
+        request = urllib.request.Request(mine.env["WENLAN_HOST"] + "/api/memory/store", json.dumps(body).encode(),
+                                         {"Content-Type": "application/json"})
+        with urllib.request.urlopen(request, timeout=60) as got:
+            memory = json.load(got)["source_id"]
+        # The name is linked in the background after the save.
+        named = wait_until(lambda: "Probe Orchard" in json.dumps(mine.cli_json("entities", "list")[0]), 60)
+    finally:
+        stop(daemon)
+    if not named:
+        return UNCHECKED, "Not tried: the project's name was not saved with the memory.", []
+    proof = ["without a search model: saved \"%s\" about the project Probe Orchard, stopped Wenlan" % body["content"]]
+    daemon, why = start()
+    if not daemon and "daemon exited during start" not in why:  # a taken port, say, or a slow computer
+        return UNCHECKED, "Not tried: the setup could not be started a second time.", proof + [why[-300:]]
+    if not daemon:
+        return NOT_YET, ("After something with a name was saved without the search model, "
+                         "the library did not open again."), proof + ["started again: " + why[-300:]]
+    try:
+        kept = mine.holds(memory)
+    finally:
+        stop(daemon)
+    proof.append("started again: it opened, and the memory is %s" % ("there" if kept else "gone"))
+    if not kept:
+        return NOT_YET, "The library opened again, but what was saved without the search model is gone.", proof
+    return TRUE, "The library opened again after something was saved without the search model.", proof
 
 
 TEAM_HEADING = "%s team guard" % PROBE
@@ -1993,7 +2067,7 @@ def confirm_in_tool(s):
     """A plain AI rule change goes on at once and says Undo; a question that only
     the person may answer is put to them inside the AI tool. Questions are never
     answered here: the connection is closed, and the question must still wait."""
-    proof, gaps = [], []
+    proof, gaps, linked = [], [], False
     waiting_before = s.review_items()
 
     def propose(m, line):
@@ -2067,6 +2141,12 @@ def confirm_in_tool(s):
             proof.append("`ask_to_sync_rules` put it to the person: \"%s\" (closed unanswered)" % q[:200])
             if re.search(r"\b[0-9a-f]{16,}\b|/\.\w+/", q):
                 gaps.append("the in-tool question shows ids or paths")
+        elif text and not err and "This question can't be shown whole here." in text and re.search(
+                r"Open http://\S+/#/rule-change/\S+", text):
+            # Longer than the tool's box can show whole: by design it is never
+            # asked there, and the person gets a link that opens it (UX-CHAT-25).
+            linked = True
+            proof.append("`ask_to_sync_rules` gave a link to it: %s" % " ".join(text.split())[:400])
         else:
             proof.append("`ask_to_sync_rules` answered: %s" % " ".join((text or "nothing within 30 s").split())[:200])
             gaps.append("%d question(s) wait in the terminal and the app, but the AI tool %s" % (
@@ -2095,6 +2175,9 @@ def confirm_in_tool(s):
     severe = [g for g in gaps if "wait in the terminal and the app" in g or "went away" in g]
     if gaps:
         return (NOT_YET if severe or len(gaps) >= 2 else PARTLY), "Asking inside the AI tool: " + "; ".join(gaps) + ".", proof
+    if linked:
+        return PARTLY, ("A question only the person may answer is too long for the AI tool's box, so the tool "
+                        "gave a link to it in Wenlan instead of asking."), proof
     if plain is None:
         return PARTLY, ("Questions only the person may answer were put to them inside the tool; "
                         "a plain rule change could not be tried."), proof
@@ -2114,12 +2197,12 @@ JOURNEYS = {
     "memory_private": memory_private, "confirm_in_tool": confirm_in_tool,
     "team_reach": team_reach, "team_lock": team_lock,
     "first_day": first_day, "real_answers": real_answers, "weak_source": weak_source, "page_catches_up": page_catches_up, "background_page": background_page,
-    "page_back": page_back,
+    "page_back": page_back, "opens_again": opens_again,
 }
 # Only on a fresh setup with a scratch teammate: a copy of a real setup never gets a team.
 TEAM_ONLY = ("team_reach", "team_lock")
 # Tried on one setup only: a new install, or the copy the questions belong to.
-ONE_SETUP = {"first_day": "fresh", "background_page": "fresh", "real_answers": "your-setup"}
+ONE_SETUP = {"first_day": "fresh", "opens_again": "fresh", "background_page": "fresh", "real_answers": "your-setup"}
 # Read-only looks first, then the steps that change the setup.
 def links_outside(home, root):
     """Links under home whose real place is outside root: (link, real target)."""
@@ -2139,7 +2222,7 @@ def links_outside(home, root):
 RUN_ORDER = ["need_you", "first_day", "real_answers", "every_tool", "keys", "add_rule", "edit_rule", "add_skill", "differ_skill", "asks", "who_set_it",
              "rules_from_you", "one_card_per_skill", "skill_two_names", "project", "web_back_once", "web_shown_once", "web_recent_all",
              "web_tiles_once", "web_refresh_same", "web_sidebar_even", "web_counts_once",
-             "web_skills_loading", "confirm_in_tool", "memory_private", "weak_source", "page_catches_up", "page_back", "team_reach", "team_lock", "background_page"]
+             "web_skills_loading", "confirm_in_tool", "memory_private", "weak_source", "page_catches_up", "page_back", "opens_again", "team_reach", "team_lock", "background_page"]
 
 
 def run(args):
@@ -2147,6 +2230,7 @@ def run(args):
     s.web_from = args.web_from
     s.questions = args.questions
     s.setup_name = args.setup
+    s.no_model = args.no_model
     s.web_shots = os.path.join(args.out, "%s-screens" % args.setup) if args.web_from else None
     # A second scratch setup on a scratch team this setup hosts (fresh runs only).
     s.member_expected = bool(args.member_env)
@@ -2568,6 +2652,7 @@ def main(argv=None):
     r.add_argument("--setup", required=True, help="a name for this setup, e.g. fresh or your-setup")
     r.add_argument("--out", required=True)
     r.add_argument("--member-env", help="a second scratch setup's scratch.env: it joins a scratch team this setup starts")
+    r.add_argument("--no-model", help="a sealed scratch setup without a search model, for opens_again")
     r.add_argument("--questions", help="a private JSON list of {question, expect: [ids]} for real_answers")
     r.add_argument("--web-from", help="a checkout whose node_modules holds Playwright, for the web_* journeys")
     p = sub.add_parser("page")

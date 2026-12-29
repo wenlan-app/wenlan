@@ -22,7 +22,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
-use wenlan_types::page_files::{PageFile, PageFileAction, PageFileKind, PageFileState};
+pub use wenlan_types::page_files::media_type;
+use wenlan_types::page_files::{
+    is_full_path, PageFile, PageFileAction, PageFileKind, PageFileState,
+};
 
 const BLOCK: u64 = 64 * 1024;
 const SAMPLE_BLOCKS: u64 = 64;
@@ -56,23 +59,6 @@ pub enum Seen {
     /// Name and size of everything directly in the folder. Files added later
     /// are not a change to what the card describes.
     Folder { entries: Vec<(String, u64)> },
-}
-
-/// A full path on this computer: `/…`, `~/…` or `C:\…`. A network share
-/// (`\\server`, `//server`, and Windows also takes `/\server`) is not one: only
-/// looking at it would sign in there.
-fn is_full_path(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    let drive = bytes.len() > 3
-        && bytes[0].is_ascii_alphabetic()
-        && bytes[1] == b':'
-        && matches!(bytes[2], b'\\' | b'/');
-    // What follows the one slash of `/…` and `~/…` may not be another.
-    let below = |start: &str| {
-        text.strip_prefix(start)
-            .is_some_and(|rest| !rest.is_empty() && !rest.starts_with(['/', '\\']))
-    };
-    below("/") || below("~/") || drive
 }
 
 fn on_disk(path: &str) -> Option<PathBuf> {
@@ -159,29 +145,6 @@ pub fn named_files(content: &str) -> Vec<NamedFile> {
         }
     }
     files
-}
-
-/// The MIME type of an original a browser can show, by its extension.
-pub fn media_type(path: &str) -> Option<&'static str> {
-    let extension = Path::new(path).extension()?.to_str()?.to_ascii_lowercase();
-    Some(match extension.as_str() {
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        "avif" => "image/avif",
-        "heic" => "image/heic",
-        "mp4" | "m4v" => "video/mp4",
-        "mov" => "video/quicktime",
-        "webm" => "video/webm",
-        "mp3" => "audio/mpeg",
-        "m4a" => "audio/mp4",
-        "wav" => "audio/wav",
-        "flac" => "audio/flac",
-        "ogg" => "audio/ogg",
-        "aac" => "audio/aac",
-        _ => return None,
-    })
 }
 
 fn kind_of(path: &str, seen: Option<&Seen>) -> PageFileKind {

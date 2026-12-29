@@ -267,21 +267,40 @@ impl WenlanMcpServer {
                 "Choose status, read_notes, stop, or take_back. Only take_back takes a tool name.",
             )),
         };
+        let form = self.box_form(peer);
         let question = match tool {
             Some(tool) => {
-                let count = status.import.as_ref().and_then(|summary| {
-                    summary.brought_in.iter().find(|row| row.tool == tool)
-                }).map_or(0, |row| row.memories);
+                let count = status
+                    .import
+                    .as_ref()
+                    .and_then(|summary| summary.brought_in.iter().find(|row| row.tool == tool))
+                    .map_or(0, |row| row.memories);
                 let count_message = if count == 1 {
                     "There is currently 1 memory to take back.".to_owned()
                 } else {
                     format!("There are currently {count} memories to take back.")
                 };
-                format!("Take back everything brought in from {}? {count_message} Wenlan also stops reading its notes. Memories you edited stay.", tool_name(tool))
+                form.lay_out(
+                    &[
+                        &format!("Take back everything brought in from {}?", tool_name(tool)),
+                        &count_message,
+                        "Wenlan also stops reading its notes. Memories you edited stay.",
+                    ],
+                    "takes them back",
+                )
             }
-            None => "Turn off what your AI tools remember? Wenlan takes back what it brought in and you did not edit.".into(),
+            None => form.lay_out(
+                &[
+                    "Turn off what your AI tools remember?",
+                    "Wenlan takes back what it brought in and you did not edit.",
+                ],
+                "turns it off",
+            ),
         };
-        let answer = super::rule_answer_tool::ask_host(peer, &question).await;
+        let answer = match question {
+            Some(question) => form.ask(peer, question).await,
+            None => None,
+        };
         if plan_answer_source("ai_memory", None, answer).is_err() {
             return Ok(result("Nothing changed."));
         }
@@ -505,11 +524,15 @@ impl WenlanMcpServer {
                 _ => return Ok(result("A memory changed or could not be saved. Run `wenlan memories decide` to see it again.")),
             }
             if choice == HeldMemoryChoice::Neither {
-                let answer = super::rule_answer_tool::ask_host(
-                    peer,
-                    "Forgot it. Undo? It comes back on hold.",
-                )
-                .await;
+                let form = self.box_form(peer);
+                let undo = form.lay_out(
+                    &["Forgot it. Undo?", "It comes back on hold."],
+                    "brings it back",
+                );
+                let answer = match undo {
+                    Some(question) => form.ask(peer, question).await,
+                    None => None,
+                };
                 if plan_answer_source("decide_held_memory", None, answer).is_ok() {
                     let path = format!(
                         "/api/memory/restore/{}",

@@ -117,7 +117,10 @@ export function sectionsLibrary(lang: string | null): { pages: Page[]; folders: 
     0,
     `# Rules I saved\n\n${[...savedLines, `- ${copy.savedOwn}`].join("\n")}\n`,
   ));
-  const folders: KnowledgeFolder[] = [...copy.folders, copy.skills, copy.rules].map((name) => ({ path: name, parent_path: "", name }));
+  const folders: KnowledgeFolder[] = [
+    ...copy.folders.map((name) => ({ path: name, parent_path: "", name })),
+    ...[copy.skills, copy.rules].map((name) => ({ path: name, parent_path: "", name, kept_by: "section" as const, kept_name: name })),
+  ];
   const pending: SkillLine = {
     id: "sec-pending-1",
     kind: "rule",
