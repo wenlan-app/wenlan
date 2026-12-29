@@ -63,6 +63,8 @@ enum Caller {
     Agent,
     /// An AI tool limited to one Space.
     AgentInSpace(&'static str),
+    /// `wenlan-mcp` on this computer.
+    LocalMcp,
 }
 
 async fn call(
@@ -90,6 +92,15 @@ async fn call(
         Caller::AgentInSpace(space) => request
             .header("x-agent-name", "claude-code")
             .header("x-wenlan-space", space),
+        Caller::LocalMcp => request
+            .header(
+                wenlan_types::requests::CALLER_HEADER,
+                wenlan_types::requests::MCP_CALLER_VALUE,
+            )
+            .extension(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+                [127, 0, 0, 1],
+                50_000,
+            )))),
     };
     let response = router
         .clone()
@@ -266,6 +277,78 @@ async fn ux_who_2_a_person_asked_refresh_lands_and_restoring_the_earlier_version
     let entry = last_entry(&db, &id).await;
     assert_eq!(entry.restored_from, Some(mine.version));
     assert_eq!(entry.person_asked.as_deref(), Some(undo));
+}
+
+#[tokio::test]
+async fn ux_ask_9_a_change_is_told_until_a_card_showed_it() {
+    let _guard = data_dir_lock().lock().await;
+    let _vault = ScratchVault::new();
+    let (router, _tmp, db) = common::test_app_no_gate().await;
+    let untold = || async {
+        let uri = "/api/changes/untold";
+        let (status, body) = call(&router, Method::GET, uri, None, Caller::LocalMcp).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        serde_json::from_value::<wenlan_types::untold::UntoldChanges>(body).unwrap()
+    };
+    let told = |shown: Value| {
+        let router = &router;
+        async move {
+            let uri = "/api/changes/told";
+            let (status, body) =
+                call(router, Method::POST, uri, Some(shown), Caller::LocalMcp).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+        }
+    };
+
+    let id = page_with_my_line(&router, &db).await;
+    assert!(untold().await.pages.is_empty(), "nothing on the first day");
+
+    let earlier = json!({"until": chrono::Utc::now().timestamp() - 100}).to_string();
+    db.set_app_metadata("changes_told", &earlier).await.unwrap();
+    let mine = db.get_page(&id).await.unwrap().unwrap();
+    let changed = mine.content.replace("work-stealing", "fair");
+    let (status, body) = call(
+        &router,
+        Method::PUT,
+        &format!("/api/pages/{id}"),
+        Some(json!({
+            "content": changed,
+            "source_memory_ids": SOURCES,
+            "expected_version": mine.version,
+        })),
+        Caller::Agent,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let first = untold().await;
+    let [page] = first.pages.as_slice() else {
+        panic!("one line for the page: {first:?}");
+    };
+    assert_eq!(page.title, "Tokio Runtime");
+    assert_eq!(
+        (page.version, page.back_to),
+        (mine.version + 1, Some(mine.version))
+    );
+    assert_eq!(page.text.as_ref().unwrap().count, 1, "{page:?}");
+    assert_eq!(untold().await.pages, first.pages, "asking tells nothing");
+
+    // Only the AI tool on this computer reads or moves it.
+    for (method, uri) in [
+        (Method::GET, "/api/changes/untold"),
+        (Method::POST, "/api/changes/told"),
+    ] {
+        let body = (method == Method::POST).then(|| json!({}));
+        let (status, _) = call(&router, method, uri, body, Caller::Agent).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{uri}");
+    }
+
+    told(json!({"codes": page.codes})).await;
+    assert!(untold().await.pages.is_empty(), "its own chat showed it");
+
+    db.set_app_metadata("changes_told", &earlier).await.unwrap();
+    told(json!({"until": chrono::Utc::now().timestamp()})).await;
+    assert!(untold().await.pages.is_empty(), "the list was shown");
 }
 
 #[tokio::test]

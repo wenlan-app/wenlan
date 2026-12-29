@@ -707,6 +707,12 @@ pub async fn global_routes_enforce_scope_contracts() {
             Some(serde_json::json!({"kind":"skill","code":"missing"})),
         ),
         (
+            Method::Post,
+            "/api/changes/told",
+            "/api/changes/told",
+            Some(serde_json::json!({"codes":["missing"]})),
+        ),
+        (
             Method::Get,
             "/api/skills/registry/ai-tool/waiting",
             "/api/skills/registry/ai-tool/waiting",

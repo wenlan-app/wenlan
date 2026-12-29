@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: Apache-2.0
+//! What Wenlan changed that the person has not been told, for the one line
+//! under the changes of a chat (UX-ASK-6, UX-ASK-9).
+//!
+//! Only `wenlan-mcp` on this computer asks, and it says when a card was
+//! drawn: a card no one saw tells nothing.
+
+use axum::{extract::State, http::HeaderMap, response::Json};
+use tokio::sync::Mutex;
+use wenlan_core::db::MemoryDB;
+use wenlan_types::untold::{Told, ToldRequest, UntoldChanges};
+
+use crate::error::ServerError;
+use crate::route_registry::{get, post, TrackedRouter};
+use crate::rulesync_routes::personal_rules::ai_tool::{peer_address, require_ai_tool, Peer};
+use crate::state::SharedState;
+
+const TOLD_KEY: &str = "changes_told";
+/// Pages looked at, newest first.
+const PAGES: i64 = 100;
+
+/// Two chats may draw a card at the same moment.
+static MARK: Mutex<()> = Mutex::const_new(());
+
+pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<SharedState> {
+    router
+        .route("/api/changes/untold", get(handle_untold))
+        .route("/api/changes/told", post(handle_told))
+}
+
+async fn told(db: &MemoryDB) -> Result<Option<Told>, ServerError> {
+    let saved = db.get_app_metadata(TOLD_KEY).await?;
+    // One that cannot be read starts over, as on the first day.
+    Ok(saved.and_then(|saved| serde_json::from_str(&saved).ok()))
+}
+
+async fn save(db: &MemoryDB, told: &Told) -> Result<(), ServerError> {
+    let told = serde_json::to_string(told).map_err(|e| ServerError::Internal(e.to_string()))?;
+    Ok(db.set_app_metadata(TOLD_KEY, &told).await?)
+}
+
+/// GET /api/changes/untold
+pub async fn handle_untold(
+    State(state): State<SharedState>,
+    peer: Peer,
+    headers: HeaderMap,
+    crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
+    view: crate::truth_guard::TruthView,
+) -> Result<Json<UntoldChanges>, ServerError> {
+    require_ai_tool(
+        &headers,
+        peer_address(peer),
+        crate::security::bind_scope_from_env(),
+    )?;
+    let db = state.read().await.db.clone();
+    let db = db.ok_or(ServerError::DbNotInitialized)?;
+    // A change in this very second may not be in the list yet.
+    let until = chrono::Utc::now().timestamp() - 1;
+    let told = {
+        let _one = MARK.lock().await;
+        match told(&db).await? {
+            Some(told) => told,
+            // Nobody waits for a list of all that ever changed.
+            None => {
+                let told = Told {
+                    until: until + 1,
+                    ..Told::default()
+                };
+                save(&db, &told).await?;
+                told
+            }
+        }
+    };
+    let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
+    let mut changed = db.list_recent_changes_scoped(PAGES, &scope).await?;
+    changed.retain(|page| {
+        page.change_kind != wenlan_types::PageChangeKind::Archived
+            && page.changed_at_ms / 1000 > told.until
+    });
+    let changed = wenlan_core::truth_adapter::filter_page_refs(&db, &view.grant, changed, |page| {
+        page.page_id.as_str()
+    })
+    .await?;
+    let mut pages = Vec::new();
+    for page in changed {
+        let Some(now) = db.get_page_scoped(&page.page_id, &scope).await? else {
+            continue;
+        };
+        let changelog = db.get_page_changelog_scoped(&page.page_id, &scope).await?;
+        let mut entries = wenlan_types::responses::PageChangelogEntry::parse_changelog(&changelog)
+            .map_err(|e| ServerError::Internal(format!("parse changelog: {e}")))?;
+        let history = wenlan_core::page_history::build_page_history(
+            &db,
+            &now,
+            &mut entries,
+            &Default::default(),
+            true,
+            None,
+        )
+        .await?;
+        pages.extend(told.page(&now.id, &now.title, &history));
+    }
+    pages.sort_by_key(|page| std::cmp::Reverse(page.at));
+    Ok(Json(UntoldChanges { pages, until }))
+}
+
+/// POST /api/changes/told
+pub async fn handle_told(
+    State(state): State<SharedState>,
+    peer: Peer,
+    headers: HeaderMap,
+    Json(shown): Json<ToldRequest>,
+) -> Result<Json<Told>, ServerError> {
+    require_ai_tool(
+        &headers,
+        peer_address(peer),
+        crate::security::bind_scope_from_env(),
+    )?;
+    let db = state.read().await.db.clone();
+    let db = db.ok_or(ServerError::DbNotInitialized)?;
+    let now = chrono::Utc::now().timestamp();
+    let _one = MARK.lock().await;
+    let mut told = told(&db).await?.unwrap_or_else(|| Told {
+        until: now,
+        ..Told::default()
+    });
+    told.tell(shown, now);
+    save(&db, &told).await?;
+    Ok(Json(told))
+}

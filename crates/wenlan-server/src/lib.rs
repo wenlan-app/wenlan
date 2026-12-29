@@ -126,6 +126,7 @@ mod things_read_pages;
 pub mod things_routes;
 pub mod trust_scan_routes;
 pub mod truth_guard;
+pub mod untold_routes;
 mod web_fetch;
 pub mod web_fetch_routes;
 mod web_static;

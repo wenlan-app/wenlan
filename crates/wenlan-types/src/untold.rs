@@ -2,7 +2,7 @@
 //! What changed in Wenlan since the person was last shown their changes:
 //! made by an AI tool or by Wenlan itself, on no card yet (UX-ASK-6, UX-ASK-9).
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
@@ -17,8 +17,29 @@ use crate::undo::undo_code;
 pub struct Told {
     /// Unix seconds.
     pub until: i64,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub codes: BTreeSet<String>,
+    /// Each with the Unix second it was told.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub codes: BTreeMap<String, i64>,
+}
+
+/// The answer to "what has the person not been told yet?".
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UntoldChanges {
+    /// Newest first.
+    pub pages: Vec<UntoldPage>,
+    /// Unix seconds: a card that shows this list tells everything up to here.
+    pub until: i64,
+}
+
+/// A card was drawn.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToldRequest {
+    /// [`UntoldChanges::until`] of the list it showed, if it showed one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<i64>,
+    /// The changes of its own chat that it showed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub codes: Vec<String>,
 }
 
 /// One page, however often it changed since.
@@ -50,7 +71,17 @@ pub struct UntoldPage {
 
 impl Told {
     fn covers(&self, at: i64, code: &str) -> bool {
-        at <= self.until || self.codes.contains(code)
+        at <= self.until || self.codes.contains_key(code)
+    }
+
+    /// A card showed `shown` at `now`.
+    pub fn tell(&mut self, shown: ToldRequest, now: i64) {
+        self.codes
+            .extend(shown.codes.into_iter().map(|code| (code, now)));
+        // Never back, and never past now: what is still to come is untold.
+        self.until = self.until.max(shown.until.unwrap_or(0).min(now));
+        // What was told by then had happened by then.
+        self.codes.retain(|_, at| *at > self.until);
     }
 
     /// What is still untold of a page, from its history with texts.
@@ -155,6 +186,30 @@ mod tests {
         }
     }
 
+    fn shown(version: i64) -> ToldRequest {
+        ToldRequest {
+            until: None,
+            codes: vec![undo_code("page", "p", version)],
+        }
+    }
+
+    #[test]
+    fn ux_ask_9_the_mark_moves_only_forward_and_forgets_what_it_covers() {
+        let mut told = told(10);
+        told.tell(shown(2), 20);
+        told.tell(shown(3), 30);
+        let until = |until| ToldRequest {
+            until: Some(until),
+            codes: vec![],
+        };
+        told.tell(until(20), 40);
+        assert_eq!((told.until, told.codes.len()), (20, 1));
+        told.tell(until(5), 40);
+        assert_eq!(told.until, 20);
+        told.tell(until(99), 40);
+        assert_eq!((told.until, told.codes.len()), (40, 0));
+    }
+
     use PageHistoryKind::{AiEdit, PersonEdit};
 
     #[test]
@@ -185,7 +240,7 @@ mod tests {
             write(PersonEdit, 1, "We launch on Monday."),
         ];
         let mut told = told(15);
-        told.codes.insert(undo_code("page", "p", 3));
+        told.tell(shown(3), 40);
         let page = told.page("p", "Plan", &history).unwrap();
         // The change after it is somebody else's to take back.
         assert_eq!((page.version, page.back_to), (2, None));
@@ -193,7 +248,7 @@ mod tests {
             page.text.unwrap().shown[0].new.as_deref(),
             Some("We launch on Tuesday.")
         );
-        told.codes.insert(undo_code("page", "p", 2));
+        told.tell(shown(2), 40);
         assert_eq!(told.page("p", "Plan", &history), None);
     }
 
