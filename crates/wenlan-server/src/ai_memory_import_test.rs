@@ -37,6 +37,19 @@ fn lines_with_prefix<'a>(prompt: &'a str, prefix: &str) -> Vec<(String, &'a str)
         .collect()
 }
 
+/// The model's "conflict" on memory `m`, quoting its first line and the listed one.
+fn conflict_answer(prompt: &str, m: &str, text: &str, with: &str) -> String {
+    let listed = prompt
+        .lines()
+        .find_map(|l| l.trim_start().strip_prefix(with)?.split_once(") "))
+        .map_or("", |(_, rest)| rest);
+    serde_json::json!({
+        "m": m, "verdict": "conflict", "with": with,
+        "memory_says": text, "listed_says": listed,
+    })
+    .to_string()
+}
+
 #[async_trait]
 impl LlmProvider for Judge {
     async fn generate(&self, request: LlmRequest) -> Result<String, LlmError> {
@@ -87,9 +100,11 @@ impl LlmProvider for Judge {
                             } else {
                                 "conflict"
                             };
-                            answers.push(format!(
-                                r#"{{"m":"{m}","verdict":"{verdict}","with":"{with}"}}"#
-                            ));
+                            answers.push(if verdict == "conflict" {
+                                conflict_answer(&prompt, &m, text, with)
+                            } else {
+                                format!(r#"{{"m":"{m}","verdict":"same","with":"{with}"}}"#)
+                            });
                             continue;
                         }
                     }
@@ -110,9 +125,7 @@ impl LlmProvider for Judge {
                                 .then(|| label.to_string())
                         });
                         if let Some(with) = candidate {
-                            answers.push(format!(
-                                r#"{{"m": "{m}", "verdict": "conflict", "with": "{with}"}}"#
-                            ));
+                            answers.push(conflict_answer(&prompt, &m, text, &with));
                             continue;
                         }
                     }
@@ -4301,7 +4314,7 @@ impl LlmProvider for RuleJudge {
                                 && text
                                     .contains("no longer go out only through the merge queue") =>
                         {
-                            format!(r#"{{"m": "{m}", "verdict": "conflict", "with": "{with}"}}"#)
+                            conflict_answer(&prompt, &m, text, &with)
                         }
                         _ => format!(r#"{{"m": "{m}", "verdict": "new"}}"#),
                     });
@@ -4532,7 +4545,7 @@ async fn old_rule_holds_are_rejudged() {
             _ => {
                 assert!(on_hold.unwrap().contains(note));
                 assert!(
-                    matches!(decided, Decided::Conflict { held: Some(id), rule: 3 } if id == "held")
+                    matches!(decided, Decided::Conflict { held: Some(id), rule } if id == "held" && *rule == wenlan_core::db::ai_memory_import::HOLD_RULE)
                 );
             }
         }

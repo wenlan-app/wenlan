@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { authenticatedDeviceTransaction, type DeviceRecord } from './devices.ts';
-import { approvePairing, browserPairingView, connectorKey, type DeviceIdentity, type PairingStore } from './pairing.ts';
+import { approvePairing, browserPairingView, connectorKey, type DeviceIdentity, type PairingStore, type WebAccess } from './pairing.ts';
 import type { ConnectorRoute } from './proxy.ts';
 import { hashSecret, randomSecret, sameHash, validSecret } from './secrets.ts';
 
@@ -20,6 +20,12 @@ export interface SampleAccount {
   space: string;
   resource: string;
   expiresAt: number;
+  /** What a reviewer may do. Absent means search only; the operator chooses write. */
+  access?: WebAccess;
+}
+
+export function sampleAccess(account: SampleAccount): WebAccess {
+  return account.access === 'write' ? 'write' : 'query';
 }
 
 function validResource(value: unknown): value is string {
@@ -33,7 +39,8 @@ function validResource(value: unknown): value is string {
 export function parseSampleAccount(value: unknown): SampleAccount | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const account = value as Record<string, unknown>;
-  if (Object.keys(account).sort().join(',') !== 'deviceId,expiresAt,generation,managementHash,passwordHash,resource,space,username'
+  if (Object.keys(account).filter(key => key !== 'access').sort().join(',') !== 'deviceId,expiresAt,generation,managementHash,passwordHash,resource,space,username'
+    || ('access' in account && account.access !== 'query' && account.access !== 'write')
     || typeof account.username !== 'string' || !usernamePattern.test(account.username)
     || typeof account.passwordHash !== 'string' || !digestPattern.test(account.passwordHash)
     || typeof account.managementHash !== 'string' || !digestPattern.test(account.managementHash)
@@ -45,7 +52,8 @@ export function parseSampleAccount(value: unknown): SampleAccount | null {
   return { username: account.username, passwordHash: account.passwordHash,
     deviceId: account.deviceId, managementHash: account.managementHash,
     generation: account.generation, space: account.space,
-    resource: account.resource, expiresAt: account.expiresAt };
+    resource: account.resource, expiresAt: account.expiresAt,
+    ...(account.access === 'write' ? { access: 'write' as const } : {}) };
 }
 
 function passwordDigest(username: string, password: string) {
@@ -59,11 +67,11 @@ function passwordDigest(username: string, password: string) {
  */
 export async function prepareNewDeviceSampleAccount(
   enrollment: unknown,
-  options: { username: string; resource: string; space: string }, clock = Date.now,
+  options: { username: string; resource: string; space: string; access?: WebAccess }, clock = Date.now,
 ): Promise<{ account: SampleAccount; password: string } | null> {
   if (!enrollment || typeof enrollment !== 'object' || Array.isArray(enrollment)) return null;
   const record = enrollment as Record<string, unknown>;
-  const { username, resource, space } = options;
+  const { username, resource, space, access } = options;
   const now = clock();
   if (Object.keys(record).sort().join(',') !== 'expiresAt,id,managementToken'
     || typeof record.id !== 'string' || !validSecret(record.id)
@@ -73,7 +81,7 @@ export async function prepareNewDeviceSampleAccount(
     || typeof space !== 'string' || !space.trim() || space.trim() !== space || space.length > 256
     || !Number.isSafeInteger(now) || now <= 0) return null;
   const password = randomSecret();
-  const account = parseSampleAccount({ username, resource, space,
+  const account = parseSampleAccount({ username, resource, space, ...(access === undefined ? {} : { access }),
     deviceId: record.id, managementHash: await hashSecret(record.managementToken), generation: 0,
     passwordHash: await passwordDigest(username, password),
     expiresAt: Math.min(record.expiresAt, now + MAX_ACCOUNT_TTL_MS) });
@@ -87,9 +95,9 @@ export async function prepareNewDeviceSampleAccount(
  */
 export async function issueSampleAccount(
   store: PairingStore, deviceId: string, managementToken: string,
-  options: { username: string; resource: string; expiresAt: number }, clock = Date.now,
+  options: { username: string; resource: string; expiresAt: number; access?: WebAccess }, clock = Date.now,
 ): Promise<{ account: SampleAccount; password: string } | null> {
-  const { username, resource, expiresAt } = options;
+  const { username, resource, expiresAt, access } = options;
   if (typeof username !== 'string' || !usernamePattern.test(username) || !validResource(resource)
     || !validSecret(deviceId) || !validSecret(managementToken)
     || !Number.isSafeInteger(expiresAt) || expiresAt <= clock()
@@ -102,7 +110,8 @@ export async function issueSampleAccount(
     if (!route || !Number.isFinite(route.expiresAt) || route.expiresAt <= clock() || expiresAt <= clock()
       || expiresAt > identity.credentialExpiresAt) return null;
     const account = parseSampleAccount({ username, passwordHash, deviceId, managementHash,
-      generation: identity.generation, space: route.space, resource, expiresAt });
+      generation: identity.generation, space: route.space, resource, expiresAt,
+      ...(access === undefined ? {} : { access }) });
     return account ? { account, password } : null;
   }, clock);
 }
@@ -114,7 +123,7 @@ export async function issueSampleAccount(
 export async function approveSamplePairing(
   store: PairingStore, configuredAccount: unknown,
   input: { username: string; password: string; pairingId: string; browserSecret: string;
-    approved: boolean; clientId: string; resource: string; space: string },
+    approved: boolean; clientId: string; resource: string; space: string; access: string },
   clock = Date.now,
 ): Promise<boolean> {
   const account = parseSampleAccount(configuredAccount);
@@ -123,7 +132,9 @@ export async function approveSamplePairing(
     || typeof attempt.username !== 'string' || !usernamePattern.test(attempt.username)
     || attempt.username !== account.username
     || typeof attempt.password !== 'string' || !digestPattern.test(attempt.password)
-    || attempt.resource !== account.resource || attempt.space !== account.space) return false;
+    || attempt.resource !== account.resource || attempt.space !== account.space
+    // The reviewer consents to exactly what the page showed.
+    || attempt.access !== sampleAccess(account)) return false;
   const digest = await passwordDigest(attempt.username, attempt.password);
   if (!sameHash(digest, account.passwordHash)) return false;
   const view = await browserPairingView(store, attempt.pairingId, attempt.browserSecret, clock);
@@ -146,6 +157,6 @@ export async function approveSamplePairing(
   // Existing approval rechecks route generation, scope, revocation and expiry
   // in its write transaction, including changes after the credential read.
   return identity ? approvePairing(store, attempt.pairingId, identity, {
-    clientId: attempt.clientId, resource: attempt.resource, space: attempt.space,
+    clientId: attempt.clientId, resource: attempt.resource, space: attempt.space, access: sampleAccess(account),
   }, clock) : false;
 }
