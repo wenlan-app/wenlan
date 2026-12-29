@@ -594,6 +594,74 @@ async fn orphaned_external_link_cannot_be_retyped_by_rewrite() {
     assert_eq!(result.outcome, "still_accurate");
 }
 
+async fn page_with_a_folder_file(db: &MemoryDB) {
+    memory(db, "folder_chunk", "External text").await;
+    db.test_primary_session().await.execute(
+        "UPDATE memories SET source_id='folder::notes.md', source_agent='folder' WHERE id='folder_chunk'",
+        (),
+    ).await.unwrap();
+    memory(db, "mem_a", SRC_A).await;
+    stale_page(db, "page_t", &["mem_a", "folder::notes.md"]).await;
+}
+
+async fn file_links(db: &MemoryDB) -> Vec<String> {
+    let links = db.get_page_evidence("page_t").await.unwrap().into_iter();
+    links
+        .filter(|link| link.source_kind == "external_file")
+        .filter_map(|link| link.locator)
+        .collect()
+}
+
+/// A page that lost a whole file, or whose file was renamed, can be brought up
+/// to date: its link ends with the file, or follows it. One left behind by an
+/// earlier version ends in the daily cleanup.
+#[tokio::test]
+async fn a_page_that_lost_a_whole_file_can_be_rewritten() {
+    for how in ["deleted", "left behind", "renamed"] {
+        let (db, _dir) = test_db().await;
+        page_with_a_folder_file(&db).await;
+        assert_eq!(file_links(&db).await, ["folder::notes.md"]);
+        let (left, reason): (&[&str], _) = match how {
+            "deleted" => {
+                db.delete_by_source_id("memory", "folder::notes.md")
+                    .await
+                    .unwrap();
+                (&[], "source_removed")
+            }
+            "left behind" => {
+                let conn = db.test_primary_session().await;
+                conn.execute_batch(
+                    "DELETE FROM memories WHERE id='folder_chunk';
+                     UPDATE pages SET source_memory_ids='[\"mem_a\"]' WHERE id='page_t';",
+                )
+                .await
+                .unwrap();
+                drop(conn);
+                assert_eq!(db.cleanup_orphaned_page_sources().await.unwrap(), 1);
+                (&[], "source_removed")
+            }
+            _ => {
+                db.rebind_source_id("memory", "folder::notes.md", "folder::new.md")
+                    .await
+                    .unwrap();
+                (&["folder::new.md"], "source_updated")
+            }
+        };
+        assert_eq!(file_links(&db).await, left, "{how}");
+        let claim = claim(&db, "page_t", &ReadScope::Global, None)
+            .await
+            .unwrap();
+        assert_eq!(claim.stale_reason, reason, "{how}");
+        let number = claim.sources.iter().position(|s| s.memory_id == "mem_a");
+        let body = BODY_A.replace("[1]", &format!("[{}]", number.unwrap() + 1));
+        let result = rewrite(&db, claim.token.as_deref().unwrap(), &body)
+            .await
+            .unwrap();
+        assert_eq!(result.outcome, "written", "{how}");
+        assert_eq!(file_links(&db).await, left, "{how}");
+    }
+}
+
 #[tokio::test]
 async fn a_page_with_a_source_in_another_space_is_rewritten_unless_others_read_it() {
     // Before the claim, between the claim and the commit, never.
