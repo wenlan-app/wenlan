@@ -3301,6 +3301,10 @@ mod tests {
                 format!("Prefer tests.\n\n{pointer}\n## After\n\nMine.\n"),
                 "Prefer tests.\n\n## After\n\nMine.\n",
             ),
+            (
+                format!("Prefer tests.\n\n{pointer}\n    indented\n"),
+                "Prefer tests.\n\n    indented\n",
+            ),
         ] {
             let home = tempfile::tempdir().unwrap();
             fs::create_dir_all(home.path().join(".claude")).unwrap();
@@ -3313,6 +3317,12 @@ mod tests {
             let kept = &adoption.files[Path::new(".claude/CLAUDE.md")].before;
             assert!(matches!(kept, AdoptionEntry::File(bytes) if *bytes == file.as_bytes()));
         }
+
+        let windows = format!("Prefer tests.\n\n{pointer}\nMine.\n").replace('\n', "\r\n");
+        assert_eq!(
+            crate::skill_grow::without_memory_pointer(&windows),
+            "Prefer tests.\r\n\r\nMine.\r\n"
+        );
 
         // The same pointer in a file the rules import.
         let home = tempfile::tempdir().unwrap();

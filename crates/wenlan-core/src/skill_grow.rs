@@ -1352,15 +1352,23 @@ pub fn memory_pointer_section() -> String {
 /// it is there. An earlier Wenlan can leave it behind, and it is not a rule of
 /// the person's to bring in.
 pub fn without_memory_pointer(text: &str) -> String {
-    let section = memory_pointer_section();
     let mut text = text.to_owned();
-    while let Some((before, after)) = text.split_once(section.trim_end()) {
-        let (before, after) = (before.trim_end(), after.trim_start());
-        text = match (before.is_empty(), after.is_empty()) {
-            (true, _) => after.to_owned(),
-            (false, true) => format!("{before}\n"),
-            (false, false) => format!("{before}\n\n{after}"),
-        };
+    // An editor on Windows can have saved the file with its own line ends.
+    for eol in ["\n", "\r\n"] {
+        let section = memory_pointer_section().trim_end().replace('\n', eol);
+        while let Some((before, after)) = text.split_once(section.as_str()) {
+            let before = before.trim_end();
+            // Only blank lines go: the next line keeps its indent.
+            let after = match after.trim() {
+                "" => "",
+                _ => after.trim_start_matches(['\r', '\n']),
+            };
+            text = match (before.is_empty(), after.is_empty()) {
+                (true, _) => after.to_owned(),
+                (false, true) => format!("{before}{eol}"),
+                (false, false) => format!("{before}{eol}{eol}{after}"),
+            };
+        }
     }
     text
 }
