@@ -3,14 +3,34 @@
 **Tell one agent, and the others know it.** Wenlan remembers your decisions
 and keeps docs current with sources.
 
-It is a shared brain for you, your team and your AI agents. It is a free,
-open-source alternative to Notion and Obsidian, with the best of both: pages you
-can share with a team, kept as Markdown files on your computer.
+![In Claude Code, someone saves a 30-day free trial and the reason for it. Later, Codex adds the trial to the launch plan. The page in Wenlan shows the change and the memory it came from.](images/demo.png)
 
-With this plugin, Claude can look up what you decided, save what you ask it to
-keep, and write pages for you.
+*A real Wenlan screen with sample data. The terminal text comes from real Claude
+Code and Codex runs, shortened.*
 
-## What you can type
+## Ask Claude
+
+- "Save this in Wenlan: we release on Tuesdays, after the tests pass."
+- "What did we decide about the free trial, and why?"
+- "Write a page about our launch plan from this chat."
+- "Where did we leave off?"
+
+What you save here is there for your other AI tools too, once you connect them to
+Wenlan. It is a free, open-source alternative to Notion and Obsidian, with the best
+of both: pages you can share with a team, kept as Markdown files on your computer.
+
+## Set up
+
+You need the free Wenlan app. Your library lives in it, on your computer.
+
+1. Install the app from [wenlan.app](https://wenlan.app) and open it.
+2. In the app, open Settings, Connections, Web access, and turn it on. Keep that
+   computer on.
+3. In Claude, connect Wenlan from this plugin's connector, then approve it in the
+   Wenlan window. Choose Search and write if Claude should also open whole pages
+   and save. Search only covers looking things up.
+
+## Shortcuts
 
 - `/wenlan`: check the connection, or ask for a page in plain words
 - `/wenlan:brief`: catch up on a project
@@ -18,19 +38,9 @@ keep, and write pages for you.
 - `/wenlan:capture`: save something
 - `/wenlan:handoff`: save where you left off
 
-## Set up
-
-1. Install the free Wenlan app from [wenlan.app](https://wenlan.app) on your
-   computer and open it. Your library lives there.
-2. In the app, open Settings, Connections, Web access, and turn it on. Keep that
-   computer on.
-3. In Claude, connect Wenlan from this plugin's connector, then approve it in the
-   Wenlan window. Choose Search and write if Claude should also open whole pages
-   and save. Search only covers looking things up.
-
 ## What runs and where your data goes
 
-- The plugin is five short instruction files, one icon and one connector address.
+- The plugin is five short instruction files, two pictures and one connector address.
   It has no hooks and no scripts, runs no commands, installs nothing and changes
   no settings.
 - The connector is `https://relay.wenlan.app/mcp`, Wenlan's own service. Claude may

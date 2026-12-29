@@ -17,7 +17,7 @@ const skillFile = (root, name) => join(root, `tooling/plugin-directory/skills/${
 function withTree(body) {
   const root = mkdtempSync(join(tmpdir(), "gen-directory-plugin-"));
   try {
-    for (const f of ["plugin/.claude-plugin/plugin.json", "tooling/plugin-directory", "app/icons/128x128.png"]) {
+    for (const f of ["plugin/.claude-plugin/plugin.json", "tooling/plugin-directory", "app/icons/128x128.png", "docs/assets/readme-demo.png"]) {
       mkdirSync(dirname(join(root, f)), { recursive: true });
       cpSync(join(repo, f), join(root, f), { recursive: true });
     }
@@ -106,4 +106,12 @@ test("--check fails on a forbidden file, a #! file, a local server, allowed-tool
     assert.equal(run(root).status, 0);
     assert.equal(run(root, "--check").status, 0);
   });
+});
+
+test("the listing page shows a picture that ships with it, and says the app is needed", () => {
+  const base = join(repo, "tooling/plugin-directory");
+  const readme = readFileSync(join(base, "README.md"), "utf8");
+  const [, picture] = readme.match(/!\[[^\]]+\]\(([^)]+)\)/);
+  assert.deepEqual([...readFileSync(join(base, picture)).subarray(1, 4)], [...Buffer.from("PNG")]);
+  assert.match(readme, /You need the free Wenlan app/);
 });
