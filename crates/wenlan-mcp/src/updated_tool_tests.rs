@@ -1127,3 +1127,69 @@ async fn ux_chat_18_a_saved_or_removed_rule_names_the_tools_it_reached() {
 
     task.abort();
 }
+
+#[tokio::test]
+async fn ux_chat_22_only_the_key_on_a_card_opens_that_cards_page() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let mock = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/pages"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"id": "page_1", "write_outcome": "created"})),
+        )
+        .mount(&mock)
+        .await;
+    let opened = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let seen = opened.clone();
+    let (mut client, _, task) = McpTestClient::connect(
+        server(mock.uri()).opening_with(std::sync::Arc::new(move |url: &str| {
+            seen.lock().unwrap().push(url.to_owned());
+            Ok(())
+        })),
+        json!({"name": "claude-code", "version": "1.0"}),
+    )
+    .await;
+
+    let list = client.request("tools/list", json!({})).await;
+    let tool = list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "card_click")
+        .unwrap()
+        .clone();
+    assert_eq!(tool["_meta"]["ui"]["visibility"], json!(["app"]));
+
+    let saved = client
+        .call_tool("write_page", json!({"title": "Plan", "content": "Launch."}))
+        .await;
+    let result = &saved["result"];
+    let url = result["_meta"]["wenlan/updated"]["items"][0]["open_url"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(url, format!("{}/#/page/page_1", mock.uri()));
+    let key = result["_meta"]["wenlan/card-keys"][&url]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    // What the model reads never has the key.
+    assert!(!result["content"].to_string().contains(&key), "{result}");
+    assert!(result.get("structuredContent").is_none(), "{result}");
+    assert!(opened.lock().unwrap().is_empty(), "a card opens nothing");
+
+    for guess in ["", "page_1", url.as_str(), "https://example.com"] {
+        let refused = client.call_tool("card_click", json!({"key": guess})).await;
+        assert_eq!(refused["result"]["isError"], true, "{refused}");
+        // The card reads these words to know nobody said no.
+        let words = refused["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(UPDATED_CARD_HTML.contains(words), "{words}");
+    }
+    assert!(opened.lock().unwrap().is_empty());
+
+    let clicked = client.call_tool("card_click", json!({"key": key})).await;
+    assert_ne!(clicked["result"]["isError"], true, "{clicked}");
+    assert_eq!(*opened.lock().unwrap(), [url]);
+    task.abort();
+}
