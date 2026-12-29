@@ -98,7 +98,7 @@ describe("ImportFlow", () => {
     expect(queryByText(/Importing/)).toBeNull();
   });
 
-  it("says how many chats are in while an import runs", async () => {
+  it("UX-ADD-6 says how many chats are in while an import runs", async () => {
     (open as ReturnType<typeof vi.fn>).mockResolvedValue("/tmp/export.zip");
     let finish!: (result: unknown) => void;
     mockImportChatExport.mockReturnValue(new Promise((resolve) => { finish = resolve; }));

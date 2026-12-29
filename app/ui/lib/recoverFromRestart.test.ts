@@ -19,7 +19,7 @@ function library(ready = true) {
   return { state, client, probe, pages, end: () => { leave(); stop(); client.clear(); } };
 }
 
-it("reads what failed again once Wenlan is back, also when its library opens a little later", async () => {
+it("UX-SAVE-2 reads what failed again once Wenlan is back, also when its library opens a little later", async () => {
   const { state, client, pages, probe, end } = library();
   await vi.advanceTimersByTimeAsync(0);
   expect(pages.getCurrentResult().data).toEqual(["Oslo"]);

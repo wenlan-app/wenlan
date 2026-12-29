@@ -845,6 +845,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   page's history. When you and an AI tool changed different paragraphs, both
   changes stay without a question; the same paragraph still asks (proposed by
   an agent, 2026-12-29, not yet settled by the maintainer). Tests: `pageAutosave.test.ts`, `PageDetail.test.tsx`.
+- **UX-SAVE-2** `shipped` When Wenlan stops and is back, an open screen reads
+  again by itself what it could not load; nobody has to reload it. Proposed by
+  an agent (2026-12-29), not yet settled by the maintainer. Test
+  `UX-SAVE-2 reads what failed again once Wenlan is back, also when its library opens a little later`.
 - **UX-SAVE-3** `shipped` When a name typed in a page's title field is
   refused, it says why and keeps the cursor there, with what you typed;
   Escape puts the old name back. A name changed in the page's own first
@@ -2087,6 +2091,12 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `ux_find_11_a_merge_of_two_open_questions_stays_open`,
   `ux_find_11_open_points_from_older_versions_are_marked_once` and
   `ux_find_11_a_title_says_it_is_only_a_question`.
+- **UX-FIND-12** `shipped` An AI tool that asks for a page you are still
+  writing by its name is told that it exists and gets its first paragraph,
+  only where that tool may read; the page is never offered for other
+  questions. Proposed by an agent (2026-12-29), not yet settled by the
+  maintainer. Tests: `ux_find_12_an_ai_tool_finds_the_page_being_written_in_its_space_only`,
+  `an_everyday_question_names_no_page`.
 
 ## Activity
 
@@ -6376,7 +6386,7 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
   another one says only that it is importing.
   Proposed by an agent (2026-12-29), not yet settled by the maintainer. Tests
   `bulk_import_flushes_only_at_conversation_boundaries` and
-  `says how many chats are in while an import runs`.
+  `UX-ADD-6 says how many chats are in while an import runs`.
 
 ## Signing in to sync
 

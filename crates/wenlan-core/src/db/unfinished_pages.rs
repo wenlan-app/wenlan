@@ -216,7 +216,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_ai_tool_finds_the_page_being_written_in_its_space_only() {
+    async fn ux_find_12_an_ai_tool_finds_the_page_being_written_in_its_space_only() {
         let (db, _tmp) = test_db().await;
         db.create_space("work", None, false).await.unwrap();
         let draft = db
