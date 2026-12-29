@@ -10229,7 +10229,7 @@ async fn test_list_filtered_confirmed_false_excludes_archive_supersede_mode() {
 /// Three versions of one song list were offered for a yes, two of them
 /// already replaced.
 #[tokio::test]
-async fn a_note_a_newer_one_replaced_does_not_wait_for_a_yes() {
+async fn ux_mem_15_a_note_a_newer_one_replaced_does_not_wait_for_a_yes() {
     let (db, _dir) = test_db().await;
     let mut newer = make_memory_doc("songs_new", "Five songs.", "decision", "work", "a");
     newer.supersedes = Some("songs_old".into());

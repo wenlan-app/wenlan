@@ -48,7 +48,7 @@ async fn registered_selector_resolves_exact_space() {
 }
 
 #[tokio::test]
-async fn other_capitals_resolve_the_space() {
+async fn ux_space_4_other_capitals_resolve_the_space() {
     let (db, _dir) = test_db().await;
     db.create_space("Zeewind", None, false).await.unwrap();
 

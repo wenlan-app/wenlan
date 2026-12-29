@@ -138,7 +138,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_save_finds_the_space_whatever_its_capitals() {
+    async fn ux_space_4_a_save_finds_the_space_whatever_its_capitals() {
         let (db, _dir) = test_db().await;
         db.run_migrations(&NoopEmitter).await.unwrap();
         let choir = db.create_space("Zeewind", None, false).await.unwrap();
