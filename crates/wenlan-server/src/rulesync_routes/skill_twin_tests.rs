@@ -5,9 +5,11 @@
 use super::tests::{fixture_skill_renderer, Fixture};
 use crate::rulesync_registry as skills;
 use std::fs;
+use std::path::Path;
 use std::time::{Duration, SystemTime};
 use wenlan_types::rulesync_skill::{
-    SaveSkillResult, SavedSkillTool, SkillProposal, SkillReviewAction, SkillReviewRequest,
+    SaveSkillRequest, SaveSkillResult, SavedSkillScope, SavedSkillTool, SkillProposal,
+    SkillReviewAction, SkillReviewRequest,
 };
 
 const CLAUDE: &str = ".claude/skills/eli5/SKILL.md";
@@ -219,5 +221,325 @@ fn ux_skill_53_the_newest_copy_is_used_everywhere_with_undo() {
     assert!(skills::sent_edit_lines(&f.setup.data).unwrap().is_empty());
     let synced = f.sync_with("");
     assert!(synced.blocked.is_empty(), "{synced:?}");
+    assert!(pending(&f).is_empty(), "{:#?}", pending(&f));
+}
+
+/// The 2026-12-29 setup: Wenlan took eli5 in while the tools held different
+/// texts, and some copies were edited since. `edits` are the later texts.
+fn taken_in(edits: &[(&str, &str)]) -> Fixture {
+    let f = Fixture::new();
+    fs::create_dir_all(f.setup.home.join(".config/opencode")).unwrap();
+    f.write(".config/opencode/AGENTS.md", "Be brief.\n");
+    for (path, body) in [
+        (CLAUDE, "First body."),
+        (ANTIGRAVITY, "First body."),
+        (CODEX, "Older body."),
+        (OPENCODE, "Older body."),
+    ] {
+        fs::create_dir_all(f.setup.home.join(path).parent().unwrap()).unwrap();
+        f.write(path, &text(body));
+    }
+    f.adopt_from_plan();
+    f.sync_with("");
+    assert!(pending(&f).is_empty(), "{:#?}", pending(&f));
+    for (hours, (path, body)) in edits.iter().rev().enumerate() {
+        f.write(path, &text(body));
+        fs::File::options()
+            .write(true)
+            .open(f.setup.home.join(path))
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(60 * hours as u64))
+            .unwrap();
+    }
+    f.sync_with("");
+    f
+}
+
+const ANTIGRAVITY: &str = ".gemini/config/skills/eli5/SKILL.md";
+const OPENCODE: &str = ".config/opencode/skills/eli5/SKILL.md";
+const HOLDERS: [&str; 4] = [CLAUDE, ANTIGRAVITY, CODEX, OPENCODE];
+
+fn text(body: &str) -> String {
+    format!("---\nname: eli5\ndescription: Explain it simply\n---\n{body}\n")
+}
+
+/// Copies Wenlan took in that differ, edited apart since, are one card, and one
+/// yes puts the newest in every tool that holds the skill.
+#[test]
+fn ux_skill_53_copies_taken_in_that_differ_are_one_card_and_one_yes_settles_them() {
+    let f = taken_in(&[
+        (CODEX, "Middle body."),
+        (OPENCODE, "Another body."),
+        (CLAUDE, "Newer body."),
+    ]);
+    let [card] = pending(&f).try_into().unwrap();
+    assert_eq!(card.twin.unwrap().newer, SavedSkillTool::ClaudeCode);
+    assert!(!send(&f));
+    answer(&f, &card.id, SkillReviewAction::Accept);
+    for path in HOLDERS {
+        assert!(f.text(path).contains("Newer body"), "{path}");
+    }
+    let synced = f.sync_with("");
+    assert!(synced.blocked.is_empty(), "{synced:?}");
+    assert!(pending(&f).is_empty(), "{:#?}", pending(&f));
+}
+
+/// "Keep each tool's own" settles them too, until a copy changes again.
+#[test]
+fn ux_skill_53_copies_taken_in_can_each_stay_as_they_are() {
+    let f = taken_in(&[(CODEX, "Middle body."), (CLAUDE, "Newer body.")]);
+    let [card] = pending(&f).try_into().unwrap();
+    answer(&f, &card.id, SkillReviewAction::Dismiss);
+    f.sync_with("");
+    assert!(pending(&f).is_empty(), "{:#?}", pending(&f));
+    assert!(f.text(CODEX).contains("Middle body"));
+    assert!(f.text(ANTIGRAVITY).contains("First body"));
+    f.write(CLAUDE, &text("Newest body."));
+    f.sync_with("");
+    assert_eq!(pending(&f).len(), 1);
+}
+
+fn send(f: &Fixture) -> bool {
+    skills::send_tool_edits(&f.setup, fixture_skill_renderer)
+        .unwrap()
+        .answered
+}
+
+/// One tool's improvement goes to every other tool without a question, also
+/// where the older copies differ, closes the questions, and Undo gives each
+/// tool the very copy it had. The next improvement goes on the same way.
+#[test]
+fn ux_skill_53_one_tools_edit_goes_to_every_copy_taken_in_and_undo_is_exact() {
+    let f = taken_in(&[(CLAUDE, "Newer body.")]);
+    let old = HOLDERS.map(|path| f.text(path));
+    assert!(send(&f), "{:#?}", pending(&f));
+    assert!(pending(&f).is_empty(), "{:#?}", pending(&f));
+    assert!(HOLDERS
+        .iter()
+        .all(|path| f.text(path).contains("Newer body")));
+    // Synced again, nothing is asked and nothing changes.
+    f.sync_with("");
+    assert!(pending(&f).is_empty(), "{:#?}", pending(&f));
+
+    let [line] = skills::sent_edit_lines(&f.setup.data)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    assert_eq!(
+        (line.name.as_str(), line.tools.len()),
+        ("eli5", 3),
+        "{line:?}"
+    );
+    skills::undo_sent_edit(&f.setup, &line.id, fixture_skill_renderer).unwrap();
+    assert_eq!(HOLDERS.map(|path| f.text(path)), old);
+    f.sync_with("");
+    assert!(!send(&f) && pending(&f).is_empty(), "{:#?}", pending(&f));
+    assert_eq!(HOLDERS.map(|path| f.text(path)), old);
+}
+
+/// Once every tool has the same text, an improvement in any of them goes on.
+#[test]
+fn ux_skill_53_a_second_edit_of_copies_taken_in_goes_on_too() {
+    let f = taken_in(&[(CLAUDE, "Newer body.")]);
+    assert!(send(&f));
+    f.write(CODEX, &text("Newest body."));
+    f.sync_with("");
+    assert!(send(&f), "{:#?}", pending(&f));
+    assert!(HOLDERS
+        .iter()
+        .all(|path| f.text(path).contains("Newest body")));
+    assert!(pending(&f).is_empty());
+}
+
+/// Taken in alike from two tools, older copies nobody took in in two others,
+/// then improved in Claude Code.
+fn older_copies_never_taken_in() -> Fixture {
+    let f = Fixture::new();
+    fs::create_dir_all(f.setup.home.join(".config/opencode")).unwrap();
+    f.write(".config/opencode/AGENTS.md", "Be brief.\n");
+    for path in [CLAUDE, ANTIGRAVITY] {
+        f.write(path, &text("First body."));
+    }
+    f.adopt_from_plan();
+    f.sync_with("");
+    for path in [CODEX, OPENCODE] {
+        f.write(path, &text("Older body."));
+        fs::File::options()
+            .write(true)
+            .open(f.setup.home.join(path))
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(3600))
+            .unwrap();
+    }
+    f.write(CLAUDE, &text("Newer body."));
+    f.sync_with("");
+    f
+}
+
+/// Qi-Xuan's eli5: taken in alike from two tools, older copies nobody took in
+/// in others, then improved in one. It goes to all of them and no question is left.
+#[test]
+fn ux_skill_53_an_edit_also_replaces_older_copies_never_taken_in() {
+    let f = older_copies_never_taken_in();
+    let old = HOLDERS.map(|path| f.text(path));
+    assert!(send(&f), "{:#?}", pending(&f));
+    assert!(pending(&f).is_empty(), "{:#?}", pending(&f));
+    assert!(HOLDERS
+        .iter()
+        .all(|path| f.text(path).contains("Newer body")));
+    let line = skills::sent_edit_lines(&f.setup.data).unwrap().remove(0);
+    skills::undo_sent_edit(&f.setup, &line.id, fixture_skill_renderer).unwrap();
+    assert_eq!(HOLDERS.map(|path| f.text(path)), old);
+}
+
+/// A skill two tools share, changed differently in both, is one question
+/// too, and the yes leaves one skill both share.
+#[test]
+fn ux_skill_53_two_different_edits_of_a_shared_skill_are_one_question() {
+    let f = Fixture::new();
+    for path in [CLAUDE, CODEX] {
+        f.write(path, &text("First body."));
+    }
+    f.adopt_from_plan();
+    f.sync_with("");
+    f.write(CODEX, &text("Codex body."));
+    f.write(CLAUDE, &text("Claude body."));
+    f.sync_with("");
+    assert!(!send(&f));
+    let [card] = pending(&f).try_into().unwrap();
+    assert!(card.twin.is_some(), "{card:?}");
+    answer(&f, &card.id, SkillReviewAction::Accept);
+    assert!(pending(&f).is_empty(), "{:#?}", pending(&f));
+    assert_eq!(f.text(CLAUDE), f.text(CODEX));
+}
+
+/// Two tools changed it differently: one question, and nothing is written.
+#[test]
+fn ux_skill_53_two_different_edits_of_copies_taken_in_ask() {
+    let f = taken_in(&[(CLAUDE, "Newer body."), (CODEX, "Another body.")]);
+    assert!(!send(&f));
+    assert_eq!(pending(&f).len(), 1, "{:#?}", pending(&f));
+    assert!(f.text(OPENCODE).contains("Older body") && f.text(CODEX).contains("Another body"));
+}
+
+/// After "Keep each tool's own", an edit asks instead of going on by itself.
+#[test]
+fn ux_skill_53_after_keeping_each_tools_own_an_edit_asks() {
+    let f = taken_in(&[(CLAUDE, "Newer body."), (CODEX, "Another body.")]);
+    let [card] = pending(&f).try_into().unwrap();
+    answer(&f, &card.id, SkillReviewAction::Dismiss);
+    f.write(OPENCODE, &text("Third body."));
+    f.sync_with("");
+    assert!(!send(&f));
+    assert!(f.text(CLAUDE).contains("Newer body"));
+}
+
+/// Keeping each tool's own settles an edit not sent yet too: no card comes
+/// back for the older copies, and a later edit asks.
+#[test]
+fn ux_skill_53_keeping_before_an_edit_is_sent_leaves_no_card() {
+    let f = older_copies_never_taken_in();
+    let [card] = pending(&f).try_into().unwrap();
+    answer(&f, &card.id, SkillReviewAction::Dismiss);
+    f.sync_with("");
+    assert!(pending(&f).is_empty(), "{:#?}", pending(&f));
+    f.write(CLAUDE, &text("Newest body."));
+    f.sync_with("");
+    assert!(!send(&f));
+    assert_eq!(pending(&f).len(), 1);
+}
+
+/// A tool's copy the person left as it is stays out of the update.
+#[test]
+fn ux_skill_53_a_copy_left_out_before_is_not_replaced() {
+    let f = taken_in(&[(CODEX, "Middle body.")]);
+    let folder = Path::new(CODEX).parent().unwrap();
+    skills::leave_out_for_test(&f.setup, folder, SavedSkillTool::Codex).unwrap();
+    f.write(CLAUDE, &text("Newer body."));
+    f.sync_with("");
+    assert!(send(&f), "{:#?}", pending(&f));
+    assert!(f.text(CODEX).contains("Middle body"));
+    assert!(f.text(OPENCODE).contains("Newer body"));
+    // The next improvement goes on too, still not to Codex.
+    f.write(CLAUDE, &text("Newest body."));
+    f.sync_with("");
+    assert!(send(&f), "{:#?}", pending(&f));
+    assert!(f.text(CODEX).contains("Middle body"));
+    assert!(f.text(OPENCODE).contains("Newest body"));
+}
+
+/// Undo puts back the very bytes, a header wrapped its own way included, and
+/// the next sync leaves them.
+#[test]
+fn ux_skill_53_undo_keeps_a_header_wrapped_its_own_way() {
+    let f = taken_in(&[]);
+    let wrapped = "---\nname: eli5\ndescription: >-\n  Explain it simply\n---\nOlder body.\n";
+    f.write(CODEX, wrapped);
+    f.sync_with("");
+    assert!(!send(&f) && pending(&f).is_empty(), "{:#?}", pending(&f));
+    f.write(CLAUDE, &text("Newer body."));
+    f.sync_with("");
+    let relaid = |renderer: &str, skills: &crate::rulesync_routes::SkillPackages| {
+        let mut out = fixture_skill_renderer(renderer, skills)?;
+        for bytes in out.values_mut() {
+            let text = String::from_utf8(bytes.clone()).unwrap();
+            *bytes = text
+                .replace(
+                    "description: >-\n  Explain it simply",
+                    "description: Explain it simply",
+                )
+                .into_bytes();
+        }
+        Ok(out)
+    };
+    assert!(skills::send_tool_edits(&f.setup, relaid).unwrap().answered);
+    assert!(f.text(CODEX).contains("Newer body"));
+    let line = skills::sent_edit_lines(&f.setup.data).unwrap().remove(0);
+    skills::undo_sent_edit(&f.setup, &line.id, relaid).unwrap();
+    assert_eq!(f.text(CODEX), wrapped);
+    f.sync_with("");
+    assert_eq!(f.text(CODEX), wrapped);
+}
+
+/// An AI tool's own version waits: two different changes, so the person picks.
+#[test]
+fn ux_skill_53_an_edit_is_not_sent_past_a_waiting_suggestion() {
+    let f = taken_in(&[]);
+    let suggestion = SaveSkillRequest {
+        name: "eli5".into(),
+        description: "Explain it simply".into(),
+        body: "An AI tool's body.\n".into(),
+        files: Vec::new(),
+        scope: SavedSkillScope::Shared,
+    };
+    skills::propose_for_test(&f.setup, "cursor", &suggestion).unwrap();
+    // A card once refused stays refused for the process: a text of its own.
+    f.write(CLAUDE, &text("Newer body beside a suggestion."));
+    f.sync_with("");
+    assert!(!send(&f));
+    assert!(f.text(OPENCODE).contains("Older body"));
+}
+
+/// A file only one copy has would stay behind and ask for ever.
+#[test]
+fn ux_skill_53_a_copy_with_a_file_of_its_own_keeps_its_card() {
+    let f = taken_in(&[]);
+    f.write(".agents/skills/eli5/notes.md", "Only here.\n");
+    f.write(CLAUDE, &text("Newer body."));
+    f.sync_with("");
+    assert!(pending(&f).iter().all(|card| card.twin.is_none()));
+    assert!(f.text(CODEX).contains("Older body"));
+}
+
+/// The person made every copy the same by hand: nothing is left to ask.
+#[test]
+fn ux_skill_53_copies_taken_in_that_now_read_the_same_ask_nothing() {
+    let f = taken_in(&[(CODEX, "Middle body."), (CLAUDE, "Newer body.")]);
+    for path in HOLDERS {
+        f.write(path, &text("Newer body."));
+    }
+    f.sync_with("");
+    skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap();
+    f.sync_with("");
     assert!(pending(&f).is_empty(), "{:#?}", pending(&f));
 }

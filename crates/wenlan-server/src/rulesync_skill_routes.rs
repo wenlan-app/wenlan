@@ -66,6 +66,7 @@ pub(crate) use sent::{
     flow_agent_save, is_sent_edit, may_send_edit, send_tool_edits, send_tool_edits_left_for,
     sent_edit_lines, undo_sent_edit,
 };
+pub(crate) use twin::TakenIn;
 
 pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<SharedState> {
     router
@@ -2513,7 +2514,14 @@ impl SkillState<Vec<u8>> {
                 folder, snapshot, ..
             } = &draft.source
             {
-                self.ignored.insert(folder.clone(), fingerprint(snapshot)?);
+                // Keeping each tool's own is remembered for the copies together.
+                if !draft
+                    .twin
+                    .as_ref()
+                    .is_some_and(|twin| twin.asks || twin.one_edit)
+                {
+                    self.ignored.insert(folder.clone(), fingerprint(snapshot)?);
+                }
             }
             // The same change in the other tools is left out with it.
             for copy in &draft.same {
@@ -2522,6 +2530,7 @@ impl SkillState<Vec<u8>> {
             // Keeping each tool's own: it asks again only if a copy changes.
             if let Some(twin) = &draft.twin {
                 self.kept_twins.insert(twin.key.clone());
+                self.kept_twins.insert(twin::keeps_own_key(&name)?);
             }
             if let (Candidate::Delivery, SavedSkillScope::Tool { tool }) =
                 (&draft.source, draft.scope)
@@ -2610,6 +2619,7 @@ impl SkillState<Vec<u8>> {
                 }
                 if let (Some(twin), None) = (&draft.twin, interrupted) {
                     // The person chose to replace these copies with the newer one.
+                    self.kept_twins.remove(&twin::keeps_own_key(&name)?);
                     for (copy_folder, copy) in twin::unchanged_copies(home, twin)? {
                         self.ignored.remove(&copy_folder);
                         self.released.remove(&copy_folder);
@@ -2673,7 +2683,24 @@ impl SkillState<Vec<u8>> {
                 );
             }
         }
-        self.keep(&name, scope, files, modes);
+        // Two tools changed a skill every tool is given: the newer copy is
+        // the one text again, for the tools already asked about it.
+        let shared_again = self
+            .proposals
+            .get(&id)
+            .is_some_and(|draft| draft.twin.is_some())
+            .then(|| self.kept.get(&name))
+            .flatten()
+            .filter(|skill| skill.shared.is_some())
+            .map(|skill| skill.shared_reviewed.clone());
+        if let Some(asked) = shared_again {
+            self.keep(&name, SavedSkillScope::Shared, files, modes);
+            if let Some(skill) = self.kept.get_mut(&name) {
+                skill.shared_reviewed = asked;
+            }
+        } else {
+            self.keep(&name, scope, files, modes);
+        }
         if let (Some(folder), Some(skill)) = (written_in, self.kept.get_mut(&name)) {
             skill.written_in = Some(folder);
         }
@@ -2933,6 +2960,20 @@ fn map_skill_state<From, To>(
                 after_modes: sent.after_modes,
                 at: sent.at,
                 twin: sent.twin,
+                own: sent
+                    .own
+                    .into_iter()
+                    .map(|(tool, own)| {
+                        Ok((
+                            tool,
+                            sent::OwnText {
+                                folder: own.folder,
+                                files: map_skill_files(own.files, map)?,
+                                modes: own.modes,
+                            },
+                        ))
+                    })
+                    .collect::<Result<_>>()?,
             })
         })
         .collect::<Result<_>>()?;
@@ -3306,6 +3347,19 @@ pub(crate) fn ignore_for_test(setup: &Setup, folder: &Path) -> Result<()> {
         .state
         .ignored
         .insert(folder.to_owned(), "left out by the person".into());
+    store.save()?;
+    Ok(())
+}
+
+/// Leave this folder's copy out as it now is, the way "Leave it out" on a
+/// card of its own does, for tests.
+#[cfg(test)]
+pub(crate) fn leave_out_for_test(setup: &Setup, folder: &Path, tool: SavedSkillTool) -> Result<()> {
+    let _lock = setup.lock()?;
+    let current = SkillHome::open(&setup.home)?.package(folder, tool)?;
+    let mut store = SkillStore::open(&setup.data)?;
+    let read = fingerprint(&current.context("no copy there")?)?;
+    store.state.ignored.insert(folder.to_owned(), read);
     store.save()?;
     Ok(())
 }
@@ -4018,10 +4072,12 @@ pub(crate) fn collect_tool_proposals(
         enrolled,
         &BTreeSet::new(),
         Some(&BTreeMap::new()),
+        &TakenIn::default(),
     )
 }
 
 /// `held` is the skills Wenlan holds from an author or took in, by name.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn collect_tool_proposals_beside(
     home: &Path,
     data: &Path,
@@ -4031,6 +4087,7 @@ pub(crate) fn collect_tool_proposals_beside(
     // Tool folders no saved skill's delivery is asked for.
     no_delivery: &BTreeSet<PathBuf>,
     held: Option<&BTreeMap<String, SkillFiles>>,
+    taken_in: &TakenIn,
 ) -> Result<ToolProposals> {
     // What the registry holds, by name. `None` when it could not be read:
     // then no folder counts as taken in already, and none stays quiet.
@@ -4310,6 +4367,17 @@ pub(crate) fn collect_tool_proposals_beside(
         }
     }
     let held_names: BTreeSet<String> = held.keys().cloned().collect();
+    if registry_read {
+        twin::settle_taken_in(
+            &mut store.state,
+            &home_path,
+            managed,
+            taken_in,
+            &held_names,
+            &mut blocked,
+            &mut covered,
+        )?;
+    }
     store
         .state
         .fold_same_tool_changes(&held_names, &mut covered)?;
@@ -4715,6 +4783,7 @@ mod tests {
                 &BTreeSet::new(),
                 &BTreeSet::new(),
                 held,
+                &TakenIn::default(),
             )
             .unwrap()
             .blocked

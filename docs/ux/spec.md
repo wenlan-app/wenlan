@@ -5865,7 +5865,32 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   same way in the Claude Code and Codex skills folders"), and its answer
   covers each of those copies. A plain edit of that kind (text only, nothing
   that runs) asks nothing: it goes to the other tools that hold the skill by
-  itself, with Undo. When every tool that holds the skill already has the
+  itself, with Undo. A skill Wenlan
+  holds no shared text for (it was taken in from tools whose copies did not read the
+  same, another tool has an older copy it never took in, or the newest was used in each
+  tool that had it) follows the same rule: when it
+  was changed in one tool, that text goes to every other tool that holds the skill
+  without a question, also where the older copies differ from each other, and it is told
+  once with Undo, which gives each tool its own old copy back exactly, a header wrapped its own way included. It asks only when
+  two tools changed it differently: one card with both wordings, and one yes puts the
+  newer in every tool that holds it. After "Keep each tool's own" it asks, and so does an edit made while an
+  AI tool's own suggestion for that skill waits. A copy with a file the others lack keeps
+  its own card. A copy the
+  person left as it is stays out, and a skill that follows an author or can run
+  something keeps its own cards. Questions already waiting for the separate copies close
+  by themselves when the newer text arrives. It is never a card for each tool, and never
+  a yes that another tool's copy refuses (Qi-Xuan's eli5, 2026-12-29: seven cards, none
+  of which could be answered; the rule is Qi-Xuan's "Sure", 2026-12-29 05:10Z). When the person has made every copy the same, nothing is asked. Tests
+  `ux_skill_53_copies_taken_in_that_differ_are_one_card_and_one_yes_settles_them`,
+  `ux_skill_53_copies_taken_in_can_each_stay_as_they_are`,
+  `ux_skill_53_one_tools_edit_goes_to_every_copy_taken_in_and_undo_is_exact`,
+  `ux_skill_53_two_different_edits_of_copies_taken_in_ask`,
+  `ux_skill_53_an_edit_also_replaces_older_copies_never_taken_in`,
+  `ux_skill_53_two_different_edits_of_a_shared_skill_are_one_question`,
+  `ux_skill_53_undo_keeps_a_header_wrapped_its_own_way`,
+  `ux_skill_53_an_edit_is_not_sent_past_a_waiting_suggestion`,
+  `ux_skill_53_a_copy_left_out_before_is_not_replaced` and
+  `ux_skill_53_copies_taken_in_that_now_read_the_same_ask_nothing`. When every tool that holds the skill already has the
   edit, so only Wenlan's own copy is behind, Wenlan takes it with nothing to
   send or list. The card for copies in several tools
   counts every tool that holds the skill, copies that read the same included
