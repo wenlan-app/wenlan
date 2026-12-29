@@ -705,7 +705,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   When an AI tool has seen the short facts that wait and left them, they start no
   other run until a new or changed fact or page comes, so nobody pays each night
   for the same answer; asked for, the list still shows them. Automatic Steep
-  leaves such a fact to the AI tool. Tests
+  leaves such a fact to the AI tool. Proposed by the agents, not yet confirmed
+  by Qi-Xuan. Tests
   `ux_hand_15_one_short_item_joins_its_page_but_makes_none` and
   `ux_hand_15_short_items_a_run_left_start_no_run_until_something_is_new`.
 
