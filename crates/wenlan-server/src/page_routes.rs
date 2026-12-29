@@ -940,10 +940,15 @@ pub(crate) async fn archive_folder_page(
     root: &std::path::Path,
     headers: &HeaderMap,
     id: &str,
+    said_yes: bool,
 ) -> Result<bool, ServerError> {
     let _rules = crate::skill_grow::RulesPageWrite::begin(state, Some(id)).await;
     let agent = extract_agent_name(headers, None);
-    let remover = page_remover(headers, &agent);
+    let remover = if said_yes {
+        wenlan_core::post_write::PageRemover::Person
+    } else {
+        page_remover(headers, &agent)
+    };
     let actor = remover_actor(&remover);
     let session = crate::session_routes::extract_session_ref(headers);
     let root = root.to_path_buf();

@@ -728,6 +728,7 @@ impl WenlanMcpServer {
                 let request = DeleteKnowledgeFolderRequest {
                     path: path.clone(),
                     archive_pages: false,
+                    yes: None,
                 };
                 match client.post("/api/knowledge/folders/delete", &request).await {
                     Err(WenlanError::Api { status: 409, .. }) => {

@@ -3204,14 +3204,17 @@ async fn ux_chat_35_archiving_a_folders_pages_is_asked_in_the_box() {
             .and(path("/api/knowledge/folders/delete"))
             .and(body_partial_json(json!({"archive_pages": false})))
             .respond_with(ResponseTemplate::new(409).set_body_json(json!({
-                "code": "folder_has_pages", "pages": 2,
-                "error": "“Work/Trips” holds pages (2). Deleting it moves them to Archived pages."
+                "code": "folder_has_persons_pages",
+                "error": "“Work/Trips” holds pages with the person's own writing or locked for their review (1 of 2), so only they can delete it."
             })))
             .mount(&daemon)
             .await;
         Mock::given(method("POST"))
             .and(path("/api/knowledge/folders/delete"))
-            .and(body_partial_json(json!({"archive_pages": true})))
+            .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
+            .and(body_partial_json(json!({
+                "archive_pages": true, "yes": {"source": "host_prompt", "shown_pages": 2}
+            })))
             .respond_with(
                 ResponseTemplate::new(200)
                     .set_body_json(json!({"path": "Work/Trips", "archived_pages": 2})),
@@ -3228,12 +3231,13 @@ async fn ux_chat_35_archiving_a_folders_pages_is_asked_in_the_box() {
         let reply = client
             .request_answering(
                 "tools/call",
-                json!({"name": "delete_folder", "arguments": {"path": "Work/Trips", "archive_pages": true}}),
+                json!({"name": "delete_folder", "arguments": {"path": "Work/Trips"}}),
                 |request| {
                     let shown = request["params"]["message"].as_str().unwrap();
                     assert!(
                         shown.starts_with("Delete the folder “Work/Trips”?")
-                            && shown.contains("The 2 pages in it"),
+                            && shown.contains("The 2 pages in it")
+                            && shown.contains("your own writing"),
                         "{shown}"
                     );
                     Some(answered(answer))
@@ -3242,6 +3246,10 @@ async fn ux_chat_35_archiving_a_folders_pages_is_asked_in_the_box() {
             .await;
         let said = text_of(&reply);
         assert_eq!(said.contains("the folder stays"), sent == 0, "{said}");
+        assert_eq!(said.contains("The person said yes"), sent == 1, "{said}");
+        // Claude Code and Codex hand the model only this part.
+        let told = reply["result"]["structuredContent"]["told"].as_str();
+        assert_eq!(told.is_some(), sent == 1, "{reply}");
         daemon.verify().await;
     }
 }
@@ -3303,8 +3311,7 @@ async fn ux_chat_35_a_tool_held_to_one_space_asks_too() {
 }
 
 /// Nothing is deleted, and nobody is asked, when the page can't be read or the
-/// daemon would keep the folder; a folder that got another page during the
-/// question stays too.
+/// daemon would keep the folder.
 #[tokio::test]
 async fn ux_chat_35_what_cannot_be_deleted_as_asked_stays() {
     let daemon = MockServer::start().await;
@@ -3334,23 +3341,8 @@ async fn ux_chat_35_what_cannot_be_deleted_as_asked_stays() {
     };
     folder_says(
         "Mine",
-        "folder_has_persons_pages",
-        "“Mine” holds pages with the person's own writing (1).",
-    )
-    .mount(&daemon)
-    .await;
-    folder_says(
-        "Trips",
-        "folder_has_pages",
-        "“Trips” holds pages (2). Ask the person.",
-    )
-    .up_to_n_times(1)
-    .mount(&daemon)
-    .await;
-    folder_says(
-        "Trips",
-        "folder_has_pages",
-        "“Trips” holds pages (3). Ask the person.",
+        "folder_is_section",
+        "“Mine” is read as rules, so it stays.",
     )
     .mount(&daemon)
     .await;
@@ -3369,12 +3361,7 @@ async fn ux_chat_35_what_cannot_be_deleted_as_asked_stays() {
         (
             json!({"name": "delete_folder", "arguments": {"path": "Mine", "archive_pages": true}}),
             0,
-            "own writing",
-        ),
-        (
-            json!({"name": "delete_folder", "arguments": {"path": "Trips", "archive_pages": true}}),
-            1,
-            "The folder changed",
+            "it stays",
         ),
     ] {
         let mut boxes = 0;

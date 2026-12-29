@@ -2457,7 +2457,7 @@ pub struct DeleteFolderParams {
     #[schemars(description = "The folder's current path, as list_folders shows it.")]
     pub path: String,
     #[schemars(
-        description = "Leave out on the first call. True only after the person agreed that the folder's pages move to Archived pages."
+        description = "Leave out on the first call: Wenlan asks the person where it can. Else true only after they agreed that the folder's pages move to Archived pages."
     )]
     #[serde(default)]
     pub archive_pages: bool,
@@ -3602,10 +3602,17 @@ fn page_removal_refused_result(error: &WenlanError) -> Option<CallToolResult> {
     Some(CallToolResult::error(vec![ContentBlock::text(text)]))
 }
 
-/// How many pages keep the daemon from deleting a folder, when only they do.
+/// How many pages are in a folder the daemon kept only because of them. A yes
+/// covers the person's own as well.
 fn pages_in_the_way(refused: &CallToolResult) -> Option<usize> {
-    let text = refused.content.first()?.as_text()?;
-    let (_, count) = text.text.split_once("” holds pages (")?;
+    let text = &refused.content.first()?.as_text()?.text;
+    let count = match text.split_once("” holds pages (") {
+        Some((_, count)) => count,
+        None => {
+            let (_, own) = text.split_once("” holds pages with the person's own writing")?;
+            own.split_once(" of ")?.1
+        }
+    };
     count.split_once(')')?.0.parse().ok()
 }
 
@@ -8359,18 +8366,18 @@ impl WenlanMcpServer {
     async fn delete_folder_asking(
         &self,
         peer: &Peer<RoleServer>,
-        params: DeleteFolderParams,
+        mut params: DeleteFolderParams,
     ) -> Result<CallToolResult, McpError> {
-        if !params.archive_pages || !self.host_prompt_reaches_the_person(peer) {
+        if !self.can_ask_about_memories(peer) {
             return self.delete_folder_impl(params).await;
         }
         // Without leave to archive, the daemon deletes only an empty folder,
         // and says how many pages stop it.
-        let without = || DeleteFolderParams {
+        let without = DeleteFolderParams {
             path: params.path.clone(),
             archive_pages: false,
         };
-        let first = self.delete_folder_impl(without()).await?;
+        let first = self.delete_folder_impl(without).await?;
         let Some(pages) = pages_in_the_way(&first) else {
             return Ok(first);
         };
@@ -8381,8 +8388,9 @@ impl WenlanMcpServer {
             1 => "The 1 page in it goes to Archived pages. You can restore it.".to_string(),
             n => format!("The {n} pages in it go to Archived pages. You can restore them."),
         };
+        let theirs = "Some may hold your own writing. People you share them with lose them.";
         let question = (!ai_memory_tool::cannot_be_quoted(path))
-            .then(|| form.lay_out(&[&asks, &what], "deletes it"))
+            .then(|| form.lay_out(&[&asks, &what, theirs], "deletes it"))
             .flatten();
         let answer = match question {
             Some(question) => form.ask(peer, question).await,
@@ -8398,19 +8406,29 @@ impl WenlanMcpServer {
             }
             None => return Ok(not_asked_to_delete("folder")),
         }
-        let now = self.delete_folder_impl(without()).await?;
-        match pages_in_the_way(&now) {
-            Some(still) if still == pages => self.delete_folder_impl(params).await,
-            Some(_) => Ok(CallToolResult::error(vec![ContentBlock::text(
-                "The folder changed while the person was asked. Nothing was deleted; ask again.",
-            )])),
-            None => Ok(now),
+        let yes = wenlan_types::requests::DeleteFolderYes {
+            source: wenlan_types::personal_rules::AiToolAnswerSource::HostPrompt,
+            shown_pages: pages,
+        };
+        params.archive_pages = true;
+        let mut deleted = self.delete_folder_with(params, Some(yes)).await?;
+        if deleted.is_error != Some(true) {
+            tell_the_answer(&mut deleted, rule_answer_tool::SAID_YES, false);
         }
+        Ok(deleted)
     }
 
     pub async fn delete_folder_impl(
         &self,
         params: DeleteFolderParams,
+    ) -> Result<CallToolResult, McpError> {
+        self.delete_folder_with(params, None).await
+    }
+
+    async fn delete_folder_with(
+        &self,
+        params: DeleteFolderParams,
+        yes: Option<wenlan_types::requests::DeleteFolderYes>,
     ) -> Result<CallToolResult, McpError> {
         if self.transport == TransportMode::Http {
             return Ok(CallToolResult::error(vec![ContentBlock::text(
@@ -8420,12 +8438,19 @@ impl WenlanMcpServer {
         let request = wenlan_types::requests::DeleteKnowledgeFolderRequest {
             path: params.path,
             archive_pages: params.archive_pages,
+            yes,
         };
-        let response: wenlan_types::responses::DeleteKnowledgeFolderResponse = match self
-            .client
-            .post("/api/knowledge/folders/delete", &request)
-            .await
-        {
+        let (name, value) = crate::plan_answer::AI_TOOL_MARKER;
+        let path = "/api/knowledge/folders/delete";
+        let sent = match &request.yes {
+            Some(_) => {
+                self.client
+                    .post_with_header(path, &request, name, value)
+                    .await
+            }
+            None => self.client.post(path, &request).await,
+        };
+        let response: wenlan_types::responses::DeleteKnowledgeFolderResponse = match sent {
             Ok(response) => response,
             // The daemon's sentence already says why and what to do instead.
             Err(WenlanError::Api {
@@ -10608,7 +10633,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Delete a page folder, only when the person asks. One with pages is refused with their number: ask, then pass archive_pages. Local stdio only.",
+        description = "Delete a page folder, only when the person asks. Wenlan asks them about its pages where it can; else it says their number: ask, then pass archive_pages. Local stdio only.",
         annotations(
             title = "Delete folder",
             read_only_hint = false,

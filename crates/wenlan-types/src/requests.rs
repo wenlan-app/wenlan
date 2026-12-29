@@ -1632,6 +1632,17 @@ pub struct DeleteKnowledgeFolderRequest {
     pub path: String,
     #[serde(default)]
     pub archive_pages: bool,
+    /// The person's yes in their AI tool's box: the folder may go with pages
+    /// they wrote in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub yes: Option<DeleteFolderYes>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeleteFolderYes {
+    pub source: crate::personal_rules::AiToolAnswerSource,
+    /// How many pages the box said would go.
+    pub shown_pages: usize,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MovePageRequest {
