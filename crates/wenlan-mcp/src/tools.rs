@@ -8339,8 +8339,16 @@ impl WenlanMcpServer {
 
     pub async fn get_page_revisions_impl(&self, page_id: &str) -> Result<CallToolResult, McpError> {
         let path = format!("/api/pages/{}/revisions", page_id);
-        let resp: ListPageRevisionsResponse =
+        let mut resp: ListPageRevisionsResponse =
             try_call!(self.client.get(&path), "get_page_revisions");
+        // What a version took off the page is page text, which this tool does
+        // not give: its source may be deleted, or in another Space.
+        for entry in &mut resp.entries {
+            entry.left_out.clear();
+        }
+        for item in &mut resp.history {
+            item.left_out.clear();
+        }
         let pretty = serde_json::to_string_pretty(&resp)
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         Ok(CallToolResult::success(vec![ContentBlock::text(format!(

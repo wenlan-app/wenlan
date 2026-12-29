@@ -196,7 +196,10 @@ async fn ux_ask_8_an_update_may_not_leave_out_a_sentence() {
     .await
     .unwrap_err()
     .to_string();
-    assert!(said.contains("\"shorter\" is not a reason"), "{said}");
+    assert!(
+        said.contains("1 sentence(s) of the page are gone"),
+        "{said}"
+    );
     let done = commit_saying(
         &db,
         &token,

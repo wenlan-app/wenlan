@@ -66,12 +66,12 @@ Commit with `steep(action="commit", token=..., content=..., left_out=[...])`.
 `left_out` names each sentence you take off the page or replace with a new one,
 as the page has it, and `why`: `no_longer_true`, `said_elsewhere`, `repeated` or
 `source_gone`. A sentence that stays with a word changed isn't one of them.
-A refusal for citations, and one for sentences left out unsaid, may each be fixed
-and retried once with the same token; otherwise release it. On a version conflict, reclaim once and redo the judgment. A `review_card`
-result means the saved page did not change; report it as pending. `warnings`
-names any sentence of the person's that the page kept. Report what the answer
-says was saved; don't read the page again. Do not bypass a review lock or the
-background job's claim.
+A refusal for citations, and one for sentences left out unsaid, may each be
+fixed and retried once with the same token; otherwise release it. On a version
+conflict, reclaim once and redo the judgment. A `review_card` result means the
+saved page did not change; report it as pending. `warnings` names any sentence
+of the person's that the page kept. Report what the answer says was saved; don't
+read the page again. Do not bypass a review lock or the background job's claim.
 
 If this run rewrote a page, call `steep(action="list", space=...)` once at its
 end: a page that builds on a rewritten one may now wait too. Handle it within

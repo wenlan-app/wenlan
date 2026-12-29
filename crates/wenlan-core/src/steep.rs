@@ -1599,9 +1599,6 @@ async fn judge(
     })
 }
 
-/// Sentences named when a rewrite leaves some out.
-const LEFT_OUT_SHOWN: usize = 50;
-
 /// The sentences a rewrite takes off the page without saying why (UX-ASK-8):
 /// an update changes what the news is about, and what it does not mention
 /// stays. A sentence is still there when the new text has it anywhere, as it
@@ -1634,8 +1631,14 @@ async fn sentences_left_out(
     let sentences = crate::sentences::page_sentences(db, &page.id).await?;
     let source_gone = snapshot.stale_reason == "source_removed";
     let norm = crate::authorship::normalize_sentence;
-    let mut said: Vec<&SteepLeftOut> = said.iter().collect();
-    for text in left_out {
+    // A reason that is none counts as not given.
+    let said: Vec<(&str, &str)> = said
+        .iter()
+        .filter(|one| STEEP_LEFT_OUT_REASONS.contains(&one.why.as_str()))
+        .map(|one| (one.sentence.as_str(), one.why.as_str()))
+        .collect();
+    let reasons = crate::authorship::reasons_for(&left_out, &said, &page.content);
+    for (text, why) in left_out.into_iter().zip(reasons) {
         let known = sentences
             .sentences
             .iter()
@@ -1643,11 +1646,10 @@ async fn sentences_left_out(
         if known.is_some_and(|sentence| sentence.protected) {
             continue;
         }
-        let same = |one: &&SteepLeftOut| crate::authorship::same_sentence(&one.sentence, &text);
-        if let Some(at) = said.iter().position(same) {
+        if let Some(why) = why {
             explained.push(SteepLeftOut {
-                why: said.remove(at).why.clone(),
                 sentence: text,
+                why,
             });
             continue;
         }
@@ -1659,10 +1661,14 @@ async fn sentences_left_out(
                 .citations
                 .iter()
                 .any(|cite| !cite.locator.is_empty())
-                && !sentence
-                    .citations
-                    .iter()
-                    .any(|cite| snapshot.sources.iter().any(|(id, _)| *id == cite.locator))
+                && !sentence.citations.iter().any(|cite| {
+                    let text = snapshot.sources.iter().any(|(id, _)| *id == cite.locator);
+                    // A linked file or web page has no text here, and stays.
+                    text || snapshot
+                        .attached_links
+                        .iter()
+                        .any(|(id, kind)| *id == cite.locator && kind != "memory")
+                })
         });
         if !(source_gone && cited_only_what_is_gone) {
             silent.push(text);
@@ -2037,17 +2043,6 @@ pub async fn commit_saying(
             stats.summary()
         )));
     }
-    if let Some(one) = left_out
-        .iter()
-        .find(|one| !STEEP_LEFT_OUT_REASONS.contains(&one.why.as_str()))
-    {
-        return Err(SteepError::Invalid(format!(
-            "the rewrite was not saved: \"{}\" is not a reason. For each sentence in left_out, \
-             why is one of {}; then commit again with the same token",
-            one.why,
-            STEEP_LEFT_OUT_REASONS.join(", ")
-        )));
-    }
     let (silent, left_out) = match &page {
         Some(page) => sentences_left_out(db, page, &body, &snapshot, left_out).await?,
         None => Default::default(),
@@ -2055,7 +2050,6 @@ pub async fn commit_saying(
     if !silent.is_empty() {
         let shown: Vec<String> = silent
             .iter()
-            .take(LEFT_OUT_SHOWN)
             // The numbers may be another claim's: a removed source shifts them.
             .map(|sentence| format!("- {}", automatic::drop_markers(sentence)))
             .collect();
@@ -2063,14 +2057,9 @@ pub async fn commit_saying(
             "the rewrite was not saved: {} sentence(s) of the page are gone and you did not say \
              why. Put each back word for word, citing this claim's numbers, or list it in \
              left_out with why: {}. Then commit once more with the same token, and release the \
-             page if that is refused too{}:\n{}",
+             page if that is refused too:\n{}",
             silent.len(),
             STEEP_LEFT_OUT_REASONS.join(", "),
-            if silent.len() > shown.len() {
-                format!(". The first {}", shown.len())
-            } else {
-                String::new()
-            },
             shown.join("\n")
         )));
     }

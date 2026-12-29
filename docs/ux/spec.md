@@ -481,7 +481,8 @@ UX-HAND-12). When an AI tool brings a page up to date with Steep, every sentence
 the page had is still there, moved or touched up, or the tool says why it goes: no
 longer true, said elsewhere, repeated, or its source is gone. One that goes unsaid
 is named and nothing is saved. The reasons are kept with the page's version, which
-can be undone; the screens do not show them yet. When a source was removed, a
+can be undone; the screens do not show them yet, and an update that waits as a card
+does not keep them. When a source was removed, a
 sentence that cites only that source needs no reason. The four reasons are proposed
 by the agents, not yet confirmed by Qi-Xuan. Not covered yet: a page written again
 because its code changed, a page made from files alone, a locked page (its update is

@@ -498,15 +498,13 @@ fn ux_ask_8_what_counts_as_left_out() {
     ] {
         assert_eq!(left_out(before, after), [before], "{after}");
     }
-    // One touched up sentence stands for one old one.
-    assert_eq!(
-        left_out(
-            "Refunds in the EU take five days. Refunds in the US take five days.",
-            "Refunds in the EU take four days."
-        )
-        .len(),
-        1
+    // One touched up sentence stands for one old one, the closest.
+    let twins = "Refunds in the EU take five days. Refunds in the US take five days.";
+    let (eu, us) = (
+        "Refunds in the EU take five days.",
+        "Refunds in the US take five days.",
     );
+    assert_eq!(left_out(twins, "Refunds in the US take four days."), [eu]);
     // Said twice, now once.
     assert!(left_out(
         "Refunds take a week.\n\nRefunds take a week.",
@@ -521,10 +519,35 @@ fn ux_ask_8_what_counts_as_left_out() {
         ),
         ["Refunds are made by hand."]
     );
-    // Copied with its list mark and an old source number, it is still the one.
-    assert!(same_sentence("- The fee is $9 [3].", "The fee is $9 [1]."));
-    assert!(!same_sentence(
-        "The fee is $9.",
-        "Refunds are made by hand."
-    ));
+    // A reason is for the sentence it names, and not for its twin.
+    let both = [eu.to_string(), us.to_string()];
+    let why = |gone: &[String], said: &[(&str, &str)]| reasons_for(gone, said, twins);
+    let (first, second) = (
+        Some("repeated".to_string()),
+        Some("source_gone".to_string()),
+    );
+    assert_eq!(why(&both, &[(us, "source_gone")]), [None, second.clone()]);
+    assert_eq!(
+        why(&both, &[(us, "source_gone"), (eu, "repeated")]),
+        [first.clone(), second]
+    );
+    assert_eq!(why(&both[..1], &[(us, "repeated")]), [None]);
+    // Copied with its list mark, an old source number or a slip, it is still
+    // the one, and one entry covers both copies.
+    assert_eq!(
+        why(
+            &both[..1],
+            &[("- Refunds in the EU take five days [3].", "repeated")]
+        ),
+        [first.clone()]
+    );
+    assert_eq!(
+        why(
+            &both[..1],
+            &[("Refunds in the EU take five days, always.", "repeated")]
+        ),
+        [first.clone()]
+    );
+    let copies = [eu.to_string(), eu.to_string()];
+    assert_eq!(why(&copies, &[(eu, "repeated")]), [first.clone(), first]);
 }
