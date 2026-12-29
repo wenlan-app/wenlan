@@ -922,6 +922,44 @@ async fn ux_chat_23_each_waiting_change_is_asked_and_answered_on_its_own() {
     daemon.verify().await;
 }
 
+/// UX-CHAT-30: on the one card of a message, a change left waiting and then
+/// said yes to is a change made, never one that still waits.
+#[tokio::test]
+async fn ux_chat_30_a_yes_to_what_waited_is_told_as_made_on_the_one_card() {
+    let daemon = daemon_with_each_waiting(1, 0).await;
+    let (mut client, _, _task) = McpTestClient::connect_with(
+        server(daemon.uri()).with_entrypoint(Some("claude-desktop")),
+        client_info(),
+        json!({"elicitation": {}}),
+    )
+    .await;
+    let no = || json!({"action": "accept", "content": {"answer": "Not now"}});
+    client
+        .request_answering("tools/call", propose_args(), |_| Some(no()))
+        .await;
+    let mut answers = vec![no(), yes()];
+    let asked = client
+        .request_answering(
+            "tools/call",
+            json!({"name": ASK_TOOL_NAME, "arguments": {}}),
+            |_| Some(answers.remove(0)),
+        )
+        .await;
+    assert!(
+        text_of(&asked).contains("call show_changes once"),
+        "{asked}"
+    );
+
+    let shown = client.call_tool("show_changes", json!({})).await;
+    let card = &shown["result"]["_meta"]["wenlan/updated"];
+    assert_eq!(card["count"], 1, "{card}");
+    assert_eq!(card["items"][0]["title"], "Shared rules");
+    assert!(card["items"][0].get("waiting").is_none(), "{card}");
+    assert!(!text_of(&shown).contains("waiting"), "{shown}");
+    let undo = &shown["result"]["_meta"]["wenlan/card-undo"];
+    assert!(undo["key"].is_string(), "{undo}");
+}
+
 /// Enter on the box alone, with no "Yes" picked, approves nothing.
 #[tokio::test]
 async fn ux_chat_23_a_yes_must_be_picked_in_the_box() {

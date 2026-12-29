@@ -6,8 +6,9 @@ use rmcp::model::CallToolResult;
 use rmcp::service::Peer;
 use rmcp::{ErrorData as McpError, RoleServer};
 use wenlan_types::pages::Page;
-use wenlan_types::personal_rules::AiToolUndoRequest;
+use wenlan_types::personal_rules::{AiToolUndoRequest, PersonalRuleLayer, PersonalRulePlanChange};
 use wenlan_types::receipt::{OpenItem, UpdatedItem, UpdatedKind};
+use wenlan_types::rulesync_skill::{AiToolWaitingSkill, SkillUndo};
 use wenlan_types::text_change::text_changes;
 use wenlan_types::undo::{ChangedPage, UndoStep};
 
@@ -62,7 +63,7 @@ fn not_done(item: &mut UpdatedItem, note: Option<&CardNote>) {
         item.not_done = Some("The folder is still there, some of its pages may be archived".into());
     } else {
         item.said = None;
-        item.not_done = Some("Nothing changed".into());
+        item.not_done = Some("Nothing changed. Your AI tool can say why".into());
     }
 }
 
@@ -172,6 +173,83 @@ impl WenlanMcpServer {
         let text = wenlan_types::receipt::format_updated_text(&UpdatedCard::new(items.clone()));
         result.content.push(rmcp::model::ContentBlock::text(text));
         self.show_on_card(result, items)
+    }
+
+    /// One line for each place a rule change reaches, made or waiting.
+    pub(super) fn rule_items(
+        &self,
+        changes: Vec<PersonalRulePlanChange>,
+        applied: bool,
+        undo: Option<AiToolUndoRequest>,
+        from: &str,
+    ) -> Vec<UpdatedItem> {
+        let line = |change: PersonalRulePlanChange| {
+            let mut item = UpdatedItem::new(
+                UpdatedKind::Rule,
+                crate::updated::personal_rule_layer_title(&change.layer),
+                from,
+            );
+            let action = if change.before.is_empty() {
+                "created"
+            } else if change.after.is_empty() {
+                "removed"
+            } else {
+                "updated"
+            };
+            item.action = Some(action.into());
+            if !applied {
+                item.open_line = self.client.answer_rule_line();
+            } else if action != "removed" {
+                let key = match &change.layer {
+                    PersonalRuleLayer::Tool { tool } => Some(format!("tool-{tool}")),
+                    PersonalRuleLayer::ReadWhenNeeded { name } => Some(format!("read-{name}")),
+                    PersonalRuleLayer::Shared => {
+                        crate::updated::shared_changed_heading(&change.before, &change.after)
+                            .map(|heading| format!("shared-h:{heading}"))
+                    }
+                };
+                if let Some(key) = key {
+                    (item.open_url, item.open_line) = self.client.open_parts(&OpenItem::Rule(&key));
+                }
+            }
+            item.set_rule_change(change.before, change.after, &change.diff);
+            item.waiting = !applied;
+            if applied {
+                item.undo = undo.clone().map(UndoStep::Rules);
+            }
+            item
+        };
+        changes.into_iter().map(line).collect()
+    }
+
+    /// A skill the person said yes to after it had waited.
+    pub(super) fn accepted_skill_item(
+        &self,
+        skill: &AiToolWaitingSkill,
+        undo: Option<SkillUndo>,
+        from: &str,
+    ) -> UpdatedItem {
+        let action = if skill.new_skill {
+            "created"
+        } else {
+            "updated"
+        };
+        let mut item = wenlan_types::receipt::skill_saved(
+            skill.name.clone(),
+            Some(action),
+            false,
+            from,
+            &self.client.opener(),
+        );
+        if let Some(file) = skill.files.iter().find(|file| !file.before.is_empty()) {
+            item.text = text_changes(&file.before, &file.after);
+        }
+        item.undo = undo.map(|undo| UndoStep::Skill {
+            code: undo.code,
+            saves: undo.saves,
+            shown: 1,
+        });
+        item
     }
 
     pub(super) fn attach_changes(

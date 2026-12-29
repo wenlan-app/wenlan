@@ -187,7 +187,9 @@ pub fn attach_card_meta(mut tool: Tool, one_card: bool) -> Tool {
     let name = tool.name.as_ref();
     let shows_all = name == crate::tools::message_card::SHOW_CHANGES_TOOL_NAME;
     let has_card = if one_card {
-        shows_all || name == crate::plan_answer::ASK_TOOL_NAME
+        // Claude Code asks what waits in its own question box, which left a
+        // frame with nothing in it.
+        shows_all
     } else {
         UPDATED_CARD_TOOL_NAMES.contains(&name)
     };

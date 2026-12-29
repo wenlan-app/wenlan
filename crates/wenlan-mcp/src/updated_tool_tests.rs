@@ -1589,7 +1589,7 @@ async fn ux_chat_30_one_card_tells_all_of_a_message_and_no_other_chat() {
         .filter(|tool| tool["_meta"]["ui"]["resourceUri"].is_string())
         .map(|tool| tool["name"].as_str().unwrap())
         .collect();
-    assert_eq!(with_a_card, ["ask_to_sync_rules", "show_changes"]);
+    assert_eq!(with_a_card, ["show_changes"]);
 
     let write =
         json!({"page_id": "page_1", "content": "We launch on April 14.", "expected_version": 4});

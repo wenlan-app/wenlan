@@ -9974,6 +9974,7 @@ impl WenlanMcpServer {
         let mut unchanged = false;
         let mut skill_action = "saved";
         let mut undo = None;
+        let mut waits_as = None;
         match typed_structured::<wenlan_types::rulesync_skill::SaveSkillResult>(&result) {
             Some(wenlan_types::rulesync_skill::SaveSkillResult::Proposed {
                 proposal,
@@ -9982,6 +9983,7 @@ impl WenlanMcpServer {
                 if outdated {
                     result.content.push(ContentBlock::text("Your earlier suggestion was outdated and set aside. Check that you read the current skill."));
                 }
+                waits_as = Some(proposal.id.clone());
                 skill_action = if proposal.changes.is_some() {
                     "updated"
                 } else {
@@ -10090,6 +10092,7 @@ impl WenlanMcpServer {
                 self.updated_from(&peer),
                 &self.client.opener(),
             );
+            item.waits_as = waits_as.filter(|_| item.waiting);
             let mut texts = None;
             if let (true, "updated", Some(before)) = (saved, skill_action, before) {
                 let after = self.skill_for_card(&item.title).await;
@@ -10505,58 +10508,11 @@ impl WenlanMcpServer {
                 );
                 replace_told(&mut result, &told, false);
             }
-            let from = self.updated_from(&peer);
             let kept = crate::updated::kept_tools_sentence(&plan.kept_tools);
-            let mut items: Vec<_> = plan
-                .changes
-                .into_iter()
-                .map(|change| {
-                    let mut item = crate::updated::UpdatedItem::new(
-                        crate::updated::UpdatedKind::Rule,
-                        crate::updated::personal_rule_layer_title(&change.layer),
-                        from.clone(),
-                    );
-                    item.action = Some(
-                        if change.before.is_empty() {
-                            "created"
-                        } else if change.after.is_empty() {
-                            "removed"
-                        } else {
-                            "updated"
-                        }
-                        .into(),
-                    );
-                    if !applied {
-                        item.open_line = self.client.answer_rule_line();
-                    } else if item.action.as_deref() != Some("removed") {
-                        let key = match &change.layer {
-                            wenlan_types::personal_rules::PersonalRuleLayer::Tool { tool } => {
-                                Some(format!("tool-{tool}"))
-                            }
-                            wenlan_types::personal_rules::PersonalRuleLayer::ReadWhenNeeded {
-                                name,
-                            } => Some(format!("read-{name}")),
-                            wenlan_types::personal_rules::PersonalRuleLayer::Shared => {
-                                crate::updated::shared_changed_heading(
-                                    &change.before,
-                                    &change.after,
-                                )
-                                .map(|heading| format!("shared-h:{heading}"))
-                            }
-                        };
-                        if let Some(key) = key {
-                            (item.open_url, item.open_line) =
-                                self.client.open_parts(&OpenItem::Rule(&key));
-                        }
-                    }
-                    item.set_rule_change(change.before, change.after, &change.diff);
-                    item.waiting = !applied;
-                    if applied {
-                        item.undo = undo.clone().map(wenlan_types::undo::UndoStep::Rules);
-                    }
-                    item
-                })
-                .collect();
+            let mut items = self.rule_items(plan.changes, applied, undo, &self.updated_from(&peer));
+            for item in items.iter_mut().filter(|item| item.waiting) {
+                item.waits_as = Some(plan.id.clone());
+            }
             // One undo takes back the whole plan, so it is said once, last.
             if let (Some(item), Some(code)) = (items.last_mut(), plan.undo_code) {
                 item.set_undo(&self.client.opener(), code);

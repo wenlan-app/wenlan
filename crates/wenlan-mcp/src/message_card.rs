@@ -24,6 +24,9 @@ pub const SHOW_CHANGES_TOOL_NAME: &str = "show_changes";
 /// asked for the card once, after its last change, in all of them.
 pub(super) const NOT_SEEN_YET: &str =
     "The person has not seen this yet. After your last change, call show_changes once.";
+/// After a yes that the card has no line for.
+pub(super) const TOLD_IN_THE_BOX: &str =
+    "The person saw this in the question box. It needs no show_changes.";
 pub(super) const INSTRUCTION: &str = " After your last Wenlan change for a message, call show_changes once: it shows the person what changed.";
 
 /// Does the app that started this server draw cards, with one server per
@@ -47,6 +50,16 @@ impl MessageChanges {
         for item in items {
             fold(&mut noted, item);
         }
+    }
+
+    /// The waiting change `id` was answered: it waits no more, and what a yes
+    /// made is told in its place.
+    pub(super) fn answered(&self, id: &str, made: Vec<UpdatedItem>) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|item| item.waits_as.as_deref() != Some(id));
+        self.add(made);
     }
 
     pub(super) fn take(&self) -> Vec<UpdatedItem> {
@@ -135,7 +148,7 @@ pub(super) fn told(card: &UpdatedCard) -> String {
         .count();
     let made = card.items.len() - waiting - refused;
     if card.items.is_empty() {
-        return "There is no change to show since the last card, and the card says so.".into();
+        return "There is no change to show since the last card, and the card says so. A yes in a question box still counts.".into();
     }
     let mut parts = vec![format!("{made} made")];
     if waiting > 0 {

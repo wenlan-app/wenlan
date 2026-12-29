@@ -1682,11 +1682,11 @@ and wait for evidence that people need them.
   partly made says which part waits for your OK or stayed out because it is your
   own words. This replaces, for finished changes, what UX-CHAT-15 and 22 put on the
   card; the text of UX-CHAT-16 stays for AI tools that show no card.
-  A yes to something that was already waiting (UX-CHAT-23) is told in words, not on the card.
   The card has Undo for what this chat added, changed, moved, archived or forgot:
   pages (also text you asked for in your own words), folders, memories, rules and
   skills. Your press on it is what counts: the key is on the card alone,
   for that one change, and the AI never sees it, so no AI tool can undo (UX-CLI-19).
+  A program on this computer that poses as the AI tool could ask Wenlan itself, as for a yes (UX-CHAT-17).
   Undo of an added page archives it, of a saved memory forgets it, and both can be
   brought back.
   An edit somebody else made in between is never shown, or undone, as this change.
@@ -1729,7 +1729,8 @@ and wait for evidence that people need them.
   inside the card. Undo names how many it takes back: "Undo all 30", "Undo 3 of 4", and
   then says "3 undone. “Office lease” stays."
   What waits for your OK stands on the same card, marked so, and is not counted as
-  made ("1 of 2 changes made").
+  made ("1 of 2 changes made"). Once you say yes to it in the chat (UX-CHAT-23) it is
+  told there as made, with Undo; other apps say it in words.
   Proposed by the agents, not yet confirmed by Qi-Xuan: the number four.
   原文：「multiple pages updated, how do we render on the cards for users to
   know?」、「I'm just afraid if the change is too much, then it becomes really long.」（2026-12-28）
@@ -1741,13 +1742,14 @@ and wait for evidence that people need them.
   `ux_chat_30_a_page_changed_twice_reads_and_undoes_as_one_change`,
   `ux_chat_30_a_new_page_written_on_stays_added_and_a_retry_replaces_its_refusal`,
   `ux_chat_30_one_card_for_a_message_counts_what_waits_as_not_made`,
+  `ux_chat_30_a_yes_to_what_waited_is_told_as_made_on_the_one_card`,
   `ux_chat_30_only_the_claude_app_gets_one_card_for_a_message` and
   `app/e2e/updated-card-link.spec.ts` (`ux_chat_30 …`).
 - **UX-CHAT-31** `shipped` What did not happen comes first on the card, with its true
   reason ("Not archived: you edited it", "it is locked"), and the title counts it as not done ("2 of 3 pages
   archived"). When Wenlan can't tell why a page is yours, it says only you can,
   never a guess; when Wenlan gave no clear answer, the card says that and not "nothing
-  changed". It holds for pages, folders and forgetting; when a new memory, source, rule or skill
+  changed". When only the AI tool got the reason, the card says to ask it. It holds for pages, folders and forgetting; when a new memory, source, rule or skill
   is refused, the AI says so in words.
   A change Wenlan never answered for stays on the card, whatever a later try says. A call that changed nothing says "No change to show", so the
   place the AI app keeps for the card is never an empty box.

@@ -106,6 +106,9 @@ pub struct UpdatedItem {
     pub undo: Option<UndoStep>,
     #[serde(skip)]
     pub page: Option<ChangedPage>,
+    /// The waiting change this is, so that its answer is told in its place.
+    #[serde(skip)]
+    pub waits_as: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -155,6 +158,7 @@ impl UpdatedItem {
             not_done: None,
             undo: None,
             page: None,
+            waits_as: None,
         }
     }
 
