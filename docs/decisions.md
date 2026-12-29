@@ -10,6 +10,25 @@ reversed, add a new entry and mark the old one "Replaced by"; do not delete it.
 Leave out private notes, names of people outside the project and anything not
 already public.
 
+## 2026-12-29: A small online service, not Wenlan in the cloud
+
+Planned, not built. It will replace "the computer must be online" in "Web access goes
+through our own relay" (2026-09-23).
+
+- **Chosen:** one small online service handles sign-in, the account and its devices,
+  syncing, and reading and saving for AI tools on the web. The library stays in the
+  person's own GitHub or Google Drive, and the app and the web version run on their
+  computer. The host, the storage and the other parts can each be swapped. It
+  should start on Cloudflare's free version.
+- **Why:** people should reach their library from any device and tool while one of
+  their computers is asleep, and a service this size does not need the full app.
+- **Turned down:** running the full app in the cloud to do this. Left for later: a
+  web version in the cloud, with storage Wenlan provides.
+- **Not decided:** whether the service may hold lasting access to a library and read
+  the pages that pass through it, how good search is without the computer, and
+  whether iCloud can work while the computer is asleep.
+- **Source:** [UX spec](ux/spec.md#your-library-from-anywhere), UX-ANYWHERE-1 to 4.
+
 ## 2026-12-26: Mac tests run once a night
 
 - **Chosen:** no Mac test runs before or after a merge. All of them run once a night
@@ -76,6 +95,9 @@ Replaced by "Mac tests run once a night" (2026-12-26) for what runs after a merg
 - **Source:** [UX spec](ux/spec.md), UX-WHO-2 and "Words".
 
 ## 2026-09-23: Web access goes through our own relay
+
+Still how it works. "A small online service, not Wenlan in the cloud" (2026-12-29) is
+planned to end the need for the computer to be online.
 
 - **Chosen:** the computer opens a connection out to `relay.wenlan.app`, with
   consent for each app. The library stays on the computer, which must be online.

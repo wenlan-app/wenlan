@@ -117,7 +117,12 @@ no AI session around it.
 The code and docs do not settle these. Until the maintainer answers, treat a
 concern here as a question for him, not as a finding and not as accepted.
 
-Nothing is waiting here right now. A concern that is in no list on this page
+- **May the planned online service hold lasting access to a person's library**, and
+  read the pages that pass through it, so web AI tools work while the computer
+  is asleep? Not built; [UX-ANYWHERE](ux/spec.md#your-library-from-anywhere) and
+  the [decision of 2026-12-29](decisions.md) wait for this answer.
+
+A concern that is in no list on this page
 still goes to the maintainer once, and its answer is added to the page.
 
 ## Limits the project already states
