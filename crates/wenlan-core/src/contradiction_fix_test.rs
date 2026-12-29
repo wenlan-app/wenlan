@@ -455,6 +455,200 @@ async fn ux_hand_12_a_model_that_may_not_judge_a_page_leaves_it_as_it_is() {
     assert_eq!(after.stale_reason, None);
 }
 
+/// "Update from sources", pressed by a person: the same model may do the same.
+#[tokio::test]
+async fn ux_hand_12_update_from_sources_keeps_every_sentence() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    put_two_on_the_page(&db).await;
+    let press = |llm: Arc<dyn LlmProvider>| {
+        let db = &db;
+        async move {
+            let prompts = PromptRegistry::default();
+            crate::synthesis::distill::force_redistill_single(
+                db,
+                Some(&llm),
+                &prompts,
+                "page_a",
+                None,
+            )
+            .await
+            .unwrap()
+        }
+    };
+    let model = || {
+        Arc::new(Model {
+            reply: NOTHING,
+            checks: Mutex::default(),
+        })
+    };
+
+    let outcome = press(Arc::new(Untried(model()))).await;
+    assert!(!outcome.wrote);
+    assert_eq!(
+        outcome.discard_reason.as_deref(),
+        Some(super::WAITS_FOR_AI_TOOL)
+    );
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(after.content, BODY);
+
+    // One press does all of it.
+    assert!(press(model()).await.wrote);
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    let added = "\n\nThe new banner is blue [2].";
+    assert_eq!(after.content.replacen(added, "", 1), BODY);
+    assert_ne!(after.content, BODY);
+    assert_eq!(after.source_memory_ids, ["old", "one", "two"]);
+    assert_eq!(after.stale_reason, None);
+
+    // Nothing is left to do, whichever model asks.
+    for llm in [model() as Arc<dyn LlmProvider>, Arc::new(Untried(model()))] {
+        let outcome = press(llm).await;
+        assert!(!outcome.wrote && outcome.acknowledged, "{outcome:?}");
+    }
+
+    // What a deleted memory said is still on the page: the mark stays, also
+    // when another source changes or joins later.
+    db.set_page_stale("page_a", "source_removed").await.unwrap();
+    db.update_memory("old", "The banner says one brain, in white.")
+        .await
+        .unwrap();
+    save(
+        &db,
+        "three",
+        "The new banner is blue in print.",
+        "fact",
+        None,
+    )
+    .await;
+    db.link_page_source("page_a", "three", "steep_attach")
+        .await
+        .unwrap();
+    refresh(&db, NOTHING).await;
+    let outcome = press(model()).await;
+    assert!(!outcome.wrote && !outcome.acknowledged, "{outcome:?}");
+    assert!(outcome.discard_reason.is_some());
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert_eq!(after.stale_reason.as_deref(), Some("source_removed"));
+
+    // While an AI tool or the background is at it, the press says so.
+    db.clear_page_staleness("page_a").await.unwrap();
+    db.set_page_stale("page_a", "source_updated").await.unwrap();
+    let _hold = crate::steep::hold_for_automatic(&db, "page_a").unwrap();
+    let llm: Arc<dyn LlmProvider> = model();
+    let prompts = PromptRegistry::default();
+    let held = crate::synthesis::distill::force_redistill_single(
+        &db,
+        Some(&llm),
+        &prompts,
+        "page_a",
+        None,
+    )
+    .await;
+    assert!(
+        matches!(held, Err(crate::error::WenlanError::Conflict(_))),
+        "{held:?}"
+    );
+}
+
+/// Answers `calls` times, then goes away.
+struct GoesAway {
+    calls: std::sync::atomic::AtomicUsize,
+    model: Model,
+}
+
+#[async_trait]
+impl LlmProvider for GoesAway {
+    async fn generate(&self, request: LlmRequest) -> Result<String, LlmError> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let left = self
+            .calls
+            .fetch_update(SeqCst, SeqCst, |n| n.checked_sub(1));
+        if left.is_err() {
+            return Err(LlmError::InferenceFailed("rate limited".into()));
+        }
+        self.model.generate(request).await
+    }
+    fn is_available(&self) -> bool {
+        true
+    }
+    fn name(&self) -> &str {
+        "goes away"
+    }
+    fn backend(&self) -> LlmBackend {
+        LlmBackend::OnDevice
+    }
+    fn corrects_sentences(&self) -> bool {
+        true
+    }
+}
+
+/// The source changed and nothing marked the page yet. The model goes away
+/// after the first passage: it stays, and so does the mark.
+#[tokio::test]
+async fn update_from_sources_keeps_what_landed_when_the_model_goes_away() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    put_two_on_the_page(&db).await;
+    db.test_primary_session()
+        .await
+        .execute("UPDATE pages SET stale_reason = NULL", ())
+        .await
+        .unwrap();
+    let llm: Arc<dyn LlmProvider> = Arc::new(GoesAway {
+        calls: 1.into(),
+        model: Model {
+            reply: NOTHING,
+            checks: Mutex::default(),
+        },
+    });
+    let outcome = crate::synthesis::distill::force_redistill_single(
+        &db,
+        Some(&llm),
+        &PromptRegistry::default(),
+        "page_a",
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(
+        outcome.wrote && outcome.discard_reason.is_some(),
+        "{outcome:?}"
+    );
+    let after = db.get_page("page_a").await.unwrap().unwrap();
+    assert!(after.content.contains("The new banner is blue [2]."));
+    assert_eq!(after.stale_reason.as_deref(), Some("source_updated"));
+}
+
+/// The only sentence a newer decision contradicts is the person's own: they
+/// get a suggestion, and are not told the page was updated.
+#[tokio::test]
+async fn update_from_sources_says_when_it_only_made_a_suggestion() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    let by_hand = BODY.replacen("Our banner", "So our banner", 1);
+    db.update_page_content("page_a", &by_hand, &["old"], "manual_edit")
+        .await
+        .unwrap();
+    let text = "The banner says one brain for you.";
+    save(&db, "new", text, "decision", Some("old")).await;
+    let llm: Arc<dyn LlmProvider> = Arc::new(Model {
+        reply: ANSWER,
+        checks: Mutex::default(),
+    });
+    let outcome = crate::synthesis::distill::force_redistill_single(
+        &db,
+        Some(&llm),
+        &PromptRegistry::default(),
+        "page_a",
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(!outcome.wrote && !outcome.acknowledged, "{outcome:?}");
+    assert_eq!(outcome.suggested, 1);
+}
+
 /// A source is gone: what the page says from it may be wrong now, and nothing
 /// says so better than the page's mark.
 #[tokio::test]

@@ -36,8 +36,9 @@ impl ChangeQuestion {
         format!("{}\n\n{}\n\n{}", self.ask, self.review, self.answers)
     }
 
-    /// The words to ask with, or `None` when the box would cut them.
-    pub(crate) fn for_the_box(&self) -> Option<String> {
+    /// The words to ask with, after `opens`, or `None` when the box would cut
+    /// them.
+    pub(crate) fn for_the_box(&self, opens: &str) -> Option<String> {
         // The box cuts a long line, but wraps a question of one line. In one
         // line, a rule's own quote marks could blur where it ends.
         let one_line = self.short.as_ref().filter(|_| !self.quotes);
@@ -46,6 +47,7 @@ impl ChangeQuestion {
         [self.short.clone(), one_line, Some(self.whole())]
             .into_iter()
             .flatten()
+            .map(|question| format!("{opens}{question}"))
             .find(|question| shows_whole(question))
     }
 }
