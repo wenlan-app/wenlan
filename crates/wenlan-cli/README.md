@@ -1066,7 +1066,7 @@ Arguments:
 
 #### `wenlan pages files`
 
-Check the original files a page's material cards name (the page_files tool).
+Check the original files a page names (the page_files tool).
 
 ```text
 wenlan pages files [OPTIONS] <PAGE>

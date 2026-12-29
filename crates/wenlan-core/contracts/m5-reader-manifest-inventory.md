@@ -733,7 +733,7 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `GET` | `/api/pages/{id}/files` | main | **yes** | automatic | `none` | `handle_page_files` | PageFile.also_in, PageFile.dropped: titles, card names and one line of other pages, after visible_ids; the page itself is checked visible first |
 | `POST` | `/api/pages/{id}/files` | main | no | not_applicable | `none` | — | receipt only: the card title, path and state of one original file |
 | `POST` | `/api/pages/{id}/files/find` | main | no | not_applicable | `none` | — | file paths only: where a missing original is now |
-| `GET` | `/api/pages/{id}/files/show` | main | no | not_applicable | `none` | — | one picture, video or sound a material card names, no prose; the page is checked visible first |
+| `GET` | `/api/pages/{id}/files/show` | main | no | not_applicable | `none` | — | one picture, video or sound the page names, no prose; the page is checked visible first |
 | `GET` | `/api/steep/worklist` | main | yes | automatic | `none` | `handle_steep_worklist` | SteepWorkItem.title: visible_ids filter on the waiting notes before list and count |
 | `POST` | `/api/steep/claim` | main | yes | automatic | `none` | `handle_steep_claim` | SteepClaimResponse.current_content, SteepSource.text: visible_ids on the one note before the claim reads it |
 | `GET` | `/api/steep/sentences` | main | no | not_applicable | `none` | — | SentenceCheck: a state and two counts only, no memory or page text |
