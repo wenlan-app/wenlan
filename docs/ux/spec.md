@@ -206,6 +206,15 @@ intent and spec"); every change is checked against these:
 - Done means visible on the real setup and checked by an independent agent;
   a merged PR alone is not done.
 
+Agreed with Qi-Xuan 2026-12-29 ("Yes, that makes sense. So let's do it." to the
+agents' wording of it): all of a person's AI tools feel like one assistant that
+knows them, wherever they open it, on their computer or on the web. They say
+something once in Muse, open ChatGPT the next day, and it already knows. It is
+not another place to look after. The web versions (claude.ai, chatgpt.com,
+grok.com, Muse) count as much as the tools on the computer. A small real test
+comes before a big build. Rules:
+[AI tools on the web](#ai-tools-on-the-web).
+
 ### Our promises in detail
 
 Qi-Xuan, 2026-12-25: "We should keep the promises somewhere in our product spec,
@@ -5885,6 +5894,56 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   原文：Qi-Xuan 2026-12-11 「不能這裡改？」 and "Find others to fix" (after accepting
   self-improve in the app and declining its older names by hand), and "Weird"
   on a confirm that showed only "Create a copy. · 0700".
+
+## AI tools on the web
+
+The goal is in [Product goal](#product-goal), 2026-12-29. Qi-Xuan agreed to the
+goal and the order of work, not yet to a design: how each web tool is connected,
+and what the screens show, is still open. UX-SKILL-36 and UX-SKILL-49 say what
+Wenlan's side already does; on 2026-12-29 no real web tool had shown it both ways.
+
+- **UX-CLOUD-1** `planned` An AI tool on the web has the same setup as one on
+  the computer: the person's rules, skills and memory reach it, and none of them
+  is a special case. Muse is the first to be tried.
+  Test to write:
+  `ux_cloud_1_a_web_tool_gets_the_same_rules_and_skills_as_a_local_one`.
+  原文：「I want this Muse just like all the other AI tools that we have」（2026-12-29）
+- **UX-CLOUD-2** `planned` It works both ways. What the person says or changes
+  in a web tool comes back to Wenlan and reaches their other tools, and saving
+  back is checked, not assumed.
+  Test to write:
+  `ux_cloud_2_a_rule_changed_in_a_web_tool_reaches_the_other_tools`.
+  原文：「Saving things back […] should be verified as well」（2026-12-29）
+- **UX-CLOUD-3** `planned` Wenlan holds the main copy. When a web tool keeps a
+  copy of its own, the two are kept in step and doubles are tidied up. The person
+  is asked only when two versions truly disagree. Proposed by the agents, not yet
+  confirmed by Qi-Xuan: that means the same line changed on both sides
+  (UX-SKILL-36), and any other difference follows the newest, told once with Undo,
+  except where UX-SKILL-10 and UX-SKILL-36 already ask;
+  copies with the same words count as one; a copy only the person can change,
+  such as a skill they uploaded to claude.ai, is named and left to them.
+  Test to write:
+  `ux_cloud_3_copies_with_the_same_words_are_one_and_a_true_conflict_asks`.
+  原文：「how are there any duplicates between the local and the cloud? And how do we reconcile things? Like easy and way to see」（2026-12-29）
+- **UX-CLOUD-4** `planned` A way around a tool's limits is easy to swap: when
+  the tool offers a direct connection, the person moves to it without setting up
+  their rules, skills or memory again.
+  Test to write:
+  `ux_cloud_4_a_tool_moved_to_a_direct_connection_keeps_its_setup`.
+  原文：「if one day Muse have the local ways to access it, then can make things easier to just swap」（2026-12-29）
+
+- **UX-CLOUD-5** `planned` Setting up a web tool is easy to find and easy to do,
+  and then it just works, with nothing to look after: for example by adding Wenlan
+  in the tool's connectors, or by telling the AI tool to do it. It never asks the
+  person to copy or paste a sentence. Proposed by
+  the agents, not yet confirmed by Qi-Xuan: where a tool cannot do a part by
+  itself, Wenlan says so plainly and keeps the person's part to one tap where that
+  is possible; signing in and the tool's own allow screen stay the person's; and
+  the basics need no paid plan bought for Wenlan.
+  Test to write:
+  `ux_cloud_5_connect_or_ask_then_it_just_works`.
+  原文：「if you ask users to do this, to pay something, imagine like I'm pissed off to do that. You should think about the user experiences.」（2026-12-29; the agents read "pay" as "paste"）
+  「Yes, something like, I don't know, when I set things up through the connectors, or, or some places that when I told them they could have done it … easy accessible and easy to use, and don't need to worry too much about it. It just worked. That's ideal UX.」（2026-12-29）
 
 ## From the terminal
 
