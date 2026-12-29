@@ -5497,7 +5497,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   原文：待 Qi-Xuan 確認。交辦內容（2026-12-09）：他核可了一個修正，讓他的規則在雲端工作階段開始時自動送達，工作階段被摘要之後也再送一次。這句話沒有說「系統提示」。細節待 Qi-Xuan 確認：字數上限（4,096，已在 Claude Code 2.1.332 量測，不是 8,000）、第一行的寫法與 170 字上限（Codex CLI 0.172.0 只傳第一行）、「這是把取回內容當資料的例外」的說法，以及哪些連線不送。
 - **UX-SKILL-50** `shipped` A skill has at most one waiting question, and a
   plain change an AI tool saved for a skill the person already holds asks
-  nothing. Every save an AI tool makes of one skill is the same item: the
+  nothing. A save that reads the same as the skill Wenlan already has, once what a
+  person never sees is left out (UX-SKILL-53), changes nothing and asks nothing, and
+  one that already waits goes away; another tool's different version still waits.
+  Every save an AI tool makes of one skill is the same item: the
   newest save replaces the older ones, also the ones stored before this rule,
   so the Skills page, `wenlan skills review`, `wenlan
   rules review` and what an AI tool can list show one item for the skill and
