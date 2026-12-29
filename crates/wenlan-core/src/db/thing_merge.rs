@@ -28,6 +28,11 @@ CREATE TABLE IF NOT EXISTS thing_merge_proposals (
 );
 ";
 
+/// A merge is offered only while both things had a conversation this lately.
+/// Work that went quiet needs no sorting by the person (UX-THING-3); a new
+/// conversation in it brings the offer back.
+const OFFER_WITHIN_SECS: i64 = 30 * 24 * 60 * 60;
+
 fn db_err(context: &str) -> impl Fn(libsql::Error) -> WenlanError + '_ {
     move |e| WenlanError::VectorDb(format!("{context}: {e}"))
 }
@@ -88,7 +93,7 @@ impl MemoryDB {
     }
 
     /// The things proposed to merge with `id` that still wait for the
-    /// person, both things live: what its page offers to merge.
+    /// person, both things live and in use: what its page offers to merge.
     pub async fn thing_merge_proposals(&self, id: &str) -> Result<Vec<ThingRef>, WenlanError> {
         let conn = self.conn.lock().await;
         let mut rows = conn
@@ -99,8 +104,14 @@ impl MemoryDB {
                   WHERE (p.a = ?1 OR p.b = ?1) AND p.status = 'open'
                     AND t.merged_into IS NULL AND me.merged_into IS NULL
                     AND t.title IS NOT NULL
+                    AND EXISTS (SELECT 1 FROM thing_sessions ts
+                                  JOIN agent_sessions s ON s.id = ts.session_id
+                                 WHERE ts.thing_id = p.a AND s.last_write_at >= ?2)
+                    AND EXISTS (SELECT 1 FROM thing_sessions ts
+                                  JOIN agent_sessions s ON s.id = ts.session_id
+                                 WHERE ts.thing_id = p.b AND s.last_write_at >= ?2)
                   ORDER BY p.proposed_at DESC, t.id",
-                libsql::params![id],
+                libsql::params![id, chrono::Utc::now().timestamp() - OFFER_WITHIN_SECS],
             )
             .await
             .map_err(db_err("thing merge proposals"))?;
