@@ -12,9 +12,8 @@ test("finds the exact entity through the graph's All topics, with no Topics on t
   await page.goto("/");
 
   const navigation = page.getByRole("navigation", { name: "Primary navigation" });
-  await expect(navigation.getByRole("button", { name: "Pages", exact: true })).toBeVisible();
+  await expect(navigation.getByRole("button", { name: "Skills", exact: true })).toBeVisible();
   await expect(navigation.getByRole("button", { name: "Topics", exact: true })).toHaveCount(0);
-  await expect(navigation.getByRole("button", { name: "More", exact: true })).toHaveCount(0);
 
   const entity = await getSpaceEntityButton(page, "Ada Lovelace");
   await expect(page.getByRole("heading", { name: "Topics", exact: true })).toBeVisible();
@@ -35,7 +34,7 @@ test("drops a Topics pin saved before it left the left side", async ({ page }) =
   await page.goto("/");
 
   const navigation = page.getByRole("navigation", { name: "Primary navigation" });
-  await expect(navigation.getByRole("button", { name: "Pages", exact: true })).toBeVisible();
+  await expect(navigation.getByRole("button", { name: "Skills", exact: true })).toBeVisible();
   await expect(navigation.getByRole("button", { name: "Topics", exact: true })).toHaveCount(0);
   const entity = await getSpaceEntityButton(page, "Ada Lovelace");
   await expect(entity).toHaveAccessibleName("Ada Lovelace");

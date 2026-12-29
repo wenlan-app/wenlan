@@ -2,6 +2,7 @@
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import { openPrimaryDestination } from "./helpers/primaryNavigation";
 import { collectBrowserErrors, installTauriMock } from "./tauriMock";
 
 const evidenceDir = path.join(process.cwd(), ".omo/evidence/spaces-cards");
@@ -14,14 +15,7 @@ const viewports = [
 ] as const;
 
 async function openSpaces(page: Page): Promise<void> {
-  const sidebar = page.locator('aside[aria-label="Primary navigation"]');
-  if (await sidebar.getAttribute("aria-hidden") === "true") {
-    await page.getByTitle("Show sidebar").click();
-  }
-  await page
-    .getByRole("navigation", { name: "Primary navigation" })
-    .getByRole("button", { name: /^(All Spaces|More \(\d+\))$/ })
-    .click();
+  await openPrimaryDestination(page, "Spaces");
   await expect(page.getByRole("heading", { level: 1, name: "Spaces" })).toHaveClass(/sr-only/);
   await expect(page.locator(".spaces-overview-header")).toBeVisible();
 }

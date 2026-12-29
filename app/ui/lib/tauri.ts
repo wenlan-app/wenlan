@@ -3325,6 +3325,18 @@ export async function confirmSpace(name: string): Promise<void> {
   return invoke("confirm_space", { name });
 }
 
+/** The person's own order for the sidebar's Spaces and folders, kept with the
+ *  library. Rows are `space:<id>` or `folder:<top-level path>`; `shown` is null
+ *  until the person first arranges the list; `inside` is a folder's path and
+ *  the names of the folders in it. */
+export interface SidebarOrder { shown: string[] | null; more: string[]; inside: Record<string, string[]>; }
+export function getSidebarOrder(): Promise<SidebarOrder> {
+  return invoke("get_sidebar_order");
+}
+export function setSidebarOrder(order: SidebarOrder): Promise<SidebarOrder> {
+  return invoke("set_sidebar_order", { order });
+}
+
 export async function reorderSpace(name: string, newOrder: number): Promise<void> {
   return invoke("reorder_space", { name, newOrder });
 }

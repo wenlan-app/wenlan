@@ -434,6 +434,9 @@ async fn renaming_a_folder_takes_its_drafts_along_and_says_why_when_it_cannot() 
         .collect();
     assert_eq!(kept, [("Rules", "section")]);
 
+    let mine = serde_json::json!({ "shown": ["folder:Work"], "inside": { "Work": ["Deep"] } });
+    let mine = serde_json::from_value(mine).unwrap();
+    wenlan_core::sidebar_order::save(&db, &mine).await.unwrap();
     let (status, body) = post(
         &state,
         "/api/knowledge/folders/rename",
@@ -447,6 +450,9 @@ async fn renaming_a_folder_takes_its_drafts_along_and_says_why_when_it_cannot() 
         db.page_initial_folder_path(draft).await.unwrap(),
         "Job/Deep"
     );
+    let order = wenlan_core::sidebar_order::load(&db).await.unwrap();
+    assert_eq!(order.shown.unwrap(), ["folder:Job"]);
+    assert_eq!(order.inside["Job"], ["Deep"]);
 }
 
 #[tokio::test]

@@ -28,16 +28,19 @@ exclusions: leave unrelated groups alone even in the same Space.
    work without helpers, process those tasks yourself and do not mention it.
    If no smaller helper can run, do the same and report the fallback.
 4. For each completed claim, call `steep(action="links", token=...)` just
-   before deciding whether to write. If `existing_page` is set, call
-   `steep(action="attach", token=...)` only if that page is within the goal's
-   allowed scope (otherwise release the claim); the added sources make it
-   eligible for refresh. Otherwise write one page with the main model using
-   only the claimed sources. Cite every factual sentence with its numbered
-   source (`[1]`), and add only returned, relevant `link_targets` as
-   `[[Title]]`. Keep the page in the claim's Space. Call `steep(action="write",
-   token=..., title=..., content=...)`. On citation refusal, fix the cited
-   sentences and retry once; if still refused or sources do not cohere,
-   release your claim.
+   before deciding whether to write. If `existing_page` is set, it was found
+   by its name alone: read it with `read_page`. Call `steep(action="attach",
+   token=...)` only if every source is about that page's subject, not just
+   the same project or product, and the page is within the goal's allowed
+   scope; the added sources make it eligible for refresh. If only some
+   sources are about it, release the claim and claim the two groups apart.
+   Otherwise write one page with the main model using only the claimed
+   sources. Cite every factual sentence with its numbered source (`[1]`),
+   and add only returned, relevant `link_targets` as `[[Title]]`. Keep the
+   page in the claim's Space. Call `steep(action="write", token=...,
+   title=..., content=...)`. On citation refusal, fix the cited sentences
+   and retry once; if still refused or sources do not cohere, release your
+   claim.
 
 Never let a helper write a page. Do not write a page for a claim's sources
 through `write_page`; the claim's `write` or `attach` action is the guarded
