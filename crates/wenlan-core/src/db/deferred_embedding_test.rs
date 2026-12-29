@@ -308,3 +308,46 @@ async fn shared_question_marker_survives_same_id_replacement_on_every_chunk() {
         assert_eq!(row.is_open_question, open);
     }
 }
+
+/// An entity saved before the model loaded must not keep the library shut at
+/// the next start: the daemon opens without the model, then catches up.
+#[tokio::test]
+async fn a_library_with_an_entity_saved_without_the_model_opens_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let emitter = || std::sync::Arc::new(crate::events::NoopEmitter);
+    let open_as_the_daemon = || {
+        MemoryDB::new_with_embedding_recovery(
+            dir.path(),
+            emitter(),
+            super::MemoryEmbeddingRecovery::Deferred,
+        )
+    };
+    async fn without_vector(db: &MemoryDB) -> i64 {
+        let conn = db.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT count(*) FROM pages WHERE kind = 'entity' AND embedding IS NULL",
+                (),
+            )
+            .await
+            .unwrap();
+        rows.next().await.unwrap().unwrap().get(0).unwrap()
+    }
+
+    let db = open_as_the_daemon().await.unwrap();
+    db.store_entity("Delta Survey", "organization", None, None, None)
+        .await
+        .unwrap();
+    drop(db);
+
+    let db = open_as_the_daemon()
+        .await
+        .expect("the library opens without the model");
+    assert_eq!(without_vector(&db).await, 1, "left for the catch-up");
+    let (with_model, _dir) = test_db().await;
+    db.embedder
+        .set(with_model.shared_embedder_for_test().unwrap())
+        .unwrap_or_else(|_| panic!("the model was already loaded"));
+    assert_eq!(db.backfill_page_embeddings().await.unwrap(), 1);
+    assert_eq!(without_vector(&db).await, 0);
+}

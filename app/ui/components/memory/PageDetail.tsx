@@ -148,12 +148,13 @@ import { leadingMarkdownH1, leadingMarkdownH1MatchesTitle, withoutLeadingTitleH1
 import { MovePageDialog } from "./pages/MovePageDialog";
 import { useKnowledgeFolders } from "./pages/useKnowledgeFolders";
 import { PageProjectionNotice } from "./pages/PageProjectionNotice";
-import { finishRenameLinks } from "./pages/renameLinksNotice";
+import { pageRenamed, pageRenameRefusal } from "./pages/pageRenamed";
+import { canRename } from "./pages/PageRenameForm";
 import { applyTextEdits, renameRewriteExplaining } from "./pages/renameLinkRewrite";
 import { inventoryPageFilename, type PageProjectionIssue } from "./pages/pageInventory";
 import { loadCodeMirrorEditor } from "./editor/loadCodeMirrorEditor";
 import { PageAutosave } from "./editor/pageAutosave";
-import { NoteReviewNotice } from "./page/NoteReviewNotice";
+import { NoteReviewNotice, isBlockingRefreshReason, waitsForAiTool } from "./page/NoteReviewNotice";
 import { useBasisActions } from "./page/useBasisActions";
 import { headingOf } from "../../lib/materialCards";
 import { createMaterialGridStore, PageFiles } from "./page/PageFiles";
@@ -1681,30 +1682,7 @@ export default function PageDetail({
       renamePage(input.id, input.title, input.expectedVersion),
     onSuccess: (renamed, input) => {
       if (renamed.id !== input.id) return;
-      queryClient.setQueryData<Page | null>(["page", input.id], (current) =>
-        current?.id === renamed.id && current.version > renamed.version
-          ? current
-          : current?.id === renamed.id
-            ? { ...current, title: renamed.title, version: renamed.version }
-            : current,
-      );
-      for (const queryKey of [
-        ["pages"],
-        ["searchPages"],
-        ["search"],
-        ["knowledge-graph"],
-        ["constellation-cartography"],
-        ["recent-pages"],
-        ["space-pages"],
-        ["spaces-page-counts"],
-        ["sidebar-space-page-counts"],
-        ["page-links"],
-        ["page-revisions", input.id],
-        ["page", input.id],
-      ]) {
-        void queryClient.invalidateQueries({ queryKey });
-      }
-      finishRenameLinks(t, queryClient, renamed, input.previousTitle);
+      pageRenamed(t, queryClient, renamed, input.previousTitle);
       if (activePageIdRef.current !== input.id) return;
       renameAttemptRef.current += 1;
       setRenaming(false);
@@ -1716,7 +1694,7 @@ export default function PageDetail({
     },
     onError: (error, input) => {
       if (activePageIdRef.current !== input.id) return;
-      const refused = String(error).includes("page title already exists") ? "pages.archive.titleTaken" : null;
+      const refused = pageRenameRefusal(error);
       // Renamed from the page's first line: there is no form to answer in.
       if (!renaming) {
         titleLineRefusedRef.current = true;
@@ -1753,12 +1731,19 @@ export default function PageDetail({
         openReviewAfterActionRef.current = { pageId: id, itemId: `revision:${id}` };
         return;
       }
+      if (!result.updated && result.suggested) {
+        // The sentences it disagrees with are the person's own: they decide.
+        setRedistillNotice({ kind: "success", message: t("sentenceProposals.waiting", { count: result.suggested }) });
+        return;
+      }
       if (!result.updated && result.reason) {
         // The daemon ran the rebuild and discarded it (citation gate);
         // saying "already up to date" here would hide the failure.
         setRedistillNotice({
           kind: "warning",
-          message: t("pageDetail.redistillBlocked", { reason: result.reason }),
+          message: waitsForAiTool(result.reason) || result.reason === "source_removed"
+            ? t("noteReview.waitsForAiTool")
+            : t("pageDetail.redistillBlocked", { reason: result.reason }),
         });
         return;
       }
@@ -1768,6 +1753,8 @@ export default function PageDetail({
       });
     },
     onError: (error, id) => {
+      // Part of it may have landed before the request failed.
+      void queryClient.invalidateQueries({ queryKey: ["page", id] });
       if (activePageIdRef.current !== id) return;
       setRedistillNotice({
         kind: "error",
@@ -2466,11 +2453,6 @@ export default function PageDetail({
           await archiveMutation.mutateAsync(current);
         } else await deleteMutation.mutateAsync(originPageId);
       } else {
-        if ((saved.user_edited || pageRevisions?.user_edited) &&
-            !await confirmAction(t("pageDetail.redistillEditedConfirm"), {
-              confirm: t("pageDetail.redistillPage"),
-              cancel: t("common.cancel"),
-            })) return;
         if (!ownsAction() || queryClient.getQueryData<Page | null>(["page", originPageId])?.status !== "active") return;
         setReviewNotice(null);
         setRedistillNotice(null);
@@ -2667,7 +2649,7 @@ export default function PageDetail({
   const basisRefs = page.basis ?? [];
   // A note that relies on other notes is not rebuilt by itself: the daemon says
   // "blocked: has_basis" for that normal state, which reads as a plain update.
-  const datelineBlocked = Boolean(page.refresh_blocked_reason) && page.refresh_blocked_reason !== "has_basis";
+  const datelineBlocked = isBlockingRefreshReason(page.refresh_blocked_reason);
   // A note can be rebuilt from its memories or from notes it still relies on.
   const canUpdateFromSources = sourceCount > 0
     || basisRefs.some((entry) => entry.state !== "deleted" && entry.state !== "unavailable");
@@ -2947,9 +2929,7 @@ export default function PageDetail({
   // not disable this page's toggle.
   const reviewLockPending = reviewRequiredMutation.isPending && reviewRequiredMutation.variables?.id === page.id;
   const hasRail = pageEntities.length > 0 || outboundLinks.length > 0;
-  const canRenamePage = !howIWorkPage && !exampleWiki && !teamAccess.member && page.status === "active" &&
-    page.creation_kind !== "entity" && page.creation_kind !== "source" &&
-    page.creation_kind !== "imported";
+  const canRenamePage = !exampleWiki && !teamAccess.member && canRename(page);
   const canSaveMine = canonicalPage !== null && conflictLatest.kind === "loaded" && conflictLatest.page.status === "active";
   const renameDisabled = storedActionPending || canvasSwitchPending || editing || editDirty || saveState.phase !== "idle" ||
     !!editorStatus?.compositionActive || renameMutation.isPending;
@@ -4085,6 +4065,8 @@ export default function PageDetail({
                   ? t("noteReview.sourceSelectionChanged")
                 : datelineBlocked
                   ? t("pageDetail.dateline.updateBlocked")
+                  : waitsForAiTool(page.refresh_blocked_reason)
+                    ? t("noteReview.waitsForAiTool")
                   : t("noteReview.sourceUpdated")}
             </span>}
             <PageTruthBadges cutoverLive={cutoverLive} truth={page.truth} citations={page.citations} />

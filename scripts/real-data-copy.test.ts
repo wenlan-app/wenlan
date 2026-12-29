@@ -428,12 +428,14 @@ describe("real-data-copy.sh", () => {
     const run = check("1"); // kept for a closer look, so that they can be read here
     const out = results(run.stdout);
     const setups = readdirSync(join(out, "setups")).sort();
-    expect(setups, run.stderr).toEqual([expect.stringMatching(/^fresh\./), expect.stringMatching(/^teammate\./)]);
+    expect(setups, run.stderr).toEqual([expect.stringMatching(/^fresh\./), expect.stringMatching(/^no-model\./), expect.stringMatching(/^teammate\./)]);
     for (const name of setups) {
       const setup = join(out, "setups", name);
       expect(lstatSync(join(setup, ".sealed")).isFile(), run.stderr).toBe(true);
       expect(links(setup)).toEqual([]);
-      expect(files(join(setup, "data/memorydb/fastembed_cache"))).toEqual(COPIED);
+      const cache = join(setup, "data/memorydb/fastembed_cache");
+      if (name.startsWith("no-model.")) expect(existsSync(cache)).toBe(false);
+      else expect(files(cache)).toEqual(COPIED);
     }
   }, 60_000);
 
