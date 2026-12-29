@@ -34,10 +34,11 @@ pub enum SpaceCmd {
         clear: bool,
     },
     /// Show or change the order of Spaces and folders in the app's sidebar.
-    /// The names you give go to the top, in that order; the others stay as
-    /// they were.
+    /// The names you give go to the top, in that order. The others keep their
+    /// place; those never placed follow A to Z, and what does not fit the
+    /// window waits under More.
     Order {
-        /// Spaces, or folders at the top level.
+        /// Names as `wenlan spaces order` prints them: Spaces, and top-level folders.
         names: Vec<String>,
         /// Put this one away under More. Can be given more than once.
         #[arg(long, value_name = "NAME")]
@@ -199,21 +200,36 @@ async fn add(
     }
     Ok(())
 }
-/// The row a person means by `name`: a Space, or a top-level folder in none.
-/// Rules and Skills keep rows of their own, which do not move.
-fn row_key(name: &str, spaces: &[Space], folders: &[KnowledgeFolderEntry]) -> Option<String> {
-    let space = |name: &str| spaces.iter().find(|space| space.name == name);
-    if let Some(space) = space(name) {
-        return Some(format!("space:{}", space.id));
-    }
-    let folder = folders
+/// Every row the command can arrange, by key and name, A to Z: Spaces, and
+/// top-level folders in none. A folder with a Space's name is `folder:<name>`.
+/// Rules and Skills keep rows of their own, and a team's folder has one only
+/// for some teams, so those are left to the app.
+fn sidebar_rows(spaces: &[Space], folders: &[KnowledgeFolderEntry]) -> Vec<(String, String)> {
+    let spaces = || spaces.iter().filter(|space| !space.suggested);
+    let mut rows: Vec<(String, String)> = spaces()
+        .map(|space| (format!("space:{}", space.id), space.name.clone()))
+        .collect();
+    for folder in folders
         .iter()
-        .find(|folder| folder.parent_path.is_empty() && folder.name == name)?;
-    match (folder.kept_by.as_deref(), folder.kept_name.as_deref()) {
-        (Some("section"), _) => None,
-        (Some("space"), Some(kept)) => space(kept).map(|space| format!("space:{}", space.id)),
-        _ => Some(format!("folder:{}", folder.path)),
+        .filter(|folder| folder.parent_path.is_empty())
+    {
+        if matches!(
+            folder.kept_by.as_deref(),
+            Some("space" | "section" | "team")
+        ) {
+            continue;
+        }
+        let key = format!("folder:{}", folder.path);
+        let shared = spaces().any(|space| space.name == folder.name);
+        let name = if shared {
+            key.clone()
+        } else {
+            folder.name.clone()
+        };
+        rows.push((key, name));
     }
+    rows.sort_by_key(|(_, name)| name.to_lowercase());
+    rows
 }
 
 /// `first` at the top and `away` under More; every other row keeps its place.
@@ -240,19 +256,21 @@ async fn order(
     names: &[String],
     more: &[String],
 ) -> Result<()> {
-    let spaces = client.list_spaces().await?;
-    let folders = client.list_folders().await?.folders;
+    let rows = sidebar_rows(
+        &client.list_spaces().await?,
+        &client.list_folders().await?.folders,
+    );
     let mut order = client.get_sidebar_order().await?;
     if !names.is_empty() || !more.is_empty() {
         let mut keys = Vec::new();
         for name in names.iter().chain(more) {
-            let Some(key) = row_key(name, &spaces, &folders) else {
+            let Some((key, _)) = rows.iter().find(|(_, row)| row == name) else {
                 bail!("No Space or top-level folder named '{name}'. Names are case-sensitive; `wenlan spaces order` shows them. Nothing changed.");
             };
-            if keys.contains(&key) {
+            if keys.contains(key) {
                 bail!("'{name}' is named twice. Nothing changed.");
             }
-            keys.push(key);
+            keys.push(key.clone());
         }
         let away = keys.split_off(names.len());
         order = client
@@ -262,29 +280,12 @@ async fn order(
     if quiet {
         return Ok(());
     }
-    let mut rows: Vec<(String, &str)> = spaces
-        .iter()
-        .map(|space| (format!("space:{}", space.id), space.name.as_str()))
-        .chain(
-            folders
-                .iter()
-                .filter(|folder| folder.parent_path.is_empty())
-                .filter(|folder| {
-                    !matches!(
-                        folder.kept_by.as_deref(),
-                        Some("space" | "section" | "team")
-                    )
-                })
-                .map(|folder| (format!("folder:{}", folder.path), folder.name.as_str())),
-        )
-        .collect();
-    rows.sort_by_key(|(_, name)| name.to_lowercase());
     // A Space or folder that is gone keeps its place in the saved order, unseen.
     let named = |keys: &[String]| -> Vec<&str> {
         let name = |key: &String| {
             rows.iter()
                 .find(|(row, _)| row == key)
-                .map(|(_, name)| *name)
+                .map(|(_, name)| name.as_str())
         };
         keys.iter().filter_map(name).collect()
     };
@@ -293,7 +294,7 @@ async fn order(
     let unplaced: Vec<&str> = rows
         .iter()
         .filter(|(key, _)| !saved.contains(key) && !order.more.contains(key))
-        .map(|(_, name)| *name)
+        .map(|(_, name)| name.as_str())
         .collect();
     if let ResolvedFormat::Json = format {
         return crate::output::print_json(&serde_json::json!({

@@ -2195,7 +2195,7 @@ Options:
 
 #### `wenlan spaces order`
 
-Show or change the order of Spaces and folders in the app's sidebar. The names you give go to the top, in that order; the others stay as they were.
+Show or change the order of Spaces and folders in the app's sidebar. The names you give go to the top, in that order. The others keep their place; those never placed follow A to Z, and what does not fit the window waits under More.
 
 ```text
 wenlan spaces order [OPTIONS] [NAMES]...
@@ -2203,7 +2203,7 @@ wenlan spaces order [OPTIONS] [NAMES]...
 
 Arguments:
 
-- `[NAMES]...`: Spaces, or folders at the top level.
+- `[NAMES]...`: Names as `wenlan spaces order` prints them: Spaces, and top-level folders.
 
 Options:
 

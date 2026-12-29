@@ -130,6 +130,8 @@ fn sidebar_routes(order: &str) -> Vec<(&'static str, String)> {
     let folders = serde_json::json!({"truncated": false, "folders": [
         {"path": "Trips", "parent_path": "", "name": "Trips"},
         {"path": "Work files", "parent_path": "", "name": "Work files", "kept_by": "space", "kept_name": "Work"},
+        {"path": "Home", "parent_path": "", "name": "Home"},
+        {"path": "Acme", "parent_path": "", "name": "Acme", "kept_by": "team", "kept_name": "Acme"},
         {"path": "Rules", "parent_path": "", "name": "Rules", "kept_by": "section", "kept_name": "Rules"},
     ]});
     vec![
@@ -156,7 +158,9 @@ fn spaces_order_puts_the_named_rows_first_and_leaves_the_rest_where_they_were() 
         ])
         .assert()
         .success()
-        .stdout(predicates::str::contains("Trips\nWork\nUnder More: Home\n"));
+        .stdout(predicates::str::contains(
+            "Trips\nWork\nThen, A to Z: folder:Home\nUnder More: Home\n",
+        ));
     let sent = requests
         .try_iter()
         .find(|(line, _)| line == "PUT /api/sidebar/order")
@@ -172,11 +176,31 @@ fn spaces_order_puts_the_named_rows_first_and_leaves_the_rest_where_they_were() 
 }
 
 #[test]
+fn spaces_order_starts_an_order_and_tells_a_folder_from_a_space_of_its_name() {
+    let (base, requests) = common::spawn_stub(sidebar_routes(r#"{"shown":null}"#));
+    cli()
+        .env("WENLAN_HOST", &base)
+        .args(["spaces", "order", "folder:Home", "Home"])
+        .assert()
+        .success();
+    let sent = requests
+        .try_iter()
+        .find(|(line, _)| line == "PUT /api/sidebar/order")
+        .expect("the order was saved");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&sent.1).unwrap(),
+        serde_json::json!({"shown": ["folder:Home", "space:id-Home"], "more": [], "inside": {}})
+    );
+}
+
+#[test]
 fn spaces_order_changes_nothing_for_a_name_it_does_not_know() {
     for args in [
         &["Trips", "Nowhere"][..],
         &["Rules"][..],
-        &["Work", "Work files"][..],
+        &["Trips", "Trips"][..],
+        &["Work files"][..],
+        &["Acme"][..],
     ] {
         let (base, requests) = common::spawn_stub(sidebar_routes(r#"{"shown":null}"#));
         cli()
@@ -201,7 +225,7 @@ fn spaces_order_without_names_only_reads() {
         .assert()
         .success()
         .stdout(predicates::str::contains(
-            "Not arranged yet: the sidebar lists the ones used most, A to Z. There are: Home, Trips, Work",
+            "Not arranged yet: the sidebar lists the ones used most, A to Z. There are: folder:Home, Home, Trips, Work",
         ));
     // An AI tool gets the names it can use, not ids.
     let (base, more_requests) = common::spawn_stub(sidebar_routes(r#"{"shown":null}"#));
@@ -212,7 +236,7 @@ fn spaces_order_without_names_only_reads() {
         .unwrap();
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&read.stdout).unwrap(),
-        serde_json::json!({"shown": [], "more": [], "not_placed": ["Home", "Trips", "Work"]})
+        serde_json::json!({"shown": [], "more": [], "not_placed": ["folder:Home", "Home", "Trips", "Work"]})
     );
     assert!(requests
         .try_iter()
