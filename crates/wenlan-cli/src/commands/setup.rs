@@ -277,11 +277,6 @@ async fn finish(client: &WenlanClient, args: &SetupArgs) -> anyhow::Result<()> {
         println!("Try it: open a new session in {tool}.");
         println!("Say \"remember this in Wenlan: …\" or ask \"what does Wenlan know?\"");
     }
-    let in_repository = std::env::current_dir()
-        .is_ok_and(|cwd| wenlan_core::repo_wiki::repository_top_level(&cwd).is_ok());
-    if in_repository {
-        println!("This folder is a git repository. `wenlan init` gives it its own Space.");
-    }
     Ok(())
 }
 

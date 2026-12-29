@@ -6061,12 +6061,15 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
   Earlier saves in no Space come along when Wenlan knows their conversation ran
   in the same repository. One that a page cites, one that waits for you, a
   preference and a fact about you stay where they are. Removing the Space undoes
-  all of it: the saves stay, in no Space.
+  all of it: the saves stay, in no Space. Known limit: when two computers share
+  one library, a save the other computer made in that Space before it heard of
+  the removal or the new name brings the old Space back.
   Nothing you saved before drops out of sight: when the folder picked the Space
   and a search there finds fewer results than asked for, `recall` fills up with
   what is saved in no Space, and says which those are. A full answer still gets
   up to two preferences or facts about you, when they are among the best matches
-  of the whole library.
+  of the whole library. Memories on hold that are in no Space are asked about
+  there too (`decide_held_memory`).
   `wenlan init` stays for what needs a yes or a wish: it makes the Space at
   once, also in a repository that is not yours, ties the two so that
   `wenlan repo publish` can open pull requests, and connects the AI tools on
@@ -6084,6 +6087,7 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
   `ux_cli_5_whose_repository_it_is`,
   `ux_cli_5_a_first_save_from_an_ai_tool_makes_the_space_and_says_so`,
   `ux_cli_5_a_preference_makes_no_space`,
+  `ux_cli_5_a_held_preference_is_offered_inside_a_project`,
   `ux_cli_5_a_preference_stays_out_of_the_folders_space`,
   "UX-CLI-5 says which Space a first save made, and undoes it"
   (`ActivityFeed.test.tsx`),

@@ -74,6 +74,14 @@ pub fn effective_space(inbound: &Option<String>) -> Option<String> {
     }
 }
 
+/// Whether only the working folder says which Space a call is about: nobody
+/// named one, pinned one or chose a default.
+pub(crate) fn folder_picks_the_space(inbound: &Option<String>) -> bool {
+    named_space(inbound).is_none()
+        && !crate::lock_state::is_locked()
+        && crate::lock_state::default_space().is_none()
+}
+
 /// The Space a tool argument names; some AI tools send a blank one.
 fn named_space(inbound: &Option<String>) -> Option<String> {
     inbound
@@ -4904,9 +4912,7 @@ impl WenlanMcpServer {
 
     pub async fn recall_impl(&self, params: RecallParams) -> Result<CallToolResult, McpError> {
         let client = self.session_client(params.session.as_deref()).await;
-        let folder_picked = named_space(&params.space).is_none()
-            && !crate::lock_state::is_locked()
-            && crate::lock_state::default_space().is_none();
+        let folder_picked = folder_picks_the_space(&params.space);
         let req = recall_search_request(params);
 
         let resp: SearchMemoryResponse =
