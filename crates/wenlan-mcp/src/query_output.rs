@@ -1005,7 +1005,8 @@ mod page_read_tests {
         let mut read = serde_json::json!({
             "page": {
                 "id": "page_1", "title": "Plan", "content": "Free entry. [1]", "version": 5,
-                "summary": null, "user_edited": false, "changelog": "[{\"version\":2}]",
+                "summary": null, "user_edited": false,
+                "stale_reason": "source_changed", "update_waiting": true, "changelog": "[{\"version\":2}]",
                 "citations": [{
                     "occurrence": 1, "marker": 1, "locator": "mem_1", "status": "verified",
                     "score": 1.0, "scope": "sentence", "cited_version": 1, "cited_digest": "ab",
@@ -1029,7 +1030,8 @@ mod page_read_tests {
             serde_json::json!({
                 "page": {
                     "id": "page_1", "title": "Plan", "content": "Free entry. [1]", "version": 5,
-                    "user_edited": false,
+                    "user_edited": false, "stale_reason": "source_changed",
+                    "update_waiting": true,
                     "citations": [{
                         "occurrence": 1, "marker": 1, "locator": "mem_1", "status": "verified"
                     }]
