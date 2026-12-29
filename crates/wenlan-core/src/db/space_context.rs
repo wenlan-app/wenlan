@@ -15,7 +15,7 @@ impl MemoryDB {
     // `WHERE s.id != UNFILED_SPACE_ID` excludes the one spaces row whose
     // name IS the sentinel), so it can never equal `UNFILED_SPACE_ID` and
     // spuriously match NULL-folded entities.
-    async fn get_space_by_id(&self, id: &str) -> Result<Option<Space>, WenlanError> {
+    pub(super) async fn get_space_by_id(&self, id: &str) -> Result<Option<Space>, WenlanError> {
         let conn = self.conn.lock().await;
         let mut rows = conn
             .query(

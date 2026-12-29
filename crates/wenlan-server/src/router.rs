@@ -120,6 +120,7 @@ pub fn build_router_with_shutdown(state: SharedState, shutdown: ShutdownHandle) 
     let router = crate::person_key::register(router);
     let router = crate::remote_link_routes::register(router);
     let router = crate::folder_check_routes::register(router);
+    let router = crate::about_you_routes::register(router);
     let router = crate::github_sign_in_routes::register(router);
     let router = crate::github_folder_routes::register(router);
     let router = crate::github_library_routes::register(router);

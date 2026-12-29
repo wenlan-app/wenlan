@@ -713,14 +713,14 @@ fn directory_root_is_live(path: &std::path::Path) -> bool {
 /// shows the check happened. Auto-recovers: the next sync against a live root
 /// flips it back to `Active` in `finalize_sync`. An import-once (`Paused`)
 /// source stays `Paused`, so a manual refresh of a moved folder never turns
-/// background polling back on.
+/// background polling back on, and keeps the day it was last read.
 fn mark_source_unavailable(id: &str, reason: &str) {
     let _ = wenlan_core::config::update_config(|config| {
         if let Some(src) = config.sources.iter_mut().find(|s| s.id == id) {
             if !matches!(src.status, SyncStatus::Paused) {
                 src.status = SyncStatus::Unavailable(reason.to_string());
+                src.last_sync = Some(chrono::Utc::now().timestamp());
             }
-            src.last_sync = Some(chrono::Utc::now().timestamp());
         }
         Ok(())
     });
@@ -2673,6 +2673,11 @@ mod tests {
         // The folder moves away: a manual refresh must not turn it into an
         // Unavailable source, which background polling would pick up again.
         std::fs::remove_dir_all(&root).unwrap();
+        wenlan_core::config::update_config(|config| {
+            config.sources[0].last_sync = Some(1);
+            Ok(())
+        })
+        .unwrap();
         let _ = handle_sync_source(State(state), Path(source_id.clone()))
             .await
             .expect("sync against a missing root should not error");
@@ -2680,6 +2685,9 @@ mod tests {
             loaded_source_status(&source_id),
             SyncStatus::Paused
         ));
+        // It was not read, so it does not say it was.
+        let config = wenlan_core::config::load_config();
+        assert_eq!(config.sources[0].last_sync, Some(1));
     }
 
     #[tokio::test]

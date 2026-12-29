@@ -37,11 +37,11 @@ for (const theme of ['light', 'dark']) {
     await toggle.press('Enter');
     await expect(sidebar).toBeVisible();
     const home = sidebar.getByRole('button', { name: 'Back to home', exact: true });
-    const account = sidebar.getByRole('button', { name: 'Account', exact: true });
+    const general = sidebar.getByRole('button', { name: 'General', exact: true });
     const privacy = sidebar.getByRole('link', { name: 'Privacy policy', exact: true });
     await expect(home).toBeFocused();
     await page.keyboard.press('Tab');
-    await expect(account).toBeFocused();
+    await expect(general).toBeFocused();
     await page.keyboard.press('Shift+Tab');
     await expect(home).toBeFocused();
     await page.keyboard.press('Shift+Tab');
@@ -52,7 +52,7 @@ for (const theme of ['light', 'dark']) {
     await capture(page, `settings-drawer-${theme}`);
     await page.keyboard.press('Escape');
     await expect(sidebar).toBeHidden();await expect(toggle).toBeFocused();
-    for (const label of ['Account','General','Intelligence','Diagnostics','Connections','Sources']) {
+    for (const label of ['General','Intelligence','Diagnostics','Connections','Sync','Sources']) {
       await toggle.press('Enter');
       await sidebar.getByRole('button', { name: label, exact: true }).press('Enter');
       await expect(sidebar).toBeHidden();await expect(toggle).toBeFocused();

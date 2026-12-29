@@ -2,6 +2,7 @@
 //! `wenlan recall <query>` — POST /api/memory/search.
 
 use anyhow::Result;
+use wenlan_types::memory::{saved_in_no_space, UNFILED_PROBE_LIMIT};
 use wenlan_types::receipt::OpenItem;
 use wenlan_types::responses::SearchMemoryResponse;
 
@@ -14,19 +15,49 @@ pub async fn run(
     quiet: bool,
     query: String,
     limit: usize,
+    folder_picked: bool,
 ) -> Result<()> {
-    let response = client.recall(query.clone(), limit).await?;
+    let mut response = client.recall(query.clone(), limit).await?;
     if quiet {
         return Ok(());
     }
+    // A Space only the folder picked may be newer than what was saved before
+    // it. Best effort: a failed look adds nothing.
+    let shown = response.results.len();
+    let unfiled = if folder_picked {
+        client
+            .recall_outside_space(query.clone(), UNFILED_PROBE_LIMIT)
+            .await
+            .map(|wider| saved_in_no_space(wider.results, limit, shown))
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     match format {
-        ResolvedFormat::Json => print_json(&response)?,
+        ResolvedFormat::Json => {
+            response.results.extend(unfiled);
+            print_json(&response)?
+        }
         ResolvedFormat::Table => {
-            print!("{}", format_table(&response, client.base_url()));
+            if response.results.is_empty() && !unfiled.is_empty() {
+                println!("Nothing in this Space.");
+            } else {
+                print!("{}", format_table(&response, client.base_url()));
+            }
             if response.words_only {
                 println!("\n{}", wenlan_types::responses::WORDS_ONLY_NOTE);
             }
-            if response.results.is_empty()
+            if !unfiled.is_empty() {
+                println!("\nSaved in no Space:");
+                let unfiled = SearchMemoryResponse {
+                    results: unfiled,
+                    took_ms: 0.0,
+                    supplemental_pages: None,
+                    linked_pages: None,
+                    words_only: false,
+                };
+                print!("{}", format_table(&unfiled, client.base_url()));
+            } else if response.results.is_empty()
                 && response
                     .supplemental_pages
                     .as_ref()

@@ -65,6 +65,50 @@ fn numbered_conditions(conditions: &[String], start: usize) -> String {
         .join(" AND ")
 }
 
+/// The lowercase words of a title or a search, without punctuation.
+fn title_words(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// How well a title answers what was typed, lowest first; `None` when it does
+/// not. The text as written counts before its words, and words count alone only
+/// when nothing but words was typed: "C++" is not "every title with a C".
+fn title_rank(typed: &str, title: &str) -> Option<u8> {
+    let typed = typed.trim().to_lowercase();
+    let title = title.trim().to_lowercase();
+    if typed == title {
+        return Some(0);
+    }
+    if title.starts_with(&typed) {
+        return Some(1);
+    }
+    // Chinese and Japanese put no space between words, so any place will do.
+    let at_word_start = title.match_indices(&typed).any(|(at, _)| {
+        !title[..at]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_alphanumeric() && c < '\u{2E80}')
+    });
+    if at_word_start {
+        return Some(2);
+    }
+    if typed
+        .chars()
+        .any(|c| !c.is_alphanumeric() && !c.is_whitespace())
+    {
+        return None;
+    }
+    let title = title_words(&title);
+    title_words(&typed)
+        .iter()
+        .all(|typed| title.iter().any(|word| word.starts_with(typed.as_str())))
+        .then_some(3)
+}
+
 /// The one page-scoping predicate. `pub(super)` so the bulk graph read in
 /// `scoped_entities` scopes its page half by the same rule rather than
 /// spelling a second copy of it.
@@ -2159,6 +2203,59 @@ impl MemoryDB {
             .await
     }
 
+    /// Pages whose title is, begins with or holds the typed text, in that
+    /// order, then titles that hold every typed word, newest first. A word
+    /// counts from its start, so "kyo" finds "Kyoto".
+    pub async fn pages_titled(
+        &self,
+        query: &str,
+        limit: usize,
+        scope: &ReadScope,
+    ) -> Result<Vec<Page>, WenlanError> {
+        if title_words(query).is_empty() || limit == 0 {
+            return Ok(Vec::new());
+        }
+        let mut conditions = vec![
+            "c.status = 'active'".to_string(),
+            super::entity_row_browse_predicate("c."),
+        ];
+        let mut values = Vec::new();
+        if !matches!(scope, ReadScope::Global) {
+            super::push_read_scope_filter_folded(
+                scope,
+                "c.workspace",
+                &mut conditions,
+                &mut values,
+            );
+        }
+        let sql = format!(
+            "SELECT c.id, COALESCE(c.title, '') FROM pages c WHERE {} \
+             ORDER BY c.last_modified DESC",
+            numbered_conditions(&conditions, 1)
+        );
+        let read_error = |e: libsql::Error| WenlanError::VectorDb(format!("pages by title: {e}"));
+        let mut hits: Vec<(u8, String)> = Vec::new();
+        {
+            let conn = self.conn.lock().await;
+            let mut rows = conn.query(&sql, values).await.map_err(read_error)?;
+            while let Some(row) = rows.next().await.map_err(read_error)? {
+                let title: String = row.get(1).map_err(read_error)?;
+                if let Some(rank) = title_rank(query, &title) {
+                    hits.push((rank, row.get(0).map_err(read_error)?));
+                }
+            }
+        }
+        // Stable, so the newest stays first within each kind of match.
+        hits.sort_by_key(|(rank, _)| *rank);
+        let mut pages = Vec::new();
+        for (_, id) in hits.into_iter().take(limit) {
+            if let Some(page) = self.get_page_browse(&id).await? {
+                pages.push(page);
+            }
+        }
+        Ok(pages)
+    }
+
     pub async fn shared_pages_containing_text(
         &self,
         query: &str,
@@ -2350,4 +2447,25 @@ async fn restored_versions(
         }
     }
     Ok(restored)
+}
+
+#[cfg(test)]
+mod title_rank_tests {
+    use super::title_rank;
+
+    #[test]
+    fn what_was_typed_counts_before_its_words() {
+        for (typed, title, rank) in [
+            ("c++", "C++", Some(0)),
+            ("C++", "C++ build notes", Some(1)),
+            ("c++", "Learning C++", Some(2)),
+            ("C++", "Cooking plan", None),
+            ("Q&A", "Quarterly aims", None),
+            ("plan kyoto", "Kyoto trip plan", Some(3)),
+            ("oto", "Kyoto", None),
+            ("京都", "去京都旅行", Some(2)),
+        ] {
+            assert_eq!(title_rank(typed, title), rank, "{typed} in {title}");
+        }
+    }
 }

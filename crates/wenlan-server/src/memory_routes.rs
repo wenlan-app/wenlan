@@ -2122,6 +2122,7 @@ pub async fn handle_confirm_memory(
         || memory.content != answer.shown_content
         || memory.is_archived
         || memory.supersede_mode == "evicted"
+        || db.memory_is_replaced(&id).await?
     {
         return Err(changed());
     }
@@ -2280,6 +2281,9 @@ async fn confirm_memory_as(
     .map_err(ServerError::from)?;
     if !updated {
         return Err(match boxed {
+            Some(_) if db.memory_is_replaced(&source_id).await? => {
+                ServerError::Conflict(wenlan_types::requests::WAITING_MEMORY_REPLACED.into())
+            }
             Some(_) => ServerError::Conflict(wenlan_types::requests::WAITING_MEMORY_CHANGED.into()),
             None => ServerError::NotFound(format!("memory {}", source_id)),
         });
@@ -2495,12 +2499,20 @@ pub async fn handle_delete_memory(
                 other => ServerError::from(other),
             })?;
         let found = outcome != wenlan_core::db::ForgetOutcome::NotFound;
+        let forgotten_version = if outcome == wenlan_core::db::ForgetOutcome::Forgotten {
+            db.forgotten_version(&source_id)
+                .await
+                .map_err(ServerError::from)?
+        } else {
+            None
+        };
         if preference {
             crate::skill_grow::rules_may_have_changed(&state).await;
         }
         return Ok(Json(ForgetMemoryResponse {
             deleted: found,
             restorable: found,
+            forgotten_version,
         }));
     }
 
@@ -2523,10 +2535,21 @@ pub async fn handle_delete_memory(
     Ok(Json(ForgetMemoryResponse {
         deleted: true,
         restorable: false,
+        forgotten_version: None,
     }))
 }
 
+/// `?forgotten_version=N` on `POST /api/memory/restore/{source_id}`.
+#[derive(Debug, Default, Deserialize)]
+pub struct RestoreMemoryQuery {
+    #[serde(default)]
+    pub forgotten_version: Option<i64>,
+}
+
 /// POST /api/memory/restore/{source_id}
+///
+/// `?forgotten_version=N` takes back only that forgetting: 409 when the
+/// memory was forgotten again since.
 ///
 /// Brings back a memory a delete forgot. A memory destroyed with
 /// `?permanent=true` is gone and answers `restored: false`.
@@ -2534,6 +2557,7 @@ pub async fn handle_restore_memory(
     State(state): State<Arc<RwLock<ServerState>>>,
     headers: HeaderMap,
     Path(source_id): Path<String>,
+    axum::extract::Query(query): axum::extract::Query<RestoreMemoryQuery>,
 ) -> Result<Json<RestoreMemoryResponse>, ServerError> {
     refuse_memory_outside_space(&state, &headers, &source_id).await?;
     let (db, agent) = {
@@ -2547,9 +2571,12 @@ pub async fn handle_restore_memory(
         (db, agent)
     };
     let restored = db
-        .restore_forgotten_memory(&source_id, &agent)
+        .undo_forgetting(&source_id, &agent, query.forgotten_version)
         .await
-        .map_err(|e| ServerError::Internal(e.to_string()))?;
+        .map_err(|e| match e {
+            wenlan_core::error::WenlanError::Conflict(message) => ServerError::Conflict(message),
+            other => ServerError::Internal(other.to_string()),
+        })?;
     if restored && crate::skill_grow::is_person_preference(&db, &source_id).await {
         crate::skill_grow::rules_may_have_changed(&state).await;
     }

@@ -142,6 +142,7 @@ pub mod derived_space;
 pub mod memory_topics;
 pub mod night_backlog;
 pub mod night_tidy;
+mod project_space;
 pub mod research_disputes;
 pub mod research_runs;
 pub mod research_write;
@@ -26531,6 +26532,7 @@ impl MemoryDB {
             // S0-162: close the rename over the community substrate too, so no
             // grouping row is left naming a space that does not resolve.
             space_rename::cascade_space_rename(&tx, name, new_name).await?;
+            project_space::remember_rename(&tx, name, new_name).await?;
 
             #[cfg(test)]
             page_drafts_test::transaction_test_hooks::after_space_cascade(&format!(
@@ -48631,10 +48633,34 @@ impl MemoryDB {
     ) -> Result<bool, WenlanError> {
         let conn = self.conn.lock().await;
         let now = Self::memory_detail_on_connection(&conn, source_id).await?;
-        if !now.is_some_and(|memory| as_shown(&memory)) {
+        if !now.is_some_and(|memory| as_shown(&memory))
+            || Self::memory_is_replaced_on_connection(&conn, source_id).await?
+        {
             return Ok(false);
         }
         Self::set_stability_on_connection(&conn, source_id, "confirmed", true).await
+    }
+
+    /// Whether a newer memory took this one's place, so that no list shows it.
+    pub async fn memory_is_replaced(&self, source_id: &str) -> Result<bool, WenlanError> {
+        let conn = self.conn.lock().await;
+        Self::memory_is_replaced_on_connection(&conn, source_id).await
+    }
+
+    async fn memory_is_replaced_on_connection(
+        conn: &libsql::Connection,
+        source_id: &str,
+    ) -> Result<bool, WenlanError> {
+        let stands = not_hidden_by_superseder(&ReadScope::Global, "m");
+        let sql = format!(
+            "SELECT 1 FROM memories m WHERE m.source = 'memory' AND m.source_id = ?1 AND NOT ({stands})"
+        );
+        let failed = |e: libsql::Error| WenlanError::VectorDb(format!("memory_is_replaced: {e}"));
+        let mut rows = conn
+            .query(&sql, libsql::params![source_id])
+            .await
+            .map_err(failed)?;
+        Ok(rows.next().await.map_err(failed)?.is_some())
     }
 
     async fn set_stability_on_connection(

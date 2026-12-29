@@ -575,6 +575,49 @@ async fn page_routes_preserve_typed_contracts() {
     }
 }
 
+/// UX-FIND-1: a page is found by its own title, whole or half typed, before
+/// the pages that only mention it, whatever search by meaning thinks of it.
+#[tokio::test]
+async fn ux_find_1_the_page_a_person_names_comes_first() {
+    let _guard = data_dir_lock().lock().await;
+    let (router, _tmp, db) = common::test_app_no_gate().await;
+    for title in ["Kappa 51875", "Plan for Kappa 51875", "Über Kappa 51875"] {
+        common::create_page_fixture(&db, title, "A quiet orchard.", None, &[], "authored").await;
+    }
+    for n in 0..20 {
+        let mention = "Kappa 51875 again: Kappa 51875 is late, ask about Kappa 51875.";
+        let title = format!("Weekly notes {n}");
+        common::create_page_fixture(&db, &title, mention, None, &[], "authored").await;
+    }
+    for (query, first) in [
+        ("Kappa 51875", "Kappa 51875"),
+        ("kappa 51", "Kappa 51875"),
+        ("kapp", "Kappa 51875"),
+        ("plan 51875", "Plan for Kappa 51875"),
+        ("über", "Über Kappa 51875"),
+    ] {
+        let search = SearchPagesRequest {
+            query: query.to_string(),
+            limit: Some(5),
+            page_type: None,
+            space: None,
+        };
+        let (status, found): (StatusCode, SearchPagesResponse) = request_typed(
+            &router,
+            RouteCase {
+                marked: true,
+                ..mutation(Method::POST, "/api/pages/search", Some(&search))
+            },
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let titles: Vec<_> = found.pages.iter().map(|page| &page.title).collect();
+        assert_eq!(titles[0], first, "{query}: {titles:?}");
+        let once: std::collections::HashSet<_> = found.pages.iter().map(|page| &page.id).collect();
+        assert_eq!(once.len(), 5, "{query}: {titles:?}");
+    }
+}
+
 #[tokio::test]
 async fn outbound_links_show_live_target_title_and_hide_ungranted_titles() {
     let _guard = data_dir_lock().lock().await;

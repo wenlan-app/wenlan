@@ -160,6 +160,26 @@ async fn active_local_files_request_uses_registered_directory_sync() {
         .is_none());
 }
 
+/// `wenlan lint` reads the folders connected now, not the ones there were when
+/// the daemon started: a folder added since was called broken until a restart.
+#[tokio::test]
+async fn lint_knows_a_folder_added_since_the_start() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let root = tempfile::tempdir().unwrap();
+    let _env = DataDirGuard::new(root.path());
+    write_config(Vec::new(), root.path());
+    let state = crate::state::ServerState::new();
+    let folder = directory_source("notes", root.path(), SyncStatus::Active);
+    write_config(vec![folder], root.path());
+
+    let config = state.lint_config.at_this_request();
+    let ids: Vec<_> = config.sources().iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(ids, ["notes"]);
+}
+
 #[tokio::test]
 async fn short_registered_directory_note_rejects_without_queue_or_rows() {
     let _lock = crate::TEST_DATA_DIR_LOCK
