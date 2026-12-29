@@ -475,6 +475,9 @@ When built, these replace parts of UX-WHO-2, UX-WHO-3, UX-HAND-7, UX-HAND-9, UX-
 UX-SKILL-36, UX-SKILL-43 (a new version's text now counts too), UX-SKILL-45 and
 UX-SKILL-50. The PR that builds a part changes that rule.
 
+Built so far: the person's own sentences on a page, in a Claude Code or Codex
+conversation (UX-WHO-2).
+
 原文：Qi-Xuan 2026-12-29（"most of the stuff just get updated, even the things I saved. But
 the hard part is, how do we know what worth the attention to review"；"Usually my saying
 weighted more, but open to the clear facts or sources..."；chose "Yes, build it" on
@@ -895,7 +898,18 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   it has gone out of date. It never proposes a rewording. When you explicitly
   ask an AI tool to change or remove your sentence, the change lands directly:
   history lists it as asked by you, with your words, and restoring an earlier
-  version undoes it. A restore is never refused because sources no longer back
+  version undoes it. The same holds when you typed a decision that replaces
+  what your sentence says: the conversation that brings your pages up to date
+  (UX-HAND-9) changes the sentence and shows you the old and the new words,
+  with undo. It counts only when Wenlan finds your line in the transcript your
+  AI tool keeps on this computer, outside quotes, code, mails and pasted text,
+  and the answer quotes the words of it that decide (UX-ASK-7). Otherwise, and
+  for an imported sentence, a locked page, a page others read, or a suggestion
+  you said no to, nothing of yours changes; it is a suggestion as before. With
+  automatic Steep on it stays a suggestion too, since nobody is there to show it
+  to. Tests `ux_ask_5_a_decision_the_person_typed_changes_their_own_sentence`,
+  `ux_ask_7_their_sentence_stays_when_they_did_not_type_the_decision` and
+  `ux_ask_1_a_locked_page_still_asks_for_what_the_person_typed`. A restore is never refused because sources no longer back
   the old text; those citations are marked as weak. The Lock still holds: a
   locked page still waits as a card.
   A page you set to follow another page is the same standing ask: when that

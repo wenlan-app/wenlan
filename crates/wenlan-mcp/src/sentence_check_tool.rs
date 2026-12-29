@@ -47,6 +47,12 @@ fn checked_text(pages: &[CheckedPage]) -> Option<String> {
             ));
         }
         out.push_str(&format!("\n- \"{}\": {}", page.title, did.join("; ")));
+        for own in &page.own {
+            out.push_str(&format!(
+                "\n  - the user's own sentence, changed because they typed \"{}\"; show them both, old then new: \"{}\" -> \"{}\"",
+                own.said, own.before, own.after
+            ));
+        }
     }
     Some(out)
 }
@@ -144,6 +150,7 @@ mod tests {
                     suggested: 0,
                     before: 3,
                     version: 5,
+                    own: Vec::new(),
                 },
                 CheckedPage {
                     page_id: "page_2".into(),
@@ -152,6 +159,11 @@ mod tests {
                     suggested: 1,
                     before: 7,
                     version: 7,
+                    own: vec![wenlan_types::steep::OwnSentenceChange {
+                        before: "We ship on Monday.".into(),
+                        after: "We ship on Friday.".into(),
+                        said: "let's ship on Friday".into(),
+                    }],
                 },
             ],
         };
@@ -161,6 +173,8 @@ mod tests {
             text.contains("\"My notes\": 1 suggestion waits for the user"),
             "{text}"
         );
+        // UX-ASK-5: their own sentence is shown as it was and as it is now.
+        assert!(text.contains("they typed \"let's ship on Friday\"; show them both, old then new: \"We ship on Monday.\" -> \"We ship on Friday.\""), "{text}");
         let mut edited = check.clone();
         edited.checked.push(CheckedPage {
             before: 6,

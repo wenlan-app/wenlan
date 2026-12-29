@@ -24,9 +24,11 @@
 //!
 //! Who wrote the sentence decides how it changes: the AI's own sentence on an
 //! unlocked page changes in place, through the same machine write the
-//! automatic refresh uses; a sentence the person wrote (or of unknown origin,
-//! or imported), and any sentence on a locked page, only gets a proposal the
-//! person decides.
+//! automatic refresh uses. A sentence the person wrote changes in place too when
+//! they typed the new decision themselves ([`crate::typed_line`], UX-ASK-5) and a
+//! conversation is there to show them the old and new words. In every other
+//! case it only gets a proposal the person decides, and so does any sentence on
+//! a locked page, an imported one, and one of theirs on a page others read.
 //!
 //! No sentence is ever deleted here, nor proposed for deletion: a small model
 //! that finds nothing to say in its place has usually misjudged it. And a
@@ -37,7 +39,7 @@
 //! ([`LlmProvider::corrects_sentences`]). With another one chosen for pages,
 //! what waits stays marked outdated until the person runs Steep in an AI tool.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use sha2::{Digest, Sha256};
 
@@ -50,7 +52,7 @@ use crate::pages::Page;
 use crate::read_scope::ReadScope;
 use wenlan_types::authorship::{PageSentence, SentenceAuthor, SentenceProposeRequest};
 use wenlan_types::requests::UpdatePageRequest;
-use wenlan_types::steep::CheckedPage;
+use wenlan_types::steep::{CheckedPage, OwnSentenceChange};
 
 /// Most sentences of one note shown to the model at a time. Also a cost
 /// guard, not a measured number.
@@ -150,7 +152,12 @@ struct Contradiction<'a> {
     point: &'a SettledPoint,
     /// The replacement sentence, never empty; `None` when the model gave nothing to put in its place.
     text: Option<String>,
+    /// The person's own words settle it, and the answer quotes them.
+    typed: bool,
 }
+
+/// The line the person typed that each point comes from, by memory.
+type Typed = HashMap<String, String>;
 
 /// What came of checking pages.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -1149,6 +1156,7 @@ async fn check_page(
     } else {
         point_parts.insert(0, at);
     }
+    let typed = typed_for(db, page, &shown, &point_parts).await?;
     let mut report = FixReport {
         too_long: long_sentences + long_points,
         ..FixReport::default()
@@ -1160,7 +1168,7 @@ async fn check_page(
         so_far.points = points.iter().map(|p| point_key(p)).collect();
         let from = shown.len().saturating_sub(so_far.to_check);
         for part in in_parts(&shown[from..], rooms, sentence_size).0 {
-            let answer = match ask(&part, points, model).await {
+            let answer = match ask(&part, points, &typed, model).await {
                 Ok(answer) => answer,
                 Err(error) if !asked => return Err(error),
                 Err(error) => {
@@ -1223,7 +1231,20 @@ async fn check_page(
         let ai_unlocked =
             sentence.author == SentenceAuthor::Ai && !sentence.protected && !page.review_required;
         if ai_unlocked {
-            in_place.push((sentence, point, text));
+            in_place.push((sentence, point, text, None));
+            continue;
+        }
+        // Their own words, and they typed what is so now. One they said no to
+        // stays with them.
+        let said = typed
+            .get(&point.memory_id)
+            .filter(|_| item.typed && may_be_theirs(sentence));
+        if let Some(said) = said {
+            if !crate::sentences::answered_before(db, &page.id, &sentence.hash, &point.memory_id)
+                .await?
+            {
+                in_place.push((sentence, point, text, Some(said.as_str())));
+            }
             continue;
         }
         let request = SentenceProposeRequest {
@@ -1256,14 +1277,15 @@ async fn check_page(
             }
         }
     }
-    // The AI's own sentences, one write each, each fenced on the version the
+    // The sentences to change, one write each, each fenced on the version the
     // note had just before it. A note that moved under us is left alone.
     let mut version = sentences.version;
     let unchecked = shown.len().saturating_sub(so_far.to_check);
     let unchecked = shown.get(unchecked).map_or(u32::MAX, |s| s.idx);
     let mut written: Vec<&String> = Vec::new();
     let mut waiting = in_place.len();
-    for (sentence, point, text) in in_place {
+    let mut own = Vec::new();
+    for (sentence, point, text, said) in in_place {
         match change_in_place(
             db,
             page,
@@ -1271,11 +1293,21 @@ async fn check_page(
             &sentence.hash,
             &text,
             &point.memory_id,
+            said,
             knowledge_path,
         )
         .await
         {
             Ok(InPlace::Wrote(next)) => {
+                if let Some(said) = said {
+                    own.push(OwnSentenceChange {
+                        before: crate::citations::strip_markers(&sentence.text)
+                            .trim()
+                            .to_string(),
+                        after: text.clone(),
+                        said: said.to_string(),
+                    });
+                }
                 version = next;
                 report.changed += 1;
                 waiting -= 1;
@@ -1342,6 +1374,7 @@ async fn check_page(
                 suggested: report.proposed + report.staged,
                 before: sentences.version,
                 version,
+                own,
             })
         });
     }
@@ -1358,6 +1391,47 @@ async fn check_page(
         }
     }
     Ok(report)
+}
+
+/// A sentence that may be the person's own: one they wrote, or one of unknown
+/// origin on a page of theirs. An imported one says what someone else wrote.
+fn may_be_theirs(sentence: &PageSentence) -> bool {
+    sentence.protected
+        && matches!(
+            sentence.author,
+            SentenceAuthor::Person | SentenceAuthor::Unknown
+        )
+}
+
+/// What the person typed that these points come from. Empty when none of it may
+/// change a sentence of theirs here: nobody is there to show it to, the page is
+/// locked, or others read it (UX-ASK-1).
+async fn typed_for(
+    db: &MemoryDB,
+    page: &Page,
+    shown: &[&PageSentence],
+    points: &[Vec<&SettledPoint>],
+) -> Result<Typed, WenlanError> {
+    let mut typed = Typed::new();
+    if TELL.try_with(|_| ()).is_err()
+        || page.review_required
+        || !shown.iter().any(|s| may_be_theirs(s))
+    {
+        return Ok(typed);
+    }
+    let facts = space_facts().await?;
+    let filed = crate::space_context::normalize_unfiled_space(page.space.clone());
+    if facts.shared_alone(&page.id)
+        || filed.is_some_and(|space| facts.is_shared(&space) != Some(false))
+    {
+        return Ok(typed);
+    }
+    for point in points.iter().flatten() {
+        if let Some(line) = crate::typed_line::typed_line(db, &point.memory_id).await? {
+            typed.insert(point.memory_id.clone(), line);
+        }
+    }
+    Ok(typed)
 }
 
 /// What a point says, so one whose memory was edited is checked again.
@@ -1411,6 +1485,7 @@ fn in_parts<'a, T>(
 async fn ask<'a>(
     shown: &[&'a PageSentence],
     points: &[&'a SettledPoint],
+    typed: &Typed,
     model: &dyn LlmProvider,
 ) -> Result<Vec<Contradiction<'a>>, WenlanError> {
     for _ in 0..2 {
@@ -1420,7 +1495,7 @@ async fn ask<'a>(
                     "You check whether new points contradict sentences of a note. Answer with JSON only."
                         .into(),
                 ),
-                user_prompt: prompt(shown, points),
+                user_prompt: prompt(shown, points, typed),
                 max_tokens: 2_000,
                 temperature: 0.0,
                 label: Some("things_read_page".into()),
@@ -1428,7 +1503,7 @@ async fn ask<'a>(
             })
             .await
             .map_err(|e| WenlanError::Llm(e.to_string()))?;
-        if let Some(found) = parse(&answer, shown, points) {
+        if let Some(found) = parse(&answer, shown, points, typed) {
             return Ok(found);
         }
     }
@@ -1454,7 +1529,9 @@ enum InPlace {
 
 /// Replace one sentence through the machine write the automatic refresh uses
 /// (`re_distill`), so authorship, history and the sentence gate treat it as
-/// any other refresh. The new point's memory joins the note's sources.
+/// any other refresh. With `said`, what the person typed, it is recorded as
+/// asked by them, which is what may change a sentence of theirs (UX-WHO-2). The
+/// new point's memory joins the note's sources.
 async fn change_in_place(
     db: &MemoryDB,
     page: &Page,
@@ -1462,9 +1539,15 @@ async fn change_in_place(
     hash: &str,
     text: &str,
     memory_id: &str,
+    said: Option<&str>,
     knowledge_path: Option<&std::path::Path>,
 ) -> Result<InPlace, String> {
     let page_id = page.id.as_str();
+    // Read first: a source that changes after this refuses the write.
+    let revision = db
+        .get_page_source_revision(page_id)
+        .await
+        .map_err(|e| e.to_string())?;
     let Some(current) = db.get_page(page_id).await.map_err(|e| e.to_string())? else {
         return Ok(InPlace::Moved);
     };
@@ -1481,22 +1564,46 @@ async fn change_in_place(
             .map_err(|e| e.to_string())?;
     // Boxed: a page write is deep, and the refresh that gets here is too. On a
     // worker thread's 2 MB stack a debug build ran out.
-    let result = Box::pin(crate::post_write::update_page(
-        db,
-        page_id,
-        UpdatePageRequest {
-            content,
-            source_memory_ids: sources,
-            expected_version: Some(expected_version),
-            caller_id: None,
-            operation_id: None,
-        },
-        "re_distill",
-        false,
-        knowledge_path,
-        citations,
-    ))
-    .await
+    let req = UpdatePageRequest {
+        content,
+        source_memory_ids: sources,
+        expected_version: Some(expected_version),
+        caller_id: None,
+        operation_id: None,
+    };
+    let result = match said {
+        Some(said) => {
+            Box::pin(crate::post_write::page_write(
+                db,
+                crate::post_write::PageWrite::AgentUpdate {
+                    page_id,
+                    req,
+                    agent: Some(NIGHT_AGENT),
+                    expected_source_revision: revision,
+                    knowledge_path,
+                    basis: crate::db::BasisWrite {
+                        actor: NIGHT_AGENT.to_string(),
+                        person_asked: Some(said.to_string()),
+                        ..crate::db::BasisWrite::default()
+                    },
+                    citations,
+                },
+            ))
+            .await
+        }
+        None => {
+            Box::pin(crate::post_write::update_page(
+                db,
+                page_id,
+                req,
+                "re_distill",
+                false,
+                knowledge_path,
+                citations,
+            ))
+            .await
+        }
+    }
     .map_err(|e| e.to_string())?;
     if result.wrote {
         let now = db
@@ -1538,7 +1645,7 @@ async fn change_in_place(
     })
 }
 
-fn prompt(sentences: &[&PageSentence], points: &[&SettledPoint]) -> String {
+fn prompt(sentences: &[&PageSentence], points: &[&SettledPoint], typed: &Typed) -> String {
     let mut out = String::from(
         "The new points below were just settled. Here is a note written before them. \
          List only the sentences of the note that a new point clearly contradicts: the \
@@ -1553,12 +1660,24 @@ fn prompt(sentences: &[&PageSentence], points: &[&SettledPoint]) -> String {
          true instead.\n\nAnswer with JSON only: \
          {\"contradicted\": [{\"sentence\": 0, \"point\": 0, \"was\": \"...\", \
          \"now\": \"...\", \"text\": \"...\"}]}. \
-         Answer {\"contradicted\": []} when nothing is contradicted.\n\nNew points:\n",
+         Answer {\"contradicted\": []} when nothing is contradicted.\n\n",
     );
+    if points.iter().any(|p| typed.contains_key(&p.memory_id)) {
+        out.push_str(
+            "Under some points stands the line the user typed. Where that line itself decides \
+             what the sentence should now say, add `typed`: the words of the line that do, \
+             copied exactly. Leave `typed` out when the line only asks, considers or passes on \
+             what someone else said, or is about something else.\n\n",
+        );
+    }
+    out.push_str("New points:\n");
     for (i, point) in points.iter().enumerate() {
         out.push_str(&format!("P{i}: {}\n", point.text));
         if let Some(replaced) = &point.replaced {
             out.push_str(&format!("    (it replaces: {replaced})\n"));
+        }
+        if let Some(line) = typed.get(&point.memory_id) {
+            out.push_str(&format!("    (the user typed: {line})\n"));
         }
     }
     out.push_str("\nSentences of the note:\n");
@@ -1592,6 +1711,7 @@ fn parse<'a>(
     answer: &str,
     shown: &[&'a PageSentence],
     points: &[&'a SettledPoint],
+    typed: &Typed,
 ) -> Option<Vec<Contradiction<'a>>> {
     #[derive(serde::Deserialize)]
     struct Item {
@@ -1600,6 +1720,7 @@ fn parse<'a>(
         was: Option<String>,
         now: Option<String>,
         text: Option<String>,
+        typed: Option<String>,
     }
     #[derive(serde::Deserialize)]
     struct Answer {
@@ -1649,6 +1770,10 @@ fn parse<'a>(
             sentence,
             point,
             text: Some(text),
+            typed: item
+                .typed
+                .zip(typed.get(&point.memory_id))
+                .is_some_and(|(words, line)| quotes(line, &words)),
         });
     }
     for (sentence, point) in unanswered {
@@ -1657,6 +1782,7 @@ fn parse<'a>(
                 sentence,
                 point,
                 text: None,
+                typed: false,
             });
         }
     }

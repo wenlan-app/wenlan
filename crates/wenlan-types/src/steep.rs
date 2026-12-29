@@ -258,6 +258,19 @@ pub struct CheckedPage {
     /// after it.
     pub before: i64,
     pub version: i64,
+    /// The person's own sentences among them, which changed because they typed
+    /// the decision themselves (UX-ASK-5).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub own: Vec<OwnSentenceChange>,
+}
+
+/// One sentence of the person's own, as it was and as it reads now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnSentenceChange {
+    pub before: String,
+    pub after: String,
+    /// What the person typed that settled it.
+    pub said: String,
 }
 
 /// `GET /api/steep/sentences` and the `next` under it: a conversation checks

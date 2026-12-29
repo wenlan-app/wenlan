@@ -154,6 +154,7 @@ pub mod truth_adapter;
 pub mod truth_contract;
 pub mod truth_manifest;
 pub mod tuning;
+pub mod typed_line;
 pub mod vault_notes;
 pub mod vocab;
 pub mod weekly_retro;

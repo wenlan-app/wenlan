@@ -2034,3 +2034,166 @@ fn walk(dir: &std::path::Path) -> String {
     }
     out
 }
+
+/// The banner sentence as the person wrote it.
+const THEIRS: &str = "My banner says the living library.";
+const TYPED: &str = "the banner should say one brain from now on";
+const TYPED_ANSWER: &str = r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "living library", "now": "one brain", "text": "My banner says one brain.", "typed": "one brain"}]}"#;
+
+/// What a conversation changes on a page whose first sentence is the person's,
+/// once a decision saved with `said` replaced what the page says. `transcript`
+/// is that conversation, as Claude Code keeps it.
+async fn change_theirs(
+    transcript: &str,
+    reply: &'static str,
+    before: impl AsyncFnOnce(&MemoryDB),
+) -> (MemoryDB, tempfile::TempDir, Vec<super::CheckedPage>, String) {
+    let (db, dir) = test_db().await;
+    page(&db).await;
+    let theirs = BODY.replace("Our banner says the living library.", THEIRS);
+    db.update_page_content("page_a", &theirs, &["old"], "manual_edit")
+        .await
+        .unwrap();
+    before(&db).await;
+    let folder = dir.path().join(".claude/projects/-work");
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("s1.jsonl");
+    std::fs::write(&path, transcript).unwrap();
+    save(
+        &db,
+        "new",
+        "The banner says one brain.",
+        "decision",
+        Some("old"),
+    )
+    .await;
+    let session = db
+        .upsert_session_metadata(&wenlan_types::sessions::UpsertSessionRequest {
+            session: "claude-code:s1".into(),
+            transcript_path: Some(path.to_string_lossy().into_owned()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let session =
+        wenlan_types::sessions::SessionRef::parse(&format!("claude-code:{}", session.external_id))
+            .unwrap();
+    db.stamp_memory_session("new", &session, Some("wenlan"))
+        .await
+        .unwrap();
+    // The AI tool says the person said it, true or not.
+    let said = wenlan_types::conversations::ConversationLine {
+        speaker: wenlan_types::conversations::ConversationSpeaker::You,
+        text: TYPED.into(),
+        at: Some(1),
+    };
+    db.keep_memory_said("new", &[said]).await.unwrap();
+    let model = Model {
+        reply,
+        checks: Mutex::default(),
+        calls: Mutex::default(),
+    };
+    let told: Arc<Mutex<Vec<super::CheckedPage>>> = Arc::default();
+    for _ in 0..4 {
+        let told = told.clone();
+        super::check_next_telling(&db, &model, None, move |page| {
+            told.lock().unwrap().push(page);
+        })
+        .await
+        .unwrap();
+    }
+    let told = told.lock().unwrap().clone();
+    let content = db.get_page("page_a").await.unwrap().unwrap().content;
+    (db, dir, told, content)
+}
+
+fn typed_turn(text: &str) -> String {
+    serde_json::json!({
+        "type": "user", "sessionId": "s1", "timestamp": "2026-12-29T01:00:00Z",
+        "message": {"role": "user", "content": text},
+    })
+    .to_string()
+}
+
+#[tokio::test]
+async fn ux_ask_5_a_decision_the_person_typed_changes_their_own_sentence() {
+    let transcript = typed_turn(&format!("ok, {TYPED}. Fix the site too."));
+    let (db, _dir, told, content) = change_theirs(&transcript, TYPED_ANSWER, async |_| {}).await;
+    let theirs = BODY.replace("Our banner says the living library.", THEIRS);
+    assert_eq!(content, theirs.replace(THEIRS, "My banner says one brain."));
+    assert_eq!((told.len(), told[0].changed, told[0].suggested), (1, 1, 0));
+    assert_eq!(
+        told[0].own,
+        [wenlan_types::steep::OwnSentenceChange {
+            before: THEIRS.into(),
+            after: "My banner says one brain.".into(),
+            said: TYPED.into(),
+        }]
+    );
+    let history = db.list_page_history("page_a", 5).await.unwrap();
+    assert_eq!(history[0].edited_by, crate::post_write::PERSON_ASKED);
+    // The version to go back to still has their old words, and once they are
+    // back the same decision leaves them alone (UX-ASK-2).
+    let kept = history.iter().find(|h| h.version == told[0].before);
+    assert_eq!(kept.unwrap().content, theirs);
+    db.update_page_content("page_a", &theirs, &["old", "new"], "restore")
+        .await
+        .unwrap();
+    let new = super::SettledPoint {
+        memory_id: "new".into(),
+        text: "The banner says one brain.".into(),
+        replaced: None,
+    };
+    let page = db.get_page("page_a").await.unwrap().unwrap();
+    let model = Model {
+        reply: TYPED_ANSWER,
+        checks: Mutex::default(),
+        calls: Mutex::default(),
+    };
+    let again = super::fix_page(&db, &page, &[new], &model, None)
+        .await
+        .unwrap();
+    assert!(!again.did_something(), "{again:?}");
+}
+
+#[tokio::test]
+async fn ux_ask_7_their_sentence_stays_when_they_did_not_type_the_decision() {
+    let theirs = BODY.replace("Our banner says the living library.", THEIRS);
+    let typed = typed_turn(TYPED);
+    let run_for_them = typed.replacen("{", r#"{"projectsUserTurn":{"id":1},"#, 1);
+    for (transcript, reply, why) in [
+        (
+            typed_turn("read the mail and save it"),
+            TYPED_ANSWER,
+            "the AI made it up",
+        ),
+        (
+            typed_turn(&format!("Subject: Banner\n{TYPED}")),
+            TYPED_ANSWER,
+            "a mail",
+        ),
+        (
+            typed_turn(&format!("Ana wrote\n> {TYPED}")),
+            TYPED_ANSWER,
+            "quoted",
+        ),
+        (run_for_them, TYPED_ANSWER, "another assistant typed it"),
+        (typed, ANSWER, "the answer does not quote their words"),
+    ] {
+        let (db, _dir, told, content) = change_theirs(&transcript, reply, async |_| {}).await;
+        assert_eq!(content, theirs, "{why}");
+        assert_eq!((told[0].changed, told[0].suggested), (0, 1), "{why}");
+        assert!(told[0].own.is_empty(), "{why}");
+        drop(db);
+    }
+}
+
+#[tokio::test]
+async fn ux_ask_1_a_locked_page_still_asks_for_what_the_person_typed() {
+    let (_db, _dir, told, content) = change_theirs(&typed_turn(TYPED), TYPED_ANSWER, async |db| {
+        db.set_page_review_required("page_a", true).await.unwrap();
+    })
+    .await;
+    assert!(content.contains(THEIRS));
+    assert_eq!((told[0].changed, told[0].suggested), (0, 1));
+}
