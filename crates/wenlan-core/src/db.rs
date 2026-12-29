@@ -142,6 +142,7 @@ pub mod derived_space;
 pub mod memory_topics;
 pub mod night_backlog;
 pub mod night_tidy;
+mod project_space;
 pub mod research_disputes;
 pub mod research_runs;
 pub mod research_write;
@@ -26514,6 +26515,7 @@ impl MemoryDB {
             // S0-162: close the rename over the community substrate too, so no
             // grouping row is left naming a space that does not resolve.
             space_rename::cascade_space_rename(&tx, name, new_name).await?;
+            project_space::remember_rename(&tx, name, new_name).await?;
 
             #[cfg(test)]
             page_drafts_test::transaction_test_hooks::after_space_cascade(&format!(

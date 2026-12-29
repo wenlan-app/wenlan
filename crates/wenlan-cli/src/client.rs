@@ -263,6 +263,30 @@ impl WenlanClient {
         })
     }
 
+    /// The same client writing to and reading from `space`.
+    pub fn in_space(&self, space: Option<&str>) -> Result<Self> {
+        let mut headers = self.headers.clone();
+        headers.remove("x-wenlan-space");
+        if let Some(space) = space {
+            headers.insert(
+                "x-wenlan-space",
+                HeaderValue::from_str(space).context("invalid Space header value")?,
+            );
+        }
+        Ok(Self {
+            base_url: self.base_url.clone(),
+            http: reqwest::Client::builder()
+                .default_headers(headers.clone())
+                .build()
+                .context("building Wenlan HTTP client")?,
+            headers,
+            recovery_enabled: self.recovery_enabled,
+            session: self.session.clone(),
+            session_announced: tokio::sync::OnceCell::new(),
+            person_key_root: self.person_key_root.clone(),
+        })
+    }
+
     /// A client for `base_url` with no identity headers, for tests in other
     /// modules that must never reach the real daemon.
     #[cfg(test)]
@@ -1168,6 +1192,15 @@ impl WenlanClient {
             .await
     }
 
+    /// The Space the person's repository uses, made now when it has none.
+    pub async fn project_space(
+        &self,
+        project: wenlan_types::folder_space::Project,
+    ) -> Result<wenlan_types::responses::CreatedSpace> {
+        let request = wenlan_types::requests::CreateSpaceRequest::for_project(project);
+        self.post_json("/api/spaces", &request).await
+    }
+
     /// DELETE /api/spaces/{name} — remove the Space. Its pages and memories stay, unfiled.
     pub async fn delete_space(&self, name: &str) -> Result<()> {
         self.delete_segments(&["api", "spaces", name]).await
@@ -1718,6 +1751,14 @@ impl WenlanClient {
             }
             offset += count;
         }
+    }
+
+    /// Whether the library has any written page the caller can see.
+    pub async fn has_pages(&self) -> Result<bool> {
+        let inventory: wenlan_types::responses::PageInventoryResponse = self
+            .get_json("/api/pages?limit=1&knowledge_only=true", true)
+            .await?;
+        Ok(!inventory.pages.is_empty())
     }
 
     /// GET /api/pages/{id} — one page with its live-file metadata.

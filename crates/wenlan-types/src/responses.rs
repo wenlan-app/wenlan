@@ -19,10 +19,20 @@ pub const DISK_FULL: &str =
 pub const PAGES_FOLDER_LOCKED: &str =
     "Wenlan may not write in its pages folder, so it could not finish this. Give your user account write access to that folder, then try again. `wenlan doctor` names the folder.";
 
+/// What a request that failed because the library's own files may not be
+/// changed answers. Holds no submitted text or path.
+pub const LIBRARY_LOCKED: &str =
+    "Wenlan may not write in its own library, so it could not finish this. Its files may belong to another account, as after `sudo wenlan`: make them your account's again, then run `wenlan stop` and `wenlan start`. `wenlan doctor` names the folder.";
+
+/// Whether a failure, in SQLite's own words, is [`LIBRARY_LOCKED`].
+pub fn library_is_locked(failure: &str) -> bool {
+    failure.contains("attempt to write a readonly database")
+}
+
 /// Whether a failure's message is a fixed sentence of Wenlan's that says what
 /// is wrong with this computer and what to do.
 pub fn says_what_to_fix(message: &str) -> bool {
-    message == DISK_FULL || message == PAGES_FOLDER_LOCKED
+    [DISK_FULL, PAGES_FOLDER_LOCKED, LIBRARY_LOCKED].contains(&message)
 }
 
 /// Whether a refusal in JSON has Wenlan's own shape: a machine reason, or an
@@ -1098,6 +1108,49 @@ pub struct ImportMemoriesResponse {
     pub space: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space_source: Option<WriteSpaceSource>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct CreatedSpace {
+    #[serde(flatten)]
+    pub space: Space,
+    /// Whether this request made it; `false` when the repository had one.
+    #[serde(default)]
+    pub made: bool,
+    /// How many earlier saves of the repository moved into it.
+    #[serde(default)]
+    pub joined: usize,
+}
+
+impl CreatedSpace {
+    /// The one line a first save says about the Space it made, or `None` when
+    /// it made none.
+    pub fn line(&self) -> Option<String> {
+        if !self.made {
+            return None;
+        }
+        let name = &self.space.name;
+        let joined = match self.joined {
+            0 => String::new(),
+            1 => " 1 earlier save from it came along.".to_owned(),
+            n => format!(" {n} earlier saves from it came along."),
+        };
+        Some(format!(
+            "First save from {name}: it now has its own Space, '{name}'.{joined} \
+             `wenlan spaces delete {}` takes the Space back; the saves stay.",
+            shell_word(name)
+        ))
+    }
+}
+
+/// `name` as one word of a command a person can paste.
+fn shell_word(name: &str) -> String {
+    let plain = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '.');
+    if !name.starts_with('-') && name.chars().all(plain) {
+        name.to_owned()
+    } else {
+        format!("\"{name}\"")
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]

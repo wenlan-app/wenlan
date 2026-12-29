@@ -81,7 +81,7 @@ pub async fn run(
             });
             if unindexed {
                 if let Some(line) = super::service::missing_search_model().await {
-                    println!("{line}\n  memories.embedding_integrity is what waits for the model. The memories listed under it need no change.");
+                    println!("{line}\n  That is why some memories can't be found by meaning yet. They will be once it is there; a lint repair can't help them.");
                 }
             }
         }

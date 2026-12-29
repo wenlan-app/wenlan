@@ -107,6 +107,8 @@ mod tests {
             agent_name: None,
             reconcile_summary_version: false,
             session: None,
+            project: None,
+            space_guessed: false,
             payload: OutboxPayload::BriefUpdate(BriefUpdateRequest {
                 space: "demo".into(),
                 caller_id: "wenlan-cli".into(),
