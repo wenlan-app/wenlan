@@ -872,7 +872,15 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   not go through, a notice stays in view above the text, says why, and saving
   is tried again; it goes away once the text is saved. When the page changed
   elsewhere, "Save mine" keeps your text and the other version stays in the
-  page's history. Tests: `pageAutosave.test.ts`, `PageDetail.test.tsx`.
+  page's history. When you and an AI tool changed different paragraphs, both
+  changes stay without a question; the same paragraph still asks (proposed by
+  an agent, 2026-12-29, not yet settled by the maintainer). Tests: `pageAutosave.test.ts`, `PageDetail.test.tsx`.
+- **UX-SAVE-3** `shipped` When a name typed in a page's title field is
+  refused, it says why and keeps the cursor there, with what you typed;
+  Escape puts the old name back. A name changed in the page's own first
+  heading is refused with a message on the page. Proposed by an agent
+  (2026-12-29), not yet settled by the maintainer. Test
+  `UX-SAVE-3 keeps the caret in the title after a refused rename, so Escape only cancels it`.
 - **UX-VIEW-3** `shipped` The first screen is only for people; the details for
   AI are one collapsed section.
   原文：第一屏只有給人看的，給 AI 的細節是一個收起來的展開。
