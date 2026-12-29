@@ -174,6 +174,48 @@ fn ux_who_2_in_the_persons_terminal_their_own_page_can_be_deleted() {
     }
 }
 
+/// A terminal alone is not the person: an AI tool or its session, one Space, or
+/// `--yes` never archives with the person key, whatever is typed.
+#[cfg(target_os = "linux")]
+#[test]
+fn ux_who_2_a_terminal_that_is_not_the_persons_own_yes_deletes_nothing_of_theirs() {
+    let delete = ["pages", "delete", "page_atlas"];
+    for (set, extra) in [
+        (Some(("WENLAN_AGENT_NAME", "claude-code")), None),
+        (Some(("WENLAN_SESSION", "claude-code:abc")), None),
+        (Some(("CODEX_THREAD_ID", "019a-thread")), None),
+        (Some(("WENLAN_SPACE", "work")), None),
+        (None, Some(vec!["--space", "work"])),
+        (None, Some(vec!["--all-spaces"])),
+        (None, Some(vec!["--yes"])),
+    ] {
+        let data = tempfile::tempdir().unwrap();
+        let mut routes = vec![("GET /api/health", health(data.path())); 6];
+        routes.extend([
+            (
+                "GET /api/pages/page_atlas",
+                with_key(json!({ "page": page(CONTENT) }).to_string()),
+            ),
+            (
+                "DELETE /api/pages/page_atlas",
+                with_key(json!({"status":"archived","restorable":true,"version":5}).to_string()),
+            ),
+        ]);
+        let (host, _requests) = common::spawn_stub(routes);
+        let mut command = person(&host, data.path());
+        if let Some((name, value)) = set {
+            command.env(name, value);
+        }
+        let args: Vec<&str> = delete
+            .into_iter()
+            .chain(extra.clone().unwrap_or_default())
+            .collect();
+        let text = in_terminal(&command, &args, "y\n");
+        // The scripted daemon archives only for the person key.
+        assert!(!text.contains("wenlan undo"), "{set:?} {extra:?}: {text}");
+    }
+}
+
 /// The person types the command in their own terminal: the fix is asked for
 /// and both lines and the undo are printed.
 #[cfg(target_os = "linux")]

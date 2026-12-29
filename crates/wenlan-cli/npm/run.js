@@ -101,15 +101,16 @@ const MAX_REDIRECTS = 10;
 // fetched this package and then the download failed.
 function proxyFor(host, env = process.env) {
   const first = (...names) => names.map((name) => env[name]).find(Boolean) || "";
-  const direct = first("no_proxy", "NO_PROXY", "npm_config_noproxy")
+  const direct = first("npm_config_noproxy", "no_proxy", "NO_PROXY")
     .split(",")
     .map((name) => name.trim().replace(/^\*?\./, ""))
     .some((name) => name && (name === "*" || host === name || host.endsWith(`.${name}`)));
   const proxy = first(
-    "https_proxy",
-    "HTTPS_PROXY",
+    // npm's own settings go before the environment, as npm has them.
     "npm_config_https_proxy",
     "npm_config_proxy",
+    "https_proxy",
+    "HTTPS_PROXY",
     "ALL_PROXY",
     "all_proxy"
   );

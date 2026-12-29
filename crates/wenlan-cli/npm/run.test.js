@@ -795,6 +795,9 @@ describe("a download through a proxy", () => {
     assert.equal(chosen({}), null);
     assert.equal(chosen({ HTTPS_PROXY: "http://corp:3128" }), "http://corp:3128/");
     assert.equal(chosen({ npm_config_https_proxy: "corp:3128" }), "http://corp:3128/");
+    // An old HTTPS_PROXY does not hide what npm is set to use.
+    const old = { HTTPS_PROXY: "http://old:1" };
+    assert.equal(chosen({ ...old, npm_config_proxy: "http://corp:3128" }), "http://corp:3128/");
     for (const skipped of ["*", "github.com", ".github.com", "other.test, *.github.com"]) {
       assert.equal(chosen({ HTTPS_PROXY: "http://corp:3128", NO_PROXY: skipped }), null, skipped);
     }
@@ -892,7 +895,7 @@ describe("a download through a proxy", () => {
     const closed = new Promise((resolve) => (gone = resolve));
     const proxy = net.createServer((socket) => socket.on("error", () => {}).once("close", gone).resume());
     const before = process.env.HTTPS_PROXY;
-    const skipped = ["https_proxy", "no_proxy", "NO_PROXY", "npm_config_noproxy"];
+    const skipped = ["npm_config_https_proxy", "npm_config_proxy", "https_proxy", "no_proxy", "NO_PROXY", "npm_config_noproxy"];
     const kept = skipped.map((name) => process.env[name]);
     try {
       for (const name of skipped) delete process.env[name];
