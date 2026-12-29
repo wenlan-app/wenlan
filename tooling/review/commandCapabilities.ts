@@ -61,6 +61,8 @@ export const REVIEW_COMMAND_CAPABILITIES = {
     "skills_set_scope",
     "skills_remove",
     "skills_remove_preview",
+    // The foot of the sidebar asks who is signed in; nobody is here.
+    "github_sign_in",
     // What this Wenlan shares with people; the fixture shares nothing.
     "list_shares",
     // Spaces lists the pages of teams this person joined; the fixture joined none.
@@ -279,6 +281,8 @@ export const REVIEW_COMMAND_CAPABILITIES = {
     "confirm_space",
     "toggle_space_starred",
     "reorder_space",
+    "get_sidebar_order",
+    "set_sidebar_order",
     // The Space header asks whether the Space has a repository to offer. The
     // fixture answers with none, so the GitHub button stays hidden.
     "get_repo_wiki",

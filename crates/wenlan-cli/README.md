@@ -409,7 +409,7 @@ wenlan open [OPTIONS]
 
 Options:
 
-- `--target <TARGET>`: Open page/<id>, memory/<id>, skill/<name>, rule/<key>, review, search, capture, activity, memories, or skills (e.g. --target 'rule/shared-h:My rule', where 'My rule' is the rule's heading).
+- `--target <TARGET>`: Open page/<id>, memory/<id>, skill/<name>, rule/<key>, rule-change/<id>, review, search, capture, activity, memories, or skills (e.g. --target 'rule/shared-h:My rule', where 'My rule' is the rule's heading).
 - `--default <WHERE>`: Choose where the menu bar icon opens Wenlan: auto, app or web. Possible values: `app`, `web`, `auto`.
 
 ### `wenlan capture`
@@ -2019,6 +2019,14 @@ Options:
 
 - `--type <SOURCE_TYPE>`: Kind of source. `okf` imports an OKF bundle (for example an OpenWiki folder). Pass --space to put the pages in one Space. Possible values: `directory` (A folder or single file of documents), `okf` (An OKF knowledge bundle). Default: `directory`.
 
+#### `wenlan sources list`
+
+The folders and files Wenlan reads, and what is wrong with one it cannot.
+
+```text
+wenlan sources list [OPTIONS]
+```
+
 #### `wenlan sources remove`
 
 Stop reading a folder or file source (what it already brought in stays), or delete Wenlan's saved copy of a link. Asks first.
@@ -2106,6 +2114,126 @@ wenlan sources ai-memory follow [OPTIONS] <TOOL>
 Arguments:
 
 - `<TOOL>` Possible values: `claude-code`, `codex`.
+
+### `wenlan account`
+
+See your Wenlan account: how you sign in, your library and your computers.
+
+```text
+wenlan account [OPTIONS] [COMMAND]
+```
+
+#### `wenlan account status`
+
+Show how you sign in, where your library is and your computers (the default).
+
+```text
+wenlan account status [OPTIONS]
+```
+
+#### `wenlan account remove`
+
+Sign another of your computers out. Its pages stay on it.
+
+```text
+wenlan account remove [OPTIONS] <COMPUTER>
+```
+
+Arguments:
+
+- `<COMPUTER>`: The computer's name, as `wenlan account` shows it.
+
+#### `wenlan account delete`
+
+Delete your Wenlan account. Your pages stay on your computers and in your own GitHub.
+
+```text
+wenlan account delete [OPTIONS]
+```
+
+### `wenlan github`
+
+Keep your library or a notes folder in your own private GitHub repository.
+
+```text
+wenlan github [OPTIONS] [COMMAND]
+```
+
+#### `wenlan github status`
+
+Show who is signed in and how each connected folder stands (the default).
+
+```text
+wenlan github status [OPTIONS]
+```
+
+#### `wenlan github connect`
+
+Keep a notes folder the same as its private GitHub repository. Signs in first when needed.
+
+```text
+wenlan github connect [OPTIONS] [FOLDER]
+```
+
+Arguments:
+
+- `[FOLDER]`: The folder; the one you are in when left out. Default: `.`.
+
+#### `wenlan github sync`
+
+Look at a connected folder now instead of within a minute.
+
+```text
+wenlan github sync [OPTIONS] [FOLDER]
+```
+
+Arguments:
+
+- `[FOLDER]`: The folder; the one you are in when left out. Default: `.`.
+
+#### `wenlan github stop`
+
+Stop keeping a folder the same. The notes stay on both sides.
+
+```text
+wenlan github stop [OPTIONS] [FOLDER]
+```
+
+Arguments:
+
+- `[FOLDER]`: The folder; the one you are in when left out. Default: `.`.
+
+#### `wenlan github library`
+
+Keep your whole library in a private GitHub repository of its own, so your other computers have it too. Signs in first when needed; run again to bring both sides together now.
+
+```text
+wenlan github library [OPTIONS] [REPOSITORY]
+```
+
+Arguments:
+
+- `[REPOSITORY]`: `owner/name`; `<you>/wenlan` when left out.
+
+Options:
+
+- `--stop`: Stop on this computer. The pages stay here and on GitHub.
+
+#### `wenlan github sign-in`
+
+Sign in to GitHub with a short code.
+
+```text
+wenlan github sign-in [OPTIONS]
+```
+
+#### `wenlan github sign-out`
+
+Sign out on this computer. The notes and pages stay on both sides.
+
+```text
+wenlan github sign-out [OPTIONS]
+```
 
 ### `wenlan follow`
 

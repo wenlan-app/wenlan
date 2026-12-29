@@ -32,6 +32,7 @@ fn setup() -> Setup {
         folder: "second-brain".into(),
         ai_edits: None,
         linked_at: None,
+        github: None,
     };
     Setup {
         _dir: dir,
@@ -705,6 +706,7 @@ fn no_answer_about_ai_changes_counts_as_no() {
         folder: "v".into(),
         ai_edits: None,
         linked_at: None,
+        github: None,
     })
     .unwrap();
     assert_eq!(

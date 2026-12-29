@@ -148,6 +148,40 @@ async fn queue_affected_records_count_unique_rows() {
     assert_eq!(metric(result, LintMetricCode::OperationInvalidStates), 1);
 }
 
+/// A file too short to read, and files waiting for a model that was never
+/// chosen, are how a healthy new library looks.
+#[tokio::test]
+async fn files_left_out_or_waiting_for_a_model_are_not_findings() {
+    let (db, _tmp) = test_db().await;
+    for (file, trouble) in [("read.md", None), ("odd.md", Some("no title found"))] {
+        db.enqueue_document("source", file, Some("hash"))
+            .await
+            .unwrap();
+        db.claim_next_pending_for_provider(false)
+            .await
+            .unwrap()
+            .unwrap();
+        db.defer_document_enrichment_until_provider("source", file, 1, "hash", trouble)
+            .await
+            .unwrap();
+    }
+    db.test_primary_session()
+        .await
+        .execute(
+            "INSERT INTO document_enrichment_queue
+             (source_id,file_path,status,last_completed_chunk,attempt_count,error_detail,enqueued_at,updated_at)
+             VALUES ('source','short.md','done',-1,0,'extracted text too short',?1,?1)",
+            libsql::params![NOW],
+        )
+        .await
+        .unwrap();
+
+    let report = run_at(&db, &[], chrono::Utc::now().timestamp()).await;
+    let result = check(&report, QUEUE);
+    assert_eq!(metric(result, LintMetricCode::ObservedRecords), 3);
+    assert_eq!(result.outcome(), LintOutcome::Pass);
+}
+
 #[tokio::test]
 async fn internal_ledgers_have_owners_but_still_validate_checkpoints() {
     use crate::db::skill_grow::NightlySkillBudget;

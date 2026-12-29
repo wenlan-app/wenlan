@@ -96,7 +96,7 @@ Advanced configuration: set `WENLAN_ENABLE_DUAL_POOL_RESOLVE=1` to enable that r
 
 For example, import a design document and capture a debugging decision in Codex. Wenlan can compile one Page that cites both. When that Page is automatically refreshed, it rebuilds from its current support; if you have edited it, the proposed change waits for review.
 
-**Review scope:** this is an update policy, not a security barrier around your files. Direct file edits and the local manual-edit API do not pass through this queue. An explicit forced regeneration can also replace an edited Page; the desktop app asks for confirmation before that action.
+**Review scope:** this is an update policy, not a security barrier around your files. Direct file edits and the local manual-edit API do not pass through this queue. "Update from sources" keeps your sentences too: it adds what is new, and suggests a change where a newer source disagrees with you.
 
 <a id="local-markdown"></a>
 

@@ -59,6 +59,7 @@ jobs:
       rust:    ${{ steps.filter.outputs.rust }}
       docs:    ${{ steps.filter.outputs.docs }}
       ux-spec: ${{ steps.filter.outputs.ux-spec }}
+      script-suites: ${{ steps.filter.outputs.script-suites }}
       plugin:  ${{ steps.filter.outputs.plugin }}
       plugin-rust-contract: ${{ steps.filter.outputs.plugin-rust-contract }}
       plugin-version-contract: ${{ steps.filter.outputs.plugin-version-contract }}
@@ -440,7 +441,8 @@ jobs:
               # Text-only edition for the Claude plugin directory, generated
               # from the Agent Skills set.
               - 'tooling/plugin-directory/**'
-              - 'app/icons/128x128.png'
+              - 'app/icons/icon.png'
+              - 'docs/assets/readme-demo.png'
               - '.agents/plugins/**'
               # The Claude marketplace is contract-checked too; without this
               # glob a PR touching only the storefront skips the guard.
@@ -506,6 +508,20 @@ jobs:
               # Without this entry a change to the truth table alone would be
               # measured only on the host that cannot measure that row.
               - 'scripts/release-workflow-contract.test.py'
+              # Read by the script suites below.
+              - 'scripts/ci_measure_plan.py'
+              - 'scripts/lib/smoke-common.sh'
+              - 'scripts/smoke-cli.sh'
+              - 'scripts/smoke-mcp.sh'
+              - 'scripts/validate-release-candidate.py'
+              - 'scripts/verify-release-merge.py'
+              - 'scripts/attest.sh'
+              - 'scripts/product-check.sh'
+              - 'scripts/real-data-copy.sh'
+              - 'scripts/real-data-copy-seal.py'
+              - 'scripts/real-data-daemon.sh'
+              - 'scripts/real-setup-shapes.py'
+              - 'scripts/run-tauri.mjs'
               # Named by the UX spec check below.
               - 'plugin/hooks/test-*.sh'
               - '.github/workflows/ci.yml'
@@ -515,6 +531,24 @@ jobs:
             ux-spec:
               - 'docs/ux/spec.md'
               - 'plugin/hooks/test-*.sh'
+            # Scripts whose Vitest suites run only in app-frontend. #2162 edited one
+            # of them alone, so its suite ran nowhere and went red on main.
+            script-suites:
+              - 'scripts/bump-version.sh'
+              - 'scripts/ci_measure_plan.py'
+              - 'scripts/lib/smoke-common.sh'
+              - 'scripts/product_check.py'
+              - 'scripts/smoke-cli.sh'
+              - 'scripts/smoke-mcp.sh'
+              - 'scripts/validate-release-candidate.py'
+              - 'scripts/verify-release-merge.py'
+              - 'scripts/attest.sh'
+              - 'scripts/product-check.sh'
+              - 'scripts/real-data-copy.sh'
+              - 'scripts/real-data-copy-seal.py'
+              - 'scripts/real-data-daemon.sh'
+              - 'scripts/real-setup-shapes.py'
+              - 'scripts/run-tauri.mjs'
             # The release workflow's shipped contracts. `docs` already routes
             # release.yml and ci.yml to the Ubuntu provenance lane, which runs
             # this suite -- but the Authenticode half of it needs a host that
@@ -693,6 +727,11 @@ jobs:
               # Saving the Claude sign-in for GitHub runs `claude setup-token`
               # under a pty, which is `cfg(unix)`.
               - 'crates/wenlan-core/src/repo_wiki_github.rs'
+              # The saved sign-in's file rights are checked on Unix only.
+              - 'crates/wenlan-core/src/github_sign_in_test.rs'
+              # File names, links and Git itself differ on each platform.
+              - 'crates/wenlan-core/src/github_folder.rs'
+              - 'crates/wenlan-core/src/github_folder_test.rs'
               # The repair cases that drive a real repair are gated
               # `cfg_attr(not(unix), ignore)` to match the entry point's own
               # refusal, so they now carry a platform route and must schedule
@@ -934,6 +973,11 @@ jobs:
               # Saving the Claude sign-in for GitHub runs `claude setup-token`
               # under a pty, which is `cfg(unix)`.
               - 'crates/wenlan-core/src/repo_wiki_github.rs'
+              # The saved sign-in's file rights are checked on Unix only.
+              - 'crates/wenlan-core/src/github_sign_in_test.rs'
+              # File names, links and Git itself differ on each platform.
+              - 'crates/wenlan-core/src/github_folder.rs'
+              - 'crates/wenlan-core/src/github_folder_test.rs'
               # `gh.exe` is looked up by name on Windows.
               - 'crates/wenlan-core/src/repo_wiki.rs'
               # The repair cases that drive a real repair are gated
@@ -3388,17 +3432,20 @@ jobs:
         run: python3 scripts/release_files_check.test.py
       - name: Root files check
         run: python3 scripts/root_files_check.test.py
-      # app-frontend runs this test when the app filter matches.
+      # app-frontend runs these tests when the app filter matches.
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
-        if: needs.detect-changes.outputs.ux-spec == 'true' && needs.detect-changes.outputs.app != 'true'
+        if: (needs.detect-changes.outputs.ux-spec == 'true' || needs.detect-changes.outputs.script-suites == 'true') && needs.detect-changes.outputs.app != 'true'
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        if: needs.detect-changes.outputs.ux-spec == 'true' && needs.detect-changes.outputs.app != 'true'
+        if: (needs.detect-changes.outputs.ux-spec == 'true' || needs.detect-changes.outputs.script-suites == 'true') && needs.detect-changes.outputs.app != 'true'
         with:
           node-version: "24"
           cache: pnpm
       - name: UX spec rules have tests
         if: needs.detect-changes.outputs.ux-spec == 'true' && needs.detect-changes.outputs.app != 'true'
         run: pnpm install && pnpm vitest run app/ui/uxSpec.test.ts
+      - name: Script suites pass
+        if: needs.detect-changes.outputs.script-suites == 'true' && needs.detect-changes.outputs.app != 'true'
+        run: pnpm install && pnpm vitest run scripts/attest.test.ts scripts/host-process.test.ts scripts/release-version-sync.test.ts scripts/real-data-copy.test.ts scripts/real-setup-shapes.test.ts scripts/run-tauri.test.ts
 
   # The Authenticode half of scripts/release-workflow-contract.test.py needs a
   # Windows host. No CI job ran that suite before this one; on an Ubuntu lane
@@ -3540,7 +3587,10 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         if: github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release-please--') && !startsWith(github.head_ref, 'dependabot/')
         with:
-          sparse-checkout: scripts
+          sparse-checkout: |
+            docs/product
+            docs/ux
+            scripts
       - name: PR description names its intent line and how it was verified
         if: github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release-please--') && !startsWith(github.head_ref, 'dependabot/')
         env:
@@ -3564,10 +3614,13 @@ jobs:
         run: |
           gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}/files?per_page=100" --paginate --slurp > "$RUNNER_TEMP/pr-files.json"
           python3 scripts/release_files_check.py "$RUNNER_TEMP/pr-files.json"
-      - name: Each step left to a person has a reason
+      - name: Each step left to a person has a reason, and each visible change a rule and a check
         if: github.event_name == 'pull_request' && github.event.pull_request.number >= 2115 && !startsWith(github.head_ref, 'release-please--') && !startsWith(github.head_ref, 'dependabot/')
         # Older PRs keep their descriptions. Reads the two files the steps above saved.
-        run: python3 scripts/person_agent_check.py "$RUNNER_TEMP/pr-body.md" "$RUNNER_TEMP/pr-files.json"
+        env:
+          # The spec rule and its check are asked for from this PR on.
+          DOCS: ${{ github.event.pull_request.number >= 2168 && 'docs' || '' }}
+        run: python3 scripts/person_agent_check.py "$RUNNER_TEMP/pr-body.md" "$RUNNER_TEMP/pr-files.json" ${DOCS:+"$DOCS"}
       # Runs here, not in `docs`, because a stray root file matches no path filter.
       - name: Nothing new sits in the repository root
         if: github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release-please--') && !startsWith(github.head_ref, 'dependabot/')

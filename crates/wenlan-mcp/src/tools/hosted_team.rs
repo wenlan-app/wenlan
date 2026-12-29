@@ -351,6 +351,8 @@ enum MemberOutput {
     ReadPage(Box<wenlan_types::member_view::HostedPageRead>),
     ListPages(wenlan_types::member_view::HostedPageList),
     Write(MemberWriteResult),
+    /// Why a write was not sent, naming what to change.
+    Refused(String),
     WriteConflict {
         page_id: String,
         expected_version: i64,
@@ -392,6 +394,7 @@ impl MemberOutput {
             Self::Rename(receipt) => Ok(member_success(render_rename(&receipt))),
             Self::Archive(receipt) => Ok(member_success(render_archive(&receipt))),
             Self::Error(message) => Ok(member_error(message)),
+            Self::Refused(why) => Ok(member_error_owned(why)),
         }
     }
 }
@@ -744,7 +747,7 @@ async fn member_list_pages(
 
 async fn member_write_page(
     server: &WenlanMcpServer,
-    params: WritePageParams,
+    mut params: WritePageParams,
 ) -> Result<MemberOutput, McpError> {
     if !params.code_basis.is_empty() {
         return Ok(MemberOutput::Error(
@@ -757,7 +760,7 @@ async fn member_write_page(
         ));
     }
     let client = server.session_client(params.session.as_deref()).await;
-    match params.page_id {
+    match params.page_id.clone() {
         Some(page_id) => {
             if !is_opaque_page_id(&page_id) {
                 return Ok(MemberOutput::Error(WEB_WRITE_BAD_ID_MESSAGE));
@@ -770,6 +773,11 @@ async fn member_write_page(
                     "expected_version must be at least 1",
                     None,
                 ));
+            }
+            match server.with_paths_restored(&client, &mut params).await {
+                Ok(Ok(())) => {}
+                Ok(Err(why)) => return Ok(MemberOutput::Refused(why)),
+                Err(error) => return Ok(MemberOutput::Error(closed_error(&error, server))),
             }
             let request = wenlan_types::requests::RefreshPageRequest {
                 organize_space: params
@@ -814,7 +822,7 @@ async fn member_write_page(
             }))
         }
         None => {
-            let Some(title) = params.title else {
+            let Some(title) = params.title.clone() else {
                 return Err(McpError::invalid_params(
                     "title is required when creating a page (no page_id given)",
                     None,
@@ -822,6 +830,11 @@ async fn member_write_page(
             };
             if title.trim().is_empty() {
                 return Err(McpError::invalid_params("title is required", None));
+            }
+            match server.with_paths_restored(&client, &mut params).await {
+                Ok(Ok(())) => {}
+                Ok(Err(why)) => return Ok(MemberOutput::Refused(why)),
+                Err(error) => return Ok(MemberOutput::Error(closed_error(&error, server))),
             }
             let request = wenlan_types::requests::CreatePageWithBasisRequest {
                 organize_run_id: params.organize_run_id,

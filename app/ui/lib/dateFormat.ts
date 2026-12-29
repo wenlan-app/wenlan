@@ -22,6 +22,14 @@ export function formatLocaleDate(
   };
 }
 
+// Making one of these takes far longer than using it, and a list asks once a row.
+const shortRelatives = new Map<string, Intl.RelativeTimeFormat>();
+function shortRelative(locale: string): Intl.RelativeTimeFormat {
+  let format = shortRelatives.get(locale);
+  if (!format) shortRelatives.set(locale, format = new Intl.RelativeTimeFormat(locale, { numeric: "auto", style: "short" }));
+  return format;
+}
+
 /** Relative "time ago" label for a Unix-seconds timestamp. With a locale the
  *  label is that locale's own short relative time; without one it keeps the
  *  compact English "3h ago". */
@@ -29,7 +37,7 @@ export function formatTimeAgo(ts: number, locale?: string): string {
   const now = Date.now() / 1000;
   const diff = now - ts;
   if (locale) {
-    const relative = new Intl.RelativeTimeFormat(locale, { numeric: "auto", style: "short" });
+    const relative = shortRelative(locale);
     if (diff < 60) return relative.format(0, "second");
     if (diff < 3600) return relative.format(-Math.floor(diff / 60), "minute");
     if (diff < 86400) return relative.format(-Math.floor(diff / 3600), "hour");

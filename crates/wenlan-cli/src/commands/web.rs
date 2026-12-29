@@ -140,7 +140,7 @@ async fn probe(base_url: &str) -> Probe {
 }
 
 /// Whether anything accepts a TCP connection at `base_url`'s host and port.
-async fn listens(base_url: &str) -> bool {
+pub(super) async fn listens(base_url: &str) -> bool {
     let Ok(url) = reqwest::Url::parse(base_url) else {
         return false;
     };
@@ -176,6 +176,10 @@ async fn listens(base_url: &str) -> bool {
 async fn ensure_running(client: &WenlanClient) -> anyhow::Result<()> {
     let base_url = client.base_url();
     let health = format!("{base_url}/api/health");
+    // Waiting would not help: that program is not going to become Wenlan.
+    if let Some(another) = crate::client::recovery::another_program_at(base_url).await {
+        return Err(another.into());
+    }
     let step = daemon_step(
         probe(base_url).await,
         super::service::is_service_url(base_url),

@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, test, type Page } from "@playwright/test";
+import { openPrimaryDestination } from "./helpers/primaryNavigation";
 import { collectBrowserErrors, installTauriMock } from "./tauriMock";
 
 const RECENT_SPACES_KEY = "wenlan:recent-spaces:v1";
 
 async function openSpaces(page: Page): Promise<void> {
-  await page
-    .getByRole("navigation", { name: "Primary navigation" })
-    .getByRole("button", { name: /^(All Spaces|More \(\d+\))$/ })
-    .click();
+  await openPrimaryDestination(page, "Spaces");
   await expect(page.getByRole("heading", { level: 1, name: "Spaces" })).toHaveClass(/sr-only/);
   await expect(page.locator(".spaces-overview-header")).toBeVisible();
 }
@@ -61,7 +59,7 @@ test("opens Spaces by stable id, prunes missing history, and preserves selection
   await openSpaces(page);
   const wenlanRow = page.getByTestId("space-row-space-wenlan");
   await wenlanRow.hover();
-  await wenlanRow.getByRole("button", { name: "Actions for Wenlan" }).click();
+  await wenlanRow.getByRole("button", { name: "Actions for Wenlan", exact: true }).click();
   await page.getByRole("menuitem", { name: "Rename" }).click();
   const rename = wenlanRow.getByRole("textbox", { name: "Name", exact: true });
   await rename.fill("Wenlan Core");
@@ -115,7 +113,7 @@ test("keeps inline Space edits after failure and keeps standalone memories absen
   await expect(page.locator(".space-dossier-archive, .space-dossier-entities, .space-dossier-review")).toHaveCount(0);
 
   const deleteCallsBefore = controller.calls().filter(({ command }) => command === "delete_space").length;
-  await page.getByRole("button", { name: "Actions for Keyboard title" }).click();
+  await page.getByRole("button", { name: "Actions for Keyboard title", exact: true }).click();
   await page.getByRole("menuitem", { name: "Delete space" }).click();
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(page.getByRole("button", { name: "Confirm delete space" })).toHaveCount(0);

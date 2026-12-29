@@ -33,6 +33,11 @@ const UNKNOWN: &str = "held_skill_unknown: No such skill.";
 const FILE_UNKNOWN: &str = "held_skill_file_unknown: No such file in that skill.";
 const FILE_UNREADABLE: &str = "held_skill_file_unreadable: That file is not returned: only text \
      files of at most 64 KiB that cannot run are read.";
+/// Longest file, in bytes, whose text the person reads on this computer. The
+/// smaller limit is for an AI tool's context, not for a person's screen.
+const PERSON_MAX_FILE_BYTES: usize = 1024 * 1024;
+const FILE_TOO_LONG: &str = "held_skill_file_too_long: That file is over 1 MB, too long to show \
+     here. Your AI tools still have it.";
 const UNAVAILABLE: &str = "Wenlan could not read the held skills.";
 const WITHHELD: &str = "held_skill_withheld: That skill's text is not returned: Wenlan does not \
      update it in your tools; its line in the list says why. Remove it, or install it again once \
@@ -328,7 +333,7 @@ pub(super) fn held_skills(
     registry: HeldRegistrySkills,
     states: &BTreeMap<String, WebSuggestionState>,
 ) -> Vec<HeldSkill> {
-    held_and_key_like(personal, saved, registry, states, None).0
+    held_and_key_like(personal, saved, &BTreeSet::new(), registry, states, None).0
 }
 
 /// How a team share reads the person's skills.
@@ -348,6 +353,7 @@ pub(super) struct ForTeam<'a> {
 fn held_and_key_like(
     personal: &[AdoptedSkill],
     saved: Vec<(String, HeldSkillScope, SkillFiles)>,
+    restored: &BTreeSet<String>,
     registry: HeldRegistrySkills,
     states: &BTreeMap<String, WebSuggestionState>,
     team: Option<&ForTeam>,
@@ -355,6 +361,16 @@ fn held_and_key_like(
     let mut candidates: Vec<(String, HeldSkillStore, HeldSkillScope, SkillFiles, bool)> =
         Vec::new();
     let saved_names: BTreeSet<String> = saved.iter().map(|(name, ..)| name.clone()).collect();
+    // A change saved in Wenlan goes to every tool from the saved copy, and the
+    // adopted one stays as it was brought in. Whoever reads the skill gets the
+    // words the tools have, or an edit of the old ones would undo the change.
+    // After a restore the saved copy may be the older one, until it is given
+    // out again.
+    let in_the_tools: BTreeMap<String, (HeldSkillScope, SkillFiles)> = saved
+        .iter()
+        .filter(|(name, ..)| !restored.contains(name))
+        .map(|(name, scope, files)| (name.clone(), (scope.clone(), files.clone())))
+        .collect();
     let saved: Vec<_> = saved
         .into_iter()
         .map(|(name, scope, files)| (name, HeldSkillStore::Saved, scope, files, false))
@@ -450,7 +466,23 @@ fn held_and_key_like(
                 HeldSkillStore::Personal
             },
             scope,
-            skill.files.clone(),
+            in_the_tools
+                .get(&name)
+                .filter(|(kept_for, _)| {
+                    adopted_wenlan_copy(skill).is_none()
+                        && match kept_for {
+                            HeldSkillScope::Every => true,
+                            // Kept for the only tools that have it.
+                            HeldSkillScope::Tools { tools } => {
+                                !skill.shared
+                                    && !skill.targets.is_empty()
+                                    && skill.targets.iter().all(|tool| tools.contains(tool))
+                            }
+                            HeldSkillScope::Space { .. } => false,
+                        }
+                })
+                .map_or(&skill.files, |(_, files)| files)
+                .clone(),
             adopted_wenlan_copy(skill).is_some(),
         ));
     }
@@ -646,9 +678,7 @@ fn one_skill(
         .iter()
         .map(|(path, bytes)| HeldSkillFileEntry {
             path: path.clone(),
-            readable: bytes.len() <= HELD_SKILL_MAX_FILE_BYTES
-                && std::str::from_utf8(bytes).is_ok()
-                && !skill_registry::is_runnable(path, bytes),
+            readable: bytes.len() <= HELD_SKILL_MAX_FILE_BYTES && is_plain_text(path, bytes),
         })
         .collect();
     let version = listed_version(&bytes);
@@ -775,9 +805,17 @@ fn safe_request_path(path: &str) -> bool {
             .all(|part| !part.is_empty() && !part.starts_with('.'))
 }
 
+/// Whether a file is text that cannot run, whatever its length.
+fn is_plain_text(path: &str, bytes: &[u8]) -> bool {
+    std::str::from_utf8(bytes).is_ok() && !skill_registry::is_runnable(path, bytes)
+}
+
+/// One file of a held skill. `person`: read by the person on this computer,
+/// who may open a longer file than an AI tool is given.
 pub(super) fn read_held(
     skills: &[HeldSkill],
     request: HeldSkillReadRequest,
+    person: bool,
 ) -> Result<HeldSkillRead, ServerError> {
     let refuse = |reason: &'static str| ServerError::ValidationError(reason.into());
     let skill = skills
@@ -798,7 +836,14 @@ pub(super) fn read_held(
         .find(|entry| entry.path == file)
         .ok_or_else(|| refuse(FILE_UNKNOWN))?;
     if !entry.readable {
-        return Err(refuse(FILE_UNREADABLE));
+        let long_text = skill
+            .bytes
+            .get(&file)
+            .filter(|bytes| person && is_plain_text(&file, bytes))
+            .ok_or_else(|| refuse(FILE_UNREADABLE))?;
+        if long_text.len() > PERSON_MAX_FILE_BYTES {
+            return Err(refuse(FILE_TOO_LONG));
+        }
     }
     let text = skill
         .bytes
@@ -1457,6 +1502,62 @@ fn gather_with(with_disk: bool) -> anyhow::Result<(Vec<HeldSkill>, Vec<String>)>
     gather_in(&setup, &registry, with_disk, false).map(|(held, tools, _)| (held, tools))
 }
 
+/// The person's own skills, for the library: the ones every tool gets go
+/// along to the other computers. One for some tools, one from an author, one
+/// with a file that is not text, one another computer would refuse to show,
+/// and one that looks like it holds a key stay here.
+pub(super) fn skills_for_library(
+    setup: &Setup,
+    registry: &Path,
+) -> anyhow::Result<wenlan_core::shared_space::skills::Mine> {
+    let (held, _, key_like) = gather_in(setup, registry, false, true)?;
+    let manifest = setup.load_if_present()?;
+    let from_author: BTreeSet<&str> = manifest
+        .iter()
+        .flat_map(|manifest| &manifest.master.skills)
+        .filter(|skill| skill.upstream.is_some())
+        .map(|skill| skill.name.as_str())
+        .collect();
+    let travels = |skill: &HeldSkill| {
+        let summary = &skill.summary;
+        let own = matches!(
+            summary.store,
+            HeldSkillStore::Personal | HeldSkillStore::Saved
+        );
+        let files: SkillFiles = skill
+            .bytes
+            .iter()
+            .map(|(path, bytes)| (PathBuf::from(path), bytes.clone()))
+            .collect();
+        summary.scope == HeldSkillScope::Every
+            && own
+            && !summary.withheld
+            && !skill.wenlan_owned
+            && !from_author.contains(summary.name.as_str())
+            && wenlan_core::rulesync_skill::preview(&summary.name, &files).is_ok()
+    };
+    let mut mine = wenlan_core::shared_space::skills::Mine {
+        stay: key_like,
+        ..Default::default()
+    };
+    for skill in held {
+        let texts = travels(&skill)
+            .then(|| {
+                skill
+                    .bytes
+                    .into_iter()
+                    .map(|(path, bytes)| Some((path, String::from_utf8(bytes).ok()?)))
+                    .collect::<Option<_>>()
+            })
+            .flatten();
+        match texts {
+            Some(texts) => drop(mine.travel.insert(skill.summary.name, texts)),
+            None => drop(mine.stay.insert(skill.summary.name)),
+        }
+    }
+    Ok(mine)
+}
+
 /// With `for_team`, an adopted skill given to every tool `wenlan rules
 /// share` reaches counts as kept for every tool, so the owner can share it
 /// with the team; the person's own lists keep naming its tools.
@@ -1472,6 +1573,7 @@ fn gather_in(
         .map(|manifest| manifest.master.skills.as_slice())
         .unwrap_or_default();
     let saved = crate::rulesync_registry::kept_skill_sources(&setup.data)?;
+    let restored = crate::rulesync_registry::restored_skills(&setup.data)?;
     let states = super::web_suggestions::skill_states(setup)?;
     let registry = skill_registry::held_ready_skills(registry)?;
     // A home Wenlan can't open holds no tool's copy.
@@ -1488,7 +1590,7 @@ fn gather_in(
         _ => None,
     };
     let (mut held, mut key_like) =
-        held_and_key_like(personal, saved, registry, &states, team.as_ref());
+        held_and_key_like(personal, saved, &restored, registry, &states, team.as_ref());
     // A key in any saved copy of a name keeps it out too, not only in the
     // copy listed.
     let saved_keys = crate::rulesync_registry::kept_skill_key_names(&setup.data)?;
@@ -1771,14 +1873,56 @@ fn skills_list(
     }
 }
 
+/// A folder, from the home folder, where one of the person's tools has this
+/// skill now, so they can open a file too long to show.
+fn tool_folder_of(setup: &Setup, name: &str) -> anyhow::Result<Option<PathBuf>> {
+    Ok(setup
+        .load()?
+        .into_iter()
+        .flat_map(|manifest| manifest.master.skills)
+        .filter(|skill| skill.name == name)
+        .flat_map(|skill| skill.locations.into_values().flatten())
+        .find(|folder| setup.home.join(folder).join("SKILL.md").is_file()))
+}
+
+/// The refusal, ending with the file to open when its folder is known. The
+/// app reads the folder from the end of it.
+fn too_long_words(folder: Option<&Path>) -> String {
+    match folder {
+        Some(folder) => format!(
+            "{FILE_TOO_LONG} To read it, open SKILL.md in ~/{}.",
+            folder.to_string_lossy().replace('\\', "/")
+        ),
+        None => format!("{FILE_TOO_LONG} Open its SKILL.md on this computer to read it."),
+    }
+}
+
 pub(super) async fn read(
     axum::extract::State(state): axum::extract::State<crate::state::SharedState>,
     headers: HeaderMap,
     Json(request): Json<HeldSkillReadRequest>,
 ) -> Result<Json<HeldSkillRead>, ServerError> {
     let (skills, _) = gathered_with(&headers, true).await?;
-    let mut skill = read_held(&skills, request)?;
-    if skill.file == "SKILL.md" && super::require_local_person(&headers).is_ok() {
+    let person = super::require_local_person(&headers).is_ok();
+    let (name, whole) = (request.name.clone(), request.file.is_none());
+    let mut skill = match read_held(&skills, request, person) {
+        Err(ServerError::ValidationError(reason)) if whole && reason == FILE_TOO_LONG => {
+            let folder = tokio::task::spawn_blocking(move || {
+                tool_folder_of(&Setup::system_read_only()?, &name)
+            })
+            .await
+            .map_err(|_| ServerError::Internal(UNAVAILABLE.into()))?
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, "[rules] could not find a long skill's folder");
+                None
+            });
+            return Err(ServerError::ValidationError(too_long_words(
+                folder.as_deref(),
+            )));
+        }
+        read => read?,
+    };
+    if skill.file == "SKILL.md" && person {
         let name = skill.name.clone();
         skill.set_aside = tokio::task::spawn_blocking(move || {
             let setup = Setup::system_read_only()?;

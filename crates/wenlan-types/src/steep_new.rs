@@ -306,6 +306,9 @@ pub enum SteepSetAsideReason {
     /// Too little to write a page from: one short item, or a group under
     /// the two-source / one-long-source floor.
     TooShort,
+    /// A page on it exists, and only a model that may not change that page is
+    /// set up: an AI tool adds it.
+    PageExists,
     /// Anything else: a model error or timeout, an item that changed or was
     /// taken while the page was written.
     #[serde(other)]

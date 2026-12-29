@@ -10226,6 +10226,37 @@ async fn test_list_filtered_confirmed_false_excludes_archive_supersede_mode() {
     );
 }
 
+/// Three versions of one song list were offered for a yes, two of them
+/// already replaced.
+#[tokio::test]
+async fn ux_mem_15_a_note_a_newer_one_replaced_does_not_wait_for_a_yes() {
+    let (db, _dir) = test_db().await;
+    let mut newer = make_memory_doc("songs_new", "Five songs.", "decision", "work", "a");
+    newer.supersedes = Some("songs_old".into());
+    db.upsert_documents(vec![
+        make_memory_doc("songs_old", "Four songs.", "decision", "work", "a"),
+        newer,
+    ])
+    .await
+    .unwrap();
+    for (confirmed, wanted) in [
+        (Some(false), vec!["songs_new"]),
+        (None, vec!["songs_new", "songs_old"]),
+    ] {
+        let listed = db
+            .list_filtered_confirmed(Some("memory"), None, None, confirmed, 100)
+            .await
+            .unwrap();
+        let mut ids: Vec<&str> = listed.iter().map(|m| m.source_id.as_str()).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, wanted, "{confirmed:?}");
+    }
+    // The app's own review list.
+    let asked = db.list_unconfirmed_memories(100).await.unwrap();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].id, "songs_new");
+}
+
 #[tokio::test]
 async fn test_list_filtered_confirmed_false_content_populated() {
     let (db, _dir) = test_db().await;
@@ -26673,6 +26704,11 @@ async fn replace_source_page_advances_source_revision_with_exact_provenance() {
     .await
     .unwrap();
 
+    // Its file was gone for a while; now it is back.
+    db.set_page_stale("page-source-replace", "source_removed")
+        .await
+        .unwrap();
+
     let replaced = db
         .replace_source_page(
             "page-source-replace",
@@ -26690,9 +26726,10 @@ async fn replace_source_page_advances_source_revision_with_exact_provenance() {
         db.get_page_source_revision("page-source-replace")
             .await
             .unwrap(),
-        1
+        2
     );
     let page = db.get_page("page-source-replace").await.unwrap().unwrap();
+    assert_eq!(page.stale_reason, None);
     assert_eq!(page.content, replacement);
     assert_eq!(
         page.source_memory_ids,
@@ -33755,6 +33792,61 @@ async fn changing_page_evidence_bumps_source_revision_and_resets_citations_once(
         (repeated.0, repeated.1),
         (1, 1),
         "an idempotent link must not bump either generation"
+    );
+}
+
+/// The list was read back from memory links alone, so a page made from files
+/// lost them all once a memory was put on it.
+#[tokio::test]
+async fn putting_a_memory_on_a_page_keeps_the_files_it_is_made_from() {
+    let (db, _dir) = test_db().await;
+    db.upsert_documents(vec![
+        make_memory_doc("notes::plan.md", "The plan.", "fact", "work", "folder"),
+        make_memory_doc("notes::also.md", "And this.", "fact", "work", "folder"),
+        make_memory_doc("notes::later.md", "The rest.", "fact", "work", "folder"),
+        make_memory_doc("mem_added", "A decision.", "fact", "work", "agent"),
+    ])
+    .await
+    .unwrap();
+    let now = chrono::Utc::now().to_rfc3339();
+    db.insert_page(
+        "page_files",
+        "Plan",
+        None,
+        "The plan.",
+        None,
+        Some("work"),
+        &["notes::plan.md", "notes::also.md"],
+        &now,
+    )
+    .await
+    .unwrap();
+    // A link in the text to somewhere else is not one of its sources.
+    db.link_page_evidence(
+        "page_files",
+        "external_url",
+        Some("https://example.com/evidence"),
+        None,
+        "test_attach",
+    )
+    .await
+    .unwrap();
+
+    for id in ["mem_added", "notes::later.md"] {
+        db.link_page_source("page_files", id, "test_attach")
+            .await
+            .unwrap();
+    }
+
+    let page = db.get_page("page_files").await.unwrap().unwrap();
+    assert_eq!(
+        page.source_memory_ids,
+        [
+            "notes::plan.md",
+            "notes::also.md",
+            "mem_added",
+            "notes::later.md"
+        ]
     );
 }
 

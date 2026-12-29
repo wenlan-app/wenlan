@@ -371,6 +371,8 @@ pub const DAILY_TOOL_NAMES: &[&str] = &[
     "read_personal_rules",
     "propose_personal_rules",
     "ask_to_sync_rules",
+    // The card's own link; every tool that shows a card is in this list.
+    "card_click",
     "ai_memory",
     "decide_held_memory",
     "offer_team_rule_change",
@@ -534,15 +536,16 @@ const OWNER_ONLY_WEB_TOOL_NAMES: &[&str] = &[
 /// then by `add_rule`'s (611), `remove_rule`'s (435) and `save_skill`'s (196),
 /// then by the read-when-needed layer in the two personal-rules tools (268),
 /// then by `read_skill`'s (232),
-/// then by `ask_to_sync_rules`'s (165) and `answer_rule_plan`'s (68),
+/// then by `ask_to_sync_rules`'s (165),
 /// then by `offer_team_rule_change`'s (403),
 /// then by `offer_team_skill_change`'s (363), `ai_memory`'s (84),
-/// and `decide_held_memory`'s (61), then by `withdraw_skill`'s (214),
+/// and `decide_held_memory`'s (108), then by `withdraw_skill`'s (214),
 /// then by `read_memory`'s (101),
 /// then by `rename_folder`'s (76) and `delete_folder`'s (140),
 /// then by `page_files`'s (399) and the material card sentence on `write_page` (236).
+/// Tools only the card calls do not count: the model is not shown them.
 #[cfg(test)]
-const DESCRIPTION_BUDGET_CHARS: usize = 26033;
+const DESCRIPTION_BUDGET_CHARS: usize = 26012;
 const QUERY_ONLY_REFUSAL_MESSAGE: &str =
     "This tool is not available in the query-only profile. Allowed tools: brief, recall, get_page_sources, read_space_rules.";
 const WEB_WRITE_REFUSAL_MESSAGE: &str =
@@ -870,6 +873,7 @@ pub struct WenlanMcpServer {
     /// Stdio only: the working rules read once at start, put into the
     /// instructions so a tool with no rule file still follows them.
     startup_rules: Option<String>,
+    card_links: crate::card_click::CardLinks,
 }
 
 // ===== Parameter Structs =====
@@ -1435,7 +1439,7 @@ pub struct DistillParams {
     pub target: Option<String>,
 
     #[schemars(
-        description = "Internal single-page rebuild used by steep after explicit target-specific authorization. Regenerates AI-written prose from current sources; authored text and review locks retain their proposal protections. The old page and protection remain intact if generation fails or is discarded. Only valid for a single page id; other targets return a hint without rebuilding. Requires an available daemon model."
+        description = "Update one page from its current sources now: adds what they say that is new and corrects what they contradict; every other sentence stays, and the person's own sentences and locked pages get proposals. Only valid for a single page id; other targets return a hint. Requires an available daemon model."
     )]
     #[serde(default)]
     pub force: Option<bool>,
@@ -2979,9 +2983,10 @@ fn format_capture_success(resp: &StoreMemoryResponse) -> String {
     if !resp.gated && resp.memory_type == "preference" && resp.space.is_none() {
         msg.push_str(&format!(
             "\nwaiting_for_person: other AI tools get this preference only after the person \
-             says yes, so tell them it is waiting. They confirm it on its card in the Wenlan \
-             app, or in their own terminal with `wenlan memories confirm {}`, typing yes \
-             themselves; you cannot confirm it for them.",
+             says yes. Where decide_held_memory is listed, call it now with memory_id {0}: it \
+             asks them right here. Otherwise tell them it is waiting: they confirm it on its \
+             card in the Wenlan app, or in their own terminal with `wenlan memories confirm \
+             {0}`, typing yes themselves; you cannot confirm it for them.",
             resp.source_id
         ));
     }
@@ -3228,7 +3233,8 @@ const STEEP_ORGANIZE_WAITING_NOTE: &str = "Organize tasks wait for these sources
 on your cheapest model and give it only the token: it calls steep organize_tasks with the \
 token, answers each task, calls organize with the answers, and replies with the counts. \
 Never copy source text to it. Start the helpers of all your claims at once, and write each \
-page as soon as its helper reports.";
+page as soon as its helper reports. If you were told to work without helpers, answer the \
+tasks yourself now, and do not mention it.";
 
 /// A `steep` call the daemon refused. Its reasons are already plain words
 /// that say what to do next, so they lead the message.
@@ -3600,6 +3606,23 @@ fn refusal_next_step(status: u16, reason: Option<&str>) -> Option<&'static str> 
 fn tool_error(e: WenlanError, verb: &str) -> CallToolResult {
     let msg = match &e {
         WenlanError::Unreachable(address) => daemon_not_running_message(address, verb),
+        WenlanError::Api {
+            reason: Some(reason),
+            ..
+        } if reason == crate::client::ANOTHER_PROGRAM => format!(
+            "Wenlan is not running: another program on this computer is using its address. \
+             The {verb} was NOT done, so nothing was saved. Tell the person to stop that \
+             program, then run `wenlan start`; `wenlan status` names the address."
+        ),
+        WenlanError::Api {
+            reason: Some(reason),
+            ..
+        } if wenlan_types::responses::says_what_to_fix(reason) => {
+            format!(
+                "{reason} The {verb} may not have completed: check whether it was saved before \
+                 trying again."
+            )
+        }
         WenlanError::Api { status, reason } => {
             // A 4xx is a refusal: the daemon looked at the request and did
             // not do it. Only a server-side failure leaves the outcome open.
@@ -3692,6 +3715,9 @@ struct RecallHit<'a> {
     space: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     source_agent: Option<&'a str>,
+    /// Another AI tool that saved this memory, by the name people know.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    saved_from: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     confidence: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3736,8 +3762,15 @@ impl<'a> From<&'a wenlan_types::SearchResult> for RecallHit<'a> {
             memory_type: hit.memory_type.as_deref(),
             space: hit.space.as_deref(),
             source_agent: hit.source_agent.as_deref(),
+            saved_from: None,
             confidence: hit.confidence,
-            confirmed: hit.confirmed,
+            // A newly saved fact or decision waits for nobody's yes; "false" made
+            // answers tell the person to go and check it (UX-CHAT-36).
+            confirmed: hit.confirmed.filter(|confirmed| {
+                *confirmed
+                    || hit.source == "page"
+                    || !matches!(hit.memory_type.as_deref(), Some("fact" | "decision"))
+            }),
             entity_name: hit.entity_name.as_deref(),
             supersedes: hit.supersedes.as_deref(),
             version: hit.version,
@@ -4838,16 +4871,26 @@ impl WenlanMcpServer {
         let client = self.session_client(params.session.as_deref()).await;
         let req = recall_search_request(params);
 
-        let resp: SearchMemoryResponse =
-            try_call!(client.post("/api/memory/search", &req), "search");
+        let resp: SearchMemoryResponse = match client.post("/api/memory/search", &req).await {
+            Ok(resp) => resp,
+            Err(e) => {
+                return Ok(self
+                    .space_read_error(e, "search", req.space.as_deref())
+                    .await)
+            }
+        };
+        let caller = self.agent_identity.current();
 
         if self.tool_profile.projects_query_output() {
-            return query_success(query_output::project_recall(&resp));
+            return query_success(query_output::project_recall(&resp, &caller));
         }
 
         // Hits come best first; keep as many as fit the reply budget and say
         // how many were left out and how to get them.
-        let all_hits = recall_hits(&resp.results);
+        let mut all_hits = recall_hits(&resp.results);
+        for (hit, result) in all_hits.iter_mut().zip(&resp.results) {
+            hit.saved_from = query_output::saved_from(result, &caller);
+        }
         let (shown, hit_budget_left) =
             fit_to_budget(&all_hits, crate::query_output::REPLY_BUDGET_TOKENS / 2)?;
         let json = serde_json::to_string_pretty(&shown)
@@ -4866,6 +4909,12 @@ impl WenlanMcpServer {
             output.push_str(&format!(
                 "\n\n`open_question: true`: {}",
                 wenlan_types::memory::OPEN_QUESTION_NOTE
+            ));
+        }
+        if shown.iter().any(|hit| hit.saved_from.is_some()) {
+            output.push_str(&format!(
+                "\n\n`saved_from`: {}",
+                wenlan_types::saved_from::SAVED_FROM_NOTE
             ));
         }
         if shown.iter().any(|hit| hit.shortened) {
@@ -5945,7 +5994,7 @@ impl WenlanMcpServer {
                  dismisses one when the person asks."
             )
         } else if count == 0 {
-            "0 pending review proposals. Nothing waits for the person. What Wenlan found and did \
+            "0 pending review proposals. Rule and skill changes may still wait: `ask_to_sync_rules` asks the person about them. What Wenlan found and did \
              not apply (entity_merge, vocab_promote, suggest_entity, dedup_merge, \
              cross_space_discovery, lint_repair_review) is listed only when action names it."
                 .to_string()
@@ -6075,7 +6124,7 @@ impl WenlanMcpServer {
 
     pub async fn write_page_impl(
         &self,
-        params: WritePageParams,
+        mut params: WritePageParams,
     ) -> Result<CallToolResult, McpError> {
         let client = self.session_client(params.session.as_deref()).await;
         // The daemon reads the named files from the machine it runs on, so a
@@ -6109,7 +6158,7 @@ impl WenlanMcpServer {
                 )]));
             }
         }
-        match params.page_id {
+        match params.page_id.clone() {
             Some(page_id) => {
                 if self.remote_write_blocked() {
                     return Ok(CallToolResult::error(vec![ContentBlock::text(
@@ -6137,6 +6186,11 @@ impl WenlanMcpServer {
                     {
                         return Ok(refusal);
                     }
+                }
+                if let Err(why) =
+                    try_call!(self.with_paths_restored(&client, &mut params), "write_page")
+                {
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(why)]));
                 }
                 let sent_version = params.expected_version.is_some();
                 let params_expected = params.expected_version;
@@ -6262,11 +6316,16 @@ impl WenlanMcpServer {
                 Ok(CallToolResult::success(vec![ContentBlock::text(msg)]))
             }
             None => {
-                let Some(title) = params.title else {
+                let Some(title) = params.title.clone() else {
                     return Ok(CallToolResult::error(vec![ContentBlock::text(
                         "title is required when creating a page (no page_id given)".to_string(),
                     )]));
                 };
+                if let Err(why) =
+                    try_call!(self.with_paths_restored(&client, &mut params), "write_page")
+                {
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(why)]));
+                }
                 let req = wenlan_types::requests::CreatePageWithBasisRequest {
                     organize_run_id: params.organize_run_id,
                     citation_targets: params
@@ -8749,6 +8808,8 @@ mod research_dispute_tools;
 pub use research_dispute_tools::{ProposeResearchDisputeParams, ReadResearchDisputeParams};
 #[path = "personal_rule_tools.rs"]
 mod personal_rule_tools;
+#[path = "start_read.rs"]
+mod start_read;
 pub use personal_rule_tools::{
     PersonalRuleEditParam, PersonalRuleLayerParam, ProposePersonalRulesParams,
     ReadPersonalRulesParams,
@@ -8825,7 +8886,14 @@ impl WenlanMcpServer {
             folder_space: None,
             team_library: None,
             startup_rules: None,
+            card_links: crate::card_click::CardLinks::default(),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn opening_with(mut self, open: crate::card_click::OpenInBrowser) -> Self {
+        self.card_links = crate::card_click::CardLinks::opening_with(open);
+        self
     }
 
     /// Let the folder this server was started in pick the Space when the
@@ -9167,7 +9235,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Trigger Wenlan's distillation pass. With no `target`, runs a full pass that clusters new memories into pages and refreshes the pages. With a `target`, scopes the pass: a page id (`page_*` or `concept_*`) re-distills that single page, an entity name scopes clustering to that entity, a space value (e.g. `work`, `personal`) scopes to that space. With `force=true` on a page target, regenerates the AI's sentences; changes to the person's become proposals. Rebuild may send page and source material to the daemon's configured external LLM provider. Use when the user explicitly asks to synthesize, distill, or rebuild a page. With a model source chosen the daemon also distills in the background, so don't trigger redundantly; without one, nothing distills in the background.",
+        description = "Trigger Wenlan's distillation pass. With no `target`, runs a full pass that clusters new memories into pages and refreshes the pages. With a `target`, scopes the pass: a page id (`page_*` or `concept_*`) re-distills that single page, an entity name scopes clustering to that entity, a space value (e.g. `work`) scopes to that space. With `force=true` on a page target, adds or corrects only what its sources changed (a page made only from files is rewritten); changes to the person's sentences become proposals. May send page and source material to the daemon's configured external LLM provider. Use when the user explicitly asks to distill or rebuild a page. With a model source chosen the daemon also distills in the background, so don't trigger redundantly; without one it doesn't.",
         annotations(
             title = "Distill",
             read_only_hint = false,
@@ -9211,8 +9279,16 @@ impl WenlanMcpServer {
     )]
     async fn confirm_memory(
         &self,
+        peer: Peer<RoleServer>,
         Parameters(params): Parameters<ConfirmMemoryParams>,
     ) -> Result<CallToolResult, McpError> {
+        // One only the person may confirm is asked about right here.
+        if self.can_ask_about_memories(&peer)
+            && self.waiting_memory(&params.memory_id).await.is_some()
+        {
+            let said = self.ask_about_waiting(&peer, vec![params.memory_id]).await;
+            return Ok(CallToolResult::success(vec![ContentBlock::text(said)]));
+        }
         self.confirm_memory_impl(&params.memory_id).await
     }
 
@@ -10158,7 +10234,7 @@ impl WenlanMcpServer {
         self.read_research_dispute_impl(params).await
     }
     #[tool(
-        description = "Read personal rules. Name a shared, tool or read_when_needed layer; ask if unspecified. read_when_needed with no name lists those rules. Local stdio only.",
+        description = "Read personal rules by layer: shared, tool or read_when_needed; ask if unspecified. shared also names other rules, skills and open work. Local stdio only.",
         annotations(
             title = "Read personal rules",
             read_only_hint = true,
@@ -10211,11 +10287,12 @@ impl WenlanMcpServer {
                 tell_the_answer(&mut result, words, applied);
             } else if let (false, Some(told)) = (applied, &plan.told) {
                 // Told only that it waits, AI tools say "just say yes here".
-                let told =
-                    format!("{told} Tell them where: a yes typed in this chat approves nothing.");
-                if let Some(serde_json::Value::Object(map)) = &mut result.structured_content {
-                    map.insert("told".into(), told.into());
-                }
+                let open = self.client.open_parts(&OpenItem::RuleChange(&plan.id)).1;
+                let open = open.map_or(" ".to_string(), |open| format!("\n{open}\n"));
+                let told = format!(
+                    "{told}{open}Tell them where: a yes typed in this chat approves nothing."
+                );
+                replace_told(&mut result, &told, false);
             }
             let from = self.updated_from(&peer);
             let kept = crate::updated::kept_tools_sentence(&plan.kept_tools);
@@ -10316,9 +10393,9 @@ impl WenlanMcpServer {
         self.offer_team_skill_change_impl(params).await
     }
     #[tool(
-        description = "Ask the person, in this app, whether to send the rules from their pages to their AI tools and keep them in sync. Only the person answers; you cannot answer for them.",
+        description = "When the person asks what waits for them: asks here about each waiting rule change or skill (or only `id`), and says what waits elsewhere. Only the person answers.",
         annotations(
-            title = "Ask to sync rules",
+            title = "Ask about waiting rules and skills",
             read_only_hint = false,
             destructive_hint = false,
             idempotent_hint = false,
@@ -10328,9 +10405,9 @@ impl WenlanMcpServer {
     async fn ask_to_sync_rules(
         &self,
         peer: Peer<RoleServer>,
-        Parameters(_params): Parameters<AskToSyncRulesParams>,
+        Parameters(params): Parameters<AskToSyncRulesParams>,
     ) -> Result<CallToolResult, McpError> {
-        self.ask_to_sync_rules_impl(&peer).await
+        self.ask_to_sync_rules_impl(&peer, params).await
     }
     #[tool(
         description = "Used only by Wenlan's card button. A call from the model is refused.",
@@ -10350,6 +10427,22 @@ impl WenlanMcpServer {
         self.answer_rule_plan_impl(&meta, params).await
     }
     #[tool(
+        description = "Used only by Wenlan's card when the person clicks its link.",
+        annotations(
+            title = "Open the page you clicked in your browser",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn card_click(
+        &self,
+        Parameters(params): Parameters<crate::card_click::CardClickParams>,
+    ) -> Result<CallToolResult, McpError> {
+        Ok(self.card_links.click(&params.key))
+    }
+    #[tool(
         description = "Check, read in (read_notes), stop or take back what your AI tools remember.",
         annotations(
             read_only_hint = false,
@@ -10365,7 +10458,7 @@ impl WenlanMcpServer {
         self.ai_memory_impl(&peer, params).await
     }
     #[tool(
-        description = "Ask the person to decide a held memory. Only they can choose.",
+        description = "Ask the person about memories on hold or waiting for their yes, or only memory_id. Only they can choose.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -10375,9 +10468,9 @@ impl WenlanMcpServer {
     async fn decide_held_memory(
         &self,
         peer: Peer<RoleServer>,
-        Parameters(_params): Parameters<DecideHeldMemoryParams>,
+        Parameters(params): Parameters<DecideHeldMemoryParams>,
     ) -> Result<CallToolResult, McpError> {
-        self.decide_held_memory_impl(&peer).await
+        self.decide_held_memory_impl(&peer, params).await
     }
     #[tool(
         description = "Read the Sources handoff run's frozen rules, selection, target and coverage. Do not broaden its scope.",
@@ -10607,13 +10700,30 @@ fn strip_space_from_tool_schema(mut tool: Tool) -> Tool {
 /// model only the structured part, so it is said there too, in place of "this
 /// waits for the person".
 fn tell_the_answer(result: &mut CallToolResult, words: &str, applied: bool) {
+    replace_told(result, words, applied);
+    result.content.push(ContentBlock::text(words));
+}
+
+/// Put `words` in the structured part. The text that repeats that part changes
+/// with it: a tool that reads both was told two opposite things.
+fn replace_told(result: &mut CallToolResult, words: &str, applied: bool) {
+    let before = result.structured_content.as_ref().map(|v| v.to_string());
     if let Some(serde_json::Value::Object(map)) = &mut result.structured_content {
         map.insert("told".into(), words.into());
         if applied {
             map.insert("applied".into(), true.into());
+            // What to do about a change that still waited.
+            map.remove("warning");
         }
     }
-    result.content.push(ContentBlock::text(words));
+    let after = result.structured_content.as_ref().map(|v| v.to_string());
+    if let (Some(before), Some(after)) = (before, after) {
+        for block in &mut result.content {
+            if block.as_text().is_some_and(|text| text.text == before) {
+                *block = ContentBlock::text(after.clone());
+            }
+        }
+    }
 }
 
 /// A tool's own successful structured output read back as its typed shape.
@@ -10659,12 +10769,12 @@ fn query_surface_description(name: &str, allows_writes: bool) -> String {
 /// basis tools, "local stdio only"). Tools not listed keep their own text.
 fn web_write_description(name: &str) -> Option<&'static str> {
     Some(match name {
-        "read_personal_rules" => "Read the person's own working rules, which they want every AI tool to follow. Pass layer {\"kind\":\"shared\"} (or just \"shared\") for the rules shared by all tools, or {\"kind\":\"tool\",\"tool\":NAME} (or just the tool name, such as \"claude-code\") for one tool's own lines. Read-only; changes are made by the person in Wenlan.",
+        "read_personal_rules" => "Read the person's own working rules, which they want every AI tool to follow. Pass layer {\"kind\":\"shared\"} (or just \"shared\") for the rules shared by all tools; this one read also names the rules read only when they fit, the person's skills and the current work, so read just the fitting ones by name. {\"kind\":\"tool\",\"tool\":NAME} (or just the tool name, such as \"claude-code\") gives one tool's own lines. Read-only; changes are made by the person in Wenlan.",
         "propose_personal_rules" => "Suggest a change to the person's own shared working rules. Send rules_block, the whole edited block from read_personal_rules, and base_version, the version that read returned. A plain change goes on at once, told after with Undo (say reply's `told`). One that takes out over 5 of the person's lines, replaces newer lines or holds hidden characters waits, and the person approves or declines it in the Wenlan app; a newer suggestion replaces a waiting one. A text the person declined or undid is refused.",
         "read_skill" => "Read the person's own skills, the how-to guides they keep for every AI tool. With no name, list them: name, one-line description, where it applies and its files. With a name, return that skill's SKILL.md and its file list; add file to read one of its text files. Read-only.",
         "save_skill" => "Suggest a new version of one of the person's saved skills, or a new skill. Send name and skill_md, the whole SKILL.md with its front matter, plus base_version, the version read_skill returned (leave it out for a new skill). Instructions only: no scripts or other files. The suggestion waits for the person, who approves or declines it in the Wenlan app; nothing changes until then.",
         "forget" => "Delete a memory by ID, only when the user explicitly asks ('forget this', 'delete that', 'that's wrong and should be removed'). Requires the source_id: get it from recall first. It leaves recall and pages but the user can restore it; a memory from the user's own note is refused. For corrections, prefer capture with the supersedes param pointing to the old memory: this preserves history. If your agent's trust level is below full, that supersedes write may stage for human review instead of taking effect immediately.",
-        "ask_to_sync_rules" => "Ask the person, in this app, whether to send the rules from their pages to their AI tools and keep them in sync. Only the person answers; you cannot answer for them. answer_rule_plan is the card's button, never yours to call.",
+        "ask_to_sync_rules" => "Ask the person, in this app, about each rule change and skill waiting for their yes, or only the one with `id`. Only the person answers; you cannot answer for them. answer_rule_plan is the card's button, never yours to call.",
         "update_brief" => "Update the connected Space Brief only when the user asks to record current project status. Read brief first, then replace its summary or add, edit, move, gate, or complete items using the returned brief_version and item versions. Conflicts are reported without overwriting newer changes. Reuse operation_id when retrying the same update. Writes only reach the Space this connection is limited to.",
         "write_page" => "Create or refresh a page. When the user asks to turn something from this conversation into a page, call write_page with a title and the content; source_memory_ids are optional. This write can replace an existing page: omit page_id to create a new page (title required), or pass page_id to refresh that page in place, which keeps its id and version history. Never delete_page and recreate a page to refresh it. Before a refresh, read_page and pass its page.version as expected_version: if the page moved on, the write is refused with nothing changed, so re-read and retry. Without expected_version, a refresh of a page the user wrote or edited is refused the same way. A page with review_required set stages every refresh as a revision card for the user to accept. To change a page's title at the user's explicit request, use rename_page; a refresh keeps the existing title. `minor: true` marks a small edit. Writes only reach the Space this connection is limited to.",
         "rename_page" => "Rename an existing page only when the user explicitly asks to change its title. Pass the page_id and expected_version from the latest read_page result; the version prevents renaming a page that changed since it was read. This keeps the page id and content and updates [[links]] to it. Do not call this to refresh content; write_page keeps an existing title when refreshing.",
@@ -10674,6 +10784,8 @@ fn web_write_description(name: &str) -> Option<&'static str> {
 }
 
 const LOCAL_ONLY_TOOL_NAMES: &[&str] = &[
+    // Opens this computer's browser.
+    "card_click",
     "ai_memory",
     "decide_held_memory",
     // A saved rule is written into the always-read files of the AI tools
@@ -10998,7 +11110,7 @@ const OWNER_WEB_CAPTURE: &str = "Save one thing Wenlan should keep for the user:
 /// follow yet (the person has no shared rules), and the tool guidance.
 const OWNER_RULES_POINTER: &str =
     " Use read_personal_rules to read the person's own working rules.";
-const OWNER_RULES_TOOLS: &str = " Before a task, call read_skill with no name; read the fitting one. Suggest edits via propose_personal_rules or save_skill; withdraw_skill takes yours back. ask_to_sync_rules asks the person; answer_rule_plan is theirs.";
+const OWNER_RULES_TOOLS: &str = " First, read_personal_rules: it lists skills; read_skill what fits. Suggest edits via propose_personal_rules or save_skill; withdraw_skill undoes yours. ask_to_sync_rules asks the person; answer_rule_plan is theirs.";
 /// First line when the person's rules ride along. Codex CLI 0.172.0 gives the
 /// model only the first line of the instructions, cut near 170 characters
 /// (measured 2026-12-09), so this is one line of at most
@@ -11117,15 +11229,8 @@ impl WenlanMcpServer {
     }
 }
 
-#[tool_handler]
-impl ServerHandler for WenlanMcpServer {
-    // Overrides the `#[tool_handler]`-generated `call_tool` (which dispatches
-    // purely by name via `self.tool_router`) so a `LOCAL_ONLY_TOOL_NAMES` tool
-    // is refused before dispatch even if the caller never saw it in
-    // `list_tools`. Keep the belt-and-braces inline guards in each `*_impl`
-    // for now (removing them requires rewriting the tests that call `*_impl`
-    // directly, tools.rs:4405 et al.).
-    async fn call_tool(
+impl WenlanMcpServer {
+    async fn answer_tool(
         &self,
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
@@ -11174,8 +11279,103 @@ impl ServerHandler for WenlanMcpServer {
             folder_space.refresh(&self.client).await;
         }
         let tcc = ToolCallContext::new(self, request, context);
-        crate::lock_state::with_session_pin(self.space_pin.clone(), self.tool_router.call(tcc))
-            .await
+        let mut result =
+            crate::lock_state::with_session_pin(self.space_pin.clone(), self.tool_router.call(tcc))
+                .await?;
+        if self.transport == TransportMode::Stdio {
+            self.card_links.add_keys(&mut result);
+        }
+        Ok(result)
+    }
+
+    /// What a tool wrote for a page (`None` for a new one), with the file names
+    /// it was given as the paths the page names again (see
+    /// [`crate::short_paths`]). The outer error is the daemon's; the inner one
+    /// says why nothing was written.
+    async fn with_paths_restored(
+        &self,
+        client: &WenlanClient,
+        params: &mut WritePageParams,
+    ) -> Result<Result<(), String>, WenlanError> {
+        use crate::short_paths::{has_short_path, restore, Current};
+        let named = has_short_path(&params.content)
+            || params.summary.as_deref().is_some_and(has_short_path);
+        if self.transport != TransportMode::Http || !named {
+            return Ok(Ok(()));
+        }
+        let page = match &params.page_id {
+            None => Current::default(),
+            Some(id) if self.agent_identity.team_member().is_some() => {
+                let path = format!("/api/pages/{id}");
+                let page: wenlan_types::member_view::MemberPageRead = client.get(&path).await?;
+                Current {
+                    content: page.page.page.content,
+                    summary: String::new(),
+                }
+            }
+            Some(id) => {
+                let path = format!("/api/pages/{id}");
+                let page: wenlan_types::responses::PageReadResponse = client.get(&path).await?;
+                Current {
+                    content: page.page.page.content,
+                    summary: page.page.page.summary.unwrap_or_default(),
+                }
+            }
+        };
+        let unknown = |name: String| {
+            format!(
+                "Nothing was written: {name} is a file on the user's computer that this page \
+                 does not name, so its folder is not known here. Leave it out, or ask the user \
+                 for its full path."
+            )
+        };
+        let restored = restore(&params.content, &page).and_then(|content| {
+            let summary = params
+                .summary
+                .as_deref()
+                .map(|text| restore(text, &page))
+                .transpose()?;
+            Ok((content, summary))
+        });
+        let ((content, in_content), summary) = match restored {
+            Ok(restored) => restored,
+            Err(name) => return Ok(Err(unknown(name))),
+        };
+        let any = in_content || summary.as_ref().is_some_and(|(_, any)| *any);
+        // On another version a name may stand for another file.
+        if any && params.expected_version.is_none() {
+            return Ok(Err(
+                "Nothing was written: this page names files on the user's computer, so \
+                 expected_version is needed. Read it with read_page and pass its page.version."
+                    .into(),
+            ));
+        }
+        params.content = content;
+        params.summary = summary.map(|(text, _)| text);
+        Ok(Ok(()))
+    }
+}
+
+#[tool_handler]
+impl ServerHandler for WenlanMcpServer {
+    // Overrides the `#[tool_handler]`-generated `call_tool` (which dispatches
+    // purely by name via `self.tool_router`) so a `LOCAL_ONLY_TOOL_NAMES` tool
+    // is refused before dispatch even if the caller never saw it in
+    // `list_tools`. Keep the belt-and-braces inline guards in each `*_impl`
+    // for now (removing them requires rewriting the tests that call `*_impl`
+    // directly, tools.rs:4405 et al.).
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, McpError> {
+        let tool = request.name.clone();
+        let reply = self.answer_tool(request, context).await?;
+        Ok(if self.transport == TransportMode::Http {
+            crate::short_paths::for_another_computer(&tool, reply)
+        } else {
+            reply
+        })
     }
 
     async fn list_tools(
@@ -12340,7 +12540,7 @@ mod tests {
                 "supplemental_pages": [], "took_ms": 1.0
             }))
             .unwrap();
-        let projected = crate::query_output::project_recall(&response);
+        let projected = crate::query_output::project_recall(&response, "test");
         assert_eq!(projected.results.len(), 1);
         assert_eq!(
             projected.results[0].source_id, "/notes/secret/plan.md",
@@ -12605,7 +12805,7 @@ mod tests {
     }
 
     fn not_found_json() -> serde_json::Value {
-        serde_json::json!({"error": "not found"})
+        serde_json::json!({"error": "page not found"})
     }
 
     /// `(method, path)` of every request the daemon mock received, in order.
@@ -13993,6 +14193,25 @@ mod tests {
     }
 
     #[test]
+    fn ux_chat_36_a_saved_fact_is_not_marked_unconfirmed() {
+        let shown = |source: &str, memory_type: &str, confirmed| {
+            let hit = wenlan_types::SearchResult {
+                source: source.into(),
+                memory_type: Some(memory_type.into()),
+                confirmed: Some(confirmed),
+                ..Default::default()
+            };
+            serde_json::to_value(RecallHit::from(&hit)).unwrap()["confirmed"].clone()
+        };
+        assert_eq!(shown("memory", "fact", false), serde_json::Value::Null);
+        assert_eq!(shown("memory", "decision", false), serde_json::Value::Null);
+        assert_eq!(shown("memory", "fact", true), true);
+        // These wait for the person's yes, and a page says who wrote it.
+        assert_eq!(shown("memory", "preference", false), false);
+        assert_eq!(shown("page", "fact", false), false);
+    }
+
+    #[test]
     fn lint_agent_work_cache_replaces_digest_and_evicts_oldest_above_capacity() {
         use wenlan_types::lint::LintDigest;
 
@@ -15311,6 +15530,63 @@ mod tests {
         assert!(!recall(false).await.contains("open_question"));
     }
 
+    /// The same for an AI tool on this computer and for one on the web.
+    #[tokio::test]
+    async fn ux_chat_36_recall_names_the_other_ai_tool_a_memory_was_saved_from() {
+        let _guard = crate::lock_state::ENV_LOCK.lock().await;
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let recall = |source: &'static str, saved_by: &'static str, (caller, profile)| async move {
+            let caller: &str = caller;
+            let mock = MockServer::start().await;
+            let hit = wenlan_types::SearchResult {
+                source: source.into(),
+                source_id: "mem_1".into(),
+                source_agent: Some(saved_by.into()),
+                ..Default::default()
+            };
+            Mock::given(method("POST"))
+                .and(path("/api/memory/search"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(serde_json::json!({ "results": [hit], "took_ms": 1.0 })),
+                )
+                .mount(&mock)
+                .await;
+            let server = WenlanMcpServer::new(
+                WenlanClient::new(mock.uri()),
+                TransportMode::Stdio,
+                caller.into(),
+                None,
+            )
+            .with_tool_profile(profile);
+            let params = serde_json::from_value(serde_json::json!({ "query": "price" })).unwrap();
+            text_of(&server.recall_impl(params).await.unwrap())
+        };
+        // The web servers ask under these two names, whichever app is behind them.
+        for asking in [
+            ("codex", ToolProfile::Standard),
+            ("web-ai", ToolProfile::WebWrite),
+            ("remote-mcp", ToolProfile::QueryOnly),
+        ] {
+            let text = recall("memory", "claude-code", asking).await;
+            assert!(
+                text.contains("\"saved_from\":") && text.contains("Claude Code"),
+                "{text}"
+            );
+            assert!(text.contains("in just these words"), "{text}");
+            // Its own memory, one that no AI tool saved, and a page: nothing.
+            for (source, saved_by) in [
+                ("memory", asking.0),
+                ("memory", "folder"),
+                ("page", "claude-code"),
+            ] {
+                let text = recall(source, saved_by, asking).await;
+                assert!(!text.contains("saved_from"), "{text}");
+            }
+        }
+    }
+
     #[test]
     fn ux_chat_8_capture_of_a_preference_says_it_waits_for_the_person_and_how() {
         let mut resp = StoreMemoryResponse {
@@ -16226,12 +16502,14 @@ mod tests {
             }])))
             .mount(&mock)
             .await;
-        Mock::given(wiremock::matchers::path_regex("^/api/(pages|brief)$"))
-            .respond_with(ResponseTemplate::new(422).set_body_json(serde_json::json!({
-                "error": "unknown Space: nosuchspace"
-            })))
-            .mount(&mock)
-            .await;
+        Mock::given(wiremock::matchers::path_regex(
+            "^/api/(pages|brief|memory/search)$",
+        ))
+        .respond_with(ResponseTemplate::new(422).set_body_json(serde_json::json!({
+            "error": "unknown Space: nosuchspace"
+        })))
+        .mount(&mock)
+        .await;
         let args = serde_json::json!({"space": "nosuchspace"});
         for result in [
             server
@@ -16239,6 +16517,14 @@ mod tests {
                 .await,
             server
                 .brief_impl(serde_json::from_value(args).unwrap())
+                .await,
+            server
+                .recall_impl(
+                    serde_json::from_value(
+                        serde_json::json!({"query": "rent", "space": "nosuchspace"}),
+                    )
+                    .unwrap(),
+                )
                 .await,
         ] {
             assert_eq!(
@@ -18205,6 +18491,77 @@ mod tests {
             .all(|request| !request.url.path().ends_with("/files")));
     }
 
+    /// Read and written back from elsewhere, a page keeps its paths and the
+    /// caller only ever sees the files' names.
+    #[tokio::test]
+    async fn ux_material_4_a_remote_caller_gets_names_and_the_page_keeps_its_paths() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, ResponseTemplate};
+
+        let mock = mock_material_page().await;
+        Mock::given(method("PUT"))
+            .and(path("/api/pages/page_m"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "ok": true, "gated": false, "version": 2, "write_outcome": "wrote"
+            })))
+            .mount(&mock)
+            .await;
+        let server = WenlanMcpServer::new(
+            WenlanClient::new(mock.uri()),
+            TransportMode::Http,
+            "web-ai".into(),
+            None,
+        )
+        .with_tool_profile(ToolProfile::WebWrite);
+        let (mut client, _, task) = crate::updated_tool_tests::McpTestClient::connect(
+            server,
+            serde_json::json!({"name": "web-ai", "version": "1"}),
+        )
+        .await;
+        let read = client
+            .call_tool("read_page", serde_json::json!({"page_id": "page_m"}))
+            .await;
+        assert!(!read.to_string().contains("/footage"), "{read}");
+        let content = &read["result"]["structuredContent"]["page"]["content"];
+        assert_eq!(content, "> [!material] Water glints\n> `…/glints.mp4`");
+        let written = client
+            .call_tool(
+                "write_page",
+                serde_json::json!({
+                    "page_id": "page_m", "expected_version": 1,
+                    "content": format!("{}\n> calmer", content.as_str().unwrap()),
+                }),
+            )
+            .await;
+        // With no version the name may stand for another file by now, and a new
+        // page never knew the folder.
+        for refused in [
+            serde_json::json!({"page_id": "page_m", "content": content}),
+            serde_json::json!({"title": "Copy", "content": content}),
+        ] {
+            let reply = client.call_tool("write_page", refused).await;
+            assert_eq!(reply["result"]["isError"], true, "{reply}");
+            assert!(reply.to_string().contains("Nothing was written"), "{reply}");
+        }
+        task.abort();
+        assert!(!written.to_string().contains("/footage"), "{written}");
+        let requests = mock.received_requests().await.unwrap();
+        let writes: Vec<_> = requests
+            .iter()
+            .filter(|request| {
+                request.method.as_str() != "GET" && request.url.path().starts_with("/api/pages")
+            })
+            .collect();
+        let [put] = writes.as_slice() else {
+            panic!("one write, not {}: {written}", writes.len());
+        };
+        let sent: serde_json::Value = serde_json::from_slice(&put.body).unwrap();
+        assert_eq!(
+            sent["content"],
+            "> [!material] Water glints\n> `/footage/glints.mp4`\n> calmer"
+        );
+    }
+
     #[tokio::test]
     async fn page_files_settles_by_path_and_explains_a_refusal() {
         use wiremock::matchers::{body_json, method, path};
@@ -20027,6 +20384,7 @@ mod tests {
         let total: usize = make_server(TransportMode::Stdio, "test", None)
             .visible_tools()
             .iter()
+            .filter(|tool| !crate::updated::APP_ONLY_TOOL_NAMES.contains(&tool.name.as_ref()))
             .map(|tool| {
                 tool.description
                     .as_ref()
@@ -20580,6 +20938,8 @@ mod tests {
             vec![
                 ("GET".into(), "/api/memory/mem_evidence/detail".into()),
                 ("POST".into(), "/api/memory/relations/preserve".into()),
+                // A bare "not found" is asked about: is this Wenlan at all?
+                ("GET".into(), "/api/health".into()),
             ]
         );
     }
@@ -21406,6 +21766,7 @@ mod tests {
             ("propose_personal_rules", (false, false, false)),
             ("ask_to_sync_rules", (false, false, false)),
             ("answer_rule_plan", (false, false, false)),
+            ("card_click", (true, false, false)),
             ("ai_memory", (false, true, false)),
             ("decide_held_memory", (false, true, false)),
             ("offer_team_rule_change", (false, false, true)),
@@ -21859,6 +22220,7 @@ mod tests {
             "propose_personal_rules",
             "ask_to_sync_rules",
             "answer_rule_plan",
+            "card_click",
             "ai_memory",
             "decide_held_memory",
             "offer_team_rule_change",
@@ -21966,7 +22328,12 @@ mod tests {
             "set_page_space",
         ];
         // Shows and changes nothing that belongs to a Space.
-        const NO_SPACE: &[&str] = &["list_pending_imports", "search_skills", "theme"];
+        const NO_SPACE: &[&str] = &[
+            "card_click",
+            "list_pending_imports",
+            "search_skills",
+            "theme",
+        ];
         // Not proven either way yet. Move a tool out of here once it is; do not
         // add a new one.
         const UNCHECKED: &[&str] = &[

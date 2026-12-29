@@ -148,14 +148,17 @@ import { leadingMarkdownH1, leadingMarkdownH1MatchesTitle, withoutLeadingTitleH1
 import { MovePageDialog } from "./pages/MovePageDialog";
 import { useKnowledgeFolders } from "./pages/useKnowledgeFolders";
 import { PageProjectionNotice } from "./pages/PageProjectionNotice";
-import { finishRenameLinks } from "./pages/renameLinksNotice";
+import { pageRenamed, pageRenameRefusal } from "./pages/pageRenamed";
+import { canRename } from "./pages/PageRenameForm";
 import { applyTextEdits, renameRewriteExplaining } from "./pages/renameLinkRewrite";
 import { inventoryPageFilename, type PageProjectionIssue } from "./pages/pageInventory";
 import { loadCodeMirrorEditor } from "./editor/loadCodeMirrorEditor";
+import { mergeEdits } from "./editor/mergeDraft";
 import { PageAutosave } from "./editor/pageAutosave";
-import { NoteReviewNotice } from "./page/NoteReviewNotice";
+import { NoteReviewNotice, isBlockingRefreshReason, waitsForAiTool } from "./page/NoteReviewNotice";
 import { useBasisActions } from "./page/useBasisActions";
 import { headingOf } from "../../lib/materialCards";
+import { useSaveBeforeLeaving } from "../../lib/useSaveBeforeLeaving";
 import { createMaterialGridStore, PageFiles } from "./page/PageFiles";
 import { useCodeBasisActions } from "./page/useCodeBasisActions";
 import { basisCountLabel } from "./page/format";
@@ -166,6 +169,8 @@ import { useCanShare } from "./sharing/team";
 import { SharedWithLine } from "./sharing/SharedWithLine";
 import { ConcurrentEditLine, markConcurrentEditSeen, unseenConcurrentEdit } from "./sharing/ConcurrentEditLine";
 import { pageShare, sharedWriter, sharesForRow, spaceShare, useShares } from "./sharing/sharing";
+import { pageFolderPath } from "./pages/pageInventory";
+import { isRulesFolder } from "./pages/pageSections";
 import { HowIWorkPage } from "./skills/HowIWorkPage";
 import { RulesFolderPageHead } from "./skills/RulesToolsHeader";
 import { howIWorkHeading, howIWorkPageTitle, isHowIWorkPage } from "./skills/howIWorkModel";
@@ -591,6 +596,7 @@ export default function PageDetail({
   const beginEditAttemptRef = useRef(0);
   const renameAttemptRef = useRef(0);
   const titleRenamePendingRef = useRef(false);
+  const titleButtonRef = useRef<HTMLButtonElement>(null);
   const autoEditIntentRef = useRef<{ pageId: string; mode: "read" | "edit" } | null>(null);
   const editorSessionEpochRef = useRef(0);
   const activeEditorSessionRef = useRef<{
@@ -1228,6 +1234,7 @@ export default function PageDetail({
     [onEditDirtyChange],
   );
 
+  const mergeIntoEditorRef = useRef<(startedFrom: string, newer: Page) => string | null>(() => null);
   if (!autosaveRef.current) {
     autosaveRef.current = new PageAutosave({
       write: async (input) => {
@@ -1258,6 +1265,7 @@ export default function PageDetail({
       operationId: createPageOperationId,
       onChange: () => {},
       onMissing: (id) => { queryClient.setQueryData(["page", id], null); },
+      merge: (startedFrom, newer) => mergeIntoEditorRef.current(startedFrom, newer),
       onCanonical: (canonical) => {
         queryClient.setQueryData(["page", canonical.id], canonical);
         void queryClient.invalidateQueries({ queryKey: ["pages"] });
@@ -1564,15 +1572,7 @@ export default function PageDetail({
     onRegisterFlush?.(flushEditor);
     return () => onRegisterFlush?.(null);
   }, [flushEditor, onRegisterFlush, pageId]);
-  useEffect(() => {
-    const protectUnsavedPage = (event: BeforeUnloadEvent) => {
-      if (!autosave.snapshot().dirty) return;
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", protectUnsavedPage);
-    return () => window.removeEventListener("beforeunload", protectUnsavedPage);
-  }, [autosave]);
+  useSaveBeforeLeaving(useCallback(() => autosave.snapshot().dirty, [autosave]), flushEditor);
 
   const fetchConflictLatest = useCallback(
     async (operationId: string): Promise<Page | null> => {
@@ -1680,30 +1680,7 @@ export default function PageDetail({
       renamePage(input.id, input.title, input.expectedVersion),
     onSuccess: (renamed, input) => {
       if (renamed.id !== input.id) return;
-      queryClient.setQueryData<Page | null>(["page", input.id], (current) =>
-        current?.id === renamed.id && current.version > renamed.version
-          ? current
-          : current?.id === renamed.id
-            ? { ...current, title: renamed.title, version: renamed.version }
-            : current,
-      );
-      for (const queryKey of [
-        ["pages"],
-        ["searchPages"],
-        ["search"],
-        ["knowledge-graph"],
-        ["constellation-cartography"],
-        ["recent-pages"],
-        ["space-pages"],
-        ["spaces-page-counts"],
-        ["sidebar-space-page-counts"],
-        ["page-links"],
-        ["page-revisions", input.id],
-        ["page", input.id],
-      ]) {
-        void queryClient.invalidateQueries({ queryKey });
-      }
-      finishRenameLinks(t, queryClient, renamed, input.previousTitle);
+      pageRenamed(t, queryClient, renamed, input.previousTitle);
       if (activePageIdRef.current !== input.id) return;
       renameAttemptRef.current += 1;
       setRenaming(false);
@@ -1715,7 +1692,7 @@ export default function PageDetail({
     },
     onError: (error, input) => {
       if (activePageIdRef.current !== input.id) return;
-      const refused = String(error).includes("page title already exists") ? "pages.archive.titleTaken" : null;
+      const refused = pageRenameRefusal(error);
       // Renamed from the page's first line: there is no form to answer in.
       if (!renaming) {
         titleLineRefusedRef.current = true;
@@ -1752,12 +1729,19 @@ export default function PageDetail({
         openReviewAfterActionRef.current = { pageId: id, itemId: `revision:${id}` };
         return;
       }
+      if (!result.updated && result.suggested) {
+        // The sentences it disagrees with are the person's own: they decide.
+        setRedistillNotice({ kind: "success", message: t("sentenceProposals.waiting", { count: result.suggested }) });
+        return;
+      }
       if (!result.updated && result.reason) {
         // The daemon ran the rebuild and discarded it (citation gate);
         // saying "already up to date" here would hide the failure.
         setRedistillNotice({
           kind: "warning",
-          message: t("pageDetail.redistillBlocked", { reason: result.reason }),
+          message: waitsForAiTool(result.reason) || result.reason === "source_removed"
+            ? t("noteReview.waitsForAiTool")
+            : t("pageDetail.redistillBlocked", { reason: result.reason }),
         });
         return;
       }
@@ -1767,6 +1751,8 @@ export default function PageDetail({
       });
     },
     onError: (error, id) => {
+      // Part of it may have landed before the request failed.
+      void queryClient.invalidateQueries({ queryKey: ["page", id] });
       if (activePageIdRef.current !== id) return;
       setRedistillNotice({
         kind: "error",
@@ -2089,6 +2075,32 @@ export default function PageDetail({
       ? serializeMarkdownSource(editDocumentRef.current, sourceProfile)
       : editDocumentRef.current;
 
+  mergeIntoEditorRef.current = (startedFrom, newer) => {
+    const document = editDocumentRef.current;
+    // Text the editor holds in another form (Windows line breaks) stays a choice.
+    if (!editing || editGate.kind !== "editor" || currentDraftSource() !== document) return null;
+    const edits = mergeEdits(startedFrom, newer.content, document);
+    // Undo replays these on other text; there they no longer apply.
+    if (!edits) return null;
+    // The edits reach handleDocumentChange like typing does; a heading they
+    // change was not typed here, so it is no new name for the page.
+    const wasTitleLine = titleLineRef.current;
+    const heading = leadingMarkdownH1(document)?.text;
+    titleLineRef.current = false;
+    if (!editorRef.current?.applyExternalEdits((text) => (text === document ? edits : [])) ||
+        (edits.length > 0 && editDocumentRef.current === document)) {
+      titleLineRef.current = wasTitleLine;
+      return null;
+    }
+    const joined = editDocumentRef.current;
+    const ownName = leadingMarkdownH1(joined)?.text === heading && newer.title === editPageTitleRef.current;
+    titleLineRef.current = ownName ? wasTitleLine : leadingMarkdownH1MatchesTitle(joined, newer.title);
+    editPageTitleRef.current = newer.title;
+    setEditHasMatchingTitle(titleLineRef.current);
+    editorPageRef.current = newer;
+    return currentDraftSource();
+  };
+
   useLayoutEffect(() => {
     if (editing && editGate.kind === "editor" && canonicalPage !== undefined) {
       // An unchanged local document can yield to the archived canonical body.
@@ -2114,6 +2126,7 @@ export default function PageDetail({
         editorPageRef.current = canonicalPage;
         return;
       }
+      if (canonicalPage && autosave.mergeOnto(canonicalPage)) return;
       // Changed in Obsidian or another editor with nothing typed here: show it.
       if (autosave.observeCanonical(canonicalPage) === "adopt" && canonicalPage) {
         openPageSourceForEditing(canonicalPage, true);
@@ -2129,6 +2142,39 @@ export default function PageDetail({
     if (storedActionRef.current) return;
     await flushEditor();
   };
+
+  // The page whose title is being typed in a field of its own, and whether its
+  // text was open for writing before that.
+  const renameFormRef = useRef<{ pageId: string; returnToEditor: boolean } | null>(null);
+  useLayoutEffect(() => {
+    if (renaming || titleRenamePending || renameMutation.isPending) return;
+    const form = renameFormRef.current;
+    renameFormRef.current = null;
+    if (form?.pageId !== pageId) return;
+    if (form.returnToEditor && !editing) {
+      // The map was opened meanwhile: the text opens when it closes.
+      if (canvasOpen) canvasReturnToEditorRef.current = true;
+      else {
+        void beginEditing(true);
+        // Opening the text clears the message; why no rename started stays.
+        if (actionError) setActionErrorMessage(actionError);
+      }
+    }
+    // The field had the focus and is gone: the title takes it back.
+    if (document.activeElement === document.body) titleButtonRef.current?.focus({ preventScroll: true });
+    // Runs when the field closes; beginEditing reads the page of that moment.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [renaming, titleRenamePending, renameMutation.isPending]);
+
+  // A refused name is fixed where it was typed, also when "Save title" was
+  // clicked and took the focus with it.
+  const renameInputRef = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    const input = renameInputRef.current;
+    if (!input || !(renameError || renameRefused)) return;
+    const focused = document.activeElement;
+    if (focused === document.body || input.form?.contains(focused)) input.focus({ preventScroll: true });
+  }, [renameError, renameRefused]);
 
   const requestToggleCanvas = async () => {
     if (canvasSwitchPendingRef.current || titleRenamePendingRef.current) return;
@@ -2432,11 +2478,6 @@ export default function PageDetail({
           await archiveMutation.mutateAsync(current);
         } else await deleteMutation.mutateAsync(originPageId);
       } else {
-        if ((saved.user_edited || pageRevisions?.user_edited) &&
-            !await confirmAction(t("pageDetail.redistillEditedConfirm"), {
-              confirm: t("pageDetail.redistillPage"),
-              cancel: t("common.cancel"),
-            })) return;
         if (!ownsAction() || queryClient.getQueryData<Page | null>(["page", originPageId])?.status !== "active") return;
         setReviewNotice(null);
         setRedistillNotice(null);
@@ -2633,7 +2674,7 @@ export default function PageDetail({
   const basisRefs = page.basis ?? [];
   // A note that relies on other notes is not rebuilt by itself: the daemon says
   // "blocked: has_basis" for that normal state, which reads as a plain update.
-  const datelineBlocked = Boolean(page.refresh_blocked_reason) && page.refresh_blocked_reason !== "has_basis";
+  const datelineBlocked = isBlockingRefreshReason(page.refresh_blocked_reason);
   // A note can be rebuilt from its memories or from notes it still relies on.
   const canUpdateFromSources = sourceCount > 0
     || basisRefs.some((entry) => entry.state !== "deleted" && entry.state !== "unavailable");
@@ -2913,9 +2954,7 @@ export default function PageDetail({
   // not disable this page's toggle.
   const reviewLockPending = reviewRequiredMutation.isPending && reviewRequiredMutation.variables?.id === page.id;
   const hasRail = pageEntities.length > 0 || outboundLinks.length > 0;
-  const canRenamePage = !howIWorkPage && !exampleWiki && !teamAccess.member && page.status === "active" &&
-    page.creation_kind !== "entity" && page.creation_kind !== "source" &&
-    page.creation_kind !== "imported";
+  const canRenamePage = !exampleWiki && !teamAccess.member && canRename(page);
   const canSaveMine = canonicalPage !== null && conflictLatest.kind === "loaded" && conflictLatest.page.status === "active";
   const renameDisabled = storedActionPending || canvasSwitchPending || editing || editDirty || saveState.phase !== "idle" ||
     !!editorStatus?.compositionActive || renameMutation.isPending;
@@ -2926,6 +2965,7 @@ export default function PageDetail({
 
   const startRename = () => {
     if (!canRenamePage || renaming || renameDisabled) return;
+    renameFormRef.current = { pageId: page.id, returnToEditor: canvasReturnToEditorRef.current };
     renameAttemptRef.current += 1;
     setRenameTitle(page.title);
     setRenameExpectedVersion(page.version);
@@ -2936,6 +2976,7 @@ export default function PageDetail({
 
   const renameFromTitle = async () => {
     if (!canRenamePage || titleRenameDisabled || renaming || titleRenamePendingRef.current) return;
+    setActionErrorMessage(null);
     if (!editing) {
       startRename();
       return;
@@ -2949,6 +2990,7 @@ export default function PageDetail({
     const attempt = ++renameAttemptRef.current;
     titleRenamePendingRef.current = true;
     setTitleRenamePending(true);
+    renameFormRef.current = { pageId: originPageId, returnToEditor: true };
     const ownsEditorAttempt = () => mountedRef.current &&
       activePageIdRef.current === originPageId &&
       activeEditorSessionRef.current === originSession &&
@@ -3067,6 +3109,10 @@ export default function PageDetail({
       setRenameExpectedVersion(result.data.version);
       setRenameError(false);
       setRenameRefused(null);
+      // "Reload page" goes away with the message; the typed name keeps the caret.
+      if (document.activeElement === document.body || renameInputRef.current?.form?.contains(document.activeElement)) {
+        renameInputRef.current?.focus({ preventScroll: true });
+      }
     }
   };
 
@@ -3306,6 +3352,7 @@ export default function PageDetail({
                 </label>
                 <input
                   autoFocus
+                  ref={renameInputRef}
                   id="page-rename-title"
                   aria-label={t("pageDetail.pageTitle")}
                   maxLength={500}
@@ -3330,7 +3377,8 @@ export default function PageDetail({
                       cancelRename();
                     }
                   }}
-                  disabled={renameMutation.isPending}
+                  // Not disabled: that drops the caret, and a refused title is fixed right here.
+                  readOnly={renameMutation.isPending}
                 />
                 <button type="submit" disabled={!renameTitle.trim() || renameTitle.trim() === page.title || renameExpectedVersion === null || renameMutation.isPending}>
                   {renameMutation.isPending ? t("pageDetail.renaming") : t("pageDetail.saveTitle")}
@@ -3354,6 +3402,7 @@ export default function PageDetail({
                 {canRenamePage ? (
                   <button
                     aria-label={t("pageDetail.renamePage")}
+                    ref={titleButtonRef}
                     className="page-detail-title-edit"
                     disabled={titleRenameDisabled || renaming}
                     onClick={() => void renameFromTitle()}
@@ -3806,6 +3855,9 @@ export default function PageDetail({
                   sentenceProposals={editorSentenceProposals}
                   fixNow={!personHere || exampleWiki || page.status !== "active" || autosave.snapshot().readOnly ? null : editorFixNow}
                   pageId={page.id}
+                  // Only list items reach an AI tool as rules, and nothing else says so.
+                  // What a teammate writes is not one of the person's own rules.
+                  placeholder={!isTeamMemberMode() && isRulesFolder(pageFolderPath(page), page.space) ? t("pages.editor.rulePlaceholder") : undefined}
                   aiChangeMarks={editorAiChangeMarks}
                   sentenceAuthorship={editorSentenceAuthorship}
                   initialDocument={editInitialDocument}
@@ -4041,6 +4093,8 @@ export default function PageDetail({
                   ? t("noteReview.sourceSelectionChanged")
                 : datelineBlocked
                   ? t("pageDetail.dateline.updateBlocked")
+                  : waitsForAiTool(page.refresh_blocked_reason)
+                    ? t("noteReview.waitsForAiTool")
                   : t("noteReview.sourceUpdated")}
             </span>}
             <PageTruthBadges cutoverLive={cutoverLive} truth={page.truth} citations={page.citations} />

@@ -96,18 +96,20 @@ info plugin-diff-vs-main "$(diff -rq "$RELEASE_SRC/plugin" "$REPO_ROOT/plugin" 2
 # Step 1: SessionStart hook with no runtime.
 check_output hook-daemon-down "[wenlan] Wenlan is not running" -- bash "$HOOK"
 
-# Step 2: the bootstrap block, verbatim from the tagged SKILL.md.
-BOOTSTRAP_RE='curl -fsSL https://raw.githubusercontent.com/wenlan-app/wenlan/v[0-9][^ ]*/install.sh | bash'
-BOOTSTRAP="$(grep -o "$BOOTSTRAP_RE" "$SKILL" | head -1)"
+# Step 2: the bootstrap command, verbatim from the tagged SKILL.md. It installs
+# the runtime, sets up local memory and starts Wenlan in the background.
+BOOTSTRAP_RE='^npx -y wenlan@[0-9][^ ]* setup$'
+BOOTSTRAP="$(grep -oE "$BOOTSTRAP_RE" "$SKILL" | head -1)"
 info skill-bootstrap-line "${BOOTSTRAP:-not found in $SKILL}"
-check_output skill-pin-matches-release "/v$VERSION/install.sh" -- grep -o "$BOOTSTRAP_RE" "$SKILL"
+check_output skill-pin-matches-release "wenlan@$VERSION setup" -- grep -oE "$BOOTSTRAP_RE" "$SKILL"
 [ -n "$BOOTSTRAP" ] || BOOTSTRAP='echo "bootstrap line not found in SKILL.md"; false'
-[ "$IS_LATEST" = true ] || info pinned-mode "SKILL.md pins install.sh to the tag, but that install.sh has no tag of its own and installs releases/latest; run verbatim anyway"
-GAUNTLET_TIMEOUT=600 check skill-bootstrap -- bash -c "$BOOTSTRAP"
+[ "$IS_LATEST" = true ] || info pinned-mode "the pinned npm package installs the latest stable runtime, not this tag's; run verbatim anyway"
+GAUNTLET_TIMEOUT=900 check skill-bootstrap -- bash -c "$BOOTSTRAP"
+BOOTSTRAP_LOG="$GAUNTLET_OUT/checks/skill-bootstrap.log"
+check_output bootstrap-setup-line "Wenlan is set up for local memory." -- grep -F "Wenlan is set up for local memory." "$BOOTSTRAP_LOG"
+check_output bootstrap-running-line "Wenlan is running at http" -- grep -F "Wenlan is running at http" "$BOOTSTRAP_LOG"
 export PATH="$HOME/.wenlan/bin:$PATH"
 info path-export 'export PATH="$HOME/.wenlan/bin:$PATH"'
-check_output setup-basic "Wenlan is set up for local memory." -- wenlan setup --basic
-check_output background-on "Wenlan is running at http" -- wenlan background on
 if [ "$OS" = Linux ]; then
     check unit-file-exists -- test -f "$UNIT"
 else
@@ -124,6 +126,11 @@ info version-compare "daemon=$DAEMON_VER expected=$EXPECTED_VER release=$VERSION
 # SKILL.md compares the release part only (it strips the daemon's +g<sha> suffix).
 check daemon-matches-plugin-version -- bash -c '[ -n "$1" ] && [ "${1%%+*}" = "${2%%+*}" ]' _ "$DAEMON_VER" "$EXPECTED_VER"
 
+# The skill's last bootstrap step, once the daemon answers.
+check setup-finish -- wenlan setup --finish
+# It exits 0 even when a tool could not be connected, so read what it said.
+check setup-finish-connected -- bash -c '[ -s "$1" ] && ! grep -E "could not be fully set up|was not connected" "$1"' _ "$GAUNTLET_OUT/checks/setup-finish.log"
+
 # Step 4: doctor through the resolved binary, as the skill does.
 W="$(command -v wenlan || echo "$HOME/.wenlan/bin/wenlan")"
 info doctor-binary "$W"
@@ -132,7 +139,11 @@ check_output doctor "Daemon: running on" -- "$W" doctor
 # Step 5: MCP through the plugin's runner; prove it picked the installed binary, not npx.
 info runner-candidates "installed=$(ls -l "$BIN_DIR/wenlan-mcp" 2>&1) local=$([ -x "$CLAUDE_PLUGIN_ROOT/scripts/wenlan-mcp.local" ] && echo present || echo absent) WENLAN_MCP_DEV_BIN=${WENLAN_MCP_DEV_BIN:-unset}"
 check_output runner-uses-installed-binary "exec $BIN_DIR/wenlan-mcp" -- bash -c 'bash -x "$1" --version 2>&1 | grep -F "+ exec"' _ "$RUNNER"
-MCP_BIN="$RUNNER" MCP_ARGS='[]' EXPECT_TOOL_COUNT=79 MCP_TOOLS=capture,recall,brief \
+check_output runner-asks-for-plugin-tools "--tool-profile plugin" -- bash -c 'bash -x "$1" --version 2>&1 | grep -F "+ exec"' _ "$RUNNER"
+# No tool count: the plugin asks for its own shorter tool list, which the
+# wenlan-mcp test `the_plugin_profile_is_what_the_plugin_skills_name` pins;
+# runner-asks-for-plugin-tools above proves it asks.
+MCP_BIN="$RUNNER" MCP_ARGS='[]' MCP_TOOLS=capture,recall,brief \
     python3 "$HELPERS/mcp-roundtrip.py"
 
 # Step 6: hook again; silent when healthy and versions agree.

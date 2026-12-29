@@ -110,6 +110,14 @@ pub(crate) struct WaitingQuery {
     /// An older client refuses the unknown `proposed_by` field.
     #[serde(default)]
     pub(super) with_proposer: bool,
+    /// Also list each waiting change the question can't show, with no text:
+    /// the AI tool says it waits and the person answers it in Wenlan.
+    #[serde(default)]
+    pub(super) with_unshown: bool,
+    /// Also send a change too long to read in one box, for a caller that asks
+    /// about it as a summary (UX-CHAT-34).
+    #[serde(default)]
+    pub(super) with_long: bool,
 }
 
 pub(crate) async fn waiting(
@@ -128,11 +136,17 @@ pub(crate) async fn waiting(
     if let Err(error) = merge_preview(&state).await {
         tracing::debug!(%error, "Page-rule move preview is unavailable");
     }
-    tokio::task::spawn_blocking(|| relayable_plans(&pages_setup()?))
-        .await
-        .map_err(|error| ServerError::Internal(error.to_string()))?
-        .map(|plans| Json(for_caller(plans, &query)))
-        .map_err(server_error)
+    tokio::task::spawn_blocking(move || {
+        let setup = pages_setup()?;
+        let mut listed = for_caller(relayable_plans(&setup, query.with_long)?, &query);
+        if query.with_unshown {
+            listed.extend(unshown_plans(&setup, query.with_long)?);
+        }
+        anyhow::Ok(Json(listed))
+    })
+    .await
+    .map_err(|error| ServerError::Internal(error.to_string()))?
+    .map_err(server_error)
 }
 
 pub(crate) async fn answer(
@@ -230,11 +244,11 @@ pub(crate) const SHOWN_LAYER_WORDS: usize = 40;
 
 /// What the AI tool may ask about a plan, or `None` when the person must
 /// answer it in Wenlan: Wenlan's sync offer with how many rules it sends, or
-/// a proposed change small enough to read whole. A restore, a change that
+/// a proposed change, small enough to read whole unless `with_long`. A restore, a change that
 /// would replace newer lines, one that cannot be shown whole and safely in a
 /// plain question ([`PersonalRulePlanChange::shown_lines`]), and an edit to
 /// page rules are answered in Wenlan only.
-fn relayable(held: &HeldPlan) -> Option<(AiToolPlanKind, usize)> {
+fn relayable(held: &HeldPlan, with_long: bool) -> Option<(AiToolPlanKind, usize)> {
     if let Some(merge) = held.response.page_merge.as_ref() {
         return held
             .pages
@@ -248,6 +262,11 @@ fn relayable(held: &HeldPlan) -> Option<(AiToolPlanKind, usize)> {
     // line, must fit in one question box.
     let mut text = 0;
     for change in &plan.changes {
+        // Alone in a plan, this has its own two-line question; its rule's
+        // lines all stay and are not in it.
+        if plan.changes.len() == 1 && change.only_reaches_more_tools() {
+            continue;
+        }
         let lines = change.shown_lines()?;
         if !lines.iter().any(ShownRuleLine::is_change) {
             return None;
@@ -269,7 +288,7 @@ fn relayable(held: &HeldPlan) -> Option<(AiToolPlanKind, usize)> {
         && !plan.base_conflict
         && !plan.removes_heading
         && !plan.changes.is_empty()
-        && text <= MOST_ASKED_TEXT)
+        && (with_long || text <= MOST_ASKED_TEXT))
         .then_some((AiToolPlanKind::Change, plan.changes.len()))
 }
 
@@ -319,12 +338,36 @@ pub(super) fn for_caller(
         .collect()
 }
 
-pub(super) fn relayable_plans(setup: &Setup) -> Result<Vec<AiToolWaitingPlan>> {
+/// The waiting changes the person answers in Wenlan only, as an id and an
+/// expiry: no text, and no fingerprint an answer could name.
+pub(super) fn unshown_plans(setup: &Setup, with_long: bool) -> Result<Vec<AiToolWaitingPlan>> {
+    let _guard = PLANS_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let (plans, _) = load_plans(setup)?;
+    Ok(plans
+        .values()
+        .filter(|held| relayable(held, with_long).is_none())
+        .map(|held| AiToolWaitingPlan {
+            id: held.response.id.clone(),
+            expires_at: held.response.expires_at,
+            rule_count: held.response.changes.len(),
+            tools: Vec::new(),
+            fingerprint: String::new(),
+            kind: AiToolPlanKind::Change,
+            changes: Vec::new(),
+            skipped_tools: Vec::new(),
+            left_out_tools: None,
+            also_does: Vec::new(),
+            proposed_by: None,
+        })
+        .collect())
+}
+
+pub(super) fn relayable_plans(setup: &Setup, with_long: bool) -> Result<Vec<AiToolWaitingPlan>> {
     let _guard = PLANS_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let (plans, _) = load_plans(setup)?;
     plans
         .values()
-        .filter_map(|held| Some((held, relayable(held)?)))
+        .filter_map(|held| Some((held, relayable(held, with_long)?)))
         .map(|(held, (kind, rule_count))| {
             Ok(AiToolWaitingPlan {
                 id: held.response.id.clone(),
@@ -348,6 +391,17 @@ pub(super) fn relayable_plans(setup: &Setup) -> Result<Vec<AiToolWaitingPlan>> {
                         )
                     })
                     .collect(),
+                left_out_tools: with_long.then(|| {
+                    let plan = &held.response;
+                    let left_out = plan.kept_tools.iter().chain(&plan.unmanaged_tools);
+                    left_out
+                        .map(|tool| {
+                            personal_target(tool)
+                                .map_or(tool.as_str(), |target| target.tool.display_name())
+                                .to_owned()
+                        })
+                        .collect()
+                }),
                 also_does: held
                     .response
                     .also_does
@@ -374,7 +428,8 @@ pub(super) fn shown_plan(
         .map_err(|_| ServerError::NotFound(ANSWER_IN_WENLAN.into()))?;
     // The card's button answers only Wenlan's own offer; a change an AI
     // tool proposed is answered only in the AI tool's own question box.
-    match relayable(&held) {
+    // Which text the box showed is in the fingerprint, long or not.
+    match relayable(&held, true) {
         Some((AiToolPlanKind::SyncOffer, _)) => {}
         Some((AiToolPlanKind::Change, _)) if request.source == AiToolAnswerSource::HostPrompt => {}
         _ => return Err(ServerError::ValidationError(ANSWER_IN_WENLAN.into())),

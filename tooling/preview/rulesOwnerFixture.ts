@@ -413,7 +413,7 @@ export function createOwnerRulesFixture({ keepWrites = false, skillWait = false 
       case "list_pages_explicit_browse":
         return args?.status === "active" && !args?.offset ? OWNER_PAGES : [];
       case "knowledge_folders_list":
-        return { folders: [{ path: "Rules", name: "Rules", parent_path: "" }, { path: "Skills", name: "Skills", parent_path: "" }], truncated: false };
+        return { folders: ["Rules", "Skills"].map((name) => ({ path: name, name, parent_path: "", kept_by: "section" as const, kept_name: name })), truncated: false };
       case "get_space_folders": return false;
       // This computer is on no team: it received no team rules.
       case "team_rules_received": return { teams: [] };

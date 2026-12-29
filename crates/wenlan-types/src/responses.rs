@@ -9,6 +9,44 @@ use crate::{Space, WriteOutcome, WriteSpaceSource};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+/// What a request that failed because the disk is full answers, whatever the
+/// database or a file said about it. Holds no submitted text or path.
+pub const DISK_FULL: &str =
+    "This computer's disk is full, so Wenlan could not finish this. Free some space, then try again.";
+
+/// What a request that failed because the pages folder takes no new file
+/// answers. Holds no submitted text or path.
+pub const PAGES_FOLDER_LOCKED: &str =
+    "Wenlan may not write in its pages folder, so it could not finish this. Give your user account write access to that folder, then try again. `wenlan doctor` names the folder.";
+
+/// Whether a failure's message is a fixed sentence of Wenlan's that says what
+/// is wrong with this computer and what to do.
+pub fn says_what_to_fix(message: &str) -> bool {
+    message == DISK_FULL || message == PAGES_FOLDER_LOCKED
+}
+
+/// Whether a refusal in JSON has Wenlan's own shape: a machine reason, or an
+/// error that says something. Many servers answer with a bare "Not Found" or
+/// "Unauthorized", and that does not say who spoke.
+pub fn refused_as_wenlan(refusal: &serde_json::Value) -> bool {
+    let said = |key: &str| refusal.get(key).and_then(serde_json::Value::as_str);
+    said("reason").is_some()
+        || said("error").is_some_and(|error| {
+            let anyones = error.split_whitespace().count() < 3
+                || ["route not found", "method not allowed"]
+                    .iter()
+                    .any(|words| error.eq_ignore_ascii_case(words));
+            error.contains('_') || !anyones
+        })
+}
+
+/// Whether a health answer is Wenlan's: every Wenlan says there whether its
+/// library is open.
+pub fn health_is_wenlans(body: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(body)
+        .is_ok_and(|health| health.get("db_initialized").is_some())
+}
+
 // ===== Memory CRUD =====
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -1744,6 +1782,9 @@ pub struct LinkedVaultEntry {
     /// Notes Git left a conflict in, which wait until the person settles it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conflicts: Option<KeptNotes>,
+    /// Its GitHub repository, when the person connected it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github: Option<crate::github_folder::FolderSyncStatus>,
 }
 
 /// Notes of a linked vault that wait for the person.

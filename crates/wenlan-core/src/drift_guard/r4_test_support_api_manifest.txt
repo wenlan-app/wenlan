@@ -1,3 +1,5 @@
+crates/wenlan-core/src/contradiction_fix_test.rs|crate::contradiction_fix::contradiction_fix_test::update_from_sources_keeps_what_landed_when_the_model_goes_away|TestDbSession::execute|1
+crates/wenlan-core/src/contradiction_fix_test.rs|crate::contradiction_fix::contradiction_fix_test::update_from_sources_keeps_what_landed_when_the_model_goes_away|test_primary_session|1
 crates/wenlan-core/src/repair.rs|crate::repair::tests::verification_commit_failure_keeps_receipt_pending_until_review_replay|rollback_repair_verification_test_transaction|1
 crates/wenlan-core/src/repair.rs|crate::repair::tests::verification_commit_failure_keeps_receipt_pending_until_review_replay|with_repair_verification_test_control|1
 crates/wenlan-core/src/repair.rs|crate::repair::tests::verification_control_observes_nonprojection_commit_and_cleanup_boundaries|with_repair_verification_test_control|1
@@ -485,6 +487,8 @@ crates/wenlan-core/src/lint/memories_review_regression_test.rs|crate::lint::memo
 crates/wenlan-core/src/lint/memories_test.rs|crate::lint::memories::tests::selected_scope_anchors_memory_denominators_and_page_off_is_group_local|TestDbSession::execute|1
 crates/wenlan-core/src/lint/memories_test.rs|crate::lint::memories::tests::selected_scope_anchors_memory_denominators_and_page_off_is_group_local|TestDbSession::execute|2
 crates/wenlan-core/src/lint/memories_test.rs|crate::lint::memories::tests::selected_scope_anchors_memory_denominators_and_page_off_is_group_local|test_primary_session|1
+crates/wenlan-core/src/lint/operations_test/config_queue.rs|crate::lint::operations::tests::config_queue::files_left_out_or_waiting_for_a_model_are_not_findings|TestDbSession::execute|1
+crates/wenlan-core/src/lint/operations_test/config_queue.rs|crate::lint::operations::tests::config_queue::files_left_out_or_waiting_for_a_model_are_not_findings|test_primary_session|1
 crates/wenlan-core/src/lint/operations_test/config_queue.rs|crate::lint::operations::tests::config_queue::internal_ledgers_have_owners_but_still_validate_checkpoints|TestDbSession::execute|1
 crates/wenlan-core/src/lint/operations_test/config_queue.rs|crate::lint::operations::tests::config_queue::internal_ledgers_have_owners_but_still_validate_checkpoints|test_primary_session|1
 crates/wenlan-core/src/lint/operations_test/config_queue.rs|crate::lint::operations::tests::config_queue::queue_affected_records_count_unique_rows|TestDbSession::execute|1
@@ -1286,3 +1290,13 @@ crates/wenlan-core/src/repair_plan_tests.rs|crate::repair_plan::tests::reworded_
 crates/wenlan-core/src/repair_plan_tests.rs|crate::repair_plan::tests::reworded_review_issue_updates_waiting_rows_and_keeps_settled_ones|test_primary_session|1
 crates/wenlan-core/src/steep_new_test.rs|crate::steep_new::steep_new_test::a_source_marked_open_after_the_claim_refuses_the_commit|TestDbSession::execute|1
 crates/wenlan-core/src/steep_new_test.rs|crate::steep_new::steep_new_test::a_source_marked_open_after_the_claim_refuses_the_commit|test_primary_session|1
+crates/wenlan-core/src/contradiction_fix_test.rs|crate::contradiction_fix::contradiction_fix_test::a_page_whose_change_cannot_be_found_is_not_called_up_to_date|TestDbSession::execute|1
+crates/wenlan-core/src/contradiction_fix_test.rs|crate::contradiction_fix::contradiction_fix_test::a_page_whose_change_cannot_be_found_is_not_called_up_to_date|test_primary_session|1
+crates/wenlan-core/src/contradiction_fix_test.rs|crate::contradiction_fix::contradiction_fix_test::a_page_with_a_forgotten_source_stays_as_it_is_and_marked|TestDbSession::execute|1
+crates/wenlan-core/src/contradiction_fix_test.rs|crate::contradiction_fix::contradiction_fix_test::a_page_with_a_forgotten_source_stays_as_it_is_and_marked|test_primary_session|1
+crates/wenlan-core/src/contradiction_fix_test.rs|crate::contradiction_fix::contradiction_fix_test::a_page_with_only_a_forgotten_source_is_not_called_up_to_date|TestDbSession::execute|1
+crates/wenlan-core/src/contradiction_fix_test.rs|crate::contradiction_fix::contradiction_fix_test::a_page_with_only_a_forgotten_source_is_not_called_up_to_date|test_primary_session|1
+crates/wenlan-core/src/contradiction_fix_test.rs|crate::contradiction_fix::contradiction_fix_test::ux_hand_12_a_page_the_person_edited_gets_what_its_source_adds|TestDbSession::execute|1
+crates/wenlan-core/src/contradiction_fix_test.rs|crate::contradiction_fix::contradiction_fix_test::ux_hand_12_a_page_the_person_edited_gets_what_its_source_adds|test_primary_session|1
+crates/wenlan-core/src/maintenance.rs|crate::maintenance::tests::store_test_file|TestDbSession::execute|1
+crates/wenlan-core/src/maintenance.rs|crate::maintenance::tests::store_test_file|test_primary_session|1

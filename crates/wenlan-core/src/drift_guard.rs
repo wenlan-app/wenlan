@@ -2746,8 +2746,9 @@ fn ci_routing_contract_violations(
     let expected_plugin = BTreeSet::from([
         ".agents/plugins/**".to_string(),
         ".claude-plugin/**".to_string(),
-        "app/icons/128x128.png".to_string(),
+        "app/icons/icon.png".to_string(),
         "app/src/agent_skills_bundle.rs".to_string(),
+        "docs/assets/readme-demo.png".to_string(),
         "tooling/plugin-agents/**".to_string(),
         "plugin-contract.json".to_string(),
         "plugin-codex/**".to_string(),

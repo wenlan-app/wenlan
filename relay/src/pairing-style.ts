@@ -26,6 +26,10 @@ section.pairing-step p{margin:0 0 12px;color:#4c5350;font-size:14px}
 .open-app{margin:0 0 20px}
 .open-app p.hint{margin:8px 0 0;font-size:13px;color:#5c625f}
 p.warning{margin:0 0 16px;padding:10px 12px;border-left:3px solid #b5651d;background:#fbf3ea;color:#5a3714;font-size:14px;line-height:1.5}
+.get-app{margin:0 0 20px}
+.get-app h2{margin:0 0 4px}
+.get-app p{margin:0!important}
+.get-app a{display:inline-flex;align-items:center;min-height:44px}
 .fallback{margin:0;padding:14px 16px;border:1px solid #e6e6ec;border-radius:6px}
 .fallback h2{margin:0 0 4px}
 .fallback p{margin:0 0 10px}

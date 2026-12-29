@@ -21,7 +21,9 @@ use wenlan_types::sources::Source;
 
 #[derive(Clone, Default)]
 pub struct LintServerConfig {
-    sources: Vec<Source>,
+    /// `None` reads the connected folders from the settings at each request:
+    /// they change while the daemon runs.
+    sources: Option<Vec<Source>>,
     page_root: Option<PathBuf>,
     page_root_is_default: bool,
     clock_epoch_seconds: Option<i64>,
@@ -30,7 +32,7 @@ pub struct LintServerConfig {
 impl LintServerConfig {
     pub(crate) const fn new(sources: Vec<Source>, page_root: Option<PathBuf>) -> Self {
         Self {
-            sources,
+            sources: Some(sources),
             page_root,
             page_root_is_default: false,
             clock_epoch_seconds: None,
@@ -41,13 +43,16 @@ impl LintServerConfig {
         let config = wenlan_core::config::load_config();
         let page_root_is_default = config.knowledge_path.is_none();
         let page_root = config.knowledge_path_or_default();
-        Self::new(config.sources, Some(page_root))
-            .with_page_root_is_default(page_root_is_default)
-            .with_clock_epoch_seconds(
-                std::env::var("WENLAN_TEST_LINT_EPOCH")
-                    .ok()
-                    .and_then(|value| value.parse().ok()),
-            )
+        Self {
+            page_root: Some(page_root),
+            ..Self::default()
+        }
+        .with_page_root_is_default(page_root_is_default)
+        .with_clock_epoch_seconds(
+            std::env::var("WENLAN_TEST_LINT_EPOCH")
+                .ok()
+                .and_then(|value| value.parse().ok()),
+        )
     }
 
     pub(crate) const fn with_page_root_is_default(mut self, value: bool) -> Self {
@@ -67,8 +72,17 @@ impl LintServerConfig {
         )
     }
 
+    /// The folders connected now, held still for one request's reports.
+    pub(crate) fn at_this_request(&self) -> Self {
+        let mut config = self.clone();
+        config
+            .sources
+            .get_or_insert_with(|| wenlan_core::config::load_config().sources);
+        config
+    }
+
     pub(crate) fn sources(&self) -> &[Source] {
-        &self.sources
+        self.sources.as_deref().unwrap_or_default()
     }
 
     pub(crate) fn page_root(&self) -> Option<&std::path::Path> {
@@ -168,6 +182,11 @@ pub struct ServerState {
     /// Folder of the memory palace layout (`palace.json`). `None` means
     /// `<data root>/layout`; tests point it at a scratch folder.
     pub palace_root: Option<PathBuf>,
+    /// The person's own GitHub sign-in (`wenlan_core::github_sign_in`). `None`
+    /// until the daemon opens it, and in tests that do not need it.
+    pub github_sign_in: Option<Arc<wenlan_core::github_sign_in::GithubSignIn>>,
+    /// The person's Wenlan account (`wenlan_core::account`), `None` as above.
+    pub account: Option<Arc<wenlan_core::account::Account>>,
     /// True only while startup recovery intentionally suppresses optional
     /// providers, rerankers, and background runtime workers.
     pub optional_runtime_workers_suspended: bool,
@@ -261,8 +280,10 @@ impl Default for ServerState {
             repair_root: None,
             presence_root: None,
             palace_root: None,
+            github_sign_in: None,
+            account: None,
             optional_runtime_workers_suspended: false,
-            lint_config: LintServerConfig::default(),
+            lint_config: LintServerConfig::new(Vec::new(), None),
             lint_observer: Arc::new(NoopLintRunObserver),
             ambient_gate: Arc::new(std::sync::Mutex::new(None)),
             ambient_run_lock: Arc::new(Mutex::new(())),

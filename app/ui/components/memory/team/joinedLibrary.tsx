@@ -247,7 +247,7 @@ export function joinedTeamHoldsDocs(
  * Read-only rows: opening one shows the team's copy.
  */
 export function JoinedTeamPages(props: {
-  readonly variant: "home" | "docs";
+  readonly variant: "home" | "docs" | "sidebar";
   readonly onOpenPage?: (teamId: string, pageId: string) => void;
 }) {
   const { t } = useTranslation();
@@ -269,7 +269,7 @@ function JoinedTeamPageRows({
   variant,
   onOpenPage,
 }: {
-  readonly variant: "home" | "docs";
+  readonly variant: "home" | "docs" | "sidebar";
   readonly onOpenPage?: (teamId: string, pageId: string) => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -295,6 +295,20 @@ function JoinedTeamPageRows({
       at > 0 ? formatTimeAgo(at, locale) : null,
     ].filter(Boolean).join(" · ");
   };
+  if (variant === "sidebar") {
+    return (
+      <ul className="notes-page-list notes-inventory-root-pages" aria-label={t("team.joinedPagesTitle")}>
+        {rows.map((row) => (
+          <li key={row.page.id}>
+            <button type="button" className="notes-page-button notes-inventory-page" title={row.page.title} disabled={!onOpenPage} onClick={() => onOpenPage?.(row.teamId, row.page.id)}>
+              <PageIcon size={16} />
+              <span className="notes-page-title">{row.page.title}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    );
+  }
   if (variant === "docs") {
     return (
       <section data-testid="joined-team-pages" aria-labelledby="joined-team-pages-title">

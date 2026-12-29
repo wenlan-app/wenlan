@@ -618,7 +618,9 @@ async fn resolved_space(
         .filter(|name| !name.is_empty())
         .ok_or_else(|| ServerError::BadRequest("a Space is required".into()))?;
     let space = if private {
-        db.get_space(name).await?
+        // "zeewind" means the Space "Zeewind", as in a search (UX-SPACE-4).
+        let stored = db.brief_space_name(name).await?;
+        db.get_space(stored.as_deref().unwrap_or(name)).await?
     } else {
         db.get_space_without_private_counts(name).await?
     };
@@ -1546,16 +1548,24 @@ fn preference_names_absolute_path(text: &str) -> bool {
 
 /// A person-confirmed preference is either offered for an explicitly named
 /// repository or added to personal rules. Team proposals still need a second
-/// confirmation through shared-edits.
+/// confirmation through shared-edits. `boxed`: what the person said yes to in
+/// their AI tool's question box.
 pub(crate) async fn preference_rule_on_confirm(
     db: &MemoryDB,
     page_root: Option<&Path>,
     headers: &HeaderMap,
     source_id: &str,
+    boxed: Option<&wenlan_types::requests::WaitingMemoryYes>,
 ) -> Result<Option<String>, ServerError> {
     let Some(memory) = db.get_memory_detail(source_id).await? else {
         return Ok(None);
     };
+    // A rule is made only from the words the person said yes to.
+    if boxed.is_some_and(|yes| !crate::memory_routes::as_shown(&memory, yes)) {
+        return Err(ServerError::Conflict(
+            wenlan_types::requests::WAITING_MEMORY_CHANGED.into(),
+        ));
+    }
     let person = crate::rulesync_routes::require_local_person(headers).is_ok();
     if person && memory.confirmed && memory.memory_type.as_deref() == Some("preference") {
         if let Some(space_name) = memory
@@ -1691,7 +1701,17 @@ pub(crate) async fn preference_rule_on_confirm(
             }
         }
     }
+    // The box said that a yes makes a rule, so the reply must not leave out
+    // that none was made.
+    let promised = boxed.is_some()
+        && in_no_space(&memory.space)
+        && memory.memory_type.as_deref() == Some("preference");
     if !crate::rulesync_routes::personal_rules::page_rules_merged()? {
+        if promised && !db.memory_in_own_words(source_id, &memory.content).await? {
+            return Err(ServerError::Conflict(
+                "Your page rules are not part of your shared rules yet.".into(),
+            ));
+        }
         return Ok(None);
     }
     let eligible = memory.memory_type.as_deref() == Some("preference")
@@ -1703,6 +1723,9 @@ pub(crate) async fn preference_rule_on_confirm(
     let _serial = SKILLS_MUTATION_LOCK.lock().await;
     let snapshot = page_rules::preference_snapshot(&preference_line(source_id, &memory.content));
     if snapshot.rules.is_empty() {
+        if promised {
+            return Err(ServerError::Conflict("It does not read as a rule.".into()));
+        }
         return Ok(None);
     }
     let from_tool = if person {
@@ -1710,7 +1733,14 @@ pub(crate) async fn preference_rule_on_confirm(
     } else {
         None
     };
-    let own_words = db.memory_in_own_words(source_id, &memory.content).await?;
+    // The box asks to make a preference outside every Space a rule for all
+    // tools, so that yes covers the rule. In a Space it asked no such thing,
+    // and the rule waits for a yes of its own.
+    let own_words = if boxed.is_some() {
+        promised
+    } else {
+        db.memory_in_own_words(source_id, &memory.content).await?
+    };
     let generated = ToolFileLines::read(db, page_root).await?;
     Ok(crate::rulesync_routes::personal_rules::preference_change(
         headers, generated, snapshot, from_tool, own_words,

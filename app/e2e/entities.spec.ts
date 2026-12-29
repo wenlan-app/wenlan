@@ -7,7 +7,6 @@ import type { Entity } from "../ui/lib/tauri";
 
 async function openTopics(page: Page): Promise<void> {
   await page.goto("/");
-  if ((page.viewportSize()?.width ?? 0) < 900) await page.getByTitle("Show sidebar").click();
   await openPrimaryDestination(page, "Topics");
   await expect(page.getByRole("heading", { level: 1, name: "Topics" })).toBeVisible();
 }

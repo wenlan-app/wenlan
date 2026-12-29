@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{heading_before, merge_page_chunk_hits};
+use super::{heading_before, merge_page_chunk_hits, page_chunk_vector_sql};
 use crate::db::tests::test_db;
 use crate::db::MemoryDB;
 use crate::pages::Page;
@@ -107,6 +107,48 @@ fn heading_is_the_chunks_own_or_the_last_one_before_it() {
     );
     assert_eq!(heading_before("plain", 0, "plain"), None);
     assert_eq!(heading_before(content, 0, "#hashtag text"), None);
+}
+
+/// Selected beside its chunks, a page was sorted once per chunk, whole: a few
+/// pages of 1 MB made every search write gigabytes and take 13 seconds.
+#[tokio::test]
+async fn the_closest_chunk_is_found_before_its_page_is_read() {
+    let (db, _tmp) = test_db().await;
+    insert(&db, "a", "One text.").await;
+    insert(&db, "b", "Another text.").await;
+    let vector = |first: f32| {
+        let mut values = vec![1.0; 768];
+        values[0] = first;
+        MemoryDB::vec_to_sql(&values)
+    };
+    let conn = db.conn.lock().await;
+    for (page, chunk, first) in [
+        ("a", 0, 90.0),
+        ("a", 1, 30.0),
+        ("b", 0, 60.0),
+        ("b", 1, 1.0),
+    ] {
+        conn.execute(
+            "INSERT INTO page_chunks (page_id, page_version, chunk_index, byte_start, byte_end, \
+                                      content, embedding) \
+             VALUES (?1, 1, ?2, 0, 4, 'text', vector32(?3))",
+            libsql::params![page, chunk, vector(first)],
+        )
+        .await
+        .unwrap();
+    }
+    let sql = page_chunk_vector_sql("c.id, c.content", "c.status = 'active'");
+    let params = || libsql::params![vector(1.0), 10];
+
+    let mut closest = Vec::new();
+    let mut rows = conn.query(&sql, params()).await.unwrap();
+    while let Some(row) = rows.next().await.unwrap() {
+        closest.push((row.get::<String>(0).unwrap(), row.get::<i64>(3).unwrap()));
+    }
+    assert_eq!(closest, [("b".to_string(), 1), ("a".to_string(), 1)]);
+
+    let winners = &sql[sql.find("FROM (").unwrap()..sql.find(") best").unwrap()];
+    assert!(!winners.contains("c.content"), "{winners}");
 }
 
 /// The page vector sees only the start of a page. A question about a later

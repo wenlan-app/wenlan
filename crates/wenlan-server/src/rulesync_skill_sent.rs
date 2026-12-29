@@ -334,6 +334,7 @@ pub(crate) fn sent_edit_lines(data: &Path) -> Result<Vec<ToolChangeSentLine>> {
             tool: sent.tool.display_name().to_owned(),
             tools: names(&sent.tools),
             from_ai_tool: false,
+            from_library: false,
             added: false,
             answer: None,
             at: sent.at,
@@ -365,6 +366,7 @@ pub(crate) fn sent_edit_lines(data: &Path) -> Result<Vec<ToolChangeSentLine>> {
                     tool: String::new(),
                     tools: names(&flowed.tools),
                     from_ai_tool: true,
+                    from_library: flowed.agent == wenlan_types::rulesync_skill::FROM_LIBRARY,
                     added: flowed.answer.is_none() && flowed.before.is_empty(),
                     answer: flowed.answer.as_ref().map(|answer| {
                         if answer.dismissed {
@@ -1273,7 +1275,9 @@ fn flow_waiting_save(
             .get(card)
             .context("this skill proposal is no longer current")?;
         if let Candidate::Agent { files, .. } = &draft.source {
-            if let Some(hold) = waiting_hold(setup, &state, card, draft, files)? {
+            if already_saved(setup, &state, draft, files)? {
+                // Nothing to hold back: the card goes away below.
+            } else if let Some(hold) = waiting_hold(setup, &state, card, draft, files)? {
                 bail!("{}", hold.sentence());
             }
         }
@@ -1289,7 +1293,6 @@ pub(crate) fn flow_agent_save_where(
     only_here: bool,
     render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
 ) -> Result<Option<FlowResult>> {
-    ensure!(only_here, "this daemon listens beyond this computer");
     let _lock = setup.lock()?;
     let mut store = SkillStore::open(&setup.data)?;
     let draft = store
@@ -1306,6 +1309,26 @@ pub(crate) fn flow_agent_save_where(
         files.clone(),
         draft.web.is_some(),
     );
+    if already_saved(setup, &store.state, draft, &files)? {
+        // A different version another AI tool saved before waits as it did,
+        // with the mark that the person left one out only if they did.
+        let mut older = older_saves_beside(&store.state, card);
+        older.retain(|id| {
+            let note = store.state.saved.get(id);
+            !note.is_some_and(|note| note.from_parked)
+        });
+        store.state.proposals.remove(card);
+        store.state.saved.remove(card);
+        store.state.collapse_agent_drafts();
+        for other in older {
+            if let Some(note) = store.state.saved.get_mut(&other) {
+                note.from_parked = false;
+            }
+        }
+        store.save()?;
+        return Ok(None);
+    }
+    ensure!(only_here, "this daemon listens beyond this computer");
     ensure!(
         draft.scope == SavedSkillScope::Shared,
         "not a save for every tool from this computer"
@@ -1376,8 +1399,14 @@ pub(crate) fn flow_agent_save_where(
         .position(|old| old.name == name && old.answer.is_none())
         .map(|index| store.state.flowed.remove(index))
         // Several saves in a row undo as one, to the text before the first.
+        // What came from another computer undoes by itself.
         .filter(|old| {
-            crate::rulesync_routes::skill_files_equal_ignoring_blank_lines(&before, &old.after)
+            let from_library = wenlan_types::rulesync_skill::FROM_LIBRARY;
+            old.agent != from_library
+                && agent != from_library
+                && crate::rulesync_routes::skill_files_equal_ignoring_blank_lines(
+                    &before, &old.after,
+                )
         });
     let added = before.is_empty();
     let id = format!("{ID}save:{name}");
@@ -1431,6 +1460,49 @@ pub(crate) fn flow_agent_save_where(
         added,
         tools: count,
     }))
+}
+
+/// The versions other AI tools saved that wait beside `card`.
+fn older_saves_beside(state: &SkillState, card: &str) -> Vec<String> {
+    state
+        .saved
+        .get(card)
+        .into_iter()
+        .flat_map(|note| &note.others)
+        .filter(|id| {
+            state
+                .parked
+                .get(*id)
+                .is_some_and(|draft| matches!(draft.source, Candidate::Agent { .. }))
+        })
+        .cloned()
+        .collect()
+}
+
+/// Whether an AI tool's save reads the same as the skill Wenlan already has
+/// for the same tools, such as one saved again with its description wrapped
+/// differently: there is nothing to ask and nothing to write (UX-SKILL-50).
+fn already_saved(
+    setup: &Setup,
+    state: &SkillState,
+    draft: &Draft,
+    files: &SkillFiles,
+) -> anyhow::Result<bool> {
+    if draft.web.is_some() || state.review_holds.contains_key(&draft.name) {
+        return Ok(false);
+    }
+    let kept = state.kept.get(&draft.name);
+    let before = match (draft.scope, kept) {
+        (SavedSkillScope::Shared, Some(skill)) => skill.shared.clone(),
+        (SavedSkillScope::Shared, None) => setup.adopted_skill_source(&draft.name)?,
+        (SavedSkillScope::Tool { tool }, kept) => {
+            kept.and_then(|skill| skill.tools.get(&tool).cloned())
+        }
+    };
+    Ok(
+        before
+            .is_some_and(|before| wenlan_core::rulesync_skill::same_skill_reading(&before, files)),
+    )
 }
 
 /// Why an AI tool's save of a shared skill does not go on by

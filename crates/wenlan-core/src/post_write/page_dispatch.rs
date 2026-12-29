@@ -163,6 +163,27 @@ pub async fn page_write_with_citation_snapshot(
     write: PageWrite<'_>,
     snapshots: &[crate::db::CitationSourceSnapshot],
 ) -> Result<WriteResult, WenlanError> {
+    page_write_checked(db, write, snapshots, false).await
+}
+
+/// [`page_write_with_citation_snapshot`] for a writer that may not add to a
+/// page that exists ([`crate::llm_provider::LlmProvider::corrects_sentences`]):
+/// a create that finds the subject's page changes nothing, and its result
+/// names that page with `wrote` false.
+pub(crate) async fn page_write_new_only(
+    db: &MemoryDB,
+    write: PageWrite<'_>,
+    snapshots: &[crate::db::CitationSourceSnapshot],
+) -> Result<WriteResult, WenlanError> {
+    page_write_checked(db, write, snapshots, true).await
+}
+
+async fn page_write_checked(
+    db: &MemoryDB,
+    write: PageWrite<'_>,
+    snapshots: &[crate::db::CitationSourceSnapshot],
+    new_page_only: bool,
+) -> Result<WriteResult, WenlanError> {
     match write {
         PageWrite::Attach {
             page_id,
@@ -210,6 +231,7 @@ pub async fn page_write_with_citation_snapshot(
                     skip_protected_title_match,
                     member_write,
                     research_write,
+                    new_page_only,
                 },
             )
             .await

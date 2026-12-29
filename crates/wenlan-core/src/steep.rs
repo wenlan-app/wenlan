@@ -80,11 +80,11 @@ pub const AUTOMATIC_HOLD: Duration = Duration::from_secs(10 * 60);
 pub const NEEDS_YOU_NO_SOURCES: &str = "no_sources_left";
 
 /// Most sources one on-demand rewrite takes, the same cap the automatic run
-/// uses. A bigger note is rebuilt with "Update from sources" in the app.
+/// uses. A bigger note takes "Update from sources" in the app.
 pub const STEEP_SOURCE_CAP: usize = crate::synthesis::distill::AUTOMATIC_PAGE_REFRESH_SOURCE_CAP;
 
 fn source_limit_note() -> String {
-    format!("This page has more than {STEEP_SOURCE_CAP} source links. Its owner can choose Update from sources in Wenlan.")
+    format!("This page has more than {STEEP_SOURCE_CAP} source links, more than an AI tool takes. Its owner can choose Update from sources in Wenlan, with Claude as the model for pages.")
 }
 
 /// Who holds a note.
@@ -318,6 +318,9 @@ pub enum SteepError {
     /// the caller can fix the text and commit again.
     #[error("{0}")]
     CitationGate(String),
+    /// The writer may only write new pages, and this one is on that subject.
+    #[error("a page on this already exists: {0}")]
+    PageExists(String),
     #[error(transparent)]
     Db(#[from] WenlanError),
 }
@@ -335,6 +338,7 @@ impl SteepError {
             SteepError::TokenGone => "steep_token_gone",
             SteepError::Invalid(_) => "steep_invalid",
             SteepError::CitationGate(_) => "steep_citations",
+            SteepError::PageExists(_) => "steep_page_exists",
         })
     }
 }
@@ -382,6 +386,10 @@ pub struct SteepCommit {
     /// For `judged`: what the answers settled.
     pub judged: Option<String>,
     pub replayed: bool,
+    /// Changes of a rewrite that did not land because the sentence is the
+    /// person's: the page keeps it. Empty on a replay, whose receipt was
+    /// stored before the sentences were settled.
+    pub edits_not_applied: Vec<wenlan_types::responses::EditNotApplied>,
 }
 
 /// One page of the work list, the full count in scope, and the cursor to the
@@ -625,6 +633,8 @@ pub async fn list_work(
             blocked_reason: page
                 .refresh_blocked_reason
                 .clone()
+                // It waits for the caller, so nothing is in the way.
+                .filter(|reason| reason != crate::contradiction_fix::WAITS_FOR_AI_TOOL)
                 .or_else(|| over_cap.then(source_limit_note))
                 .or_else(|| shared_with_others.then(|| OTHERS_READ_THE_PAGE.into())),
             leased_by: db
@@ -1419,6 +1429,7 @@ fn replayed(stored: &str) -> Result<SteepCommit, WenlanError> {
         citations: None,
         judged: None,
         replayed: true,
+        edits_not_applied: result.edits_not_applied,
     })
 }
 
@@ -1620,6 +1631,7 @@ pub async fn commit(
                 citations: None,
                 judged: None,
                 replayed: false,
+                edits_not_applied: Vec::new(),
             });
         }
         STEEP_ACTION_REWRITE | STEEP_ACTION_STILL_ACCURATE | STEEP_ACTION_JUDGE => {}
@@ -1736,6 +1748,7 @@ pub async fn commit(
             citations: None,
             judged: Some(judged?),
             replayed: false,
+            edits_not_applied: Vec::new(),
         });
     }
     let code_rows = if is_code_work(&snapshot.stale_reason) {
@@ -1765,6 +1778,7 @@ pub async fn commit(
             citations: None,
             judged: None,
             replayed: false,
+            edits_not_applied: Vec::new(),
         });
     }
     if action == STEEP_ACTION_STILL_ACCURATE && basis_work {
@@ -1794,6 +1808,7 @@ pub async fn commit(
             citations: None,
             judged: None,
             replayed: false,
+            edits_not_applied: Vec::new(),
         });
     }
     if action == STEEP_ACTION_STILL_ACCURATE {
@@ -1843,6 +1858,7 @@ pub async fn commit(
             citations: None,
             judged: None,
             replayed: false,
+            edits_not_applied: Vec::new(),
         });
     }
 
@@ -2017,6 +2033,7 @@ pub async fn commit(
         citations: stats.cited_any().then_some(citation_summary),
         judged: None,
         replayed: false,
+        edits_not_applied: result.edits_not_applied,
     })
 }
 

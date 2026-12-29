@@ -67,6 +67,7 @@ mod key_shares;
 mod new_tool_skills;
 mod personal_files;
 pub(crate) mod personal_rules;
+pub(crate) use personal_rules::library::library_tick;
 mod personal_settings;
 mod read_when_needed;
 #[cfg(test)]
@@ -8869,7 +8870,7 @@ impl Setup {
         let rules = personal_target(target)
             .context("unknown personal rule target")?
             .rules;
-        let rendered = self.render_tree(session, rules.renderer, &["rules"], |input| {
+        let rendered = self.render_tree(session, &[rules.renderer], &["rules"], |input| {
             write_root_rule(input, source)
         })?;
         personal_rule_destination(rules, rendered)
@@ -8881,7 +8882,18 @@ impl Setup {
         renderer: &str,
         skills: &SkillPackages,
     ) -> Result<SkillFiles> {
-        self.render_tree(session, renderer, &["skills"], |input| {
+        self.render_skills_for(session, &[renderer], skills)
+    }
+
+    /// One renderer run for several tools: each tool's files are the same as
+    /// from a run of its own, in that tool's own folder of the output.
+    pub(crate) fn render_skills_for(
+        &self,
+        session: &RenderSession<'_>,
+        renderers: &[&str],
+        skills: &SkillPackages,
+    ) -> Result<SkillFiles> {
+        self.render_tree(session, renderers, &["skills"], |input| {
             for (name, files) in skills {
                 write_skill_files(input, name, files)?;
             }
@@ -8901,7 +8913,7 @@ impl Setup {
     fn render_tree(
         &self,
         session: &RenderSession<'_>,
-        target: &str,
+        targets: &[&str],
         features: &[&str],
         stage_input: impl FnOnce(&Path) -> Result<()>,
     ) -> Result<BTreeMap<PathBuf, Vec<u8>>> {
@@ -8918,7 +8930,10 @@ impl Setup {
             &[input],
             &output,
             true,
-            &[target.into()],
+            &targets
+                .iter()
+                .map(|target| (*target).into())
+                .collect::<Vec<_>>(),
             features,
         )?;
         let mut rendered = BTreeMap::new();
@@ -15866,6 +15881,52 @@ mod tests {
         assert_eq!(f.text(CODEX).matches(REPLY).count(), 1);
     }
 
+    /// A tool holds a shared rule and its own copy of it, and the shared one
+    /// is reworded for every tool from another tool's file: the own copy
+    /// stays, and later rule changes and leaving Wenlan still work.
+    #[test]
+    fn ux_skill_56_rewording_a_shared_rule_a_tool_also_keeps_blocks_nothing() {
+        const RULE: &str = "- Always write tests by hand.\n";
+        let f = Fixture::new();
+        f.adopt_from_plan();
+        let share = |path: &str, text: String| {
+            f.write(path, &text);
+            let card = pullback_file(&f.sync_with(""), path);
+            review_file(&f, &card, PullbackAction::AllTools, None).unwrap();
+            let synced = f.sync_with("");
+            assert!(synced.blocked.is_empty(), "{synced:?}");
+        };
+        share(CODEX, format!("{}{RULE}", f.text(CODEX)));
+        {
+            let _lock = f.setup.lock().unwrap();
+            let mut manifest = f.setup.load().unwrap().unwrap();
+            let shared = manifest.master.shared.clone();
+            let overlay = manifest.master.overlays.get_mut("codexcli").unwrap();
+            overlay.push_str(RULE);
+            let keys = crate::rulesync_layers::repeated_shared_rule_keys(
+                overlay,
+                &shared,
+                &crate::rulesync_layers::RepeatOwner::tool("codexcli"),
+            );
+            manifest
+                .kept_shared_duplicates
+                .insert("codexcli".into(), keys);
+            f.setup.save(&manifest).unwrap();
+        }
+        f.sync_with("");
+        assert_eq!(f.text(CODEX).matches(RULE).count(), 2, "{}", f.text(CODEX));
+        share(
+            CLAUDE,
+            f.text(CLAUDE)
+                .replace(RULE, "- Always write tests first.\n"),
+        );
+        assert_eq!(f.text(CODEX).matches(RULE).count(), 1, "{}", f.text(CODEX));
+        share(CLAUDE, format!("{}- A later rule.\n", f.text(CLAUDE)));
+        assert!(f.text(CODEX).contains("- A later rule."));
+        let restored = f.setup.restore().unwrap();
+        assert!(restored.blocked.is_empty(), "{restored:?}");
+    }
+
     /// A copy of a shared line planted under the tool's own heading on a
     /// fresh setup goes on the first sync, and on the first background
     /// delivery: the repeat check runs in the pass that takes the tool's new
@@ -16081,6 +16142,79 @@ mod tests {
         f.adopt_from_plan();
         for line in ["Rewritten in Codex.", "Only for Codex."] {
             assert_eq!(f.text(CODEX).matches(line).count(), 1, "{}", f.text(CODEX));
+        }
+    }
+
+    /// UX-SKILL-10: the person adds a rule in one tool's file, rewords
+    /// or deletes it there and answers "Use in all tools". Every later shared rule still
+    /// goes through, also on a setup an older version left stuck.
+    #[test]
+    fn ux_skill_10_a_reworded_rule_used_in_all_tools_does_not_block_later_rules() {
+        const ADDED: &str = "- Always write tests by hand.\n";
+        const REWORDED: &str = "- Always write tests first, by hand.\n";
+        const INDENTED: &str = "  - Always write tests by hand.\n";
+        let has_added = |text: &str| text.lines().any(|line| line == ADDED.trim_end());
+        for (stuck, edited_in, added_as_card, edit) in [
+            (false, CODEX, true, REWORDED),
+            (true, CODEX, true, REWORDED),
+            (false, CLAUDE, false, REWORDED),
+            (false, CODEX, false, ""),
+            (true, CODEX, true, ""),
+            // Only its indent changed.
+            (false, CODEX, true, INDENTED),
+            (true, CODEX, true, INDENTED),
+        ] {
+            let f = Fixture::new();
+            f.adopt_from_plan();
+            f.write(CODEX, &format!("{}{ADDED}", f.text(CODEX)));
+            let added = f.sync_with("");
+            if added_as_card {
+                let card = pullback_file(&added, CODEX);
+                review_file(&f, &card, PullbackAction::AllTools, None).unwrap();
+            } else {
+                f.setup
+                    .share_added_rule_lines_with(|root, manifest| f.sync_review(root, manifest))
+                    .unwrap();
+            }
+            f.sync_with("");
+            assert!(f.text(CLAUDE).contains(ADDED));
+            let old = f.setup.load().unwrap().unwrap().authored_rules;
+            assert!(!old.is_empty());
+
+            f.write(edited_in, &f.text(edited_in).replace(ADDED, edit));
+            let card = pullback_file(&f.sync_with(""), edited_in);
+            review_file(&f, &card, PullbackAction::AllTools, None).unwrap();
+            f.sync_with("");
+            for path in [CODEX, CLAUDE] {
+                assert!(f.text(path).contains(edit), "{}", f.text(path));
+                assert!(!has_added(&f.text(path)), "{}", f.text(path));
+            }
+            if stuck {
+                let mut manifest = f.setup.load().unwrap().unwrap();
+                let path = PathBuf::from(CODEX);
+                let mut now = serde_json::to_value(&manifest.authored_rules[&path]).unwrap();
+                let left = serde_json::to_value(&old[&path]).unwrap();
+                let lines = now["lines"].as_array_mut().unwrap();
+                lines.splice(0..0, left["lines"].as_array().unwrap().iter().cloned());
+                let record = serde_json::from_value(now).unwrap();
+                manifest.authored_rules.insert(path, record);
+                f.setup.save(&manifest).unwrap();
+            }
+
+            // A later shared rule, added in the same tool's file.
+            f.write(CODEX, &format!("{}- A later rule.\n", f.text(CODEX)));
+            let card = pullback_file(&f.sync_with(""), CODEX);
+            let later = review_file(&f, &card, PullbackAction::AllTools, None).unwrap();
+            assert!(later.blocked.is_empty(), "{later:?}");
+            f.sync_with("");
+            assert!(f.text(CLAUDE).contains("- A later rule."));
+
+            // Taking Wenlan out goes through too, without the old wording.
+            let restored = f.setup.restore().unwrap();
+            assert!(restored.blocked.is_empty(), "{restored:?}");
+            let after = f.text(CODEX);
+            assert!(!has_added(&after), "{after}");
+            assert!(after.contains("- A later rule."), "{after}");
         }
     }
 
@@ -20933,6 +21067,42 @@ mod tests {
             );
             assert!(!content.contains(&layers[0].markdown), "{path}: {content}");
         }
+    }
+
+    /// The pinned renderer gives each tool the same files in one run for all
+    /// tools as in a run of its own.
+    #[test]
+    #[ignore = "requires WENLAN_TEST_RULESYNC_BINARY pointing to the pinned renderer"]
+    fn one_run_for_all_tools_equals_a_run_per_tool_with_the_pinned_renderer() {
+        let binary = PathBuf::from(std::env::var_os("WENLAN_TEST_RULESYNC_BINARY").unwrap());
+        let home = tempfile::tempdir().unwrap();
+        let setup = Setup {
+            home: home.path().join("home"),
+            data: home.path().join("data"),
+            binary,
+        };
+        let session = RenderSession::new(&setup.binary);
+        let text = "---\nname: demo\ndescription: \"A: b\"\nclaudecode:\n  model: opus\ncursor:\n  metadata:\n    a: b\n---\n\n# Demo\n\n- one\n";
+        let files: SkillFiles = [
+            (PathBuf::from("SKILL.md"), text.as_bytes().to_vec()),
+            (PathBuf::from("scripts/run.sh"), b"echo 1\n".to_vec()),
+        ]
+        .into();
+        let skills: SkillPackages = [("demo".to_owned(), files)].into();
+        let renderers = crate::rulesync_registry::all_renderers();
+        let together = setup
+            .render_skills_for(&session, &renderers, &skills)
+            .unwrap();
+        let mut apart = SkillFiles::new();
+        for renderer in renderers {
+            let own = setup.render_skills(&session, renderer, &skills).unwrap();
+            assert!(!own.is_empty(), "{renderer}");
+            for path in own.keys() {
+                assert!(!apart.contains_key(path), "{renderer} shares {path:?}");
+            }
+            apart.extend(own);
+        }
+        assert_eq!(together, apart);
     }
 
     /// The same check through the pinned renderer and the production render

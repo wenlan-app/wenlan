@@ -58,10 +58,13 @@ pub const LINK_TARGETS_NOTE: &str = "Where the note talks about one of the pages
 link_targets, link it once as [[Title]], with the title exactly as given. Link no other \
 titles.";
 
-/// Added to the note when a page on the subject already exists.
-pub const EXISTING_PAGE_NOTE: &str = "A page on this subject already exists: existing_page. \
-Do not write a second page. Commit with action \"attach\" and the token: the sources go \
-into that page, which then waits to be rewritten with all its sources.";
+/// Added to the note when a page of that name already exists.
+pub const EXISTING_PAGE_NOTE: &str = "A page of this name already exists: existing_page. \
+It was found by its name alone, so read it with read_page first. If every source is about \
+its subject, do not write a second page: commit with action \"attach\" and the token, and \
+the sources go into that page, which then waits to be brought up to date with them. If only \
+some are, release the token and claim the two groups apart. If none is, write them a page of \
+their own under a title that says how it differs.";
 
 const NEXT_LIST: &str =
     "Call steep with action \"claim_new\" for one coherent group of related item_ids.";
@@ -69,7 +72,10 @@ const NEXT_ORGANIZE_TASKS: &str = "Call steep with action \"organize_tasks\" and
 const NEXT_LINKS: &str =
     "Call steep with action \"links\" and this token immediately before writing.";
 const NEXT_GROUP: &str =
-    "Call steep with action \"new\", claim the next coherent group with action \"claim_new\", and repeat.";
+    "Finish your other claimed groups, one at a time. Call steep with action \"new\" only if you have no list.";
+
+const NEXT_TOOK_SOURCES: &str =
+    "This page took the sources, not a new text. Finish your other groups first. Then, unless you were told to refresh no pages or to work without helpers, call steep with action \"claim\" and this page_id and rewrite it; no new list is needed.";
 
 #[derive(Debug, Deserialize)]
 pub struct SteepNewListQuery {
@@ -282,7 +288,7 @@ pub async fn handle_steep_new_links(
         .await
         .map_err(steep_error)?;
     links.next_step = if links.existing_page.is_some() {
-        "Call steep with action \"attach\" and this token; do not write a duplicate page."
+        "That page was found by its name alone, so read it with read_page first. If every source is about its subject, call steep with action \"attach\" and this token; do not write a duplicate page. If none is, write them a page of their own under a title that says how it differs. If only some are, release the token and claim the two groups apart."
     } else {
         "Write one cited page, using relevant link_targets once, then call steep with action \"write\", this token, title, and content."
     }
@@ -434,6 +440,10 @@ async fn handle_steep_new_commit_inner(
     } else {
         Vec::new()
     };
+    let next_step = match done.outcome {
+        "attached" | "merged" => NEXT_TOOK_SOURCES,
+        _ => NEXT_GROUP,
+    };
     Ok(Json(SteepNewCommitResponse {
         outcome: done.outcome.to_string(),
         page_id: done.page_id,
@@ -441,6 +451,6 @@ async fn handle_steep_new_commit_inner(
         citations: done.citations,
         warnings,
         link_targets: done.link_targets,
-        next_step: NEXT_GROUP.to_string(),
+        next_step: next_step.to_string(),
     }))
 }
