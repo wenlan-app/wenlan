@@ -2492,6 +2492,66 @@ fn write_version_script(path: &Path, version: &str) {
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("chmod");
 }
 
+/// `install.sh` tells people to run `wenlan setup`, so that alone must leave
+/// Wenlan running. One turned off on purpose stays off.
+#[cfg(target_os = "linux")]
+#[test]
+fn ux_cli_6_setup_starts_wenlan_unless_it_was_turned_off() {
+    use std::os::unix::fs::PermissionsExt;
+    let runtime = IsolatedRuntime::new();
+    let bin = runtime.fake_bin.path();
+    fs::copy(assert_cmd::cargo::cargo_bin("wenlan"), bin.join("wenlan")).expect("copy wenlan");
+    for (name, script) in [
+        ("systemctl", "#!/bin/sh\nexit 1\n"),
+        ("wenlan-server", "#!/bin/sh\necho started\nexit 3\n"),
+    ] {
+        let path = bin.join(name);
+        fs::write(&path, script).expect("write script");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("chmod script");
+    }
+    // The person's own data folder, in the test's home: a run on another one
+    // starts nothing by itself. Named outright, because a build for tests has
+    // another default.
+    let share = runtime.home.path().join(".local/share");
+    let root = share.join("wenlan");
+    let output = root.join("logs/wenlan-server.out.log");
+    let address = {
+        let free = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        free.local_addr().expect("address").to_string()
+    };
+    let setup = |args: &[&str]| {
+        let _ = fs::remove_file(&output);
+        let mut command = in_isolated_runtime(Command::new(bin.join("wenlan")), &runtime);
+        command
+            .env("PATH", bin)
+            .env("XDG_DATA_HOME", &share)
+            .env("WENLAN_BIND_ADDR", &address)
+            .env("WENLAN_HOST", format!("http://{address}"))
+            .env("WENLAN_DATA_DIR", &root)
+            .env_remove("WENLAN_NO_AUTOSTART")
+            .args(args)
+            .assert()
+            .success()
+    };
+
+    for args in [&["setup", "--basic"][..], &["setup", "--finish"]] {
+        setup(args)
+            .stdout(predicate::str::contains("Starting Wenlan"))
+            .stdout(predicate::str::contains("Wenlan did not start."))
+            .stdout(predicate::str::contains("Run `wenlan start` to try again."));
+        assert!(output.exists(), "{args:?} did not start Wenlan");
+    }
+
+    setup(&["setup", "--basic", "--config-only"]);
+    assert!(!output.exists(), "--config-only started Wenlan");
+
+    fs::write(root.join("autostart.off"), "").expect("turn Wenlan off");
+    setup(&["setup", "--basic"]).stdout(predicate::str::contains(
+        "Wenlan is stopped (`wenlan stop`). `wenlan open` turns it back on.",
+    ));
+    assert!(!output.exists(), "setup started a Wenlan turned off");
+}
+
 /// With no systemd user session `wenlan start` starts the daemon itself: it
 /// registers no unit, and it says where the output is when the daemon stops.
 #[cfg(target_os = "linux")]
