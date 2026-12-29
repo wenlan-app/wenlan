@@ -15,6 +15,13 @@ approval rule.
 
 ## Choose only the work this request needs
 
+Every tool you load and every page you open stays in the conversation and is
+paid for again on each reply. If your tool loads tool descriptions on
+request, load `steep` first, and any other tool only when a step calls for it.
+Read references together in one reply. Make all `claim_new` calls together in
+a later one, then finish those claims one at a time, so that each write can link the pages written
+before it. Claim pages to refresh one at a time.
+
 For an explicit reorganization goal with no named Space, skip the project
 resolver and search across accessible Spaces within the reshape reference's bounds.
 For ordinary catch-up, new material, or source refresh, resolve the Space once
@@ -41,7 +48,10 @@ work. If all are zero, report no queued work. An explicit
 reorganization goal still loads `reshape-knowledge.md` and runs even when
 all counts are zero. An explicit one-page rebuild loads `rebuild-pages.md`;
 don't substitute a global pass. Pass the worklist into the chosen references
-instead of listing it again.
+instead of listing it again. For catch-up, read both maintenance references
+you chose in one reply, and with `new_total > 0` also call
+`steep(action="new", limit=110, space=...)` in it: that is the one `new` call
+`new-material.md` asks for.
 
 - New or imported material needs pages or to be connected to existing
   knowledge: read [new-material.md](steep/new-material.md).
@@ -90,7 +100,9 @@ steep commit and write.
 When making a memory capture or calling `write_page` from reshape, pass that
 same `session` value there too.
 
-Read back material changes before reporting them. Separate **applied**,
+The answer to a `steep` write, attach or commit says what was saved (`outcome`,
+`citations`, `warnings`): report that, and don't open the page again to check.
+Read back other material changes before reporting them. Separate **applied**,
 **pending**, **blocked**, and **unchecked** work; don't describe a proposal or
 plan as completed. Skip unchanged work on reruns. Reply in the user's language;
 call the workflow “steep” in English and “沉澱” in Chinese.
