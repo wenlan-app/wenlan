@@ -48,7 +48,10 @@ pub struct NamedFile {
     pub card: String,
     pub in_text: bool,
     pub path: String,
+    /// Only a card's line drops the material for every page; the text's own
+    /// words stay in `said`.
     pub dropped: Option<PageFileDropped>,
+    pub said: Option<String>,
 }
 
 /// Another page that names originals, to compare another page's originals with.
@@ -138,6 +141,104 @@ fn dropped_line(line: &str) -> Option<DroppedLine> {
     })
 }
 
+/// Longest thing a page can say about a file that is passed on.
+const SAID_CHARS: usize = 300;
+
+/// What a page says came of a file, when `text` starts with it: `Picked` or
+/// `Dropped`, alone, with `for ...`, or with a reason after a colon. With nothing
+/// after its colon it is a label for what comes next.
+fn decision(text: &str) -> Option<String> {
+    const ENDS: &[char] = &['.', '。', ',', '，', ';', ' '];
+    let start = text.trim_start_matches(|c: char| !c.is_alphanumeric());
+    let before = &text[..text.len() - start.len()];
+    let mut line = start.trim().trim_end_matches(ENDS);
+    if before.contains(['(', '（']) {
+        line = line.trim_end_matches([')', '）']).trim_end_matches(ENDS);
+    }
+    if line.ends_with(COLONS) {
+        return None;
+    }
+    let picked = || {
+        let rest = ["Picked", "选用", "選用", "选了", "選了"]
+            .iter()
+            .find_map(|word| {
+                line.get(..word.len())
+                    .filter(|start| start.eq_ignore_ascii_case(word))
+                    .map(|_| &line[word.len()..])
+            })?;
+        let head = rest.split_once(COLONS).map_or(rest, |(head, _)| head);
+        (head.trim().is_empty() || head.starts_with(" for ")).then_some(())
+    };
+    (dropped_line(line).is_some() || picked().is_some())
+        .then(|| line.chars().take(SAID_CHARS).collect())
+}
+
+/// Reads what the text says about the files it names: the words after a path, up
+/// to the end of its list item, table row or paragraph. `a`, `b` side by side
+/// share them.
+#[derive(Default)]
+struct Said {
+    /// The files the words are about, by their place in the list.
+    about: Vec<usize>,
+    words: String,
+    /// The line of the last path has ended.
+    ended: bool,
+    /// What the list items around this one are about.
+    around: Vec<Vec<usize>>,
+}
+
+impl Said {
+    fn line_ends(&mut self, files: &mut [NamedFile]) {
+        if let Some(said) = decision(&self.words) {
+            for at in &self.about {
+                files[*at].said.get_or_insert_with(|| said.clone());
+            }
+        }
+        self.words.clear();
+        self.ended = true;
+    }
+
+    /// `Dropped for` waits for the name of what was picked instead.
+    fn wants_a_name(&self) -> bool {
+        let words = self
+            .words
+            .trim_start_matches(|c: char| !c.is_alphanumeric());
+        !self.about.is_empty()
+            && words.trim_end().ends_with(" for")
+            && decision(&format!("{words} it")).is_some()
+    }
+
+    fn names(&mut self, at: usize, files: &mut [NamedFile]) {
+        let apart = self.ended || self.words.chars().any(char::is_alphanumeric);
+        // "Kept `a`, dropped `b`": these words lead to this file, not from the last.
+        if self.words.trim_end().ends_with(char::is_alphanumeric) {
+            self.words.clear();
+        }
+        self.line_ends(files);
+        if apart {
+            self.about.clear();
+        }
+        self.about.push(at);
+        self.ended = false;
+    }
+
+    fn item_starts(&mut self, files: &mut [NamedFile]) {
+        self.line_ends(files);
+        self.around.push(self.about.clone());
+    }
+
+    /// The items under a file's own go on about that file.
+    fn item_ends(&mut self, files: &mut [NamedFile]) {
+        self.line_ends(files);
+        self.about = self.around.pop().unwrap_or_default();
+    }
+
+    fn block_ends(&mut self, files: &mut [NamedFile]) {
+        self.line_ends(files);
+        self.about.clear();
+    }
+}
+
 impl DroppedLine {
     /// The card picked instead goes by the name it has on its page, which may
     /// hold a colon of its own.
@@ -175,6 +276,8 @@ pub fn named_files(content: &str) -> Vec<NamedFile> {
     }
     let mut files: Vec<NamedFile> = Vec::new();
     let mut in_text: Vec<NamedFile> = Vec::new();
+    let mut said = Said::default();
+    let mut in_code = false;
     let mut quotes = 0usize;
     // The title of the card being read; empty until its first line is known.
     let mut card: Option<String> = None;
@@ -182,9 +285,32 @@ pub fn named_files(content: &str) -> Vec<NamedFile> {
     // The card's current line, its `Dropped` line, and that of every file.
     let mut line = String::new();
     let mut dropped: Option<DroppedLine> = None;
-    let mut lines: Vec<Option<DroppedLine>> = Vec::new();
+    let mut card_said: Option<String> = None;
+    let mut lines: Vec<(Option<DroppedLine>, Option<String>)> = Vec::new();
     let mut titles: Vec<String> = Vec::new();
     for event in TextMergeStream::new(Parser::new_ext(content, Options::ENABLE_TABLES)) {
+        if card.is_none() {
+            match &event {
+                Event::Start(Tag::CodeBlock(_)) => in_code = true,
+                Event::End(TagEnd::CodeBlock) => in_code = false,
+                Event::Text(text) if !in_code => said.words.push_str(text),
+                Event::InlineHtml(tag) if tag.starts_with("<br") => said.line_ends(&mut in_text),
+                Event::Start(Tag::Item) => said.item_starts(&mut in_text),
+                Event::End(TagEnd::Item) => said.item_ends(&mut in_text),
+                Event::End(TagEnd::Paragraph) if said.around.is_empty() => {
+                    said.block_ends(&mut in_text);
+                }
+                Event::End(TagEnd::TableRow | TagEnd::TableHead | TagEnd::Heading(_)) => {
+                    said.block_ends(&mut in_text);
+                }
+                Event::SoftBreak
+                | Event::HardBreak
+                | Event::End(TagEnd::Paragraph | TagEnd::TableCell) => {
+                    said.line_ends(&mut in_text);
+                }
+                _ => {}
+            }
+        }
         match event {
             Event::Start(Tag::BlockQuote(_)) => {
                 quotes += 1;
@@ -194,7 +320,7 @@ pub fn named_files(content: &str) -> Vec<NamedFile> {
                 quotes = quotes.saturating_sub(1);
                 if quotes == 0 {
                     titles.extend(card.take().map(|title| title.trim().to_owned()));
-                    lines.resize(files.len(), dropped.take());
+                    lines.resize(files.len(), (dropped.take(), card_said.take()));
                 }
             }
             Event::Text(text) if first_line => {
@@ -215,6 +341,7 @@ pub fn named_files(content: &str) -> Vec<NamedFile> {
             Event::SoftBreak | Event::HardBreak | Event::End(TagEnd::Paragraph | TagEnd::Item) => {
                 first_line = false;
                 dropped = dropped.or_else(|| dropped_line(&line));
+                card_said = card_said.or_else(|| decision(&line));
                 line.clear();
             }
             // A cell is no line of its own: "Dropped" may be a column's name.
@@ -231,18 +358,27 @@ pub fn named_files(content: &str) -> Vec<NamedFile> {
                             in_text: false,
                             path: path.to_owned(),
                             dropped: None,
+                            said: None,
                         });
                     }
                 } else {
                     first_line = false;
                     let path = code.trim();
+                    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+                    let instead = said.wants_a_name();
+                    if instead || !is_followed_anywhere(path) {
+                        said.words.push_str(name);
+                    }
                     if is_followed_anywhere(path) {
-                        let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+                        if !instead {
+                            said.names(in_text.len(), &mut in_text);
+                        }
                         in_text.push(NamedFile {
                             card: name.to_owned(),
                             in_text: true,
                             path: path.to_owned(),
                             dropped: None,
+                            said: None,
                         });
                     }
                 }
@@ -250,12 +386,14 @@ pub fn named_files(content: &str) -> Vec<NamedFile> {
             _ => {}
         }
     }
-    for (file, line) in files.iter_mut().zip(lines) {
+    for (file, (line, words)) in files.iter_mut().zip(lines) {
         file.dropped = line.map(|line| line.among(&titles));
+        file.said = words;
     }
     for file in in_text {
-        if !files.iter().any(|named| named.path == file.path) {
-            files.push(file);
+        match files.iter_mut().find(|named| named.path == file.path) {
+            Some(named) => named.said = named.said.take().or(file.said),
+            None => files.push(file),
         }
     }
     files
@@ -307,6 +445,7 @@ pub fn compare_with_pages(files: &mut [PageFile], others: &[CardPage]) {
             page_id: page.id.clone(),
             title: page.title.clone(),
             card: theirs.card.clone(),
+            said: theirs.said.clone(),
         };
         for (file, mine) in files.iter_mut().zip(&own) {
             // Their card for this very file, else for the nearest folder it is in.
@@ -444,6 +583,7 @@ impl Seen {
 struct Look {
     state: PageFileState,
     changed_files: Vec<String>,
+    new_files: Vec<String>,
     /// How many files of a very big folder are past those that are followed.
     not_checked: usize,
     /// What to remember instead of what was remembered.
@@ -455,6 +595,7 @@ impl Look {
         Self {
             state,
             changed_files: Vec::new(),
+            new_files: Vec::new(),
             not_checked: 0,
             remember: None,
         }
@@ -525,6 +666,17 @@ fn look(path: &str, before: Option<&Seen>) -> Look {
         ) => {
             let is_now: HashMap<&(String, u64), i64> =
                 is.iter().zip(is_dates.iter().copied()).collect();
+            let known: HashSet<&String> = then.iter().map(|(name, _)| name).collect();
+            // Of a very big folder only the first files were remembered.
+            let new_files = if then.len() < FOLDER_ENTRIES {
+                is.iter()
+                    .map(|(name, _)| name)
+                    .filter(|name| !known.contains(name))
+                    .cloned()
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let changed: Vec<String> = then
                 .iter()
                 .enumerate()
@@ -537,7 +689,6 @@ fn look(path: &str, before: Option<&Seen>) -> Look {
             let not_checked = if is.len() <= FOLDER_ENTRIES {
                 0
             } else {
-                let known: HashSet<&String> = then.iter().map(|(name, _)| name).collect();
                 is.iter().filter(|(name, _)| !known.contains(name)).count()
             };
             let dates_missing = then_dates.is_empty() && !then.is_empty();
@@ -552,6 +703,7 @@ fn look(path: &str, before: Option<&Seen>) -> Look {
                     PageFileState::Changed
                 },
                 changed_files: changed,
+                new_files,
                 not_checked,
             }
         }
@@ -628,6 +780,7 @@ pub async fn look_at_page_files(
             PageFileState::Unreadable
         }));
     }
+    let places: HashSet<Vec<String>> = named.iter().map(|file| steps(&file.path)).collect();
     let mut files = Vec::with_capacity(named.len());
     for ((file, (_, seen, _)), look) in named.into_iter().zip(asked).zip(looks) {
         let kind = kind_of(&file.path, look.remember.as_ref().or(seen.as_ref()));
@@ -643,14 +796,21 @@ pub async fn look_at_page_files(
         if file.in_text && never_seen {
             continue;
         }
+        let new_files = look
+            .new_files
+            .into_iter()
+            .filter(|name| !places.contains(&steps(&format!("{}/{name}", file.path))))
+            .collect();
         files.push(PageFile {
             card: file.card,
             path: file.path,
             kind,
             state: look.state,
+            new_files,
             changed_files: look.changed_files,
             also_in: Vec::new(),
             dropped: file.dropped,
+            said: file.said,
             not_checked: look.not_checked,
         });
     }
@@ -679,14 +839,26 @@ pub async fn settle_page_file(
         kind,
         state,
         changed_files: Vec::new(),
+        new_files: Vec::new(),
         also_in: Vec::new(),
         dropped: file.dropped.clone(),
+        said: file.said.clone(),
         not_checked: 0,
     };
     if action == PageFileAction::Stop {
         db.stop_page_file(page_id, path).await?;
         return Ok(answer(kind_of(path, None), PageFileState::Stopped));
     }
+    // What came into a folder is accepted with it, so the answer names it.
+    let rows = db.page_file_rows(page_id).await?;
+    let seen = rows.get(path).and_then(|row| row.seen.as_ref());
+    let new_files = if matches!(seen, Some(Seen::Folder { .. })) {
+        let files = look_at_page_files(db, page_id, content).await?;
+        let mine = files.into_iter().find(|file| file.path == path);
+        mine.map(|file| file.new_files).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     let asked = path.to_owned();
     let look = off_thread(LOOK_TIMEOUT, move || look(&asked, None)).await;
     let not_checked = look.as_ref().map_or(0, |look| look.not_checked);
@@ -694,6 +866,7 @@ pub async fn settle_page_file(
         Some(now) => {
             db.settle_page_file_as(page_id, path, &now).await?;
             Ok(PageFile {
+                new_files,
                 not_checked,
                 ..answer(kind_of(path, Some(&now)), PageFileState::Ok)
             })
