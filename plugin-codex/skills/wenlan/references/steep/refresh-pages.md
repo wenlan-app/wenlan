@@ -64,8 +64,11 @@ what they say; a locked one gets `plan="review_card"`.
 
 Commit with `steep(action="commit", token=..., content=..., left_out=[...])`.
 `left_out` names each sentence you take off the page or replace with a new one,
-as the page has it, and `why`: `no_longer_true`, `said_elsewhere`, `repeated` or
-`source_gone`. A sentence that stays with a word changed isn't one of them.
+as the page has it, `why`, and a `quote` that shows it, copied word for word:
+`no_longer_true` with the source's words that say otherwise, `said_elsewhere` or
+`repeated` with the page's sentence that says it, or `source_gone` without one.
+A sentence no source mentions stays: silence isn't "no longer true". One that
+stays with a word changed isn't left out.
 A refusal for citations, and one for sentences left out unsaid, may each be
 fixed and retried once with the same token; otherwise release it. On a version
 conflict, reclaim once and redo the judgment. A `review_card` result means the

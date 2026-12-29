@@ -1707,6 +1707,11 @@ pub struct SteepLeftOutParam {
     pub sentence: String,
     #[schemars(description = "no_longer_true | said_elsewhere | repeated | source_gone.")]
     pub why: String,
+    #[schemars(
+        description = "Copied: the source's words that say otherwise, or the page's sentence that says it."
+    )]
+    #[serde(default)]
+    pub quote: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -6744,6 +6749,7 @@ impl WenlanMcpServer {
                                 .map(|one| wenlan_types::steep::SteepLeftOut {
                                     sentence: one.sentence,
                                     why: one.why,
+                                    quote: one.quote,
                                 })
                                 .collect(),
                         },

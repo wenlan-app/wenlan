@@ -218,6 +218,10 @@ pub struct SteepLeftOut {
     pub sentence: String,
     /// One of [`STEEP_LEFT_OUT_REASONS`].
     pub why: String,
+    /// What shows it, copied word for word: the words of a source that say
+    /// otherwise, or the sentence of the page that says the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quote: Option<String>,
 }
 
 /// `POST /api/steep/commit`.

@@ -1996,7 +1996,9 @@ async fn update_page_db_impl(
             // it off. Human edits are never blocked. Placed AFTER current page
             // load (needs old body), BEFORE early-return. NOT inside the
             // skips_hallucination_guard block: that skips page_growth/re_distill.
-            if writer.is_llm_rewrite() {
+            // An update that says why each sentence goes ([`crate::steep`])
+            // was checked for that, whatever its length.
+            if writer.is_llm_rewrite() && basis.left_out.is_empty() {
                 let threshold = merge_shrink_threshold().unwrap_or(REWRITE_MIN_KEPT);
                 if !crate::retrieval::integrity::body_shrink_ok(
                     &current.content,

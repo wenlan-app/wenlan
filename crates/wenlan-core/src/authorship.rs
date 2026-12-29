@@ -686,30 +686,30 @@ pub(crate) fn left_out(before: &str, after: &str, explained: &[&str]) -> Vec<Str
 /// The reason given for each of the `gone` sentences of `page`. One quoted
 /// exactly covers every copy of it; one quoted loosely covers the closest one,
 /// unless the quote is another sentence of the page.
-pub(crate) fn reasons_for(
+pub(crate) fn reasons_for<T: Copy>(
     gone: &[String],
-    said: &[(&str, &str)],
+    said: &[(&str, T)],
     page: &str,
-) -> Vec<Option<String>> {
+) -> Vec<Option<T>> {
     let gone: Vec<String> = gone.iter().map(|text| bare(text)).collect();
-    let quoted: Vec<(String, &str)> = said.iter().map(|(text, why)| (bare(text), *why)).collect();
+    let quoted: Vec<(String, T)> = said.iter().map(|(text, why)| (bare(text), *why)).collect();
     let on_page: HashSet<String> = bare_sentences(page).into_iter().map(|(b, _)| b).collect();
-    let mut reasons: Vec<Option<String>> = gone
+    let mut reasons: Vec<Option<T>> = gone
         .iter()
         .map(|text| {
             let (_, why) = quoted.iter().find(|(quote, _)| quote == text)?;
-            Some((*why).to_string())
+            Some(*why)
         })
         .collect();
     let open: Vec<usize> = (0..gone.len()).filter(|&i| reasons[i].is_none()).collect();
-    let loose: Vec<&(String, &str)> = quoted
+    let loose: Vec<&(String, T)> = quoted
         .iter()
         .filter(|(q, _)| !on_page.contains(q))
         .collect();
     let open_text: Vec<&str> = open.iter().map(|&i| gone[i].as_str()).collect();
     let loose_text: Vec<&str> = loose.iter().map(|(quote, _)| quote.as_str()).collect();
     for (at, quote) in closest_pairs(&open_text, &loose_text) {
-        reasons[open[at]] = Some(loose[quote].1.to_string());
+        reasons[open[at]] = Some(loose[quote].1);
     }
     reasons
 }

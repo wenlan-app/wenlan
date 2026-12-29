@@ -177,36 +177,54 @@ async fn ux_ask_8_an_update_may_not_leave_out_a_sentence() {
     // With a reason that is none, no; with one, it lands with the same token,
     // and the page's history keeps what went and why.
     let now = format!("{BODY_AB} The app writes no other files [1].");
-    let with = |why: &str| {
+    let with = |why: &str, quote: Option<&str>| {
         [SteepLeftOut {
             sentence: format!("- {aside}"),
             why: why.to_string(),
+            quote: quote.map(Into::into),
         }]
     };
-    let said = commit_saying(
-        &db,
-        &token,
-        STEEP_ACTION_REWRITE,
-        Some(&now),
-        &[],
-        &with("shorter"),
-        None,
-        None,
-    )
-    .await
-    .unwrap_err()
-    .to_string();
-    assert!(
-        said.contains("1 sentence(s) of the page are gone"),
-        "{said}"
-    );
+    for (why, quote, wrong) in [
+        ("shorter", None, "1 sentence(s) of the page are gone"),
+        ("no_longer_true", None, "quote the source's own words"),
+        // Words no source has, and a claim that it is said elsewhere on the page.
+        (
+            "no_longer_true",
+            Some("Tally deletes old invoices"),
+            "quote the source's own words",
+        ),
+        (
+            "said_elsewhere",
+            Some(aside),
+            "quote the sentence that says it",
+        ),
+        ("source_gone", None, "its source is still there"),
+    ] {
+        let said = commit_saying(
+            &db,
+            &token,
+            STEEP_ACTION_REWRITE,
+            Some(&now),
+            &[],
+            &with(why, quote),
+            None,
+            None,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(said.contains(wrong), "{why}: {said}");
+    }
     let done = commit_saying(
         &db,
         &token,
         STEEP_ACTION_REWRITE,
         Some(&now),
         &[],
-        &with("no_longer_true"),
+        &with(
+            "no_longer_true",
+            Some("**every invoice** in one SQLite file"),
+        ),
         None,
         None,
     )
@@ -221,6 +239,7 @@ async fn ux_ask_8_an_update_may_not_leave_out_a_sentence() {
         [SteepLeftOut {
             sentence: aside.to_string(),
             why: "no_longer_true".to_string(),
+            quote: Some("**every invoice** in one SQLite file".to_string()),
         }]
     );
     assert_eq!(done.outcome, "written");
@@ -872,6 +891,7 @@ async fn ux_who_2_a_two_source_page_waits_only_when_the_person_wrote_it() {
             &[SteepLeftOut {
                 sentence: "Tally stores invoices.".into(),
                 why: "said_elsewhere".into(),
+                quote: Some("Tally stores every invoice in one SQLite file".into()),
             }],
             None,
             None,
@@ -1339,4 +1359,131 @@ async fn a_note_the_user_edited_gets_a_code_card_and_leaves_the_list_until_they_
         claim(&db, "page_u", &ReadScope::Global, None).await,
         Err(SteepError::NotWaiting(_))
     ));
+}
+
+/// A memory too long for one stored part is handed over whole, and one that is
+/// still there is no reason to drop what it says.
+#[tokio::test]
+async fn ux_ask_8_a_long_source_is_read_to_its_end() {
+    let (db, _dir) = test_db().await;
+    two_source_page(&db).await;
+    memory(&db, "part_two", "A restore takes ten minutes.").await;
+    db.test_primary_session()
+        .await
+        .execute(
+            "UPDATE memories SET source_id = 'mem_b', chunk_index = 1 WHERE id = 'part_two'",
+            (),
+        )
+        .await
+        .unwrap();
+    let claimed = claim(&db, "page_t", &ReadScope::Global, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        claimed.sources[1].text,
+        format!("{SRC_B}\nA restore takes ten minutes.")
+    );
+    rewrite(&db, &claimed.token.unwrap(), BODY_AB)
+        .await
+        .unwrap();
+
+    db.set_page_stale("page_t", "source_updated").await.unwrap();
+    let token = claim(&db, "page_t", &ReadScope::Global, None)
+        .await
+        .unwrap()
+        .token
+        .unwrap();
+    let left_out = [SteepLeftOut {
+        sentence: SRC_B.into(),
+        why: "source_gone".into(),
+        quote: None,
+    }];
+    let error = commit_saying(
+        &db,
+        &token,
+        STEEP_ACTION_REWRITE,
+        Some(BODY_A),
+        &[],
+        &left_out,
+        None,
+        None,
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("its source is still there"), "{error}");
+}
+
+#[tokio::test]
+async fn ux_ask_8_the_tool_hears_that_a_source_was_forgotten_and_what_rested_on_it() {
+    let (db, _dir) = test_db().await;
+    two_source_page(&db).await;
+    let token = claim(&db, "page_t", &ReadScope::Global, None)
+        .await
+        .unwrap()
+        .token
+        .unwrap();
+    rewrite(&db, &token, BODY_AB).await.unwrap();
+    db.forget_memory("mem_b", "you", "").await.unwrap();
+
+    let claimed = claim(&db, "page_t", &ReadScope::Global, None)
+        .await
+        .unwrap();
+
+    assert_eq!(claimed.stale_reason, "source_removed");
+    assert!(
+        claimed
+            .note
+            .contains("cite only what was removed:\n- Nightly backups copy"),
+        "{}",
+        claimed.note
+    );
+    let done = rewrite(&db, &claimed.token.unwrap(), BODY_A).await.unwrap();
+    assert_eq!(done.outcome, "written");
+    // Once it was dealt with, the next change is an ordinary one.
+    let later = (chrono::Utc::now() + chrono::Duration::seconds(5)).to_rfc3339();
+    db.keep_page_outdated("page_t", &later, "source_updated")
+        .await
+        .unwrap();
+    let next = claim(&db, "page_t", &ReadScope::Global, None)
+        .await
+        .unwrap();
+    assert_eq!(next.stale_reason, "source_updated");
+}
+
+/// A page that mostly rested on a forgotten source may get much shorter; any
+/// other refusal of the write is said, and the page stays claimed.
+#[tokio::test]
+async fn ux_ask_8_a_refused_update_says_why_and_can_be_put_right() {
+    let (db, _dir) = test_db().await;
+    two_source_page(&db).await;
+    let token = claim(&db, "page_t", &ReadScope::Global, None)
+        .await
+        .unwrap()
+        .token
+        .unwrap();
+    let many = format!(
+        "{BODY_AB} Backups of the SQLite file go to iCloud Drive [2]. \
+         iCloud Drive has the nightly backups [2]. The SQLite file has nightly backups [2]. \
+         Nightly, iCloud Drive gets a copy of the SQLite file [2]."
+    );
+    rewrite(&db, &token, &many).await.unwrap();
+    db.forget_memory("mem_b", "you", "").await.unwrap();
+    let token = claim(&db, "page_t", &ReadScope::Global, None)
+        .await
+        .unwrap()
+        .token
+        .unwrap();
+
+    let twice = format!("{BODY_A} {BODY_A}\n\n{BODY_A} {BODY_A}");
+    let error = rewrite(&db, &token, &twice).await.unwrap_err();
+    assert!(matches!(error, SteepError::Invalid(_)), "{error}");
+    assert!(
+        error.to_string().contains("repeats a whole paragraph"),
+        "{error}"
+    );
+
+    assert!(BODY_A.len() * 2 < many.len());
+    let done = rewrite(&db, &token, BODY_A).await.unwrap();
+    assert_eq!(done.outcome, "written");
 }

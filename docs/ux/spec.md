@@ -479,18 +479,23 @@ Built so far for UX-ASK-8: when a memory or a decision changed, Wenlan's
 background corrects one sentence at a time or adds a passage (UX-HAND-7,
 UX-HAND-12). When an AI tool brings a page up to date with Steep, every sentence
 the page had is still there, moved or touched up, or the tool says why it goes: no
-longer true, said elsewhere, repeated, or its source is gone. One that goes unsaid
-is named and nothing is saved. The reasons are kept with the page's version, which
-can be undone; the screens do not show them yet, and an update that waits as a card
-does not keep them. When a source was removed, a
-sentence that cites only that source needs no reason. The four reasons are proposed
-by the agents, not yet confirmed by Qi-Xuan. Not covered yet: a page written again
+longer true, said elsewhere, repeated, or its source is gone. It quotes what shows
+it: the source's words that say otherwise, or the page's sentence that says the same,
+and Wenlan checks that the words are there, that no source still says the sentence,
+and that a source called gone is gone. One that goes unsaid is named and nothing is
+saved. The tool reads each source whole, and hears when one was forgotten. The
+reasons are kept with the page's version, which can be undone; the screens do not show
+them yet, and an update that waits as a card does not keep them. When a source was
+removed, a sentence that cites only that source needs no reason. The four reasons are
+proposed by the agents, not yet confirmed by Qi-Xuan. Not covered yet: a page written again
 because its code changed, a page made from files alone, a locked page (its update is
-a card), diagrams, a page an AI tool edits outside Steep, whether a given reason is
-true, and rewording a sentence the news does not
-mention, which is asked not to happen but not stopped. Tests
+a card), diagrams, a page an AI tool edits outside Steep, whether the quoted words
+really say otherwise, and rewording a sentence the news does not mention, which is
+asked not to happen but not stopped. Tests
 `ux_ask_8_an_update_may_not_leave_out_a_sentence`,
-`ux_ask_8_what_counts_as_left_out` and
+`ux_ask_8_what_counts_as_left_out`,
+`ux_ask_8_a_long_source_is_read_to_its_end`,
+`ux_ask_8_the_tool_hears_that_a_source_was_forgotten_and_what_rested_on_it` and
 `ux_ask_8_only_what_a_gone_source_said_may_go_with_it`.
 
 原文：Qi-Xuan 2026-12-29（"most of the stuff just get updated, even the things I saved. But
