@@ -5950,9 +5950,9 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
 - **UX-CLOUD-6** `shipped` A person who starts from the AI tool may not have
   Wenlan yet: a directory lists it, they press Connect, and the sign-in page is
   the first thing of ours they see. That page says Wenlan is a free app, links to
-  it, and says to connect again from the same tool afterwards.
-  Test: `relay/tests/pairing-page.test.ts`,
-  `ux_cloud_6_a_person_without_wenlan_is_told_where_to_get_it`.
+  it, and says to connect again from the same tool afterwards. Proposed by the
+  agents, not yet confirmed by Qi-Xuan.
+  Test: `relay/tests/pairing-page.test.ts` ("UX-CLOUD-6").
 
 ## From the terminal
 

@@ -75,7 +75,7 @@ test('the pending page leads with Allow in Wenlan and shows the short code as th
   }
 });
 
-test('ux_cloud_6_a_person_without_wenlan_is_told_where_to_get_it', () => {
+test('UX-CLOUD-6: a person without Wenlan is told where to get it', () => {
   for (const locale of locales) {
     const { html } = pairingDocument(pending, locale);
     const block = html.match(/<div class="get-app">[\s\S]*?<\/div>/)?.[0] ?? '';
