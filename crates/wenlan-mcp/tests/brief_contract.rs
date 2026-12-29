@@ -4,8 +4,8 @@ use rmcp::model::{CallToolResult, ContentBlock};
 use wenlan_mcp::{
     client::WenlanClient,
     tools::{
-        BriefItemStateParam, BriefMutationParam, BriefParams, TransportMode, UpdateBriefParams,
-        WenlanMcpServer,
+        BriefItemStateParam, BriefMutationParam, BriefParams, BriefSummaryParam, TransportMode,
+        UpdateBriefParams, WenlanMcpServer,
     },
 };
 use wenlan_types::{
@@ -112,7 +112,45 @@ async fn handoff_tool_posts_the_shared_write_shape() {
         .await
         .expect("handoff succeeds");
 
-    assert_eq!(result.structured_content.unwrap()["brief_version"], 1);
+    let reply = result.structured_content.unwrap();
+    assert_eq!(reply["brief_version"], 1);
+    assert!(reply.get("next_step").is_none(), "{reply}");
+}
+
+/// Another AI tool wrote the Brief first. The reply says to read it again, as
+/// its version number alone would let the old words through.
+#[tokio::test]
+async fn a_refused_brief_change_sends_the_ai_back_to_read() {
+    let mock = MockServer::start().await;
+    Mock::given(method("PATCH"))
+        .and(path("/api/brief"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "space": "wenlan",
+            "brief_version": 6,
+            "applied": [],
+            "conflicts": [{"reason": "brief_version_mismatch", "current_version": 6}],
+            "warnings": []
+        })))
+        .expect(1)
+        .mount(&mock)
+        .await;
+    let result = make_server(&mock)
+        .update_brief_impl(UpdateBriefParams {
+            space: Some("wenlan".into()),
+            operation_id: Some("brief-op".into()),
+            summary: Some(BriefSummaryParam {
+                text: "Old words.".into(),
+                expected_version: 5,
+            }),
+            mutations: Vec::new(),
+            session: None,
+        })
+        .await
+        .expect("a conflict is an answer");
+    let reply = result.structured_content.unwrap();
+    let next = reply["next_step"].as_str().unwrap_or_default();
+    assert!(next.contains("Call brief again"), "{reply}");
+    assert!(!reply.to_string().contains('6'), "{reply}");
 }
 
 #[tokio::test]

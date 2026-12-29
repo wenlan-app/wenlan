@@ -3083,33 +3083,56 @@ fn daemon_not_running_message(address: &str, verb: &str) -> String {
 /// (no protocol-level McpError) while telling the caller what happened.
 /// A refresh the daemon refused with 409 wrote nothing: the page moved past
 /// the caller's `expected_version`. Say so plainly, with the recovery steps.
-fn page_write_conflict_result(
-    page_id: &str,
-    current_version: Option<i64>,
-    sent_version: bool,
-) -> CallToolResult {
-    if !sent_version {
-        let retry = current_version
-            .map(|version| format!("expected_version {version}"))
-            .unwrap_or_else(|| "its page.version as expected_version".to_string());
-        return CallToolResult::error(vec![ContentBlock::text(format!(
-            "write_page refused, nothing was written: page {page_id} can hold \
-             writing that must not be lost, so a refresh must say which version it read. Read it with read_page \
-             and retry write_page with {retry}."
-        ))]);
-    }
-    let text = match current_version {
-        Some(version) => format!(
-            "write_page refused, nothing was written: page {page_id} moved to v{version}. \
-             Re-read it with read_page and retry write_page with expected_version {version}."
-        ),
-        None => format!(
-            "write_page refused, nothing was written: page {page_id} moved to a newer version. \
-             Re-read it with read_page and retry write_page with its page.version as \
+/// Never hand over the number to retry with: an AI tool that sent it with its
+/// old text took out what another one had just added.
+fn page_write_conflict_result(page_id: &str, sent_version: bool) -> CallToolResult {
+    let text = if !sent_version {
+        format!(
+            "write_page refused, nothing was written: page {page_id} can hold writing that must \
+             not be lost, so a refresh must say which version it read. Call read_page first and \
+             make your change in the text it returns, then send that reply's page.version as \
              expected_version."
-        ),
+        )
+    } else {
+        format!(
+            "write_page refused, nothing was written: page {page_id} changed after you read it, \
+             so your text misses what was written since. Call read_page again and make your \
+             change in the text it returns, then send that reply's page.version as \
+             expected_version."
+        )
     };
     CallToolResult::error(vec![ContentBlock::text(text)])
+}
+
+/// What a Brief write says when part of it was refused.
+const BRIEF_CHANGED_SINCE: &str = "What `conflicts` lists was not saved: the Brief changed after \
+    you read it. Call brief again, put your change into the words it shows now, and send that. An \
+    item it no longer shows is done or was never there: leave that change out.";
+
+/// Take the current version numbers out of a refused Brief write: one of them
+/// sent back with the old words takes out what another AI tool just wrote.
+fn forget_the_versions(receipt: &mut serde_json::Value) {
+    let mut summary_refused = false;
+    for conflict in receipt["conflicts"].as_array_mut().into_iter().flatten() {
+        summary_refused |= conflict["reason"] == "brief_version_mismatch";
+        if let Some(conflict) = conflict.as_object_mut() {
+            conflict.remove("current_version");
+        }
+    }
+    if let Some(receipt) = receipt.as_object_mut().filter(|_| summary_refused) {
+        receipt.remove("brief_version");
+    }
+}
+
+/// A refresh refused with 409 although the page is still at the version the
+/// caller read: reading it again would not help.
+fn page_write_run_refused_result(page_id: &str) -> CallToolResult {
+    CallToolResult::error(vec![ContentBlock::text(format!(
+        "write_page refused, nothing was written: page {page_id} did not change since you read \
+         it, so reading it again will not help. If this write belongs to an organizing run, that \
+         run ended, changed or waits for the person, or a page listed in `basis` is archived, \
+         deleted or in another Space; otherwise tell the person it was refused."
+    ))])
 }
 
 /// A `page_basis` call the daemon refused, in words that say what to do next.
@@ -6306,6 +6329,7 @@ impl WenlanMcpServer {
                 let sent_version = params.expected_version.is_some();
                 let params_expected = params.expected_version;
                 let sent_basis = !params.basis.is_empty();
+                let for_a_run = params.organize_run_id.is_some();
                 let sent_person_asked = params.person_asked.is_some();
                 let req = wenlan_types::requests::RefreshPageRequest {
                     person_asked: params.person_asked,
@@ -6340,8 +6364,7 @@ impl WenlanMcpServer {
                     // refresh of a user-written page sent none, and
                     // nothing was written. The client withholds daemon
                     // free text from agents, so read the page's current
-                    // version here and give the same recovery steps the
-                    // daemon's 409 body carries.
+                    // version here to tell which of those it was.
                     Err(e) if matches!(&e, WenlanError::Api { reason: Some(reason), .. } if is_source_read_refusal(reason)) =>
                     {
                         return Ok(
@@ -6357,12 +6380,16 @@ impl WenlanMcpServer {
                             .map(|page| page.page.page.version);
                         // The page is still at the version the caller read,
                         // so the refusal came from a note listed in `basis`
-                        // (archived, deleted, in another Space), not from a
-                        // concurrent edit.
-                        if sent_basis && current.is_some() && current == params_expected {
-                            return Ok(page_write_basis_refused_result(&page_id));
+                        // (archived, deleted, in another Space) or from an
+                        // organizing run, not from a concurrent edit.
+                        if current.is_some() && current == params_expected {
+                            return Ok(if sent_basis && !for_a_run {
+                                page_write_basis_refused_result(&page_id)
+                            } else {
+                                page_write_run_refused_result(&page_id)
+                            });
                         }
-                        return Ok(page_write_conflict_result(&page_id, current, sent_version));
+                        return Ok(page_write_conflict_result(&page_id, sent_version));
                     }
                     Err(e) if is_code_basis_refusal(&e, sent_code_basis) => {
                         return Ok(page_write_code_basis_refused_result(&e));
@@ -8459,8 +8486,13 @@ impl WenlanMcpServer {
         } else {
             try_call!(client.patch(endpoint, &request), verb)
         };
-        let value = serde_json::to_value(receipt)
+        let changed_since = !receipt.conflicts.is_empty();
+        let mut value = serde_json::to_value(receipt)
             .map_err(|error| McpError::internal_error(error.to_string(), None))?;
+        if changed_since {
+            forget_the_versions(&mut value);
+            value["next_step"] = BRIEF_CHANGED_SINCE.into();
+        }
         Ok(CallToolResult::structured(value))
     }
 
@@ -12283,13 +12315,13 @@ mod tests {
             rmcp::model::ContentBlock::Text(text) => text.text.clone(),
             other => panic!("unexpected tool error content: {other:?}"),
         };
-        let unversioned = text(page_write_conflict_result("page_a", Some(4), false));
+        let unversioned = text(page_write_conflict_result("page_a", false));
         assert!(unversioned.contains("must say which version it read"));
-        assert!(unversioned.contains("expected_version 4"));
-        assert!(!unversioned.contains("moved to"));
-        let stale = text(page_write_conflict_result("page_a", Some(4), true));
-        assert!(stale.contains("moved to v4"));
-        assert!(stale.contains("expected_version 4"));
+        assert!(unversioned.contains("Call read_page first"));
+        assert!(!unversioned.contains("changed after you read it"));
+        let stale = text(page_write_conflict_result("page_a", true));
+        assert!(stale.contains("changed after you read it"));
+        assert!(stale.contains("Call read_page again"));
     }
 
     // ===== call_tool boundary: every LOCAL_ONLY_TOOL_NAMES entry is refused =====
@@ -16481,8 +16513,8 @@ mod tests {
     }
 
     /// A 409 from the refresh route means the page moved past
-    /// `expected_version`: the agent is told nothing was written, the page's
-    /// current version, and to re-read with read_page before retrying.
+    /// `expected_version`: the agent is told nothing was written, and to
+    /// re-read with read_page before retrying.
     #[tokio::test]
     async fn write_page_refresh_conflict_tells_the_agent_to_reread_and_retry() {
         use wiremock::matchers::{method, path};
@@ -16494,7 +16526,7 @@ mod tests {
             .respond_with(ResponseTemplate::new(409).set_body_json(serde_json::json!({
                 "error": "page page_x moved to v5; re-read it with read_page and retry write_page with expected_version 5"
             })))
-            .expect(1)
+            .expect(2)
             .mount(&mock)
             .await;
         Mock::given(method("GET"))
@@ -16510,8 +16542,8 @@ mod tests {
             "agent".into(),
             None,
         );
-        let result = server
-            .write_page_impl(WritePageParams {
+        let write = |expected_version| {
+            server.write_page_impl(WritePageParams {
                 person_asked: None,
                 citation_targets: vec![],
                 organize_run_id: None,
@@ -16522,14 +16554,14 @@ mod tests {
                 summary: None,
                 entity_id: None,
                 space: None,
-                expected_version: Some(4),
+                expected_version: Some(expected_version),
                 session: None,
                 basis: Vec::new(),
                 minor: None,
                 code_basis: Vec::new(),
             })
-            .await
-            .unwrap();
+        };
+        let result = write(4).await.unwrap();
         assert_eq!(result.is_error, Some(true));
         let text = match &result.content[0] {
             rmcp::model::ContentBlock::Text(text) => &text.text,
@@ -16537,12 +16569,18 @@ mod tests {
         };
         for needle in [
             "nothing was written",
-            "moved to v5",
+            "changed after you read it",
             "read_page",
-            "expected_version 5",
+            "page.version as expected_version",
         ] {
             assert!(text.contains(needle), "missing {needle:?} in: {text}");
         }
+        // The number alone would let old text through.
+        assert!(!text.contains('5'), "{text}");
+        // Refused at the version it read: the page did not move.
+        let result = write(5).await.unwrap();
+        let text = text_of(&result);
+        assert!(text.contains("did not change since you read it"), "{text}");
     }
 
     /// list_pages tells the agent what kind of page each one is, how many
@@ -18053,7 +18091,7 @@ mod tests {
         let text = text_of(&result);
         assert!(text.contains("nothing was written"), "{text}");
         assert!(text.contains("`basis`"), "{text}");
-        assert!(!text.contains("moved to"), "{text}");
+        assert!(!text.contains("changed after you read it"), "{text}");
     }
 
     fn basis_params(action: PageBasisAction, version: Option<i64>) -> PageBasisParams {
