@@ -13,6 +13,7 @@ use cap_fs_ext::{DirExt as _, MetadataExt as _};
 use cap_std::fs::{Dir, Metadata};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use wenlan_types::personal_rules::refusal;
 use wenlan_types::rulesync::{
     AdoptionChange, AdoptionNewFiles, AdoptionPlan, AdoptionReadWhenNeeded, AdoptionSkill,
     AdoptionSkillOutcome, AdoptionTextDiff, AdoptionTool, KeptInPlace, RulesSetupCode as Code,
@@ -1920,7 +1921,7 @@ pub fn check_read_when_needed_name(name: &str) -> Result<()> {
             && name
                 .bytes()
                 .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'),
-        "A read-when-needed rule name uses only lowercase letters, digits and dashes, up to {READ_WHEN_NEEDED_NAME_MAX} characters."
+        refusal::RULE_NAME
     );
     Ok(())
 }
@@ -1947,7 +1948,7 @@ pub fn read_when_needed_body_from_file(file: &str) -> Result<String> {
     let body = format!("{body}\n");
     ensure!(
         body.len() <= READ_WHEN_NEEDED_BODY_MAX,
-        "The rule text is longer than 64 KiB."
+        refusal::RULE_TOO_LONG
     );
     Ok(body)
 }
@@ -2061,35 +2062,29 @@ impl ReadWhenNeeded {
         let (first, rest) = text.split_once('\n').unwrap_or((text.as_str(), ""));
         let when = first
             .strip_prefix("When:")
-            .context("Start the rule with a `When:` line saying when to read it.")?
+            .context(refusal::RULE_NEEDS_WHEN)?
             .trim();
         ensure!(
             !when.is_empty()
                 && when.chars().count() <= READ_WHEN_NEEDED_WHEN_MAX
                 && !when.chars().any(char::is_control),
-            "The `When:` sentence is one line of at most {READ_WHEN_NEEDED_WHEN_MAX} characters."
+            refusal::RULE_WHEN_LENGTH
         );
         let mut only = BTreeSet::new();
         let mut body = rest;
         if let Some(line) = rest.lines().next().and_then(|l| l.strip_prefix("Only:")) {
             for tool in line.split(',').map(str::trim) {
-                ensure!(
-                    personal_target(tool).is_some(),
-                    "Unknown AI tool `{tool}` on the `Only:` line."
-                );
+                ensure!(personal_target(tool).is_some(), refusal::RULE_ONLY_TOOLS);
                 only.insert(tool.to_owned());
             }
             body = rest.split_once('\n').map_or("", |(_, tail)| tail);
         }
         let body = body.trim_start_matches('\n').trim_end();
-        ensure!(
-            !body.is_empty(),
-            "The rule has no text after the `When:` line."
-        );
+        ensure!(!body.is_empty(), refusal::RULE_NO_BODY);
         let body = format!("{body}\n");
         ensure!(
             body.len() <= READ_WHEN_NEEDED_BODY_MAX,
-            "The rule text is longer than 64 KiB."
+            refusal::RULE_TOO_LONG
         );
         Ok(Self {
             when: when.to_owned(),

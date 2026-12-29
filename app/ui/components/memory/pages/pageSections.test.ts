@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from "vitest";
 import type { Page } from "../../../lib/tauri";
-import { folderSection, pageSection, sectionFolderPath, spaceLayout, topFolderIsASpaces } from "./pageSections";
+import { folderSection, isRulesFolder, pageSection, sectionFolderPath, spaceLayout, topFolderIsASpaces } from "./pageSections";
 
 const page = (overrides: Partial<Page>): Page => ({ id: "p", title: "p", summary: null, content: "", entity_id: null, domain: null, source_memory_ids: [], version: 1, status: "active", created_at: "2026-07-16", last_modified: "2026-07-16", last_compiled: "2026-07-16", ...overrides });
 
@@ -93,5 +93,19 @@ describe("page sections", () => {
     expect(topFolderIsASpaces("rules", layout)).toBe(true);
     expect(topFolderIsASpaces("Acme", layout)).toBe(true);
     expect(topFolderIsASpaces("Skills", layout)).toBe(false);
+  });
+});
+
+describe("isRulesFolder", () => {
+  it("is a rules folder at any depth, and not a Space that is called Rules", () => {
+    expect(isRulesFolder("Rules", null)).toBe(true);
+    expect(isRulesFolder("規則/Writing", null)).toBe(true);
+    expect(isRulesFolder("Work/Rules", "Work")).toBe(true);
+    expect(isRulesFolder("Rules", "Rules")).toBe(false);
+    expect(isRulesFolder("Rules/Rules", "Rules")).toBe(true);
+    expect(isRulesFolder("Acme/Rules", "Rules")).toBe(false);
+    expect(isRulesFolder("Acme/Work/Rules", "Work")).toBe(true);
+    expect(isRulesFolder("Meeting notes", null)).toBe(false);
+    expect(isRulesFolder(undefined, null)).toBe(false);
   });
 });
