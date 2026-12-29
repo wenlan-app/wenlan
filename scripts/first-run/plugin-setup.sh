@@ -128,6 +128,8 @@ check daemon-matches-plugin-version -- bash -c '[ -n "$1" ] && [ "${1%%+*}" = "$
 
 # The skill's last bootstrap step, once the daemon answers.
 check setup-finish -- wenlan setup --finish
+# It exits 0 even when a tool could not be connected, so read what it said.
+check setup-finish-connected -- bash -c '[ -s "$1" ] && ! grep -E "could not be fully set up|was not connected" "$1"' _ "$GAUNTLET_OUT/checks/setup-finish.log"
 
 # Step 4: doctor through the resolved binary, as the skill does.
 W="$(command -v wenlan || echo "$HOME/.wenlan/bin/wenlan")"
@@ -137,8 +139,10 @@ check_output doctor "Daemon: running on" -- "$W" doctor
 # Step 5: MCP through the plugin's runner; prove it picked the installed binary, not npx.
 info runner-candidates "installed=$(ls -l "$BIN_DIR/wenlan-mcp" 2>&1) local=$([ -x "$CLAUDE_PLUGIN_ROOT/scripts/wenlan-mcp.local" ] && echo present || echo absent) WENLAN_MCP_DEV_BIN=${WENLAN_MCP_DEV_BIN:-unset}"
 check_output runner-uses-installed-binary "exec $BIN_DIR/wenlan-mcp" -- bash -c 'bash -x "$1" --version 2>&1 | grep -F "+ exec"' _ "$RUNNER"
+check_output runner-asks-for-plugin-tools "--tool-profile plugin" -- bash -c 'bash -x "$1" --version 2>&1 | grep -F "+ exec"' _ "$RUNNER"
 # No tool count: the plugin asks for its own shorter tool list, which the
-# wenlan-mcp test `the_plugin_profile_is_what_the_plugin_skills_name` pins.
+# wenlan-mcp test `the_plugin_profile_is_what_the_plugin_skills_name` pins;
+# runner-asks-for-plugin-tools above proves it asks.
 MCP_BIN="$RUNNER" MCP_ARGS='[]' MCP_TOOLS=capture,recall,brief \
     python3 "$HELPERS/mcp-roundtrip.py"
 
