@@ -8,13 +8,19 @@ const mocks = vi.hoisted(() => ({
   getPageLook: vi.fn(),
   getPageLookData: vi.fn(),
   reportPageLookError: vi.fn(),
+  listPageFiles: vi.fn(),
+  showPageFile: vi.fn(),
+  toastError: vi.fn(),
 }));
 
+vi.mock("sonner", () => ({ toast: { error: mocks.toastError } }));
 vi.mock("../../../../lib/tauri", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../../lib/tauri")>()),
   getPageLook: mocks.getPageLook,
   getPageLookData: mocks.getPageLookData,
   reportPageLookError: mocks.reportPageLookError,
+  listPageFiles: mocks.listPageFiles,
+  showPageFile: mocks.showPageFile,
 }));
 
 import { LookFrame, LOOK_READY_TIMEOUT_MS } from "./LookFrame";
@@ -293,5 +299,51 @@ describe("UX-LOOK-9 a look that names sites", () => {
     expect(screen.queryByRole("status")).toBeNull();
     expect(screen.getByTestId("page-look-frame").getAttribute("srcdoc")).not.toContain("https://api.open-meteo.com");
     expect(window.localStorage.getItem("wenlan-look-sites:pg_c")).toBeNull();
+  });
+});
+
+describe("UX-LOOK-11 a look that shows original files", () => {
+  const TASK = { ...DATA.page, text: "`/a/hall.png`\n\n- [ ] Buy milk", sections: [
+    { heading: "", level: 0, text: "", html: "", items: [{ text: "Buy milk", done: false }], tables: [] },
+  ] };
+  const picture = (html: string) => ({ ...LOOK, html });
+  const show = async (html: string, onCheck = vi.fn()) => {
+    render(<LookView pageId="pg_a" title="A" look={picture(html)} version="1" onFailed={vi.fn()} onCheck={onCheck} />, { wrapper: wrapper() });
+    return { onCheck, frame: (await screen.findByTestId("page-look-frame")) as HTMLIFrameElement };
+  };
+  const tick = { kind: "check", text: "Buy milk", occurrence: 0, done: true };
+
+  beforeEach(() => {
+    mocks.getPageLookData.mockResolvedValue({ ...DATA, page: TASK });
+    mocks.listPageFiles.mockResolvedValue([{ card: "hall.png", path: "/a/hall.png", kind: "image", state: "ok" }]);
+    mocks.showPageFile.mockResolvedValue("/a/hall.png");
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, blob: async () => new Blob([new Uint8Array([137, 80])], { type: "image/png" }) })));
+  });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it("lets no picture out through its error or a tick", async () => {
+    const { frame, onCheck } = await show("<script>wenlan.page.files</script>");
+    expect(frame.getAttribute("srcdoc")).toContain("data:image/png;base64,iVA=");
+    fromFrame(frame, { kind: "ready" });
+    fromFrame(frame, { kind: "error", message: "iVA=" });
+    expect(mocks.reportPageLookError).toHaveBeenCalledTimes(1);
+    expect(mocks.reportPageLookError.mock.calls[0][1]).not.toContain("iVA=");
+    fromFrame(frame, tick);
+    expect(onCheck).not.toHaveBeenCalled();
+    expect(mocks.toastError).toHaveBeenCalledWith("This HTML view shows your files, so it can't change the page. Tick it in the text.");
+  });
+
+  it("still ticks in a look that shows none", async () => {
+    const { frame, onCheck } = await show("<p>hi</p>");
+    fromFrame(frame, tick);
+    expect(onCheck).toHaveBeenCalledWith("Buy milk", 0, true);
+    expect(mocks.listPageFiles).not.toHaveBeenCalled();
+  });
+
+  it("tells a look that names sites nothing about the files, allowed or not", async () => {
+    window.localStorage.setItem("wenlan-look-sites:pg_a", JSON.stringify(["api.open-meteo.com"]));
+    const { frame } = await show('<script type="application/json" id="wenlan-sites">["api.open-meteo.com"]</script><script>wenlan.page.files</script>');
+    expect(mocks.listPageFiles).not.toHaveBeenCalled();
+    expect(frame.getAttribute("srcdoc")).not.toContain("data:image/png");
   });
 });
