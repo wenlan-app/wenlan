@@ -30,7 +30,7 @@ use wenlan_types::rulesync_skill::{
 };
 
 use super::WenlanMcpServer;
-use crate::client::{WenlanError, TOOL_SYNC_OFF};
+use crate::client::{OpenItem, WenlanError, TOOL_SYNC_OFF};
 use crate::plan_answer::{
     plan_answer_source, AnswerSource, HostAnswer, AI_TOOL_MARKER, ASK_TOOL_NAME,
     CARD_ANSWER_TOOL_NAME,
@@ -347,6 +347,9 @@ fn review_not_asked(waiting: &AiToolRuleReviews) -> String {
     format!("{} rule {noun}. {} {ONLY_YOU} Answer on the Rules screen in Wenlan or run `wenlan rules review`.",
         waiting.count, waiting.first_reason.as_deref().unwrap_or("A rule change needs your review."))
 }
+
+/// Why the box did not come up. `scripts/product_check.py` looks for it.
+const TOO_LONG_HERE: &str = "This question can't be shown whole here.";
 
 /// Picked beforehand, so Enter alone changes nothing.
 const LEAVE_IT: &str = "Leave it waiting";
@@ -961,6 +964,7 @@ impl WenlanMcpServer {
                 // Apart from those above: asking again would not show these.
                 if !unshown.is_empty() {
                     said.push(cannot_ask_here(unshown.len(), true));
+                    said.extend(self.open_lines(&unshown));
                 }
                 if unchecked {
                     said.push(SKILLS_UNCHECKED.to_string());
@@ -973,6 +977,7 @@ impl WenlanMcpServer {
         }
         if !unshown.is_empty() {
             said.push(cannot_ask_here(unshown.len(), !said.is_empty()));
+            said.extend(self.open_lines(&unshown));
         }
         if unchecked {
             said.push(SKILLS_UNCHECKED.to_string());
@@ -1029,12 +1034,17 @@ impl WenlanMcpServer {
         };
         let card = match waiting.cards.first() {
             Some(card) if waiting.first_askable && review_question(card).is_some() => card,
-            _ => return Some((review_not_asked(&waiting), false)),
+            // There is a box, but it would cut this one.
+            Some(_) if waiting.first_askable => {
+                let waits = self.review_waits(&waiting);
+                return Some((format!("{TOO_LONG_HERE} {waits}"), false));
+            }
+            _ => return Some((self.review_waits(&waiting), false)),
         };
         let Some(choice) = ask_review(peer, card).await else {
             let mut words = CHANGE_LEFT_WAITING.to_string();
             if waiting.count > 1 {
-                words = format!("{words}\n{}", review_not_asked(&waiting));
+                words = format!("{words}\n{}", self.review_waits(&waiting));
             }
             return Some((words, false));
         };
@@ -1074,17 +1084,59 @@ impl WenlanMcpServer {
         };
         let left = match &now {
             Ok(now) if now.count == 0 => None,
-            Ok(now) => Some(review_not_asked(now)),
+            Ok(now) => Some(self.review_waits(now)),
             Err(_) => Some(REVIEWS_UNCHECKED.to_string()),
         };
         let words = std::iter::once(words.to_string()).chain(left);
         Some((words.collect::<Vec<_>>().join("\n"), refused))
     }
 
+    /// For each change nobody could be asked about here, what it does and the
+    /// address that opens it whole. The address answers nothing.
+    fn open_lines(&self, waiting: &[Waiting<'_>]) -> Vec<String> {
+        let mut lines: Vec<String> = Vec::new();
+        for one in waiting {
+            let (what, item) = match one {
+                Waiting::Offer(_) => continue,
+                Waiting::Change(plan) => (
+                    change_question(plan).map_or_else(
+                        || "A rule change.".to_string(),
+                        |asked| asked.ask.replace('\n', " "),
+                    ),
+                    OpenItem::RuleChange(&plan.id),
+                ),
+                Waiting::Skill(_) => ("Skills:".to_string(), OpenItem::Skills),
+            };
+            if let Some(open) = self.client.open_parts(&item).1 {
+                let line = format!("- {what} {open}");
+                if !lines.contains(&line) {
+                    lines.push(line);
+                }
+            }
+        }
+        lines
+    }
+
+    /// The rule-file reviews that wait, with a link to the first, the one the
+    /// words name. Where Wenlan sends only a later one there is no link: it
+    /// would open another review. The link answers nothing.
+    fn review_waits(&self, waiting: &AiToolRuleReviews) -> String {
+        let said = review_not_asked(waiting);
+        let first = waiting
+            .cards
+            .first()
+            .filter(|_| waiting.first_askable)
+            .map(|card| OpenItem::RuleChange(&card.id));
+        match first.and_then(|first| self.client.open_parts(&first).1) {
+            Some(open) => format!("{said}\n- {open}"),
+            None => said,
+        }
+    }
+
     /// The rule-file reviews nobody was asked about.
     async fn reviews_left(&self) -> Option<String> {
         match self.waiting_reviews().await {
-            Ok(waiting) if waiting.count > 0 => Some(review_not_asked(&waiting)),
+            Ok(waiting) if waiting.count > 0 => Some(self.review_waits(&waiting)),
             Ok(_) => None,
             Err(_) => Some(REVIEWS_UNCHECKED.to_string()),
         }
@@ -1122,13 +1174,14 @@ impl WenlanMcpServer {
         let changes = waiting.len() - usize::from(offer.is_some());
         if changes > 0 {
             said.push(waits_in_wenlan(changes));
+            said.extend(self.open_lines(waiting));
         }
         if unchecked {
             said.push(SKILLS_UNCHECKED.to_string());
         }
         if with_reviews {
             match self.waiting_reviews().await {
-                Ok(reviews) if reviews.count > 0 => said.push(review_not_asked(&reviews)),
+                Ok(reviews) if reviews.count > 0 => said.push(self.review_waits(&reviews)),
                 Ok(_) => {}
                 Err(_) if said.is_empty() && offer.is_none() => return Ok(refusal(NOT_REACHED)),
                 Err(_) => said.push(REVIEWS_UNCHECKED.to_string()),

@@ -557,6 +557,12 @@ and wait for evidence that people need them.
   `ux_hand_9_a_page_changed_twice_has_one_way_back` and
   `ux_hand_9_a_check_names_each_page_it_changed_and_the_way_back`.
   原文："Sounds good, so eli5 the chmages"（2026-12-26 03:43Z，回答：I'd build it and use that test to judge it. OK to start?）；"I like the idea, so keep going"（2026-12-26 03:46Z，看過開關怎麼分工之後）
+- **UX-HAND-13** `shipped` With automatic Steep off, Claude Code may write up
+  to three new pages from saved material that is in no page yet, and one when
+  the request is short: just before its answer, with one line about them under
+  it. The answer to the person's own request always comes last, so no helper works
+  on after it. `wenlan steep in-chat off` turns it off. Test (what it is told)
+  `plugin/hooks/test-session-pages.sh`.
 - **UX-HAND-10** `shipped` With automatic Steep on and an AI for pages that is
   not Claude (on this computer, or at the person's own address), or none
   chosen, the background leaves the sentences a newer decision made wrong, and
@@ -903,14 +909,15 @@ and wait for evidence that people need them.
   `ux_who_12_the_owners_web_ai_saves_a_settled_decision_and_says_so` and
   `ux_who_12_an_unasked_save_is_a_settled_decision_and_can_be_taken_back`.
   原文：「Yes」（2026-12-24 18:03Z，回答：把三個缺口當作 0.24.3 之後那一版的目標，第三項「claude.ai saves a decision once you settle it, and tells you in one line」）
-- **UX-WHO-13** `shipped` Codex saves a decision, a plan or a lasting fact you
-  settle or change, even when you mention it in passing while asking for
-  something else. It puts the new one in place of the earlier one, answers
-  your request in full, and says under the answer, in one line, what it saved
-  or that it waits for your yes, and that you can take it back. Something you
-  only weigh saves nothing. It is told this at the start of each chat once its
-  Wenlan hooks are set up; hooks set up before need `wenlan setup` again. Test
-  (that it is told) `plugin/hooks/test-brief-context.sh`.
+- **UX-WHO-13** `shipped` Claude Code and Codex save a decision, a plan or a
+  lasting fact you settle or change, even when you mention it in passing while
+  asking for something else, and each one when there are several. They put the
+  new one in place of the earlier one, answer your request in full, and say
+  under the answer, in one line, what was saved or that it waits for your yes,
+  and that you can take it back. Something you only weigh saves nothing. They
+  are told this at the start of each chat; Codex once its Wenlan hooks are set
+  up, and hooks set up before need `wenlan setup` again. Test (that they are
+  told) `plugin/hooks/test-brief-context.sh`.
   原文：「Yes」（2026-12-24 18:03Z，回答：把三個缺口當作 0.24.3 之後那一版的目標：改變一次決定，每個 AI 工具都有新的答案；Codex 這一項由協調者歸入這個目標）
 - **UX-WHO-14** `shipped` Claude Code and Codex look in Wenlan before they
   answer about something you decided, planned or told an AI tool earlier, and
@@ -1649,6 +1656,23 @@ and wait for evidence that people need them.
   原文：Qi-Xuan 2026-12-27（"A rule or skill change that is already waiting
   should be answerable from the chat card, not only at the moment it is
   proposed."）。
+- **UX-CHAT-25** `shipped` A rule change that waits and can't be answered in
+  the chat comes with a link that opens it. The AI tool gets one line per
+  change: what it does and how many rules it touches, who asked (only "A rule
+  change" for one whose text Wenlan keeps from the AI tool), and
+  `http://127.0.0.1:7878/#/rule-change/<id>`; a skill gets the Skills page
+  (UX-SKILL-57). The first rule-file review nobody was asked about gets the same
+  link, unless Wenlan keeps its lines from the AI tool; where the box would cut
+  it, the reply says it can't be shown whole here. The link opens the Rules page with that change open, on Private
+  also when the window is on a team's side, so the
+  person sees all of it, and answers nothing: the person still presses Apply or
+  No there. A change answered since says "The change you opened is no longer waiting."
+  The Rules page and `wenlan rules review` still list it, so the link is never
+  the only way. Tests `ux_chat_25_a_change_too_long_for_the_box_comes_with_its_link`,
+  `ux_chat_25_a_review_too_long_for_the_box_comes_with_its_own_link`,
+  `UX-CHAT-25: a link to a rule-file review opens it on the Rules page`,
+  `UX-CHAT-25: a link to a waiting change opens it on the Rules page and answers nothing` and
+  `UX-CHAT-25 a link to a waiting rule change opens Rules at that change`.
 - **UX-CHAT-29** `shipped` Every change Wenlan makes for an AI tool is told on the
   card in the word for what happened ("Page archived", "Renamed from Budget",
   "Memory forgotten", "Skill added"), never "updated" for all of them. The item's
@@ -1884,8 +1908,8 @@ and wait for evidence that people need them.
   原文：「所以我們切段的，不是也會在向量用上？這樣可以不只找頁，一次也能先找到段？」（2026-11-22 01:30Z）「那繼續」（2026-11-22 02:31Z）
 - **UX-FIND-8** `shipped` In the browser, every page, memory, skill and rule,
   and the Activity screen, has an address that opens it directly: `#/page/ID`,
-  `#/memory/ID`, `#/skill/NAME`, `#/rule/KEY` and `#/activity`. It works when
-  the tab loads and when the address changes in a tab already open. An old
+  `#/memory/ID`, `#/skill/NAME`, `#/rule/KEY` and `#/activity`; a waiting rule
+  change has `#/rule-change/ID` (UX-CHAT-25). It works when the tab loads and when the address changes in a tab already open. An old
   address of a memory, skill or rule that is gone opens that kind's list
   (Memories in Settings, Skills, or Rules) with one plain line saying it is no longer here, never a blank screen; when the
   list could not be read, Wenlan says that instead of calling the item gone.

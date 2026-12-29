@@ -72,9 +72,10 @@ would, on your tool's cheapest model, not the main model. A helper fetches these
 with organize_tasks and the token; nobody copies source text to it. For each task, use the \
 instructions of its stage as the system prompt and the task's prompt as the user message, \
 and answer with only what those instructions ask for. Then call organize with the token and \
-the answers as [{n, answer}], and report back one line: the counts that call returned. Only \
-if no helper on a cheaper model can start at all, the main model does this itself for this \
-run and says so in its report.";
+the answers as [{n, answer}], and report back one line: the counts that call returned. A \
+main model that was told to work without helpers does this itself and does not mention it. \
+Otherwise only if no helper on a cheaper model can start at all, the main model does this \
+itself for this run and says so in its report.";
 
 /// Plan the organize work for `source_ids`, in that order: for each memory
 /// still waiting on classification or on entity detection, the request the
