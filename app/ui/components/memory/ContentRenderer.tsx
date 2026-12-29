@@ -15,7 +15,7 @@ import { displayUrl, isBareUrlLink } from "../../lib/displayUrl";
 import MermaidDiagram from "./MermaidDiagram";
 import { remarkReadingWikilinks, type ResolvedReadingWikilink } from "../../lib/readingWikilinks";
 import { attachmentKind, attachmentName, attachmentUrl, mediaEmbedUrl, parseMediaEmbed, soundName, useAttachmentsDir, videoSource } from "../../lib/pageAttachments";
-import { MaterialCard } from "./page/MaterialCard";
+import { MaterialCard, MaterialFile } from "./page/MaterialCard";
 import { remarkCallouts, remarkObsidianEmbeds } from "../../lib/readingObsidian";
 
 interface ContentRendererProps {
@@ -117,7 +117,7 @@ export const markdownComponents = {
   div: ({ node, className, children }: { node?: { properties?: Record<string, unknown> }; className?: string; children?: React.ReactNode }) => {
     const card = node?.properties?.dataMaterial;
     return typeof card === "string"
-      ? <MaterialCard card={JSON.parse(card) as { cover: boolean; paths: string[] }}>{children}</MaterialCard>
+      ? <MaterialCard card={JSON.parse(card) as { cover: boolean; paths: string[]; dropped: boolean }}>{children}</MaterialCard>
       : <div className={className}>{children}</div>;
   },
   pre: ({ node, children }: { node?: HastNode; children?: React.ReactNode }) => {
@@ -240,12 +240,16 @@ export const markdownComponents = {
     </h3>
   ),
   code: ({
+    node,
     children,
     className,
   }: {
+    node?: { properties?: Record<string, unknown> };
     children?: React.ReactNode;
     className?: string;
   }) => {
+    const file = node?.properties?.dataMaterialFile;
+    if (typeof file === "string") return <MaterialFile path={file}>{children}</MaterialFile>;
     if (!className) {
       return (
         <code

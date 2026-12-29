@@ -475,7 +475,7 @@ fn files_as_text(files: &[PageFile]) -> String {
     for file in files {
         let word = match file.state {
             PageFileState::Ok if file.not_checked == 0 => {
-                fine += 1;
+                fine += usize::from(file.dropped.is_none());
                 continue;
             }
             PageFileState::Ok => "Partly checked",
@@ -499,6 +499,11 @@ fn files_as_text(files: &[PageFile]) -> String {
             out.push_str(&format!("  {limit}\n"));
         }
     }
+    for file in files {
+        if let Some(why) = file.dropped_text() {
+            out.push_str(&format!("{}: {why}\n  {}\n", file.card, file.path));
+        }
+    }
     out.push_str(&match (fine, out.is_empty()) {
         (0, _) => String::new(),
         (1, true) => "The file is fine.\n".into(),
@@ -506,6 +511,14 @@ fn files_as_text(files: &[PageFile]) -> String {
         (1, false) => "1 other is fine.\n".into(),
         (rest, false) => format!("{rest} others are fine.\n"),
     });
+    for file in files.iter().filter(|file| !file.also_in.is_empty()) {
+        let pages: Vec<&str> = file
+            .also_in
+            .iter()
+            .map(|page| page.title.as_str())
+            .collect();
+        out.push_str(&format!("{} is also in: {}\n", file.card, pages.join(", ")));
+    }
     if changed {
         out.push_str("If a card is still right, say so with --fine <FILE>.\n");
     }
@@ -1869,6 +1882,8 @@ pub(crate) mod tests {
             kind: wenlan_types::page_files::PageFileKind::Video,
             state,
             changed_files: Vec::new(),
+            also_in: Vec::new(),
+            dropped: None,
             not_checked: 0,
         }
     }
@@ -1898,6 +1913,38 @@ pub(crate) mod tests {
         assert!(followed_as_text(gone)
             .starts_with("Wenlan follows this file again.\nMissing: Hall\n  /f/hall.png\n"));
         assert!(files_as_text(&[]).contains("no material cards"));
+    }
+
+    #[test]
+    fn page_files_name_the_other_pages_and_what_one_of_them_dropped() {
+        use wenlan_types::page_files::{PageFileDropped, PageFileUse};
+        let library = PageFileUse {
+            page_id: "page_l".into(),
+            title: "Material library".into(),
+            card: "Hall, first try".into(),
+        };
+        let mut hall = original("Hall", "/f/hall.png", PageFileState::Ok);
+        hall.also_in = vec![library.clone()];
+        hall.dropped = Some(PageFileDropped {
+            reason: "the tail is cut off".into(),
+            picked: Some("Hall".into()),
+            on: Some(library),
+        });
+        let mut first_try = original("First try", "/f/old.png", PageFileState::Ok);
+        first_try.dropped = Some(PageFileDropped {
+            reason: String::new(),
+            picked: None,
+            on: None,
+        });
+        assert_eq!(
+            files_as_text(&[first_try]),
+            "First try: dropped\n  /f/old.png\n"
+        );
+        assert_eq!(
+            files_as_text(&[hall]),
+            "Hall: dropped on \"Material library\" for \"Hall\": the tail is cut off\n  /f/hall.png\n\
+             Hall is also in: Material library\n"
+        );
     }
 
     #[test]
