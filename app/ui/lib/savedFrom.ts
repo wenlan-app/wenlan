@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** The AI tool a memory was saved from, by the names an answer's "(saved from Claude Code)"
- *  uses. Keep both in step: `crates/wenlan-types/src/saved_from.rs` (UX-CHAT-36). */
+ *  uses. The daemon names them for the chat; keep the names here the same as there. */
 
 /** Tools that also save under longer names, such as "codex-mcp-client". */
 const BY_START: Readonly<Record<string, string>> = {
@@ -36,12 +36,24 @@ const WHOLE: Readonly<Record<string, string>> = {
 /** What AI tools on the web save under, through Wenlan's own web servers. */
 const WEB = new Set(["web-ai", "remote-mcp"]);
 
+/** What a linked folder, vault or library is indexed under: files, not saves. */
+const FILES: ReadonlySet<string> = new Set(["folder", "obsidian", "logseq", "zotero"]);
+
+export function isLinkedFile(agent: string | null | undefined): boolean {
+  return FILES.has(agent ?? "");
+}
+
+/** Saved by a teammate, in a shared Space. */
+export function isTeammateSave(agent: string | null | undefined): boolean {
+  return (agent ?? "").includes("@team.");
+}
+
 export type SavedFrom = { kind: "tool"; name: string } | { kind: "web" };
 
 /** `null` for anything that is not an AI tool Wenlan knows: a person, a teammate's tool, a folder, a job of Wenlan's own. */
 export function savedFrom(agent: string | null | undefined): SavedFrom | null {
   const id = agent?.trim().toLowerCase();
-  if (!id || id.includes("@team.")) return null;
+  if (!id || isTeammateSave(id)) return null;
   if (WEB.has(id)) return { kind: "web" };
   const name = Object.entries(WHOLE).find(([whole]) => whole === id)?.[1]
     ?? Object.entries(BY_START).find(([start]) => id === start || id.startsWith(`${start}-`))?.[1];

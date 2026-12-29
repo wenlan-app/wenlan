@@ -23,7 +23,7 @@ import { ShareDialog } from "./sharing/ShareDialog";
 import { useCanShare } from "./sharing/team";
 import { SharedWithLine } from "./sharing/SharedWithLine";
 import { SpaceRecentChanges } from "./space-detail/SpaceRecentChanges";
-import { spaceShare, useShares } from "./sharing/sharing";
+import { shareOfSpace, spaceShare, useShares } from "./sharing/sharing";
 import { SpaceRulesAsk } from "./skills/SpaceRulesAsk";
 import { SpaceAppliesHere } from "./skills/SpaceAppliesHere";
 import { RepoMark } from "./spaces/RepoMark";
@@ -207,12 +207,12 @@ export default function SpaceDetail({
         spaceId={space.id}
         spaceName={space.name}
         // Only once it is known that nobody else is in this Space.
-        onOpenMemory={shares.data && !share && !isTeamMemberMode() ? onOpenMemory : undefined}
+        onOpenMemory={shares.data && !shareOfSpace(shares.data, space.name) && !isTeamMemberMode() ? onOpenMemory : undefined}
         pages={pages}
         // An empty Space waits for who shares it, so "No pages yet" never flashes over its saves.
         pagesPending={pagesQuery.isPending || (pagesQuery.isSuccess && pages.length === 0 && shares.isPending)}
-        pagesError={pagesQuery.isError}
-        onRetryPages={() => void pagesQuery.refetch()}
+        pagesError={pagesQuery.isError || (pages.length === 0 && shares.isError && !shares.data)}
+        onRetryPages={() => { void pagesQuery.refetch(); if (shares.isError) void shares.refetch(); }}
         onSelectPage={onSelectPage}
         shares={shares.data}
       />

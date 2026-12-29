@@ -166,6 +166,7 @@ import { ShareDialog } from "./sharing/ShareDialog";
 import { useCanShare } from "./sharing/team";
 import { SharedWithLine } from "./sharing/SharedWithLine";
 import { ConcurrentEditLine, markConcurrentEditSeen, unseenConcurrentEdit } from "./sharing/ConcurrentEditLine";
+import { isLinkedFile } from "../../lib/savedFrom";
 import { pageShare, sharedWriter, sharesForRow, spaceShare, useShares } from "./sharing/sharing";
 import { HowIWorkPage } from "./skills/HowIWorkPage";
 import { RulesFolderPageHead } from "./skills/RulesToolsHeader";
@@ -962,7 +963,7 @@ export default function PageDetail({
     }
     const source = sources?.find((row) => row.source.memory_source_id === sourceId);
     const memory = source?.memory;
-    const indexedFile = ["folder", "obsidian", "logseq", "zotero"].includes(memory?.source_agent ?? "");
+    const indexedFile = isLinkedFile(memory?.source_agent);
     // A retained citation may still resolve to an ordinary memory in the
     // reader’s library. Only use the historical file resolver for files or
     // unresolved references. Opening a memory does not recheck the claim.

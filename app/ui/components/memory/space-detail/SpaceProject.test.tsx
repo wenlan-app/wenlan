@@ -142,9 +142,9 @@ describe("UX-SPACE-4 a Space with no page yet shows what was saved in it", () =>
     expect(screen.getByRole("heading", { name: "Saved here" })).toBeInTheDocument();
     expect(screen.queryByText("No pages yet")).not.toBeInTheDocument();
     fireEvent.click(within(region).getByRole("button", { name: "Show more" }));
-    expect(lines()).toHaveLength(25);
+    await vi.waitFor(() => expect(lines()).toHaveLength(25));
     fireEvent.click(within(region).getByRole("button", { name: "Show more" }));
-    expect(lines()).toHaveLength(33);
+    await vi.waitFor(() => expect(lines()).toHaveLength(33));
     expect(within(region).queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
     fireEvent.click(within(region).getByRole("button", { name: /^Saved b/ }));
     expect(onOpenMemory).toHaveBeenCalledWith("b");
@@ -153,7 +153,7 @@ describe("UX-SPACE-4 a Space with no page yet shows what was saved in it", () =>
 
   it("leaves out what waits on hold, was replaced, or is raw chat text, and then says there is nothing", async () => {
     vi.mocked(listMemoriesRich).mockResolvedValue([
-      save("held", { on_hold: "waiting" }), save("old", { is_archived: true }), save("pending", { pending_revision: true }),
+      save("held", { on_hold: "waiting" }), save("old", { is_archived: true }), save("file", { source_agent: "folder" }), save("vault", { source_agent: "obsidian" }), save("mate", { source_agent: "claude-code@team.mem_1" }),
       save("chat", { conversation_text: true }), save("recap", { is_recap: true }),
     ]);
     workspace();
@@ -164,7 +164,7 @@ describe("UX-SPACE-4 a Space with no page yet shows what was saved in it", () =>
 
   it("shows nothing of it in a Space shared with other people, or before that is known", async () => {
     vi.mocked(listMemoriesRich).mockResolvedValue([save("a")]);
-    vi.mocked(listShares).mockResolvedValue([{ kind: "space", target: a.name, name: a.name, members: [] } as unknown as SharedStatus]);
+    vi.mocked(listShares).mockResolvedValue([{ kind: "space", target: ` ${a.name}`, name: a.name, members: [] } as unknown as SharedStatus]);
     const shared = workspace();
     expect(await screen.findByText("No pages yet")).toBeInTheDocument();
     await vi.waitFor(() => expect(listShares).toHaveBeenCalled());
@@ -175,6 +175,29 @@ describe("UX-SPACE-4 a Space with no page yet shows what was saved in it", () =>
     expect(await screen.findByRole("status")).toBeInTheDocument();
     expect(screen.queryByText("No pages yet")).not.toBeInTheDocument();
     expect(listMemoriesRich).not.toHaveBeenCalled();
+  });
+
+  it("reads further back past a big chat import, and Show more always brings more", async () => {
+    const rows = [...Array.from({ length: 250 }, (_, i) => save(`turn${i}`, { conversation_text: true })), ...Array.from({ length: 7 }, (_, i) => save(`s${i}`))];
+    vi.mocked(listMemoriesRich).mockImplementation(async (_space, _type, _confirmed, limit) => rows.slice(0, limit));
+    workspace();
+    const region = await screen.findByRole("region", { name: "Saved here" });
+    expect(within(region).getAllByRole("listitem")).toHaveLength(5);
+    fireEvent.click(within(region).getByRole("button", { name: "Show more" }));
+    await vi.waitFor(() => expect(within(region).getAllByRole("listitem")).toHaveLength(7));
+    expect(within(region).getAllByRole("button")[5]).toHaveFocus();
+    expect(within(region).queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
+  });
+
+  it.each([["the saves", listMemoriesRich], ["who shares it", listShares]] as const)("says it couldn't load %s, with Retry, instead of \"No pages yet\"", async (_what, request) => {
+    if (request === listShares) vi.mocked(listMemoriesRich).mockResolvedValue([save("a")]);
+    vi.mocked(request).mockRejectedValue(new Error("offline"));
+    workspace();
+    const alert = await screen.findByRole("alert");
+    expect(screen.queryByText("No pages yet")).not.toBeInTheDocument();
+    if (request === listShares) vi.mocked(listShares).mockResolvedValue([]); else vi.mocked(listMemoriesRich).mockResolvedValue([save("a")]);
+    fireEvent.click(within(alert).getByRole("button"));
+    expect(await screen.findByText("Saved a")).toBeInTheDocument();
   });
 
   it("gives its place to the pages once there is one", async () => {
