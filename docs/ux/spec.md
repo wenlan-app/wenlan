@@ -465,7 +465,8 @@ says otherwise, build to these.
   Chinese. In
   the person's own rules an AI tool's change waits when it takes out a limit line, or
   rewords it into one that no longer stops or asks, and changes almost nothing else: "it
-  takes away a limit, "Never push to main without asking me."." This is a floor, not the
+  takes away a limit, "Never push to main without asking me."." Where the same limit
+  stands more than once, each one counts. This is a floor, not the
   whole check. On 65 real rule changes of 60 days, 9 of which should ask, it caught 3
   and asked needlessly in none; too few for a rate. Their other rules and skills are not asked about by
   this comparison: on 129 real changes the comparison asked needlessly in 28 (2026-12-29). Planned:
