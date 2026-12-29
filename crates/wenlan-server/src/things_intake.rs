@@ -534,6 +534,12 @@ pub type Written<'a> =
 /// Writes one point as a memory.
 pub trait PointWriter: Send + Sync {
     fn write(&self, request: StoreMemoryRequest, is_open_question: bool) -> Written<'_>;
+
+    /// The person's About you page, held for one read or change. `None` leaves
+    /// it out of the night.
+    fn about_you(&self) -> Option<wenlan_core::about_you::Store> {
+        None
+    }
 }
 
 /// Writes through the same path as any memory an AI tool stores, so a point
@@ -572,6 +578,12 @@ impl PointWriter for DaemonWriter {
             .map(|response| response.0.source_id)
             .map_err(|e| e.to_string())
         })
+    }
+
+    fn about_you(&self) -> Option<wenlan_core::about_you::Store> {
+        wenlan_core::about_you::Store::open()
+            .inspect_err(|error| tracing::warn!("[about you] not read tonight: {error}"))
+            .ok()
     }
 }
 
@@ -724,6 +736,30 @@ async fn keep_memory(
             Err(error) => Kept::Failed(error),
         };
     }
+}
+
+/// The About you page for one reading. An empty one is started from what the
+/// person said about themself before it existed.
+async fn night_page(
+    db: &MemoryDB,
+    writer: &dyn PointWriter,
+) -> Option<wenlan_core::about_you_night::NightPage> {
+    use wenlan_core::about_you_night::{NightPage, MAX_BEFORE};
+    let is_new = writer.about_you()?.is_new();
+    let before = if is_new {
+        db.person_identity(MAX_BEFORE)
+            .await
+            .unwrap_or_else(|error| {
+                tracing::warn!("[about you] what the person said before: {error}");
+                Vec::new()
+            })
+            .into_iter()
+            .map(|(_, text)| text)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    Some(NightPage::of(&writer.about_you()?, before))
 }
 
 /// Whether two memories' Spaces are the same, `None` being none.
@@ -905,21 +941,32 @@ pub async fn dream_with(
                 Vec::new()
             });
         let topic_names: Vec<String> = topics.iter().map(|t| t.name.clone()).collect();
+        // The person's own page is shown only to a reading whose points go to
+        // no Space others can read (UX-YOU-5).
+        let about = if group_space.is_empty() || facts.is_shared(group_space) == Some(false) {
+            night_page(db, writer).await
+        } else {
+            None
+        };
+        let mut prompt = intake::dream_prompt(
+            &thing.title,
+            &read,
+            &prior,
+            &working_prior,
+            &map_points,
+            &topic_names,
+            language,
+        );
+        if let Some(about) = &about {
+            prompt.push_str(&about.question(language, &read));
+        }
         let answer = model
             .generate(LlmRequest {
                 system_prompt: Some(
                     "You keep what a person settled in their work, so it can be remembered. Answer with JSON only."
                         .into(),
                 ),
-                user_prompt: intake::dream_prompt(
-                    &thing.title,
-                    &read,
-                    &prior,
-                    &working_prior,
-                    &map_points,
-                    &topic_names,
-                    language,
-                ),
+                user_prompt: prompt,
                 max_tokens: 3_000,
                 temperature: 0.0,
                 label: Some("things_dream".into()),
@@ -960,6 +1007,12 @@ pub async fn dream_with(
                 Err("reading for points: the answer was not JSON".into())
             };
         };
+        if let Some(about) = &about {
+            let said = about.facts(&answer, &read);
+            if let Some(mut store) = (!said.is_empty()).then(|| writer.about_you()).flatten() {
+                wenlan_core::about_you_night::keep(&mut store, said);
+            }
+        }
         let mut decided = Vec::new();
         let mut open = Vec::new();
         let mut on_map = Vec::new();

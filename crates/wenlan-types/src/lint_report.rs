@@ -319,50 +319,20 @@ impl LintErrorResponse {
 
 impl LintReport {
     /// The report as the text `wenlan lint` prints and the MCP `lint` tool
-    /// returns: totals, per-group counts, then every finding, advisory and
-    /// incomplete check with its recommendation and coverage. The typed
-    /// report stays the contract; this is what a person or an agent reads.
+    /// returns: totals, then what needs a look, in words a stranger knows,
+    /// with what to do. The check's id and its evidence end each entry, for
+    /// an agent or a bug report. The typed report stays the contract.
     pub fn render_text(&self) -> String {
         let totals = self.totals();
-        let mut groups = [(0_u32, 0_u32, 0_u32); 7];
-        for check in self.checks() {
-            let Some(group) = LintCheckGroup::for_check_id(check.check_id()) else {
-                continue;
-            };
-            let counts = &mut groups[group_index(group)];
-            counts.0 += 1;
-            match check.outcome() {
-                LintOutcome::Pass => {}
-                LintOutcome::Finding => counts.1 += 1,
-                LintOutcome::NotRunPrerequisite
-                | LintOutcome::InconsistentSnapshot
-                | LintOutcome::FailedToRun => counts.2 += 1,
-            }
-        }
         let mut output = format!(
-            "Lint: {} checks, {} passed, {} actionable findings, {} advisor{}, {} incomplete\nGroups:\n",
+            "Lint: {} check{}, {} fine, {} to fix, {} worth knowing, {} not finished\n",
             totals.checks(),
+            if totals.checks() == 1 { "" } else { "s" },
             totals.passed(),
             totals.actionable_findings(),
             totals.advisory_findings(),
-            if totals.advisory_findings() == 1 {
-                "y"
-            } else {
-                "ies"
-            },
             totals.incomplete()
         );
-        for group in LintCheckGroup::ALL {
-            let (checks, findings, incomplete) = groups[group_index(group)];
-            if checks == 0 {
-                continue;
-            }
-            output.push_str(&format!(
-                "  {}: {checks} check{}, {findings} findings, {incomplete} incomplete\n",
-                group.as_str(),
-                if checks == 1 { "" } else { "s" }
-            ));
-        }
         if let Some(work) = self.agent_work() {
             output.push_str(&format!(
                 "Agent work: {} bounded records; digest={}\n",
@@ -370,122 +340,130 @@ impl LintReport {
                 work.work_digest().as_str()
             ));
         }
-        append_findings(&mut output, "Findings", self, LintGateEffect::Actionable);
-        append_findings(&mut output, "Advisories", self, LintGateEffect::Advisory);
+        let findings = |gate_effect: LintGateEffect| {
+            move |check: &LintCheckResult| {
+                check.outcome() == LintOutcome::Finding && check.gate_effect() == gate_effect
+            }
+        };
+        append_section(
+            &mut output,
+            "To fix",
+            self,
+            findings(LintGateEffect::Actionable),
+        );
+        append_section(
+            &mut output,
+            "Worth knowing",
+            self,
+            findings(LintGateEffect::Advisory),
+        );
         // A check that passed but still carries advice is waiting on the owner, not
-        // broken — e.g. a graph channel with no model source chosen. It is not a
+        // broken, e.g. a graph channel with no model source chosen. It is not a
         // finding and does not change the exit code, but the reader still has to see
         // the one thing they can do about it.
-        output.push_str("Waiting on you");
-        let waiting: Vec<_> = self
-            .checks()
-            .iter()
-            .filter(|check| check.outcome() == LintOutcome::Pass && check.action_code().is_some())
-            .collect();
-        append_selected(&mut output, &waiting);
-        output.push_str("Incomplete");
-        let incomplete: Vec<_> = self
-            .checks()
-            .iter()
-            .filter(|check| !matches!(check.outcome(), LintOutcome::Pass | LintOutcome::Finding))
-            .collect();
-        append_selected(&mut output, &incomplete);
+        append_section(&mut output, "Waiting on you", self, |check| {
+            check.outcome() == LintOutcome::Pass && check.action_code().is_some()
+        });
+        append_section(&mut output, "Not finished", self, |check| {
+            !matches!(check.outcome(), LintOutcome::Pass | LintOutcome::Finding)
+        });
         output
     }
 }
 
-fn append_findings(
+/// One section, or nothing when no check belongs in it. Checks with the same
+/// advice stand together, with that advice once under them.
+fn append_section(
     output: &mut String,
     label: &str,
     report: &LintReport,
-    gate_effect: LintGateEffect,
+    belongs: impl Fn(&LintCheckResult) -> bool,
 ) {
-    output.push_str(label);
-    let selected: Vec<_> = report
+    let checks: Vec<_> = report
         .checks()
         .iter()
-        .filter(|check| {
-            check.outcome() == LintOutcome::Finding && check.gate_effect() == gate_effect
-        })
+        .filter(|check| belongs(check))
         .collect();
-    append_selected(output, &selected);
-}
-
-fn append_selected(output: &mut String, checks: &[&LintCheckResult]) {
     if checks.is_empty() {
-        output.push_str(": none\n");
         return;
     }
-    output.push_str(&format!(" ({}):\n", checks.len()));
+    output.push_str(&format!("\n{label} ({}):\n", checks.len()));
+    let mut groups: Vec<(String, Vec<&LintCheckResult>)> = Vec::new();
     for check in checks {
-        let summary = summary_name(check.summary_code());
-        let code_suffix = match (check.recommendation_code(), check.action_code()) {
-            (Some(recommendation), _) => {
-                format!("; recommendation: {}", recommendation_name(recommendation))
-            }
-            (None, Some(action)) => format!("; action: {}", action_name(action)),
-            (None, None) => String::new(),
+        let action = match (check.recommendation_code(), check.action_code()) {
+            (Some(recommendation), _) => recommendation.action(),
+            (None, Some(action)) => action.action(),
+            (None, None) => "",
         };
-        output.push_str(&format!("  {}: {summary}{code_suffix}\n", check.check_id()));
-        // The codes above are stable identifiers for scripts. This line is the
-        // same thing in plain English for the person reading the terminal.
-        output.push_str(&format!(
-            "    {}{}\n",
-            check.summary_code().meaning(),
-            match (check.recommendation_code(), check.action_code()) {
-                (Some(recommendation), _) => format!(" {}", recommendation.action()),
-                (None, Some(action)) => format!(" {}", action.action()),
-                (None, None) => String::new(),
+        let says = if check.outcome() == LintOutcome::Finding {
+            action.to_string()
+        } else {
+            format!("{} {action}", check.summary_code().meaning())
+        };
+        match groups.iter_mut().find(|(said, _)| *said == says) {
+            Some((_, checks)) => checks.push(check),
+            None => groups.push((says, vec![check])),
+        }
+    }
+    for (says, checks) in groups {
+        let finding = checks[0].outcome() == LintOutcome::Finding;
+        // One cause, such as a pages folder that is gone, can stop every check.
+        let shown = if finding { checks.len() } else { 8 };
+        for check in checks.iter().take(shown) {
+            // A check that found nothing, or never ran, must not read as a finding.
+            output.push_str(if finding { "  " } else { "  Checking: " });
+            output.push_str(check_subject(check.check_id()));
+            if finding {
+                append_counts(output, check);
             }
-        ));
-        let affected = check.metrics().iter().find_map(|metric| {
-            if metric.code() == LintMetricCode::AffectedRecords {
-                match metric.value() {
-                    LintMetricValue::Count { value } => Some(*value),
-                    LintMetricValue::Boolean { .. } | LintMetricValue::CatalogCode { .. } => None,
-                }
-            } else {
-                None
-            }
-        });
-        let mut evidence_items = check
-            .evidence()
-            .iter()
-            .take(8)
-            .map(evidence_name)
-            .collect::<Vec<_>>();
-        if check.evidence().len() > evidence_items.len() {
-            evidence_items.push(format!(
-                "+{}_more",
-                check.evidence().len() - evidence_items.len()
+            output.push_str(&format!(" [{}]\n", id_and_evidence(check)));
+        }
+        if checks.len() > shown {
+            output.push_str(&format!(
+                "  and {} more (`wenlan lint --format json` lists them)\n",
+                checks.len() - shown
             ));
         }
-        let evidence = evidence_items.join(",");
-        output.push_str(&format!(
-            "    affected={}; evaluated={}/{}; evidence={}; truncated={}\n",
-            affected.map_or_else(|| "unknown".to_string(), |value| value.to_string()),
-            check.coverage().evaluated(),
-            check.coverage().denominator(),
-            if evidence.is_empty() {
-                "none"
-            } else {
-                &evidence
-            },
-            check.coverage().truncated(),
-        ));
+        output.push_str(&format!("    {}\n", says.trim_end()));
     }
 }
 
-const fn group_index(group: LintCheckGroup) -> usize {
-    match group {
-        LintCheckGroup::Identity => 0,
-        LintCheckGroup::KnowledgeGraph => 1,
-        LintCheckGroup::Memories => 2,
-        LintCheckGroup::Operations => 3,
-        LintCheckGroup::Pages => 4,
-        LintCheckGroup::Runtime => 5,
-        LintCheckGroup::Serving => 6,
+fn append_counts(output: &mut String, check: &LintCheckResult) {
+    let affected =
+        check
+            .metrics()
+            .iter()
+            .find_map(|metric| match (metric.code(), metric.value()) {
+                (LintMetricCode::AffectedRecords, LintMetricValue::Count { value }) => Some(*value),
+                _ => None,
+            });
+    let evaluated = check.coverage().evaluated();
+    let unread = check.coverage().denominator() - evaluated;
+    if let Some(affected) = affected {
+        output.push_str(&format!(": {affected} of {evaluated}"));
     }
+    if unread > 0 {
+        output.push_str(&format!(" ({unread} not looked at)"));
+    }
+}
+
+fn id_and_evidence(check: &LintCheckResult) -> String {
+    let evidence = check
+        .evidence()
+        .iter()
+        .take(8)
+        .map(evidence_name)
+        .collect::<Vec<_>>();
+    let more = check.evidence().len() - evidence.len();
+    let mut text = check.check_id().to_string();
+    if !evidence.is_empty() {
+        text.push(' ');
+        text.push_str(&evidence.join(","));
+    }
+    if more > 0 {
+        text.push_str(&format!(",+{more}_more"));
+    }
+    text
 }
 
 fn evidence_name(evidence: &LintEvidenceRef) -> String {
@@ -533,31 +511,5 @@ const fn reason_name(reason: LintReasonCode) -> &'static str {
         LintReasonCode::SemanticPopulationIncomplete => "semantic_population_incomplete",
         LintReasonCode::SemanticDisagreementUnresolved => "semantic_disagreement_unresolved",
         LintReasonCode::SemanticSecondJudgeRequired => "semantic_second_judge_required",
-    }
-}
-
-const fn recommendation_name(recommendation: LintRecommendationCode) -> &'static str {
-    match recommendation {
-        LintRecommendationCode::ReviewFinding => "review_finding",
-        LintRecommendationCode::RestorePrerequisite => "restore_prerequisite",
-        LintRecommendationCode::RerunAfterSnapshotStabilizes => "rerun_after_snapshot_stabilizes",
-        LintRecommendationCode::InspectRuntime => "inspect_runtime",
-    }
-}
-
-const fn action_name(action: LintActionCode) -> &'static str {
-    match action {
-        LintActionCode::ChooseModelSource => "choose_model_source",
-    }
-}
-
-const fn summary_name(summary: LintSummaryCode) -> &'static str {
-    match summary {
-        LintSummaryCode::CheckPassed => "check_passed",
-        LintSummaryCode::FindingDetected => "finding_detected",
-        LintSummaryCode::PrerequisiteUnavailable => "prerequisite_unavailable",
-        LintSummaryCode::SnapshotInconsistent => "snapshot_inconsistent",
-        LintSummaryCode::ExecutionFailed => "execution_failed",
-        LintSummaryCode::ExpectedEmpty => "expected_empty",
     }
 }

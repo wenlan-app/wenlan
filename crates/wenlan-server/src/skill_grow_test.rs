@@ -9720,6 +9720,33 @@ async fn ux_chat_33_a_yes_in_the_box_makes_only_the_rule_it_named() {
         let late = preference_rule_on_confirm(&scratch.db, None, &person, id, Some(&other)).await;
         assert!(matches!(late, Err(ServerError::Conflict(_))), "{id}");
         assert!(!shared().contains(text));
+        // Replaced by a newer one after the box came up: no rule either.
+        let newer = format!("newer-{id}");
+        scratch
+            .db
+            .upsert_documents(vec![wenlan_core::sources::RawDocument {
+                source: "memory".into(),
+                source_id: newer.clone(),
+                title: "Newer".into(),
+                content: "Something newer".into(),
+                memory_type: Some("preference".into()),
+                space: space.map(str::to_string),
+                supersedes: Some(id.into()),
+                ..Default::default()
+            }])
+            .await
+            .unwrap();
+        let ConfirmBody::Waiting(same) = &yes else {
+            unreachable!()
+        };
+        let late = preference_rule_on_confirm(&scratch.db, None, &person, id, Some(same)).await;
+        assert!(matches!(late, Err(ServerError::Conflict(_))), "{id}");
+        assert!(!shared().contains(text));
+        scratch
+            .db
+            .delete_by_source_id("memory", &newer)
+            .await
+            .unwrap();
         let reply = handle_confirm_memory(
             axum::extract::State(scratch.shared.clone()),
             headers.clone(),

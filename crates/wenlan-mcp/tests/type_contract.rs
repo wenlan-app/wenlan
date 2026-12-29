@@ -633,6 +633,7 @@ async fn t8_forget_roundtrip() {
     let deleted_response = ForgetMemoryResponse {
         deleted: true,
         restorable: true,
+        forgotten_version: Some(2),
     };
     Mock::given(method("DELETE"))
         .and(path("/api/memory/delete/mem_xyz"))
@@ -666,6 +667,7 @@ async fn t8_forget_roundtrip() {
     let missing_response = ForgetMemoryResponse {
         deleted: false,
         restorable: false,
+        forgotten_version: None,
     };
     Mock::given(method("DELETE"))
         .and(path("/api/memory/delete/mem_missing"))

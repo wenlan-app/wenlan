@@ -68,7 +68,10 @@ impl ChatExportParser for ClaudeParser {
 
         let mut out = Vec::with_capacity(raw.len());
         for raw_conv in raw {
-            let branch = current_branch(&raw_conv.chat_messages);
+            let Some(branch) = current_branch(&raw_conv.chat_messages) else {
+                *unreadable += 1;
+                continue;
+            };
             let messages = branch_messages(&branch);
             if messages.is_empty() {
                 continue;
@@ -133,49 +136,47 @@ fn extract_content(raw: &RawClaudeMessage) -> String {
 /// Claude `chat_messages` arrays are sorted by `created_at` ascending, and
 /// conversations can branch when responses are regenerated. The current
 /// branch is defined as the path from root to the last-created message.
-fn current_branch(messages: &[RawClaudeMessage]) -> Vec<&RawClaudeMessage> {
-    let Some(last) = messages.last() else {
-        return Vec::new();
-    };
+/// A message that names no parent, as in some exports, or one that is not in
+/// the file follows the nearest one before it, so no earlier turn is lost; so
+/// does an answer marked as the first message. `None` when the parents go in a
+/// circle.
+fn current_branch(messages: &[RawClaudeMessage]) -> Option<Vec<&RawClaudeMessage>> {
+    // Build uuid → position lookup.
+    let by_uuid: HashMap<&str, usize> = messages
+        .iter()
+        .enumerate()
+        .map(|(i, m)| (m.uuid.as_str(), i))
+        .collect();
 
-    // Build uuid → &message lookup.
-    let by_uuid: HashMap<&str, &RawClaudeMessage> =
-        messages.iter().map(|m| (m.uuid.as_str(), m)).collect();
-
-    // Walk backward from `last` via parent_message_uuid until we hit the
-    // root sentinel. Cap iterations defensively.
     let mut chain: Vec<&RawClaudeMessage> = Vec::new();
-    let mut current: &RawClaudeMessage = last;
-    let mut reached_terminal = false;
-    for _ in 0..100_000 {
-        chain.push(current);
-        if current.parent_message_uuid == ROOT_PARENT_SENTINEL {
-            reached_terminal = true;
-            break;
-        }
-        match by_uuid.get(current.parent_message_uuid.as_str()) {
-            Some(parent) => current = parent,
-            None => {
-                reached_terminal = true;
-                break; // Orphaned parent — stop here.
+    let mut walked = vec![false; messages.len()];
+    let mut stepped_back = false;
+    let mut next = messages.len().checked_sub(1);
+    while let Some(at) = next {
+        if walked[at] {
+            if stepped_back {
+                break; // Not a circle the export has: keep what was found.
             }
+            log::warn!("current_branch: the parents of a chat go in a circle; it is not read");
+            return None;
         }
-    }
-
-    // If the iteration cap was exhausted without reaching a terminal
-    // condition (root sentinel or orphan), the chain is malformed (likely
-    // cyclic). Return empty to skip it.
-    if !reached_terminal {
-        log::warn!(
-            "current_branch: chain did not reach root sentinel after walking {} messages; skipping malformed conversation",
-            chain.len()
-        );
-        return Vec::new();
+        walked[at] = true;
+        let current = &messages[at];
+        chain.push(current);
+        next = match current.parent_message_uuid.as_deref() {
+            Some(ROOT_PARENT_SENTINEL) if current.sender != "assistant" => None,
+            parent => parent
+                .and_then(|uuid| by_uuid.get(uuid).copied())
+                .or_else(|| {
+                    stepped_back = true;
+                    (0..at).rev().find(|&before| !walked[before])
+                }),
+        };
     }
 
     // Walked backward — reverse for chronological order.
     chain.reverse();
-    chain
+    Some(chain)
 }
 
 /// The branch's chat text as memory pairs.
@@ -289,17 +290,7 @@ struct RawClaudeConversation {
     #[serde(default)]
     summary: String,
     created_at: String,
-    #[allow(dead_code)]
-    updated_at: String,
-    #[allow(dead_code)]
-    account: RawClaudeAccount,
     chat_messages: Vec<RawClaudeMessage>,
-}
-
-#[derive(Deserialize)]
-struct RawClaudeAccount {
-    #[allow(dead_code)]
-    uuid: String,
 }
 
 #[derive(Deserialize, Clone)]
@@ -319,7 +310,8 @@ struct RawClaudeMessage {
     #[allow(dead_code)]
     #[serde(default)]
     files: Vec<serde_json::Value>,
-    parent_message_uuid: String,
+    #[serde(default)]
+    parent_message_uuid: Option<String>,
 }
 
 #[derive(Deserialize, Clone)]
@@ -777,10 +769,8 @@ mod tests {
 
     #[test]
     fn parse_skips_conversation_with_no_root_sentinel() {
-        // Messages form a cycle: A → B → A. The parent-chain walker will
-        // loop until the 100_000 iteration cap without ever reaching the
-        // root sentinel. The parser should detect this and return 0
-        // conversations rather than a garbage chain.
+        // Messages form a cycle: A → B → A. The chat is counted as unreadable,
+        // so the person hears of it, rather than read as a garbage chain.
         let json = r#"[
           {
             "uuid": "conv-cycle",
@@ -821,9 +811,11 @@ mod tests {
         ]);
         let cursor = Cursor::new(zip_bytes.as_slice());
         let mut archive = zip::ZipArchive::new(cursor).unwrap();
-        let conversations = ClaudeParser::new().parse(&mut archive, &mut 0).unwrap();
-        // Cyclic chain never reaches root sentinel — conversation must be skipped.
-        assert_eq!(conversations.len(), 0);
+        let mut unreadable = 0;
+        let conversations = ClaudeParser::new()
+            .parse(&mut archive, &mut unreadable)
+            .unwrap();
+        assert_eq!((conversations.len(), unreadable), (0, 1));
     }
 
     #[test]
@@ -848,6 +840,85 @@ mod tests {
         let parser = ClaudeParser::new();
         let conversations = parser.parse(&mut archive, &mut 0).expect("parse succeeds");
         assert_eq!(conversations.len(), 0);
+    }
+
+    /// Some exports hold a flat list of messages that name no parent.
+    #[test]
+    fn an_export_without_message_parents_keeps_every_message_in_order() {
+        let chats = parse_one(
+            r#"[{"uuid": "old", "name": "Trip", "created_at": "2025-03-01T10:00:00Z", "chat_messages": [
+              {"uuid": "m1", "text": "Where to?", "sender": "human", "created_at": "2025-03-01T10:00:00Z"},
+              {"uuid": "m2", "text": "Kyoto.", "sender": "assistant", "created_at": "2025-03-01T10:00:05Z"},
+              {"uuid": "m3", "text": "When?", "sender": "human", "created_at": "2025-03-01T10:01:00Z"},
+              {"uuid": "m4", "text": "In April.", "sender": "assistant", "created_at": "2025-03-01T10:01:05Z"}
+            ]}]"#,
+        );
+        assert_eq!(chats.len(), 1);
+        let words: String = chats[0]
+            .messages
+            .iter()
+            .map(|m| m.content.as_str())
+            .collect();
+        let at = |w: &str| {
+            words
+                .find(w)
+                .unwrap_or_else(|| panic!("{w} is missing: {words}"))
+        };
+        assert!(
+            at("Where to?") < at("Kyoto.")
+                && at("Kyoto.") < at("When?")
+                && at("When?") < at("In April.")
+        );
+    }
+
+    /// What is read of a chat of four turns, by what each names as its parent.
+    fn turns_kept(parents: [Option<&str>; 4]) -> Vec<String> {
+        let turns: Vec<serde_json::Value> = parents
+            .iter()
+            .enumerate()
+            .map(|(i, parent)| {
+                let mut turn = serde_json::json!({
+                    "uuid": format!("m{i}"),
+                    "text": format!("turn {i}"),
+                    "sender": if i % 2 == 0 { "human" } else { "assistant" },
+                    "created_at": format!("2025-03-01T10:00:0{i}Z"),
+                });
+                if let Some(parent) = parent {
+                    turn["parent_message_uuid"] = (*parent).into();
+                }
+                turn
+            })
+            .collect();
+        let chat = serde_json::json!([{"uuid": "c", "name": "Trip",
+            "created_at": "2025-03-01T10:00:00Z", "chat_messages": turns}]);
+        let chats = parse_one(&chat.to_string());
+        chats[0]
+            .messages
+            .iter()
+            .map(|m| m.content.clone())
+            .collect()
+    }
+
+    #[test]
+    fn a_turn_whose_parent_is_unknown_follows_the_one_before_it() {
+        let whole = [
+            "User: turn 0\nAssistant: turn 1",
+            "User: turn 2\nAssistant: turn 3",
+        ];
+        let root = Some(ROOT_PARENT_SENTINEL);
+        for parents in [
+            [None, None, Some("m1"), Some("m2")],
+            [root, Some("m0"), None, Some("m2")],
+            [root, Some("m0"), Some("m1"), None],
+            [root, Some("m0"), Some("not in the file"), Some("m2")],
+            [root, Some("m0"), Some("m1"), root],
+            // The first names a later one, so the walk comes back to it.
+            [Some("m2"), None, None, Some("m2")],
+        ] {
+            assert_eq!(turns_kept(parents), whole, "{parents:?}");
+        }
+        // An edited first question starts the chat again.
+        assert_eq!(turns_kept([root, Some("m0"), root, Some("m2")]), whole[1..]);
     }
 
     fn parse_one(json: &str) -> Vec<ParsedConversation> {

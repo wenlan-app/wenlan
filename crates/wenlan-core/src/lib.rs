@@ -8,6 +8,8 @@
 
 pub use wenlan_types;
 
+pub mod about_you;
+pub mod about_you_night;
 pub mod account;
 pub mod agent_cli_llm;
 pub mod ai_memory_import;
@@ -40,6 +42,7 @@ pub mod db;
 pub mod decay;
 mod derived_artifact_state;
 pub mod diagrams;
+pub mod disk;
 pub mod document_enrichment;
 #[cfg(test)]
 mod drift_guard;

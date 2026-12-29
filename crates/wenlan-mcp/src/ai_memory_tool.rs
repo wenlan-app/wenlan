@@ -387,9 +387,17 @@ impl WenlanMcpServer {
                 "{id} is not waiting for the person's yes. Call decide_held_memory with no id to ask about what is."
             )));
         }
+        // What the person prefers is in no Space (UX-CLI-5), so a Space only
+        // the folder picked must not hide it.
+        let folder = super::folder_picks_the_space(&None)
+            .then(crate::lock_state::folder_space)
+            .flatten();
         let request = ListMemoriesRequest {
             memory_type: None,
-            space: super::effective_space(&None),
+            space: match folder {
+                Some(_) => None,
+                None => super::effective_space(&None),
+            },
             limit: i64::MAX as usize,
             confirmed: None,
             held: true,
@@ -397,7 +405,7 @@ impl WenlanMcpServer {
             project: None,
             topic: None,
         };
-        let list: ListMemoriesResponse = match self
+        let mut list: ListMemoriesResponse = match self
             .client
             .post_with_header(
                 "/api/memory/list",
@@ -414,6 +422,10 @@ impl WenlanMcpServer {
                 ))
             }
         };
+        if let Some(folder) = &folder {
+            list.memories
+                .retain(|held| in_folder_or_no_space(held.space.as_deref(), folder));
+        }
         let mut total = list.memories.len();
         let mut decided = 0;
         let mut skipped = false;
@@ -623,6 +635,12 @@ impl WenlanMcpServer {
         detail.memory
     }
 
+    fn memory_confirmed(&self, id: &str) {
+        if let Some(changes) = &self.message_changes {
+            changes.memory_confirmed(id);
+        }
+    }
+
     async fn is_confirmed(&self, id: &str) -> bool {
         self.memory_now(id).await.is_some_and(|now| now.confirmed)
     }
@@ -713,6 +731,7 @@ impl WenlanMcpServer {
             {
                 Ok(reply) if reply.updated && reply.confirmed => {
                     kept += 1;
+                    self.memory_confirmed(&memory.source_id);
                     rules_waiting += usize::from(reply.rule_plan.is_some());
                 }
                 // Its rule can fail after the memory itself was confirmed.
@@ -720,6 +739,7 @@ impl WenlanMcpServer {
                     if !changed_since(&error) && self.is_confirmed(&memory.source_id).await =>
                 {
                     kept += 1;
+                    self.memory_confirmed(&memory.source_id);
                     said.push(
                         "It could not be added to their shared rules, so not every AI tool \
                          has it yet. Tell the person; saving it as a rule tries that part again."
@@ -730,6 +750,7 @@ impl WenlanMcpServer {
                     reason: Some(reason),
                     ..
                 }) => {
+                    total -= usize::from(reason == wenlan_types::requests::WAITING_MEMORY_REPLACED);
                     if !said.contains(&reason) {
                         said.push(reason);
                     }
@@ -776,7 +797,8 @@ impl WenlanMcpServer {
 
 fn changed_since(error: &crate::client::WenlanError) -> bool {
     matches!(error, crate::client::WenlanError::Api { reason: Some(reason), .. }
-        if reason == wenlan_types::requests::WAITING_MEMORY_CHANGED)
+        if reason == wenlan_types::requests::WAITING_MEMORY_CHANGED
+            || reason == wenlan_types::requests::WAITING_MEMORY_REPLACED)
 }
 
 /// The memories this AI tool's session has asked about: the others come first
@@ -796,6 +818,13 @@ fn not_asked_yet_first(mut waiting: Vec<String>) -> Vec<String> {
 const WAITING_KINDS: [&str; 3] = ["preference", "gotcha", "lesson"];
 /// The most boxes one call opens, so a full list never holds the person.
 const MOST_ASKED: usize = 5;
+
+/// Whether a memory is in the folder's Space or in none.
+fn in_folder_or_no_space(space: Option<&str>, folder: &str) -> bool {
+    space.is_none_or(|space| {
+        space.is_empty() || space == wenlan_types::memory::UNFILED_SPACE_ID || space == folder
+    })
+}
 
 fn waits_for_a_yes(memory: &MemoryItem) -> bool {
     memory
@@ -825,7 +854,7 @@ fn waiting_question(memory: &MemoryItem, form: BoxForm) -> Option<String> {
     let space = memory
         .space
         .as_deref()
-        .filter(|space| !space.is_empty() && *space != super::UNFILED_SPACE_ID);
+        .filter(|space| !space.is_empty() && *space != wenlan_types::memory::UNFILED_SPACE_ID);
     if space.is_some_and(cannot_be_quoted) {
         return None;
     }

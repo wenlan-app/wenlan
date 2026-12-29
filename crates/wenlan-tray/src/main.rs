@@ -12,6 +12,7 @@ mod gui;
     all(target_os = "linux", feature = "linux-gui")
 ))]
 fn main() {
+    wenlan_types::this_computer::is_reached_without_a_proxy();
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--version")) {
         println!("wenlan-tray {}", env!("CARGO_PKG_VERSION"));
         return;

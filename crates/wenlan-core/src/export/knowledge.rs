@@ -19,16 +19,16 @@ use wenlan_types::CodeBasisLocator;
 #[path = "knowledge_folders.rs"]
 mod folders;
 pub use folders::{
-    adoption_frontmatter, collision_key, create_knowledge_folder, delete_empty_knowledge_folder,
-    drop_pending_adoption, follow_external_moves, has_origin_version, knowledge_edit_targets,
-    knowledge_folder_contents, knowledge_markdown_paths, list_knowledge_folders,
-    move_projected_page, note_file_taken_in, note_missing_pages, note_person_file, origin_id_line,
-    page_file_still_gone, pending_adoptions, person_page_files, read_knowledge_markdown,
-    reclaim_returned_page, record_person_note, recorded_page_file, release_page_copy,
-    rename_knowledge_folder, restamp_person_note, stamp_person_note, unstamp_person_note,
-    validate_knowledge_folder_path, wenlan_page_digests, KnowledgeFolderContents,
-    KnowledgeFolderEntry, MissingPages, PersonPageFile, WrittenPageFile, MASS_MISSING_FLOOR,
-    MISSING_SETTLE_SECS,
+    add_knowledge_folder, adoption_frontmatter, collision_key, create_knowledge_folder,
+    delete_empty_knowledge_folder, drop_pending_adoption, follow_external_moves,
+    has_origin_version, knowledge_edit_targets, knowledge_folder_contents,
+    knowledge_markdown_paths, list_knowledge_folders, move_projected_page, note_file_taken_in,
+    note_missing_pages, note_person_file, origin_id_line, page_file_still_gone, pending_adoptions,
+    person_page_files, read_knowledge_markdown, reclaim_returned_page, record_person_note,
+    recorded_page_file, release_page_copy, rename_knowledge_folder, restamp_person_note,
+    stamp_person_note, unstamp_person_note, validate_knowledge_folder_path, wenlan_page_digests,
+    KnowledgeFolderContents, KnowledgeFolderEntry, MissingPages, PersonPageFile, WrittenPageFile,
+    MASS_MISSING_FLOOR, MISSING_SETTLE_SECS,
 };
 
 const KNOWLEDGE_STATE_SCHEMA_V2: u32 = 2;
@@ -6398,11 +6398,20 @@ impl KnowledgeProjectionWrite {
         database: &crate::db::MemoryDB,
         space: &str,
     ) -> Result<(), WenlanError> {
-        let files = self.writer.page_files();
-        for page in database
+        let pages = database
             .list_pages_by_space("active", Some(space), 1_000_000, 0)
-            .await?
-        {
+            .await?;
+        self.rewrite_page_files(database, &pages).await
+    }
+
+    /// The same for the pages a removed Space gave back to no Space.
+    pub async fn rewrite_page_files(
+        &self,
+        database: &crate::db::MemoryDB,
+        pages: &[Page],
+    ) -> Result<(), WenlanError> {
+        let files = self.writer.page_files();
+        for page in pages {
             if !files.contains_key(&page.id) {
                 continue;
             }
