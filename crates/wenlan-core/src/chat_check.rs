@@ -391,7 +391,8 @@ const STOPWORDS: &[&str] = &[
     "but", "all", "any", "now", "then", "there", "here", "just", "also", "please", "want", "need",
 ];
 
-fn tokens(text: &str) -> HashSet<String> {
+/// The words of `text` that carry its meaning, and pairs of CJK characters.
+pub(crate) fn tokens(text: &str) -> HashSet<String> {
     let lower = text.to_lowercase();
     let mut out = HashSet::new();
     let mut word = String::new();

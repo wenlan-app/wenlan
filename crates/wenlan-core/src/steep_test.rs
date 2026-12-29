@@ -1501,6 +1501,12 @@ async fn ux_ask_8_a_newer_source_wins_over_one_that_still_says_it() {
         // One source that tells what was so and what is so now.
         (both, "$12", true),
         (both, "$9", false),
+        // About something else, in a source that still says it.
+        (
+            "The fee is $9. Members pay by card every month.",
+            "by card",
+            false,
+        ),
     ] {
         let (db, _dir) = test_db().await;
         memory(
