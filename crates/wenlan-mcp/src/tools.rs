@@ -4852,8 +4852,14 @@ impl WenlanMcpServer {
         let client = self.session_client(params.session.as_deref()).await;
         let req = recall_search_request(params);
 
-        let resp: SearchMemoryResponse =
-            try_call!(client.post("/api/memory/search", &req), "search");
+        let resp: SearchMemoryResponse = match client.post("/api/memory/search", &req).await {
+            Ok(resp) => resp,
+            Err(e) => {
+                return Ok(self
+                    .space_read_error(e, "search", req.space.as_deref())
+                    .await)
+            }
+        };
 
         if self.tool_profile.projects_query_output() {
             return query_success(query_output::project_recall(&resp));
@@ -16364,12 +16370,14 @@ mod tests {
             }])))
             .mount(&mock)
             .await;
-        Mock::given(wiremock::matchers::path_regex("^/api/(pages|brief)$"))
-            .respond_with(ResponseTemplate::new(422).set_body_json(serde_json::json!({
-                "error": "unknown Space: nosuchspace"
-            })))
-            .mount(&mock)
-            .await;
+        Mock::given(wiremock::matchers::path_regex(
+            "^/api/(pages|brief|memory/search)$",
+        ))
+        .respond_with(ResponseTemplate::new(422).set_body_json(serde_json::json!({
+            "error": "unknown Space: nosuchspace"
+        })))
+        .mount(&mock)
+        .await;
         let args = serde_json::json!({"space": "nosuchspace"});
         for result in [
             server
@@ -16377,6 +16385,14 @@ mod tests {
                 .await,
             server
                 .brief_impl(serde_json::from_value(args).unwrap())
+                .await,
+            server
+                .recall_impl(
+                    serde_json::from_value(
+                        serde_json::json!({"query": "rent", "space": "nosuchspace"}),
+                    )
+                    .unwrap(),
+                )
                 .await,
         ] {
             assert_eq!(
