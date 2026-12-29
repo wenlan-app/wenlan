@@ -881,6 +881,64 @@ describe("PageDetail with the real MarkdownEditor and CodeMirror", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it.each([
+    ["the heading", "# New heading\n\nOne.\n\nTwo.", PAGE.title],
+    ["the page's name and heading", "# New heading\n\nOne.\n\nTwo.", "New heading"],
+  ])("UX-SAVE-1 never renames a page because an AI tool changed %s while you typed", async (_what, content, title) => {
+    const start = { ...PAGE, content: `# ${PAGE.title}\n\nOne.\n\nTwo.` };
+    const theirs = { ...start, title, content, version: PAGE.version + 1 };
+    tauriMocks.getPage.mockResolvedValue(start);
+    let version = theirs.version;
+    tauriMocks.updatePage.mockImplementation(async (input: { content: string; expectedVersion: number }) => {
+      if (input.expectedVersion !== version) return { outcome: "conflict", message: "changed" };
+      version += 1;
+      tauriMocks.getPage.mockResolvedValue({ ...theirs, content: input.content, version });
+      return { outcome: "saved" };
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const register = vi.fn();
+    render(
+      <QueryClientProvider client={client}>
+        <PageDetail pageId={PAGE.id} initialMode="edit" onBack={vi.fn()} onMemoryClick={vi.fn()} onPageClick={vi.fn()} onRegisterFlush={register} />
+      </QueryClientProvider>,
+    );
+    const view = editorViewFromTextbox(await screen.findByRole("textbox", { name: "Page editor" }));
+    act(() => view.dispatch({ changes: { from: view.state.doc.length, insert: " Typed." }, selection: { anchor: view.state.doc.length + 7 } }));
+    act(() => { client.setQueryData(["page", PAGE.id], theirs); });
+    await waitFor(() => expect(view.state.doc.toString()).toBe(`${content} Typed.`));
+    const flush = register.mock.lastCall?.[0] as () => Promise<boolean>;
+    await act(async () => expect(await flush()).toBe(true));
+    act(() => view.dispatch({ changes: { from: view.state.doc.length, insert: " More." }, selection: { anchor: view.state.doc.length + 6 } }));
+    await act(async () => { await flush(); });
+    expect(tauriMocks.renamePage).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps the name you are typing in the heading when an AI tool changes another paragraph", async () => {
+    const start = { ...PAGE, content: `# ${PAGE.title}\n\nOne.\n\nTwo.` };
+    const theirs = { ...start, content: `# ${PAGE.title}\n\nOne.\n\nTwo, from an AI tool.`, version: PAGE.version + 1 };
+    tauriMocks.getPage.mockResolvedValue(start);
+    tauriMocks.updatePage.mockImplementation(async (input: { content: string }) => {
+      tauriMocks.getPage.mockResolvedValue({ ...theirs, content: input.content, version: theirs.version + 1 });
+      return { outcome: "saved" };
+    });
+    tauriMocks.renamePage.mockResolvedValue({ outcome: "saved" });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <PageDetail pageId={PAGE.id} initialMode="edit" onBack={vi.fn()} onMemoryClick={vi.fn()} onPageClick={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    const view = editorViewFromTextbox(await screen.findByRole("textbox", { name: "Page editor" }));
+    const end = 2 + PAGE.title.length;
+    act(() => view.dispatch({ changes: { from: end, insert: " two" }, selection: { anchor: end + 4 } }));
+    act(() => { client.setQueryData(["page", PAGE.id], theirs); });
+    await waitFor(() => expect(view.state.doc.toString()).toContain("from an AI tool"));
+    act(() => view.dispatch({ selection: { anchor: view.state.doc.length } }));
+    await waitFor(() => expect(tauriMocks.renamePage).toHaveBeenCalled());
+    expect(JSON.stringify(tauriMocks.renamePage.mock.calls[0])).toContain(`${PAGE.title} two`);
+  });
+
   it("Back waits for canonical confirmation and leaves the editor intact until then", async () => {
     let finishRead!: (page: typeof PAGE) => void;
     const canonical = new Promise<typeof PAGE>((resolve) => { finishRead = resolve; });

@@ -2081,8 +2081,22 @@ export default function PageDetail({
     if (!editing || editGate.kind !== "editor" || currentDraftSource() !== document) return null;
     const edits = mergeEdits(startedFrom, newer.content, document);
     // Undo replays these on other text; there they no longer apply.
-    if (!edits || !editorRef.current?.applyExternalEdits((text) => (text === document ? edits : []))) return null;
-    if (edits.length > 0 && editDocumentRef.current === document) return null;
+    if (!edits) return null;
+    // The edits reach handleDocumentChange like typing does; a heading they
+    // change was not typed here, so it is no new name for the page.
+    const wasTitleLine = titleLineRef.current;
+    const heading = leadingMarkdownH1(document)?.text;
+    titleLineRef.current = false;
+    if (!editorRef.current?.applyExternalEdits((text) => (text === document ? edits : [])) ||
+        (edits.length > 0 && editDocumentRef.current === document)) {
+      titleLineRef.current = wasTitleLine;
+      return null;
+    }
+    const joined = editDocumentRef.current;
+    const ownName = leadingMarkdownH1(joined)?.text === heading && newer.title === editPageTitleRef.current;
+    titleLineRef.current = ownName ? wasTitleLine : leadingMarkdownH1MatchesTitle(joined, newer.title);
+    editPageTitleRef.current = newer.title;
+    setEditHasMatchingTitle(titleLineRef.current);
     editorPageRef.current = newer;
     return currentDraftSource();
   };
