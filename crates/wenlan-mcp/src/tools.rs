@@ -10208,11 +10208,12 @@ impl WenlanMcpServer {
                 tell_the_answer(&mut result, words, applied);
             } else if let (false, Some(told)) = (applied, &plan.told) {
                 // Told only that it waits, AI tools say "just say yes here".
-                let told =
-                    format!("{told} Tell them where: a yes typed in this chat approves nothing.");
-                if let Some(serde_json::Value::Object(map)) = &mut result.structured_content {
-                    map.insert("told".into(), told.into());
-                }
+                let open = self.client.open_parts(&OpenItem::RuleChange(&plan.id)).1;
+                let open = open.map_or(" ".to_string(), |open| format!("\n{open}\n"));
+                let told = format!(
+                    "{told}{open}Tell them where: a yes typed in this chat approves nothing."
+                );
+                replace_told(&mut result, &told, false);
             }
             let from = self.updated_from(&peer);
             let kept = crate::updated::kept_tools_sentence(&plan.kept_tools);
@@ -10618,9 +10619,15 @@ fn strip_space_from_tool_schema(mut tool: Tool) -> Tool {
 
 /// What the person answered in the question box. Claude Code and Codex hand the
 /// model only the structured part, so it is said there too, in place of "this
-/// waits for the person". The text that repeats the structured part changes
-/// with it: a tool that reads both was told two opposite things.
+/// waits for the person".
 fn tell_the_answer(result: &mut CallToolResult, words: &str, applied: bool) {
+    replace_told(result, words, applied);
+    result.content.push(ContentBlock::text(words));
+}
+
+/// Put `words` in the structured part. The text that repeats that part changes
+/// with it: a tool that reads both was told two opposite things.
+fn replace_told(result: &mut CallToolResult, words: &str, applied: bool) {
     let before = result.structured_content.as_ref().map(|v| v.to_string());
     if let Some(serde_json::Value::Object(map)) = &mut result.structured_content {
         map.insert("told".into(), words.into());
@@ -10638,7 +10645,6 @@ fn tell_the_answer(result: &mut CallToolResult, words: &str, applied: bool) {
             }
         }
     }
-    result.content.push(ContentBlock::text(words));
 }
 
 /// A tool's own successful structured output read back as its typed shape.
