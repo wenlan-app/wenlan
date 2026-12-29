@@ -2894,6 +2894,10 @@ const en = {
         label: "Account",
         hint: "Sign-in, your library and computers",
       },
+      sync: {
+        label: "Sync",
+        hint: "Your other computers and phone",
+      },
       sources: {
         label: "Sources",
         hint: "Connected files and imports",
@@ -7759,6 +7763,10 @@ const zhHans = {
         label: "账号",
         hint: "登录、资料库和电脑",
       },
+      sync: {
+        label: "同步",
+        hint: "其他电脑和手机",
+      },
       sources: {
         label: "来源",
         hint: "已连接文件和导入",
@@ -12587,6 +12595,10 @@ const zhHant = {
       account: {
         label: "帳號",
         hint: "登入、資料庫和電腦",
+      },
+      sync: {
+        label: "同步",
+        hint: "其他電腦和手機",
       },
       sources: {
         label: "來源",

@@ -329,12 +329,15 @@ enum Commands {
     },
     /// See your Wenlan account: how you sign in, your library and your
     /// computers.
+    // Hidden with `github` until people can sign in (UX-SIGN-17).
+    #[command(hide = true)]
     Account {
         #[command(subcommand)]
         command: Option<commands::account::AccountCommand>,
     },
     /// Keep your library or a notes folder in your own private GitHub
     /// repository.
+    #[command(hide = true)]
     Github {
         #[command(subcommand)]
         command: Option<commands::github::GithubCommand>,
@@ -358,7 +361,8 @@ enum Commands {
 
 /// Help groups for `wenlan --help`, in display order. Only names live here;
 /// each description stays on its `Commands` doc comment. Hidden subcommands
-/// (`sweep`, `agents`) are deliberately absent. The first `FIRST_PAGE_GROUPS`
+/// (`sweep`, `agents`, and `account` and `github` until people can sign in) are
+/// deliberately absent. The first `FIRST_PAGE_GROUPS`
 /// groups are the short help; `wenlan help all` writes out every group.
 const HELP_GROUPS: &[(&str, &[&str])] = &[
     (
@@ -374,7 +378,7 @@ const HELP_GROUPS: &[(&str, &[&str])] = &[
     (
         "More",
         &[
-            "skills", "memories", "sources", "account", "github", "follow", "unfollow", "follows",
+            "skills", "memories", "sources", "follow", "unfollow", "follows",
             "spaces", "repo", "undo", "backup", "fix", "activity", "curate", "lint", "models",
             "keys", "steep", "outbox", "export", "entities", "tool",
         ],

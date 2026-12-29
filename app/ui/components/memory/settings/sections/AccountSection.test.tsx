@@ -73,7 +73,7 @@ function show() {
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
 
 /** What the daemon says from now on. */
-function now({ signIn = SIGNED_IN, library = NOT_KEPT, account = NO_ACCOUNT, shares = [] }: {
+function now({ signIn = SIGNED_IN, library = NOT_KEPT, account = signIn.state === "signed_out" ? { ...NO_ACCOUNT, state: "signed_out" } : NO_ACCOUNT, shares = [] }: {
   signIn?: GithubSignIn; library?: LibraryOnGithub; account?: WenlanAccount; shares?: SharedStatus[];
 }) {
   vi.mocked(githubSignIn).mockResolvedValue(signIn);
@@ -106,6 +106,7 @@ describe("Settings › Account", () => {
     expect(await screen.findByRole("heading", { name: "Your library in GitHub" }, { timeout: 4000 })).toBeVisible();
     expect(keepLibraryOnGithub).not.toHaveBeenCalled();
     vi.mocked(keepLibraryOnGithub).mockResolvedValue({ ...NOT_KEPT, problem: { why: "not_allowed" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled(), { timeout: 4000 });
     press("Continue");
     expect(await screen.findByRole("heading", { name: "Make a place on GitHub" })).toBeVisible();
     expect(keepLibraryOnGithub).toHaveBeenCalledWith("alex/wenlan");

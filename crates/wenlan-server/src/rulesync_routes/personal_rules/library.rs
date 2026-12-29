@@ -17,6 +17,7 @@ use std::time::Instant;
 
 use wenlan_core::shared_space::rules::{self as shared, Part, Texts};
 use wenlan_core::shared_space::skills as shared_skills;
+use wenlan_types::account::AccountState;
 
 use super::applied::AutoUpdate;
 use super::*;
@@ -28,6 +29,11 @@ static COULD_NOT: Mutex<Option<(Texts, Instant)>> = Mutex::new(None);
 /// One pass with the library's folder. The caller has seen that Wenlan
 /// writes the tools' rules on this computer.
 pub(crate) async fn library_tick(state: &SharedState, db: &wenlan_core::db::MemoryDB) {
+    let account = state.read().await.account.clone();
+    let account = account.map(|account| account.status().state);
+    if !travels(account, crate::github_library_routes::on_or_starting()) {
+        return;
+    }
     // A step already changing the rules goes first.
     let Ok(_serial) = crate::skill_grow::SKILLS_MUTATION_LOCK.try_lock() else {
         return;
@@ -38,6 +44,13 @@ pub(crate) async fn library_tick(state: &SharedState, db: &wenlan_core::db::Memo
     if let Err(error) = skills_pass(db).await {
         tracing::warn!("[skills] the library's skills wait for the next pass: {error:#}");
     }
+}
+
+/// Whether rules and skills go along with the library. They come with signing
+/// in, so not before people can (UX-SIGN-17): a library in a cloud folder
+/// takes along what it always did, until then.
+pub(super) fn travels(account: Option<AccountState>, on_github: bool) -> bool {
+    on_github || account.is_some_and(|state| state != AccountState::Off)
 }
 
 async fn pass(state: &SharedState, db: &wenlan_core::db::MemoryDB) -> Result<()> {

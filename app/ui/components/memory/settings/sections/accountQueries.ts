@@ -30,6 +30,15 @@ export function isKnown(signIn: GithubSignIn | undefined): signIn is GithubSignI
   return signIn?.login !== undefined && signIn.state !== "signed_out";
 }
 
+/** Whether a person can sign in to Wenlan (UX-SIGN-17). Not before the
+ *  account's service is live, unless someone is signed in here already.
+ *  Until that is known the answer is no. */
+export function useSignInOpen(): boolean {
+  const { data: signIn } = useGithubSignIn(60_000);
+  const { data: account } = useAccount(60_000);
+  return isKnown(signIn) || (account !== undefined && account.state !== "off");
+}
+
 /** A code can be typed on GitHub after its box was closed: notice it. */
 export function useCodeTypedLater(signIn: GithubSignIn | undefined, boxOpen: boolean) {
   const queryClient = useQueryClient();
