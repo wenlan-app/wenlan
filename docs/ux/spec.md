@@ -125,9 +125,10 @@ to try every one, and a part with no check never counts as kept.
 - `laptop-closed` Maya settles the trial length on her laptop and closes it. On
   her phone, ChatGPT knows it. On her desktop at home, Codex knows it too, and
   she changes it there to 14 days. When she opens the laptop, it has the change,
-  and nothing she wrote on it is lost. (`tell-one`, `by-itself`) Agreed
-  2026-12-29 and planned: her desktop needs the library sync of `two-tools`, and
-  ChatGPT gets nothing today while the laptop is closed.
+  and nothing she wrote on it is lost. (`tell-one`, `by-itself`) Planned; the
+  goal is Qi-Xuan's (2026-12-29), the story's details are the agents'. Her
+  desktop needs the library sync of `two-tools`, and ChatGPT gets nothing today
+  while the laptop is closed.
 - `only-decided` Maya thinks out loud about a yearly plan, then drops it. A week
   later no tool treats it as decided. When a tool did save something wrong, she
   says so once, and no tool uses it again. (`remembers`, `go-back`)
@@ -5968,18 +5969,21 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
 
 The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
 
-- **Works today:** a web AI tool reaches the library while the person's computer is
-  on and online (Web access), and a synced folder in Google Drive or iCloud keeps the
-  library the same on the person's computers.
-- **Built, not merged:** keeping the library in the person's own GitHub and
-  signing in to a Wenlan account
-  ([#2120](https://github.com/wenlan-app/wenlan/pull/2120)). Tried with the real GitHub between two copies of Wenlan on one
-  Mac, not yet between two real computers.
-- **Not built:** everything a web AI tool does while the computer is asleep, and
-  Google Drive as a place to sign in with.
-- **Open, waiting for Qi-Xuan:** whether the online service may hold lasting access
-  to a person's library and read the pages that pass through it, which today's
-  account plan rules out. Nothing below that needs it is built before their yes.
+- **Works today:** a web AI tool can use the library while the person's computer
+  is on and online (Web access, experimental), and a synced folder in Google Drive
+  or iCloud keeps the library the same on the person's computers.
+- **Built, not merged:** keeping the library in the person's own GitHub and a
+  Wenlan account, whose service is not live
+  ([#2120](https://github.com/wenlan-app/wenlan/pull/2120)). Tried with the real
+  GitHub between two copies of Wenlan on one Mac, not yet between two real
+  computers.
+- **Not built:** everything a web AI tool does while the computer is asleep,
+  signing in with Google, and the online service using Google Drive (today it is
+  only a synced folder on the computer).
+- **Open, waiting for Qi-Xuan:** whether the online service may hold lasting
+  access to a person's library, read the pages that pass through it, and write
+  there when a web AI tool saves. The account plan in #2120 says the service never
+  holds a page. Nothing below that needs it is built before their yes.
 - **Open:** how good search is without the computer, and whether iCloud can be
   used at all while the computer is asleep.
 
@@ -5989,6 +5993,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   tools on the web, and on another computer the app, the web version, the
   terminal and that computer's AI tools. The check: save on computer A and put it
   to sleep, find and change it from each of those, wake A, and nothing is lost.
+  Proposed by the agents, not yet confirmed by Qi-Xuan: changing as well as
+  reading, and this check.
   Test to write:
   `ux_anywhere_1_a_change_made_while_a_computer_sleeps_meets_its_own_and_nothing_is_lost`,
   and the same tried by hand on two real computers and one real web AI tool.
@@ -5996,8 +6002,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
 - **UX-ANYWHERE-2** `planned` What makes this work is one small online service:
   signing in and out, the account and its devices, syncing, and reading and saving
   for web AI tools. It is never the full Wenlan running in the cloud. Its host, the
-  storage and its other parts can each be swapped without the person setting
-  anything up again.
+  storage and its other parts can each be swapped. Proposed by the agents, not yet
+  confirmed by Qi-Xuan: the person never has to set anything up again for that.
   Test to write:
   `ux_anywhere_2_the_same_checks_pass_on_every_storage_and_on_a_second_host`.
   原文：「we just need like a service that can handle the log in, log out, the metadata and sync to the storage backend […] it's like a much smaller footprint than the full app.」（2026-12-29 05:39Z）；「make sure it's like well-designed interface, so we can swap the backend, the storage, and everything's whenever we need it」（2026-12-29 05:35Z）

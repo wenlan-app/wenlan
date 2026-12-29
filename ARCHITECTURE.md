@@ -148,8 +148,9 @@ on the web. The library is kept in the person's own GitHub or Google Drive.
              the full Wenlan
 ```
 
-The host, the storage and the other parts can each be swapped. Whether the service
-may hold lasting access to a library is not decided. Rules and state:
+The host, the storage and the other parts can each be swapped. Reading and
+saving for web AI tools waits for a decision: may the service have lasting access to a
+library? Rules and state:
 [UX spec](docs/ux/spec.md#your-library-from-anywhere). Why:
 [decisions](docs/decisions.md).
 

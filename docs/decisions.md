@@ -12,8 +12,8 @@ already public.
 
 ## 2026-12-29: A small online service, not Wenlan in the cloud
 
-Planned, not built. It will replace "the computer must be online" in "Web access goes
-through our own relay" (2026-09-23).
+Planned, not built. It would end "the computer must be online" in "Web access goes
+through our own relay" (2026-09-23), once the question under "Not decided" is answered.
 
 - **Chosen:** one small online service handles sign-in, the account and its devices,
   syncing, and reading and saving for AI tools on the web. The library stays in the
@@ -24,9 +24,8 @@ through our own relay" (2026-09-23).
   their computers is asleep, and a service this size does not need the full app.
 - **Turned down:** running the full app in the cloud to do this. Left for later: a
   web version in the cloud, with storage Wenlan provides.
-- **Not decided:** whether the service may hold lasting access to a library and read
-  the pages that pass through it, how good search is without the computer, and
-  whether iCloud can work while the computer is asleep.
+- **Not decided:** whether the service may have lasting access to a library. Reading
+  and saving for web AI tools waits for that. The other open points are in the spec.
 - **Source:** [UX spec](ux/spec.md#your-library-from-anywhere), UX-ANYWHERE-1 to 4.
 
 ## 2026-12-26: Mac tests run once a night

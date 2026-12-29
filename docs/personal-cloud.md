@@ -2,9 +2,9 @@
 
 The personal cloud runs each person's Wenlan on a server, so their pages are
 there when their computers are off. It is in a closed trial; nothing here is
-offered publicly yet. It is not the way to reach your library while a computer is
-asleep: that will be a small online service
-([decision of 2026-12-29](decisions.md)), and a web version in the cloud comes later.
+offered publicly yet. It is not the planned way for everyone to reach
+their library while a computer is asleep: that is a small online service
+([decision of 2026-12-29](decisions.md)). A web version in the cloud comes later.
 
 ## How it fits together
 
