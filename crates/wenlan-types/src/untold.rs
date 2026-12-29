@@ -181,7 +181,7 @@ impl Told {
             let all = steps.iter().cloned().flatten().map(|at| writes[at]);
             all.filter(|write| untold(write))
         };
-        let (_, newest) = told_here().last()?;
+        let (_, newest) = told_here().next_back()?;
         let added = *first.start() == 0 && writes[0].0 <= 1;
         let text = steps
             .iter()

@@ -359,7 +359,7 @@ async fn ux_ask_9_a_change_is_told_until_a_card_showed_it() {
 
     // A rule the person asked to keep is no page news.
     let rule = json!({"text": "Keep releases on Tuesdays.", "every_space": true,
-        "person_asked": "save a rule: keep releases on Tuesdays"});
+        "person_asked": "Save rule: Keep releases on Tuesdays."});
     let uri = "/api/skills/rules";
     let (status, body) = call(&router, Method::POST, uri, Some(rule), Caller::Agent).await;
     assert_eq!(status, StatusCode::OK, "{body}");
