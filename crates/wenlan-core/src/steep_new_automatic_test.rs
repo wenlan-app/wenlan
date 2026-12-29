@@ -26,6 +26,8 @@ use wenlan_types::SteepSetAsideReason;
 struct Scripted {
     group: String,
     subject: String,
+    /// Words of a memory that does not belong on the page it would go into.
+    stray: &'static str,
     bodies: Vec<String>,
     calls: AtomicUsize,
     labels: Mutex<Vec<String>>,
@@ -43,6 +45,7 @@ impl Scripted {
         Arc::new(Self {
             group: group.to_string(),
             subject: subject.to_string(),
+            stray: "newsletter",
             bodies: bodies.iter().map(|body| body.to_string()).collect(),
             calls: AtomicUsize::new(0),
             labels: Mutex::new(Vec::new()),
@@ -71,6 +74,11 @@ impl LlmProvider for Scripted {
         Ok(match label.as_str() {
             "steep_new_group" => self.group.clone(),
             "steep_new_subject" => self.subject.clone(),
+            "page_fit" => {
+                let memory = request.user_prompt.split("## Memory").nth(1);
+                let stray = memory.is_none_or(|memory| memory.contains(self.stray));
+                crate::page_fit::answer(&request.user_prompt, !stray)
+            }
             _ => self.bodies[written.min(self.bodies.len() - 1)].clone(),
         })
     }
@@ -693,7 +701,7 @@ async fn automatic_checks_the_source_again_before_attaching_by_title() {
     // Only the transaction's snapshot check can catch the new version.
     db.update_memory_space("moved_b", "other").await.unwrap();
     db.update_memory_space("moved_b", "test").await.unwrap();
-    let result = super::attach_new(&db, &claim.token, "steep").await;
+    let result = crate::steep_new::attach_new(&db, &claim.token, "steep").await;
     assert!(
         matches!(
             result,
@@ -704,6 +712,47 @@ async fn automatic_checks_the_source_again_before_attaching_by_title() {
         "{result:?}"
     );
     assert!(db.get_page_evidence("moved_page").await.unwrap().is_empty());
+}
+
+/// Two notes grouped under an existing page's name: which are on the page
+/// after one turn, and how it ended.
+async fn put_on_a_page_by_name(tag: &str, texts: [&str; 2]) -> (Vec<String>, NewPageOutcome) {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    let ids = [1, 2].map(|n| format!("{tag}_{n}"));
+    for (id, text) in ids.iter().zip(texts) {
+        row(&db, id, text, "claude-code", now).await;
+    }
+    let page = format!("{tag}_page");
+    db.insert_page(
+        &page,
+        "Starter",
+        None,
+        "The starter is fed at eight.",
+        None,
+        Some("test"),
+        &[],
+        &chrono::Utc::now().to_rfc3339(),
+    )
+    .await
+    .unwrap();
+    let group = format!("TOPIC: Starter\nITEMS: {}", ids.join(", "));
+    let done = turn(&db, &Scripted::new(&group, BODY)).await.unwrap();
+    let edges = db.get_page_evidence(&page).await.unwrap();
+    let on_page = edges.into_iter().filter_map(|edge| edge.locator).collect();
+    (on_page, done.outcome)
+}
+
+#[tokio::test]
+async fn ux_hand_12_only_what_belongs_on_a_page_of_that_name_is_put_on_it() {
+    let news = "The Starter newsletter goes out on Mondays.";
+    let (on_page, done) = put_on_a_page_by_name("fits_one", [BREAD_1, news]).await;
+    assert_eq!(on_page, ["fits_one_1"]);
+    assert!(matches!(done, NewPageOutcome::Attached { .. }), "{done:?}");
+    let old = "The Starter newsletter had two readers.";
+    let (on_page, done) = put_on_a_page_by_name("fits_none", [old, news]).await;
+    assert!(on_page.is_empty(), "{on_page:?}");
+    assert!(matches!(done, NewPageOutcome::Failed), "{done:?}");
 }
 
 /// What a model that may not change pages finds a page for is left to an AI

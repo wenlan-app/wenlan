@@ -33,6 +33,8 @@ export interface WikiWorkspaceProps {
    *  as a second sidebar, so the workspace collapses to the reading column
    *  alone and the start panel owns the whole width. */
   readonly directoryHidden?: boolean;
+  /** The sidebar lists the folders and pages right now. */
+  readonly pagesListed?: boolean;
   /** The shell renders the directory (see Main): into this workspace's slot
    *  while it is a column here, or into the left sidebar. */
   readonly externalDirectory?: boolean;
@@ -75,6 +77,7 @@ export function WikiWorkspace({
   browsing = false,
   fullBleed = false,
   directoryHidden = false,
+  pagesListed = false,
   filter,
   onFilterChange,
   onBrowse,
@@ -143,7 +146,7 @@ export function WikiWorkspace({
   const openDrawer = useCallback(() => setFolderOpen(true), []);
 
   return (
-    <div className="wiki-workspace" data-directory-hidden={directoryHidden ? "true" : undefined}>
+    <div className="wiki-workspace" data-directory-hidden={directoryHidden ? "true" : undefined} data-pages-listed={pagesListed ? "true" : undefined}>
       <button
         type="button"
         className="wiki-workspace-folders-toggle"

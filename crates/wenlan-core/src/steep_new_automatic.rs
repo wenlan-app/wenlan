@@ -5,12 +5,14 @@
 //!
 //! One turn writes at most one note, through the on-demand path's own steps:
 //! [`new_material`] lists the waiting items, the writer groups them by topic,
-//! [`claim_new_on`] holds one group (the two-source / one-long-source floor,
+//! [`claim_unattended`] holds one group (the two-source / one-long-source floor,
 //! folder documents included), and the writer's text lands through
-//! [`commit_new`] (the citation check) or [`attach_new`] when a page on that
-//! subject exists. Only the model differs. A turn makes at most four model
-//! calls: one to group, one to read the sources and leave out the
-//! ones about something else ([`keep_on_subject`]), one to write, and one to fix a refused text.
+//! [`commit_new`] (the citation check) or `attach_some` when a page on that
+//! subject exists. Only the model differs. A turn makes one model call to
+//! group, one to read the sources and leave out the ones about something else
+//! ([`keep_on_subject`]), then one to write and one to fix a refused text; or,
+//! when a page of that name exists, one for each item to read it against that
+//! page ([`put_on`]).
 //!
 //! A group that does not become a note (too little to say, a citation
 //! refusal, a model error) is set aside: remembered in app metadata with its
@@ -22,7 +24,7 @@
 //! needs no record: its items are cited and leave the list.
 //!
 //! Setting aside is Automatic's own memory only: the on-demand list and
-//! claim ([`new_material`], [`claim_new_on`]) never read it, so a caller's AI
+//! claim ([`new_material`], [`claim_unattended`]) never read it, so a caller's AI
 //! tool sees set-aside items like any other waiting item.
 
 use std::collections::HashSet;
@@ -30,13 +32,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::{
-    attach_new, claim_unattended, commit_new, new_material, only_a_new_page, release_new,
-    NewMaterial, NewPageClaim, MAX_CLAIM_ITEMS, MAX_PAGE_TITLES, MAX_TITLE_CHARS,
-    MIN_SINGLE_SOURCE_CHARS,
+    attach_some, claim_unattended, commit_new, new_material, only_a_new_page, release_new,
+    NewMaterial, NewPageClaim, SteepExistingPage, MAX_CLAIM_ITEMS, MAX_PAGE_TITLES,
+    MAX_TITLE_CHARS, MIN_SINGLE_SOURCE_CHARS,
 };
 use crate::db::MemoryDB;
 use crate::error::WenlanError;
 use crate::llm_provider::{LlmProvider, LlmRequest};
+use crate::page_fit::{self, Fit};
 use crate::prompts::PromptRegistry;
 use crate::read_scope::ReadScope;
 use crate::steep::SteepError;
@@ -86,10 +89,15 @@ Which sources are about what the title names? A source belongs only if it says s
 Answer with exactly one line and nothing else:\n\
 SOURCES: <the numbers of the sources that belong, separated by commas, or none>";
 
-/// Model calls one [`write_one_new_page`] turn may make: group the items, settle
-/// the subject, write, and write once more after a refusal. A caller that allows
-/// fewer stops short of the page, and its notes are set aside.
-pub const NEW_PAGE_MODEL_CALLS: usize = 4;
+/// Items read against the existing page they would go into: as many as
+/// [`GROUP_SYSTEM`] lets a group have.
+const MAX_FIT_CHECKS: usize = 12;
+
+/// Model calls one [`write_one_new_page`] turn may make: group the items,
+/// settle the subject, then write, and write once more after a refusal, or
+/// read each item against an existing page. A caller that allows fewer stops
+/// short of the page, and its notes are set aside.
+pub const NEW_PAGE_MODEL_CALLS: usize = 2 + MAX_FIT_CHECKS;
 
 /// New pages a paid page writer (the Anthropic or external API route) may
 /// write per local calendar day, across every automatic round and import
@@ -639,7 +647,7 @@ pub async fn write_one_new_page(
         "steep_new_group",
     )
     .await;
-    let unread = reply.is_none();
+    let mut unread = reply.is_none();
     let (topic, group) = match reply
         .and_then(|reply| parse_group(&reply, offered))
         // Each turn must move a new item on.
@@ -719,8 +727,15 @@ pub async fn write_one_new_page(
             }
         }
     };
-    let outcome = land(db, llm, prompts, &claim, &topic, knowledge_path).await;
-    // `commit_new` and `attach_new` end the claim; a turn that did neither
+    let to_page = claim.existing_page.is_some();
+    let (outcome, group) = match claim.existing_page.clone() {
+        Some(page) => put_on(db, llm, &claim, page, group).await,
+        None => {
+            let landed = land(db, llm, prompts, &claim, &topic, knowledge_path).await;
+            (landed, group)
+        }
+    };
+    // `commit_new` and `attach_some` end the claim; a turn that did neither
     // gives the items back.
     let _ = release_new(&claim.token);
     let (outcome, reason) = match outcome {
@@ -730,9 +745,12 @@ pub async fn write_one_new_page(
             log::info!("[steep-new-auto] '{topic}' not saved: {error}");
             let reason = match error {
                 SteepError::CitationGate(_) => SteepSetAsideReason::SourcesDidNotMatch,
+                SteepError::Invalid(_) if to_page => SteepSetAsideReason::TooShort,
                 SteepError::PageExists(_) => SteepSetAsideReason::PageExists,
                 _ => SteepSetAsideReason::Other,
             };
+            // Nobody read them against the page: they are offered again.
+            unread |= to_page && reason == SteepSetAsideReason::Other;
             (NewPageOutcome::Failed, reason)
         }
     };
@@ -815,6 +833,76 @@ async fn keep_on_subject<'a>(
     }
 }
 
+/// Put on `page` the items that belong there, and return them. The page was
+/// found by its name alone, so each is read against it first.
+async fn put_on<'a>(
+    db: &MemoryDB,
+    llm: &Arc<dyn LlmProvider>,
+    claim: &NewPageClaim,
+    page: SteepExistingPage,
+    group: Vec<&'a NewMaterial>,
+) -> (Result<NewPageOutcome, SteepError>, Vec<&'a NewMaterial>) {
+    // A model that may not judge what belongs on a page leaves it to an AI tool.
+    if !llm.corrects_sentences() {
+        return (Err(SteepError::PageExists(page.title)), group);
+    }
+    let (keep, belongs) = match that_belong(db, llm, claim, &page.page_id, &group).await {
+        Ok(found) => found,
+        Err(error) => return (Err(error), group),
+    };
+    let done = attach_some(db, &claim.token, page, &keep, AGENT).await;
+    let outcome = done.map(|done| match done.page_id {
+        Some(page_id) => NewPageOutcome::Attached { page_id },
+        None => NewPageOutcome::Failed,
+    });
+    (outcome, belongs)
+}
+
+/// The sources, and the items they are of, that belong on the page.
+async fn that_belong<'a>(
+    db: &MemoryDB,
+    llm: &Arc<dyn LlmProvider>,
+    claim: &NewPageClaim,
+    page_id: &str,
+    group: &[&'a NewMaterial],
+) -> Result<(Vec<String>, Vec<&'a NewMaterial>), SteepError> {
+    let permit = crate::truth_adapter::page_write_permit(db, page_id).await?;
+    let Some(page) = db.get_page(page_id).await?.filter(|_| permit.is_some()) else {
+        return Err(SteepError::Changed(
+            "the page cannot take sources now".into(),
+        ));
+    };
+    let (mut keep, mut belongs, mut failed) = (Vec::new(), Vec::new(), None);
+    for item in group.iter().take(MAX_FIT_CHECKS) {
+        let (ids, texts): (Vec<String>, Vec<&str>) = claim
+            .sources
+            .iter()
+            .filter(|s| item.source_ids.contains(&s.memory_id))
+            .map(|s| (s.memory_id.clone(), s.text.as_str()))
+            .unzip();
+        // The claim was full before this one.
+        if ids.is_empty() {
+            continue;
+        }
+        match page_fit::fit(db, llm.as_ref(), &page, &texts.join("\n\n")).await {
+            Ok(Fit::Yes) => {
+                keep.extend(ids);
+                belongs.push(*item);
+            }
+            Ok(Fit::No) => {}
+            Ok(Fit::Unread) => failed = Some("too long to read against the page".to_string()),
+            Err(error) => failed = Some(error.to_string()),
+        }
+    }
+    match failed {
+        _ if !belongs.is_empty() => Ok((keep, belongs)),
+        Some(why) => Err(SteepError::Changed(why)),
+        None => Err(SteepError::Invalid(
+            "nothing belongs on the page of that name".into(),
+        )),
+    }
+}
+
 async fn land(
     db: &MemoryDB,
     llm: &Arc<dyn LlmProvider>,
@@ -823,18 +911,8 @@ async fn land(
     topic: &str,
     knowledge_path: Option<&std::path::Path>,
 ) -> Result<NewPageOutcome, SteepError> {
-    let only_new = !llm.corrects_sentences();
-    if only_new {
+    if !llm.corrects_sentences() {
         only_a_new_page(&claim.token);
-    }
-    if let Some(page) = claim.existing_page.as_ref() {
-        if only_new {
-            return Err(SteepError::PageExists(page.title.clone()));
-        }
-        let done = attach_new(db, &claim.token, AGENT).await?;
-        return Ok(done.page_id.map_or(NewPageOutcome::Failed, |page_id| {
-            NewPageOutcome::Attached { page_id }
-        }));
     }
     let title: String = topic.chars().take(MAX_TITLE_CHARS).collect();
     if crate::page_check::is_raw_title(&title) {

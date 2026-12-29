@@ -279,6 +279,8 @@ export const REVIEW_COMMAND_CAPABILITIES = {
     "confirm_space",
     "toggle_space_starred",
     "reorder_space",
+    "get_sidebar_order",
+    "set_sidebar_order",
     // The Space header asks whether the Space has a repository to offer. The
     // fixture answers with none, so the GitHub button stays hidden.
     "get_repo_wiki",

@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { saveOpenPage } from "./helpers/pageReading";
 import { expect, test, type Page } from "@playwright/test";
+import { openPrimaryDestination } from "./helpers/primaryNavigation";
 import { collectBrowserErrors, installTauriMock } from "./tauriMock";
 import { createReviewDecisionFixture } from "./fixtures/reviewDecisions";
 import { findWikiNote, openWikiNote } from "./helpers/wikiWorkspace";
 
 async function openFixturePage(page: Page): Promise<void> {
   await page.goto("/");
-  const navigation = page.getByRole("navigation", { name: "Primary navigation" });
-  await navigation.getByRole("button", { name: "Pages", exact: true }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Pages", exact: true })).toBeVisible();
+  await openPrimaryDestination(page, "Docs");
   await openWikiNote(page, "Fixture architecture");
   await expect(page.getByRole("heading", { level: 1, name: "Fixture architecture" })).toBeVisible();
   await saveOpenPage(page);
@@ -28,7 +27,7 @@ test("deletes a Wiki Page and removes it from the inventory", async ({ page }) =
 
   await requestDelete(page);
 
-  await expect(page.getByRole("heading", { level: 1, name: "Pages", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Open a page", exact: true })).toBeVisible();
   expect(await findWikiNote(page, "Fixture architecture")).toBeNull();
   expect(browserErrors.pageErrors).toEqual([]);
   expect(browserErrors.consoleErrors).toEqual([]);
@@ -46,7 +45,7 @@ test("keeps a failed Wiki Page deletion visible and retryable", async ({ page })
   await expect(page.getByRole("heading", { level: 1, name: "Fixture architecture" })).toBeVisible();
 
   await requestDelete(page);
-  await expect(page.getByRole("heading", { level: 1, name: "Pages", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Open a page", exact: true })).toBeVisible();
   expect(await findWikiNote(page, "Fixture architecture")).toBeNull();
   expect(browserErrors.pageErrors).toEqual([]);
   expect(browserErrors.consoleErrors).toEqual([]);

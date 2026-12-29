@@ -20,6 +20,7 @@ does it.
    good, publishes or gives access.** Beyond that they only look. Every other step is the
    agent's or Wenlan's: collect, describe, sort, link, find, keep up to date. A small
    removal that can be undone goes ahead, and the person is told right after, with Undo.
+   What updates, shows or asks: [the UX spec](ux/spec.md#when-wenlan-updates-shows-or-asks).
 2. **Never ask for what a file, the chat or Wenlan already knows.** Read it, or work it
    out, and say what was assumed so it can be corrected. When nothing says, show "not
    known": never invent a fact, and never ask for it up front.

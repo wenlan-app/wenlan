@@ -103,6 +103,7 @@ main|get|/api/sessions/{id}/lines|wenlan_server::conversation_routes::handle_con
 main|get|/api/memories/{source_id}/said|wenlan_server::conversation_routes::handle_memory_said
 main|get|/api/setup/status|wenlan_server::config_routes::handle_get_setup_status
 repair|get|/api/setup/status|wenlan_server::config_routes::handle_get_setup_status
+main|get|/api/sidebar/order|wenlan_server::spaces_routes::handle_get_sidebar_order
 main|get|/api/snapshots|wenlan_server::snapshot_routes::handle_list_snapshots
 main|get|/api/snapshots/{id}/captures|wenlan_server::snapshot_routes::handle_get_snapshot_captures
 main|get|/api/snapshots/{id}/captures-with-content|wenlan_server::snapshot_routes::handle_get_snapshot_captures_with_content
@@ -412,6 +413,7 @@ main|get|/api/team/library/spaces|wenlan_server::team_routes::library::spaces
 main|post|/api/team/library/terminal|wenlan_server::team_routes::library::terminal
 main|get|/api/team/rules/received|wenlan_server::team_routes::rules::received
 main|put|/api/team/rules/everywhere|wenlan_server::team_routes::rules::everywhere
+main|put|/api/sidebar/order|wenlan_server::spaces_routes::handle_set_sidebar_order
 main|get|/api/team/rules/shared|wenlan_server::team_routes::rules::shared
 main|post|/api/team/rules/share|wenlan_server::team_routes::rules::share
 main|post|/api/team/rules/unshare|wenlan_server::team_routes::rules::unshare

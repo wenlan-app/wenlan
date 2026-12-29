@@ -55,7 +55,7 @@ for (const width of [1280, 375]) {
     await page.goto('/');
     await openPrimaryDestination(page, 'Spaces');
     const card = page.getByTestId('space-card-space-research');
-    const menu = card.getByRole('button', { name: 'Actions for Research' });
+    const menu = card.getByRole('button', { name: 'Actions for Research', exact: true });
     await card.hover();
     await menu.click();
     await page.screenshot({ path: info.outputPath('menu.png') });

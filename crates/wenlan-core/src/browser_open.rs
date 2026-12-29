@@ -16,6 +16,8 @@ pub enum OpenTarget {
     Memory(String),
     Skill(String),
     Rule(String),
+    /// One rule change that waits for the person, opened on the Rules page.
+    RuleChange(String),
 }
 
 impl std::str::FromStr for OpenTarget {
@@ -31,9 +33,12 @@ impl std::str::FromStr for OpenTarget {
             _ => match value.split_once('/') {
                 Some(("page", id)) if valid_page_id(id) => Ok(Self::Page(id.to_owned())),
                 Some(("memory", id)) if valid_page_id(id) => Ok(Self::Memory(id.to_owned())),
+                Some(("rule-change", id)) if valid_page_id(id) => {
+                    Ok(Self::RuleChange(id.to_owned()))
+                }
                 Some(("skill", name)) if valid_name(name) => Ok(Self::Skill(name.to_owned())),
                 Some(("rule", key)) if valid_name(key) => Ok(Self::Rule(key.to_owned())),
-                _ => Err("expected page/<id>, memory/<id>, skill/<name>, rule/<key>, review, search, capture, activity, memories, or skills; IDs use 1–128 ASCII letters, numbers, '.', '_' or '-'; names and keys are 1–512 characters on one line".into()),
+                _ => Err("expected page/<id>, memory/<id>, skill/<name>, rule/<key>, rule-change/<id>, review, search, capture, activity, memories, or skills; IDs use 1–128 ASCII letters, numbers, '.', '_' or '-'; names and keys are 1–512 characters on one line".into()),
             },
         }
     }
@@ -80,7 +85,8 @@ impl OpenTarget {
             Self::Memory(id) if valid_page_id(id) => format!("#/memory/{id}"),
             Self::Skill(name) if valid_name(name) => format!("#/skill/{}", encode_fragment(name)),
             Self::Rule(key) if valid_name(key) => format!("#/rule/{}", encode_fragment(key)),
-            Self::Memory(_) | Self::Skill(_) | Self::Rule(_) => String::new(),
+            Self::RuleChange(id) if valid_page_id(id) => format!("#/rule-change/{id}"),
+            Self::Memory(_) | Self::Skill(_) | Self::Rule(_) | Self::RuleChange(_) => String::new(),
         }
     }
 }
@@ -271,6 +277,7 @@ mod tests {
             ("memories", "#/memories"),
             ("skills", "#/skills"),
             ("memory/abc-1", "#/memory/abc-1"),
+            ("rule-change/ab12", "#/rule-change/ab12"),
             ("skill/a/b", "#/skill/a%2Fb"),
             ("rule/a :\"%中文", "#/rule/a%20%3A%22%25%E4%B8%AD%E6%96%87"),
         ] {
@@ -291,6 +298,7 @@ mod tests {
             "page/é",
             "other",
             "memory/a/b",
+            "rule-change/a/b",
             "skill/",
             "rule/a\n",
             &format!("page/{}", "a".repeat(129)),
