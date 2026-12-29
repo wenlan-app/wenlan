@@ -47,8 +47,13 @@ info npx-setup-command "$CMD"
 GAUNTLET_TIMEOUT=900 check npx-setup -- bash -c "$CMD"
 LOG="$GAUNTLET_OUT/checks/npx-setup.log"
 check_output npx-downloading-line "Downloading Wenlan $TAG..." -- grep -F "Downloading Wenlan $TAG..." "$LOG"
+<<<<<<< HEAD
 check_output npx-setup-line "Wenlan is set up for local memory." -- grep -F "Wenlan is set up for local memory." "$LOG"
 check_output npx-background-on-line "Wenlan is running at http" -- grep -F "Wenlan is running at http" "$LOG"
+=======
+check_output npx-installed-line "Wenlan is installed in" -- grep -F "Wenlan is installed in" "$LOG"
+check_output npx-last-line "See it: wenlan open" -- grep -F "See it: wenlan open" "$LOG"
+>>>>>>> 581d30ad (feat(cli): shorten setup and say what each AI tool got)
 for b in wenlan wenlan-server wenlan-mcp; do
     check "bin-$b-executable" -- test -x "$BIN_DIR/$b"
 done
