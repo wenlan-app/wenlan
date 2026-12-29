@@ -3746,7 +3746,13 @@ impl<'a> From<&'a wenlan_types::SearchResult> for RecallHit<'a> {
             source_agent: hit.source_agent.as_deref(),
             saved_from: None,
             confidence: hit.confidence,
-            confirmed: hit.confirmed,
+            // A fact or decision waits for nobody's yes, and "false" on it made
+            // answers tell the person to go and check it (UX-CHAT-36).
+            confirmed: hit.confirmed.filter(|confirmed| {
+                *confirmed
+                    || hit.source == "page"
+                    || !matches!(hit.memory_type.as_deref(), Some("fact" | "decision"))
+            }),
             entity_name: hit.entity_name.as_deref(),
             supersedes: hit.supersedes.as_deref(),
             version: hit.version,
@@ -14128,6 +14134,25 @@ mod tests {
     }
 
     #[test]
+    fn ux_chat_36_a_saved_fact_is_not_marked_unconfirmed() {
+        let shown = |source: &str, memory_type: &str, confirmed| {
+            let hit = wenlan_types::SearchResult {
+                source: source.into(),
+                memory_type: Some(memory_type.into()),
+                confirmed: Some(confirmed),
+                ..Default::default()
+            };
+            serde_json::to_value(RecallHit::from(&hit)).unwrap()["confirmed"].clone()
+        };
+        assert_eq!(shown("memory", "fact", false), serde_json::Value::Null);
+        assert_eq!(shown("memory", "decision", false), serde_json::Value::Null);
+        assert_eq!(shown("memory", "fact", true), true);
+        // These wait for the person's yes, and a page says who wrote it.
+        assert_eq!(shown("memory", "preference", false), false);
+        assert_eq!(shown("page", "fact", false), false);
+    }
+
+    #[test]
     fn lint_agent_work_cache_replaces_digest_and_evicts_oldest_above_capacity() {
         use wenlan_types::lint::LintDigest;
 
@@ -15452,7 +15477,8 @@ mod tests {
         let _guard = crate::lock_state::ENV_LOCK.lock().await;
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
-        let recall = |source: &'static str, saved_by: &'static str, profile| async move {
+        let recall = |source: &'static str, saved_by: &'static str, (caller, profile)| async move {
+            let caller: &str = caller;
             let mock = MockServer::start().await;
             let hit = wenlan_types::SearchResult {
                 source: source.into(),
@@ -15471,27 +15497,32 @@ mod tests {
             let server = WenlanMcpServer::new(
                 WenlanClient::new(mock.uri()),
                 TransportMode::Stdio,
-                "codex".into(),
+                caller.into(),
                 None,
             )
             .with_tool_profile(profile);
             let params = serde_json::from_value(serde_json::json!({ "query": "price" })).unwrap();
             text_of(&server.recall_impl(params).await.unwrap())
         };
-        for profile in [ToolProfile::Standard, ToolProfile::WebWrite] {
-            let text = recall("memory", "claude-code", profile).await;
+        // The web servers ask under these two names, whichever app is behind them.
+        for asking in [
+            ("codex", ToolProfile::Standard),
+            ("web-ai", ToolProfile::WebWrite),
+            ("remote-mcp", ToolProfile::QueryOnly),
+        ] {
+            let text = recall("memory", "claude-code", asking).await;
             assert!(
                 text.contains("\"saved_from\":") && text.contains("Claude Code"),
                 "{text}"
             );
-            assert!(text.contains("say where it was saved once"), "{text}");
+            assert!(text.contains("in just these words"), "{text}");
             // Its own memory, one that no AI tool saved, and a page: nothing.
             for (source, saved_by) in [
-                ("memory", "codex"),
+                ("memory", asking.0),
                 ("memory", "folder"),
                 ("page", "claude-code"),
             ] {
-                let text = recall(source, saved_by, profile).await;
+                let text = recall(source, saved_by, asking).await;
                 assert!(!text.contains("saved_from"), "{text}");
             }
         }

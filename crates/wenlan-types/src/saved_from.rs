@@ -3,15 +3,16 @@
 //! in another AI tool: "(saved from Claude Code)" (UX-CHAT-36).
 
 /// What the AI is told next to anything marked with the tool it was saved from.
-pub const SAVED_FROM_NOTE: &str = "If your answer rests on one of these, say where it was saved \
-     once, inside that sentence, such as \"$18 a month (saved from Claude Code)\". If it does \
-     not, do not mention it. Say it only to the person in this chat, never in text you write for \
-     others or save (a mail, a page, code, a memory). It names the tool, not who said it: never \
-     turn it into \"you told Claude Code\".";
+pub const SAVED_FROM_NOTE: &str = "If your answer rests on one of these, add where it was saved \
+     in brackets at the end of that sentence, once, in just these words: \"The plan is $18 a \
+     month (saved from Claude Code).\" Write no other sentence about the note or Wenlan. If the \
+     answer does not rest on it, do not mention it. Only the person in this chat sees it: never \
+     put it in text you write for others or save (a mail, a page, code, a memory). It names the \
+     tool, not who said it: never turn it into \"you told Claude Code\".";
 
 /// Tools that also save under longer names, such as "codex-mcp-client" or the
 /// "claude-code-memory" its own notes come in under.
-const BY_START: [(&str, &str); 9] = [
+const BY_START: [(&str, &str); 17] = [
     ("claude-code", "Claude Code"),
     ("codex", "Codex"),
     ("chatgpt", "ChatGPT"),
@@ -21,17 +22,31 @@ const BY_START: [(&str, &str); 9] = [
     ("cursor", "Cursor"),
     ("opencode", "OpenCode"),
     ("muse-code", "Muse Code"),
+    ("vscode", "VS Code"),
+    ("windsurf", "Windsurf"),
+    ("kiro", "Kiro"),
+    ("kimi-code", "Kimi Code"),
+    ("kimi-desktop", "Kimi"),
+    ("zed", "Zed"),
+    ("continue", "Continue"),
+    ("raycast", "Raycast"),
 ];
+
+/// AI tools on the web connect through Wenlan's own two web servers, which save
+/// and ask under these names, not under the app's.
+const ON_THE_WEB: &str = "an AI tool on the web";
 
 /// Names that count only when they match whole: "claude-something" can be
 /// anybody's tool.
-const WHOLE: [(&str, &str); 6] = [
+const WHOLE: [(&str, &str); 8] = [
     ("claude", "Claude"),
     ("claude-ai", "Claude"),
     ("claude-desktop", "Claude"),
     ("anthropic/claudeai", "Claude"),
     ("openai-mcp", "ChatGPT"),
     ("codexcli", "Codex"),
+    ("web-ai", ON_THE_WEB),
+    ("remote-mcp", ON_THE_WEB),
 ];
 
 /// The name people know an AI tool by, or `None` for anything that is not an
@@ -75,6 +90,11 @@ mod tests {
             ("openai-mcp", "claude-code", Some("ChatGPT")),
             ("Anthropic/ClaudeAI", "claude-code", Some("Claude")),
             ("claude-code", "claude-ai", Some("Claude Code")),
+            // The names Wenlan's own web servers save and ask under.
+            ("claude-code", "web-ai", Some("Claude Code")),
+            ("codex", "remote-mcp", Some("Codex")),
+            ("web-ai", "claude-code", Some("an AI tool on the web")),
+            ("web-ai", "remote-mcp", None),
             // The same tool, under whichever name.
             ("codex", "codex-mcp-client", None),
             ("claude-code-memory", "claude-code", None),

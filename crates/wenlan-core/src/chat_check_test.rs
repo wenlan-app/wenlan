@@ -750,6 +750,15 @@ fn ux_mem_8_the_word_index_is_asked_for_every_form() {
     }
 }
 
+/// Every AI tool Wenlan has a name for can be credited; the two note apps are none.
+#[test]
+fn ux_chat_36_every_ai_tool_wenlan_names_can_be_credited() {
+    for (id, _) in crate::db::KNOWN_CLIENTS {
+        let named = wenlan_types::saved_from::ai_tool_name(id).is_some();
+        assert_eq!(named, !matches!(*id, "logseq" | "obsidian"), "{id}");
+    }
+}
+
 /// The facts and decisions that come with a request carry the credit too.
 #[test]
 fn ux_chat_36_facts_with_a_request_name_the_other_ai_tool() {

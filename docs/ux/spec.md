@@ -1807,12 +1807,17 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   teammate, and pages (many tools may have written in one) carry no credit; and the
   answer names the tool, never "you told Claude Code", since a saved memory does
   not show who said it. Text written for others or kept (a mail, a page, code, a
-  memory) never carries it.
+  memory) never carries it. What was saved on the web is credited to "an AI tool on
+  the web": Wenlan does not keep which app it was, so one web app gets no credit for
+  what another one saved. A saved fact or decision is not called unconfirmed: it
+  waits for nobody's yes, and the mark made answers send the person off to check it.
   Check: save a price from Claude Code, ask for it in Codex and in a web AI tool:
   the answer has the credit once, inside the sentence. Ask it in Claude Code, and
   ask something that needs no memory: no credit. Tests
   `ux_chat_36_only_another_known_ai_tool_is_named`,
-  `ux_chat_36_recall_names_the_other_ai_tool_a_memory_was_saved_from` and
+  `ux_chat_36_every_ai_tool_wenlan_names_can_be_credited`,
+  `ux_chat_36_recall_names_the_other_ai_tool_a_memory_was_saved_from`,
+  `ux_chat_36_a_saved_fact_is_not_marked_unconfirmed` and
   `ux_chat_36_facts_with_a_request_name_the_other_ai_tool`.
   原文：Qi-Xuan 2026-12-29（"Agree all and also consider the web UI experiences"，回覆
   旅程清單第 3 項「An answer says where it knew that from」）。
