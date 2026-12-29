@@ -2591,6 +2591,44 @@ async fn ux_chat_33_a_yes_whose_rule_failed_says_both_parts() {
     daemon.verify().await;
 }
 
+/// Replaced while the box was open: the reply says so and does not count it as
+/// waiting, or the AI tool would show the same words again.
+#[tokio::test]
+async fn ux_chat_33_a_memory_replaced_meanwhile_is_not_said_to_wait() {
+    let daemon = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/memory/mem_old/detail"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "memory": waiting_memory("mem_old", "Use tabs.")
+        })))
+        .mount(&daemon)
+        .await;
+    let replaced = wenlan_types::requests::WAITING_MEMORY_REPLACED;
+    Mock::given(method("POST"))
+        .and(path("/api/memory/confirm/mem_old"))
+        .respond_with(ResponseTemplate::new(409).set_body_json(json!({ "error": replaced })))
+        .expect(1)
+        .mount(&daemon)
+        .await;
+    let (mut client, _, _task) = McpTestClient::connect_with(
+        server(daemon.uri()),
+        client_info(),
+        json!({"elicitation": {}}),
+    )
+    .await;
+    let reply = client
+        .request_answering(
+            "tools/call",
+            json!({"name": "decide_held_memory", "arguments": {"memory_id": "mem_old"}}),
+            |_| Some(answered("accept")),
+        )
+        .await;
+    let said = text_of(&reply);
+    assert!(said.contains(replaced), "{said}");
+    assert!(!said.contains("1 still waits"), "{said}");
+    daemon.verify().await;
+}
+
 #[tokio::test]
 async fn ux_chat_33_confirming_one_asks_the_person_there_and_then() {
     for (tool, picks) in [

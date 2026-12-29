@@ -2067,6 +2067,7 @@ pub async fn handle_confirm_memory(
         || memory.content != answer.shown_content
         || memory.is_archived
         || memory.supersede_mode == "evicted"
+        || db.memory_is_replaced(&id).await?
     {
         return Err(changed());
     }
@@ -2225,6 +2226,9 @@ async fn confirm_memory_as(
     .map_err(ServerError::from)?;
     if !updated {
         return Err(match boxed {
+            Some(_) if db.memory_is_replaced(&source_id).await? => {
+                ServerError::Conflict(wenlan_types::requests::WAITING_MEMORY_REPLACED.into())
+            }
             Some(_) => ServerError::Conflict(wenlan_types::requests::WAITING_MEMORY_CHANGED.into()),
             None => ServerError::NotFound(format!("memory {}", source_id)),
         });

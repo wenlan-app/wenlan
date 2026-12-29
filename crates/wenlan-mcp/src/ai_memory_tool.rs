@@ -730,6 +730,7 @@ impl WenlanMcpServer {
                     reason: Some(reason),
                     ..
                 }) => {
+                    total -= usize::from(reason == wenlan_types::requests::WAITING_MEMORY_REPLACED);
                     if !said.contains(&reason) {
                         said.push(reason);
                     }
@@ -776,7 +777,8 @@ impl WenlanMcpServer {
 
 fn changed_since(error: &crate::client::WenlanError) -> bool {
     matches!(error, crate::client::WenlanError::Api { reason: Some(reason), .. }
-        if reason == wenlan_types::requests::WAITING_MEMORY_CHANGED)
+        if reason == wenlan_types::requests::WAITING_MEMORY_CHANGED
+            || reason == wenlan_types::requests::WAITING_MEMORY_REPLACED)
 }
 
 /// The memories this AI tool's session has asked about: the others come first
