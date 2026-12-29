@@ -10,6 +10,8 @@ pub const MAX_SAVED_SKILL_FILE_BYTES: usize = 256 * 1024;
 pub const MAX_SAVED_SKILL_BYTES: usize = 512 * 1024;
 pub const PENDING_SKILLS_COMMAND: &str = crate::rulesync::TO_REVIEW_COMMAND;
 
+/// The first word of what a save says when the skill is new.
+pub const SKILL_ADDED: &str = "Added";
 /// What a save says when the skill already held exactly that text.
 pub const SKILL_UNCHANGED: &str = "Already the same as the saved skill; nothing changed.";
 
@@ -347,6 +349,15 @@ pub enum SkillProposalOrigin {
     Delivery { tool: SavedSkillTool },
 }
 
+/// How Wenlan's card takes a skill save back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillUndo {
+    /// Names this save as it stands: a later save of the skill ends it.
+    pub code: String,
+    /// How many saves in a row it takes back.
+    pub saves: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum SaveSkillResult {
@@ -355,6 +366,9 @@ pub enum SaveSkillResult {
         outdated: bool,
         name: String,
         delivery: Option<RulesSyncReport>,
+        /// For an AI tool's save that can still be taken back.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        undo: Option<SkillUndo>,
     },
     Proposed {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]

@@ -277,11 +277,6 @@ async fn finish(client: &WenlanClient, args: &SetupArgs) -> anyhow::Result<()> {
         println!("Try it: open a new session in {tool}.");
         println!("Say \"remember this in Wenlan: …\" or ask \"what does Wenlan know?\"");
     }
-    let in_repository = std::env::current_dir()
-        .is_ok_and(|cwd| wenlan_core::repo_wiki::repository_top_level(&cwd).is_ok());
-    if in_repository {
-        println!("This folder is a git repository. `wenlan init` gives it its own Space.");
-    }
     Ok(())
 }
 
@@ -552,6 +547,12 @@ fn print_data_root() {
     }
     let pages = config::load_config().knowledge_path_or_default();
     println!("Pages folder: {}", pages.display());
+    if matches!(pages.try_exists(), Ok(false)) {
+        println!(
+            "  Not there. A new library has none yet. If it was moved or deleted, Wenlan still has \
+             your pages: put it back, or run `wenlan restart` and Wenlan writes the files again."
+        );
+    }
     if wenlan_core::pages_folder::refuses_new_files(&pages) {
         println!(
             "  This terminal may not write there. If Wenlan cannot either, pages are not \

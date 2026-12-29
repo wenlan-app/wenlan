@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-/// The most changes a card shows; the rest are counted (UX-ASK-5).
+/// The most changes a card shows; the rest are counted (UX-CHAT-29).
 pub const SHOWN_CHANGES: usize = 2;
 /// A sentence longer than this is cut to the words around its change.
 const SENTENCE_CHARS: usize = 90;
@@ -430,7 +430,7 @@ mod tests {
     }
 
     #[test]
-    fn ux_ask_5_one_change_is_shown_as_the_old_and_the_new_sentence() {
+    fn ux_chat_29_one_change_is_shown_as_the_old_and_the_new_sentence() {
         let before = "# Plan\n\nWe launch on March 3. Anna writes the text. [1]\n";
         let after = "# Plan\n\nWe launch on April 14. Anna writes the text. [2]\n";
         let changes = text_changes(before, after).unwrap();
@@ -445,7 +445,7 @@ mod tests {
     }
 
     #[test]
-    fn ux_ask_5_many_changes_show_two_and_a_count() {
+    fn ux_chat_29_many_changes_show_two_and_a_count() {
         let page = |word: &str| -> String {
             (0..40)
                 .map(|n| {
@@ -467,7 +467,7 @@ mod tests {
     }
 
     #[test]
-    fn ux_ask_5_a_mostly_new_page_shows_only_the_counts() {
+    fn ux_chat_29_a_mostly_new_page_shows_only_the_counts() {
         let before = "One is old.\nTwo is old.\nThree is old.\nFour stays.\n";
         let after = "One is new.\nTwo is new.\nThree is new.\nFour stays.\nFive came.\n";
         let changes = text_changes(before, after).unwrap();
@@ -479,7 +479,7 @@ mod tests {
     }
 
     #[test]
-    fn ux_ask_5_a_long_sentence_is_cut_to_the_words_around_the_change() {
+    fn ux_chat_29_a_long_sentence_is_cut_to_the_words_around_the_change() {
         let filler = "many plain words that say nothing new at all here ".repeat(4);
         let changes = text_changes(
             &format!("{filler}and the price is $12 a month for {filler}end."),
@@ -502,7 +502,7 @@ mod tests {
     }
 
     #[test]
-    fn ux_ask_5_a_swap_of_unrelated_sentences_is_one_out_and_one_in() {
+    fn ux_chat_29_a_swap_of_unrelated_sentences_is_one_out_and_one_in() {
         let changes = text_changes(
             "Keep this. Ask Ben first. Keep that. And this. And more.",
             "Keep this. Lunch moved. Keep that. And this. And more.",
@@ -523,7 +523,7 @@ mod tests {
     }
 
     #[test]
-    fn ux_ask_5_rule_lines_read_the_same_way() {
+    fn ux_chat_29_rule_lines_read_the_same_way() {
         let lines = [
             "-- Keep replies under five lines.",
             "+- Keep replies under six lines.",

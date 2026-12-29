@@ -19,6 +19,8 @@ import LibrarySyncSettings from "./LibrarySyncSettings";
 
 vi.mock("../../../../lib/tauri", () => ({
   checkFolder: vi.fn(),
+  githubSignIn: vi.fn(() => Promise.resolve({ state: "signed_out" })),
+  wenlanAccount: vi.fn(() => Promise.resolve({ state: "off", sign_ins: [], computers: [] })),
   listShares: vi.fn(),
   lookInSharedFolder: vi.fn(),
   revealSharedFolder: vi.fn(() => Promise.resolve()),
@@ -94,6 +96,13 @@ describe("library sync row", () => {
     expect(await screen.findByRole("button", { name: "Change" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Open" })).not.toBeInTheDocument();
     expect(screen.queryByTestId("settings-web-command")).not.toBeInTheDocument();
+  });
+
+  it("UX-QUIET-1: says Syncing while pages wait for the next turn", async () => {
+    const last = on.last!;
+    vi.mocked(listShares).mockResolvedValue([{ ...on, last: { ...last, counts: { ...last.counts, waiting: 40 } } }]);
+    renderRow();
+    expect(await screen.findByText("Google Drive · Syncing…")).toBeInTheDocument();
   });
 
   it("is off by default and starts syncing with the chosen folder", async () => {
@@ -196,7 +205,7 @@ describe("library sync row", () => {
   it("lists the next steps until the person closes them", async () => {
     vi.mocked(listShares).mockResolvedValue([{ ...on, devices: [on.devices![0]] }]);
     const { unmount } = renderRow();
-    expect(await screen.findByText("Open Settings › Account and start")).toBeInTheDocument();
+    expect(await screen.findByText("Open Settings › Sync and start")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "How" }));
     expect(screen.getByText("Let your phone's AI read your pages")).toBeInTheDocument();
     expect(screen.getByText("Tell it: “Read Wenlan › 給 AI 讀的頁面 in my Google Drive.”")).toBeInTheDocument();

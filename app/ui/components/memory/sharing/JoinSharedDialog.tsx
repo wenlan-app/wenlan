@@ -20,6 +20,7 @@ import {
   type SharedKind,
   type TeamJoinResponse,
 } from "../../../lib/tauri";
+import { useSyncSectionName } from "../settings/sections/accountQueries";
 import { FolderIcon } from "./ShareDialog";
 import { SHARES_KEY, shortFolder, teamLabel, useShares } from "./sharing";
 import { TEAM_KEY, TEAM_MEMBERSHIPS_KEY, hostName } from "./team";
@@ -46,6 +47,7 @@ function namesOf(folder: SharedFolder): string {
 
 export function JoinSharedDialog({ onClose, onJoined, only, code: given }: JoinSharedDialogProps) {
   const { t } = useTranslation();
+  const section = useSyncSectionName();
   const queryClient = useQueryClient();
   const shares = useShares();
   const spaces = useQuery({ queryKey: ["spaces"], queryFn: listSpaces });
@@ -230,7 +232,7 @@ export function JoinSharedDialog({ onClose, onJoined, only, code: given }: JoinS
           <p className="share-hint">{t("sharing.joinFolderHint")}</p>
           {folder === null && <p className="share-hint">{t("sharing.joinFindHint")}</p>}
         </div>
-        {folder !== null && found === null && !error && <p className="share-warning">{t(isLibrary ? "sharing.joinIsLibrary" : "sharing.joinNotShared")}</p>}
+        {folder !== null && found === null && !error && <p className="share-warning">{isLibrary ? t("sharing.joinIsLibrary", { section }) : t("sharing.joinNotShared")}</p>}
         {found && (
           <div className="share-found">
             <strong>{found.name}</strong>

@@ -13,7 +13,7 @@ vi.mock("../../../lib/tauri", () => ({
   skillsFromLibraryEnabled: vi.fn().mockResolvedValue(false),
   listSpaceRulesSuggestions: vi.fn().mockResolvedValue([]),
   getVersionChain: vi.fn().mockResolvedValue([]), listEntities: vi.fn(),
-  listMemoriesRich: vi.fn(), listPages: vi.fn(), listSpaces: vi.fn(), pinMemory: vi.fn(),
+  listMemoriesRich: vi.fn(), listPages: vi.fn(), listShares: vi.fn().mockResolvedValue([]), listSpaces: vi.fn(), pinMemory: vi.fn(),
   setStability: vi.fn(), STABILITY_TIERS: {}, unpinMemory: vi.fn(),
   updateMemory: vi.fn(), updateSpace: vi.fn(),
 }));
