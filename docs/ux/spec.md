@@ -1843,6 +1843,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   partly made says which part waits for your OK or stayed out because it is your
   own words. This replaces, for finished changes, what UX-CHAT-15 and 22 put on the
   card; the text of UX-CHAT-16 stays for AI tools that show no card.
+  About you has no line on the card yet: the AI tool tells that change in its own
+  line (UX-YOU-2), and asks for no empty card.
   The card has Undo for what this chat added, changed, moved, archived or forgot:
   pages (also text you asked for in your own words), folders, memories, rules and
   skills. Your press on it is what counts: the key is on the card alone,
@@ -1864,6 +1866,7 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   Tests `ux_chat_29_an_updated_page_shows_its_old_and_new_sentences_and_undoes_that_version`,
   `ux_chat_29_an_undo_after_a_later_change_touches_nothing_and_says_so`,
   `ux_chat_29_archive_and_forget_are_told_and_undone`,
+  `ux_chat_29_an_about_you_change_asks_for_no_empty_card`,
   `ux_chat_29_somebody_elses_edit_is_never_shown_or_undone_as_this_change`,
   `ux_chat_29_a_card_undoes_three_changes_to_one_page`,
   `ux_chat_29_undo_of_own_words_and_rules_is_asked_the_way_wenlan_takes_it`,

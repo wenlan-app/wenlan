@@ -27,6 +27,9 @@ pub(super) const NOT_SEEN_YET: &str =
 /// After a yes that the card has no line for.
 pub(super) const TOLD_IN_THE_BOX: &str =
     "The person saw this in the question box. It needs no show_changes.";
+/// After a change to About you, which the AI tool tells in its own line
+/// (UX-YOU-2).
+pub(super) const TOLD_IN_A_LINE: &str = "Say `told` in one line. This needs no show_changes.";
 pub(super) const INSTRUCTION: &str = " After your last Wenlan change for a message, call show_changes once: it shows the person what changed.";
 
 /// Does the app that started this server draw cards, with one server per
