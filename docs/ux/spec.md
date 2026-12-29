@@ -5864,15 +5864,18 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
   `ux_cloud_4_a_tool_moved_to_a_direct_connection_keeps_its_setup`.
   原文：「if one day Muse have the local ways to access it, then can make things easier to just swap」（2026-12-29）
 
-- **UX-CLOUD-5** `planned` Setting up a web tool never asks the person to copy or
-  paste a sentence into it. Proposed by the agents, not yet confirmed by Qi-Xuan:
-  the only step is connecting Wenlan to the tool once, on that tool's normal allow
-  screen, with no code to type and no settings to look for; the basics need no paid
-  plan bought for Wenlan; and where connecting alone is not enough, Wenlan says
-  plainly what is missing there instead of handing the person steps.
+- **UX-CLOUD-5** `planned` Setting up a web tool is easy to find and easy to do,
+  and then it just works, with nothing to look after. There are two ways in: add
+  Wenlan in the tool's connectors, or tell the AI tool to set it up and it does
+  what it can. Neither asks the person to copy or paste a sentence. Proposed by
+  the agents, not yet confirmed by Qi-Xuan: where a tool cannot do a part by
+  itself, Wenlan says so plainly and keeps the person's part to one tap where that
+  is possible; signing in and the tool's own allow screen stay the person's; and
+  the basics need no paid plan bought for Wenlan.
   Test to write:
-  `ux_cloud_5_connecting_is_the_only_step`.
+  `ux_cloud_5_connect_or_ask_then_it_just_works`.
   原文：「if you ask users to do this, to pay something, imagine like I'm pissed off to do that. You should think about the user experiences.」（2026-12-29; the agents read "pay" as "paste"）
+  「when I set things up through the connectors, or, or some places that when I told them they could have done it … easy accessible and easy to use, and don't need to worry too much about it. It just worked. That's ideal UX.」（2026-12-29）
 
 ## From the terminal
 
