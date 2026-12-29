@@ -334,6 +334,7 @@ pub(crate) fn sent_edit_lines(data: &Path) -> Result<Vec<ToolChangeSentLine>> {
             tool: sent.tool.display_name().to_owned(),
             tools: names(&sent.tools),
             from_ai_tool: false,
+            from_library: false,
             added: false,
             answer: None,
             at: sent.at,
@@ -365,6 +366,7 @@ pub(crate) fn sent_edit_lines(data: &Path) -> Result<Vec<ToolChangeSentLine>> {
                     tool: String::new(),
                     tools: names(&flowed.tools),
                     from_ai_tool: true,
+                    from_library: flowed.agent == wenlan_types::rulesync_skill::FROM_LIBRARY,
                     added: flowed.answer.is_none() && flowed.before.is_empty(),
                     answer: flowed.answer.as_ref().map(|answer| {
                         if answer.dismissed {
@@ -1397,8 +1399,14 @@ pub(crate) fn flow_agent_save_where(
         .position(|old| old.name == name && old.answer.is_none())
         .map(|index| store.state.flowed.remove(index))
         // Several saves in a row undo as one, to the text before the first.
+        // What came from another computer undoes by itself.
         .filter(|old| {
-            crate::rulesync_routes::skill_files_equal_ignoring_blank_lines(&before, &old.after)
+            let from_library = wenlan_types::rulesync_skill::FROM_LIBRARY;
+            old.agent != from_library
+                && agent != from_library
+                && crate::rulesync_routes::skill_files_equal_ignoring_blank_lines(
+                    &before, &old.after,
+                )
         });
     let added = before.is_empty();
     let id = format!("{ID}save:{name}");

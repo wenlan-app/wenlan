@@ -1996,9 +1996,22 @@ pub(super) fn updated_undone(undone: &wenlan_types::rulesync::SkillUpdateTaken) 
 pub(super) fn sent_undo_question(line: &wenlan_types::rulesync::ToolChangeSentLine) -> String {
     let (name, tools) = (one_line(&line.name), tool_names(&line.tools));
     if line.from_ai_tool && line.added {
-        format!("Remove {name} from {tools} and from Wenlan? An AI tool added it. Wenlan will ask again if the same text is saved.")
+        let by = if line.from_library {
+            "It came from your other computer and stays there."
+        } else {
+            "An AI tool added it."
+        };
+        format!("Remove {name} from {tools} and from Wenlan? {by} Wenlan will ask again if the same text is saved.")
     } else if line.from_ai_tool {
-        format!("Put {name} back to the text from before an AI tool changed it, in {tools}? Wenlan will ask again if the same text is saved.")
+        let (by, also) = if line.from_library {
+            (
+                "your other computer",
+                " Your other computers get that text too.",
+            )
+        } else {
+            ("an AI tool", "")
+        };
+        format!("Put {name} back to the text from before {by} changed it, in {tools}?{also} Wenlan will ask again if the same text is saved.")
     } else {
         format!(
             "Give {tools} the earlier {name} back? Your change stays in {}.",
@@ -3550,9 +3563,14 @@ fn sent_for_a_person(review: &RulesReviewList) -> String {
         if line.from_ai_tool {
             writeln!(
                 out,
-                "  {}, {} by an AI tool, now in {}.  Undo: {TO_REVIEW_COMMAND} {}",
+                "  {}, {} {}, now in {}.  Undo: {TO_REVIEW_COMMAND} {}",
                 one_line(&line.name),
                 if line.added { "added" } else { "changed" },
+                if line.from_library {
+                    "on your other computer"
+                } else {
+                    "by an AI tool"
+                },
                 tool_names(&line.tools),
                 one_line(&line.id)
             )
@@ -6570,6 +6588,7 @@ mod tests {
                 tool: "Codex".into(),
                 tools: vec!["Cursor".into()],
                 from_ai_tool: false,
+                from_library: false,
                 added: false,
                 answer: None,
                 at: 0,
@@ -6623,6 +6642,7 @@ mod tests {
                 tool: "Claude Code".into(),
                 tools: vec!["Codex".into(), "Cursor".into(), "OpenCode".into()],
                 from_ai_tool: false,
+                from_library: false,
                 added: false,
                 answer: None,
                 at: 0,
@@ -6651,9 +6671,15 @@ mod tests {
         let mut ai = review.clone();
         ai.sent[0].from_ai_tool = true;
         ai.sent[0].added = true;
-        let line = &ai.sent[0];
         assert!(sent_for_a_person(&ai)
             .contains("standup, added by an AI tool, now in Codex, Cursor and OpenCode."));
+        ai.sent[0].from_library = true;
+        assert!(sent_for_a_person(&ai)
+            .contains("standup, added on your other computer, now in Codex, Cursor and OpenCode."));
+        ai.sent[0].added = false;
+        assert_eq!(sent_undo_question(&ai.sent[0]), "Put standup back to the text from before your other computer changed it, in Codex, Cursor and OpenCode? Your other computers get that text too. Wenlan will ask again if the same text is saved.");
+        (ai.sent[0].added, ai.sent[0].from_library) = (true, false);
+        let line = &ai.sent[0];
         assert_eq!(sent_undo_question(line), "Remove standup from Codex, Cursor and OpenCode and from Wenlan? An AI tool added it. Wenlan will ask again if the same text is saved.");
         let undone = wenlan_types::rulesync::SkillUpdateTaken {
             name: "standup".into(),

@@ -145,6 +145,19 @@ const OUTSIDE_THE_REVIEW_SURFACE: readonly string[] = [
   // The person's answer about AI changes to a linked vault lives in the
   // daemon's config; the fixture links no vault, so there is nothing to answer.
   "set_linked_vault_ai_edits",
+  // Signing in to GitHub and syncing a folder with it need the real service.
+  "list_folders_on_github",
+  "connect_folder_to_github",
+  "sync_folder_with_github",
+  "github_sign_in_start",
+  "github_sign_in_check",
+  "github_sign_out",
+  "library_on_github",
+  "keep_library_on_github",
+  "sync_library_with_github",
+  "wenlan_account",
+  "remove_account_computer",
+  "delete_account",
   "list_zotero_collections",
   "add_zotero_source",
   "get_zotero_document",
