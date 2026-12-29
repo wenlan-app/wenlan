@@ -896,6 +896,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   page's history. When you and an AI tool changed different paragraphs, both
   changes stay without a question; the same paragraph still asks (proposed by
   an agent, 2026-12-29, not yet settled by the maintainer). Tests: `pageAutosave.test.ts`, `PageDetail.test.tsx`.
+- **UX-SAVE-2** `shipped` When Wenlan stops and is back, an open screen reads
+  again by itself what it could not load; nobody has to reload it. Proposed by
+  an agent (2026-12-29), not yet settled by the maintainer. Test
+  `UX-SAVE-2 reads what failed again once Wenlan is back, also when its library opens a little later`.
 - **UX-SAVE-3** `shipped` When a name typed in a page's title field is
   refused, it says why and keeps the cursor there, with what you typed;
   Escape puts the old name back. A name changed in the page's own first
@@ -2017,6 +2021,9 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   reordered among themselves; pages inside run as before. While the library does
   not answer with the saved order, nothing can be moved, so it is never
   overwritten; an order that is damaged starts over.
+  `wenlan spaces order` shows and changes the order of the Spaces and top-level
+  folders, so a person or their AI tool can arrange them without the app. Test
+  `spaces_order_puts_the_named_rows_first_and_leaves_the_rest_where_they_were`.
   Beside the heading Pages are the graph and one pencil, with New page and, on
   the private side, New folder. Pointing at a row shows a plus, for a new page inside, and "…": a
   folder's has New page inside, New folder inside, Rename, Move to More and
@@ -2322,7 +2329,6 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   原文：「不 sources 放里面我也不知道它能干嘛」（2026-11-10 23:02Z）；同 UX-SPACE-1 草圖。
   版面：「感覺版面啥的不夠好看 UI/UX」（2026-11-11 00:24Z）後，選擇卡「1 淡色底一塊」（2026-11-11 00:30Z）：Brief 一塊，筆記用卡片、上方有「筆記」標題；底色選擇卡「C 白底細框」（2026-11-11 01:02Z）。
   與首頁一致：選 A，「首頁和空間的排版要一致，譬如間距和周遭」（2026-11-11）。首頁對齊空間頁：兩頁用同一條 840px 欄、第一行同高（「我以為是對其 space?」，2026-11-11 02:04Z）；區塊小標題、間距與卡片樣式（細框、無陰影、無圖示）和首頁相同。
-
 - **UX-SPACE-4** `shipped` A Space is found whatever capitals its name is typed
   in, when an AI tool searches, saves, lists pages or reads rules; an exact name
   still wins. When reading, a name no Space has comes back with the names of your
@@ -2330,6 +2336,16 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   Proposed by the agents, not yet confirmed by Qi-Xuan. Tests
   `ux_space_4_other_capitals_resolve_the_space` and
   `ux_space_4_a_save_finds_the_space_whatever_its_capitals`.
+- **UX-SPACE-5** `shipped` A Space with no page yet shows what was saved in it, newest
+  first, in its own words and with the AI tool it was saved from, under "Saved here" in
+  the place of the pages. Five show; "Show more" brings the rest there. Opening one opens
+  that memory. Left out: what waits on hold, what was removed or a newer save replaced, imported chat
+  turns, old recaps, a teammate's saves, and files of a linked folder, vault or library.
+  If they can't be loaded it says so, with Retry, never "No pages yet". Only the person's own Space shows them, never one shared with
+  other people. They go once the Space has a page; Memories in Settings, by project, still
+  has each one. Search shows no saves. With nothing saved it says "No pages yet". No count.
+  Approved by the maintainer from a picture of it: "Yes for all" (2026-12-29 07:20Z).
+  Test `UX-SPACE-5 a Space with no page yet shows what was saved in it`.
 
 ## Memories shared across your AI tools
 
@@ -6581,6 +6597,12 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
 - **UX-ADD-5** `planned` The memories an imported chat adds are only the
   conclusions distilled from it, each pointing back to the lines it came from.
   原文：同 UX-ADD-4：「記憶只放提煉出的結論」（2026-11-08）
+- **UX-ADD-6** `shipped` Once the first chats of an export are in, the screen
+  says how many of them are ("120 of 400"). An import that waits behind
+  another one says only that it is importing.
+  Proposed by an agent (2026-12-29), not yet settled by the maintainer. Tests
+  `bulk_import_flushes_only_at_conversation_boundaries` and
+  `UX-ADD-6 says how many chats are in while an import runs`.
 
 ## Signing in to sync
 

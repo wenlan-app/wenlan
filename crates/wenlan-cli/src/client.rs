@@ -12,6 +12,7 @@
 use anyhow::{Context, Result};
 use reqwest::header::{HeaderMap, HeaderValue};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use wenlan_types::sidebar_order::SidebarOrder;
 use wenlan_types::{
     repo_wiki::ProjectRuleProposal,
     requests::{
@@ -1257,6 +1258,21 @@ impl WenlanClient {
     /// DELETE /api/spaces/default — clear the daemon-owned default save Space.
     pub async fn clear_default_space(&self) -> Result<()> {
         self.delete_ok("/api/spaces/default").await
+    }
+
+    /// GET /api/sidebar/order — the person's own order of Spaces and folders.
+    pub async fn get_sidebar_order(&self) -> Result<SidebarOrder> {
+        self.get_json("/api/sidebar/order", false).await
+    }
+
+    /// PUT /api/sidebar/order — replace that order.
+    pub async fn set_sidebar_order(&self, order: &SidebarOrder) -> Result<SidebarOrder> {
+        self.put_json("/api/sidebar/order", order).await
+    }
+
+    /// GET /api/knowledge/folders — every folder pages are kept in.
+    pub async fn list_folders(&self) -> Result<wenlan_types::responses::KnowledgeFoldersResponse> {
+        self.get_json("/api/knowledge/folders", false).await
     }
 
     /// PUT /api/pages/{id}/review-required — set or clear a page's review
