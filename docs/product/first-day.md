@@ -41,4 +41,5 @@ Rules in full: [UX-MEM-9 and 14, UX-SKILL-56, UX-CLI-22](../ux/spec.md).
 
 ## Left out
 
-A tour, sample pages, and an account.
+A tour, sample pages, and an account. [Signing in](sign-in.md) turns on syncing
+and stays optional.

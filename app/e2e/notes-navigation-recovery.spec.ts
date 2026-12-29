@@ -88,7 +88,7 @@ for (const persisted of [false, true]) {
 }
 
 for (const viewport of [{ width: 1280, height: 900 }, { width: 375, height: 812 }]) {
-  test(`account Escape retains the page draft and drawer at ${viewport.width}px`, async ({ page }) => {
+  test(`sign-in Escape retains the page draft and drawer at ${viewport.width}px`, async ({ page }) => {
     await mkdir(test.info().outputDir, { recursive: true });
     const errors = collectBrowserErrors(page);
     const controller = await installTauriMock(page, {
@@ -108,11 +108,11 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 375, height: 812 
     await content(page).fill("The writing session stays here.");
     await showSidebar(page);
 
-    const account = sidebar(page).getByRole("button", { name: "Account menu", exact: true });
+    const account = sidebar(page).getByRole("button", { name: "Sign in", exact: true });
     await account.click();
-    await expect(page.getByRole("menu", { name: "Account menu", exact: true })).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "Sign in to Wenlan", exact: true })).toBeVisible();
     await page.keyboard.press("Escape");
-    await expect(page.getByRole("menu", { name: "Account menu", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("dialog", { name: "Sign in to Wenlan", exact: true })).toHaveCount(0);
     await expect(account).toBeFocused();
     await expect(sidebar(page)).toHaveAttribute("aria-hidden", "false");
     await expect(title(page)).toHaveValue("Popup Escape synthetic draft");

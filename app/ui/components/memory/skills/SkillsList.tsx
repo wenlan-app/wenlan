@@ -27,7 +27,7 @@ import { isSkillItem } from "./RulesNeedYou";
 import { RefusedSkillLines, TeamSkillTile, teamSkillChip, teamSkillMatches, type TeamSkillEntry } from "./TeamSkills";
 import { ReceivedStateLines } from "./RulesStoreList";
 import type { TeamRulesReceived, TeamSkillsSharedRow } from "../../../lib/tauri";
-import { knownSaver, reviewItemTitle } from "./RulesSetupReviews";
+import { FROM_LIBRARY, knownSaver, reviewItemTitle } from "./RulesSetupReviews";
 import { TileRemoved, TileUpdate, useRemovedNote } from "./SkillsNeedYou";
 import "./findSkills.css";
 
@@ -488,6 +488,7 @@ export function skillSetByText(t: TFunction, language: string | undefined, skill
   if (by.kind === "person_in_tool") return t("rulesSetup.skillList.setBy.personInTool", { tool: toolList(language, [by.tool, ...by.also ?? []].map(targetDisplayName)) });
   if (by.kind === "installed") return t("rulesSetup.skillList.setBy.installed", { source: by.source });
   if (by.kind === "saved" && by.by) {
+    if (by.by === FROM_LIBRARY) return t("rulesSetup.skillList.setBy.fromLibrary");
     const tool = knownSaver(by.by);
     return tool ? t("rulesSetup.skillList.setBy.savedByTool", { tool }) : t("rulesSetup.skillList.setBy.savedByAi");
   }

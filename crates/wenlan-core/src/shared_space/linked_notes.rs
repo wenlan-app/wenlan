@@ -71,6 +71,7 @@ fn vaults() -> Vec<LinkedVault> {
             folder: folder.into(),
             ai_edits: None,
             linked_at: None,
+            github: None,
         }];
     }
     crate::config::load_config().linked_vaults

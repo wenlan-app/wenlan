@@ -10,7 +10,7 @@ import SourcesSection from "./settings/sections/SourcesSection";
 import AgentsSection from "./settings/sections/AgentsSection";
 import IntelligenceSection from "./settings/sections/IntelligenceSection";
 import DiagnosticsSection from "./settings/sections/DiagnosticsSection";
-import SyncSection from "./settings/sections/SyncSection";
+import AccountSection from "./settings/sections/AccountSection";
 import TeamSection from "./settings/sections/TeamSection";
 import ExperimentsSection from "./settings/sections/ExperimentsSection";
 import { SettingsView } from "./settings/SettingsView";
@@ -63,7 +63,7 @@ export default function SettingsPage({
       {effectiveSection === "sources" && <SourcesSection onImport={onImport} onOpenLibrary={onOpenLibrary} />}
       {effectiveSection === "memories" && memories}
       {effectiveSection === "agents" && <AgentsSection onSetupAgent={onSetupAgent} currentSpace={currentSpace} />}
-      {effectiveSection === "sync" && <SyncSection />}
+      {effectiveSection === "account" && <AccountSection />}
       {effectiveSection === "intelligence" && <IntelligenceSection delay={0} />}
       {effectiveSection === "team" && <TeamSection />}
       {effectiveSection === "experiments" && <ExperimentsSection />}

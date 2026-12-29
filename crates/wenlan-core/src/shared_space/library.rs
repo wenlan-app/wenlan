@@ -11,6 +11,10 @@
 //! X/給 AI 讀的頁面/收件匣/已收/   what was taken
 //! ```
 //!
+//! In Wenlan's own copy of a GitHub repository
+//! ([`crate::github_folder::library`]) the first two have English names, and
+//! there is no inbox.
+//!
 //! `space.json` lists the library's computers (`devices`) and which one is
 //! `main_device`. Only the main computer writes the read copy, takes the
 //! inbox and lets AI write page text (`page_writing_allowed_at`); the other
@@ -29,6 +33,7 @@ use super::{
 };
 use crate::db::MemoryDB;
 use crate::error::WenlanError;
+use crate::github_folder::library as on_github;
 use crate::reading_copy::{self, CopyState};
 
 /// The engine's folder inside the chosen folder.
@@ -43,6 +48,8 @@ pub const TAKEN_DIR: &str = "已收";
 const UNFILED_LABEL: &str = "未分類";
 /// `app_metadata` key of the read copy's [`CopyState`].
 pub const COPY_STATE_KEY: &str = "reading_copy.state";
+/// The same for the pages in the GitHub repository.
+const GITHUB_COPY_STATE_KEY: &str = "reading_copy.github_state";
 
 /// The read copy is rewritten at most this often, unless the pass changed
 /// something.
@@ -161,6 +168,9 @@ pub fn suggested_folder_here() -> Option<(CloudDrive, PathBuf)> {
 
 /// The engine folder of the library the person put in `chosen`.
 pub fn engine_folder(chosen: &Path) -> PathBuf {
+    if on_github::repository_of(chosen).is_some() {
+        return chosen.join(on_github::SYNC_DATA);
+    }
     let mut best: Option<(String, PathBuf)> = None;
     if let Ok(entries) = std::fs::read_dir(chosen) {
         for entry in entries.flatten() {
@@ -390,6 +400,9 @@ pub(super) async fn main_jobs(
             };
         });
     }
+    if on_github::repository_of(&chosen).is_some() {
+        return;
+    }
     if let Err(error) = take_inbox(db, settings_path, &chosen).await {
         log::warn!("[shared_space] inbox not taken: {error}");
     }
@@ -397,12 +410,22 @@ pub(super) async fn main_jobs(
 
 async fn write_copy(db: &MemoryDB, settings_path: &Path, chosen: &Path) -> Result<(), String> {
     let (own_spaces, own_pages) = own_shares(settings_path).map_err(|e| e.to_string())?;
-    let mut state: CopyState = match db.get_app_metadata(COPY_STATE_KEY).await {
+    // Git keeps the earlier versions, and no phone AI reads it there.
+    let (state_key, dir, no_space, for_phone) = match on_github::repository_of(chosen) {
+        Some(_) => (
+            GITHUB_COPY_STATE_KEY,
+            chosen.join(on_github::PAGES),
+            on_github::NO_SPACE,
+            false,
+        ),
+        None => (COPY_STATE_KEY, read_folder(chosen), UNFILED_LABEL, true),
+    };
+    let mut state: CopyState = match db.get_app_metadata(state_key).await {
         Ok(Some(raw)) => serde_json::from_str(&raw).unwrap_or_default(),
         Ok(None) => CopyState::default(),
         Err(error) => return Err(error.to_string()),
     };
-    let mut pages = reading_copy::pages_for_copy(db, &own_spaces, &state)
+    let mut pages = reading_copy::pages_for_copy(db, &own_spaces, &state, for_phone)
         .await
         .map_err(|e| e.to_string())?;
     pages.retain(|page| !own_pages.contains(&page.id));
@@ -410,17 +433,11 @@ async fn write_copy(db: &MemoryDB, settings_path: &Path, chosen: &Path) -> Resul
         .permanently_deleted_pages()
         .await
         .map_err(|e| e.to_string())?;
-    let dir = read_folder(chosen);
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     let (state, result) = tokio::task::spawn_blocking(move || {
         std::fs::create_dir_all(&dir)?;
         let result = reading_copy::write_reading_copy(
-            &dir,
-            &pages,
-            &deleted,
-            &mut state,
-            &now,
-            UNFILED_LABEL,
+            &dir, &pages, &deleted, &mut state, &now, no_space, for_phone,
         )?;
         Ok::<_, WenlanError>((state, result))
     })
@@ -430,7 +447,7 @@ async fn write_copy(db: &MemoryDB, settings_path: &Path, chosen: &Path) -> Resul
     // Written before the state is kept: a state that is lost only means the
     // files are compared again.
     let raw = serde_json::to_string(&state).map_err(|e| e.to_string())?;
-    db.set_app_metadata(COPY_STATE_KEY, &raw)
+    db.set_app_metadata(state_key, &raw)
         .await
         .map_err(|e| e.to_string())?;
     if result.written + result.removed > 0 {

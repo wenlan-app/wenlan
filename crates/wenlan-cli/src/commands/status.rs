@@ -57,6 +57,7 @@ pub async fn run(client: &WenlanClient, format: ResolvedFormat, quiet: bool) -> 
             super::ai_memory::print_status_line(client).await;
             super::held::print_status_lines(client).await;
             super::backup::print_status_line();
+            super::github::print_status_line(client).await;
             super::init::print_folder(client).await;
         }
     }
