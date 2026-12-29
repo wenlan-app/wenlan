@@ -5,8 +5,9 @@
 /// What the AI is told next to anything marked with the tool it was saved from.
 pub const SAVED_FROM_NOTE: &str = "If your answer rests on one of these, say where it was saved \
      once, inside that sentence, such as \"$18 a month (saved from Claude Code)\". If it does \
-     not, do not mention it. It names the tool, not who said it: never turn it into \"you told \
-     Claude Code\".";
+     not, do not mention it. Say it only to the person in this chat, never in text you write for \
+     others or save (a mail, a page, code, a memory). It names the tool, not who said it: never \
+     turn it into \"you told Claude Code\".";
 
 /// Tools that also save under longer names, such as "codex-mcp-client" or the
 /// "claude-code-memory" its own notes come in under.

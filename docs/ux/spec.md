@@ -1806,7 +1806,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   knows by name is named; what this same tool saved, what came from a folder or a
   teammate, and pages (many tools may have written in one) carry no credit; and the
   answer names the tool, never "you told Claude Code", since a saved memory does
-  not show who said it.
+  not show who said it. Text written for others or kept (a mail, a page, code, a
+  memory) never carries it.
   Check: save a price from Claude Code, ask for it in Codex and in a web AI tool:
   the answer has the credit once, inside the sentence. Ask it in Claude Code, and
   ask something that needs no memory: no credit. Tests
