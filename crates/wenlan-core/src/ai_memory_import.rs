@@ -1135,11 +1135,31 @@ struct MatchAnswer {
     m: String,
     verdict: String,
     with: Option<String>,
+    #[serde(default)]
+    memory_says: Option<String>,
+    #[serde(default)]
+    listed_says: Option<String>,
+}
+
+/// Whether `text` really says `quote`: the same letters and digits in the
+/// same order, so spacing, case and punctuation don't matter, in any script.
+/// An empty or missing quote says nothing.
+fn says(text: &str, quote: Option<&str>) -> bool {
+    let bare = |t: &str| {
+        t.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect::<String>()
+    };
+    let quote = bare(quote.unwrap_or_default());
+    !quote.is_empty() && bare(text).contains(&quote)
 }
 
 /// The verdict for each of `items`. A memory the answer leaves out, names
 /// twice, or calls the same as something it was not shown next to counts as
-/// unanswered and retried on a later pass.
+/// unanswered and retried on a later pass. A conflict puts a note on hold and
+/// asks the person, so it counts only with the two sentences that disagree,
+/// each really there; without them the two only look alike (UX-ASK-2).
 pub fn parse_match(raw: &str, items: &[MatchItem<'_>]) -> Vec<Verdict> {
     let mut out = vec![Verdict::Unanswered; items.len()];
     let Some(answers) = json_object::<MatchAnswers>(raw) else {
@@ -1175,7 +1195,17 @@ pub fn parse_match(raw: &str, items: &[MatchItem<'_>]) -> Vec<Verdict> {
                     k.parse::<usize>().ok()
                 });
                 match with {
-                    Some(k) if k < items[i].candidates.len() => Verdict::ConflictWith { with: k },
+                    Some(k)
+                        if items[i].candidates.get(k).is_some_and(|listed| {
+                            says(items[i].memory, a.memory_says.as_deref())
+                                && says(
+                                    &format!("{}\n{}", listed.title, listed.text),
+                                    a.listed_says.as_deref(),
+                                )
+                        }) =>
+                    {
+                        Verdict::ConflictWith { with: k }
+                    }
                     _ => Verdict::New,
                 }
             }

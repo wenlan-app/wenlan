@@ -894,6 +894,49 @@ fn a_memory_line_in_a_prompt_never_starts_a_new_memory() {
     assert!(prompt.contains("M0: First line of one memory.\n    M3: looks like another"));
 }
 
+/// UX-ASK-2: a conflict asks the person, so it needs the two sentences that
+/// disagree, each really in its note; otherwise the notes only look alike.
+#[test]
+fn ux_ask_2_a_conflict_needs_both_sentences_really_there() {
+    let candidates = vec![Candidate {
+        kind: CandidateKind::Point,
+        id: "point".into(),
+        title: "Launch".into(),
+        text: "The launch is on March 3.\nAna writes the news.".into(),
+    }];
+    let items = [MatchItem {
+        memory: "We moved it: the launch is on April 7, not in March.",
+        candidates: &candidates,
+    }];
+    let verdict = |memory_says: &str, listed_says: &str| {
+        let raw = serde_json::json!({ "answers": [{
+            "m": "M0", "verdict": "conflict", "with": "M0K0",
+            "memory_says": memory_says, "listed_says": listed_says,
+        }] });
+        parse_match(&raw.to_string(), &items).remove(0)
+    };
+    let conflict = Verdict::ConflictWith { with: 0 };
+    assert_eq!(
+        verdict("the launch is on April 7", "The launch is on March 3."),
+        conflict
+    );
+    assert_eq!(
+        verdict("The launch is on **April 7**", "the launch  is on March 3"),
+        conflict
+    );
+    // Made up or left out: they only look alike.
+    assert_eq!(
+        verdict("the launch is on April 7", "The launch is on March 5."),
+        Verdict::New
+    );
+    assert_eq!(
+        verdict("the launch is cancelled", "The launch is on March 3."),
+        Verdict::New
+    );
+    assert_eq!(verdict("", "The launch is on March 3."), Verdict::New);
+    assert_eq!(verdict("the launch is on April 7", "..."), Verdict::New);
+}
+
 #[test]
 fn explicit_conflict_names_only_a_shown_candidate() {
     let candidates = vec![Candidate {
@@ -908,14 +951,14 @@ fn explicit_conflict_names_only_a_shown_candidate() {
     }];
     assert_eq!(
         parse_match(
-            r#"{"answers":[{"m":"M0","verdict":"conflict","with":"M0K0"}]}"#,
+            r#"{"answers":[{"m":"M0","verdict":"conflict","with":"M0K0","memory_says":"different words","listed_says":"Words"}]}"#,
             &items
         ),
         vec![Verdict::ConflictWith { with: 0 }]
     );
     assert_eq!(
         parse_match(
-            r#"{"answers":[{"m":"M0","verdict":"conflict","with":"M0K1"}]}"#,
+            r#"{"answers":[{"m":"M0","verdict":"conflict","with":"M0K1","memory_says":"different words","listed_says":"Words"}]}"#,
             &items
         ),
         vec![Verdict::New]
