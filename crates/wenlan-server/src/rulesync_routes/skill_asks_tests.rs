@@ -562,7 +562,7 @@ fn ux_skill_50_a_save_with_the_same_words_asks_nothing() {
         panic!("the same words became a question");
     };
     assert_eq!(
-        delivery.message,
+        delivery.unwrap().message,
         wenlan_types::rulesync_skill::SKILL_UNCHANGED
     );
     assert!(pending(&f).is_empty());
@@ -588,4 +588,37 @@ fn ux_skill_50_a_waiting_save_with_the_same_words_goes_away() {
     let sent = skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap();
     assert!(sent.written.is_empty(), "{sent:?}");
     assert!(pending(&f).is_empty());
+}
+
+/// The maintainer's eli5: copies in two tools that Wenlan does not hold, and
+/// a newer text an AI tool saved. Eight questions became one.
+#[test]
+fn ux_skill_50_tool_copies_beside_a_save_of_a_skill_not_held_are_one_question() {
+    let f = Fixture::new();
+    f.adopt_from_plan();
+    write_copy(&f, ".claude/skills", "eli5", &ELI5.replace("{}", "it"));
+    write_copy(
+        &f,
+        ".agents/skills",
+        "eli5",
+        &ELI5.replace("{}", "it slowly"),
+    );
+    skills::propose_for_test(
+        &f.setup,
+        "claude-code",
+        &SaveSkillRequest {
+            name: "eli5".into(),
+            description: "Explain it simply".into(),
+            body: "Explain it with a picture.\n".into(),
+            files: Vec::new(),
+            scope: SavedSkillScope::Shared,
+        },
+    )
+    .unwrap();
+    f.sync_with("");
+    let [card] = pending(&f).try_into().unwrap();
+    assert!(card.files[0]
+        .text
+        .as_deref()
+        .is_some_and(|text| text.contains("with a picture")));
 }

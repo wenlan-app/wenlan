@@ -2147,10 +2147,11 @@ impl SkillState<Vec<u8>> {
         }
     }
 
-    /// A tool's own, different copy of a skill Wenlan holds is not a new skill:
-    /// when an AI tool also saved a version, both are one card for the skill,
-    /// the copy listed beside the save (UX-SKILL-53).
-    fn fold_held_copies(&mut self, held: &BTreeSet<String>) {
+    /// A tool's own, different copy of a skill an AI tool also saved is not a
+    /// question of its own, whether Wenlan holds the skill or not: both are
+    /// one card for the skill, the copy listed beside the save (UX-SKILL-50,
+    /// UX-SKILL-53).
+    fn fold_copies_beside_a_save(&mut self) {
         let copies: Vec<String> = self
             .proposals
             .iter()
@@ -2158,7 +2159,6 @@ impl SkillState<Vec<u8>> {
                 matches!(draft.source, Candidate::Tool { .. })
                     && draft.twin.is_none()
                     && !self.quiet.contains(*id)
-                    && (self.kept.contains_key(&draft.name) || held.contains(&draft.name))
             })
             .map(|(id, _)| id.clone())
             .collect();
@@ -4249,7 +4249,7 @@ pub(crate) fn collect_tool_proposals_beside(
     store
         .state
         .fold_same_tool_changes(&held_names, &mut covered)?;
-    store.state.fold_held_copies(&held_names);
+    store.state.fold_copies_beside_a_save();
     let mut deliveries = BTreeMap::new();
     let mut unqueued = BTreeSet::new();
     store.state.queue_new_tool_deliveries(
