@@ -7,7 +7,7 @@
 ## Intent served
 <!-- Which promise in docs/ux/spec.md ("Wenlan on one page") and which product intent line(s) this serves, by id from scripts/product_check.py LINES
 (every-tool, spreads, newest-wins, asks-rarely, layer-who, your-words, project, team-reach, team-lock,
-keys, memory-private, confirm-in-tool, first-day, real-answers, page-catches-up, weak-source, page-back, team-page, ways-out), or "none" for internal work. The nightly check
+keys, memory-private, confirm-in-tool, first-day, real-answers, page-catches-up, weak-source, page-back, team-page, opens-again, ways-out), or "none" for internal work. The nightly check
 reports each line; a line this PR breaks shows there. -->
 
 ## Person and agent

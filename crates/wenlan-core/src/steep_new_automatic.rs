@@ -30,8 +30,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::{
-    attach_new, claim_new_on, commit_new, new_material, release_new, NewMaterial, NewPageClaim,
-    MAX_CLAIM_ITEMS, MAX_PAGE_TITLES, MAX_TITLE_CHARS, MIN_SINGLE_SOURCE_CHARS,
+    attach_new, claim_new_on, commit_new, new_material, only_a_new_page, release_new, NewMaterial,
+    NewPageClaim, MAX_CLAIM_ITEMS, MAX_PAGE_TITLES, MAX_TITLE_CHARS, MIN_SINGLE_SOURCE_CHARS,
 };
 use crate::db::MemoryDB;
 use crate::error::WenlanError;
@@ -292,7 +292,11 @@ async fn remember_failed(
     unread: bool,
     items: &[&NewMaterial],
 ) -> Result<(), WenlanError> {
-    let unread = unread && reason != SteepSetAsideReason::SourcesDidNotMatch;
+    let unread = unread
+        && !matches!(
+            reason,
+            SteepSetAsideReason::SourcesDidNotMatch | SteepSetAsideReason::PageExists
+        );
     let reason = if unread {
         SteepSetAsideReason::Other
     } else {
@@ -316,6 +320,20 @@ async fn remember_failed(
         from_before: false,
         unread,
     });
+    store_set_aside(db, &record).await
+}
+
+/// Give back what waited for a model that may add to pages that exist.
+async fn offer_for_pages_again(db: &MemoryDB) -> Result<(), WenlanError> {
+    let _guard = SET_ASIDE_LOCK.lock().await;
+    let mut record = load_set_aside(db).await?;
+    let before = record.groups.len();
+    record
+        .groups
+        .retain(|group| group.reason != SteepSetAsideReason::PageExists);
+    if record.groups.len() == before {
+        return Ok(());
+    }
     store_set_aside(db, &record).await
 }
 
@@ -476,7 +494,7 @@ async fn stuck_material(db: &MemoryDB, since: i64) -> Result<(u64, u64), WenlanE
     for group in record.groups.iter().rev() {
         match group.reason {
             SteepSetAsideReason::SourcesDidNotMatch => break,
-            SteepSetAsideReason::TooShort => reads = true,
+            SteepSetAsideReason::TooShort | SteepSetAsideReason::PageExists => reads = true,
             SteepSetAsideReason::Other => {
                 if group.is_from_before() || group.set_aside_at < since {
                     break;
@@ -573,6 +591,9 @@ pub async fn write_one_new_page(
     prompts: &PromptRegistry,
     knowledge_path: Option<&std::path::Path>,
 ) -> Result<Option<NewPageTurn>, WenlanError> {
+    if llm.corrects_sentences() {
+        offer_for_pages_again(db).await?;
+    }
     let set_aside = load_set_aside(db).await?;
     // Choose the Space and build its prompt from one reading of the queue.
     // A second selection could go empty while another Space still has work.
@@ -708,6 +729,7 @@ pub async fn write_one_new_page(
             log::info!("[steep-new-auto] '{topic}' not saved: {error}");
             let reason = match error {
                 SteepError::CitationGate(_) => SteepSetAsideReason::SourcesDidNotMatch,
+                SteepError::PageExists(_) => SteepSetAsideReason::PageExists,
                 _ => SteepSetAsideReason::Other,
             };
             (NewPageOutcome::Failed, reason)
@@ -800,7 +822,14 @@ async fn land(
     topic: &str,
     knowledge_path: Option<&std::path::Path>,
 ) -> Result<NewPageOutcome, SteepError> {
-    if claim.existing_page.is_some() {
+    let only_new = !llm.corrects_sentences();
+    if only_new {
+        only_a_new_page(&claim.token);
+    }
+    if let Some(page) = claim.existing_page.as_ref() {
+        if only_new {
+            return Err(SteepError::PageExists(page.title.clone()));
+        }
         let done = attach_new(db, &claim.token, AGENT).await?;
         return Ok(done.page_id.map_or(NewPageOutcome::Failed, |page_id| {
             NewPageOutcome::Attached { page_id }

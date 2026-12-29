@@ -200,28 +200,25 @@ describe("PageInfo i18n", () => {
     ).toBeInTheDocument();
   });
 
-  it("localizes revision loading, failure, retry, and edited re-distill confirmation", async () => {
+  it("localizes revision loading, failure, and retry", async () => {
     const translations = [
       {
         language: "en",
         loading: "Loading revision history…",
         error: "Could not load revision history.",
         retry: "Retry",
-        confirm: "Update this page from its sources? Your edits may be replaced.",
       },
       {
         language: "zh-Hans",
         loading: "正在加载修订记录…",
         error: "无法加载修订记录。",
         retry: "重试",
-        confirm: "要按来源更新此页面吗？您的编辑可能会被替换。",
       },
       {
         language: "zh-Hant",
         loading: "正在載入修訂紀錄…",
         error: "無法載入修訂紀錄。",
         retry: "重試",
-        confirm: "要依來源更新此頁面嗎？您的編輯可能會被取代。",
       },
     ] as const;
 
@@ -238,7 +235,6 @@ describe("PageInfo i18n", () => {
       });
       expect(screen.getByRole("alert")).toHaveTextContent(copy.error);
       expect(screen.getByRole("button", { name: copy.retry })).toBeInTheDocument();
-      expect(i18n.t("pageDetail.redistillEditedConfirm")).toBe(copy.confirm);
       await retryUser.click(screen.getByRole("button", { name: copy.retry }));
       expect(onRetryRevisions).toHaveBeenCalledOnce();
       unmountError();

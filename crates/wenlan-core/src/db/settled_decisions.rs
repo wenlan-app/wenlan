@@ -621,6 +621,36 @@ impl MemoryDB {
         Ok(usize::try_from(count).unwrap_or(0))
     }
 
+    /// Whether the page was ever written from a memory this one replaced, itself
+    /// or through others.
+    pub(crate) async fn replaced_a_source_of(
+        &self,
+        id: &str,
+        page_id: &str,
+    ) -> Result<bool, WenlanError> {
+        let err = |e: libsql::Error| WenlanError::VectorDb(format!("replaced a source: {e}"));
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "WITH RECURSIVE replaced(id) AS (
+                   SELECT supersedes FROM memories
+                    WHERE source_id = ?1 AND chunk_index = 0 AND supersedes IS NOT NULL
+                   UNION
+                   SELECT m.supersedes FROM replaced
+                     JOIN memories m ON m.source_id = replaced.id AND m.chunk_index = 0
+                    WHERE m.supersedes IS NOT NULL
+                 )
+                 SELECT 1 FROM edges
+                  WHERE edge_type = 'cites' AND src_kind = 'page' AND src_id = ?2
+                    AND dst_kind = 'memory' AND dst_id IN (SELECT id FROM replaced)
+                  LIMIT 1",
+                libsql::params![id, page_id],
+            )
+            .await
+            .map_err(err)?;
+        Ok(rows.next().await.map_err(err)?.is_some())
+    }
+
     /// Date every memory this many seconds earlier.
     #[cfg(test)]
     pub(crate) async fn age_memories(&self, seconds: i64) {
