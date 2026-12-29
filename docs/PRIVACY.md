@@ -84,7 +84,7 @@ These are off until you turn them on. Aside from the remote images, your AI tool
 - **Your installed Claude Code or Codex.** When Steep is Automatic, Wenlan reads Claude Code's and Codex's own memory notes, and your conversations with those tools, to save points from them. If you haven't picked an Anthropic model for writing pages, it asks your installed Claude Code to do this, so Anthropic receives that text. On a Mac or Linux computer that never had Claude Code, it asks your signed-in Codex instead, so OpenAI receives that text, together with your own global `AGENTS.md`, which Codex adds to every request. That happens only after a check on your computer that Codex stays out of your files; the check sends OpenAI one fixed test question with none of your text. A Codex set up by a company is not used. Turn it off with `wenlan steep disable`; your next Claude Code or Codex conversation then reads the notes instead, as described above. If you first installed Wenlan before 0.19, Steep may already be Automatic; `wenlan steep status` shows it. Sorting a project's memories into topics yourself uses the same model, even when Steep is On demand. **Fix now** on a page sends the text you selected, the paragraph around it and your note to your installed Claude Code, so Anthropic receives them. Where Claude Code isn't used, it sends them to your installed Codex instead, so OpenAI receives them; the box names the tool before you send. It runs only when you press Fix now.
 - **A team, a shared folder or a code repository.** What you share with a team goes to that team's server and to its members. A Space you put in a shared folder, such as Google Drive or iCloud, goes to that folder's provider and to the people you share it with. Pages you publish to a code repository go to its host, such as GitHub, and in a public repository anyone can read them. If you sync your library to your other computers through such a folder, all its pages and memories go to the folder's provider. Otherwise Wenlan sends only what you share, and a memory goes along with a page only if you choose it. Stopping the sharing does not remove copies others already have.
 - **Testing a provider.** The "test endpoint" button sends one fixed sentence, `Say 'hello' and nothing else.`, and the model-list button asks the provider what models it offers. Neither sends anything you captured.
-- **Web access (experimental, desktop app only; called Remote Access in earlier versions).** When you turn it on, the Wenlan daemon connects out to Wenlan's web service at `https://relay.wenlan.app` so web and phone AI apps, such as Claude and ChatGPT, can search what you choose to share: the whole library (every Space, plus everything not in a Space) or one Space. When you allow an app you also choose what it can do: search only (the default), or search and write, which lets it add, edit and delete memories and pages in what you share. When a write app may use your whole library, Wenlan asks it to save a decision you clearly settle in that chat without waiting to be asked, together with the line where you said so, and to tell you in one line so you can take it back. Wenlan refuses a save the app marks this way when it would go into a Space other people read, and one that is not a decision with your line in it. It cannot check that the app quoted you exactly. No tunnel program runs. The service keeps the records listed under "Pre-release standalone `wenlan-relay` connector" below: a device key that ends after 90 days unless you renew it, what you chose to share (one Space, or a marker meaning the whole library), and a record of each app you allow. An app is allowed only after you click Allow in a Wenlan window that shows which app is asking; you can decline, and you can remove an app at any time under Connected apps. While access is on, a search from an allowed app travels through the service to your computer and the result returns the same way, so the service and the AI app can read what is searched and found. The same holds for what a write app saves, edits or deletes: the text it sends passes through the service. Writes are marked so that AI apps can ask you before making them; whether and how an app asks is up to that app. Delete is marked as destructive. Turning Web access off, or renewing the key, ends every connected app right away. Nothing is sent while it is off.
+- **Web access (experimental, desktop app only; called Remote Access in earlier versions).** When you turn it on, the Wenlan daemon connects out to Wenlan's web service at `https://relay.wenlan.app` so web and phone AI apps, such as Claude and ChatGPT, can search what you choose to share: the whole library (every Space, plus everything not in a Space) or one Space. When you allow an app you also choose what it can do: search only (the default), or search and write, which lets it add, edit and delete memories and pages in what you share. When a write app may use your whole library, Wenlan asks it to save a decision you clearly settle in that chat without waiting to be asked, together with the line where you said so, and to tell you in one line so you can take it back. Wenlan refuses a save the app marks this way when it would go into a Space other people read, and one that is not a decision with your line in it. It cannot check that the app quoted you exactly. No tunnel program runs. The service keeps the records listed under "The `wenlan-relay` connector" below: a device key that ends after 90 days unless you renew it, what you chose to share (one Space, or a marker meaning the whole library), and a record of each app you allow. An app is allowed only after you click Allow in a Wenlan window that shows which app is asking; you can decline, and you can remove an app at any time under Connected apps. While access is on, a search from an allowed app travels through the service to your computer and the result returns the same way, so the service and the AI app can read what is searched and found. The same holds for what a write app saves, edits or deletes: the text it sends passes through the service. Writes are marked so that AI apps can ask you before making them; whether and how an app asks is up to that app. Delete is marked as destructive. Turning Web access off, or renewing the key, ends every connected app right away. Nothing is sent while it is off.
 - **On-device model download.** If you run `wenlan models install` or start the download from Settings, a Qwen model is fetched from `https://huggingface.co`. This is separate from the search model above and does not happen on its own. Once installed, enrichment runs on your machine and the text being enriched does not leave it.
 - **Better search ranking.** If you turn on the reranker, its weights are downloaded from `https://huggingface.co` the next time the daemon starts, between roughly 146 MB and 1.1 GB depending on which one you choose. It is off unless you set it.
 
@@ -125,11 +125,10 @@ approved. A hosted offering needs its actual operator, recipients, retention,
 authorization and revocation controls documented before public release; do not
 assume this local profile supplies those controls.
 
-### Pre-release standalone `wenlan-relay` connector
+### The `wenlan-relay` connector
 
-**Status.** This is a pre-release technical disclosure, not legal or security
-approval. The standalone relay source is now in this repository and its
-candidate public origin is `https://relay.wenlan.app`.
+**Status.** This is a technical disclosure, not legal or security approval.
+The relay's source is in this repository and it runs at `https://relay.wenlan.app`.
 It is separate from the legacy released Remote Access flow, which uses
 `https://origin-relay.originmemory.workers.dev/register` and remains described
 above. No automatic migration of legacy records is claimed.
@@ -150,10 +149,15 @@ connection stops reading and saving until you connect it again. A whole-library 
 reaches every Space, including Spaces created later, plus everything not in a
 Space. Normal desktop pairing does not require a separate
 Wenlan email/password account. A search-only grant (scope `wenlan:query`)
-exposes `brief`, `recall`, and `get_page_sources`. A grant the user approved
-for writing also carries scope `wenlan:write` and additionally exposes
-`read_page`, `list_pages`, `capture`, `write_page`, `rename_page`, `forget` and
-`delete_page`, served on the device by a separate `web-write` MCP process that
+exposes `brief`, `recall`, `get_page_sources` and `read_space_rules`. A grant the
+user approved for writing also carries scope `wenlan:write` and additionally
+exposes `read_page`, `list_pages`, `capture`, `write_page`, `rename_page`,
+`forget`, `delete_page`, `update_brief`, `handoff` and `report_space_rule_use`.
+When that grant covers the whole library, the app can also read your own rules
+and skills (`read_personal_rules`, `read_skill`), suggest changes to them
+(`propose_personal_rules`, `save_skill`, `withdraw_skill`), and put a waiting
+rule change in front of you to answer (`ask_to_sync_rules`, `answer_rule_plan`).
+The write tools are served on the device by a separate `web-write` MCP process that
 runs only after the user has approved writing for at least one app. The local
 query activity described above still applies.
 
@@ -195,8 +199,8 @@ The relay's control-plane records include:
   Cloudflare keeps them for its Workers Logs retention period.
 
 Technical expiry denies access; it is not a physical deletion time. Pairing and
-authorization requests and pending reverse enrollments expire after 5 minutes,
-route and session mappings after
+authorization requests expire after 10 minutes, pending reverse enrollments after
+5 minutes, route and session mappings after
 24 hours, management credentials after 90 days, access tokens after 15 minutes,
 refresh tokens after 30 days without use (each use renews them, up to the
 consent limit), client registrations after 90 days from registration (a
@@ -212,10 +216,10 @@ already received by the connected AI client or its provider.
 
 An optional reviewer account uses a separate synthetic library and the same
 OAuth authorization path. Its operator configuration contains a username,
-password hash, device and Space binding, and expiry. Login expires no later
-than thirty days or the device credential, whichever comes first. Expiry
-disables new logins; the operator must separately remove expired configuration
-and dispose of the synthetic library. This does not create a general user
+password hash, device and Space binding, whether it may write, and expiry. Login
+expires no later than thirty days or the device credential, whichever comes first.
+Expiry disables new logins; the operator must separately revoke the device to end
+existing ones, remove the expired configuration and dispose of the synthetic library. This does not create a general user
 account or transfer ownership of a device.
 
 To stop access, disable Remote Access or revoke the relevant client grant.
@@ -313,7 +317,7 @@ Cloudflare account and is bound by Cloudflare's own terms as a customer.
 | GitHub | The two version checks, downloading a release, and installing the Claude Code or Codex plugin from Settings, which clones this repository's plugin marketplace | [GitHub Privacy Statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement) |
 | Hugging Face | Downloading the search model, and any optional model you install | [Hugging Face Privacy Policy](https://huggingface.co/privacy) |
 | npm, which GitHub operates | Only when no `wenlan-mcp` binary is installed, in which case your AI client runs `npx` to fetch it | [GitHub Privacy Statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement) |
-| Cloudflare | The legacy Remote Access tunnel, or the pre-release standalone connector at `https://relay.wenlan.app` | [Cloudflare Privacy Policy](https://www.cloudflare.com/privacypolicy/) |
+| Cloudflare | The legacy Remote Access tunnel, or the connector at `https://relay.wenlan.app` | [Cloudflare Privacy Policy](https://www.cloudflare.com/privacypolicy/) |
 | The host of a remote image in one of your pages | Displaying a page whose Markdown points at a remote image | Whoever runs that host. Wenlan cannot know who that is |
 
 ### The cloud AI providers Wenlan offers
@@ -351,7 +355,7 @@ Wenlan's legacy relay, at `origin-relay.originmemory.workers.dev`, is run by thi
 
   - `~/.config/wenlan-mcp/` holds the Remote Access identifier, which doubles as that feature's shared secret, and the MCP bearer token if you generated one. Neither is removed with the folders above.
   - If you pointed the knowledge or page path at a folder of your own, your pages are in that folder, not under `~/.wenlan/`.
-  - Registering a legacy Remote Access tunnel leaves a record on the legacy relay. Turning legacy Remote Access off stops the tunnel on your machine; the app sends no request to remove that legacy registration. Open an issue if you want it deleted. The standalone `wenlan-relay` connector has separate device and grant revocation and asynchronous cleanup described under "Pre-release standalone `wenlan-relay` connector"; technical expiry is not a physical-deletion SLA.
+  - Registering a legacy Remote Access tunnel leaves a record on the legacy relay. Turning legacy Remote Access off stops the tunnel on your machine; the app sends no request to remove that legacy registration. Open an issue if you want it deleted. The standalone `wenlan-relay` connector has separate device and grant revocation and asynchronous cleanup described under "The `wenlan-relay` connector"; technical expiry is not a physical-deletion SLA.
   - The log file listed under "Where data is stored" is in none of those folders and is not removed with them.
   - Wenlan writes an entry for itself into the configuration of each AI client you connect -- Claude Desktop, Claude Code, Cursor, Gemini, Codex, Muse Code. Those entries stay after uninstall, and the client will keep trying to launch Wenlan. Remove them by hand. The command-line tool also leaves a timestamped backup of each file it edited, beside the original.
   - An install upgraded from Origin may also have `~/.config/origin-mcp/`, holding that version's identifier and token.
