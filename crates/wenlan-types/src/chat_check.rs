@@ -79,6 +79,9 @@ pub struct DecisionSource {
     pub page: Option<SourcePageRef>,
     /// `wenlan://page/{id}` when a page cites it, else `wenlan://memory/{id}`.
     pub link: String,
+    /// Who saved the memory, as stored (an AI tool's id, "folder", ...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_by: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
