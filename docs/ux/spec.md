@@ -654,13 +654,21 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   fits best. Every sentence, heading and source mark the page had stays as it
   was. The passage is in the memory's language. A
   memory the page already covers, or one that is about something else, should
-  change nothing, and an answer the memory does not back is not used. A model
+  change nothing, and an answer the memory does not back is not used, nor a
+  sentence with a number the memory does not say. A model
   that is not Claude (on this computer, or at the person's own address) cannot
   tell well enough what belongs on a page, so by itself it adds nothing to one, puts no
   source on it and does not write one again whose code changed: it writes new pages, a page whose source changed stays whole and says that
   an AI tool can update it, one whose code changed is offered to the next AI
   tool that steeps, and what belongs on a page that exists is listed
-  under "Not written yet" and offered to the next AI tool that steeps. A newer
+  under "Not written yet" and offered to the next AI tool that steeps. A model
+  that may judge reads each memory that waits to join a page against that page
+  before it writes anything from it, and leaves it out unless it clearly belongs;
+  what is left out keeps waiting, or stays listed as a source if it already
+  was one. It has to name a line of the page the memory would
+  stand next to, and judges by what the page said before such additions, so one
+  that slips in does not let in more like it. (How this is judged is proposed
+  by the agents, not yet confirmed by Qi-Xuan.) A newer
   decision that contradicts a sentence is UX-HAND-7's work. The same holds for
   a memory put on a page later by Wenlan, an AI tool or a person, and for what
   an edited one says that is new, on a page the person edited too; every source
@@ -673,6 +681,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   one, where the result is only a card. Tests
   `ux_hand_12_a_new_memory_only_adds_text_and_every_citation_keeps_its_source`,
   `ux_hand_12_a_memory_with_nothing_new_or_off_the_subject_leaves_the_page`,
+  `ux_hand_12_only_what_belongs_on_a_page_of_that_name_is_put_on_it`,
+  `ux_hand_12_a_memory_that_does_not_belong_on_the_page_adds_nothing`,
+  `ux_hand_12_a_number_the_memory_does_not_say_is_not_added`,
+  `ux_hand_12_a_page_is_judged_without_what_was_added_to_it`,
   `ux_hand_12_memories_put_on_a_page_only_add_to_it`,
   `ux_hand_12_update_from_sources_keeps_every_sentence`,
   `ux_hand_12_closeness_puts_nothing_on_a_page_unless_the_model_may_judge`,

@@ -1759,6 +1759,21 @@ pub async fn attach_new(
     attach_sources(db, token, &ids, page, agent).await
 }
 
+/// Add those of a claim's sources that are in `keep` to `page`, and end the
+/// claim. The others wait as before.
+async fn attach_some(
+    db: &MemoryDB,
+    token: &str,
+    page: SteepExistingPage,
+    keep: &[String],
+    agent: &str,
+) -> Result<NewPageCommit, SteepError> {
+    let claim = renew(token)?;
+    let mut ids = sources_as_claimed(db, token, &claim).await?;
+    ids.retain(|id| keep.contains(id));
+    attach_sources(db, token, &ids, page, agent).await
+}
+
 /// Add `ids` to `page`, end the claim, and say so.
 async fn attach_sources(
     db: &MemoryDB,
