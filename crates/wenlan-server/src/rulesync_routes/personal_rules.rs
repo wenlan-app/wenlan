@@ -2053,13 +2053,14 @@ pub(crate) fn pending_page_plans(setup: &Setup) -> Result<Vec<PersonalRulePlan>>
 
 /// After the move, a tool's save or removal of a rule used in every Space
 /// becomes a personal-rule plan for shared rules. No page changes, so a page
-/// never holds a rule the tools are not told while the person decides.
+/// never holds a rule the tools are not told while the person decides. Gives
+/// the plan's id and what to say about an older one it replaced.
 pub(crate) async fn propose_shared_line(
     headers: &HeaderMap,
     generated: crate::skill_grow::ToolFileLines,
     line: String,
     add: bool,
-) -> Result<String, ServerError> {
+) -> Result<(String, String), ServerError> {
     require_local_reader(headers)?;
     let tool = proposer(headers)?;
     tokio::task::spawn_blocking(move || {
@@ -2090,8 +2091,12 @@ pub(crate) async fn propose_shared_line(
         }];
         let also = AlsoQuery { with_also: true };
         let id = build_plan(&setup, edits, &generated, tool, None, also)?.id;
-        drop_older(&setup, &id)?;
-        Ok(id)
+        let replaced = if drop_older(&setup, &id)? {
+            format!(" {REPLACED_OLDER}")
+        } else {
+            String::new()
+        };
+        Ok((id, replaced))
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?
@@ -2622,13 +2627,15 @@ fn replaced_by(held: &HeldPlan, newer: &PersonalRulePlan, edits: &[PersonalRuleE
         && held.pages.is_none()
         && held.restore.is_none()
         && held.response.expires_at != NEVER_EXPIRES
+        && held.response.expires_at <= newer.expires_at
         && held.response.proposer == newer.proposer
         && layers(&held.edits) == layers(edits)
 }
 
 /// A newer change from the same AI tool to the same rules replaces its older
 /// one once it waits too: a card never blocks the next one. One that went on
-/// by itself replaces nothing. Says whether any left.
+/// by itself replaces nothing, and an older one never replaces a newer. Says
+/// whether any left.
 pub(super) fn drop_older(setup: &Setup, id: &str) -> Result<bool> {
     let _guard = PLANS_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let (mut plans, seen) = load_plans(setup)?;
