@@ -266,6 +266,10 @@ fn ux_cli_4_a_command_wenlan_does_not_have_names_the_one_that_does_it() {
     let typo = tip(&["capure"]);
     assert!(typo.contains("'capture', 'curate'"), "{typo}");
     assert!(tip(&["memories", "list"]).contains("`wenlan memories` lists them."));
+    for args in [["pages", "show", "Trip"], ["pages", "Trip", "plan"]] {
+        assert!(tip(&args).contains("`wenlan pages <TITLE>` opens a page"));
+    }
+    assert!(!tip(&["pages", "Trip", "--print", "--resolve-id"]).contains("opens a page"));
     assert!(tip(&["backup", "now"]).contains("makes them by itself"));
     // Only the command itself: `pages update` is not an update of Wenlan.
     assert!(!tip(&["pages", "write", "--nothing", "update"]).contains("npx"));
@@ -386,6 +390,24 @@ fn ux_cli_4_another_program_on_the_port_is_named_and_a_capture_is_kept() {
             .collect::<String>();
         assert!(queued.contains("Kept while the port was taken"), "{queued}");
     }
+}
+
+#[test]
+fn ux_cli_4_a_dash_captures_what_is_piped_in() {
+    let runtime = IsolatedRuntime::new();
+    cli_with_isolated_runtime(&runtime)
+        .args(["capture", "-"])
+        .write_stdin("The gate code changes on Monday")
+        .assert()
+        .success();
+    let queued = fs::read_dir(runtime.data.path().join("outbox"))
+        .unwrap()
+        .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())
+        .collect::<String>();
+    assert!(
+        queued.contains("The gate code changes on Monday"),
+        "{queued}"
+    );
 }
 
 /// With a proxy set, as company and VPN tools do, Wenlan on this computer is
@@ -1375,6 +1397,7 @@ fn each_subcommand_has_help() {
         "brief",
         "capture",
         "memories",
+        "about-you",
         "agents",
         "setup",
         "tool",

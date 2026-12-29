@@ -282,12 +282,20 @@ pub async fn run(
             print_binding(format, quiet, &binding)
         }
         WikiCommand::Publish => {
+            let before = client.repo_wiki_binding(space).await?;
             let result = client.publish_repo_wiki(space).await?;
             if !quiet {
                 match format {
                     ResolvedFormat::Json => print_json(&result)?,
                     ResolvedFormat::Table => println!("{}", describe_publish(&result)),
                 }
+            }
+            if let Some(before) = before {
+                let interactive = !quiet
+                    && matches!(format, ResolvedFormat::Table)
+                    && std::io::stdin().is_terminal()
+                    && std::io::stdout().is_terminal();
+                super::init::offer_daily(client, &before, interactive).await?;
             }
             Ok(())
         }

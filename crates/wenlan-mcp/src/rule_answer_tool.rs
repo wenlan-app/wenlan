@@ -19,20 +19,25 @@ use rmcp::service::{ElicitationMode, RoleServer};
 use rmcp::{ErrorData as McpError, Peer};
 use serde::Deserialize;
 use wenlan_types::personal_rules::{
-    AiToolAnswerReply, AiToolAnswerRequest, AiToolAnswerSource, AiToolPlanKind, AiToolWaitingPlan,
+    AiToolAnswerReply, AiToolAnswerRequest, AiToolAnswerSource, AiToolPlanKind, AiToolUndoReply,
+    AiToolUndoRequest, AiToolWaitingPlan,
 };
 use wenlan_types::rulesync::{
     AiToolRuleReview, AiToolRuleReviewAnswer, AiToolRuleReviews, PullbackAction, RulesSyncReport,
 };
-use wenlan_types::rulesync_skill::{AiToolSkillAnswerRequest, AiToolWaitingSkill, SaveSkillResult};
+use wenlan_types::rulesync_skill::{
+    AiToolSkillAnswerRequest, AiToolWaitingSkill, SaveSkillResult, SkillUndo,
+};
 
-use super::WenlanMcpServer;
+use super::change_card::CARD_READ_DEADLINE;
+use super::{message_card, WenlanMcpServer};
 use crate::client::{OpenItem, WenlanClient, WenlanError, TOOL_SYNC_OFF};
 use crate::plan_answer::{
     plan_answer_source, AnswerSource, HostAnswer, AI_TOOL_MARKER, ASK_TOOL_NAME,
     CARD_ANSWER_TOOL_NAME,
 };
 use crate::updated::{display_client_name, WaitingPlanQuestion};
+use wenlan_types::receipt::{UpdatedItem, UpdatedKind};
 
 #[path = "rule_change_question.rs"]
 mod rule_change_question;
@@ -47,6 +52,7 @@ pub(crate) use rule_change_question::ChangeQuestion;
 /// though the box can't show them (they come with no text). A daemon from before these options ignores them.
 const WAITING_PATH: &str = "/api/rules/personal/ai-tool/waiting?with_skipped=true&with_changes=true&with_also=true&with_kept_blanks=true&with_proposer=true&with_unshown=true&with_long=true";
 const ANSWER_PATH: &str = "/api/rules/personal/ai-tool/answer";
+const UNDO_PATH: &str = "/api/rules/personal/ai-tool/undo";
 /// How long the host's prompt may wait for the person.
 const HOST_PROMPT_TIMEOUT: Duration = Duration::from_secs(300);
 
@@ -106,16 +112,16 @@ pub(crate) const SAID_YES: &str =
     "The person said yes in the question box, which only they see, not you.";
 pub(crate) const CHANGE_APPLIED: &str =
     "Changed: the person said yes in the question box, which only they see, not you. Your AI \
-     tools get the new rules. The Rules page has no Undo for a change they said yes to; to take \
-     it back they run `wenlan rules history list`, then `wenlan rules history restore` with the \
+     tools get the new rules. Undo on Wenlan's card, where one shows it, takes back only this \
+     change. The Rules page has no Undo for a change they said yes to; there they run `wenlan rules history list`, then `wenlan rules history restore` with the \
      version just before this change, which also takes back any later rule changes.";
 /// [`CHANGE_APPLIED`] or [`TURNED_ON`] on a team's host when the
 /// change rewrote a rule the team has a copy of: a yes in an AI tool never
 /// changes the team's Rules (UX-RULE-SHARE-1), and the way to change it.
 pub(crate) const CHANGE_APPLIED_TEAM_LEFT: &str =
     "Changed: the person said yes in the question box, which only they see, not you. Your AI \
-     tools get the new rules. The Rules page has no Undo for a change they said yes to; to take \
-     it back they run `wenlan rules history list`, then `wenlan rules history restore` with the \
+     tools get the new rules. Undo on Wenlan's card, where one shows it, takes back only this \
+     change. The Rules page has no Undo for a change they said yes to; there they run `wenlan rules history list`, then `wenlan rules history restore` with the \
      version just before this change, which also takes back any later rule changes. The team's copy of that rule was not changed: a \
      yes in an AI tool never changes the team's Rules. To change it too, share the rule again \
      in the Wenlan app, or in a terminal with `wenlan team rules share`.";
@@ -599,6 +605,8 @@ struct Told {
     waits: bool,
     /// The person is not answering now, so no further box comes up.
     stops: bool,
+    /// What a yes made.
+    made: Option<Accepted>,
 }
 
 fn waits(count: usize) -> String {
@@ -639,9 +647,17 @@ fn waits_in_wenlan(count: usize) -> String {
     )
 }
 
+/// What a yes made, for the Undo on the card.
+pub(super) enum Accepted {
+    /// The version of the rules it wrote.
+    Rules(String),
+    Skill(SkillUndo),
+}
+
 /// How the question box about one waiting change ended.
 enum Asked {
-    Done(&'static str),
+    /// The words to say, and what a card's Undo needs to take it back.
+    Done(&'static str, Option<Accepted>),
     Refused(&'static str),
     /// The person said no: it stays waiting.
     LeftWaiting,
@@ -653,12 +669,12 @@ enum Asked {
 }
 
 impl Asked {
-    fn said(self) -> Result<&'static str, &'static str> {
+    fn said(self) -> Result<(&'static str, Option<Accepted>), &'static str> {
         match self {
-            Asked::Done(words) => Ok(words),
+            Asked::Done(words, undo) => Ok((words, undo)),
             Asked::Refused(words) => Err(words),
-            Asked::LeftWaiting | Asked::Closed => Ok(CHANGE_LEFT_WAITING),
-            Asked::NoAnswer => Ok(NO_ANSWER),
+            Asked::LeftWaiting | Asked::Closed => Ok((CHANGE_LEFT_WAITING, None)),
+            Asked::NoAnswer => Ok((NO_ANSWER, None)),
             Asked::NotReached => Err(NOT_REACHED),
         }
     }
@@ -666,9 +682,13 @@ impl Asked {
     fn told(self) -> Told {
         let refused = matches!(self, Asked::Refused(_) | Asked::NotReached);
         let stops = matches!(self, Asked::Closed | Asked::NoAnswer);
-        let waits = !matches!(self, Asked::Done(_) | Asked::Refused(GONE | OUT_OF_DATE));
-        let (Ok(words) | Err(words)) = self.said();
+        let waits = !matches!(self, Asked::Done(..) | Asked::Refused(GONE | OUT_OF_DATE));
+        let (words, made) = match self.said() {
+            Ok(said) => said,
+            Err(words) => (words, None),
+        };
         Told {
+            made,
             words: words.to_string(),
             refused,
             waits,
@@ -792,13 +812,14 @@ impl WenlanMcpServer {
 
     /// Ask the person, in the host's own question box on this computer,
     /// about a change an AI tool just proposed, and apply it on their yes.
+    /// The words to say, and the version an applied change made.
     /// `None` when the box does not reach the person or the change is not
     /// one to ask about here: it waits in Wenlan as before.
     pub(super) async fn ask_about_proposed_change(
         &self,
         peer: &Peer<RoleServer>,
         plan_id: &str,
-    ) -> Option<Result<&'static str, &'static str>> {
+    ) -> Option<Result<(&'static str, Option<Accepted>), &'static str>> {
         self.ask_change_in_box(peer, plan_id, None)
             .await
             .filter(|asked| !matches!(asked, Asked::NotReached))
@@ -829,8 +850,14 @@ impl WenlanMcpServer {
         };
         let answered = self.relay_answer(source, plan.id, plan.fingerprint).await;
         Some(match answered {
-            Ok(reply) if reply.team_copy_left => Asked::Done(CHANGE_APPLIED_TEAM_LEFT),
-            Ok(_) => Asked::Done(CHANGE_APPLIED),
+            Ok(reply) => Asked::Done(
+                if reply.team_copy_left {
+                    CHANGE_APPLIED_TEAM_LEFT
+                } else {
+                    CHANGE_APPLIED
+                },
+                Some(Accepted::Rules(reply.summary.id)),
+            ),
             Err(refused) if refused == NOT_TURNED_ON => Asked::Refused(NOT_CHANGED),
             Err(refused) => Asked::Refused(refused),
         })
@@ -845,21 +872,23 @@ impl WenlanMcpServer {
         &self,
         peer: &Peer<RoleServer>,
         id: &str,
-    ) -> Option<Result<&'static str, &'static str>> {
+    ) -> Option<Result<(&'static str, Option<Accepted>), &'static str>> {
         self.ask_skill_in_box(peer, id, None)
             .await
             .filter(|asked| !matches!(asked, Asked::NotReached))
             .map(Asked::said)
     }
 
+    async fn listed_skills(&self) -> Result<Vec<AiToolWaitingSkill>, WenlanError> {
+        self.client
+            .get_with_header(SKILL_WAITING_PATH, AI_TOOL_MARKER.0, AI_TOOL_MARKER.1)
+            .await
+    }
+
     /// The waiting skills an AI tool proposed. None from a daemon from before
     /// this route, and none while tool sync is off.
     async fn waiting_skills(&self) -> Result<Vec<AiToolWaitingSkill>, WenlanError> {
-        match self
-            .client
-            .get_with_header(SKILL_WAITING_PATH, AI_TOOL_MARKER.0, AI_TOOL_MARKER.1)
-            .await
-        {
+        match self.listed_skills().await {
             Err(WenlanError::Api { status: 404, .. }) => Ok(Vec::new()),
             Err(WenlanError::Api {
                 reason: Some(reason),
@@ -905,7 +934,9 @@ impl WenlanMcpServer {
             )
             .await;
         Some(match answered {
-            Ok(SaveSkillResult::Saved { .. }) => Asked::Done(SKILL_SAVED),
+            Ok(SaveSkillResult::Saved { undo, .. }) => {
+                Asked::Done(SKILL_SAVED, undo.map(Accepted::Skill))
+            }
             Ok(_) => Asked::Refused(SKILL_NOT_SAVED),
             Err(WenlanError::Api {
                 status: 404 | 422, ..
@@ -913,6 +944,22 @@ impl WenlanMcpServer {
             Err(WenlanError::Api { status: 409, .. }) => Asked::Refused(CHANGED),
             Err(_) => Asked::Refused(SKILL_NOT_SAVED),
         })
+    }
+
+    /// Take back one rule or skill change for the person's press on a card.
+    pub(super) async fn relay_undo(
+        &self,
+        request: &AiToolUndoRequest,
+    ) -> Result<bool, WenlanError> {
+        self.client
+            .post_with_header::<_, AiToolUndoReply>(
+                UNDO_PATH,
+                request,
+                AI_TOOL_MARKER.0,
+                AI_TOOL_MARKER.1,
+            )
+            .await
+            .map(|reply| reply.undone)
     }
 
     fn this_tool_name(&self, peer: &Peer<RoleServer>) -> String {
@@ -999,6 +1046,7 @@ impl WenlanMcpServer {
         let total = askable.len();
         let mut open = total;
         let (mut said, mut any_done, mut any_refused) = (Vec::new(), false, false);
+        let mut note = None;
         for (at, one) in askable.iter().enumerate() {
             let turn = Turn { nth: at + 1, total };
             let asked = match one {
@@ -1019,6 +1067,7 @@ impl WenlanMcpServer {
             if !told.waits {
                 open -= 1;
             }
+            note = self.note_answer(peer, one, &told).or(note);
             said.push(if total == 1 {
                 told.words
             } else {
@@ -1039,6 +1088,7 @@ impl WenlanMcpServer {
                 if with_reviews {
                     said.extend(self.reviews_left().await);
                 }
+                said.extend(note.map(str::to_string));
                 return Ok(text(&said.join("\n")));
             }
         }
@@ -1053,18 +1103,113 @@ impl WenlanMcpServer {
             if let Some((words, refused)) = self.ask_first_review(peer).await {
                 any_done |= !refused;
                 any_refused |= refused;
+                if words.starts_with("Answered") {
+                    note = self.after_a_yes();
+                }
                 said.push(words);
             }
         }
         if said.is_empty() {
             return Ok(text(NOTHING_WAITING));
         }
+        said.extend(note.map(str::to_string));
         let said = said.join("\n");
         Ok(if any_refused && !any_done {
             refusal(&said)
         } else {
             text(&said)
         })
+    }
+
+    /// Where one card tells all of a message, an answered change waits there no
+    /// more, and what a yes made is told there. Says what the AI tool does next.
+    fn note_answer(
+        &self,
+        peer: &Peer<RoleServer>,
+        one: &Waiting<'_>,
+        told: &Told,
+    ) -> Option<&'static str> {
+        let changes = self.message_changes.as_ref()?;
+        if told.waits {
+            return None;
+        }
+        let from = self.updated_from(peer);
+        let made = match (one, &told.made) {
+            (Waiting::Change(plan), Some(Accepted::Rules(id))) => self.rule_items(
+                plan.changes.clone(),
+                true,
+                Some(AiToolUndoRequest::RuleVersion { id: id.clone() }),
+                &from,
+            ),
+            (Waiting::Skill(skill), made) if !told.refused => {
+                let undo = match made {
+                    Some(Accepted::Skill(undo)) => Some(undo.clone()),
+                    _ => None,
+                };
+                vec![self.accepted_skill_item(skill, undo, &from)]
+            }
+            _ => Vec::new(),
+        };
+        let shown = !made.is_empty();
+        changes.answered(one.id(), made);
+        if shown || !told.refused {
+            self.after_a_yes()
+        } else {
+            None
+        }
+    }
+
+    /// What the AI tool does after a yes, where one card tells all of a message.
+    fn after_a_yes(&self) -> Option<&'static str> {
+        let changes = self.message_changes.as_ref()?;
+        Some(if changes.is_empty() {
+            message_card::TOLD_IN_THE_BOX
+        } else {
+            message_card::NOT_SEEN_YET
+        })
+    }
+
+    /// `items` without the changes that waited when they were noted and wait
+    /// no more: answered since, or replaced by a newer proposal. When Wenlan
+    /// can't say, they stay.
+    pub(crate) async fn still_true(&self, mut items: Vec<UpdatedItem>) -> Vec<UpdatedItem> {
+        let waits = |kind| {
+            items
+                .iter()
+                .any(|item| item.kind == kind && item.waits_as.is_some())
+        };
+        let (rules, skills) = (waits(UpdatedKind::Rule), waits(UpdatedKind::Skill));
+        let read = async {
+            let rules = match rules {
+                true => self.waiting_plans().await.ok().map(|plans| {
+                    let ids = plans.into_iter().map(|plan| plan.id);
+                    ids.collect::<Vec<_>>()
+                }),
+                false => None,
+            };
+            let skills = match skills {
+                true => self.listed_skills().await.ok().map(|skills| {
+                    let ids = skills.into_iter().map(|skill| skill.id);
+                    ids.collect::<Vec<_>>()
+                }),
+                false => None,
+            };
+            (rules, skills)
+        };
+        let Ok((rules, skills)) = tokio::time::timeout(CARD_READ_DEADLINE, read).await else {
+            return items;
+        };
+        items.retain(|item| {
+            let listed = match item.kind {
+                UpdatedKind::Rule => &rules,
+                _ => &skills,
+            };
+            match (&item.waits_as, listed) {
+                (Some(id), Some(listed)) => listed.contains(id),
+                _ => true,
+            }
+        });
+        items
     }
 
     async fn ask_offer(
@@ -1089,6 +1234,7 @@ impl WenlanMcpServer {
             words,
             refused,
             stops: matches!(answer, None | Some(HostAnswer::Cancel)),
+            made: None,
         })
     }
 

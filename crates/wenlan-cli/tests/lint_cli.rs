@@ -78,7 +78,7 @@ fn lint_says_memories_without_a_vector_wait_for_the_search_model() {
     let said = String::from_utf8_lossy(&output.stdout);
     assert!(
         said.contains("search model could not be downloaded")
-            && said.contains("The memories listed under it need no change."),
+            && said.contains("a lint repair can't help them."),
         "{output:?}"
     );
 }
@@ -255,7 +255,7 @@ fn lint_quiet_json_suppresses_output_without_changing_exit() {
 }
 
 #[test]
-fn lint_human_clean_report_summarizes_groups_and_exits_zero() {
+fn lint_human_clean_report_is_one_line_and_exits_zero() {
     let expected = report(&[("memories.lifecycle_integrity", LintOutcome::Pass)]);
     let (base, _) = spawn_report(&expected);
 
@@ -265,10 +265,10 @@ fn lint_human_clean_report_summarizes_groups_and_exits_zero() {
         .assert()
         .code(0)
         .stdout(predicates::str::contains(
-            "memories: 10 checks, 0 findings, 0 incomplete",
+            "Lint: 56 checks, 56 fine, 0 to fix",
         ))
-        .stdout(predicates::str::contains("Findings: none"))
-        .stdout(predicates::str::contains("Incomplete: none"))
+        .stdout(predicates::str::contains("To fix (").not())
+        .stdout(predicates::str::contains("Not finished").not())
         // Odd pages are named, and do not change the exit code.
         .stdout(predicates::str::contains(
             "  the title does not say what it is about (1):\n    - Overview\n",
@@ -286,18 +286,17 @@ fn lint_human_finding_is_actionable_and_exits_one() {
         .args(["lint", "--format", "table"])
         .assert()
         .code(1)
-        .stdout(predicates::str::contains("Findings (1):"))
+        .stdout(predicates::str::contains("To fix (1):"))
         .stdout(predicates::str::contains(
-            "pages.projection.identity: finding_detected; recommendation: review_finding",
-        ))
-        .stdout(predicates::str::contains(
-            "affected=1; evaluated=3/3; evidence=opaque:1,reason:invalid_catalog_state; truncated=false",
+            "  Pages and page files that don't match: 1 of 3 \
+             [pages.projection.identity opaque:1,reason:invalid_catalog_state]\n    \
+             Ask your AI tool to run Wenlan's lint repair.",
         ))
         .stderr("");
 }
 
 #[test]
-fn lint_human_uses_the_seven_canonical_catalog_groups() {
+fn lint_human_says_the_same_advice_once() {
     let expected = report(&[
         ("entities.structural_integrity", LintOutcome::Finding),
         ("memory_entities.integrity", LintOutcome::Finding),
@@ -315,10 +314,8 @@ fn lint_human_uses_the_seven_canonical_catalog_groups() {
         .clone();
     let output = String::from_utf8(output).unwrap();
 
-    assert!(output.contains("knowledge_graph: 8 checks, 3 findings, 0 incomplete"));
-    assert!(!output.contains("\n  entities:"));
-    assert!(!output.contains("\n  memory_entities:"));
-    assert!(!output.contains("\n  relations:"));
+    assert!(output.contains("To fix (3):"), "{output}");
+    assert_eq!(output.matches("lint repair").count(), 1, "{output}");
 }
 
 #[test]
@@ -332,9 +329,9 @@ fn lint_human_caps_evidence_without_hiding_the_population() {
         .assert()
         .code(1)
         .stdout(predicates::str::contains(
-            "evidence=opaque:1,opaque:2,opaque:3,opaque:4,opaque:5,opaque:6,opaque:7,opaque:8,+4_more",
+            " opaque:1,opaque:2,opaque:3,opaque:4,opaque:5,opaque:6,opaque:7,opaque:8,+4_more]",
         ))
-        .stdout(predicates::str::contains("evaluated=12/12"))
+        .stdout(predicates::str::contains(" of 12 ["))
         .stdout(predicates::str::contains("opaque:9").not());
 }
 
@@ -352,10 +349,8 @@ fn lint_advisory_only_is_visible_and_exits_zero() {
         .args(["lint", "--format", "table"])
         .assert()
         .code(0)
-        .stdout(predicates::str::contains(
-            "0 actionable findings, 1 advisory",
-        ))
-        .stdout(predicates::str::contains("Advisories (1):"))
+        .stdout(predicates::str::contains("0 to fix, 1 worth knowing"))
+        .stdout(predicates::str::contains("Worth knowing (1):"))
         .stderr("");
 }
 
@@ -377,16 +372,16 @@ fn lint_incomplete_precedes_findings_and_exits_two() {
         .args(["lint", "--format", "table"])
         .assert()
         .code(2)
-        .stdout(predicates::str::contains("Findings (1):"))
-        .stdout(predicates::str::contains("Incomplete (3):"))
+        .stdout(predicates::str::contains("To fix (1):"))
+        .stdout(predicates::str::contains("Not finished (3):"))
         .stdout(predicates::str::contains(
-            "runtime.provider_inventory: prerequisite_unavailable; recommendation: restore_prerequisite",
+            "Run `wenlan doctor` to see what is missing",
         ))
         .stdout(predicates::str::contains(
-            "runtime.schema_contract: snapshot_inconsistent; recommendation: rerun_after_snapshot_stabilizes",
+            "Your data changed while this check was reading it",
         ))
         .stdout(predicates::str::contains(
-            "runtime.status_parity: execution_failed; recommendation: inspect_runtime",
+            "Run `wenlan doctor` to see how Wenlan itself is doing",
         ))
         .stderr("");
 }

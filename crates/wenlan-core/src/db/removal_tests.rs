@@ -98,6 +98,30 @@ async fn ux_who_7_forget_keeps_the_rows_and_restore_brings_the_memory_back() {
 }
 
 #[tokio::test]
+async fn ux_chat_29_undo_takes_back_one_forgetting_and_not_a_later_one() {
+    let (db, _tmp) = test_db().await;
+    db.upsert_documents(vec![memory_doc()]).await.unwrap();
+    assert_eq!(db.forgotten_version(SOURCE_ID).await.unwrap(), None);
+    db.forget_memory(SOURCE_ID, "codex", "one").await.unwrap();
+    let first = db.forgotten_version(SOURCE_ID).await.unwrap();
+    db.restore_forgotten_memory(SOURCE_ID, "person")
+        .await
+        .unwrap();
+    db.forget_memory(SOURCE_ID, "codex", "two").await.unwrap();
+    let second = db.forgotten_version(SOURCE_ID).await.unwrap();
+    assert!(first.is_some() && first != second);
+
+    let late = db.undo_forgetting(SOURCE_ID, "codex", first).await;
+    assert!(matches!(late, Err(crate::error::WenlanError::Conflict(_))));
+    assert!(!found_by_search(&db).await, "the later forgetting stays");
+    assert!(db
+        .undo_forgetting(SOURCE_ID, "codex", second)
+        .await
+        .unwrap());
+    assert!(found_by_search(&db).await);
+}
+
+#[tokio::test]
 async fn ux_who_7_forget_and_restore_each_write_an_activity_record() {
     let (db, _tmp) = test_db().await;
     db.upsert_documents(vec![memory_doc()]).await.unwrap();
