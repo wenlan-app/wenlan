@@ -594,7 +594,8 @@ and wait for evidence that people need them.
   under "Not written yet" and offered to the next AI tool that steeps. A model
   that may judge reads each memory that waits to join a page against that page
   before it writes anything from it, and leaves it out unless it clearly belongs;
-  what is left out keeps waiting. It has to name a line of the page the memory would
+  what is left out keeps waiting, or stays listed as a source if it already
+  was one. It has to name a line of the page the memory would
   stand next to, and judges by what the page said before such additions, so one
   that slips in does not let in more like it. (How this is judged is proposed
   by the agents, not yet confirmed by Qi-Xuan.) A newer
