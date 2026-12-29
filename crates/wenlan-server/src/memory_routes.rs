@@ -4625,7 +4625,7 @@ mod novelty_store_tests {
     /// first save still runs.
     #[tokio::test]
     async fn the_same_memory_sent_twice_at_once_is_stored_once() {
-        let (state, db, _tmp) = state_with_seed("User prefers dark mode for all IDEs").await;
+        let (state, _db, _tmp) = state_with_seed("User prefers dark mode for all IDEs").await;
         let text = "The bakery closes on Mondays from next month";
         let store = || {
             handle_store_memory(
