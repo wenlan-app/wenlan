@@ -1,0 +1,238 @@
+// SPDX-License-Identifier: Apache-2.0
+//! What changed in Wenlan since the person was last shown their changes:
+//! made by an AI tool or by Wenlan itself, on no card yet (UX-ASK-6, UX-ASK-9).
+
+use std::collections::BTreeSet;
+
+use serde::{Deserialize, Serialize};
+
+use crate::responses::{PageHistoryItem, PageHistoryKind};
+use crate::text_change::{text_changes, TextChanges};
+use crate::undo::undo_code;
+
+/// What the person has been shown. Every change up to `until` counts as told,
+/// and so do the later ones named in `codes`: a chat's own card tells its
+/// changes while another chat still has older ones to tell.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Told {
+    /// Unix seconds.
+    pub until: i64,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub codes: BTreeSet<String>,
+}
+
+/// One page, however often it changed since.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UntoldPage {
+    pub id: String,
+    pub title: String,
+    /// The AI tool that made the newest change, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    /// Unix seconds of the newest change.
+    pub at: i64,
+    /// The page did not exist before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub added: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<TextChanges>,
+    /// The version these changes left, and the one Undo puts back. Without
+    /// one, taking the change back would take something else too.
+    pub version: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub back_to: Option<i64>,
+    /// It holds words the person asked for.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub persons: bool,
+    /// Names each change here, for [`Told::codes`].
+    pub codes: Vec<String>,
+}
+
+impl Told {
+    fn covers(&self, at: i64, code: &str) -> bool {
+        at <= self.until || self.codes.contains(code)
+    }
+
+    /// What is still untold of a page, from its history with texts.
+    pub fn page(&self, id: &str, title: &str, history: &[PageHistoryItem]) -> Option<UntoldPage> {
+        let mut writes: Vec<_> = history
+            .iter()
+            .filter(|item| {
+                matches!(
+                    item.kind,
+                    PageHistoryKind::PersonEdit | PageHistoryKind::AiEdit
+                )
+            })
+            .filter_map(|item| Some((item.version?, item)))
+            .collect();
+        writes.sort_by_key(|(version, _)| *version);
+        let code = |version| undo_code("page", id, version);
+        // Taken back since by putting an earlier version back.
+        let undone = |version: i64| {
+            writes.iter().any(|(later, item)| {
+                *later > version && item.restored_from.is_some_and(|old| old < version)
+            })
+        };
+        let untold = |(version, item): &(i64, &PageHistoryItem)| {
+            item.kind == PageHistoryKind::AiEdit
+                // An undo takes a change back; it is none of its own.
+                && item.restored_from.is_none()
+                && !undone(*version)
+                // The person's yes, and links that follow a new title. A new
+                // title or Space alone changes no words.
+                && !matches!(
+                    item.edited_by.as_deref(),
+                    Some("revision_accept" | "link_rename" | "title_rename" | "space_move")
+                )
+                && !self.covers(item.at, &code(*version))
+        };
+        let first = writes.iter().position(untold)?;
+        let last = writes.iter().rposition(untold)?;
+        // Somebody else wrote in between or after: only the newest change can
+        // be told without telling theirs as part of it.
+        let alone = writes[first..].iter().all(untold);
+        let from = if alone { first } else { last };
+        let (version, newest) = writes[last];
+        let before = from.checked_sub(1).map(|at| writes[at]);
+        let added = before.is_none() && writes[from].0 <= 1;
+        let text = match before {
+            Some((_, before)) => match (&before.text, &newest.text) {
+                // Changed there and back.
+                (Some(old), Some(new)) if old == new => return None,
+                (Some(old), Some(new)) => text_changes(old, new),
+                _ => None,
+            },
+            None => None,
+        };
+        Some(UntoldPage {
+            id: id.to_owned(),
+            title: title.to_owned(),
+            by: newest.agent.clone().or_else(|| newest.edited_by.clone()),
+            at: newest.at,
+            added,
+            text,
+            version,
+            back_to: before
+                .filter(|(_, before)| last + 1 == writes.len() && before.text.is_some())
+                .map(|(version, _)| version),
+            persons: writes[from..=last]
+                .iter()
+                .any(|(_, item)| item.person_asked.is_some()),
+            codes: writes[..=last]
+                .iter()
+                .filter(|write| untold(write))
+                .map(|(version, _)| code(*version))
+                .collect(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write(kind: PageHistoryKind, version: i64, text: &str) -> PageHistoryItem {
+        PageHistoryItem {
+            kind,
+            at: version * 10,
+            version: Some(version),
+            edited_by: None,
+            agent: (kind == PageHistoryKind::AiEdit).then(|| "codex".into()),
+            delta_summary: None,
+            text: Some(text.into()),
+            source: None,
+            changed_sentences: None,
+            person_asked: None,
+            restored_from: None,
+            first_version: None,
+        }
+    }
+
+    fn told(until: i64) -> Told {
+        Told {
+            until,
+            ..Told::default()
+        }
+    }
+
+    use PageHistoryKind::{AiEdit, PersonEdit};
+
+    #[test]
+    fn ux_ask_6_several_updates_of_a_page_are_one_change_with_one_undo() {
+        let history = [
+            write(AiEdit, 3, "We launch on Friday."),
+            write(AiEdit, 2, "We launch on Tuesday."),
+            write(PersonEdit, 1, "We launch on Monday."),
+        ];
+        let page = told(15).page("p", "Plan", &history).unwrap();
+        assert_eq!((page.version, page.back_to), (3, Some(1)));
+        assert_eq!(page.codes.len(), 2);
+        let shown = &page.text.unwrap().shown[0];
+        assert_eq!(shown.old.as_deref(), Some("We launch on Monday."));
+        assert_eq!(shown.new.as_deref(), Some("We launch on Friday."));
+
+        // The first one was told already.
+        let page = told(20).page("p", "Plan", &history).unwrap();
+        assert_eq!((page.version, page.back_to), (3, Some(2)));
+        assert_eq!(told(30).page("p", "Plan", &history), None);
+    }
+
+    #[test]
+    fn ux_ask_9_a_change_a_card_showed_is_not_told_again() {
+        let history = [
+            write(AiEdit, 3, "We launch on Friday."),
+            write(AiEdit, 2, "We launch on Tuesday."),
+            write(PersonEdit, 1, "We launch on Monday."),
+        ];
+        let mut told = told(15);
+        told.codes.insert(undo_code("page", "p", 3));
+        let page = told.page("p", "Plan", &history).unwrap();
+        // The change after it is somebody else's to take back.
+        assert_eq!((page.version, page.back_to), (2, None));
+        assert_eq!(
+            page.text.unwrap().shown[0].new.as_deref(),
+            Some("We launch on Tuesday.")
+        );
+        told.codes.insert(undo_code("page", "p", 2));
+        assert_eq!(told.page("p", "Plan", &history), None);
+    }
+
+    #[test]
+    fn ux_ask_6_the_persons_own_edits_are_never_told_or_undone() {
+        let history = [
+            write(PersonEdit, 3, "We launch on Friday, I think."),
+            write(AiEdit, 2, "We launch on Tuesday."),
+            write(PersonEdit, 1, "We launch on Monday."),
+        ];
+        let page = told(5).page("p", "Plan", &history).unwrap();
+        assert_eq!((page.version, page.back_to), (2, None));
+        assert_eq!(
+            page.text.unwrap().shown[0].new.as_deref(),
+            Some("We launch on Tuesday.")
+        );
+        assert_eq!(told(5).page("p", "Plan", &history[2..]), None);
+    }
+
+    #[test]
+    fn ux_ask_6_an_undone_change_and_a_yes_are_not_told() {
+        let mut undone = write(AiEdit, 3, "We launch on Monday.");
+        undone.restored_from = Some(1);
+        let mut accepted = write(AiEdit, 2, "We launch on Tuesday.");
+        accepted.edited_by = Some("revision_accept".into());
+        let first = write(PersonEdit, 1, "We launch on Monday.");
+        assert_eq!(told(5).page("p", "Plan", &[accepted, first.clone()]), None);
+        // Undone right after: the page reads as it did.
+        let history = [undone, write(AiEdit, 2, "We launch on Tuesday."), first];
+        assert_eq!(told(5).page("p", "Plan", &history), None);
+    }
+
+    #[test]
+    fn ux_ask_6_a_new_page_is_told_as_added() {
+        let history = [
+            write(AiEdit, 2, "We launch on Tuesday."),
+            write(AiEdit, 1, "We launch on Monday."),
+        ];
+        let page = told(5).page("p", "Plan", &history).unwrap();
+        assert!(page.added && page.back_to.is_none() && page.text.is_none());
+    }
+}
