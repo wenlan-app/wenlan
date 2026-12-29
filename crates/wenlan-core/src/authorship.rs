@@ -635,28 +635,47 @@ fn prose_of(body: &str) -> String {
     prose
 }
 
+/// A sentence without its source numbers and the list mark before it.
+fn bare(text: &str) -> String {
+    static MARK: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"^(?:(?:[-*+>]|\d+[.)])\s+|\[[ xX]\]\s+)+").expect("static regex")
+    });
+    let norm = normalize_sentence(text);
+    MARK.replace(&norm, "").into_owned()
+}
+
+/// The sentences of `body`, each bare and as it stands. The number of a list
+/// item is not one.
+fn bare_sentences(body: &str) -> Vec<(String, String)> {
+    let number = |text: &str| {
+        text.strip_suffix(['.', ')'])
+            .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+    };
+    sentence_units(&prose_of(body))
+        .into_iter()
+        .filter(|unit| !number(&unit.norm))
+        .map(|unit| (bare(&unit.norm), unit.text))
+        .collect()
+}
+
 /// The sentences of `before` that are nowhere in `after`, as they were or
 /// touched up. One touched up sentence stands for one old sentence, so a near
-/// twin does not hide another one's loss.
-pub(crate) fn left_out(before: &str, after: &str) -> Vec<String> {
-    let norms = |body: &str| -> Vec<(String, String)> {
-        sentence_units(&prose_of(body))
-            .into_iter()
-            .map(|unit| (unit.norm, unit.text))
-            .collect()
-    };
-    let (mut gone, mut added) = (norms(before), norms(after));
+/// twin does not hide another one's loss. One that is `explained` needs none.
+pub(crate) fn left_out(before: &str, after: &str, explained: &[&str]) -> Vec<String> {
+    let (mut gone, mut added) = (bare_sentences(before), bare_sentences(after));
     let kept: HashSet<String> = added.iter().map(|(norm, _)| norm.clone()).collect();
     added.retain(|(norm, _)| !gone.iter().any(|(old, _)| old == norm));
     gone.retain(|(norm, _)| !kept.contains(norm));
-    let touched_up: HashSet<usize> = {
-        let old: Vec<&str> = gone.iter().map(|(norm, _)| norm.as_str()).collect();
-        let new: Vec<&str> = added.iter().map(|(norm, _)| norm.as_str()).collect();
-        closest_pairs(&old, &new)
-            .into_iter()
-            .map(|(o, _)| o)
-            .collect()
-    };
+    let explained: HashSet<String> = explained.iter().map(|text| bare(text)).collect();
+    let open: Vec<usize> = (0..gone.len())
+        .filter(|&at| !explained.contains(&gone[at].0))
+        .collect();
+    let old: Vec<&str> = open.iter().map(|&at| gone[at].0.as_str()).collect();
+    let new: Vec<&str> = added.iter().map(|(norm, _)| norm.as_str()).collect();
+    let touched_up: HashSet<usize> = closest_pairs(&old, &new)
+        .into_iter()
+        .map(|(at, _)| open[at])
+        .collect();
     gone.into_iter()
         .enumerate()
         .filter(|(at, _)| !touched_up.contains(at))
@@ -672,17 +691,9 @@ pub(crate) fn reasons_for(
     said: &[(&str, &str)],
     page: &str,
 ) -> Vec<Option<String>> {
-    let gone: Vec<String> = gone.iter().map(|text| normalize_sentence(text)).collect();
-    let quoted: Vec<(String, &str)> = said
-        .iter()
-        .map(|(sentence, why)| {
-            // As the page has it, or with the list mark it was shown with.
-            let sentence = sentence.trim();
-            let sentence = sentence.strip_prefix("- ").unwrap_or(sentence);
-            (normalize_sentence(sentence), *why)
-        })
-        .collect();
-    let on_page: HashSet<String> = sentence_units(page).into_iter().map(|u| u.norm).collect();
+    let gone: Vec<String> = gone.iter().map(|text| bare(text)).collect();
+    let quoted: Vec<(String, &str)> = said.iter().map(|(text, why)| (bare(text), *why)).collect();
+    let on_page: HashSet<String> = bare_sentences(page).into_iter().map(|(b, _)| b).collect();
     let mut reasons: Vec<Option<String>> = gone
         .iter()
         .map(|text| {
