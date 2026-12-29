@@ -13,9 +13,8 @@
 //! The order the person moved last wins, whole, whichever computer reached
 //! the folder first. Only a move counts: a Space or folder that is renamed or
 //! deleted changes the order where that happened, and goes along with the
-//! next move. Spaces and top folders one side does not have keep their place
-//! on the other, and an order inside a folder that only one side has goes
-//! along too.
+//! next move. What only one side has, a row or the order inside a folder,
+//! keeps its place and goes along too.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -60,12 +59,7 @@ pub(super) async fn exchange(
         return Ok(());
     }
     let order = spaces.as_here(&library, &here);
-    let more = library.mark() != here.mark()
-        && here
-            .order
-            .inside
-            .keys()
-            .any(|path| !library.order.inside.contains_key(path));
+    let more = library.mark() != here.mark() && spaces.has_more(&here.order, &library.order);
     let mut taken = Moved { order, ..library };
     if more {
         // What only this computer had goes to the others with the next pass,
@@ -118,6 +112,18 @@ impl Spaces {
         order
     }
 
+    /// Whether the order here has a place the library's lacks: a row that was
+    /// not there yet, or the order inside a folder.
+    fn has_more(&self, here: &SidebarOrder, library: &SidebarOrder) -> bool {
+        let here = looked_up(here, &self.names);
+        let rows = here.shown.iter().flatten().chain(&here.more);
+        rows.into_iter().any(|key| !has_row(library, key))
+            || here
+                .inside
+                .keys()
+                .any(|path| !library.inside.contains_key(path))
+    }
+
     /// What the order here becomes with the library's.
     fn as_here(&self, library: &Moved, here: &Moved) -> SidebarOrder {
         let theirs = looked_up(&library.order, &self.ids);
@@ -165,15 +171,16 @@ fn looked_up(order: &SidebarOrder, known: &HashMap<String, String>) -> SidebarOr
     }
 }
 
+fn has_row(order: &SidebarOrder, key: &String) -> bool {
+    order.more.contains(key) || order.shown.iter().flatten().any(|row| row == key)
+}
+
 /// Puts the rows of `other` that `order` lacks and `wanted` asks for into
 /// `order`, each after the row it follows in `other`.
 fn keep_places(order: &mut SidebarOrder, other: &SidebarOrder, wanted: impl Fn(&str) -> bool) {
-    let has = |order: &SidebarOrder, key: &String| {
-        order.more.contains(key) || order.shown.iter().flatten().any(|row| row == key)
-    };
     let mut before: Option<&String> = None;
     for key in other.shown.iter().flatten() {
-        if wanted(key) && !has(order, key) {
+        if wanted(key) && !has_row(order, key) {
             let rows = order.shown.get_or_insert_default();
             let at = before.map_or(0, |before| {
                 let found = rows.iter().position(|row| row == before);
@@ -187,7 +194,7 @@ fn keep_places(order: &mut SidebarOrder, other: &SidebarOrder, wanted: impl Fn(&
     }
     // Under More the app shows no order of its own.
     for key in &other.more {
-        if wanted(key) && !has(order, key) {
+        if wanted(key) && !has_row(order, key) {
             order.more.push(key.clone());
         }
     }

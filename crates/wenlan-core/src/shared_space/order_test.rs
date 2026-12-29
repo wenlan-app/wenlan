@@ -192,6 +192,30 @@ async fn a_space_that_arrives_with_a_move_not_sent_yet_keeps_its_place() {
 }
 
 #[tokio::test]
+async fn a_new_space_placed_before_a_newer_move_arrived_reaches_the_other_computer_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path();
+    let (mac, pc) = computers(folder).await;
+    mac.add_spaces(&["New"]).await;
+    mac.arrange(&["space:A", "space:New", "space:B", "space:C"], &[])
+        .await;
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    pc.arrange(&["space:C", "space:A", "space:B"], &[]).await;
+    pass(&pc, folder).await;
+    pass(&mac, folder).await;
+    pc.add_spaces(&["New"]).await;
+    pass(&mac, folder).await;
+    pass(&pc, folder).await;
+    let all = ["space:C", "space:A", "space:New", "space:B"];
+    assert_eq!(mac.shows().await, all);
+    assert_eq!(pc.shows().await, all);
+    let written = files(folder).len();
+    pass(&mac, folder).await;
+    pass(&pc, folder).await;
+    assert_eq!(files(folder).len(), written, "in step, nothing is written");
+}
+
+#[tokio::test]
 async fn an_order_inside_a_folder_reaches_the_other_computer_also_past_a_newer_move() {
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path();
