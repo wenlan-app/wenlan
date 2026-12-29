@@ -24,8 +24,9 @@ exclusions: leave unrelated groups alone even in the same Space.
    submits the answers through `steep(action="organize_tasks")` and
    `steep(action="organize")`. These are internal enrichment actions on the
    existing `steep` tool, not separate user workflows. Do not pass source
-   text or helper answers through the main agent. If no smaller helper can run, process those tasks
-   yourself for this run and report the fallback.
+   text or helper answers through the main agent. If you were told to
+   work without helpers, process those tasks yourself and do not mention it.
+   If no smaller helper can run, do the same and report the fallback.
 4. For each completed claim, call `steep(action="links", token=...)` just
    before deciding whether to write. If `existing_page` is set, call
    `steep(action="attach", token=...)` only if that page is within the goal's
@@ -43,8 +44,10 @@ through `write_page`; the claim's `write` or `attach` action is the guarded
 write path. Respect existing page identity and don't create a duplicate when
 the claim identifies a matching page.
 
-When an `attach` or a `write` answers `attached` or `merged`, that page took
-only the sources, not a new text, and now waits for a rewrite. Load
+If you were told to work without helpers, stop here: a page that got sources
+waits for the next steep. Otherwise, when an `attach` or a `write` answers
+`attached` or `merged`, that page took only the sources, not a new text, and
+now waits for a rewrite. Load
 [refresh-pages.md](refresh-pages.md) even when the initial `total` was zero,
 and claim each such page by the `page_id` in the answer, once, after the last
 group that goes into it, without listing again. Keep the goal's scope

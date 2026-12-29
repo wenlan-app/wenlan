@@ -72,7 +72,7 @@ const NEXT_GROUP: &str =
     "Call steep with action \"new\", claim the next coherent group with action \"claim_new\", and repeat.";
 
 const NEXT_TOOK_SOURCES: &str =
-    "This page took the sources, not a new text. Finish your other groups first. Then, unless you were told to refresh no pages, call steep with action \"claim\" and this page_id and rewrite it; no new list is needed.";
+    "This page took the sources, not a new text. Finish your other groups first. Then, unless you were told to refresh no pages or to work without helpers, call steep with action \"claim\" and this page_id and rewrite it; no new list is needed.";
 
 #[derive(Debug, Deserialize)]
 pub struct SteepNewListQuery {
