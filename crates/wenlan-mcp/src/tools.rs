@@ -4959,7 +4959,8 @@ impl WenlanMcpServer {
                 wenlan_types::memory::OPEN_QUESTION_NOTE
             ));
         }
-        if shown.iter().any(|hit| hit.saved_from.is_some()) {
+        let credit_explained = shown.iter().any(|hit| hit.saved_from.is_some());
+        if credit_explained {
             output.push_str(&format!(
                 "\n\n`saved_from`: {}",
                 wenlan_types::saved_from::SAVED_FROM_NOTE
@@ -5017,7 +5018,10 @@ impl WenlanMcpServer {
             Vec::new()
         };
         if !unfiled.is_empty() {
-            let hits = recall_hits(&unfiled);
+            let mut hits = recall_hits(&unfiled);
+            for (hit, result) in hits.iter_mut().zip(&unfiled) {
+                hit.saved_from = query_output::saved_from(result, &caller);
+            }
             let (shown, _) = fit_to_budget(&hits, crate::query_output::REPLY_BUDGET_TOKENS / 4)?;
             let json = serde_json::to_string_pretty(&shown)
                 .map_err(|e| McpError::internal_error(e.to_string(), None))?;
@@ -5025,6 +5029,12 @@ impl WenlanMcpServer {
                 "\n\nAlso saved in no Space, so possibly about something else ({} shown):\n{json}",
                 shown.len()
             ));
+            if !credit_explained && shown.iter().any(|hit| hit.saved_from.is_some()) {
+                output.push_str(&format!(
+                    "\n\n`saved_from`: {}",
+                    wenlan_types::saved_from::SAVED_FROM_NOTE
+                ));
+            }
         } else if resp.results.is_empty() {
             if let Some(line) = self.other_spaces_line(&client, &req).await {
                 output.push_str("\n\n");
@@ -15600,6 +15610,8 @@ mod tests {
                 "chunk_index": 0, "last_modified": 0, "score": 0.9, "space": space,
             })
         };
+        let mut from_codex = hit("mem_before", wenlan_types::memory::UNFILED_SPACE_ID);
+        from_codex["source_agent"] = json!("codex");
         let mock = MockServer::start().await;
         Mock::given(method("POST"))
             .and(body_partial_json(json!({"space": "acme-api"})))
@@ -15616,7 +15628,7 @@ mod tests {
                 "results": [
                     hit("mem_here", "acme-api"),
                     hit("mem_elsewhere", "work"),
-                    hit("mem_before", wenlan_types::memory::UNFILED_SPACE_ID),
+                    from_codex,
                 ],
                 "took_ms": 1.0,
             })))
@@ -15642,6 +15654,9 @@ mod tests {
         assert!(here.contains("mem_here"), "{text}");
         assert!(unfiled.contains("mem_before"), "{text}");
         assert!(!text.contains("mem_elsewhere"), "{text}");
+        // What another AI tool saved is credited here too (UX-CHAT-36).
+        assert!(unfiled.contains("\"saved_from\":"), "{text}");
+        assert!(unfiled.contains("in just these words"), "{text}");
 
         // Asked for by name, the Space is the whole answer.
         let text = text_of(&server.recall_impl(recall(Some("acme-api"))).await.unwrap());
