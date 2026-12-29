@@ -28,7 +28,7 @@ import { GithubMark } from "./GithubMark";
 import { GithubRow, GithubState, why } from "./GithubRow";
 import LibrarySyncSettings from "./LibrarySyncSettings";
 import { SignInDialog, type SignInStart } from "./SignInDialog";
-import { ACCOUNT_KEY, LIBRARY_ON_GITHUB_KEY, isKnown, nameOf, useAccount, useCodeTypedLater, useGithubSignIn, useLibraryOnGithub } from "./accountQueries";
+import { ACCOUNT_KEY, LIBRARY_ON_GITHUB_KEY, isKnown, nameOf, useAccount, useCodeTypedLater, useGithubSignIn, useLibraryOnGithub, useSignInOpen } from "./accountQueries";
 import "../../sharing/sharing.css";
 import "./account.css";
 
@@ -36,6 +36,7 @@ export default function AccountSection() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const signIn = useGithubSignIn();
+  const signInOpen = useSignInOpen();
   const account = useAccount();
   const library = useLibraryOnGithub();
   const shares = useShares();
@@ -85,6 +86,18 @@ export default function AccountSection() {
     }
     await refresh();
   };
+
+  const thisLibrary = shares.data?.find((share) => share.kind === "library");
+  if (signInOpen === undefined) return null;
+  // Nobody can sign in yet: only what keeps the library in a cloud folder.
+  if (!signInOpen && !kept) {
+    return (
+      <>
+        <LibrarySyncSettings />
+        <Computers account={[]} onGithub={false} library={thisLibrary} />
+      </>
+    );
+  }
 
   const problem = failed ?? (signIn.isError ? daemonErrorMessage(signIn.error) ?? t("account.unavailable") : null);
 
@@ -180,7 +193,7 @@ export default function AccountSection() {
         />
       )}
       <GithubFolders paused={paused} />
-      <Computers account={account.data?.computers ?? []} onGithub={kept !== undefined} library={shares.data?.find((share) => share.kind === "library")} />
+      <Computers account={account.data?.computers ?? []} onGithub={kept !== undefined} library={thisLibrary} />
       {account.data?.state === "signed_in" && (
         <button type="button" className="account-delete" onClick={() => setDeleting(true)}>{t("account.delete")}</button>
       )}
