@@ -469,3 +469,44 @@ fn a_memory_s_writer_comes_from_the_tool_that_saved_it() {
     assert_eq!(memory_author(writer("mem_5", None)), Unknown);
     assert_eq!(memory_author(writer("mem_6", Some("  "))), Unknown);
 }
+
+#[test]
+fn ux_ask_8_what_counts_as_left_out() {
+    let page = "# Billing\n\nInvoices go out monthly. The tax rate is 9 percent.\n\n\
+                Refunds are made by hand.\n\n```mermaid\nA --> B\nB --> C\n```\n";
+    let gone = |after: &str| left_out(page, after);
+    assert!(gone(page).is_empty());
+    // Corrected, moved, or with the diagram and the heading changed.
+    assert!(gone(
+        "Refunds are made by hand.\n\nInvoices now go out weekly. The tax rate is 11 percent.\n"
+    )
+    .is_empty());
+    // Something new at its place says nothing about refunds.
+    for after in [
+        "Invoices go out monthly. The tax rate is 9 percent.\n\nExports are saved as CSV files.",
+        "Invoices go out monthly. The tax rate is 11 percent.\n",
+    ] {
+        assert_eq!(gone(after), ["Refunds are made by hand."], "{after}");
+    }
+    // The first of three is named, not the last.
+    assert_eq!(
+        left_out(
+            "Ana runs sales. Bo runs support. Cy runs legal.",
+            "Bo runs support since May. Cy runs legal and tax."
+        ),
+        ["Ana runs sales."]
+    );
+    // One new sentence stands in for one old one.
+    assert_eq!(
+        left_out(
+            "Refunds in the EU take five days. Refunds in the US take five days.",
+            "Refunds in the EU take four days."
+        )
+        .len(),
+        1
+    );
+    assert_eq!(
+        left_out("退款要人工處理。發票每月寄出。", "發票每週寄出。"),
+        ["退款要人工處理。"]
+    );
+}

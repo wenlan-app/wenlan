@@ -30,7 +30,7 @@ async fn stale_page(db: &MemoryDB, id: &str, sources: &[&str]) {
         id,
         "Tally storage",
         None,
-        "old body",
+        "# old body",
         None,
         Some("test"),
         sources,
@@ -120,7 +120,7 @@ async fn a_rewrite_that_leaves_out_the_persons_sentence_says_it_was_kept() {
     let mine = "I never want invoices in the cloud.";
     db.update_page_content(
         "page_t",
-        &format!("old body\n\n{mine}"),
+        &format!("# old body\n\n{mine}"),
         &["mem_a", "mem_b"],
         "revision_accept",
     )
@@ -157,7 +157,14 @@ async fn ux_ask_8_an_update_may_not_leave_out_a_sentence() {
         .token
         .unwrap();
 
-    let error = rewrite(&db, &token, BODY_AB).await.unwrap_err();
+    // Another one added at its place does not make up for it.
+    let error = rewrite(
+        &db,
+        &token,
+        &format!("{BODY_AB} The app writes no other files [1]."),
+    )
+    .await
+    .unwrap_err();
     let said = error.to_string();
     assert!(matches!(error, SteepError::Invalid(_)), "{said}");
     assert!(said.contains("leaves out 1 sentence"), "{said}");
@@ -185,7 +192,8 @@ async fn ux_ask_8_only_what_a_gone_source_said_may_go_with_it() {
         .unwrap()
         .token
         .unwrap();
-    rewrite(&db, &token, &format!("old body\n\n{BODY_AB}"))
+    let kept = "One SQLite file holds every invoice of the app [1].";
+    rewrite(&db, &token, &format!("{BODY_AB} {kept}"))
         .await
         .unwrap();
     db.delete_by_source_id("memory", "mem_b").await.unwrap();
@@ -194,10 +202,14 @@ async fn ux_ask_8_only_what_a_gone_source_said_may_go_with_it() {
         .unwrap();
     assert_eq!(claim.stale_reason, "source_removed");
     let token = claim.token.unwrap();
-    let other = "Every invoice has a number in the SQLite file [1].";
-    let error = rewrite(&db, &token, other).await.unwrap_err().to_string();
-    assert!(error.contains("leaves out"), "{error}");
-    let kept = format!("{BODY_A} One SQLite file holds every invoice of the app [1].");
+    let other = "Support answers mails within one working day.";
+    let error = rewrite(&db, &token, &format!("{BODY_A} {other}"))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("leaves out 1 sentence"), "{error}");
+    assert!(error.contains("One SQLite file holds"), "{error}");
+    let kept = format!("{BODY_A} {kept}");
     let done = rewrite(&db, &token, &kept).await.unwrap();
     assert_eq!(done.outcome, "written");
 }
@@ -418,7 +430,7 @@ async fn removing_unreadable_link_after_claim_invalidates_rewrite() {
     db.delete_by_source_id("memory", "mem_ab").await.unwrap();
     let error = rewrite(&db, &token, BODY_AB).await.unwrap_err();
     assert!(matches!(error, SteepError::Changed(_)), "{error:?}");
-    assert_eq!(page(&db, "page_t").await.content, "old body");
+    assert_eq!(page(&db, "page_t").await.content, "# old body");
 }
 
 #[tokio::test]
@@ -492,7 +504,7 @@ async fn orphaned_external_link_cannot_be_retyped_by_rewrite() {
         matches!(error, SteepError::Changed(_) | SteepError::Invalid(_)),
         "{error:?}"
     );
-    assert_eq!(page(&db, "page_t").await.content, "old body");
+    assert_eq!(page(&db, "page_t").await.content, "# old body");
     assert_eq!(db.steep_leases().holder_of("page_t"), None);
     let token = claim(&db, "page_t", &ReadScope::Global, None)
         .await
@@ -597,7 +609,7 @@ async fn a_source_removed_after_the_claim_refuses_the_commit() {
     .unwrap_err();
     assert!(matches!(error, SteepError::Changed(_)), "{error:?}");
     let after = page(&db, "page_t").await;
-    assert_eq!(after.content, "old body");
+    assert_eq!(after.content, "# old body");
     assert_eq!(after.stale_reason.as_deref(), Some("source_removed"));
 }
 
@@ -635,7 +647,7 @@ async fn a_source_edited_after_the_claim_refuses_the_commit() {
     .await
     .unwrap_err();
     assert!(matches!(error, SteepError::Changed(_)), "{error:?}");
-    assert_eq!(page(&db, "page_t").await.content, "old body");
+    assert_eq!(page(&db, "page_t").await.content, "# old body");
 }
 
 #[tokio::test]
@@ -947,7 +959,7 @@ async fn an_uncited_rewrite_is_refused_and_the_hold_kept() {
         db.steep_leases().holder_of("page_t"),
         Some(SteepHolder::OnDemand)
     );
-    assert_eq!(page(&db, "page_t").await.content, "old body");
+    assert_eq!(page(&db, "page_t").await.content, "# old body");
 
     let done = commit(
         &db,
@@ -1181,7 +1193,7 @@ async fn a_page_moved_out_of_the_claimers_space_is_not_written() {
     .unwrap_err();
     assert!(matches!(error, SteepError::NotFound), "{error:?}");
     let after = page(&db, "page_t").await;
-    assert_eq!(after.content, "old body");
+    assert_eq!(after.content, "# old body");
     assert_eq!(after.stale_reason.as_deref(), Some("source_updated"));
 }
 
@@ -1213,7 +1225,7 @@ async fn the_steep_write_rechecks_the_space_inside_its_transaction() {
     .await
     .unwrap_err();
     assert!(matches!(error, WenlanError::NotFound(_)), "{error:?}");
-    assert_eq!(page(&db, "page_t").await.content, "old body");
+    assert_eq!(page(&db, "page_t").await.content, "# old body");
 }
 
 #[tokio::test]

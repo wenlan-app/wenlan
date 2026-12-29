@@ -857,7 +857,8 @@ async fn claim_as(
     } else {
         String::from(
             "Rewrite the page from the numbered sources only. Cite each claim with its source \
-             number, like [1]. Keep the title and the page's language.",
+             number, like [1]. Keep the title and the page's language, and every sentence \
+             the sources do not contradict word for word.",
         )
     };
     if !basis_work && !bases.is_empty() {
@@ -1594,78 +1595,55 @@ async fn judge(
 }
 
 /// Sentences named when a rewrite leaves some out.
-const LEFT_OUT_SHOWN: usize = 12;
+const LEFT_OUT_SHOWN: usize = 50;
 
 /// The sentences a rewrite takes off the page with nothing in their place
 /// (UX-HAND-7): an update changes what the news is about, and what it does not
-/// mention stays. Not counted: a heading, a sentence of the person's, which
-/// stays anyway, and one that rested on nothing but a source, or a file of
-/// code, that is gone. A page made from files alone follows them whole, and
-/// what becomes of a locked one is a card the person reads.
+/// mention stays. A new sentence stands in for an old one only when it keeps
+/// a word of it, and only for one: otherwise anything added would hide
+/// something lost.
+///
+/// Not counted: a heading, a diagram or code, a sentence of the person's,
+/// which stays anyway, and, when a source is gone, one that cites nothing that
+/// is left. A page written again for its code may lose what the code no longer
+/// has, a page made from files alone follows them whole, and what becomes of a
+/// locked one is a card the person reads.
 async fn sentences_left_out(
     db: &MemoryDB,
     page: &crate::pages::Page,
     body: &str,
     snapshot: &Snapshot,
 ) -> Result<Vec<String>, WenlanError> {
-    use wenlan_types::authorship::SentenceChangeKind;
     if page.review_required
-        || snapshot.code.iter().any(|row| row.deleted)
+        || is_code_work(&snapshot.stale_reason)
         || crate::page_catch_up::only_files(db, page).await?
     {
         return Ok(Vec::new());
     }
-    let removed: Vec<String> = crate::authorship::sentence_changes(&page.content, body)
-        .into_iter()
-        .filter(|change| change.kind == SentenceChangeKind::Removed)
-        .filter_map(|change| change.before)
-        .collect();
-    if removed.is_empty() {
-        return Ok(removed);
+    let left_out = crate::authorship::left_out(&page.content, body);
+    if left_out.is_empty() {
+        return Ok(left_out);
     }
-    // Moved elsewhere on the page, also with a few words changed, is not left
-    // out.
-    let norm = crate::authorship::normalize_sentence;
-    let similar = crate::authorship::similar;
-    let on_page: HashSet<String> = crate::authorship::sentence_units(&page.content)
-        .into_iter()
-        .map(|unit| unit.norm)
-        .collect();
-    let mut stays: Vec<String> = crate::authorship::sentence_units(body)
-        .into_iter()
-        .map(|unit| unit.norm)
-        .collect();
-    let mut left_out: Vec<String> = Vec::new();
     let sentences = crate::sentences::page_sentences(db, &page.id).await?;
     let source_gone = snapshot.stale_reason == "source_removed";
-    for text in removed {
-        let old = norm(&text);
-        if let Some(at) = stays
-            .iter()
-            .position(|kept| *kept == old || (!on_page.contains(kept) && similar(kept, &old)))
-        {
-            stays.remove(at);
-            continue;
-        }
-        let known = sentences
-            .sentences
-            .iter()
-            .find(|sentence| norm(&sentence.text) == old);
-        let rests_on_what_is_left = known.is_some_and(|sentence| {
-            sentence
-                .citations
+    let norm = crate::authorship::normalize_sentence;
+    Ok(left_out
+        .into_iter()
+        .filter(|text| {
+            let known = sentences
+                .sentences
                 .iter()
-                .any(|cite| snapshot.sources.iter().any(|(id, _)| *id == cite.locator))
-        });
-        if text.starts_with('#')
-            || known.is_some_and(|sentence| sentence.protected)
-            || (source_gone && !rests_on_what_is_left)
-        {
-            continue;
-        }
-        left_out.push(text);
-    }
-    Ok(left_out)
+                .find(|sentence| norm(&sentence.text) == norm(text));
+            let cites_what_is_left = known.is_some_and(|sentence| {
+                sentence
+                    .citations
+                    .iter()
+                    .any(|cite| snapshot.sources.iter().any(|(id, _)| *id == cite.locator))
+            });
+            !known.is_some_and(|sentence| sentence.protected)
+                && (!source_gone || cites_what_is_left)
+        })
+        .collect())
 }
 
 /// Settle a claimed note: write the rewrite, stage it as a revision card,
@@ -2022,7 +2000,8 @@ pub async fn commit(
         return Err(SteepError::Invalid(format!(
             "the rewrite was not saved: it leaves out {} sentence(s) the page has and says \
              nothing in their place. Put each back word for word, or, where a source now says \
-             otherwise, write what is so now; then commit again with the same token{}:\n{}",
+             otherwise, keep its wording and change only what is no longer so; then commit \
+             once more with the same token, and release the page if that is refused too{}:\n{}",
             left_out.len(),
             if left_out.len() > shown.len() {
                 format!(". The first {}", shown.len())

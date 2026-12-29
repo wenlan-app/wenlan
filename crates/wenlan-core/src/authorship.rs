@@ -515,7 +515,7 @@ fn is_cjk(c: char) -> bool {
     matches!(c as u32, 0x3040..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF)
 }
 
-pub(crate) fn similar(a: &str, b: &str) -> bool {
+fn similar(a: &str, b: &str) -> bool {
     let (a, b) = (words(a), words(b));
     let all = a.union(&b).count();
     all > 0 && a.intersection(&b).count() as f64 / all as f64 >= EDIT_SIMILARITY
@@ -576,6 +576,69 @@ pub fn sentence_changes(before: &str, after: &str) -> Vec<SentenceChange> {
     }
     flush(&mut out, &mut removed, &mut added);
     out
+}
+
+/// The sentences of `before` that `after` has nowhere and says nothing in
+/// place of. A new sentence counts in place of one old sentence: a touch-up of
+/// it anywhere, or, at the same place, one that keeps a word of it that says
+/// what it is about.
+/// Headings and code blocks, diagrams among them, are not looked at.
+pub(crate) fn left_out(before: &str, after: &str) -> Vec<String> {
+    let units = |body: &str| -> Vec<SentenceUnit> {
+        let mut code = false;
+        let mut prose = String::new();
+        for line in body.lines() {
+            let start = line.trim_start();
+            if start.starts_with("```") || start.starts_with("~~~") {
+                code = !code;
+            } else if !code && !start.starts_with('#') {
+                prose.push_str(line);
+                prose.push('\n');
+            }
+        }
+        sentence_units(&prose)
+    };
+    let (old, new) = (units(before), units(after));
+    let old_norms: Vec<&str> = old.iter().map(|u| u.norm.as_str()).collect();
+    let new_norms: Vec<&str> = new.iter().map(|u| u.norm.as_str()).collect();
+    // What did not stay where it was, with the stretch between two sentences
+    // that did.
+    let (mut gone, mut added, mut place) = (Vec::new(), Vec::new(), 0);
+    for op in align(&old_norms, &new_norms) {
+        match op {
+            AlignOp::Equal(..) => place += 1,
+            AlignOp::Replace(o, n) => {
+                gone.push((o, place));
+                added.push((n, place));
+            }
+            AlignOp::Delete(o) => gone.push((o, place)),
+            AlignOp::Insert(n) => added.push((n, place)),
+        }
+    }
+    let keeps = |o: usize, n: usize| {
+        let new = crate::post_ingest::overlap_terms(new_norms[n]);
+        // A short word stands in any sentence; a pair of Chinese characters is
+        // six bytes.
+        crate::post_ingest::overlap_terms(old_norms[o])
+            .iter()
+            .any(|word| (word.len() > 3 || word.contains(char::is_numeric)) && new.contains(word))
+    };
+    let mut take = |stands_in: &dyn Fn((usize, usize), (usize, usize)) -> bool| {
+        gone.retain(
+            |&old| match added.iter().position(|&new| stands_in(old, new)) {
+                Some(at) => {
+                    added.remove(at);
+                    false
+                }
+                None => true,
+            },
+        );
+    };
+    // The surest first, so a near twin does not take another one's place.
+    take(&|(o, _), (n, _)| old_norms[o] == new_norms[n]);
+    take(&|(o, _), (n, _)| similar(old_norms[o], new_norms[n]));
+    take(&|(o, at), (n, there)| at == there && keeps(o, n));
+    gone.into_iter().map(|(o, _)| old[o].text.clone()).collect()
 }
 
 /// Replay `versions` (oldest first) into the authorship of the last one.

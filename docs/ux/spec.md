@@ -475,14 +475,18 @@ When built, these replace parts of UX-WHO-2, UX-WHO-3, UX-HAND-7, UX-HAND-9, UX-
 UX-SKILL-36, UX-SKILL-43 (a new version's text now counts too), UX-SKILL-45 and
 UX-SKILL-50. The PR that builds a part changes that rule.
 
-Built so far for UX-ASK-8: Wenlan's background corrects one sentence at a time
-or adds a passage (UX-HAND-7, UX-HAND-12). An AI tool that brings a page up to
-date with Steep is refused when its text leaves out a sentence and says nothing
-in its place, and told which one. What only a removed source or deleted code
-said may go, a page made from files alone follows them whole, and a sentence
-moved to another place counts as kept. Rewording one the news does not mention
-is asked not to happen, not stopped. Tests
-`ux_ask_8_an_update_may_not_leave_out_a_sentence` and
+Built so far for UX-ASK-8: when a memory or a decision changed, Wenlan's
+background corrects one sentence at a time or adds a passage (UX-HAND-7,
+UX-HAND-12). An AI tool that brings a page up to date with Steep is refused when
+its text leaves out a sentence and says nothing in its place, and told which
+ones. A new sentence stands in for one old sentence, and only when it is
+about the same thing. A sentence moved elsewhere counts as kept. When a source was
+removed, what cites nothing that is left may go. Not covered yet: a page written
+again because its code changed, a page made from files alone, diagrams, a page
+an AI tool edits outside Steep, and rewording a sentence the news does not
+mention, which is asked not to happen but not stopped. Tests
+`ux_ask_8_an_update_may_not_leave_out_a_sentence`,
+`ux_ask_8_what_counts_as_left_out` and
 `ux_ask_8_only_what_a_gone_source_said_may_go_with_it`.
 
 原文：Qi-Xuan 2026-12-29（"most of the stuff just get updated, even the things I saved. But
