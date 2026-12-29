@@ -138,6 +138,8 @@ export function ImportFlow({ onBusyChange, onImportAccepted, onLeave }: ImportFl
     const result = await accepted;
     setSettledAfterDone(false);
     doneAtRef.current = Date.now();
+    // What the last poll said about this import is over; the next one speaks anew.
+    setPending((now) => (now?.id === result.import_id ? null : now));
     setLocalAction({ kind: "done", result });
     onImportAccepted?.(result);
     const outcome = result.conversations_new > 0
@@ -270,7 +272,7 @@ export function ImportFlow({ onBusyChange, onImportAccepted, onLeave }: ImportFl
             minWidth: 0,
             color: errored ? "var(--mem-status-danger-text)" : "var(--mem-text-secondary)",
           }}>
-            {localAction?.kind === "reading" && t("chatImport.importFlow.importing")}
+            {localAction?.kind === "reading" && (formatProgress(t, pending) ?? t("chatImport.importFlow.importing"))}
             {localAction?.kind === "done" && [formatDoneMessage(t, localAction.result, isRefining, pending), unreadableChats(t, localAction.result)].filter(Boolean).join(" · ")}
             {localAction?.kind === "error" && (
               <>
@@ -426,8 +428,16 @@ function formatDoneMessage(
   });
 }
 
+/** How far an import is, once some of its chats are in. */
+function formatProgress(t: TFunction, p: PendingImport | null): string | null {
+  if (p?.stage !== "stage_a" || !p.processed_conversations || !p.total_conversations) return null;
+  return t("chatImport.importFlow.importingProgress", { done: p.processed_conversations, total: p.total_conversations });
+}
+
 function formatRefiningMessage(t: TFunction, p: PendingImport | null): string {
   if (!p) return "";
+  const progress = formatProgress(t, p);
+  if (progress) return progress;
   const count = p.total_conversations ?? 0;
   return t("chatImport.importFlow.refining", {
     count,

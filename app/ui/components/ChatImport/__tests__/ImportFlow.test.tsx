@@ -98,6 +98,24 @@ describe("ImportFlow", () => {
     expect(queryByText(/Importing/)).toBeNull();
   });
 
+  it("says how many chats are in while an import runs", async () => {
+    (open as ReturnType<typeof vi.fn>).mockResolvedValue("/tmp/export.zip");
+    let finish!: (result: unknown) => void;
+    mockImportChatExport.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    const { getByRole, getByText } = render(<ImportFlow />);
+    await act(async () => { getByRole("button", { name: /choose file/i }).click(); await vi.advanceTimersByTimeAsync(50); });
+    expect(getByText("Importing conversations...")).toBeTruthy();
+
+    mockListPendingImports.mockResolvedValue([
+      { id: "imp_1", vendor: "chatgpt", stage: "stage_a", processed_conversations: 120, total_conversations: 400 },
+    ]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(getByText("Importing conversations: 120 of 400")).toBeTruthy();
+    // Once it is in, nothing says it is still going.
+    await act(async () => { finish({ import_id: "imp_1", vendor: "chatgpt", conversations_total: 400, conversations_new: 400, conversations_skipped_existing: 0, memories_stored: 900 }); await vi.advanceTimersByTimeAsync(50); });
+    expect(getByText("400 conversations imported from chatgpt")).toBeTruthy();
+  });
+
   it("keeps a dismissed refining strip hidden across polls that keep reporting the same import", async () => {
     mockListPendingImports.mockResolvedValue([
       { id: "imp_1", vendor: "chatgpt", stage: "stage_b", total_conversations: 77 },

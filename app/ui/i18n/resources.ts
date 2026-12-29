@@ -4405,6 +4405,7 @@ const en = {
     importFlow: {
       refinementComplete: "Import refinement complete",
       importing: "Importing conversations...",
+      importingProgress: "Importing conversations: {{done}} of {{total}}",
       dismiss: "Dismiss",
       notificationImported:
         "Imported {{conversations}} conversations ({{memories}} memories) from {{vendor}}",
@@ -9235,6 +9236,7 @@ const zhHans = {
     importFlow: {
       refinementComplete: "导入整理完成",
       importing: "正在导入对话...",
+      importingProgress: "正在导入对话：{{done}} / {{total}}",
       dismiss: "关闭",
       notificationImported:
         "已从 {{vendor}} 导入 {{conversations}} 个对话（{{memories}} 条记忆）",
@@ -14057,6 +14059,7 @@ const zhHant = {
     importFlow: {
       refinementComplete: "匯入整理完成",
       importing: "正在匯入對話...",
+      importingProgress: "正在匯入對話：{{done}} / {{total}}",
       dismiss: "關閉",
       notificationImported:
         "已從 {{vendor}} 匯入 {{conversations}} 個對話（{{memories}} 則記憶）",
