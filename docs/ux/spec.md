@@ -5864,6 +5864,16 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
   `ux_cloud_4_a_tool_moved_to_a_direct_connection_keeps_its_setup`.
   原文：「if one day Muse have the local ways to access it, then can make things easier to just swap」（2026-12-29）
 
+- **UX-CLOUD-5** `planned` Setting up a web tool is one step: the person connects
+  Wenlan to it once, on that tool's normal allow screen. There is nothing to copy
+  or paste, no code to type and no settings to look for. Proposed by the agents,
+  not yet confirmed by Qi-Xuan: the basics need no paid plan bought for Wenlan, and
+  where a tool cannot do it with connecting alone, Wenlan says plainly what is
+  missing there instead of handing the person steps.
+  Test to write:
+  `ux_cloud_5_connecting_is_the_only_step`.
+  原文：「You should think about the user experiences.」（2026-12-29, on being asked to paste a sentence）
+
 ## From the terminal
 
 - **UX-CLI-1** `shipped` Same things, two doors. Whatever an AI tool can do in
