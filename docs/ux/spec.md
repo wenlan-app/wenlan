@@ -792,8 +792,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
 - **UX-THING-3** `shipped` Merging two things is only ever a proposal; they
   merge when you press it. Proposed by the agents, not yet confirmed by
   Qi-Xuan: it is offered only while both had a conversation in the last 30
-  days (UX-ASK-2). Test
-  `ux_ask_2_a_merge_is_offered_only_while_both_things_are_in_use`.
+  days. Test
+  `ux_thing_3_a_merge_is_offered_only_while_both_things_are_in_use`.
   原文：合併只會是提議，你按了才合。
 
 ## A thing's page: short text, mind map, any shape you want

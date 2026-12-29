@@ -29,7 +29,7 @@ CREATE TABLE IF NOT EXISTS thing_merge_proposals (
 ";
 
 /// A merge is offered only while both things had a conversation this lately.
-/// Work that went quiet needs no sorting by the person (UX-ASK-2); a new
+/// Work that went quiet needs no sorting by the person (UX-THING-3); a new
 /// conversation in it brings the offer back.
 const OFFER_WITHIN_SECS: i64 = 30 * 24 * 60 * 60;
 
@@ -98,19 +98,18 @@ impl MemoryDB {
         let conn = self.conn.lock().await;
         let mut rows = conn
             .query(
-                "WITH used AS (
-                     SELECT ts.thing_id FROM thing_sessions ts
-                       LEFT JOIN conversation_labels l ON l.session_id = ts.session_id
-                      GROUP BY ts.thing_id
-                     HAVING MAX(COALESCE(l.last_at, ts.at)) >= ?2)
-                 SELECT t.id, t.title FROM thing_merge_proposals p
+                "SELECT t.id, t.title FROM thing_merge_proposals p
                    JOIN things t ON t.id = CASE WHEN p.a = ?1 THEN p.b ELSE p.a END
                    JOIN things me ON me.id = ?1
                   WHERE (p.a = ?1 OR p.b = ?1) AND p.status = 'open'
                     AND t.merged_into IS NULL AND me.merged_into IS NULL
                     AND t.title IS NOT NULL
-                    AND t.id IN (SELECT thing_id FROM used)
-                    AND me.id IN (SELECT thing_id FROM used)
+                    AND EXISTS (SELECT 1 FROM thing_sessions ts
+                                  JOIN agent_sessions s ON s.id = ts.session_id
+                                 WHERE ts.thing_id = p.a AND s.last_write_at >= ?2)
+                    AND EXISTS (SELECT 1 FROM thing_sessions ts
+                                  JOIN agent_sessions s ON s.id = ts.session_id
+                                 WHERE ts.thing_id = p.b AND s.last_write_at >= ?2)
                   ORDER BY p.proposed_at DESC, t.id",
                 libsql::params![id, chrono::Utc::now().timestamp() - OFFER_WITHIN_SECS],
             )

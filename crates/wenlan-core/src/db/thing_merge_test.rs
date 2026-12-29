@@ -158,10 +158,10 @@ async fn ux_thing_3_merging_is_only_a_proposal_until_the_person_presses_it() {
     assert!(db.merge_things(&promo, &promo).await.is_err());
 }
 
-/// UX-ASK-2: work that went quiet is not worth a question, on either thing's
+/// UX-THING-3: work that went quiet is not worth a question, on either thing's
 /// page. A new conversation in it brings the offer back.
 #[tokio::test]
-async fn ux_ask_2_a_merge_is_offered_only_while_both_things_are_in_use() {
+async fn ux_thing_3_a_merge_is_offered_only_while_both_things_are_in_use() {
     let (db, _dir) = test_db().await;
     let now = chrono::Utc::now().timestamp();
     let mut open = Vec::new();
@@ -202,7 +202,9 @@ async fn ux_ask_2_a_merge_is_offered_only_while_both_things_are_in_use() {
                 .lock()
                 .await
                 .execute(
-                    "UPDATE conversation_labels SET last_at = ?1 WHERE external_id = 'c0'",
+                    "UPDATE agent_sessions SET last_write_at = ?1
+                      WHERE id = (SELECT session_id FROM conversation_labels
+                                   WHERE external_id = 'c0')",
                     libsql::params![at],
                 )
                 .await
