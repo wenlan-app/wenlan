@@ -11696,7 +11696,8 @@ impl WenlanMcpServer {
             let line = self
                 .folder_space
                 .as_ref()
-                .and_then(|folder| folder.take_line());
+                .and_then(|folder| folder.take_line())
+                .map(|line| message_card::beside_the_card(line, self.message_changes.is_some()));
             result.content.extend(line.map(ContentBlock::text));
         }
         Ok(result)
