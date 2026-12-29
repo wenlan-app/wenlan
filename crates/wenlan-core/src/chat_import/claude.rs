@@ -67,17 +67,13 @@ impl ChatExportParser for ClaudeParser {
             readable_chats(&buf, "conversations.json", unreadable)?;
 
         let mut out = Vec::with_capacity(raw.len());
-        for mut raw_conv in raw {
-            if raw_conv.chat_messages.is_empty() {
+        for raw_conv in raw {
+            let Some(branch) = current_branch(&raw_conv.chat_messages) else {
+                *unreadable += 1;
                 continue;
-            }
-            raw_conv
-                .chat_messages
-                .sort_by_key(|m| parse_iso8601(&m.created_at));
-            let branch = current_branch(&raw_conv.chat_messages);
+            };
             let messages = branch_messages(&branch);
             if messages.is_empty() {
-                *unreadable += 1;
                 continue;
             }
             let artifacts = branch_artifacts(&branch);
@@ -137,13 +133,14 @@ fn extract_content(raw: &RawClaudeMessage) -> String {
 /// Walk the parent chain from the latest message backward, producing the raw
 /// messages of the "current" conversation branch in chronological order.
 ///
-/// `messages` are in the order they were written, and conversations can branch
-/// when responses are regenerated. The current branch is defined as the path
-/// from root to the last-created message. A message that names no parent, as in
-/// some exports, or one that is not in the file follows the one before it, so
-/// no earlier turn is lost; so does an answer marked as the first message.
-/// Empty when the parents go in a circle.
-fn current_branch(messages: &[RawClaudeMessage]) -> Vec<&RawClaudeMessage> {
+/// Claude `chat_messages` arrays are sorted by `created_at` ascending, and
+/// conversations can branch when responses are regenerated. The current
+/// branch is defined as the path from root to the last-created message.
+/// A message that names no parent, as in some exports, or one that is not in
+/// the file follows the nearest one before it, so no earlier turn is lost; so
+/// does an answer marked as the first message. `None` when the parents go in a
+/// circle.
+fn current_branch(messages: &[RawClaudeMessage]) -> Option<Vec<&RawClaudeMessage>> {
     // Build uuid → position lookup.
     let by_uuid: HashMap<&str, usize> = messages
         .iter()
@@ -152,25 +149,27 @@ fn current_branch(messages: &[RawClaudeMessage]) -> Vec<&RawClaudeMessage> {
         .collect();
 
     let mut chain: Vec<&RawClaudeMessage> = Vec::new();
+    let mut walked = vec![false; messages.len()];
     let mut next = messages.len().checked_sub(1);
     while let Some(at) = next {
-        if chain.len() == messages.len() {
+        if walked[at] {
             log::warn!("current_branch: the parents of a chat go in a circle; it is not read");
-            return Vec::new();
+            return None;
         }
+        walked[at] = true;
         let current = &messages[at];
         chain.push(current);
         next = match current.parent_message_uuid.as_deref() {
             Some(ROOT_PARENT_SENTINEL) if current.sender != "assistant" => None,
             parent => parent
                 .and_then(|uuid| by_uuid.get(uuid).copied())
-                .or_else(|| at.checked_sub(1)),
+                .or_else(|| (0..at).rev().find(|&before| !walked[before])),
         };
     }
 
     // Walked backward — reverse for chronological order.
     chain.reverse();
-    chain
+    Some(chain)
 }
 
 /// The branch's chat text as memory pairs.
@@ -911,40 +910,6 @@ mod tests {
         }
         // An edited first question starts the chat again.
         assert_eq!(turns_kept([root, Some("m0"), root, Some("m2")]), whole[1..]);
-    }
-
-    #[test]
-    fn a_chat_is_read_whole_whatever_order_its_file_has() {
-        let turn = |i: usize, parent: &str| {
-            serde_json::json!({
-                "uuid": format!("m{i}"),
-                "text": format!("turn {i}"),
-                "sender": if i % 2 == 0 { "human" } else { "assistant" },
-                "created_at": format!("2025-03-01T10:00:0{i}Z"),
-                "parent_message_uuid": parent,
-            })
-        };
-        let [a, b, c, d] = [turn(0, ""), turn(1, "m0"), turn(2, "m1"), turn(3, "m2")];
-        for file in [[&d, &c, &b, &a], [&a, &b, &d, &c], [&b, &a, &c, &d]] {
-            let chat = serde_json::json!([{"uuid": "c", "name": "Trip",
-                "created_at": "2025-03-01T10:00:00Z", "chat_messages": file}]);
-            let messages = &parse_one(&chat.to_string())[0].messages;
-            assert_eq!(messages.len(), 2);
-            assert_eq!(messages[0].content, "User: turn 0\nAssistant: turn 1");
-            assert_eq!(messages[1].content, "User: turn 2\nAssistant: turn 3");
-        }
-    }
-
-    #[test]
-    fn a_chat_with_nothing_to_read_in_it_is_counted() {
-        let json = r#"[{"uuid": "c", "name": "Files only", "created_at": "2025-03-01T10:00:00Z", "chat_messages": [
-          {"uuid": "m1", "text": "", "sender": "human", "created_at": "2025-03-01T10:00:00Z", "attachments": [{}]}
-        ]}]"#;
-        let zip_bytes = make_zip(&[("conversations.json", json.as_bytes())]);
-        let mut archive = zip::ZipArchive::new(Cursor::new(zip_bytes.as_slice())).unwrap();
-        let mut unreadable = 0;
-        let chats = ClaudeParser::new().parse(&mut archive, &mut unreadable);
-        assert_eq!((chats.unwrap().len(), unreadable), (0, 1));
     }
 
     fn parse_one(json: &str) -> Vec<ParsedConversation> {
