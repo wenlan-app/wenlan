@@ -1094,8 +1094,9 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   opening the whole conversation at that line. When no line says the same
   thing, it says so instead of guessing. Finding the lines is not checking
   them, so they never look verified. A chat Wenlan can't read itself
-  (ChatGPT or Claude on the web) shows the lines the AI tool sent when it
-  saved, at most three; they open nothing further.
+  (ChatGPT or Claude on the web) sends no lines (UX-CLOUD-8); a memory saved
+  from one before that still shows the ones it came with, which open nothing
+  further.
   原文：「可以。3.」（2026-11-06 15:47 PT，回覆：文澜寫出一句「我們決定一次發 0.21」，你點一下，就能看到原對話裡哪幾句這樣說過）；「都可以」（2026-11-09 12:46 PT，回覆：AI 在聊天中途存筆記時，也把那段對話原文存下來，點那句話就看得到）
 - **UX-WHO-7** `shipped` An AI tool's delete never destroys: a page is
   archived with its history and a memory is forgotten; both can be restored,
@@ -6106,8 +6107,10 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
 
 - **UX-CLOUD-8** `shipped` An AI app on the web never sends the person's exact
   words to Wenlan: saving a memory, a fact about them or a page asks only for the
-  thing itself, and words an app sends anyway are dropped. So a memory saved
-  there has no line from the chat to show. AI tools on the person's own computer
+  thing itself. Words sent anyway with a memory or a fact are dropped; a page
+  write that quotes the person is refused. So a memory saved there has no line
+  from the chat to show, and a preference saved there counts as the AI tool's
+  wording, not the person's, when Wenlan weighs it as a rule (UX-SKILL-51). AI tools on the person's own computer
   still pass the words, which stay there. Claude's directory refuses a plugin
   whose tools ask for them (2026-12-29). Proposed by the agents, not yet confirmed
   by Qi-Xuan. Tests `ux_cloud_8_no_web_tool_asks_for_the_persons_exact_words` and

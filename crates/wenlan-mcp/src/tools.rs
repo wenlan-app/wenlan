@@ -14052,7 +14052,7 @@ mod tests {
         };
         let local = local.visible_tools();
         assert!(of(&local, "capture").contains("\"said\""));
-        assert!(of(&local, "about_you").contains("\"said\""));
+        assert!(of(&local, "about_you").contains(r#""required":["fact","said"]"#));
         for transport in [TransportMode::Stdio, TransportMode::Http] {
             for tool in visible_web_write_tools(transport) {
                 let text = serde_json::to_string(&tool).unwrap();

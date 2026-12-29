@@ -15,8 +15,7 @@ pub const KNOWLEDGE_TOO_BROAD: &str =
 pub const SUPERSEDES_UNKNOWN: &str = "No memory has the id given in supersedes, so nothing was saved. Find the right id with recall, or leave supersedes out to save this as a new memory.";
 /// A saved decision asked to take the place of one that no longer stands.
 pub const CANNOT_REPLACE: &str = "The decision is already saved, but it was not linked: the memory given in supersedes was forgotten, replaced or not accepted yet, or the saved copy is not a decision that can replace it. Use recall to find what stands now, and save again with that id only if the new decision replaces it.";
-/// A save the person did not ask for (UX-WHO-12) that is not a decision, or
-/// carries none of their own words.
+/// A save the person did not ask for (UX-WHO-12) that is not a decision.
 pub const UNASKED_NEEDS_A_DECISION: &str = "Only a decision the user settled can be saved without being asked. Pass memory_type \"decision\". Nothing was saved.";
 /// A save the person did not ask for, into a Space other people read, or in
 /// place of a memory there.

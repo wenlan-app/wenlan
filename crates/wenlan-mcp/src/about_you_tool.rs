@@ -27,11 +27,13 @@ pub struct AboutYouParams {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+// `said` is optional only for a web app, which is not offered it.
+#[schemars(extend("required" = ["fact", "said"]))]
 pub struct AboutYouFactParam {
     /// One short sentence in the person's language, like "New to code": what
     /// is true now, not what it was before.
     pub fact: String,
-    /// The person's own words it comes from, quoted exactly. Required.
+    /// The person's own words it comes from, quoted exactly.
     #[serde(default)]
     pub said: String,
     /// The line on the page this fact makes out of date, as it stands there.
