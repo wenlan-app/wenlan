@@ -16,6 +16,9 @@ const COPY = {
     approved: 'Allowed. Taking you back to {name}...',
     denied: 'You declined this in Wenlan.',
     expired: 'This request expired. Start connecting again from {name}.',
+    getApp: "Don't have Wenlan yet?",
+    getAppBody: "It's a free app for your computer, where your library lives. Install it and open it, then connect again from {name}.",
+    getAppLink: 'Get the free app',
     fallback: "Wenlan didn't open?",
     fallbackBody: 'In Wenlan, open Settings, then Web access, choose "Have a code?" and enter:',
     touchBody: 'Open Wenlan on your computer. In Settings, then Web access, choose "Have a code?" and enter:',
@@ -50,6 +53,9 @@ const COPY = {
     approved: '已允許，正在返回 {name}…',
     denied: '你已在 Wenlan 中拒絕這個請求。',
     expired: '這個請求已過期，請從 {name} 重新開始連接。',
+    getApp: '還沒有 Wenlan？',
+    getAppBody: 'Wenlan 是免費的電腦應用程式，你的資料庫就存在那裡。安裝並開啟後，再從 {name} 重新連接。',
+    getAppLink: '取得免費應用程式',
     fallback: 'Wenlan 沒有開啟？',
     fallbackBody: '在 Wenlan 中開啟「設定」的「網頁存取」，選擇「有代碼嗎？」，然後輸入：',
     touchBody: '在電腦上開啟 Wenlan，到「設定」的「網頁存取」，選擇「有代碼嗎？」，然後輸入：',
@@ -84,6 +90,9 @@ const COPY = {
     approved: '已允许，正在返回 {name}…',
     denied: '你已在 Wenlan 中拒绝这个请求。',
     expired: '这个请求已过期，请从 {name} 重新开始连接。',
+    getApp: '还没有 Wenlan？',
+    getAppBody: 'Wenlan 是免费的电脑应用，你的资料库就存在那里。安装并打开后，再从 {name} 重新连接。',
+    getAppLink: '获取免费应用',
     fallback: 'Wenlan 没有打开？',
     fallbackBody: '在 Wenlan 中打开“设置”的“网页访问”，选择“有代码吗？”，然后输入：',
     touchBody: '在电脑上打开 Wenlan，到“设置”的“网页访问”，选择“有代码吗？”，然后输入：',
@@ -186,6 +195,7 @@ ${view.knownClient === true ? '' : `<p class="warning" role="note">${t('unknown'
 <p class="status" data-state="${state}" role="status" aria-live="polite"><span class="status-dot" aria-hidden="true"></span><span id="pairing-status">${t(statusKey, { name })}</span></p>
 <section class="pairing-step"${pending ? '' : ' hidden'}>
 <div class="open-app"><a id="open-in-wenlan" class="button primary" href="wenlan://pair?code=${htmlEscape(view.pairingId)}">${t('allow')}</a><p class="hint">${t('allowHint')}</p></div>
+<div class="get-app"><h2>${t('getApp')}</h2><p>${t('getAppBody', { name })}</p><p><a id="get-app" href="https://wenlan.app" target="_blank" rel="noreferrer">${t('getAppLink')}</a></p></div>
 ${code ? `<div class="fallback"><h2 class="desktop-only">${t('fallback')}</h2>
 <p><span class="desktop-only">${t('fallbackBody')}</span><span class="touch-only">${t('touchBody')}</span></p>
 <p class="user-code"><span class="visually-hidden">${t('codeLabel')}: </span><output id="user-code">${htmlEscape(code)}</output></p></div>` : ''}

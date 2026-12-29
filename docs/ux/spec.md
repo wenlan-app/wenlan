@@ -724,6 +724,21 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `UX-HAND-12: a page only an AI tool can update says so, and is not called failed`,
   `a_page_with_a_forgotten_source_stays_as_it_is_and_marked` and
   `grow_page_keeps_every_byte_the_page_had`.
+- **UX-HAND-14** `shipped` One read is enough for an AI tool to begin. Reading
+  the person's shared rules also gives the names of the rules read only when
+  they fit, the names of the skills, and the current work: the last session and
+  the newest open items of this Space, or the Space names when none is set.
+  Each comes with a line on when to use it, shorter or left out when there are
+  very many; the text stays one read away by
+  name, and the lists stay short enough to show. When a part cannot be read,
+  the rules still come and say how to read that part. The rule text was written
+  by AI. Owner words: "Yes, all
+  three" (2026-12-27, on the sketch "one read for agents").
+  Tests `ux_hand_14_one_read_brings_rules_skills_and_current_work`,
+  `ux_hand_14_the_rules_come_even_when_nothing_else_does`,
+  `ux_hand_14_with_no_brief_the_space_or_the_space_names_come`,
+  `ux_hand_14_the_owners_web_app_gets_the_built_in_skill_too` and
+  `ux_hand_14_every_skill_is_named_within_the_budget`.
 
 ## Home
 
@@ -857,7 +872,15 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   not go through, a notice stays in view above the text, says why, and saving
   is tried again; it goes away once the text is saved. When the page changed
   elsewhere, "Save mine" keeps your text and the other version stays in the
-  page's history. Tests: `pageAutosave.test.ts`, `PageDetail.test.tsx`.
+  page's history. When you and an AI tool changed different paragraphs, both
+  changes stay without a question; the same paragraph still asks (proposed by
+  an agent, 2026-12-29, not yet settled by the maintainer). Tests: `pageAutosave.test.ts`, `PageDetail.test.tsx`.
+- **UX-SAVE-3** `shipped` When a name typed in a page's title field is
+  refused, it says why and keeps the cursor there, with what you typed;
+  Escape puts the old name back. A name changed in the page's own first
+  heading is refused with a message on the page. Proposed by an agent
+  (2026-12-29), not yet settled by the maintainer. Test
+  `UX-SAVE-3 keeps the caret in the title after a refused rename, so Escape only cancels it`.
 - **UX-VIEW-3** `shipped` The first screen is only for people; the details for
   AI are one collapsed section.
   原文：第一屏只有給人看的，給 AI 的細節是一個收起來的展開。
@@ -4850,8 +4873,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   is never listed. Only text files of at most 64 KiB that cannot run are
   returned; a script is listed by name only. Reading changes nothing. A
   teammate's AI tool, a web connection limited to one Space and the query-only
-  connection never see or reach them. The web app is told to look at the list
-  before a task and read the skill that fits.
+  connection never see or reach them. The web app is told to read the skill that
+  fits before a task; its first read names them all (UX-HAND-14).
   Tests `ux_skill_35_the_owners_web_ai_app_lists_and_reads_held_skills`,
   `ux_skill_35_other_remote_connections_never_read_held_skills`,
   `read_skill_is_listed_over_local_stdio_in_standard_daily_and_plugin`,
@@ -6018,6 +6041,12 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
   `ux_cloud_5_connect_or_ask_then_it_just_works`.
   原文：「if you ask users to do this, to pay something, imagine like I'm pissed off to do that. You should think about the user experiences.」（2026-12-29; the agents read "pay" as "paste"）
   「Yes, something like, I don't know, when I set things up through the connectors, or, or some places that when I told them they could have done it … easy accessible and easy to use, and don't need to worry too much about it. It just worked. That's ideal UX.」（2026-12-29）
+- **UX-CLOUD-6** `shipped` A person who starts from the AI tool may not have
+  Wenlan yet: a directory lists it, they press Connect, and the sign-in page is
+  the first thing of ours they see. That page says Wenlan is a free app, links to
+  it, and says to connect again from the same tool afterwards. Proposed by the
+  agents, not yet confirmed by Qi-Xuan.
+  Test: `relay/tests/pairing-page.test.ts` ("UX-CLOUD-6").
 
 ## Your library from anywhere
 
