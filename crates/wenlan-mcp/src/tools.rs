@@ -7840,8 +7840,9 @@ impl WenlanMcpServer {
                     serde_json::json!({
                         "files": files,
                         "note": "Original files this page's cards name. Tell the user before \
-                                 using one of them; settle it with page_files, or `wenlan pages files` in a \
-                                 terminal.",
+                                 using one of them. page_files settles one that changed or moved \
+                                 (`wenlan pages files` in a terminal); one dropped on another page is \
+                                 settled by changing the card here.",
                     }),
                 );
             }
@@ -19002,7 +19003,10 @@ mod tests {
                 serde_json::json!({ "files": [
                     {"card": "Water glints", "path": "/footage/glints.mp4", "kind": "video", "state": "missing"},
                     {"card": "Gorge", "path": "/footage/gorge", "kind": "folder", "state": "ok"},
-                    {"card": "Hall", "path": "/footage/hall.png", "kind": "image", "state": "stopped"}
+                    {"card": "Hall", "path": "/footage/hall.png", "kind": "image", "state": "stopped"},
+                    {"card": "Mist", "path": "/footage/mist.mp4", "kind": "video", "state": "ok",
+                     "dropped": {"reason": "too dark", "picked": "Dawn", "on": {
+                         "page_id": "page_f", "title": "Film", "card": "Mist"}}}
                 ]}),
             ),
         ] {
@@ -19033,9 +19037,11 @@ mod tests {
             .structured_content
             .unwrap();
         let files = read["files_to_check"]["files"].as_array().unwrap();
-        assert_eq!(files.len(), 1, "{files:?}");
+        assert_eq!(files.len(), 2, "{files:?}");
         assert_eq!(files[0]["card"], "Water glints");
         assert_eq!(files[0]["problem"], "the file is not where it was");
+        let dropped = "dropped on \"Film\" for \"Dawn\": too dark";
+        assert_eq!(files[1]["problem"], dropped);
 
         let mut params = write_params(None);
         params.content = "> [!material] Water glints\n> `/footage/glints.mp4`".into();
@@ -19046,6 +19052,8 @@ mod tests {
             ),
             "{written}"
         );
+        let dropped = format!("\nwarning: Mist: {dropped} (/footage/mist.mp4)");
+        assert!(written.contains(&dropped), "{written}");
         assert!(!written.contains("Gorge") && !written.contains("Hall"));
     }
 

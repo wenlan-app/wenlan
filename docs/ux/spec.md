@@ -2354,7 +2354,7 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   A person links nothing by hand. A folder is not used by a page that only uses
   a file with a card of its own.
 - **UX-MATERIAL-6** `shipped` A card line `Dropped: why`, or `Dropped for
-  <picked card>: why`, fades that card. Any other page that still uses the file
+  <picked card on the same page>: why`, fades that card. Any other page that still uses the file
   says it was dropped and why, with one button to the one picked.
 - **UX-MATERIAL-7** `shipped` A card for several files shows each one's name. A
   press on the name of a picture, video or sound shows or plays that one in the

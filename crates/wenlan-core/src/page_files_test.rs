@@ -333,6 +333,7 @@ fn a_dropped_line_gives_the_reason_and_the_card_picked_instead() {
             "the tail is cut off",
         ),
         ("**Dropped:** too dark: twice", None, "too dark: twice"),
+        ("### Notes\n> Dropped: old", None, "old"),
         ("Dropped", None, ""),
         ("Dropped for a card that is not here: old", None, "old"),
         ("弃用，改用Hall：尾巴被切掉", hall(), "尾巴被切掉"),

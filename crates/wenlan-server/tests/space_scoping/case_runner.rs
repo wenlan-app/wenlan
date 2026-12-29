@@ -486,7 +486,8 @@ pub fn assert_wave_4_knowledge_catalog_contract() {
     // The person's own order of the sidebar adds one more Global route.
     // Undo of an AI tool's own rule or skill change adds one more Global route.
     // The About you page read, change and undo add three more.
-    assert_eq!(rows.len(), 250);
+    // A page's originals, with the other pages that use them, add one scoped reader.
+    assert_eq!(rows.len(), 251);
     assert_eq!(
         rows.iter()
             .filter(|row| row.scope_binding == ScopeBinding::Global)
@@ -497,7 +498,7 @@ pub fn assert_wave_4_knowledge_catalog_contract() {
         rows.iter()
             .filter(|row| row.scope_binding != ScopeBinding::Global)
             .count(),
-        134
+        135
     );
     assert_eq!(
         rows.iter()

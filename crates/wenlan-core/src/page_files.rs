@@ -208,7 +208,9 @@ pub fn named_files(content: &str) -> Vec<NamedFile> {
                 }
             }
             Event::Text(text) if card.is_some() => line.push_str(&text),
-            Event::SoftBreak | Event::HardBreak | Event::End(TagEnd::Paragraph | TagEnd::Item) => {
+            Event::SoftBreak
+            | Event::HardBreak
+            | Event::End(TagEnd::Paragraph | TagEnd::Item | TagEnd::Heading(_)) => {
                 first_line = false;
                 dropped = dropped.or_else(|| dropped_line(&line));
                 line.clear();
