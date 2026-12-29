@@ -34,9 +34,12 @@ pub const UPDATED_CARD_TOOL_NAMES: &[&str] = &[
     crate::plan_answer::ASK_TOOL_NAME,
 ];
 
-/// Tools only the card calls, never the model: the card's own button.
+/// Tools only the card calls, never the model: the card's own button and link.
 /// Listed with `ui.visibility: ["app"]` and no card of their own.
-pub const APP_ONLY_TOOL_NAMES: &[&str] = &[crate::plan_answer::CARD_ANSWER_TOOL_NAME];
+pub const APP_ONLY_TOOL_NAMES: &[&str] = &[
+    crate::plan_answer::CARD_ANSWER_TOOL_NAME,
+    crate::card_click::CARD_CLICK_TOOL_NAME,
+];
 
 /// What a write tool learned about its own change, noted from inside its
 /// impl where the typed daemon response is at hand, so the card never

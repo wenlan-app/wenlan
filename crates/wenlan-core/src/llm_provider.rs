@@ -147,11 +147,14 @@ pub trait LlmProvider: Send + Sync {
     fn is_available(&self) -> bool;
     fn name(&self) -> &str;
     fn backend(&self) -> LlmBackend;
-    /// Whether this model may change single sentences of the person's pages
-    /// that a decision contradicts ([`crate::contradiction_fix`]). Only one
-    /// that was seen to tell those apart from the rest: on real pages the
-    /// on-device model named mostly sentences nothing contradicted. So no,
-    /// unless a provider says otherwise.
+    /// Whether this model may change the person's pages by itself: correct the
+    /// sentences a decision contradicts ([`crate::contradiction_fix`]), and
+    /// put a memory on a page or add what it says ([`crate::page_catch_up`]).
+    /// Only one that was seen to judge that. On real pages the on-device model
+    /// named mostly sentences nothing contradicted, and it could not tell the
+    /// memories that belong on a page from the rest. So no, unless a provider
+    /// says otherwise: such a model writes new pages, and one that is outdated
+    /// waits for the person's AI tool.
     fn corrects_sentences(&self) -> bool {
         false
     }
@@ -1734,6 +1737,7 @@ impl LlmProvider for ClaudeCliProvider {
 pub struct MockProvider {
     response: Option<String>,
     backend: LlmBackend,
+    corrects: bool,
 }
 
 #[cfg(test)]
@@ -1742,13 +1746,20 @@ impl MockProvider {
         Self {
             response: Some(response.to_string()),
             backend: LlmBackend::OnDevice,
+            corrects: false,
         }
     }
     pub fn unavailable() -> Self {
         Self {
             response: None,
             backend: LlmBackend::OnDevice,
+            corrects: false,
         }
+    }
+    /// A model that may change a page that exists, as Claude may.
+    pub fn that_corrects(mut self) -> Self {
+        self.corrects = true;
+        self
     }
     pub fn with_backend(mut self, backend: LlmBackend) -> Self {
         self.backend = backend;
@@ -1773,6 +1784,10 @@ impl LlmProvider for MockProvider {
         self.backend
     }
 
+    fn corrects_sentences(&self) -> bool {
+        self.corrects
+    }
+
     fn kind(&self) -> &'static str {
         "mock"
     }
@@ -1790,6 +1805,7 @@ impl LlmProvider for MockProvider {
 pub struct SequencedMockProvider {
     responses: Vec<String>,
     cursor: std::sync::atomic::AtomicUsize,
+    corrects: bool,
 }
 
 #[cfg(test)]
@@ -1798,7 +1814,14 @@ impl SequencedMockProvider {
         Self {
             responses: responses.into_iter().map(|s| s.to_string()).collect(),
             cursor: std::sync::atomic::AtomicUsize::new(0),
+            corrects: false,
         }
+    }
+
+    /// A model that may change a page that exists, as Claude may.
+    pub fn that_corrects(mut self) -> Self {
+        self.corrects = true;
+        self
     }
 
     /// Total number of `generate` calls served so far.
@@ -1825,6 +1848,9 @@ impl LlmProvider for SequencedMockProvider {
     }
     fn name(&self) -> &str {
         "sequenced-mock"
+    }
+    fn corrects_sentences(&self) -> bool {
+        self.corrects
     }
     fn backend(&self) -> LlmBackend {
         LlmBackend::OnDevice

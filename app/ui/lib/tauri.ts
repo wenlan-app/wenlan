@@ -4420,12 +4420,14 @@ export interface PageRedistillResponse {
    */
   gated?: boolean;
   revision_card_id?: string | null;
+  /** Suggestions filed beside the person's own sentences. */
+  suggested?: number;
   /** The note already says what its sources say; nothing was staged. */
   unchanged?: boolean;
   hint?: string | null;
   /**
-   * Present when `updated === false` because the daemon discarded the rebuild
-   * (today: the citation verification gate) rather than finding nothing to do.
+   * Why the page is still outdated, or why the daemon discarded a rebuild,
+   * rather than finding nothing to do.
    */
   reason?: string | null;
 }
