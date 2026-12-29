@@ -2086,7 +2086,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   that is the main way in. Reading a tool's own notes catches what it missed,
   and judges each fact in them on its own, not a whole file at once. A line
   that looks like a secret is dropped on the computer and never sent to a
-  model.
+  model. A report of
+  work done is kept only when it holds a fact of the person's, and not when it
+  holds other people's private details (Proposed by the agents, not yet
+  confirmed by Qi-Xuan).
   原文：brief v3「Main way in (Astra)」（2026-12-10）。
 - **UX-MEM-5** `planned` When two tools say the same thing, Wenlan keeps one
   memory with both as sources. A fact a tool got from Wenlan and saved back
