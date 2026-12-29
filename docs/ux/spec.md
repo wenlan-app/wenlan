@@ -475,6 +475,16 @@ When built, these replace parts of UX-WHO-2, UX-WHO-3, UX-HAND-7, UX-HAND-9, UX-
 UX-SKILL-36, UX-SKILL-43 (a new version's text now counts too), UX-SKILL-45 and
 UX-SKILL-50. The PR that builds a part changes that rule.
 
+Built so far for UX-ASK-8: Wenlan's background corrects one sentence at a time
+or adds a passage (UX-HAND-7, UX-HAND-12). An AI tool that brings a page up to
+date with Steep is refused when its text leaves out a sentence and says nothing
+in its place, and told which one. What only a removed source or deleted code
+said may go, a page made from files alone follows them whole, and a sentence
+moved to another place counts as kept. Rewording one the news does not mention
+is asked not to happen, not stopped. Tests
+`ux_ask_8_an_update_may_not_leave_out_a_sentence` and
+`ux_ask_8_only_what_a_gone_source_said_may_go_with_it`.
+
 原文：Qi-Xuan 2026-12-29（"most of the stuff just get updated, even the things I saved. But
 the hard part is, how do we know what worth the attention to review"；"Usually my saying
 weighted more, but open to the clear facts or sources..."；chose "Yes, build it" on
