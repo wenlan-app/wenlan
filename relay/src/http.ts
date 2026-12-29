@@ -6,8 +6,8 @@ import { authorizeFailureDocument, htmlEscape, negotiateLocale, pairingDocument,
 import { AuthorityCapacityError } from './bounded-store.ts';
 import { validSecret } from './secrets.ts';
 import { listDeviceGrants, revokeDeviceGrant, validGrantId } from './grants.ts';
-import { authorizationRead } from './proxy.ts';
-import { approveSamplePairing, parseSampleAccount, type SampleAccount } from './sample-account.ts';
+import { authorizationRead, WHOLE_LIBRARY_SPACE } from './proxy.ts';
+import { approveSamplePairing, parseSampleAccount, sampleAccess, type SampleAccount } from './sample-account.ts';
 import { prepareReverseDevice } from './reverse-devices.ts';
 export { pairingCSS } from './pairing-style.ts';
 export { pairingJS } from './pairing-script.ts';
@@ -143,13 +143,14 @@ function pairingPage(view: Parameters<typeof pairingDocument>[0], locale: PageLo
 }
 
 function samplePage(clientId: string, account: SampleAccount): Response {
+  const writes = sampleAccess(account) === 'write';
   return authorizationPage(`<h2>Sample library</h2>
 <dl><dt>Client</dt><dd>${htmlEscape(clientId)}</dd><dt>Space</dt><dd>${htmlEscape(spaceLabel('en', account.space))}</dd>
-<dt>Permission</dt><dd>Read Briefs, search knowledge and inspect supporting sources.</dd></dl>
-<form id="sample-login" action="/pairing/sample" method="post" data-client-id="${htmlEscape(clientId)}" data-resource="${htmlEscape(account.resource)}" data-space="${htmlEscape(account.space)}">
+<dt>Permission</dt><dd>${writes ? 'Search and read the sample library, and save, change and delete things in it.' : 'Read Briefs, search knowledge and inspect supporting sources.'}</dd></dl>
+<form id="sample-login" action="/pairing/sample" method="post" data-client-id="${htmlEscape(clientId)}" data-resource="${htmlEscape(account.resource)}" data-space="${htmlEscape(account.space)}" data-access="${sampleAccess(account)}">
 <label for="sample-username">Username</label><input id="sample-username" name="username" autocomplete="username" maxlength="64" required>
 <label for="sample-password">Password</label><input id="sample-password" name="password" type="password" autocomplete="current-password" maxlength="64" required>
-<label class="consent"><input name="approved" type="checkbox" required><span>Allow access to this Space. Searches are recorded in its activity history.</span></label>
+<label class="consent"><input name="approved" type="checkbox" required><span>Allow access to ${account.space === WHOLE_LIBRARY_SPACE ? 'the whole sample library' : 'this Space'}. Searches are recorded in its activity history.</span></label>
 <button type="submit" class="primary">Sign in and authorize</button></form>
 <p id="notice" role="status" aria-live="polite"></p><a href="/pairing">Back to device pairing</a>`);
 }
@@ -212,14 +213,14 @@ export async function handlePublicRequest(
       sameOrigin(request, publicOrigin);
       const body = await jsonObject(request);
       if (!cookie) return failure(401, 'Sample account sign-in rejected');
-      const fields = ['username', 'password', 'clientId', 'resource', 'space'];
+      const fields = ['username', 'password', 'clientId', 'resource', 'space', 'access'];
       if (Object.keys(body).some(key => ![...fields, 'approved'].includes(key))
         || fields.some(key => typeof body[key] !== 'string' || (body[key] as string).length > 2048)) {
         return failure(401, 'Sample account sign-in rejected');
       }
       const approved = await approveSamplePairing(store, account, {
         username: body.username as string, password: body.password as string,
-        clientId: body.clientId as string, resource: body.resource as string, space: body.space as string,
+        clientId: body.clientId as string, resource: body.resource as string, space: body.space as string, access: body.access as string,
         approved: body.approved === true, pairingId: cookie.id, browserSecret: cookie.secret,
       });
       if (!approved) return failure(401, 'Sample account sign-in rejected');

@@ -999,7 +999,11 @@ It does not create or modify device/route records. Only a dedicated synthetic
 library may be provisioned; the code cannot establish whether arbitrary library
 content is genuinely synthetic. The account is pinned to its device credential
 hash, route generation, Space and exact HTTPS MCP resource, with a maximum
-30-day lifetime no longer than the device management credential. Passwords are
+30-day lifetime no longer than the device management credential. It grants search
+only unless the operator prepares it with `--write`; `access: "write"` in the
+binding is the only thing that turns writing on, the sign-in page says so, and the
+form must send back the access it showed. With Space `*` a write account reaches the
+whole library of that one dedicated synthetic device. Passwords are
 generated, not human-chosen; SHA-256 verification here is a high-entropy secret
 scheme, not a password-storage design for user-selected passwords.
 

@@ -9,7 +9,7 @@ test('sample login uses real OAuth issuance and normal grant enforcement without
     const a = await beginSampleAuthorization(f);
     const headers = { cookie: a.cookie, origin, 'sec-fetch-site': 'same-origin' };
     const login = { username: f.issued.account.username, password: f.issued.password, approved: true,
-      clientId: a.client.client_id, resource: `${origin}/mcp`, space: f.candidate.space };
+      clientId: a.client.client_id, resource: `${origin}/mcp`, space: f.candidate.space, access: 'query' };
     assert.equal((await f.request('/pairing/sample')).status, 401);
     const pairing = await f.request('/pairing', { headers: { cookie: a.cookie } });
     assert.match(await pairing.text(), /Connect a sample library/);
@@ -28,7 +28,7 @@ test('sample login uses real OAuth issuance and normal grant enforcement without
     assert.equal((await f.post('/pairing/sample', login, { ...headers, 'sec-fetch-site': 'cross-site' })).status, 403);
     let peer = 1;
     for (const invalid of [{ password: 'c'.repeat(64) }, { approved: false }, { clientId: 'wrong-client' },
-      { resource: 'https://other.example/mcp' }, { space: 'private' }, { deviceId: f.device.id },
+      { resource: 'https://other.example/mcp' }, { space: 'private' }, { access: 'write' }, { deviceId: f.device.id },
       { password: f.device.managementToken }]) {
       const response = await f.post('/pairing/sample', { ...login, ...invalid },
         { ...headers, 'cf-connecting-ip': `192.0.2.${peer++}` });
@@ -70,6 +70,29 @@ test('sample login uses real OAuth issuance and normal grant enforcement without
     assert.equal((await exchange()).status, 400, 'code cannot be replayed');
     const next = await beginSampleAuthorization(f);
     assert.equal((await f.post('/pairing/sample', { ...login, clientId: next.client.client_id }, { ...headers, cookie: next.cookie })).status, 401);
+  } finally { await f.runtime.dispose(); }
+});
+
+test('a write sample account says so and issues a write grant', { timeout: 30_000 }, async () => {
+  const f = await createSampleRuntime(account => JSON.stringify({ ...account, access: 'write' }));
+  try {
+    const a = await beginSampleAuthorization(f);
+    const html = await (await f.request('/pairing/sample', { headers: { cookie: a.cookie } })).text();
+    assert.match(html, /data-access="write"/);
+    assert.match(html, /save, change and delete things in it/);
+    const headers = { cookie: a.cookie, origin, 'sec-fetch-site': 'same-origin' };
+    const login = { username: f.issued.account.username, password: f.issued.password, approved: true,
+      clientId: a.client.client_id, resource: `${origin}/mcp`, space: f.candidate.space };
+    assert.equal((await f.post('/pairing/sample', login, headers)).status, 401, 'the shown access is required');
+    assert.equal((await f.post('/pairing/sample', { ...login, access: 'query' }, headers)).status, 401);
+    const completed = await f.post('/pairing/sample', { ...login, access: 'write' }, headers);
+    assert.equal(completed.status, 200);
+    const callback = new URL((await completed.json()).redirectTo);
+    const tokens = await (await f.request('/oauth/token', { method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'authorization_code', code: callback.searchParams.get('code'),
+        code_verifier: a.verifier, client_id: a.client.client_id, redirect_uri: a.redirectUri, resource: `${origin}/mcp` }).toString() })).json();
+    assert.equal(tokens.scope, 'wenlan:query wenlan:write');
   } finally { await f.runtime.dispose(); }
 });
 
