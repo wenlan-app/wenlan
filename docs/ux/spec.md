@@ -6644,7 +6644,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   short of memory. Keeping your computers the same (the library, shared Spaces)
   is not held back by heat or low memory: it copies changes, makes them
   findable and runs no language model, and such a computer would otherwise fall
-  behind for hours without a word.
+  behind for hours without a word. There it goes easy: it takes the library's
+  new pages for 10 seconds at a time, so a large first copy arrives in turns.
   Where a condition cannot be read (today: 2 and 4 on Windows and Linux, 3 on
   Windows and Linux) the others still apply, and the gap is
   named, never treated as fine.

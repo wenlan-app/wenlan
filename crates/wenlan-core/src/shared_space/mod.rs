@@ -123,6 +123,7 @@ pub mod version;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
 
 use serde::{Deserialize, Serialize};
@@ -1568,6 +1569,25 @@ struct SpaceRun {
     progress: std::sync::Mutex<Option<wenlan_types::shared_space::SharedSyncProgress>>,
 }
 
+/// Whether this computer is warm or short of memory now, as the daemon last
+/// saw it.
+static GO_EASY: AtomicBool = AtomicBool::new(false);
+/// How long such a computer takes the library's pages in one pass. The next
+/// pass comes 30 seconds later, so a first copy of a large library keeps it
+/// busy about a quarter of the time.
+const EASY_TURN: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Say whether a pass goes easy on this computer.
+pub fn go_easy(easy: bool) {
+    GO_EASY.store(easy, Ordering::Relaxed);
+}
+
+/// Whether a pass that spent `taking` on the pages it took leaves the rest to
+/// the next one.
+fn enough_for_now(easy: bool, taking: std::time::Duration) -> bool {
+    easy && taking >= EASY_TURN
+}
+
 /// Keeps a running pass's progress where its status reads it, and clears
 /// it when the pass ends, however it ends.
 struct Progress(Arc<SpaceRun>);
@@ -2950,6 +2970,7 @@ async fn pass(
     }
     let total = ids.len();
     let progress = Progress::start(settings_path, &key, total);
+    let mut taking = std::time::Duration::ZERO;
     for (done, id) in ids.into_iter().enumerate() {
         progress.set(done, total);
         if !team_host && ctx.deleted_pages.contains(id) && !rulesync_team::is_master_page(id) {
@@ -2966,7 +2987,8 @@ async fn pass(
         }
         let versions = read.pages.get(id).unwrap_or(&empty);
         let before = held.get(id).cloned();
-        let exported = counts.exported;
+        let (exported, applied) = (counts.exported, counts.applied);
+        let began = std::time::Instant::now();
         let now = match local.get(id) {
             Some(page) => {
                 ctx.sync_page(page, versions, before.as_ref(), &mut counts)
@@ -2998,6 +3020,13 @@ async fn pass(
         if unsaved && counts.exported != exported {
             save_held(db, &key, &held).await?;
             unsaved = false;
+        }
+        if ctx.library && counts.applied != applied {
+            taking += began.elapsed();
+            if enough_for_now(GO_EASY.load(Ordering::Relaxed), taking) {
+                counts.waiting += u32::try_from(total - done - 1).unwrap_or(u32::MAX);
+                break;
+            }
         }
     }
     if unsaved {
@@ -3471,6 +3500,7 @@ impl Pass<'_> {
             if still_typing(last.first(), base_at, now, self.edit_settle) {
                 // Written once the typing stops; the head waits too, so it
                 // is never taken over the edit.
+                counts.waiting += 1;
                 return Ok(None);
             }
         }

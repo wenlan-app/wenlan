@@ -1873,8 +1873,9 @@ pub fn spawn_scheduler(
             if let Some(note_limit) = obsidian_note_limit {
                 sync_obsidian_sources(&shared, &db, note_limit).await;
             }
+            wenlan_core::shared_space::go_easy(directory_scope.is_none());
             // The library, shared Spaces and pages: one pass of each with its shared
-            // folder. Heat and low memory only slow it down (see
+            // folder. Heat and low memory only slow it down (see `go_easy` and
             // `sharing_pass_due`). A Space whose pass the route is running is
             // skipped; a folder that is not there pauses it.
             if sharing_pass_due(
@@ -1907,9 +1908,7 @@ pub fn spawn_scheduler(
                                 &run.refused_proposals,
                             )
                         {
-                            tracing::warn!(
-                                "[rulesync] could not keep the refused shared edit waiting: {error:#}"
-                            );
+                            tracing::warn!("[rulesync] could not keep the refused shared edit waiting: {error:#}");
                         }
                     }
                 }
