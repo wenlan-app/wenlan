@@ -34,12 +34,12 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 
-async function renderEditor() {
+async function renderEditor(folderPath?: string) {
   const ref = createRef<PageDraftEditorHandle>();
   const onBack = vi.fn();
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <PageDraftEditor ref={ref} space={null} onBack={onBack} onOpenExisting={vi.fn()} onPublished={vi.fn()} />
+      <PageDraftEditor ref={ref} space={null} folderPath={folderPath} onBack={onBack} onOpenExisting={vi.fn()} onPublished={vi.fn()} />
     </QueryClientProvider>,
   );
   // The first CodeMirror mount in a cold worker can take over a second when
@@ -124,4 +124,10 @@ it("opens find with Ctrl/Cmd+F, and Escape closes it before it leaves the draft"
   // The next Escape leaves the (empty) draft.
   await act(async () => { pressKey(body, "Escape"); });
   await waitFor(() => expect(onBack).toHaveBeenCalledTimes(1));
+});
+
+it("says on a new rule that its text is what AI tools get", async () => {
+  await renderEditor("Rules");
+  expect(document.querySelector(".page-draft-content .cm-placeholder"))
+    .toHaveTextContent("Write each rule as a list item, like “- Use pnpm, not npm”. Your AI tools get each one.");
 });

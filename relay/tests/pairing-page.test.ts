@@ -29,7 +29,7 @@ test('every locale defines the same keys and none uses an em dash', () => {
     for (const key of ['docTitle', 'title', 'lead', 'allow', 'allowHint', 'waiting', 'approved', 'denied', 'expired',
       'fallback', 'fallbackBody', 'touchBody', 'sendsTo', 'unknown', 'fallbackName', 'codeLabel', 'space', 'wholeLibrary', 'continue',
       'cancel', 'cancelled', 'details', 'clientId', 'retry', 'error', 'noscript', 'sample', 'privacy', 'terms',
-      'failedTitle', 'failedBody', 'localHint'] as const) {
+      'failedTitle', 'failedBody', 'localHint', 'getApp', 'getAppBody', 'getAppLink'] as const) {
       const value = rawCopy(locale, key, { name: 'Claude', host: 'claude.ai' });
       assert(value && !value.includes('{'), `${locale}.${key}`);
       assert(!value.includes('—'), `${locale}.${key} has an em dash`);
@@ -72,6 +72,21 @@ test('the pending page leads with Allow in Wenlan and shows the short code as th
     const details = html.match(/<details class="client-details">[\s\S]*?<\/details>/)?.[0] ?? '';
     assert(details.includes(`<p class="local-hint">${copy(locale, 'localHint')}</p>`), `${locale}: the local-app hint sits inside Connection details`);
     assert.equal(html.split(copy(locale, 'localHint')).length, 2, `${locale}: the hint appears once`);
+  }
+});
+
+test('UX-CLOUD-6: a person without Wenlan is told where to get it', () => {
+  for (const locale of locales) {
+    const { html } = pairingDocument(pending, locale);
+    const block = html.match(/<div class="get-app">[\s\S]*?<\/div>/)?.[0] ?? '';
+    assert(block.includes(copy(locale, 'getApp')), locale);
+    assert(block.includes(copy(locale, 'getAppBody', { name: 'Claude' })), locale);
+    assert(block.includes('href="https://wenlan.app" target="_blank" rel="noreferrer"'), locale);
+    assert(html.indexOf('id="open-in-wenlan"') < html.indexOf('class="get-app"'), 'Allow stays first');
+    // It belongs to the waiting step, so it goes away once the person has answered.
+    const step = html.match(/<section class="pairing-step">[\s\S]*?<\/section>/)?.[0] ?? '';
+    assert(step.includes(block), locale);
+    assert(!pairingDocument(null, locale).html.includes('get-app'), locale);
   }
 });
 
