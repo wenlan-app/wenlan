@@ -20,6 +20,7 @@ pub use crate::kg::reweave::reweave_entity_links;
 
 // Internal re-imports for refinery code that still calls into the moved
 // distillation helpers (distill_one_cluster + refine_clusters_with_llm).
+use crate::contradiction_fix::SOURCE_REMOVED;
 use crate::synthesis::detect::detect_page_candidates;
 use crate::synthesis::distill::{
     automatic_refresh_exceeds_source_cap, distill_pages_scoped_gated,
@@ -1480,7 +1481,7 @@ pub(crate) async fn enqueue_changed_pages(db: &MemoryDB) -> Result<usize, Wenlan
 
     for page in &all_active {
         let changed = db.has_page_sources_changed(page).await.unwrap_or(false);
-        if !changed {
+        if !changed || page.stale_reason.as_deref() == Some(SOURCE_REMOVED) {
             continue;
         }
         db.set_page_stale(&page.id, "source_updated").await?;
@@ -1894,8 +1895,10 @@ pub async fn run_redistill_page_slice(
         return Ok(over_cap_redistill_report());
     }
     // One held back is brought up to date by sentence, above, never rewritten.
-    let changed =
-        page.refresh_blocked_reason.is_none() && db.has_page_sources_changed(page).await?;
+    // One that still says what a deleted source said waits for an AI tool.
+    let changed = page.refresh_blocked_reason.is_none()
+        && page.stale_reason.as_deref() != Some(SOURCE_REMOVED)
+        && db.has_page_sources_changed(page).await?;
     if !changed {
         persist_background_cursor(db, REDISTILL_SCAN_CURSOR_KEY, cursor.wrapping_add(1)).await?;
         return Ok(RedistillSliceReport {

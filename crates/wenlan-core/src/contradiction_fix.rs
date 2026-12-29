@@ -91,7 +91,10 @@ pub(crate) const HELD: &str = "some sentences are not checked yet";
 
 /// The same when only a model that may not change it is set up
 /// ([`LlmProvider::corrects_sentences`]).
-pub(crate) const WAITS_FOR_AI_TOOL: &str = "waits_for_ai_tool";
+pub const WAITS_FOR_AI_TOOL: &str = "waits_for_ai_tool";
+
+/// The mark of a page that still says what a deleted source said.
+pub const SOURCE_REMOVED: &str = "source_removed";
 
 /// What is still to be done on a page.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]

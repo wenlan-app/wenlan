@@ -12,12 +12,13 @@
 //!
 //! Two cases still go to [`refresh_page`]: a page written from files alone,
 //! which is their digest and follows them, and a locked page, where the result
-//! is only a card the person decides on.
+//! is only a card the person decides on. "Update from sources" follows the
+//! same rules ([`catch_up_now`]).
 
 use std::sync::Arc;
 
 use crate::contradiction_fix::{
-    changed_sources, check_again, settle_changed_page, HELD, WAITS_FOR_AI_TOOL,
+    changed_sources, check_again, settle_changed_page, HELD, SOURCE_REMOVED, WAITS_FOR_AI_TOOL,
 };
 use crate::db::MemoryDB;
 use crate::error::WenlanError;
@@ -157,6 +158,8 @@ pub(crate) async fn catch_up(
             return Ok(RefreshOutcome {
                 wrote: report.did_something(),
                 acknowledged: !report.did_something(),
+                gated: report.staged > 0,
+                suggested: report.proposed,
                 ..nothing()
             });
         }
@@ -185,6 +188,98 @@ pub(crate) async fn catch_up(
         discard_reason: Some(why.to_string()),
         ..nothing()
     })
+}
+
+/// How long one "Update from sources" goes on starting new turns: someone waits
+/// for it, and the app gives up after ten minutes.
+const WHEN_ASKED: std::time::Duration = std::time::Duration::from_secs(240);
+
+/// Most turns it takes, for a page no turn can finish.
+const TURNS_WHEN_ASKED: usize = 24;
+
+/// "Update from sources": the turns the background would take one by one, in
+/// one go. Asking does not let a model do more to the page than it may by
+/// itself. What is left stays marked, and the next press goes on from there.
+pub(crate) async fn catch_up_now(
+    db: &MemoryDB,
+    llm: &Arc<dyn LlmProvider>,
+    prompts: &PromptRegistry,
+    page_id: &str,
+    knowledge_path: Option<&std::path::Path>,
+) -> Result<RefreshOutcome, WenlanError> {
+    let missing = || WenlanError::Validation(format!("page '{page_id}' does not exist"));
+    let before = db.get_page(page_id).await?.ok_or_else(missing)?;
+    // Pages it follows, unlike memories, can only be read by writing it again.
+    // That is a card the person decides on, and never a job for a model that
+    // may not judge the page.
+    let as_a_card =
+        before.review_required || (llm.corrects_sentences() && db.page_has_basis(page_id).await?);
+    if before.status != "active" || as_a_card || only_files(db, &before).await? {
+        let reason = RefreshReason::UserForced;
+        return refresh_page(db, llm, prompts, page_id, reason, knowledge_path).await;
+    }
+    match before.stale_reason.as_deref() {
+        Some("source_updated") => {}
+        // Marked for something adding and correcting cannot settle.
+        Some(SOURCE_REMOVED) => return Ok(left(SOURCE_REMOVED)),
+        Some(_) => return Ok(left(HELD)),
+        None if db.has_page_sources_changed(&before).await? => {
+            db.set_page_stale(page_id, "source_updated").await?;
+        }
+        None => {
+            return Ok(RefreshOutcome {
+                acknowledged: true,
+                ..RefreshOutcome::default()
+            })
+        }
+    }
+
+    let started = std::time::Instant::now();
+    let mut all = RefreshOutcome::default();
+    for _ in 0..TURNS_WHEN_ASKED {
+        let Some(_hold) = crate::steep::hold_for_automatic(db, page_id) else {
+            if all.wrote {
+                break;
+            }
+            return Err(WenlanError::Conflict(
+                "Wenlan or an AI tool is updating this page right now. Try again in a few minutes."
+                    .into(),
+            ));
+        };
+        let turn = match catch_up(db, llm, prompts, page_id, knowledge_path).await {
+            Ok(turn) => turn,
+            // What landed before it stays, and is what the person is told.
+            Err(error) if all.wrote => {
+                log::warn!("[catch-up] page {page_id} is only updated in part: {error}");
+                break;
+            }
+            Err(error) => return Err(error),
+        };
+        all.wrote |= turn.wrote;
+        all.gated |= turn.gated;
+        all.suggested += turn.suggested;
+        if !(turn.wrote || turn.reading) || started.elapsed() > WHEN_ASKED {
+            break;
+        }
+    }
+    // A turn also counts as one when it only filed a suggestion or only
+    // checked, so what the person is told is read off the page.
+    let after = db.get_page(page_id).await?.ok_or_else(missing)?;
+    all.wrote = after.content != before.content;
+    if after.stale_reason.is_some() {
+        all.discard_reason =
+            left(after.refresh_blocked_reason.as_deref().unwrap_or(HELD)).discard_reason;
+    } else {
+        all.acknowledged = !all.wrote && !all.gated && all.suggested == 0;
+    }
+    Ok(all)
+}
+
+fn left(why: &str) -> RefreshOutcome {
+    RefreshOutcome {
+        discard_reason: Some(why.to_string()),
+        ..RefreshOutcome::default()
+    }
 }
 
 /// Whether the page was written from files and nothing else.
