@@ -1624,19 +1624,20 @@ async fn sentences_left_out(
     {
         return Ok((silent, explained));
     }
-    let left_out = crate::authorship::left_out(&page.content, body);
-    if left_out.is_empty() {
-        return Ok((silent, explained));
-    }
-    let sentences = crate::sentences::page_sentences(db, &page.id).await?;
-    let source_gone = snapshot.stale_reason == "source_removed";
-    let norm = crate::authorship::normalize_sentence;
     // A reason that is none counts as not given.
     let said: Vec<(&str, &str)> = said
         .iter()
         .filter(|one| STEEP_LEFT_OUT_REASONS.contains(&one.why.as_str()))
         .map(|one| (one.sentence.as_str(), one.why.as_str()))
         .collect();
+    let quoted: Vec<&str> = said.iter().map(|(sentence, _)| *sentence).collect();
+    let left_out = crate::authorship::left_out(&page.content, body, &quoted);
+    if left_out.is_empty() {
+        return Ok((silent, explained));
+    }
+    let sentences = crate::sentences::page_sentences(db, &page.id).await?;
+    let source_gone = snapshot.stale_reason == "source_removed";
+    let norm = crate::authorship::normalize_sentence;
     let reasons = crate::authorship::reasons_for(&left_out, &said, &page.content);
     for (text, why) in left_out.into_iter().zip(reasons) {
         let known = sentences
