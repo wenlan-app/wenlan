@@ -8691,6 +8691,11 @@ fn format_update_page_response(
         }
     } else {
         match resp.write_outcome {
+            Some(wenlan_types::responses::PageWriteOutcome::Unchanged)
+                if resp.next_step == wenlan_types::responses::ONLY_SUMMARY_SAVED =>
+            {
+                format!("Refreshed page {page_id}: only its summary changed")
+            }
             Some(wenlan_types::responses::PageWriteOutcome::Unchanged) => {
                 format!("Page unchanged: {page_id}")
             }
@@ -19317,6 +19322,11 @@ mod tests {
                 None,
             ),
             (
+                serde_json::json!({"ok":true,"write_outcome":"unchanged","next_step":wenlan_types::responses::ONLY_SUMMARY_SAVED}),
+                "Refreshed page page_x: only its summary changed",
+                None,
+            ),
+            (
                 serde_json::json!({"ok":true}),
                 "Refreshed page page_x",
                 Some(SavedPageChange::Updated),
@@ -19341,7 +19351,7 @@ mod tests {
             assert_eq!(refresh_saved_page_change(&response), expected_change);
             let text = format_update_page_response("page_x", response);
             assert!(text.starts_with(first_line), "{text}");
-            if expected_change.is_none() {
+            if first_line.starts_with("Page unchanged") {
                 assert!(!text.contains("Refreshed"));
                 assert!(!text.contains("Nothing else is needed"));
             }
