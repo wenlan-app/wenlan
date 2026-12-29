@@ -29,6 +29,7 @@ use wenlan_types::rulesync_skill::{
     AiToolSkillAnswerRequest, AiToolWaitingSkill, SaveSkillResult, SkillUndo,
 };
 
+use super::change_card::CARD_READ_DEADLINE;
 use super::{message_card, WenlanMcpServer};
 use crate::client::{OpenItem, WenlanError, TOOL_SYNC_OFF};
 use crate::plan_answer::{
@@ -36,6 +37,7 @@ use crate::plan_answer::{
     CARD_ANSWER_TOOL_NAME,
 };
 use crate::updated::{display_client_name, WaitingPlanQuestion};
+use wenlan_types::receipt::{UpdatedItem, UpdatedKind};
 
 #[path = "rule_change_question.rs"]
 mod rule_change_question;
@@ -784,14 +786,16 @@ impl WenlanMcpServer {
             .map(Asked::said)
     }
 
+    async fn listed_skills(&self) -> Result<Vec<AiToolWaitingSkill>, WenlanError> {
+        self.client
+            .get_with_header(SKILL_WAITING_PATH, AI_TOOL_MARKER.0, AI_TOOL_MARKER.1)
+            .await
+    }
+
     /// The waiting skills an AI tool proposed. None from a daemon from before
     /// this route, and none while tool sync is off.
     async fn waiting_skills(&self) -> Result<Vec<AiToolWaitingSkill>, WenlanError> {
-        match self
-            .client
-            .get_with_header(SKILL_WAITING_PATH, AI_TOOL_MARKER.0, AI_TOOL_MARKER.1)
-            .await
-        {
+        match self.listed_skills().await {
             Err(WenlanError::Api { status: 404, .. }) => Ok(Vec::new()),
             Err(WenlanError::Api {
                 reason: Some(reason),
@@ -995,6 +999,9 @@ impl WenlanMcpServer {
             if let Some((words, refused)) = self.ask_first_review(peer).await {
                 any_done |= !refused;
                 any_refused |= refused;
+                if words.starts_with("Answered") {
+                    note = self.after_a_yes();
+                }
                 said.push(words);
             }
         }
@@ -1041,11 +1048,64 @@ impl WenlanMcpServer {
         };
         let shown = !made.is_empty();
         changes.answered(one.id(), made);
-        if shown {
-            Some(message_card::NOT_SEEN_YET)
+        if shown || !told.refused {
+            self.after_a_yes()
         } else {
-            (!told.refused).then_some(message_card::TOLD_IN_THE_BOX)
+            None
         }
+    }
+
+    /// What the AI tool does after a yes, where one card tells all of a message.
+    fn after_a_yes(&self) -> Option<&'static str> {
+        let changes = self.message_changes.as_ref()?;
+        Some(if changes.is_empty() {
+            message_card::TOLD_IN_THE_BOX
+        } else {
+            message_card::NOT_SEEN_YET
+        })
+    }
+
+    /// `items` without the changes that waited when they were noted and wait
+    /// no more: answered since, or replaced by a newer proposal. When Wenlan
+    /// can't say, they stay.
+    pub(crate) async fn still_true(&self, mut items: Vec<UpdatedItem>) -> Vec<UpdatedItem> {
+        let waits = |kind| {
+            items
+                .iter()
+                .any(|item| item.kind == kind && item.waits_as.is_some())
+        };
+        let (rules, skills) = (waits(UpdatedKind::Rule), waits(UpdatedKind::Skill));
+        let read = async {
+            let rules = match rules {
+                true => self.waiting_plans().await.ok().map(|plans| {
+                    let ids = plans.into_iter().map(|plan| plan.id);
+                    ids.collect::<Vec<_>>()
+                }),
+                false => None,
+            };
+            let skills = match skills {
+                true => self.listed_skills().await.ok().map(|skills| {
+                    let ids = skills.into_iter().map(|skill| skill.id);
+                    ids.collect::<Vec<_>>()
+                }),
+                false => None,
+            };
+            (rules, skills)
+        };
+        let Ok((rules, skills)) = tokio::time::timeout(CARD_READ_DEADLINE, read).await else {
+            return items;
+        };
+        items.retain(|item| {
+            let listed = match item.kind {
+                UpdatedKind::Rule => &rules,
+                _ => &skills,
+            };
+            match (&item.waits_as, listed) {
+                (Some(id), Some(listed)) => listed.contains(id),
+                _ => true,
+            }
+        });
+        items
     }
 
     async fn ask_offer(

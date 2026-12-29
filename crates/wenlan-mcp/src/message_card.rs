@@ -47,6 +47,10 @@ pub(super) struct MessageChanges(Arc<Mutex<Vec<UpdatedItem>>>);
 impl MessageChanges {
     pub(super) fn add(&self, items: Vec<UpdatedItem>) {
         let mut noted = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        // Proposed again while it waits, it is one change that waits.
+        noted.retain(|known| {
+            known.waits_as.is_none() || items.iter().all(|item| item.waits_as != known.waits_as)
+        });
         for item in items {
             fold(&mut noted, item);
         }
@@ -60,6 +64,13 @@ impl MessageChanges {
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|item| item.waits_as.as_deref() != Some(id));
         self.add(made);
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_empty()
     }
 
     pub(super) fn take(&self) -> Vec<UpdatedItem> {
@@ -311,6 +322,22 @@ mod tests {
             .map(|item| item.not_done)
             .collect();
         assert_eq!(told, [Some(UNSURE.into()), Some("Nothing changed".into())]);
+    }
+
+    #[test]
+    fn ux_chat_30_a_change_proposed_again_waits_once() {
+        let changes = MessageChanges::default();
+        let layer = |title: &str, id: &str| {
+            let mut item = UpdatedItem::new(UpdatedKind::Rule, title, "Claude Code chat");
+            item.waiting = true;
+            item.waits_as = Some(id.into());
+            item
+        };
+        // One proposal for two places is two lines, also when it is retried.
+        changes.add(vec![layer("Shared rules", "a"), layer("Codex rules", "a")]);
+        changes.add(vec![layer("Shared rules", "a"), layer("Codex rules", "a")]);
+        changes.add(vec![layer("Shared rules", "b")]);
+        assert_eq!(changes.take().len(), 3);
     }
 
     #[test]

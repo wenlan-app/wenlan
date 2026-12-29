@@ -960,6 +960,35 @@ async fn ux_chat_30_a_yes_to_what_waited_is_told_as_made_on_the_one_card() {
     assert!(undo["key"].is_string(), "{undo}");
 }
 
+/// UX-CHAT-30: answered elsewhere, or replaced by a newer proposal, a change
+/// waits no more, so the card doesn't ask for a yes nobody can give.
+#[tokio::test]
+async fn ux_chat_30_the_one_card_names_only_what_still_waits() {
+    use wenlan_types::receipt::{UpdatedItem, UpdatedKind};
+    let waiting = |kind, title: &str, id: Option<&str>| {
+        let mut item = UpdatedItem::new(kind, title, "Claude Code chat");
+        item.waiting = true;
+        item.waits_as = id.map(str::to_owned);
+        item
+    };
+    let items = vec![
+        waiting(UpdatedKind::Rule, "waits", Some(CHANGE_ID)),
+        waiting(UpdatedKind::Rule, "replaced", Some("older")),
+        waiting(UpdatedKind::Skill, "accepted", Some("done")),
+        waiting(UpdatedKind::Skill, "proposed", Some(SKILL_ID)),
+        waiting(UpdatedKind::Page, "locked page", None),
+    ];
+    let daemon = daemon_with_each_waiting(0, 0).await;
+    let left = server(daemon.uri()).still_true(items.clone()).await;
+    let left: Vec<_> = left.iter().map(|item| item.title.as_str()).collect();
+    assert_eq!(left, ["waits", "proposed", "locked page"]);
+
+    // Without an answer from Wenlan nothing is left untold.
+    let silent = MockServer::start().await;
+    let left = server(silent.uri()).still_true(items.clone()).await;
+    assert_eq!(left, items);
+}
+
 /// Enter on the box alone, with no "Yes" picked, approves nothing.
 #[tokio::test]
 async fn ux_chat_23_a_yes_must_be_picked_in_the_box() {

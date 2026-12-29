@@ -1730,7 +1730,8 @@ and wait for evidence that people need them.
   then says "3 undone. “Office lease” stays."
   What waits for your OK stands on the same card, marked so, and is not counted as
   made ("1 of 2 changes made"). Once you say yes to it in the chat (UX-CHAT-23) it is
-  told there as made, with Undo; other apps say it in words.
+  told there as made, with Undo; other apps say it in words. What was answered
+  elsewhere, or replaced by a newer proposal, is not shown as waiting.
   Proposed by the agents, not yet confirmed by Qi-Xuan: the number four.
   原文：「multiple pages updated, how do we render on the cards for users to
   know?」、「I'm just afraid if the change is too much, then it becomes really long.」（2026-12-28）
@@ -1743,6 +1744,8 @@ and wait for evidence that people need them.
   `ux_chat_30_a_new_page_written_on_stays_added_and_a_retry_replaces_its_refusal`,
   `ux_chat_30_one_card_for_a_message_counts_what_waits_as_not_made`,
   `ux_chat_30_a_yes_to_what_waited_is_told_as_made_on_the_one_card`,
+  `ux_chat_30_the_one_card_names_only_what_still_waits`,
+  `ux_chat_30_a_change_proposed_again_waits_once`,
   `ux_chat_30_only_the_claude_app_gets_one_card_for_a_message` and
   `app/e2e/updated-card-link.spec.ts` (`ux_chat_30 …`).
 - **UX-CHAT-31** `shipped` What did not happen comes first on the card, with its true

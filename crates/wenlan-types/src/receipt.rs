@@ -685,6 +685,7 @@ pub fn rule_saved(
     } else {
         item.open_line = opener.answer_rule_line();
     }
+    item.waits_as.clone_from(&response.waiting_plan);
     if response.not_for_ai_tools && response.status != crate::SavedRuleStatus::Waiting {
         item.not_for_ai_tools = true;
     } else {
@@ -714,6 +715,7 @@ pub fn rule_removed(
         item.scope = Some(format!("from {}", response.page_title.trim()));
     }
     item.action = Some("removed".into());
+    item.waits_as.clone_from(&response.waiting_plan);
     if response.revision_card_id.is_some() {
         (item.open_url, item.open_line) = opener.open_parts(&OpenItem::Page(&response.page_id));
     } else if response.status == crate::SavedRuleStatus::Waiting {
@@ -902,6 +904,7 @@ mod tests {
             "Wenlan · skill waits for your OK\n\"notes\"\n  Open http://127.0.0.1:7878/#/skills"
         );
         let saved = crate::SaveRuleResponse {
+            waiting_plan: None,
             status: crate::SavedRuleStatus::Saved,
             rule_id: Some("r1".into()),
             space_name: String::new(),
@@ -940,6 +943,7 @@ mod tests {
             "Wenlan · memory created\n\"A note\" · Space: Work\n  Open http://127.0.0.1:7878/#/memory/m1"
         );
         let removed = crate::RemoveRuleResponse {
+            waiting_plan: None,
             status: crate::SavedRuleStatus::Removed,
             id: "r1".into(),
             text: Some("Ship on Tuesdays".into()),

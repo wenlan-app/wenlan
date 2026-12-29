@@ -400,6 +400,7 @@ pub(super) async fn save_rule_in(
         .await?;
         let page = page_of(&db, &entry).await?;
         return Ok(SaveRuleResponse {
+            waiting_plan: Some(plan.clone()),
             status: SavedRuleStatus::Waiting,
             rule_id: None,
             space_name: String::new(),
@@ -542,6 +543,7 @@ pub(super) async fn save_rule_in(
             })
             .await?;
             Ok(SaveRuleResponse {
+                waiting_plan: None,
                 status: SavedRuleStatus::Waiting,
                 rule_id: None,
                 space_name,
@@ -610,6 +612,7 @@ pub(super) async fn save_rule_in(
                 None => message,
             };
             Ok(SaveRuleResponse {
+                waiting_plan: None,
                 status: if pending.is_some() {
                     SavedRuleStatus::Waiting
                 } else {
@@ -735,6 +738,7 @@ pub(super) async fn remove_rule_in(
         )
         .await?;
         return Ok(RemoveRuleResponse {
+            waiting_plan: Some(plan.clone()),
             status: SavedRuleStatus::Waiting,
             id: id.to_string(),
             text: Some(line.text.clone()),
@@ -773,6 +777,7 @@ pub(super) async fn remove_rule_in(
     let held_before = tools_holding(&in_tool_files).await;
     match write_rule_change(&db, page_root, &page, content, &saver, &person_asked).await? {
         Landed::Card(card) => Ok(RemoveRuleResponse {
+            waiting_plan: None,
             status: SavedRuleStatus::Waiting,
             id: id.to_string(),
             text: Some(line.text.clone()),
@@ -810,6 +815,7 @@ pub(super) async fn remove_rule_in(
                 Vec::new()
             };
             Ok(RemoveRuleResponse {
+                waiting_plan: None,
                 status: if pending.is_some() {
                     SavedRuleStatus::Waiting
                 } else {

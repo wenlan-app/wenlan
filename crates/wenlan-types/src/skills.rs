@@ -230,6 +230,9 @@ pub struct SaveRuleResponse {
     /// is delivered on this computer, or when the delivery did not finish.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sent_to: Vec<RuleToolReached>,
+    /// The rule plan that waits, when an AI tool's change became one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting_plan: Option<String>,
 }
 
 /// `POST /api/skills/rules/{id}/remove`.
@@ -267,6 +270,9 @@ pub struct RemoveRuleResponse {
     /// The AI tools the removal reached, as for a save.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sent_to: Vec<RuleToolReached>,
+    /// The rule plan that waits, when an AI tool's change became one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting_plan: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

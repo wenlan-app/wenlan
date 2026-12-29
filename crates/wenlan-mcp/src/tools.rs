@@ -10609,7 +10609,7 @@ impl WenlanMcpServer {
                 "Not needed here: say what changed in your reply.",
             )]));
         };
-        let items = changes.take();
+        let items = self.still_true(changes.take()).await;
         let card = if items.is_empty() {
             crate::updated::UpdatedCard::nothing()
         } else {
