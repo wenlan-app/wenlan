@@ -120,7 +120,7 @@ async fn a_rewrite_that_leaves_out_the_persons_sentence_says_it_was_kept() {
     let mine = "I never want invoices in the cloud.";
     db.update_page_content(
         "page_t",
-        &format!("Old body. {mine}"),
+        &format!("old body\n\n{mine}"),
         &["mem_a", "mem_b"],
         "revision_accept",
     )
