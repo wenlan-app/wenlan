@@ -249,6 +249,18 @@ async fn keep_slice_originals(
     }
 }
 
+/// Say how many of the export's conversations are in, so a screen can show it.
+/// A failed write costs only the number; the import goes on.
+async fn record_progress(db: &MemoryDB, import_id: &str, done: usize) {
+    let done = Some(done as i64);
+    if let Err(error) = db
+        .update_import_state_stage(import_id, ImportStage::StageA, None, done)
+        .await
+    {
+        log::warn!("[chat_import] could not record the progress of {import_id}: {error}");
+    }
+}
+
 /// [`bulk_import_conversations`] with the slice size as a parameter, so tests
 /// can exercise slice boundaries with a handful of messages.
 pub(crate) async fn bulk_import_conversations_with_flush(
@@ -323,6 +335,8 @@ pub(crate) async fn bulk_import_conversations_with_flush(
     let mut memories_stored: usize = 0;
     let mut last_emitted_count: usize = 0;
     let mut slice: Vec<&ParsedConversation> = Vec::new();
+    // Conversations already in from an earlier import count as done.
+    let mut done = skipped;
     let mut originals_kept = 0usize;
     let mut originals_failed = 0usize;
 
@@ -338,6 +352,8 @@ pub(crate) async fn bulk_import_conversations_with_flush(
                 &mut originals_failed,
             )
             .await;
+            done += slice.len();
+            record_progress(&db, import_id, done).await;
             slice.clear();
         }
         slice.push(*conv);
@@ -548,6 +564,10 @@ mod tests {
             make_convo("c", &["c0", "c1", "c2 boom"]),
             make_convo("d", &["d0"]),
         ];
+        db_arc
+            .start_import_state("imp_test", Vendor::Claude, "/tmp/export.zip")
+            .await
+            .unwrap();
         let failed = import_with_fault(
             &db_arc,
             &batch,
@@ -560,6 +580,8 @@ mod tests {
             matches!(failed, Err(WenlanError::Embedding(_))),
             "the faulted slice must fail the import"
         );
+        let state = db_arc.load_import_state("imp_test").await.unwrap().unwrap();
+        assert_eq!(state.processed_conversations, 2, "a and b were in");
         assert_eq!(stored_chunk_indexes(&db_arc, "a").await, vec![0, 1, 2]);
         assert_eq!(stored_chunk_indexes(&db_arc, "b").await, vec![0]);
         assert_eq!(stored_chunk_indexes(&db_arc, "c").await, Vec::<i32>::new());

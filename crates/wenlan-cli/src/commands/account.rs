@@ -24,6 +24,9 @@ pub enum AccountCommand {
     Delete,
 }
 
+/// Said while Wenlan's account service is not live (UX-SIGN-17).
+pub(super) const NOT_OPEN: &str =
+    "Signing in to Wenlan is not open yet. It comes in a later version.";
 const THE_PERSONS: &str = "see or change your Wenlan account";
 const DAY_MS: i64 = 86_400_000;
 
@@ -105,10 +108,7 @@ fn signed_in(account: &AccountStatus) -> Result<()> {
 
 fn not_signed_in(state: AccountState) -> &'static str {
     match state {
-        AccountState::Off => {
-            "This Wenlan has no accounts yet. `wenlan github library` keeps your library in your \
-             own GitHub all the same."
-        }
+        AccountState::Off => NOT_OPEN,
         AccountState::RemovedElsewhere => {
             "You signed this computer out from another one. Its pages are still here. `wenlan \
              github sign-in` signs in again."

@@ -140,6 +140,9 @@ pub(super) async fn prepare_startup_state(
         )
         .await
         .map_err(|error| {
+            if wenlan_types::responses::library_is_locked(&error.to_string()) {
+                return anyhow::anyhow!(wenlan_types::responses::LIBRARY_LOCKED);
+            }
             let backups = wenlan_core::store::backup::backups_dir();
             if wenlan_core::store::backup::list(&backups).is_empty() {
                 return anyhow::Error::from(error);

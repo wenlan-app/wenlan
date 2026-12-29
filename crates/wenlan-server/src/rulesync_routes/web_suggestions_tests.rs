@@ -336,6 +336,57 @@ fn ux_skill_36_the_same_rules_edit_twice_files_one_card_and_a_newer_one_replaces
     );
 }
 
+/// A newer suggestion that is refused or goes on by itself leaves the one
+/// that waits where it is; only one that waits too replaces it, and says so.
+#[test]
+fn ux_skill_36_a_waiting_rules_suggestion_is_never_dropped_silently() {
+    let web = Web::new();
+    let base = web.shared().version;
+    let declined = web.rules_with(&format!("Never this.{HIDDEN}"));
+    let no = web.rules(&declined, &base).unwrap();
+    decline_and_settle(web.setup(), &no.card_id).unwrap();
+    let waits = web
+        .rules(&web.rules_with(&format!("First.{HIDDEN}")), &base)
+        .unwrap();
+    let waiting = || {
+        pending_page_plans(web.setup())
+            .unwrap()
+            .into_iter()
+            .map(|plan| plan.id)
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(refusal(web.rules(&declined, &base)), WebRefusal::DECLINED);
+    assert_eq!(waiting(), std::slice::from_ref(&waits.card_id));
+
+    let went_on = web
+        .rules(&web.rules_with("Reply in plain words."), &base)
+        .unwrap();
+    assert_eq!(went_on.status, WebSuggestionStatus::Accepted);
+    assert!(web.shared().text.contains("Reply in plain words."));
+    assert_eq!(waiting(), std::slice::from_ref(&waits.card_id));
+    assert_eq!(
+        web.shared().last_suggestion.map(|state| state.status),
+        Some(WebSuggestionStatus::Pending)
+    );
+
+    // The declined line comes back with another: a card, not a refusal, and
+    // it says that it took the waiting one's place.
+    let base = web.shared().version;
+    let newer = web
+        .rules(
+            &web.rules_with(&format!("Never this.{HIDDEN}\nAnd another.")),
+            &base,
+        )
+        .unwrap();
+    assert_eq!(newer.status, WebSuggestionStatus::Pending);
+    assert!(newer
+        .told
+        .unwrap()
+        .contains("It replaced an earlier suggestion"));
+    assert_eq!(waiting(), [newer.card_id]);
+}
+
 #[test]
 fn ux_skill_36_a_newer_skill_suggestion_replaces_the_waiting_one() {
     let web = Web::new();

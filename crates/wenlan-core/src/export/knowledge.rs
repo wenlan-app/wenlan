@@ -6398,11 +6398,20 @@ impl KnowledgeProjectionWrite {
         database: &crate::db::MemoryDB,
         space: &str,
     ) -> Result<(), WenlanError> {
-        let files = self.writer.page_files();
-        for page in database
+        let pages = database
             .list_pages_by_space("active", Some(space), 1_000_000, 0)
-            .await?
-        {
+            .await?;
+        self.rewrite_page_files(database, &pages).await
+    }
+
+    /// The same for the pages a removed Space gave back to no Space.
+    pub async fn rewrite_page_files(
+        &self,
+        database: &crate::db::MemoryDB,
+        pages: &[Page],
+    ) -> Result<(), WenlanError> {
+        let files = self.writer.page_files();
+        for page in pages {
             if !files.contains_key(&page.id) {
                 continue;
             }

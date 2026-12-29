@@ -164,7 +164,7 @@ if up:
         "[wenlan] When the user settles or changes a decision, a plan or a fact that will still matter in a later chat, even in "
         "passing while they ask for something else, keep each such point, also after you saved another: "
         "look it up with recall, then save it once with capture, with the id of what it replaces in `supersedes`. Never save something they only "
-        "consider, or anything private or sensitive. The user may see only your last message: give the "
+        "consider, or anything private or sensitive. A lasting fact about the user themself, such as where they live or what they do, goes in about_you and not in capture. The user may see only your last message: give the "
         "full answer to their request there, and under it one short line on what you saved, or that it "
         'waits for their yes, and that "forget that" takes it back, also when the tool asks for a line of its own. If you saved nothing, say nothing about it.\n' + out
     ).rstrip()
