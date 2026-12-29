@@ -1593,6 +1593,81 @@ async fn judge(
     })
 }
 
+/// Sentences named when a rewrite leaves some out.
+const LEFT_OUT_SHOWN: usize = 12;
+
+/// The sentences a rewrite takes off the page with nothing in their place
+/// (UX-HAND-7): an update changes what the news is about, and what it does not
+/// mention stays. Not counted: a heading, a sentence of the person's, which
+/// stays anyway, and one that rested on nothing but a source, or a file of
+/// code, that is gone. A page made from files alone follows them whole, and
+/// what becomes of a locked one is a card the person reads.
+async fn sentences_left_out(
+    db: &MemoryDB,
+    page: &crate::pages::Page,
+    body: &str,
+    snapshot: &Snapshot,
+) -> Result<Vec<String>, WenlanError> {
+    use wenlan_types::authorship::SentenceChangeKind;
+    if page.review_required
+        || snapshot.code.iter().any(|row| row.deleted)
+        || crate::page_catch_up::only_files(db, page).await?
+    {
+        return Ok(Vec::new());
+    }
+    let removed: Vec<String> = crate::authorship::sentence_changes(&page.content, body)
+        .into_iter()
+        .filter(|change| change.kind == SentenceChangeKind::Removed)
+        .filter_map(|change| change.before)
+        .collect();
+    if removed.is_empty() {
+        return Ok(removed);
+    }
+    // Moved elsewhere on the page, also with a few words changed, is not left
+    // out.
+    let norm = crate::authorship::normalize_sentence;
+    let similar = crate::authorship::similar;
+    let on_page: HashSet<String> = crate::authorship::sentence_units(&page.content)
+        .into_iter()
+        .map(|unit| unit.norm)
+        .collect();
+    let mut stays: Vec<String> = crate::authorship::sentence_units(body)
+        .into_iter()
+        .map(|unit| unit.norm)
+        .collect();
+    let mut left_out: Vec<String> = Vec::new();
+    let sentences = crate::sentences::page_sentences(db, &page.id).await?;
+    let source_gone = snapshot.stale_reason == "source_removed";
+    for text in removed {
+        let old = norm(&text);
+        if let Some(at) = stays
+            .iter()
+            .position(|kept| *kept == old || (!on_page.contains(kept) && similar(kept, &old)))
+        {
+            stays.remove(at);
+            continue;
+        }
+        let known = sentences
+            .sentences
+            .iter()
+            .find(|sentence| norm(&sentence.text) == old);
+        let rests_on_what_is_left = known.is_some_and(|sentence| {
+            sentence
+                .citations
+                .iter()
+                .any(|cite| snapshot.sources.iter().any(|(id, _)| *id == cite.locator))
+        });
+        if text.starts_with('#')
+            || known.is_some_and(|sentence| sentence.protected)
+            || (source_gone && !rests_on_what_is_left)
+        {
+            continue;
+        }
+        left_out.push(text);
+    }
+    Ok(left_out)
+}
+
 /// Settle a claimed note: write the rewrite, stage it as a revision card,
 /// record that the note still holds, land judgements about its changed code,
 /// or give it back. `agent` is the tool committing, named on the page's
@@ -1932,6 +2007,29 @@ pub async fn commit(
              ({}). Cite each claim with the number of the source that says it, like [1], \
              and keep the wording close to the source; then commit again with the same token",
             stats.summary()
+        )));
+    }
+    let left_out = match &page {
+        Some(page) => sentences_left_out(db, page, &body, &snapshot).await?,
+        None => Vec::new(),
+    };
+    if !left_out.is_empty() {
+        let shown: Vec<String> = left_out
+            .iter()
+            .take(LEFT_OUT_SHOWN)
+            .map(|sentence| format!("- {sentence}"))
+            .collect();
+        return Err(SteepError::Invalid(format!(
+            "the rewrite was not saved: it leaves out {} sentence(s) the page has and says \
+             nothing in their place. Put each back word for word, or, where a source now says \
+             otherwise, write what is so now; then commit again with the same token{}:\n{}",
+            left_out.len(),
+            if left_out.len() > shown.len() {
+                format!(". The first {}", shown.len())
+            } else {
+                String::new()
+            },
+            shown.join("\n")
         )));
     }
     let citations_json = serde_json::to_string(&cites).map_err(WenlanError::from)?;

@@ -515,7 +515,7 @@ fn is_cjk(c: char) -> bool {
     matches!(c as u32, 0x3040..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF)
 }
 
-fn similar(a: &str, b: &str) -> bool {
+pub(crate) fn similar(a: &str, b: &str) -> bool {
     let (a, b) = (words(a), words(b));
     let all = a.union(&b).count();
     all > 0 && a.intersection(&b).count() as f64 / all as f64 >= EDIT_SIMILARITY

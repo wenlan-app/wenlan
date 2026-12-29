@@ -139,6 +139,69 @@ async fn a_rewrite_that_leaves_out_the_persons_sentence_says_it_was_kept() {
     assert_eq!(done.edits_not_applied[0].before, mine);
 }
 
+/// On 2026-12-26 an AI tool took 29 sentences off 8 pages while it brought them
+/// up to date, and nothing noticed.
+#[tokio::test]
+async fn ux_ask_8_an_update_may_not_leave_out_a_sentence() {
+    let (db, _dir) = test_db().await;
+    two_source_page(&db).await;
+    let aside = "Refunds are made by hand.";
+    let body = format!("# Storage\n\n{BODY_AB}\n\n{aside}\n");
+    db.update_page_content("page_t", &body, &["mem_a", "mem_b"], "re_distill")
+        .await
+        .unwrap();
+    db.set_page_stale("page_t", "source_updated").await.unwrap();
+    let token = claim(&db, "page_t", &ReadScope::Global, None)
+        .await
+        .unwrap()
+        .token
+        .unwrap();
+
+    let error = rewrite(&db, &token, BODY_AB).await.unwrap_err();
+    let said = error.to_string();
+    assert!(matches!(error, SteepError::Invalid(_)), "{said}");
+    assert!(said.contains("leaves out 1 sentence"), "{said}");
+    assert!(said.ends_with(&format!("\n- {aside}")), "{said}");
+    assert!(page(&db, "page_t").await.content.contains(aside));
+
+    // Moved, and with a sentence that says what is so now, it lands with the
+    // same token.
+    let now = BODY_AB.replace(
+        "Nightly backups copy the SQLite file to iCloud Drive [2].",
+        "Backups of the SQLite file go to iCloud Drive [2].",
+    );
+    let done = rewrite(&db, &token, &format!("{aside}\n\n{now}"))
+        .await
+        .unwrap();
+    assert_eq!(done.outcome, "written");
+}
+
+#[tokio::test]
+async fn ux_ask_8_only_what_a_gone_source_said_may_go_with_it() {
+    let (db, _dir) = test_db().await;
+    two_source_page(&db).await;
+    let token = claim(&db, "page_t", &ReadScope::Global, None)
+        .await
+        .unwrap()
+        .token
+        .unwrap();
+    rewrite(&db, &token, &format!("old body\n\n{BODY_AB}"))
+        .await
+        .unwrap();
+    db.delete_by_source_id("memory", "mem_b").await.unwrap();
+    let claim = claim(&db, "page_t", &ReadScope::Global, None)
+        .await
+        .unwrap();
+    assert_eq!(claim.stale_reason, "source_removed");
+    let token = claim.token.unwrap();
+    let other = "Every invoice has a number in the SQLite file [1].";
+    let error = rewrite(&db, &token, other).await.unwrap_err().to_string();
+    assert!(error.contains("leaves out"), "{error}");
+    let kept = format!("{BODY_A} One SQLite file holds every invoice of the app [1].");
+    let done = rewrite(&db, &token, &kept).await.unwrap();
+    assert_eq!(done.outcome, "written");
+}
+
 async fn page_with_unreadable_middle_source(db: &MemoryDB) {
     memory(db, "mem_a", SRC_A).await;
     memory(db, "mem_b", SRC_B).await;

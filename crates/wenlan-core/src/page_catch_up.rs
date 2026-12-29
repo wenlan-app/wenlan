@@ -283,7 +283,7 @@ fn left(why: &str) -> RefreshOutcome {
 }
 
 /// Whether the page was written from files and nothing else.
-async fn only_files(db: &MemoryDB, page: &Page) -> Result<bool, WenlanError> {
+pub(crate) async fn only_files(db: &MemoryDB, page: &Page) -> Result<bool, WenlanError> {
     let kinds = db.resolve_source_kinds(&page.source_memory_ids).await?;
     Ok(!kinds.is_empty() && kinds.values().all(|kind| kind == "external_file"))
 }
