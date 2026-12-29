@@ -555,8 +555,9 @@ async fn cut_from_sources(
     // A line that cites nothing, or code: whether a source said it before it
     // changed, and says it still. The whole texts, not the shortened ones.
     let noted = db.lines_sources_said(page).await?;
-    let mut whole: Vec<String> = Vec::new();
-    for (_, text) in db.get_refresh_source_contents_by_ids(&ids).await? {
+    let (mut read, mut whole): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+    for (id, text) in db.get_refresh_source_contents_by_ids(&ids).await? {
+        read.push(id);
         whole.push(text);
     }
     for base in db.list_basis_context(&page.id).await? {
@@ -591,11 +592,21 @@ async fn cut_from_sources(
             .collect();
         crate::citations::claim_support(text, text, &cited, &Default::default()).0
     };
+    // Those of `read` that a sentence cites, by their place in it.
+    let cited = |sentence: &wenlan_types::authorship::PageSentence| -> Vec<usize> {
+        let cites = |id: &String| sentence.citations.iter().any(|cite| cite.locator == *id);
+        (0..read.len()).filter(|at| cites(&read[*at])).collect()
+    };
+    let together = |sentence: &wenlan_types::authorship::PageSentence| {
+        let texts: Vec<_> = cited(sentence).iter().map(|at| &texts[*at]).collect();
+        texts.len() > 1 && crate::db::source_lines::say_together(&texts, &sentence.text)
+    };
     let unsaid = |sentence: &wenlan_types::authorship::PageSentence| {
         !sentence.protected
             && (noted.contains(&sentence.hash) || (removed && !on_code))
             && !no_claim(&sentence.text)
             && !texts.iter().any(|text| text.says(&sentence.text))
+            && !together(sentence)
     };
     let unsure = |sentence: &wenlan_types::authorship::PageSentence| {
         let on_link = sentence.citations.iter().any(|cite| {
@@ -605,6 +616,9 @@ async fn cut_from_sources(
         on_link
             || (!noted.contains(&sentence.hash)
                 && (!crate::db::source_lines::has_words(&sentence.text)
+                    || cited(sentence)
+                        .iter()
+                        .any(|at| !same_script(&whole[*at], &sentence.text))
                     || (!whole.is_empty()
                         && !whole.iter().any(|text| same_script(text, &sentence.text)))))
     };

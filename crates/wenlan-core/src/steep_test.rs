@@ -1842,6 +1842,15 @@ async fn ux_ask_8_each_line_of_what_went_is_named_and_no_other() {
             vec!["No source says this", "30 days"],
             vec!["Pebble"],
         ),
+        // The new number starts with the old one.
+        (
+            format!("{kettle}\n\n- timeout = 30"),
+            kettle.to_string(),
+            "timeout = 30".to_string(),
+            Some("timeout = 300".to_string()),
+            vec!["No source says this", "timeout = 30"],
+            vec!["Pebble"],
+        ),
         // Nothing to go by: said so, and they may stay.
         (
             format!("{kettle}\n\n{chinese}\n\nIt is 5 cm.\n\nWe pay $12."),
