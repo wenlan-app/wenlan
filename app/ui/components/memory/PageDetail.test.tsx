@@ -362,7 +362,7 @@ describe("PageDetail", () => {
     expect(screen.getByRole("heading", { level: 1, name: "libSQL Architecture" })).toBeInTheDocument();
   });
 
-  it("keeps the caret in the title after a refused rename, so Escape only cancels it", async () => {
+  it("UX-SAVE-3 keeps the caret in the title after a refused rename, so Escape only cancels it", async () => {
     const { renamePage } = await import("../../lib/tauri");
     (renamePage as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("page title already exists"));
     const { user } = renderWithQuery(<PageDetail {...defaultProps} />);

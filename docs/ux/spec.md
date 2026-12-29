@@ -847,7 +847,7 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   Escape puts the old name back. A name changed in the page's own first
   heading is refused with a message on the page. Proposed by an agent
   (2026-12-29), not yet settled by the maintainer. Test
-  `keeps the caret in the title after a refused rename, so Escape only cancels it`.
+  `UX-SAVE-3 keeps the caret in the title after a refused rename, so Escape only cancels it`.
 - **UX-VIEW-3** `shipped` The first screen is only for people; the details for
   AI are one collapsed section.
   原文：第一屏只有給人看的，給 AI 的細節是一個收起來的展開。
