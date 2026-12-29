@@ -18,7 +18,7 @@ const BODY: &str = "Our banner says the living library.\n\n\
     Pages are Markdown files.  They sync  oddly spaced.\n\n- Teams come second [1]\n";
 const FIXED: &str = "Our banner says one brain for you.\n\n\
     Pages are Markdown files.  They sync  oddly spaced.\n\n- Teams come second [1]\n";
-const ANSWER: &str = r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "living library", "now": "one brain", "text": "Our banner says one brain for you."}]}"#;
+const ANSWER: &str = r#"{"contradicted": [{"sentence": 0, "point": 0, "now": "one brain", "changes": [{"was": "the living library", "becomes": "one brain for you"}]}]}"#;
 
 /// What it adds to a page when a new memory joins.
 const ADDS: &str = "The new banner is blue.";
@@ -377,20 +377,19 @@ async fn ux_hand_12_a_page_that_grew_is_still_corrected_sentence_by_sentence() {
 /// the decision, and gives the new sentence.
 #[tokio::test]
 async fn ux_hand_7_a_sentence_no_decision_contradicts_is_never_deleted_or_changed() {
-    let quoted = r#""was": "the living library", "now": "one brain""#;
     for answer in [
         // The replacement empty, left out, or only a marker.
         r#"{"contradicted": [{"sentence": 0, "point": 0, "text": ""}]}"#,
         r#"{"contradicted": [{"sentence": 0, "point": 0}]}"#,
-        r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "the living library", "now": "one brain", "text": " "}]}"#,
-        r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "the living library", "now": "one brain", "text": "[1]"}]}"#,
-        r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "the living library", "now": "one brain", "text": "..."}]}"#,
-        r#"{"contradicted": [{"sentence": 0, "point": 0, "was": null, "now": null, "text": null}]}"#,
+        r#"{"contradicted": [{"sentence": 0, "point": 0, "now": "one brain", "changes": [{"was": "the living library", "becomes": " "}]}]}"#,
+        r#"{"contradicted": [{"sentence": 0, "point": 0, "now": "one brain", "changes": [{"was": "the living library", "becomes": "[1]"}]}]}"#,
+        r#"{"contradicted": [{"sentence": 0, "point": 0, "now": "one brain", "changes": [{"was": "the living library", "becomes": "..."}]}]}"#,
+        r#"{"contradicted": [{"sentence": 0, "point": 0, "now": null, "changes": [{"was": null}]}]}"#,
         // A replacement that quotes nothing, or words that are not there.
         r#"{"contradicted": [{"sentence": 0, "point": 0, "text": "Our banner says nothing."}]}"#,
-        r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "the banner is red", "now": "one brain", "text": "Our banner says one brain."}]}"#,
-        r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "the living library", "now": "no banner", "text": "We have no banner."}]}"#,
-        r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "...", "now": "...", "text": "Our banner says one brain."}]}"#,
+        r#"{"contradicted": [{"sentence": 0, "point": 0, "now": "one brain", "changes": [{"was": "the banner is red", "becomes": "Our banner says one brain."}]}]}"#,
+        r#"{"contradicted": [{"sentence": 0, "point": 0, "now": "no banner", "changes": [{"was": "the living library", "becomes": "no banner"}]}]}"#,
+        r#"{"contradicted": [{"sentence": 0, "point": 0, "now": "...", "changes": [{"was": "...", "becomes": "Our banner says one brain."}]}]}"#,
     ] {
         let (db, _dir) = test_db().await;
         page(&db).await;
@@ -403,13 +402,9 @@ async fn ux_hand_7_a_sentence_no_decision_contradicts_is_never_deleted_or_change
         let after = db.get_page("page_a").await.unwrap().unwrap();
         assert_eq!(after.content, BODY, "{answer}");
         assert!(proposals(&db).await.is_empty(), "{answer}");
-        // Shown to be wrong, with no new sentence: the page still says it, so
-        // it stays marked. An answer that shows nothing marks nothing.
-        assert_eq!(
-            after.stale_reason.is_some(),
-            answer.contains(quoted),
-            "{answer}"
-        );
+        // Called wrong, with no new words that can be used: the page is not
+        // called up to date for that.
+        assert!(after.stale_reason.is_some(), "{answer}");
     }
 }
 
@@ -1273,7 +1268,7 @@ impl LlmProvider for OneCall {
         self.inner.generate(request).await?;
         Ok(line.map_or(NOTHING.into(), |n| {
             format!(
-                r#"{{"contradicted": [{{"sentence": {n}, "point": 0, "was": "the living library", "now": "one brain", "text": "The banner line says one brain."}}]}}"#
+                r#"{{"contradicted": [{{"sentence": {n}, "point": 0, "now": "one brain", "changes": [{{"was": "the living library", "becomes": "one brain"}}]}}]}}"#
             )
         }))
     }
@@ -1928,7 +1923,7 @@ async fn ux_hand_7_a_replacement_waiting_for_an_ok_changes_no_page_until_then() 
 async fn an_accepted_suggestion_that_was_undone_is_not_made_again() {
     let (db, _dir) = test_db().await;
     page(&db).await;
-    let mine = BODY.replace("the living library", "a living library");
+    let mine = BODY.replace("Our banner", "So our banner");
     hand_edit(&db, &mine).await;
     let text = "The banner says one brain for you.";
     save(&db, "new", text, "decision", Some("old")).await;
@@ -1941,7 +1936,8 @@ async fn an_accepted_suggestion_that_was_undone_is_not_made_again() {
         .await
         .unwrap();
     let accepted = db.get_page("page_a").await.unwrap().unwrap();
-    assert_eq!(accepted.content, FIXED);
+    let now = FIXED.replace("Our banner", "So our banner");
+    assert_eq!(accepted.content, now);
     hand_edit(&db, &mine).await;
 
     check_again(&db).await;
@@ -2007,7 +2003,7 @@ async fn ux_hand_7_a_corrected_sentence_cites_the_decision_and_its_file_is_curre
     save(&db, "new", text, "decision", Some("old")).await;
     let pages = tempfile::tempdir().unwrap();
     let model: Arc<dyn LlmProvider> = Arc::new(Model {
-        reply: r#"{"contradicted": [{"sentence": 1, "point": 0, "was": "living library", "now": "one brain", "text": "Our banner says one brain for you."}]}"#,
+        reply: r#"{"contradicted": [{"sentence": 1, "point": 0, "now": "one brain", "changes": [{"was": "the living library", "becomes": "one brain for you"}]}]}"#,
         checks: Mutex::default(),
         calls: Mutex::default(),
     });
@@ -2043,10 +2039,10 @@ fn walk(dir: &std::path::Path) -> String {
 /// The banner sentence as the person wrote it.
 const THEIRS: &str = "My banner says the living library.";
 const TYPED: &str = "the banner should say one brain from now on";
-const TYPED_ANSWER: &str = r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "living library", "now": "one brain", "text": "My banner says one brain.", "typed": "one brain"}]}"#;
+const TYPED_ANSWER: &str = r#"{"contradicted": [{"sentence": 0, "point": 0, "now": "one brain", "changes": [{"was": "the living library", "becomes": "one brain"}], "typed": "one brain"}]}"#;
 
 /// That, without the words of theirs that decide it.
-const NOT_QUOTED: &str = r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "living library", "now": "one brain", "text": "My banner says one brain."}]}"#;
+const NOT_QUOTED: &str = r#"{"contradicted": [{"sentence": 0, "point": 0, "now": "one brain", "changes": [{"was": "the living library", "becomes": "one brain"}]}]}"#;
 
 /// Answers as [`TYPED_ANSWER`], and the page is shared while it does.
 const SHARES: &str = "shares";
@@ -2499,14 +2495,14 @@ async fn ux_hand_17_a_private_decision_is_not_put_to_a_shared_page() {
 
 /// Gives its answers in turn, and saves what `meanwhile` says during the first.
 struct InTurn<'a> {
-    answers: Mutex<Vec<&'static str>>,
+    answers: Mutex<Vec<String>>,
     asked: Mutex<Vec<String>>,
     meanwhile: Option<(&'a MemoryDB, &'static str)>,
 }
 
-fn in_turn(answers: &[&'static str]) -> InTurn<'static> {
+fn in_turn(answers: &[String]) -> InTurn<'static> {
     InTurn {
-        answers: Mutex::new(answers.iter().rev().copied().collect()),
+        answers: Mutex::new(answers.iter().rev().cloned().collect()),
         asked: Mutex::default(),
         meanwhile: None,
     }
@@ -2521,7 +2517,7 @@ impl LlmProvider for InTurn<'_> {
             super::put_first(db, decision).await.unwrap();
         }
         let answer = self.answers.lock().unwrap().pop();
-        answer.map(str::to_string).ok_or(LlmError::NotAvailable)
+        answer.ok_or(LlmError::NotAvailable)
     }
     fn is_available(&self) -> bool {
         true
@@ -2570,44 +2566,68 @@ async fn settle_store(db: &MemoryDB, model: &InTurn<'_>) -> (super::FixReport, c
     (report, after)
 }
 
-const STORE: &str = "We use Redis for the queue. It was picked because it keeps all in memory.\n";
+/// One finding: `was` of a sentence, and what stands there instead.
+fn wrong(sentence: u32, was: &str, becomes: Option<&str>) -> serde_json::Value {
+    let mut change = serde_json::json!({ "was": was });
+    if let Some(becomes) = becomes {
+        change["becomes"] = becomes.into();
+    }
+    serde_json::json!({
+        "sentence": sentence, "point": 0, "now": "Postgres", "changes": [change]
+    })
+}
+
+fn answer(found: &[serde_json::Value]) -> String {
+    serde_json::json!({ "contradicted": found }).to_string()
+}
+
+const STORE: &str =
+    "We use Redis for the queue [1]. It was picked because it keeps all in memory.\n";
 
 #[tokio::test]
 async fn ux_hand_17_all_that_rests_on_the_old_decision_changes_or_nothing_does() {
-    let both = r#"{"contradicted": [
-        {"sentence": 0, "point": 0, "was": ["Redis"], "now": "Postgres", "text": "We use Postgres for the queue."},
-        {"sentence": 1, "point": 0, "was": ["It was"], "now": "Postgres", "text": "Redis was picked because it keeps all in memory."}]}"#;
-    let one = r#"{"contradicted": [
-        {"sentence": 0, "point": 0, "was": ["Redis"], "now": "Postgres", "text": "We use Postgres for the queue."},
-        {"sentence": 1, "point": 0, "was": ["It"], "now": "Postgres"}]}"#;
-    let (db, _dir) = test_db().await;
-    store_page(&db, STORE).await;
-    let (report, after) = settle_store(&db, &in_turn(&[one])).await;
-    assert_eq!((report.changed, report.left, report.held), (0, 2, 2));
-    assert_eq!(after.content, STORE);
-    // It stays marked, and no conversation is asked the same again.
-    assert!(after.stale_reason.is_some());
-    assert_eq!(super::waiting(&db).await.unwrap().pages, 0);
+    let first = wrong(0, "Redis", Some("Postgres"));
+    for held in [
+        vec![first.clone(), wrong(1, "It", None)],
+        // Called wrong, with words that do not stand there.
+        vec![first.clone(), wrong(1, "It is", Some("Redis was"))],
+        vec![first.clone(), wrong(1, "t was", Some("x"))],
+        vec![wrong(0, "queues", Some("Postgres"))],
+    ] {
+        let (db, _dir) = test_db().await;
+        store_page(&db, STORE).await;
+        let (report, after) = settle_store(&db, &in_turn(&[answer(&held)])).await;
+        assert_eq!(report.changed, 0);
+        assert_eq!((report.left, report.held > 0), (report.held, true));
+        assert_eq!(after.content, STORE);
+        // It stays marked, and no conversation is asked the same again.
+        assert!(after.stale_reason.is_some());
+        assert_eq!(super::waiting(&db).await.unwrap().pages, 0);
+    }
 
     let (db, _dir) = test_db().await;
     store_page(&db, STORE).await;
+    let version = db.get_page("page_store").await.unwrap().unwrap().version;
+    let both = answer(&[first, wrong(1, "It was", Some("Redis was"))]);
     let (report, after) = settle_store(&db, &in_turn(&[both])).await;
     assert_eq!(report.changed, 2);
-    assert_eq!(
-        after.content,
-        "We use Postgres for the queue. Redis was picked because it keeps all in memory.\n"
-    );
+    assert_eq!(after.version, version + 1, "one write for all of them");
+    let now = "We use Postgres for the queue";
+    assert!(after.content.starts_with(now), "{}", after.content);
+    assert!(after
+        .content
+        .ends_with(" Redis was picked because it keeps all in memory.\n"));
     assert_eq!(after.stale_reason, None);
 }
 
 #[tokio::test]
 async fn ux_hand_17_a_quotation_that_still_says_the_old_thing_keeps_the_page_as_it_is() {
-    const FIX: &str = r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "Redis", "now": "Postgres", "text": "We use Postgres."}]}"#;
     for beside in ["> Team notes: we use Redis", "```text\napp --> Redis\n```"] {
         let (db, _dir) = test_db().await;
         let body = format!("We use Redis.\n\n{beside}\n");
         store_page(&db, &body).await;
-        let model = in_turn(&[FIX, FIX]);
+        let fix = answer(&[wrong(0, "Redis", Some("Postgres"))]);
+        let model = in_turn(&[fix.clone(), fix]);
         let (report, after) = settle_store(&db, &model).await;
         assert_eq!((report.changed, report.held), (0, 1), "{beside}");
         assert_eq!(after.content, body);
@@ -2618,69 +2638,149 @@ async fn ux_hand_17_a_quotation_that_still_says_the_old_thing_keeps_the_page_as_
     }
 }
 
+/// Another sentence has the words it calls wrong. It is asked about once, and
+/// without an answer to that nothing changes.
 #[tokio::test]
-async fn ux_ask_8_a_correction_keeps_the_rest_of_the_sentence_word_for_word() {
-    const BODY: &str = "We use Redis, and it is backed up every night.\n";
-    const LOSES: &str = r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "Redis", "now": "Postgres", "text": "We use Postgres with nightly backups."}]}"#;
-    const KEEPS: &str = r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "Redis", "now": "Postgres", "text": "We use Postgres, and it is backed up every night."}]}"#;
+async fn ux_hand_17_a_sentence_it_did_not_name_is_asked_about() {
+    const BODY: &str = "We use Redis. Backups copy Redis at night.\n";
+    let one = wrong(0, "Redis", Some("Postgres"));
+    let both = answer(&[one.clone(), wrong(1, "Redis", Some("Postgres"))]);
+    let one = answer(&[one]);
     for (answers, now) in [
-        (&[LOSES, LOSES][..], BODY),
-        // Asked once more, it gets it right.
         (
-            &[LOSES, KEEPS],
-            "We use Postgres, and it is backed up every night.\n",
+            vec![one.clone(), both],
+            "We use Postgres. Backups copy Postgres at night.\n",
         ),
-        (&[LOSES], BODY),
+        // It says the other stays true.
+        (
+            vec![one.clone(), one.clone()],
+            "We use Postgres. Backups copy Redis at night.\n",
+        ),
+        (vec![one, "Sorry?".into()], BODY),
     ] {
         let (db, _dir) = test_db().await;
         store_page(&db, BODY).await;
-        let (_, after) = settle_store(&db, &in_turn(answers)).await;
+        let (_, after) = settle_store(&db, &in_turn(&answers)).await;
         assert_eq!(after.content, now, "{answers:?}");
         assert_eq!(after.stale_reason.is_some(), now == BODY);
     }
 }
 
 #[test]
-fn ux_ask_8_what_counts_as_the_rest_of_a_sentence() {
-    let keeps = |sentence: &str, was: &[&str], text: &str| {
-        let was: Vec<String> = was.iter().map(|w| w.to_string()).collect();
-        super::keeps_the_rest(sentence, &was, text)
+fn ux_ask_8_a_correction_keeps_the_rest_of_the_sentence_word_for_word() {
+    let with = |sentence: &str, changes: &[(&str, &str)]| {
+        let changes: Vec<super::Change> = changes
+            .iter()
+            .map(|(was, becomes)| super::Change {
+                was: was.to_string(),
+                becomes: Some(becomes.to_string()),
+            })
+            .collect();
+        super::with_changes(sentence, &changes)
     };
-    assert!(keeps(
-        "It ships on Monday.",
-        &["Monday"],
-        "It ships on Friday."
-    ));
-    assert!(keeps(
-        "Ship a beta, then a demo.",
-        &["beta"],
-        "Ship an alpha, then a demo."
-    ));
-    assert!(keeps(
-        "A costs 5 and B costs 6.",
-        &["5", "6"],
-        "A costs 7 and B costs 8."
-    ));
-    assert!(keeps(
-        "我們週一上線，由小王負責。",
-        &["週一"],
-        "我們週五上線，由小王負責。"
-    ));
-    assert!(!keeps(
-        "我們週一上線，由小王負責。",
-        &["週一"],
-        "我們週五上線。"
-    ));
-    assert!(!keeps(
-        "It ships on Monday, free for all.",
-        &["Monday"],
-        "It ships on Friday."
-    ));
-    assert!(!keeps(
-        "It ships on Monday.",
-        &["Monday"],
-        "Everyone knows it ships on Friday."
-    ));
+    for (sentence, changes, now) in [
+        (
+            "It ships on Monday, free for all [2].",
+            &[("Monday", "Friday")][..],
+            "It ships on Friday, free for all.",
+        ),
+        (
+            "| Store | **Redis** | 5 |",
+            &[("Redis", "Postgres"), ("5", "7")],
+            "| Store | **Postgres** | 7 |",
+        ),
+        (
+            "我們週一上線，由小王負責。",
+            &[("週一", "週五")],
+            "我們週五上線，由小王負責。",
+        ),
+        (
+            "- Redis runs on the Redis box.",
+            &[("Redis", "Postgres")],
+            "- Postgres runs on the Postgres box.",
+        ),
+    ] {
+        assert_eq!(with(sentence, changes).as_deref(), Some(now));
+    }
+    // Not words of their own, not there, or one inside another.
+    assert_eq!(with("It takes 5ms.", &[("5", "7")]), None);
+    assert_eq!(with("It takes 5 days.", &[("five", "7")]), None);
+    assert_eq!(
+        with("It takes 5 days.", &[("5", "7"), ("5 days", "a week")]),
+        None
+    );
+}
+
+/// Finds the day and the name, whichever point is which.
+struct Both;
+
+#[async_trait]
+impl LlmProvider for Both {
+    async fn generate(&self, request: LlmRequest) -> Result<String, LlmError> {
+        let day = usize::from(!request.user_prompt.contains("P0: We ship on Friday"));
+        Ok(serde_json::json!({ "contradicted": [
+            {"sentence": 0, "point": day, "now": "Friday",
+             "changes": [{"was": "Monday", "becomes": "Friday"}]},
+            {"sentence": 0, "point": 1 - day, "now": "Wren",
+             "changes": [{"was": "Lark", "becomes": "Wren"}]},
+        ]})
+        .to_string())
+    }
+    fn is_available(&self) -> bool {
+        true
+    }
+    fn name(&self) -> &str {
+        "both"
+    }
+    fn backend(&self) -> LlmBackend {
+        LlmBackend::Api
+    }
+    fn corrects_sentences(&self) -> bool {
+        true
+    }
+}
+
+#[tokio::test]
+async fn ux_hand_7_two_decisions_correct_one_sentence() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    save(&db, "day_old", "We ship on Monday.", "decision", None).await;
+    save(&db, "app_old", "Our app is called Lark.", "decision", None).await;
+    db.age_memories(7200).await;
+    let then = (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339();
+    db.insert_page(
+        "page_ship",
+        "Ship",
+        None,
+        "Lark ships on Monday.\n",
+        None,
+        Some("wenlan"),
+        &["day_old", "app_old"],
+        &then,
+    )
+    .await
+    .unwrap();
+    db.set_page_review_status("page_ship", "confirmed")
+        .await
+        .unwrap();
+    save(
+        &db,
+        "day",
+        "We ship on Friday.",
+        "decision",
+        Some("day_old"),
+    )
+    .await;
+    let name = "Our app is called Wren.";
+    save(&db, "app", name, "decision", Some("app_old")).await;
+
+    super::settle_page(&db, "page_ship", &[], &Both, None)
+        .await
+        .unwrap();
+
+    let after = db.get_page("page_ship").await.unwrap().unwrap();
+    assert_eq!(after.content, "Wren ships on Friday.\n");
+    assert_eq!(after.stale_reason, None);
 }
 
 /// Saved while the page's open question is answered: it is not taken for
@@ -2689,7 +2789,7 @@ fn ux_ask_8_what_counts_as_the_rest_of_a_sentence() {
 async fn ux_hand_17_a_decision_saved_during_a_check_still_waits() {
     let text = "The banner says one brain for you.";
     // Whether the first check ends well or the conversation goes away.
-    for answers in [vec![NOTHING], Vec::new()] {
+    for answers in [vec![NOTHING.to_string()], Vec::new()] {
         let (db, _dir) = test_db().await;
         page(&db).await;
         refresh(&db, NOTHING).await;

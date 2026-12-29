@@ -155,7 +155,7 @@ async fn ux_hand_9_a_conversation_corrects_only_what_a_decision_contradicts() {
     let done = call(
         "codex",
         Some(answer(
-            r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "March", "now": "April", "text": "The launch is in April."}]}"#,
+            r#"{"contradicted": [{"sentence": 0, "point": 0, "now": "April", "changes": [{"was": "March", "becomes": "April"}]}]}"#,
         )),
     )
     .await
@@ -200,7 +200,7 @@ async fn ux_hand_9_a_conversation_corrects_only_what_a_decision_contradicts() {
     let may = |question: wenlan_types::ai_memory_import::AiMemoryQuestion| {
         AiMemoryAnswer {
         id: question.id,
-        text: r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "April", "now": "May", "text": "The launch is in May."}]}"#
+        text: r#"{"contradicted": [{"sentence": 0, "point": 0, "now": "May", "changes": [{"was": "April", "becomes": "May"}]}]}"#
             .into(),
     }
     };
@@ -342,7 +342,7 @@ async fn ux_hand_17_a_saved_change_brings_its_page_to_the_same_chat() {
     );
     let answer = AiMemoryAnswer {
         id: question.id,
-        text: r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "March", "now": "April", "text": "The launch is in April."}]}"#.into(),
+        text: r#"{"contradicted": [{"sentence": 0, "point": 0, "now": "April", "changes": [{"was": "March", "becomes": "April"}]}]}"#.into(),
     };
     let done = call(Some(answer), None).await.unwrap().0;
     assert_eq!(done.state, AiMemorySessionState::Done);

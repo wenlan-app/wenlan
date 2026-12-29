@@ -2170,7 +2170,7 @@ pub async fn commit_saying(
 
 #[path = "steep_automatic.rs"]
 mod automatic;
-pub(crate) use automatic::unfence;
+pub(crate) use automatic::{drop_markers, unfence};
 pub use automatic::{rewrite_one_code_page, CodeRewriteOutcome};
 
 #[cfg(test)]

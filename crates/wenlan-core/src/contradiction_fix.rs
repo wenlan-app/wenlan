@@ -149,6 +149,9 @@ struct SoFar {
     to_check: usize,
     /// Contradicted sentences the page refused to change so far.
     left: usize,
+    /// Those of them no other try would change.
+    #[serde(default)]
+    left_held: usize,
     /// What is found for `points` so far: written once the whole page was
     /// checked against them, all of it or nothing.
     #[serde(default)]
@@ -165,8 +168,7 @@ struct Kept {
     hash: String,
     /// Where the sentence stands, counted from the end of the page.
     from_end: usize,
-    was: Vec<String>,
-    text: Option<String>,
+    changes: Vec<Change>,
     typed: bool,
 }
 
@@ -189,12 +191,30 @@ pub struct SettledPoint {
 struct Contradiction<'a> {
     sentence: &'a PageSentence,
     point: &'a SettledPoint,
-    /// The replacement sentence, never empty; `None` when the model gave nothing to put in its place.
-    text: Option<String>,
-    /// The words of the sentence that are wrong now.
-    was: Vec<String>,
+    /// What is wrong in it. One with nothing to put in its place changes
+    /// nothing, and neither does what else rests on the same point.
+    changes: Vec<Change>,
     /// The person's own words settle it, and the answer quotes them.
     typed: bool,
+}
+
+/// Words of a sentence that are wrong, and what stands there instead.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct Change {
+    was: String,
+    #[serde(default)]
+    becomes: Option<String>,
+}
+
+impl Contradiction<'_> {
+    fn has_an_answer(&self) -> bool {
+        self.changes.iter().all(|change| change.becomes.is_some())
+    }
+
+    /// The same finding again.
+    fn same_as(&self, other: &Self) -> bool {
+        self.sentence.idx == other.sentence.idx && self.point.memory_id == other.point.memory_id
+    }
 }
 
 /// What the person typed, for changing their own sentences.
@@ -219,7 +239,9 @@ impl Typed {
 /// What came of checking pages.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct FixReport {
+    /// Sentences changed, and the page writes that did it.
     pub changed: usize,
+    writes: usize,
     pub proposed: usize,
     /// Whole-page revision cards the write path staged instead of landing.
     pub staged: usize,
@@ -438,7 +460,7 @@ async fn settle(
     };
     // Each write that landed moved the page on by one version and one source
     // revision; any other change since the fence keeps it waiting.
-    let landed = i64::try_from(report.changed).unwrap_or(0);
+    let landed = i64::try_from(report.writes).unwrap_or(0);
     revision += landed;
     if report.so_far.is_some() {
         // Part of it is checked; the next turn goes on from there.
@@ -459,7 +481,9 @@ async fn settle(
         // waits for its ordinary rewrite still gets that.
         let held = settles || page.stale_reason.is_none();
         still_outdated(db, &page, held).await?;
-        if report.left == report.held {
+        // Where the page also waits for its ordinary update, that would forget
+        // the points: they are tried again after it.
+        if report.left == report.held && held {
             // Asking again gives the same: it waits for an AI tool that reads
             // the whole page.
             leave(db, page_id, revision, ids).await?;
@@ -1415,26 +1439,29 @@ async fn check_page(
     let fixed = fixed_lines(&page.content);
     let mut held = std::mem::take(&mut so_far.held);
     let mut found: Vec<Contradiction> = Vec::new();
+    // Points something was found for that is not there any more.
+    let mut lost: HashSet<String> = HashSet::new();
     for kept in std::mem::take(&mut so_far.kept) {
-        let sentence = shown
-            .iter()
-            .rev()
-            .nth(kept.from_end)
-            .filter(|s| s.hash == kept.hash);
+        let sentence = shown.iter().rev().nth(kept.from_end).copied();
         let point = point_parts
             .iter()
             .flatten()
+            .copied()
             .find(|p| point_key(p) == kept.point);
         match (sentence, point) {
-            (Some(sentence), Some(point)) => found.push(Contradiction {
-                sentence,
-                point,
-                text: kept.text,
-                was: kept.was,
-                typed: kept.typed,
-            }),
+            (Some(sentence), Some(point))
+                if sentence.hash == kept.hash
+                    || with_changes(&sentence.text, &kept.changes).is_some() =>
+            {
+                found.push(Contradiction {
+                    sentence,
+                    point,
+                    changes: kept.changes,
+                    typed: kept.typed,
+                })
+            }
             _ => {
-                held.insert(kept.point);
+                lost.insert(kept.point);
             }
         }
     }
@@ -1459,12 +1486,9 @@ async fn check_page(
             asked = true;
             held.extend(answer.held);
             for item in answer.found {
-                match found
-                    .iter_mut()
-                    .find(|f| f.sentence.idx == item.sentence.idx)
-                {
+                match found.iter_mut().find(|known| known.same_as(&item)) {
                     None => found.push(item),
-                    Some(named) if named.text.is_none() => *named = item,
+                    Some(known) if !known.has_an_answer() => *known = item,
                     Some(_) => {}
                 }
             }
@@ -1475,24 +1499,23 @@ async fn check_page(
         so_far.to_check = shown.len();
     }
     // Not checked against the whole page yet: kept for the next turn.
+    held.extend(lost.iter().cloned());
     if stopped {
-        let (open, ready): (Vec<_>, Vec<_>) = found
+        let open = |key: &String| so_far.points.contains(key);
+        let (later, ready): (Vec<_>, Vec<_>) = found
             .into_iter()
-            .partition(|item| so_far.points.contains(&point_key(item.point)));
+            .partition(|item| open(&point_key(item.point)));
         found = ready;
-        so_far.held = held
-            .iter()
-            .filter(|key| so_far.points.contains(*key))
-            .cloned()
-            .collect();
-        so_far.kept = open
+        let (later_held, ready_held) = held.into_iter().partition(open);
+        held = ready_held;
+        so_far.held = later_held;
+        so_far.kept = later
             .into_iter()
             .map(|item| Kept {
                 point: point_key(item.point),
                 hash: item.sentence.hash.clone(),
                 from_end: shown.iter().filter(|s| s.idx > item.sentence.idx).count(),
-                was: item.was,
-                text: item.text,
+                changes: item.changes,
                 typed: item.typed,
             })
             .collect();
@@ -1504,18 +1527,29 @@ async fn check_page(
     for item in &found {
         let still_there = shown.iter().any(|s| {
             fixed.contains(&s.idx)
-                && item
-                    .was
-                    .iter()
-                    .any(|words| tells(words) && has_words(&s.text, words))
+                && item.changes.iter().any(|change| {
+                    tells(&item.sentence.text, &change.was) && has_words(&s.text, &change.was)
+                })
         });
-        if item.text.is_none() || still_there {
+        if !item.has_an_answer() || still_there {
             held.insert(point_key(item.point));
         }
     }
-    let before = found.len();
+    for key in &held {
+        let of_it = found
+            .iter()
+            .filter(|item| point_key(item.point) == *key)
+            .count();
+        // One the model called wrong without showing what is: a page that
+        // waits is not up to date for that, and any other is left alone.
+        let shown_wrong = of_it > 0 || lost.contains(key);
+        report.held += if shown_wrong || page.stale_reason.is_some() {
+            of_it.max(1)
+        } else {
+            0
+        };
+    }
     found.retain(|item| !held.contains(&point_key(item.point)));
-    report.held = before - found.len();
     report.left += report.held;
     if report.held > 0 {
         log::info!(
@@ -1524,106 +1558,133 @@ async fn check_page(
             report.held
         );
     }
-    // Before either path: a point that no longer stands (replaced or hidden
-    // since it was kept) contradicts nothing.
-    let mut standing: std::collections::HashMap<&str, bool> = std::collections::HashMap::new();
+    let mut groups: Vec<Vec<Contradiction>> = Vec::new();
+    for item in found {
+        match groups
+            .iter_mut()
+            .find(|group| group[0].point.memory_id == item.point.memory_id)
+        {
+            Some(group) => group.push(item),
+            None => groups.push(vec![item]),
+        }
+    }
     // Proposals first: they leave the page's version alone, so the version the
     // note was read at still holds for each of them.
     let mut in_place = Vec::new();
-    for item in found {
-        let (sentence, point) = (item.sentence, item.point);
-        let said = typed.decides(&item);
-        let new_text = item.text;
-        let stands = match standing.get(point.memory_id.as_str()) {
-            Some(stands) => *stands,
-            None => {
-                let stands = db.memory_stands(&point.memory_id).await.unwrap_or(false);
-                standing.insert(point.memory_id.as_str(), stands);
-                stands
-            }
-        };
-        if !stands {
+    'groups: for group in groups {
+        let memory_id = group[0].point.memory_id.as_str();
+        // A point that no longer stands (replaced or hidden since it was kept)
+        // contradicts nothing.
+        if !db.memory_stands(memory_id).await.unwrap_or(false) {
             log::warn!(
-                "[contradiction-fix] point {} no longer stands; note {} is left as it is",
-                point.memory_id,
+                "[contradiction-fix] point {memory_id} no longer stands; note {} is left as it is",
                 page.id
             );
             continue;
         }
-        let Some(text) = new_text else {
-            continue;
-        };
-        let ai_unlocked =
-            sentence.author == SentenceAuthor::Ai && !sentence.protected && !page.review_required;
-        if ai_unlocked {
-            in_place.push((sentence, point, text, None));
-            continue;
-        }
-        // Their own words, and they typed what is so now. One they said no to
-        // stays with them.
-        if let Some(said) = said {
-            if !crate::sentences::answered_before(db, &page.id, &sentence.hash, &point.memory_id)
-                .await?
+        let count = group.len();
+        let mut said = None;
+        let mut ask_first = Vec::new();
+        let mut direct = Vec::new();
+        for item in group {
+            let sentence = item.sentence;
+            if sentence.author == SentenceAuthor::Ai && !sentence.protected && !page.review_required
             {
-                in_place.push((sentence, point, text, Some(said.text.as_str())));
-            } else {
+                direct.push(item);
+                continue;
+            }
+            // One they said no to stays with them, and so does the rest:
+            // changed around it, the page would argue with their sentence.
+            if crate::sentences::answered_before(db, &page.id, &sentence.hash, memory_id).await? {
                 log::info!(
-                    "[contradiction-fix] the person already said no on {}; their sentence stays",
+                    "[contradiction-fix] the person already said no on {}; the page stays",
                     page.id
                 );
+                continue 'groups;
             }
-            continue;
+            // Their own words, and they typed what is so now.
+            match typed.decides(&item) {
+                Some(line) => {
+                    said = Some(line.text.as_str());
+                    direct.push(item);
+                }
+                None => ask_first.push(item),
+            }
         }
-        let request = SentenceProposeRequest {
-            sentence_hash: sentence.hash.clone(),
-            text,
-            why: None,
-            reason: None,
-            expected_version: Some(sentences.version),
-        };
-        match crate::sentences::propose_contradicted_sentence(
-            db,
-            &page.id,
-            &request,
-            NIGHT_AGENT,
-            &point.memory_id,
-        )
-        .await
-        {
-            Ok(Some(_)) => report.proposed += 1,
-            Ok(None) => log::info!(
-                "[contradiction-fix] a proposal for {} is already waiting or was refused; not filed again",
-                page.id
-            ),
-            Err(error) => {
-                log::warn!(
-                    "[contradiction-fix] a proposal for {} not filed: {error}",
+        for item in ask_first {
+            let Some(text) = with_changes(&item.sentence.text, &item.changes) else {
+                report.left += count;
+                continue 'groups;
+            };
+            let request = SentenceProposeRequest {
+                sentence_hash: item.sentence.hash.clone(),
+                text,
+                why: None,
+                reason: None,
+                expected_version: Some(sentences.version),
+            };
+            match crate::sentences::propose_contradicted_sentence(
+                db,
+                &page.id,
+                &request,
+                NIGHT_AGENT,
+                memory_id,
+            )
+            .await
+            {
+                Ok(Some(_)) => report.proposed += 1,
+                Ok(None) => log::info!(
+                    "[contradiction-fix] a proposal for {} is already waiting; not filed again",
                     page.id
-                );
-                report.left += 1;
+                ),
+                Err(error) => {
+                    log::warn!(
+                        "[contradiction-fix] a proposal for {} not filed: {error}",
+                        page.id
+                    );
+                    report.left += count;
+                    continue 'groups;
+                }
             }
+        }
+        if !direct.is_empty() {
+            in_place.push((direct, said));
         }
     }
-    // The sentences to change, one write each, each fenced on the version the
-    // note had just before it. A note that moved under us is left alone.
+    // One write for all of a point's sentences, fenced on the version the note
+    // had just before it. A note that moved under us is left alone.
     let mut version = sentences.version;
     let unchecked = shown.len().saturating_sub(so_far.to_check);
     let unchecked = shown.get(unchecked).map_or(u32::MAX, |s| s.idx);
     let mut written: Vec<&String> = Vec::new();
-    let mut waiting = in_place.len();
+    // Sentences an earlier point changed, as they read now.
+    let mut reads: HashMap<u32, String> = HashMap::new();
+    let mut waiting: usize = in_place.iter().map(|(group, _)| group.len()).sum();
     let mut own = Vec::new();
     let mut failed = None;
-    for (sentence, point, text, said) in in_place {
+    'writes: for (group, said) in in_place {
         // Shared while the model answered: it waits, and is a suggestion then.
         if said.is_some() && !only_theirs(page).await.unwrap_or(false) {
             continue;
+        }
+        let point = group[0].point;
+        let mut texts = Vec::new();
+        for item in &group {
+            let now = reads.get(&item.sentence.idx);
+            let now = now.unwrap_or(&item.sentence.text);
+            let Some(text) = with_changes(now, &item.changes) else {
+                // An earlier point changed these very words: looked at again.
+                continue 'writes;
+            };
+            let hash =
+                crate::authorship::sentence_hash(&crate::authorship::normalize_sentence(now));
+            texts.push((hash, text));
         }
         match change_in_place(
             db,
             page,
             version,
-            &sentence.hash,
-            &text,
+            &texts,
             &point.memory_id,
             said,
             knowledge_path,
@@ -1631,41 +1692,46 @@ async fn check_page(
         .await
         {
             Ok(InPlace::Wrote(next)) => {
-                if let Some(said) = said {
-                    own.push(OwnSentenceChange {
-                        before: crate::citations::strip_markers(&sentence.text)
-                            .trim()
-                            .to_string(),
-                        after: text.clone(),
-                        said: said.to_string(),
-                    });
-                }
                 version = next;
-                report.changed += 1;
-                waiting -= 1;
-                // The count from the end no longer holds.
-                if sentence.idx >= unchecked {
-                    so_far.to_check = usize::MAX;
-                }
-                // Only once no other sentence says the same: that one would
-                // look like this change undone.
-                written.push(&sentence.hash);
-                let same = |hash: &&String| **hash == sentence.hash;
-                if written.iter().copied().filter(same).count()
-                    == shown.iter().map(|s| &s.hash).filter(same).count()
-                {
-                    // The change landed, so it is told before this stops.
-                    if let Err(error) =
-                        note_changed(db, &page.id, &point.memory_id, &sentence.hash).await
+                report.writes += 1;
+                report.changed += group.len();
+                waiting -= group.len();
+                for (item, (_, text)) in group.iter().zip(texts) {
+                    let sentence = item.sentence;
+                    if let Some(line) = said.filter(|_| may_be_theirs(sentence)) {
+                        own.push(OwnSentenceChange {
+                            before: crate::citations::strip_markers(&sentence.text)
+                                .trim()
+                                .to_string(),
+                            after: text.clone(),
+                            said: line.to_string(),
+                        });
+                    }
+                    reads.insert(sentence.idx, text);
+                    // The count from the end no longer holds.
+                    if sentence.idx >= unchecked {
+                        so_far.to_check = usize::MAX;
+                    }
+                    // Only once no other sentence says the same: that one would
+                    // look like this change undone.
+                    written.push(&sentence.hash);
+                    let same = |hash: &&String| **hash == sentence.hash;
+                    if written.iter().copied().filter(same).count()
+                        == shown.iter().map(|s| &s.hash).filter(same).count()
                     {
-                        failed = Some(error);
-                        break;
+                        // The change landed, so it is told before this stops.
+                        if let Err(error) =
+                            note_changed(db, &page.id, &point.memory_id, &sentence.hash).await
+                        {
+                            failed = Some(error);
+                            break 'writes;
+                        }
                     }
                 }
             }
             Ok(InPlace::Moved) => {
                 log::warn!(
-                    "[contradiction-fix] note {} moved on; its sentence is left as it is",
+                    "[contradiction-fix] note {} moved on; its sentences are left as they are",
                     page.id
                 );
                 break;
@@ -1681,7 +1747,7 @@ async fn check_page(
                 if cards + proposals == 0 {
                     break;
                 }
-                waiting -= 1;
+                waiting -= group.len();
                 // A proposal leaves the page as it was, so the next sentence
                 // still can change; a card holds the whole page.
                 if cards > 0 {
@@ -1698,9 +1764,11 @@ async fn check_page(
     if stopped {
         so_far.version = version;
         so_far.left += report.left;
+        so_far.left_held += report.held;
         report.so_far = Some(so_far);
     } else {
         report.left += so_far.left;
+        report.held += so_far.left_held;
     }
     if report.did_something() {
         // Nobody listens to the automatic refresh.
@@ -1855,8 +1923,18 @@ struct Answer<'a> {
     found: Vec<Contradiction<'a>>,
     /// Points that change nothing: something they contradict could not be used.
     held: HashSet<String>,
-    /// What to look at again, in words for the model.
-    again: Vec<String>,
+    /// What to look at again, in words for the model, and the point it is
+    /// about.
+    again: Vec<(String, String)>,
+}
+
+impl Answer<'_> {
+    /// Without an answer to what was asked again, nothing of it is used.
+    fn unanswered(mut self) -> Self {
+        self.held
+            .extend(self.again.drain(..).map(|(point, _)| point));
+        self
+    }
 }
 
 /// Ask the model which of these sentences the points contradict. An answer
@@ -1890,7 +1968,9 @@ async fn ask<'a>(
                 first = before;
                 answer
             }
-            (Err(_), Some(first)) => return Ok(first),
+            // The conversation left: the next one is asked from the start.
+            (Err(_), Some(first)) if model.is_available() => return Ok(first.unanswered()),
+            (Err(error), Some(_)) => return Err(WenlanError::Llm(error.to_string())),
             (Err(error), None) => return Err(WenlanError::Llm(error.to_string())),
         };
         let Some(read) = parse(&answer, shown, points, typed, fixed) else {
@@ -1903,11 +1983,15 @@ async fn ask<'a>(
             "\nYou answered:\n{}\n\nBefore it is used, look at this again:\n- {}\n\
              Then give the whole answer again, as JSON only.\n",
             answer.trim(),
-            read.again.join("\n- ")
+            read.again
+                .iter()
+                .map(|(_, what)| what.as_str())
+                .collect::<Vec<_>>()
+                .join("\n- ")
         ));
         first = Some(read);
     }
-    first.ok_or_else(|| {
+    first.map(Answer::unanswered).ok_or_else(|| {
         WenlanError::Validation(
             "the model's answer about contradicted sentences could not be read".into(),
         )
@@ -1929,8 +2013,8 @@ enum InPlace {
     },
 }
 
-/// Replace one sentence through the machine write the automatic refresh uses
-/// (`re_distill`), so authorship, history and the sentence gate treat it as
+/// Replace sentences, each named by its hash, in the one machine write the
+/// automatic refresh uses (`re_distill`), so authorship, history and the sentence gate treat it as
 /// any other refresh. With `said`, what the person typed, it is recorded as
 /// asked by them, which is what may change a sentence of theirs (UX-WHO-2). The
 /// new point's memory joins the note's sources.
@@ -1938,8 +2022,7 @@ async fn change_in_place(
     db: &MemoryDB,
     page: &Page,
     expected_version: i64,
-    hash: &str,
-    text: &str,
+    texts: &[(String, String)],
     memory_id: &str,
     said: Option<&str>,
     knowledge_path: Option<&std::path::Path>,
@@ -1950,7 +2033,7 @@ async fn change_in_place(
         .get_page_source_revision(page_id)
         .await
         .map_err(|e| e.to_string())?;
-    let Some(current) = db.get_page(page_id).await.map_err(|e| e.to_string())? else {
+    let Some(mut current) = db.get_page(page_id).await.map_err(|e| e.to_string())? else {
         return Ok(InPlace::Moved);
     };
     // Moved to another Space counts too: the point was chosen for this one.
@@ -1961,9 +2044,19 @@ async fn change_in_place(
     if !sources.iter().any(|id| id == memory_id) {
         sources.push(memory_id.to_string());
     }
-    let (content, citations) =
-        crate::sentences::body_with_replaced_sentence(&current, hash, text, &sources, memory_id)
-            .map_err(|e| e.to_string())?;
+    let mut citations = None;
+    for (hash, text) in texts {
+        let (content, cites) = crate::sentences::body_with_replaced_sentence(
+            &current, hash, text, &sources, memory_id,
+        )
+        .map_err(|e| e.to_string())?;
+        current.content = content;
+        if let Some((json, _)) = &cites {
+            current.citations = serde_json::from_str(json).map_err(|e| e.to_string())?;
+            citations = cites;
+        }
+    }
+    let content = current.content;
     // Boxed: a page write is deep, and the refresh that gets here is too. On a
     // worker thread's 2 MB stack a debug build ran out.
     let req = UpdatePageRequest {
@@ -2067,17 +2160,18 @@ fn prompt(sentences: &[&PageSentence], points: &[&SettledPoint], typed: &Typed) 
          point that only considers, asks or suggests something contradicts nothing, and a \
          sentence that tells what was so at an earlier date stays true. When unsure whether \
          a point makes anything wrong, list nothing for it.\n\nFor each, give the sentence \
-         number, the point number, `was`: a list of the words of the sentence that are now \
-         wrong, as few as possible, each copied exactly from the sentence, `now`: the words \
-         of the point that say otherwise, copied exactly from the point, and `text`: the \
-         whole sentence as it should now read, one sentence, in the language of the original, \
-         with no [1]-style markers. In `text` only the words in `was` change; every other \
-         word stays, and so does every claim the point does not touch. A reason for the \
-         earlier choice can be told as what was so before. Leave `text` out where the point \
-         does not say what is true instead, and for a quotation or a line of a drawing or \
-         code: those are never changed.\n\nAnswer with JSON only: \
-         {\"contradicted\": [{\"sentence\": 0, \"point\": 0, \"was\": [\"...\"], \
-         \"now\": \"...\", \"text\": \"...\"}]}. \
+         number, the point number, `now`: the words of the point that say otherwise, copied \
+         exactly from the point, and `changes`: the words of the sentence that are wrong now, \
+         `was`, as few as possible and copied exactly from the sentence, with `becomes`, what \
+         stands in their place, in the language of the sentence. Wenlan puts `becomes` where \
+         `was` stands and changes nothing else, so the sentence has to read well with it; \
+         take the words around it into both where it would not. A claim the point does not \
+         touch is not in `was`. A reason for the earlier choice can be told as what was so \
+         before. Leave `becomes` out where the point does not say what is true instead, and \
+         for a quotation or a line of a drawing or code: those are never changed.\n\n\
+         Answer with JSON only: \
+         {\"contradicted\": [{\"sentence\": 0, \"point\": 0, \"now\": \"...\", \
+         \"changes\": [{\"was\": \"...\", \"becomes\": \"...\"}]}]}. \
          Answer {\"contradicted\": []} when nothing is contradicted.\n\n",
     );
     if points
@@ -2181,70 +2275,79 @@ fn has_words(text: &str, wanted: &str) -> bool {
     !wanted.is_empty() && text.windows(wanted.len()).any(|part| part == wanted)
 }
 
-/// Whether these words are enough to find what else on a page is about the
-/// same thing: more than one, a name or a number.
-fn tells(wrong: &str) -> bool {
-    words(wrong).len() > 1 || wrong.chars().any(|c| c.is_numeric() || c.is_uppercase())
+/// Whether these words of `sentence` are enough to find what else on a page is
+/// about the same thing: a name, an amount, or a longer phrase. "It" and "the"
+/// stand everywhere.
+fn tells(sentence: &str, wrong: &str) -> bool {
+    let letters = wrong.chars().filter(|c| c.is_alphanumeric()).count();
+    let count = words(wrong).len();
+    let cjk = wrong
+        .chars()
+        .any(|c| c.is_alphabetic() && u32::from(c) >= 0x2E80);
+    if cjk {
+        return letters >= 3;
+    }
+    let name = wrong
+        .split(|c: char| !c.is_alphanumeric())
+        .enumerate()
+        .any(|(at, word)| {
+            let starts = at == 0
+                && sentence
+                    .trim_start_matches(['-', '*', ' '])
+                    .starts_with(wrong);
+            let long = word.chars().count();
+            word.chars().skip(1).any(char::is_uppercase)
+                || (word.chars().next().is_some_and(char::is_uppercase)
+                    && long >= if starts { 5 } else { 3 })
+        });
+    let amount = wrong.chars().any(char::is_numeric) && letters >= 2;
+    name || amount || (count > 1 && letters >= 8)
 }
 
-/// Whether `text` is `sentence` with only the words in `was` changed. The one
-/// word beside a change may change with it, as "a" does to "an".
-fn keeps_the_rest(sentence: &str, was: &[String], text: &str) -> bool {
-    let (before, after) = (words(sentence), words(text));
-    let mut wrong = vec![false; before.len()];
-    for span in was.iter().map(|span| words(span)) {
-        if span.is_empty() {
-            continue;
-        }
-        for at in 0..(before.len() + 1).saturating_sub(span.len()) {
-            if before[at..at + span.len()] == span[..] {
-                wrong[at..at + span.len()].fill(true);
+/// `sentence` with each `was` put right wherever it stands as words of its
+/// own, and without citation marks. `None` when one of them does not stand
+/// there, has nothing to put in its place, or two overlap.
+fn with_changes(sentence: &str, changes: &[Change]) -> Option<String> {
+    let joins = |c: char| c.is_alphanumeric() && u32::from(c) < 0x2E80;
+    let mut spans: Vec<(usize, usize, String)> = Vec::new();
+    for change in changes {
+        let becomes = change.becomes.as_deref()?;
+        let was = change.was.as_str();
+        let before = spans.len();
+        for (at, _) in sentence.match_indices(was) {
+            let end = at + was.len();
+            let cut_left = was.starts_with(joins) && sentence[..at].ends_with(joins);
+            let cut_right = was.ends_with(joins) && sentence[end..].starts_with(joins);
+            if !cut_left && !cut_right {
+                spans.push((at, end, becomes.to_string()));
             }
         }
+        if spans.len() == before {
+            return None;
+        }
     }
-    let mut from = 0;
+    spans.sort();
+    if changes.is_empty() || spans.windows(2).any(|pair| pair[0].1 > pair[1].0) {
+        return None;
+    }
+    let mut out = String::with_capacity(sentence.len());
     let mut at = 0;
-    while at < before.len() {
-        if wrong[at] {
-            at += 1;
-            continue;
-        }
-        let end = (at..before.len())
-            .find(|k| wrong[*k])
-            .unwrap_or(before.len());
-        let (first, last) = (at == 0, end == before.len());
-        // Without the word on a side that touches a change, when it moved too.
-        let found = [(0, 0), (1, 0), (0, 1), (1, 1)]
-            .into_iter()
-            .filter(|(left, right)| !(first && *left == 1) && !(last && *right == 1))
-            .find_map(|(left, right)| {
-                let kept = before.get(at + left..end.checked_sub(right)?)?;
-                let starts = 0..(after.len() + 1).saturating_sub(kept.len());
-                starts
-                    .filter(|k| *k >= from && !(first && *k != 0))
-                    .find(|k| {
-                        after[*k..*k + kept.len()] == *kept
-                            && !(last && k + kept.len() != after.len())
-                    })
-                    .map(|k| k + kept.len())
-            });
-        match found {
-            Some(next) => from = next,
-            None => return false,
-        }
+    for (start, end, becomes) in spans {
+        out.push_str(&sentence[at..start]);
+        out.push_str(&becomes);
         at = end;
     }
-    true
+    out.push_str(&sentence[at..]);
+    Some(crate::steep::drop_markers(&out).trim().to_string())
 }
 
-/// The contradictions the answer names that hold up. One with no replacement
-/// is kept without a text, unless another gives that sentence one, and so is
-/// one whose replacement changes more than the words it calls wrong. Dropped: a
-/// heading, one that does not quote what it corrects from the sentence and from
-/// the point, a replacement that reads as the sentence already does, and a
-/// second change to the same sentence. A citation marker in a replacement is
-/// taken out: nothing the note cites backs it. `None` when the answer cannot be
-/// read, or names a sentence or point the model was not shown.
+/// The contradictions the answer names that hold up. One with nothing to put
+/// in place of the wrong words is kept as such, unless another gives that. Kept
+/// out: a heading, one that does not quote what it corrects from the sentence
+/// and from the point (its point then changes nothing), a change that leaves
+/// the sentence as it was, and a second one of the same sentence for the same
+/// point. `None` when the answer cannot be read, or names a sentence or point
+/// the model was not shown.
 fn parse<'a>(
     answer: &str,
     shown: &[&'a PageSentence],
@@ -2253,18 +2356,12 @@ fn parse<'a>(
     fixed: &HashSet<u32>,
 ) -> Option<Answer<'a>> {
     #[derive(serde::Deserialize)]
-    #[serde(untagged)]
-    enum Spans {
-        One(String),
-        Many(Vec<String>),
-    }
-    #[derive(serde::Deserialize)]
     struct Item {
         sentence: serde_json::Value,
         point: serde_json::Value,
-        was: Option<Spans>,
         now: Option<String>,
-        text: Option<String>,
+        #[serde(default)]
+        changes: Vec<Change>,
         typed: Option<String>,
     }
     #[derive(serde::Deserialize)]
@@ -2283,8 +2380,6 @@ fn parse<'a>(
     };
     let mut out = Answer::default();
     let mut named = HashSet::new();
-    let mut taken = HashSet::new();
-    let mut unanswered = Vec::new();
     for item in parsed.contradicted {
         let point = *points.get(number(&item.point)?)?;
         // The number is the sentence's own `idx`, as the prompt printed it.
@@ -2293,96 +2388,109 @@ fn parse<'a>(
         if sentence.text.starts_with('#') {
             continue;
         }
-        let was = match item.was {
-            Some(Spans::One(words)) => vec![words],
-            Some(Spans::Many(words)) => words,
-            None => Vec::new(),
-        };
-        let text = crate::citations::strip_markers(&item.text.unwrap_or_default());
-        if was.is_empty()
-            || !was.iter().all(|words| quotes(&sentence.text, words))
+        let mut changes = item.changes;
+        for change in &mut changes {
+            // An empty place is no answer: a sentence loses nothing here.
+            change.becomes = change
+                .becomes
+                .take()
+                .map(|text| crate::steep::drop_markers(&text))
+                .filter(|text| text.contains(char::is_alphanumeric) && !text.contains('\n'))
+                .filter(|_| !fixed.contains(&sentence.idx));
+        }
+        // Whether each `was` stands there, whatever is to take its place.
+        let there: Vec<Change> = changes
+            .iter()
+            .map(|change| Change {
+                was: change.was.clone(),
+                becomes: Some("x".into()),
+            })
+            .collect();
+        let words_there = changes
+            .iter()
+            .all(|change| change.was.contains(char::is_alphanumeric));
+        if !words_there
+            || with_changes(&sentence.text, &there).is_none()
             || !quotes(&point.text, &item.now.unwrap_or_default())
         {
             log::info!(
                 "[contradiction-fix] sentence {wanted} stays: the model did not quote what it corrects"
             );
             out.held.insert(point_key(point));
-            out.again.push(format!(
-                "S{wanted}: `was` has to be words of S{wanted} and `now` words of the point, \
-                 copied exactly. Leave S{wanted} out if there are none."
+            out.again.push((
+                point_key(point),
+                format!(
+                    "S{wanted}: each `was` has to be whole words of S{wanted}, copied exactly \
+                     and none inside another, and `now` words of the point. Leave S{wanted} \
+                     out if the point does not make it wrong."
+                ),
             ));
             continue;
         }
-        named.insert(sentence.idx);
-        if fixed.contains(&sentence.idx) || !text.contains(char::is_alphanumeric) {
-            unanswered.push((sentence, point, was));
+        named.insert((sentence.idx, point_key(point)));
+        let after = with_changes(&sentence.text, &changes);
+        if after.as_deref().is_some_and(|after| {
+            crate::authorship::normalize_sentence(after)
+                == crate::authorship::normalize_sentence(&crate::steep::drop_markers(
+                    &sentence.text,
+                ))
+        }) {
             continue;
         }
-        if crate::authorship::normalize_sentence(&text)
-            == crate::authorship::normalize_sentence(&sentence.text)
-            || taken.contains(&sentence.idx)
-        {
-            continue;
-        }
-        if !keeps_the_rest(&sentence.text, &was, &text) {
-            out.again.push(format!(
-                "S{wanted}: `text` changes more than the words in `was`. Every other word of \
-                 S{wanted} has to stay as it is; if one of them is wrong too, add it to `was`."
-            ));
-            unanswered.push((sentence, point, was));
-            continue;
-        }
-        let long = words(&sentence.text).len();
-        if long > 12 && was.iter().map(|span| words(span).len()).sum::<usize>() >= long {
-            out.again.push(format!(
-                "S{wanted}: is every word of it wrong? Put only the wrong words in `was`, and \
-                 keep in `text` what the point does not touch."
+        let long = words(&crate::citations::strip_markers(&sentence.text)).len();
+        let wrong: usize = changes.iter().map(|change| words(&change.was).len()).sum();
+        if after.is_some() && long > 12 && wrong >= long {
+            out.again.push((
+                point_key(point),
+                format!(
+                    "S{wanted}: is every word of it wrong? Put only the wrong words in `was`, \
+                     so that what the point does not touch stays."
+                ),
             ));
         }
-        taken.insert(sentence.idx);
         let typed = item
             .typed
             .zip(typed.lines.get(&point.memory_id))
-            .is_some_and(|(words, line)| {
-                crate::typed_line::decides(&line.text, &words, &sentence.text, &text)
+            .zip(after.as_deref())
+            .is_some_and(|((words, line), after)| {
+                crate::typed_line::decides(&line.text, &words, &sentence.text, after)
             });
-        out.found.push(Contradiction {
+        let item = Contradiction {
             sentence,
             point,
-            text: Some(text),
-            was,
+            changes,
             typed,
-        });
-    }
-    for (sentence, point, was) in unanswered {
-        if taken.insert(sentence.idx) {
-            out.found.push(Contradiction {
-                sentence,
-                point,
-                text: None,
-                was,
-                typed: false,
-            });
+        };
+        match out.found.iter_mut().find(|known| known.same_as(&item)) {
+            None => out.found.push(item),
+            Some(known) if !known.has_an_answer() => *known = item,
+            Some(_) => {}
         }
     }
     // Sentences it did not name that have the very words it calls wrong.
     let mut asked = HashSet::new();
-    for wrong in out.found.iter().flat_map(|item| &item.was) {
-        if !tells(wrong) || !asked.insert(words(wrong)) {
-            continue;
-        }
-        let same: Vec<String> = shown
-            .iter()
-            .filter(|s| !named.contains(&s.idx) && has_words(&s.text, wrong))
-            .take(10)
-            .map(|s| format!("S{}", s.idx))
-            .collect();
-        if !same.is_empty() {
-            out.again.push(format!(
-                "{} also say \"{wrong}\": list each one the point makes wrong, without `text` \
-                 if it is a quotation or part of a drawing.",
-                same.join(", ")
-            ));
+    for item in &out.found {
+        let point = point_key(item.point);
+        for wrong in item.changes.iter().map(|change| change.was.as_str()) {
+            if !tells(&item.sentence.text, wrong) || !asked.insert((point.clone(), words(wrong))) {
+                continue;
+            }
+            let same: Vec<String> = shown
+                .iter()
+                .filter(|s| !named.contains(&(s.idx, point.clone())) && has_words(&s.text, wrong))
+                .take(10)
+                .map(|s| format!("S{}", s.idx))
+                .collect();
+            if !same.is_empty() {
+                out.again.push((
+                    point.clone(),
+                    format!(
+                        "{} also say \"{wrong}\": list each one the point makes wrong, without \
+                         `becomes` if it is a quotation or part of a drawing.",
+                        same.join(", ")
+                    ),
+                ));
+            }
         }
     }
     Some(out)
