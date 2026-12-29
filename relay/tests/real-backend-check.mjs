@@ -60,7 +60,7 @@ test('OAuth sample login reaches the real scoped Wenlan database through relay a
     const authorization = await beginSampleAuthorization(f);
     const login = await f.post('/pairing/sample', {
       username: f.issued.account.username, password: f.issued.password, approved: true,
-      clientId: authorization.client.client_id, resource: `${origin}/mcp`, space: 'atlas-review',
+      clientId: authorization.client.client_id, resource: `${origin}/mcp`, space: 'atlas-review', access: 'query',
     }, { cookie: authorization.cookie, origin, 'sec-fetch-site': 'same-origin' });
     assert.equal(login.status, 200, await login.clone().text());
     const callback = new URL((await login.json()).redirectTo);

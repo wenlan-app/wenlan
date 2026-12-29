@@ -1140,6 +1140,9 @@ pub async fn print_enrichment_status() {
         Ok(_) => println!(
             "Steep: status unavailable (daemon does not expose the background consent preference)"
         ),
+        Err(err) if daemon_unreachable(&err) || crate::client::is_another_program(&err) => {
+            println!("Steep: unknown until Wenlan is running")
+        }
         Err(err) => println!("Steep: status unavailable ({err})"),
     }
 }
@@ -1180,6 +1183,9 @@ pub async fn print_steep_summary() {
                 .downcast_ref::<reqwest::Error>()
                 .is_some_and(reqwest::Error::is_connect) =>
         {
+            "unknown until Wenlan is running".to_string()
+        }
+        Err(err) if crate::client::is_another_program(&err) => {
             "unknown until Wenlan is running".to_string()
         }
         Err(err) => format!("status unavailable ({err})"),
@@ -1247,17 +1253,32 @@ async fn print_daemon_health() -> Option<wenlan_core::home_bin::Version> {
     let url = origin_url("/api/health");
     match run_http_client().get(&url).send().await {
         Ok(resp) if resp.status().is_success() => {
-            println!("Daemon: running on {url}");
             match resp.json::<wenlan_types::responses::HealthResponse>().await {
-                Ok(health) => wenlan_core::home_bin::Version::parse(&health.version).ok(),
-                Err(_) => None,
+                Ok(health) => {
+                    println!("Daemon: running on {url}");
+                    wenlan_core::home_bin::Version::parse(&health.version).ok()
+                }
+                Err(_) => {
+                    match crate::client::recovery::another_program_at(&origin_host_from_env()).await
+                    {
+                        Some(another) => println!("Daemon: {another}"),
+                        None => println!("Daemon: running on {url}"),
+                    }
+                    None
+                }
             }
         }
-        Ok(resp) => {
-            println!("Daemon: unhealthy ({})", resp.status());
-            None
-        }
-        Err(_) => {
+        answer => {
+            if let Some(another) =
+                crate::client::recovery::another_program_at(&origin_host_from_env()).await
+            {
+                println!("Daemon: {another}");
+                return None;
+            }
+            if let Ok(resp) = answer {
+                println!("Daemon: unhealthy ({})", resp.status());
+                return None;
+            }
             println!("Daemon: not reachable on {url}");
             if super::service::autostart_off_marker_exists() {
                 println!(
@@ -1460,12 +1481,38 @@ fn origin_url(path: &str) -> String {
     format!("{}{}", origin_host_from_env(), path)
 }
 
-async fn get_json(path: &str) -> anyhow::Result<serde_json::Value> {
-    let resp = run_http_client().get(origin_url(path)).send().await?;
-    if !resp.status().is_success() {
-        return Err(anyhow::anyhow!("HTTP {}", resp.status()));
+/// The JSON Wenlan answered with, or why there is none: another program on its
+/// port, or the status it refused with.
+async fn json_answer(resp: reqwest::Response) -> anyhow::Result<serde_json::Value> {
+    let status = resp.status();
+    let refused = match resp.json().await {
+        Ok(answer) if status.is_success() => return Ok(answer),
+        // A refusal in JSON is Wenlan's own.
+        Ok(answer) if wenlan_types::responses::refused_as_wenlan(&answer) => {
+            anyhow::bail!("HTTP {status}")
+        }
+        Ok(_) => anyhow::anyhow!("HTTP {status}"),
+        Err(_) if !status.is_success() => anyhow::anyhow!("HTTP {status}"),
+        Err(error) => error.into(),
+    };
+    Err(another_program_or(refused).await)
+}
+
+/// `error`, unless another program answers at Wenlan's address: then that.
+async fn another_program_or(error: anyhow::Error) -> anyhow::Error {
+    match crate::client::recovery::another_program_at(&origin_host_from_env()).await {
+        Some(another) => another.into(),
+        None => error,
     }
-    Ok(resp.json().await?)
+}
+
+async fn get_json(path: &str) -> anyhow::Result<serde_json::Value> {
+    let resp = match run_http_client().get(origin_url(path)).send().await {
+        Ok(resp) => resp,
+        Err(error) if error.is_connect() => return Err(error.into()),
+        Err(error) => return Err(another_program_or(error.into()).await),
+    };
+    json_answer(resp).await
 }
 
 async fn post_json(path: &str, body: &serde_json::Value) -> anyhow::Result<serde_json::Value> {
@@ -1474,10 +1521,7 @@ async fn post_json(path: &str, body: &serde_json::Value) -> anyhow::Result<serde
         .json(body)
         .send()
         .await?;
-    if !resp.status().is_success() {
-        return Err(anyhow::anyhow!("HTTP {}", resp.status()));
-    }
-    Ok(resp.json().await?)
+    json_answer(resp).await
 }
 
 async fn put_json(path: &str, body: &serde_json::Value) -> anyhow::Result<serde_json::Value> {
@@ -1486,10 +1530,7 @@ async fn put_json(path: &str, body: &serde_json::Value) -> anyhow::Result<serde_
         .json(body)
         .send()
         .await?;
-    if !resp.status().is_success() {
-        return Err(anyhow::anyhow!("HTTP {}", resp.status()));
-    }
-    Ok(resp.json().await?)
+    json_answer(resp).await
 }
 
 async fn delete(path: &str) -> anyhow::Result<()> {

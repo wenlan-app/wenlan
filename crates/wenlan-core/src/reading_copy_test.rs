@@ -15,7 +15,16 @@ fn page(id: &str, title: &str, space: Option<&str>, body: &str) -> CopyPage {
 }
 
 fn run(dir: &Path, pages: &[CopyPage], state: &mut CopyState) -> CopyResult {
-    write_reading_copy(dir, pages, &HashSet::new(), state, "2026-11-11", UNFILED).unwrap()
+    write_reading_copy(
+        dir,
+        pages,
+        &HashSet::new(),
+        state,
+        "2026-11-11",
+        UNFILED,
+        true,
+    )
+    .unwrap()
 }
 
 fn read(dir: &Path, rel: &str) -> String {
@@ -171,7 +180,16 @@ fn mass_removal_is_held_back() {
 
     // What the person deleted for good goes all the same; the rest stays.
     let deleted: HashSet<String> = pages[..5].iter().map(|page| page.id.clone()).collect();
-    let r = write_reading_copy(tmp.path(), &[], &deleted, &mut st, "2026-11-11", UNFILED).unwrap();
+    let r = write_reading_copy(
+        tmp.path(),
+        &[],
+        &deleted,
+        &mut st,
+        "2026-11-11",
+        UNFILED,
+        true,
+    )
+    .unwrap();
     assert_eq!((r.removed, r.removal_held_back), (5, true));
     assert!(!tmp.path().join("W/P0.md").exists());
     assert!(tmp.path().join("W/P29.md").exists());
@@ -249,11 +267,29 @@ fn instructions_written_once_and_on_change() {
     let tmp = tempfile::tempdir().unwrap();
     let mut st = CopyState::default();
     let pages = vec![page("a1", "A", Some("W"), "x")];
-    write_reading_copy(tmp.path(), &pages, &HashSet::new(), &mut st, "T1", UNFILED).unwrap();
+    write_reading_copy(
+        tmp.path(),
+        &pages,
+        &HashSet::new(),
+        &mut st,
+        "T1",
+        UNFILED,
+        true,
+    )
+    .unwrap();
     let text = read(tmp.path(), INSTRUCTIONS_FILE);
     assert!(text.contains("T1") && text.contains("收件匣"));
     assert!(!tmp.path().join("收件匣").exists());
-    write_reading_copy(tmp.path(), &pages, &HashSet::new(), &mut st, "T2", UNFILED).unwrap();
+    write_reading_copy(
+        tmp.path(),
+        &pages,
+        &HashSet::new(),
+        &mut st,
+        "T2",
+        UNFILED,
+        true,
+    )
+    .unwrap();
     assert!(
         read(tmp.path(), INSTRUCTIONS_FILE).contains("T1"),
         "no change, no rewrite"
@@ -266,6 +302,7 @@ fn instructions_written_once_and_on_change() {
         &mut st,
         "T3",
         UNFILED,
+        true,
     )
     .unwrap();
     assert!(read(tmp.path(), INSTRUCTIONS_FILE).contains("T3"));
@@ -277,6 +314,7 @@ fn instructions_written_once_and_on_change() {
         &mut st,
         "T4",
         UNFILED,
+        true,
     )
     .unwrap();
     assert!(read(tmp.path(), INSTRUCTIONS_FILE).contains("T4"));

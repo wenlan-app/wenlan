@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { ArrowCircleUp, GearSix, Info, Sparkle, User, WarningCircle } from "@phosphor-icons/react";
+import { GearSix, Info, Sparkle, User } from "@phosphor-icons/react";
 import { getProfile } from "../../lib/tauri";
-import { useServiceNotices } from "../../lib/serviceNotices";
-import { installUpdate, retryUpdate } from "../../lib/appUpdate";
 import ProfileAvatar from "./ProfileAvatar";
+import { UpdateAction, UpdateMark, useUpdateLabel } from "./appUpdateMark";
 import { AskAiDialog } from "./askAi/AskAiDialog";
 import "./IdentityCard.css";
 
@@ -17,10 +16,9 @@ interface IdentityCardProps {
   onOpenAbout?: () => void;
   /** Lets "What your AI can do" send the user to connect a tool. */
   onConnectTool?: () => void;
-  showSettings?: boolean;
 }
 
-export default function IdentityCard({ compact = true, onOpenDetail, onOpenSettings, onOpenAbout, onConnectTool, showSettings = true }: IdentityCardProps) {
+export default function IdentityCard({ compact = true, onOpenDetail, onOpenSettings, onOpenAbout, onConnectTool }: IdentityCardProps) {
   const { t } = useTranslation();
   const [menuOpen, setMenuOpen] = useState(false);
   const [keyboardNavigation, setKeyboardNavigation] = useState(false);
@@ -34,16 +32,7 @@ export default function IdentityCard({ compact = true, onOpenDetail, onOpenSetti
   const { data: profile } = useQuery({ queryKey: ["profile"], queryFn: getProfile });
   const displayName = profile?.display_name || profile?.name || "";
   const labelText = displayName || t("identityCard.account");
-  // An app update never takes a row of its own in the sidebar footer. It is
-  // all said on this entry: a calm dot while a version is on offer, a ring
-  // that fills while it installs, an amber dot when it failed, and the one
-  // action for each at the top of the menu.
-  const { update } = useServiceNotices();
-  const updateLabel = !update ? null
-    : update.phase === "available" ? t("updater.available")
-      : update.phase === "failed" ? t("updater.failed")
-        : update.pct === null ? t("updater.updating")
-          : t("updater.updatingPct", { pct: update.pct });
+  const updateLabel = useUpdateLabel();
   const menuLabel = displayName
     ? t("identityCard.namedAccountMenu", { name: displayName })
     : t("identityCard.accountMenu");
@@ -94,19 +83,7 @@ export default function IdentityCard({ compact = true, onOpenDetail, onOpenSetti
       >
         <span aria-hidden={displayName && compact ? undefined : "true"} className={glyphClass}>
           {glyph}
-          {update?.phase === "available" && (
-            <span className="identity-update-dot" data-testid="identity-update-dot" />
-          )}
-          {update?.phase === "failed" && (
-            <span className="identity-update-dot identity-update-dot--failed" data-testid="identity-update-failed" />
-          )}
-          {update?.phase === "installing" && (
-            <span
-              className={`identity-update-ring${update.pct === null ? " identity-update-ring--waiting" : ""}`}
-              data-testid="identity-update-ring"
-              style={{ "--identity-update-pct": `${update.pct ?? 25}%` } as CSSProperties}
-            />
-          )}
+          <UpdateMark />
         </span>
         {!compact && <span>{labelText}</span>}
       </button>
@@ -132,51 +109,7 @@ export default function IdentityCard({ compact = true, onOpenDetail, onOpenSetti
           ref={menuRef}
           role="menu"
         >
-          {update?.phase === "available" && (
-            <button
-              className="identity-menu-item identity-menu-item--update"
-              data-testid="identity-update"
-              onClick={() => {
-                setMenuOpen(false);
-                void installUpdate().catch(() => {});
-              }}
-              role="menuitem"
-              title={t("updater.installBody")}
-              type="button"
-            >
-              <span aria-hidden="true" className="notes-navigation-glyph"><ArrowCircleUp /></span>
-              {t("updater.updateTo", { version: update.version })}
-            </button>
-          )}
-          {update?.phase === "installing" && (
-            <button
-              className="identity-menu-item identity-menu-item--update"
-              data-testid="identity-update-progress"
-              disabled
-              role="menuitem"
-              title={t("updater.installBody")}
-              type="button"
-            >
-              <span aria-hidden="true" className="notes-navigation-glyph"><ArrowCircleUp /></span>
-              {updateLabel}
-            </button>
-          )}
-          {update?.phase === "failed" && (
-            <button
-              className="identity-menu-item identity-menu-item--failed"
-              data-testid="identity-update-retry"
-              onClick={() => {
-                setMenuOpen(false);
-                void retryUpdate().catch(() => {});
-              }}
-              role="menuitem"
-              title={t("updater.failedBody")}
-              type="button"
-            >
-              <span aria-hidden="true" className="notes-navigation-glyph"><WarningCircle /></span>
-              {t("updater.retry")}
-            </button>
-          )}
+          <UpdateAction className="identity-menu-item" role="menuitem" onPressed={() => setMenuOpen(false)} />
           <button
             className="identity-menu-item"
             data-testid="identity-ask-ai"
@@ -187,7 +120,7 @@ export default function IdentityCard({ compact = true, onOpenDetail, onOpenSetti
             <span aria-hidden="true" className="notes-navigation-glyph"><Sparkle /></span>
             {t("askAi.entry")}
           </button>
-          {showSettings && <button
+          <button
             className="identity-menu-item"
             onClick={() => {
               setMenuOpen(false);
@@ -199,7 +132,7 @@ export default function IdentityCard({ compact = true, onOpenDetail, onOpenSetti
           >
             <span aria-hidden="true" className="notes-navigation-glyph"><GearSix /></span>
             {t("identityCard.settings")}
-          </button>}
+          </button>
           <button
             className="identity-menu-item"
             onClick={() => { setMenuOpen(false); onOpenAbout?.(); }}

@@ -122,6 +122,19 @@ pub struct QueryHit {
     /// for granted, as true. Left out otherwise.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub open_question: bool,
+    /// Another AI tool that saved this memory, such as "Claude Code". Left out
+    /// when this tool saved it, or when the tool is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_from: Option<String>,
+}
+
+/// The AI tool a memory was saved from, when it is another one than `caller`.
+/// Never for a page: many tools may have had a hand in one.
+pub(crate) fn saved_from(hit: &SearchResult, caller: &str) -> Option<&'static str> {
+    if hit.source != "memory" {
+        return None;
+    }
+    wenlan_types::saved_from::saved_from_another_tool(hit.source_agent.as_deref(), caller)
 }
 
 /// The day of a hit's last change on this computer, or `None` when it is not known.
@@ -159,6 +172,7 @@ impl From<&SearchResult> for QueryHit {
             updated: updated_day(hit.last_modified),
             waiting_for_update: hit.waiting_for_update,
             open_question: hit.open_question,
+            saved_from: None,
         }
     }
 }
@@ -172,6 +186,9 @@ pub struct QueryRecallOutput {
     /// Left out when there are none, so older readers see the same shape.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub linked_pages: Vec<QueryLinkedPage>,
+    /// How to use `saved_from`. Left out when no result has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_from_note: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -187,9 +204,22 @@ pub struct QueryLinkedPage {
     pub waiting_for_update: bool,
 }
 
-pub fn project_recall(response: &SearchMemoryResponse) -> QueryRecallOutput {
+pub fn project_recall(response: &SearchMemoryResponse, caller: &str) -> QueryRecallOutput {
+    let results: Vec<QueryHit> = response
+        .results
+        .iter()
+        .map(|hit| QueryHit {
+            saved_from: saved_from(hit, caller).map(str::to_string),
+            ..QueryHit::from(hit)
+        })
+        .collect();
+    let saved_from_note = results
+        .iter()
+        .any(|hit| hit.saved_from.is_some())
+        .then(|| wenlan_types::saved_from::SAVED_FROM_NOTE.to_string());
     QueryRecallOutput {
-        results: response.results.iter().map(QueryHit::from).collect(),
+        results,
+        saved_from_note,
         supplemental_pages: response
             .supplemental_pages
             .as_deref()

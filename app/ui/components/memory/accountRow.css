@@ -1,0 +1,7 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* The one row at the bottom of the sidebar: who, and Settings at the right. */
+.account-row-pair { display: flex; align-items: center; width: 100%; }
+.account-row-pair--compact { flex-direction: column; gap: 6px; }
+.account-row-pair > .notes-primary-link { flex: 1 1 auto; width: auto; min-width: 0; }
+.account-row-name { flex: 1; min-width: 0; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+.account-row-link:not(.notes-rail-button) { padding-right: 11px; }

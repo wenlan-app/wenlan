@@ -124,6 +124,60 @@ pub fn new_key() -> std::io::Result<String> {
     Ok(hex::encode(bytes))
 }
 
+/// Put `text` in `root/name`, readable by this account only, replacing what is
+/// there in one step. Refused, with the old file left alone, where other
+/// accounts could read it: a Unix folder that keeps no permissions, or on
+/// Windows one outside the person's own profile.
+pub(crate) fn replace_owner_only(root: &Path, name: &str, text: &str) -> std::io::Result<()> {
+    let temp = root.join(format!(
+        ".{name}.{}.{}.tmp",
+        std::process::id(),
+        &new_key()?[..12]
+    ));
+    keeps_files_private(root)?;
+    let written = write_owner_only(&temp, text).and_then(|()| {
+        if !is_private(root, &temp)? {
+            return Err(cannot_keep_private());
+        }
+        std::fs::rename(&temp, root.join(name))
+    });
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    written
+}
+
+/// An error where [`replace_owner_only`] would refuse, found with an empty
+/// file.
+pub(crate) fn keeps_files_private(root: &Path) -> std::io::Result<()> {
+    let probe = root.join(format!(".private.{}.tmp", &new_key()?[..12]));
+    let private = write_owner_only(&probe, "").and_then(|()| is_private(root, &probe));
+    let _ = std::fs::remove_file(&probe);
+    private?.then_some(()).ok_or_else(cannot_keep_private)
+}
+
+/// Whether only this account can read `file` in `root`: by its permissions on
+/// Unix, by where the folder is on Windows.
+pub(crate) fn is_private(root: &Path, file: &Path) -> std::io::Result<bool> {
+    Ok(only_owner_can_read(file)? && (cfg!(unix) || readable_by_others(root).is_none()))
+}
+
+fn cannot_keep_private() -> std::io::Error {
+    std::io::Error::other("Wenlan's data folder cannot keep a file private to your account")
+}
+
+/// Remove what a [`replace_owner_only`] that was cut off left of `name`.
+pub(crate) fn remove_unfinished(root: &Path, name: &str) {
+    let start = format!(".{name}.");
+    for entry in std::fs::read_dir(root).into_iter().flatten().flatten() {
+        let file = entry.file_name();
+        let file = file.to_string_lossy();
+        if file.starts_with(&start) && file.ends_with(".tmp") {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 fn write_owner_only(path: &Path, key: &str) -> std::io::Result<()> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);

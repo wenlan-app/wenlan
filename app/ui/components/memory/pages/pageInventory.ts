@@ -8,9 +8,17 @@ export type WikiInventoryScope = "all" | `folder:${string}`;
 export function folderScope(path: string): WikiInventoryScope { return `folder:${path}`; }
 export function inventoryFolderPath(scope: WikiInventoryScope): string | null { return scope === "all" ? null : scope.slice(7); }
 
+// Lists ask this of every page on every draw, once per folder, so with a
+// thousand pages it is worked out once for each page read.
+const filenames = new WeakMap<Page, string | null>();
+
 /** Only daemon-verified, safe knowledge-root relative paths are physical notes. */
 export function inventoryPageFilename(page: Page): string | null {
-  const path = page.storage_path;
+  let filename = filenames.get(page);
+  if (filename === undefined) filenames.set(page, filename = safeFilename(page.storage_path));
+  return filename;
+}
+function safeFilename(path: string | null | undefined): string | null {
   if (!path || path.trim() !== path || path.startsWith("/") || /[\\:\u0000-\u001f\u007f]/u.test(path) || !/\.md$/iu.test(path)) return null;
   if (path.split("/").some(part => !part || part.startsWith(".") || part.trim() !== part)) return null;
   return path;

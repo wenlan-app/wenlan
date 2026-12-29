@@ -67,6 +67,10 @@ removed security crates/wenlan-server/src/team_routes.rs \bfn (manager_person|jo
 # re-declaring a key or grant function, waits; the reviewer's label covers the rest.
 removed security crates/wenlan-server/src/team_library_routes.rs \b(human\(|person_allowed|fn (set_grant|issue_key|revoke_key)\b)
 # Saved keys, and links from outside this computer.
+path security crates/wenlan-core/src/github_*.rs
+path security crates/wenlan-server/src/github_*.rs
+path security crates/wenlan-core/src/account.rs
+path security crates/wenlan-server/src/account_routes.rs
 path security crates/wenlan-core/src/repo_wiki_github.rs
 path security crates/wenlan-core/src/rulesync_credentials.rs
 path security crates/wenlan-server/src/rulesync_routes/key_shares.rs
@@ -74,6 +78,7 @@ path security crates/wenlan-server/src/remote_link_routes.rs
 path security crates/wenlan-remote-link/src/*
 path security crates/wenlan-mcp/src/auth.rs
 path security crates/wenlan-mcp/src/token.rs
+path security app/src/github.rs
 path security app/src/pairing_link.rs
 path security app/src/remote_access.rs
 added security crates/* api_key

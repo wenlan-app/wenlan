@@ -297,8 +297,10 @@ export function RulesNeedYou({ rows, review, focusTool, onFocused, openChange, o
   useEffect(() => {
     // A list that could not be read can't say the change is gone.
     if (!openChange || !review) return;
-    const row = rows.find((candidate) => candidate.kind === "plan" ? candidate.plan.id === openChange || candidate.same?.includes(openChange)
-      : candidate.kind === "move" ? candidate.item.plan.id === openChange
+    // An AI tool's question box links a change by how its id starts.
+    const linked = (id: string) => id === openChange || (openChange.length >= 12 && id.startsWith(openChange));
+    const row = rows.find((candidate) => candidate.kind === "plan" ? linked(candidate.plan.id) || candidate.same?.some(linked)
+      : candidate.kind === "move" ? linked(candidate.item.plan.id)
       : candidate.kind === "item" && candidate.item.id === openChange);
     if (row) {
       setNote(null);

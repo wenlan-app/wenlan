@@ -64,7 +64,7 @@ pub fn spawn_stub(routes: Vec<(&'static str, String)>) -> (String, Receiver<(Str
                 let success_payload = parts.next().unwrap_or_default();
                 if headers.get(&header).map(String::as_str) != Some(expected) {
                     status = "403 Forbidden";
-                    payload = "{\"error\":\"auth required\"}".to_string();
+                    payload = "{\"error\":\"the stub requires auth\"}".to_string();
                 } else {
                     payload = success_payload.to_string();
                 }
@@ -78,7 +78,7 @@ pub fn spawn_stub(routes: Vec<(&'static str, String)>) -> (String, Receiver<(Str
                 } else {
                     "400 Bad Request"
                 };
-                payload = "{\"error\":\"auth required\"}".to_string();
+                payload = "{\"error\":\"the stub requires auth\"}".to_string();
             }
             let response = format!(
                 "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",

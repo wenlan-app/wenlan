@@ -97,6 +97,8 @@ mod memories;
 pub mod merge;
 mod received_rules;
 pub mod remote;
+pub mod rules;
+pub mod skills;
 mod team_offer;
 mod team_skill_offer;
 #[cfg(any(test, feature = "scratch-config"))]
@@ -962,7 +964,7 @@ fn change_settings<T>(
 /// sharing settings: the library shared again from here (stopped and
 /// started, or another folder) is the same computer, so it stays the main
 /// one when it was.
-fn this_computer_id(settings_path: &Path) -> String {
+pub(crate) fn this_computer_id(settings_path: &Path) -> String {
     let file = settings_path.with_file_name("this-computer-id");
     if let Ok(id) = std::fs::read_to_string(&file) {
         let id = id.trim();
@@ -1821,6 +1823,7 @@ fn status_of(
         main_device,
         this_device: (library && !settings.device_id.is_empty())
             .then(|| settings.device_id.clone()),
+        github: None,
         reading_copy_error: if library {
             library::reading_copy_error(settings_path)
         } else {
@@ -2016,12 +2019,15 @@ pub async fn sync_space(
     let was_shared = share_settings_at(target.settings_path, &scope)?.is_some();
     let run = space_run(target.settings_path, &key);
     let _pass = run.lock.lock().await;
+    // While this waited for another pass, sharing may have been stopped, or the
+    // Space deleted (and made again).
+    if was_shared && share_settings_at(target.settings_path, &scope)?.is_none() {
+        return Err(WenlanError::Conflict(
+            "Sharing was stopped meanwhile. Share it again if you still want to.".into(),
+        ));
+    }
     if let Scope::Space(space) = &scope {
-        // While this waited for another pass, the Space may have been deleted
-        // (and made again) or no longer be shared.
-        if local_space_id(db, space).await? != space_id
-            || (was_shared && share_settings_at(target.settings_path, &scope)?.is_none())
-        {
+        if local_space_id(db, space).await? != space_id {
             return Err(WenlanError::Conflict(format!(
                 "{space} changed while it was being shared. Share it again if you still want to."
             )));
