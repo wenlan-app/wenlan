@@ -1141,31 +1141,32 @@ struct MatchAnswer {
     listed_says: Option<String>,
 }
 
-/// The fewest words that make a quote; a character of a script written
-/// without spaces counts as one.
+/// The fewest words that make a quote, unless the note is shorter; a
+/// character of a script written without spaces counts as one.
 const QUOTE_WORDS: usize = 3;
 
 /// Whether `text` really says `quote`: the same whole words in the same
-/// order, so spacing, case and punctuation don't matter, in any script. A
-/// missing or very short quote says nothing.
+/// order, so spacing, case and punctuation don't matter. A missing quote, or
+/// a very short one from a longer text, says nothing.
 fn says(text: &str, quote: Option<&str>) -> bool {
     fn words(text: &str) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         let mut in_word = false;
         for c in text.chars() {
-            if c.is_ascii_alphanumeric() && in_word {
-                out.last_mut()
-                    .expect("a word is open")
-                    .push(c.to_ascii_lowercase());
-            } else if c.is_alphanumeric() {
-                out.push(c.to_lowercase().collect());
+            let spaced = c.is_alphanumeric() && !crate::quality_gate::is_cjk_char(c);
+            match out.last_mut() {
+                Some(word) if spaced && in_word => word.extend(c.to_lowercase()),
+                _ if c.is_alphanumeric() => out.push(c.to_lowercase().collect()),
+                _ => {}
             }
-            in_word = c.is_ascii_alphanumeric();
+            in_word = spaced;
         }
         out
     }
-    let quote = words(quote.unwrap_or_default());
-    quote.len() >= QUOTE_WORDS && words(text).windows(quote.len()).any(|w| w == quote)
+    let (text, quote) = (words(text), words(quote.unwrap_or_default()));
+    !quote.is_empty()
+        && (quote == text
+            || quote.len() >= QUOTE_WORDS && text.windows(quote.len()).any(|w| w == quote))
 }
 
 /// The verdict for each of `items`. A memory the answer leaves out, names

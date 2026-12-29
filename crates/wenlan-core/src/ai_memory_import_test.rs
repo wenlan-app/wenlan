@@ -941,6 +941,13 @@ fn ux_ask_2_a_conflict_needs_both_sentences_really_there() {
     );
     assert_eq!(verdict("", "The launch is on March 3."), Verdict::New);
     assert_eq!(verdict("the launch is on April 7", "..."), Verdict::New);
+    // Letters beyond a to z stay inside their word; a whole short note counts.
+    assert!(!says("Müller wohnt nicht mehr hier", Some("Müller")));
+    assert!(says(
+        "Müller wohnt nicht mehr hier",
+        Some("müller wohnt nicht")
+    ));
+    assert!(says("Manual release.", Some("manual release")));
     // A script written without spaces.
     assert!(says(
         "\u{4e0a}\u{7dda}\u{65e5}\u{662f}\u{4e09}\u{6708}\u{ff0c}\u{4e0d}\u{6539}",
