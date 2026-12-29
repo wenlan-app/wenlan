@@ -58,6 +58,10 @@ describe("production browser adapter", () => {
     await Promise.all([save("a".repeat(40_000)), save("b".repeat(40_000))]);
     await save("c".repeat(40_000));
     expect(fetch.mock.calls.map(([, init]) => init?.keepalive)).toEqual([true, undefined, true]);
+
+    fetch.mockClear();
+    await liveInvoke("save_about_you", { text: "- Painter", base: "", id: "1" });
+    expect(fetch.mock.calls[0][1]?.keepalive).toBe(true);
   });
 
   it("calls the daemon at the same origin", async () => {

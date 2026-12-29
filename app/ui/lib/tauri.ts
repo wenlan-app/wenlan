@@ -3335,6 +3335,22 @@ export interface SidebarOrder { shown: string[] | null; more: string[]; inside: 
 export function getSidebarOrder(): Promise<SidebarOrder> {
   return invoke("get_sidebar_order");
 }
+/** One change to the About you page; `by` is missing for the person's own. */
+export interface AboutYouChange { id: string; at: number; by?: string | null; added?: string[]; removed?: string[]; }
+/** The person's page of facts about themself (`USER.md`), not a page of the library. */
+export interface AboutYou { text: string; lines: string[]; version: string; last_change?: AboutYouChange | null; untold?: AboutYouChange[]; }
+export interface AboutYouChanged { page: AboutYou; change?: AboutYouChange | null; told: string; }
+export function getAboutYou(): Promise<AboutYou> {
+  return invoke("get_about_you");
+}
+/** `base` is the text the edit started from; Wenlan merges what changed
+    since. The same `id` sent again is saved once. */
+export function saveAboutYou(text: string, base: string, id: string): Promise<AboutYouChanged> {
+  return invoke("save_about_you", { text, base, id });
+}
+export function undoAboutYou(id: string): Promise<AboutYouChanged> {
+  return invoke("undo_about_you", { id });
+}
 export function setSidebarOrder(order: SidebarOrder): Promise<SidebarOrder> {
   return invoke("set_sidebar_order", { order });
 }

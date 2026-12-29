@@ -8,6 +8,8 @@
 
 pub use wenlan_types;
 
+pub mod about_you;
+pub mod about_you_night;
 pub mod account;
 pub mod agent_cli_llm;
 pub mod ai_memory_import;

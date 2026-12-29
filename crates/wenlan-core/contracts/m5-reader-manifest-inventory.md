@@ -541,6 +541,10 @@ load-bearing: the shape gate holds even when this one is bypassed.
 
 | Method | Path | Builder | Page-bearing | Class | Marker-shape | Adapter | Evidence |
 |---|---|---|---|---|---|---|---|
+| `GET` | `/api/about-you` | main | no | not_applicable | `none` | — | the person's own USER.md facts and changes to it; no Page records |
+| `PUT` | `/api/about-you` | main | no | not_applicable | `none` | — | the person's own USER.md facts and changes to it; no Page records |
+| `POST` | `/api/about-you/change` | main | no | not_applicable | `none` | — | the person's own USER.md facts and changes to it; no Page records |
+| `POST` | `/api/about-you/undo` | main | no | not_applicable | `none` | — | the person's own USER.md facts and changes to it; no Page records |
 | `GET` | `/api/account` | main | no | not_applicable | `none` | — | AccountStatus: person only; how the person signs in, where the library is and their computers' names; never the session, no page text |
 | `DELETE` | `/api/account` | main | no | not_applicable | `none` | — | AccountStatus: person only; how the person signs in, where the library is and their computers' names; never the session, no page text |
 | `DELETE` | `/api/account/computers/{id}` | main | no | not_applicable | `none` | — | AccountStatus: person only; how the person signs in, where the library is and their computers' names; never the session, no page text |
@@ -1098,6 +1102,7 @@ must be demoted individually with a recorded reason. **Every MCP tool is
 | `list_folders` | yes | automatic | `none` | tool handler |
 | `move_page` | yes | automatic | `none` | tool handler |
 | `read_entity` | no | not_applicable | `none` | — |
+| `about_you` | no | not_applicable | `none` | the person's own USER.md facts; no Page records |
 | `accept_refinement` | yes | automatic | `none` | tool handler |
 | `accept_revision` | yes | automatic | `none` | tool handler |
 | `attach_file` | yes | automatic | `none` | tool handler |
@@ -1166,7 +1171,7 @@ must be demoted individually with a recorded reason. **Every MCP tool is
 | `add_rule` | no | not_applicable | `none` | receipt for the rule the tool just sent: status, rule id, the saved-rules page's title and where it was saved from; no other page text |
 | `remove_rule` | no | not_applicable | `none` | receipt: status, the rule id sent and the saved-rules page's title; never the rule's text |
 
-## CLI — all 36 `Commands` variants
+## CLI — all 37 `Commands` variants
 
 From `crates/wenlan-cli/src/main.rs`. `Connect`, `Brief`, and `Handoff` are
 tuple variants, easy to miss when scanning for brace-shaped variants. The CLI
@@ -1175,6 +1180,7 @@ the projection-directory reader.
 
 | Subcommand | Page-bearing | Class | Marker-shape | Adapter |
 |---|---|---|---|---|
+| `wenlan about-you` | no | not_applicable | `none` | the person's own USER.md facts; no Page records |
 | `wenlan status` | yes | automatic | `none` | subcommand renderer |
 | `wenlan open` | yes | automatic | `none` | opens embedded browser UI |
 | `wenlan setup` | yes | automatic | `none` | subcommand renderer |

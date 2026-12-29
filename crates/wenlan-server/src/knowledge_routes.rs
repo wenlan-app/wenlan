@@ -279,7 +279,13 @@ pub async fn handle_link_vault(
             }
             let folder =
                 wenlan_core::linked_vault::folder_name_for(&vault, &pages, &cfg.linked_vaults);
-            wenlan_core::linked_vault::check_link(&vault, &pages, &folder, &cfg.linked_vaults)?;
+            wenlan_core::linked_vault::check_link(
+                &vault,
+                &pages,
+                &wenlan_core::config::own_folders(),
+                &folder,
+                &cfg.linked_vaults,
+            )?;
             let link = wenlan_core::linked_vault::LinkedVault {
                 path: vault.clone(),
                 folder,

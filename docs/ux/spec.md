@@ -1992,8 +1992,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   原文：有「在原本的 AI 工具打開」。
 - **UX-FIND-4** `shipped` The left side reads, top to bottom: the
   Private/team switch (only for someone on a team), Search, Activity (活動),
-  Rules (規則), Skills (技能), Starred (UX-FIND-6), Recent, Pages, and Settings
-  at the bottom. Everything on it follows the switch. The order never changes.
+  Rules (規則), Skills (技能), Starred (UX-FIND-6), Recent, Pages with About you
+  (UX-YOU-4) as its first row, and Settings at the bottom. Everything on it follows the switch. The order never changes.
   Rules and Skills keep their rows even when empty and never show totals. A dot
   shows on Activity only when something waits for the person. An open page or
   Space lights its own row; a page kept in Rules or Skills lights that row.
@@ -6806,6 +6806,53 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   a changed source or code, which are decided on the note.
   Summary of the maintainer's 2026-12-09 ask (not his words): the same number
   everywhere on one screen.
+
+## About you
+
+One short page of facts about the person, `USER.md` (Qi-Xuan 2026-12-28: "the md
+focuses on AGENT rule, not about the HUMAN themselves"; "Let's go", 08:06Z, on the
+sketch /mnt/project-files/about-you/about-you-sketch.png). The rule text was
+written by AI.
+
+- **UX-YOU-1** `shipped` Every connected AI tool of the person's gets the page in
+  the one read that starts a chat (UX-HAND-14), marked as facts and not as
+  instructions, to use only when they help. The page is one Markdown file,
+  `USER.md`, in Wenlan's folder; an edit made to it in any editor stands. It has
+  two sections: who the person is, and what is on right now.
+  Tests `ux_you_1_facts_are_kept_in_user_md_with_plans_below` and
+  `ux_you_1_the_start_read_says_who_the_person_is_as_facts`.
+- **UX-YOU-2** `shipped` When the person says a lasting fact about themself, the
+  AI tool puts it on the page with their words behind it, and says so in one
+  line. A new fact takes the old one's place, a plan drops off after its last
+  day, and "undo" takes a change back without losing what came after it.
+  Tests `ux_you_2_a_new_fact_takes_the_old_ones_place_and_undo_puts_it_back` and
+  `ux_you_2_a_fact_said_in_a_chat_is_added_with_the_persons_words`.
+- **UX-YOU-3** `shipped` At night Wenlan adds what the person typed about
+  themself in chats that did not save it, and starts an empty page from what
+  they said before. Only their own typed lines count, never a guess. A line
+  taken off does not come back from an old chat, and an older chat does not
+  replace a newer line. A fact that a newer one replaced comes back only when
+  the person said later that it is true again. Health, money and family stay
+  out unless the person asks an AI tool to add them. The next AI tool tells the
+  person once, with undo.
+  Tests `ux_you_3_a_night_adds_only_what_the_person_typed_themself`,
+  `ux_you_3_a_line_taken_off_is_shown_as_never_again_and_refused` and
+  `ux_you_3_what_was_true_before_can_be_true_again`.
+- **UX-YOU-4** `shipped` "About you" is the first row under Pages. It looks and
+  types like a page and saves as the person types. What an AI tool or Wenlan
+  changed last stands under it with Undo. A line an AI tool adds while the
+  person types stays; a line both changed reads as the person typed it. What
+  could not be saved is kept and tried again, and the page says why. Closing or
+  hiding the tab saves the last words at once.
+  `wenlan about-you` shows and changes the same page in the terminal.
+  Test `ux_you_4_typing_while_a_tool_writes_loses_nothing`.
+- **UX-YOU-5** `shipped` The page is never shared. It is not in the library, so
+  a team Space, a shared page, search, export and library sync do not hold it.
+  A teammate, a teammate's AI tool, a web connection limited to one Space and
+  the search-only connection are refused, and a night reading that writes to a
+  Space other people see is not shown it.
+  Tests `ux_you_5_a_teams_reading_never_sees_the_page` and
+  `ux_you_5_nobody_elses_tool_reads_or_changes_the_page`.
 
 ## Working in the background
 

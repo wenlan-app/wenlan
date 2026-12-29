@@ -1176,6 +1176,27 @@ impl WenlanClient {
             .await
     }
 
+    /// `GET /api/about-you`
+    pub async fn about_you(&self) -> Result<wenlan_types::about_you::AboutYou> {
+        self.get_json("/api/about-you", false).await
+    }
+
+    /// `POST /api/about-you/change`
+    pub async fn change_about_you(
+        &self,
+        request: &wenlan_types::about_you::AboutYouChangeRequest,
+    ) -> Result<wenlan_types::about_you::AboutYouChanged> {
+        self.post_json("/api/about-you/change", request).await
+    }
+
+    /// `POST /api/about-you/undo`
+    pub async fn undo_about_you(
+        &self,
+        request: &wenlan_types::about_you::AboutYouUndoRequest,
+    ) -> Result<wenlan_types::about_you::AboutYouChanged> {
+        self.post_json("/api/about-you/undo", request).await
+    }
+
     /// GET /api/agents — list registered agents.
     pub async fn list_agents(&self) -> Result<Vec<AgentResponse>> {
         self.get_json("/api/agents", false).await

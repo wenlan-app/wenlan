@@ -31,6 +31,8 @@ export type View =
   | { readonly kind: "skill-tile"; readonly name: string }
   /** A Rules tile that is not a page, opened as a tab (UX-SKILL-19). `title` is what the tab says. */
   | { readonly kind: "rule-tile"; readonly key: string; readonly title: string }
+  /** The person's page about themself (UX-YOU-4), opened as a tab. */
+  | { readonly kind: "about-you"; readonly title: string }
   /** The list page of one section (Docs when none is named); with a folder
    *  scope, that folder inside Docs. */
   | { readonly kind: "pages"; readonly section?: PageSection; readonly directoryTab?: "plugins" | "connectors"; readonly inventoryScope?: WikiInventoryScope; readonly gone?: true; /** Rules: the waiting change a link opens, until it has. */ readonly openChange?: string }
@@ -74,6 +76,7 @@ export function activeNavigationForView(view: View): GlobalNavigation | null {
     case "distill-review":
     case "page":
     case "page-draft":
+    case "about-you":
       return "pages";
     case "pages":
       return navigationForSection(view.section);

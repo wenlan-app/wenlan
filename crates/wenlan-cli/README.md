@@ -1660,6 +1660,58 @@ Options:
 
 - `--tool <TOOL>`: The AI tool to connect: `claude-code`, `codex` or `cursor`.
 
+**You**
+
+### `wenlan about-you`
+
+Read or change your About you page, the facts every AI tool of yours starts with.
+
+```text
+wenlan about-you [OPTIONS] [COMMAND]
+```
+
+#### `wenlan about-you add`
+
+Add one fact, such as "New to code".
+
+```text
+wenlan about-you add [OPTIONS] <FACT>
+```
+
+Arguments:
+
+- `<FACT>`: One short sentence.
+
+Options:
+
+- `--replaces <LINE>`: The line on the page it takes the place of.
+- `--until <YYYY-MM-DD>`: For a plan that ends: its last day. The line drops off after it.
+- `--said <WORDS>`: The person's own words, when an AI tool runs this for them.
+
+#### `wenlan about-you remove`
+
+Take one line off the page.
+
+```text
+wenlan about-you remove [OPTIONS] <LINE>
+```
+
+Arguments:
+
+- `<LINE>`: The line as it stands on the page.
+
+#### `wenlan about-you undo`
+
+Take the last change back.
+
+```text
+wenlan about-you undo [OPTIONS] [ID]
+```
+
+Arguments:
+
+- `[ID]`: The id of an earlier change.
+
 **Running**
 
 ### `wenlan connect`
