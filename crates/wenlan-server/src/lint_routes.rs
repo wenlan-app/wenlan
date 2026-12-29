@@ -65,7 +65,7 @@ async fn run_lint(
         let db = state.db.clone().ok_or(ServerError::DbNotInitialized)?;
         (
             db,
-            state.lint_config.clone(),
+            state.lint_config.at_this_request(),
             RuntimeObservationInput::capture(&state),
             Arc::clone(&state.lint_observer),
             select_semantic_provider(&state, query, request.external_egress()),
@@ -122,7 +122,7 @@ pub(crate) async fn fresh_repair_reports(
         })?;
         (
             db,
-            state.lint_config.clone(),
+            state.lint_config.at_this_request(),
             RuntimeObservationInput::capture(&state),
             RuntimeObservationInput::capture(&state),
             Arc::clone(&state.lint_observer),

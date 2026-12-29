@@ -10597,6 +10597,7 @@ dependencies = [
  "tao",
  "tempfile",
  "tray-icon",
+ "wenlan-types",
  "windows 0.61.3",
  "wry",
 ]

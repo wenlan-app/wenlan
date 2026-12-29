@@ -114,8 +114,13 @@ fn default_token_path() -> PathBuf {
         .join("token")
 }
 
+fn main() -> anyhow::Result<()> {
+    wenlan_types::this_computer::is_reached_without_a_proxy();
+    run()
+}
+
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn run() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::from_default_env()
@@ -221,7 +226,7 @@ async fn run_stdio(
     // The folder this server was started in picks the Space when a call
     // names none, as it does for the terminal. `git` runs here, once.
     let folder = tokio::task::spawn_blocking(|| match std::env::current_dir() {
-        Ok(cwd) => wenlan_mcp::folder_space::hint_for(&cwd, dirs::home_dir().as_deref()),
+        Ok(cwd) => wenlan_mcp::folder_space::read_folder(&cwd, dirs::home_dir().as_deref()),
         Err(_) => Default::default(),
     })
     .await

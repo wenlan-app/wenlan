@@ -27,7 +27,21 @@ pub(super) const NOT_SEEN_YET: &str =
 /// After a yes that the card has no line for.
 pub(super) const TOLD_IN_THE_BOX: &str =
     "The person saw this in the question box. It needs no show_changes.";
+/// After a change to About you, which the AI tool tells in its own line
+/// (UX-YOU-2).
+pub(super) const TOLD_IN_A_LINE: &str = "Say `told` in one line. This needs no show_changes.";
 pub(super) const INSTRUCTION: &str = " After your last Wenlan change for a message, call show_changes once: it shows the person what changed.";
+
+/// A line the card does not carry, such as the Space a first save made
+/// (UX-CLI-5). Where one card tells a message's changes, the AI tool is told
+/// to say this one itself.
+pub(super) fn beside_the_card(line: String, one_card: bool) -> String {
+    if one_card {
+        format!("{line} The card does not show this, so say it in one line.")
+    } else {
+        line
+    }
+}
 
 /// Does the app that started this server draw cards, with one server per
 /// chat? Claude Code tells its MCP servers where it runs itself.
@@ -393,5 +407,15 @@ mod tests {
         for other in [None, Some("cli"), Some("sdk-cli"), Some("claude-vscode")] {
             assert!(!draws_one_card(other));
         }
+    }
+
+    #[test]
+    fn ux_chat_29_a_space_made_by_a_save_is_said_beside_the_one_card() {
+        let said = "First save from acme-api.".to_owned();
+        assert_eq!(super::beside_the_card(said.clone(), false), said);
+        assert_eq!(
+            super::beside_the_card(said, true),
+            "First save from acme-api. The card does not show this, so say it in one line."
+        );
     }
 }

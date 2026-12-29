@@ -75,6 +75,15 @@ pub async fn run(
     } else {
         if matches!(format, ResolvedFormat::Table) {
             print!("{}", report.render_text());
+            let unindexed = report.checks().iter().any(|check| {
+                check.check_id() == "memories.embedding_integrity"
+                    && check.outcome() == wenlan_types::lint::LintOutcome::Finding
+            });
+            if unindexed {
+                if let Some(line) = super::service::missing_search_model().await {
+                    println!("{line}\n  That is why some memories can't be found by meaning yet. They will be once it is there; a lint repair can't help them.");
+                }
+            }
         }
         let odd = match client.odd_pages(space.as_deref()).await {
             Ok(odd) => Some(odd),

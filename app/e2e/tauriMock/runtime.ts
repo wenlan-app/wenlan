@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type {
+  AboutYou,
   SidebarOrder,
   AgentConnection,
   ArchiveEntitiesRequest,
@@ -141,6 +142,8 @@ export class TauriMockRuntime {
   private readonly research = new ResearchFixtureStore();
   private readonly skills = new SkillsFixture();
   private spaces: Space[];
+  private aboutYou: AboutYou = { text: "", lines: [], version: "v0" };
+  private aboutYouSaves = 0;
   private sidebarOrder: SidebarOrder = { shown: null, more: [], inside: {} };
   private folders: KnowledgeFolder[];
   private readonly folderMoveReceipts = new Map<string, {id:string;expectedStoragePath:string;folderPath:string;storage_path:string}>();
@@ -340,6 +343,13 @@ export class TauriMockRuntime {
       case "confirm_space": return this.confirmSpace(args);
       case "toggle_space_starred": return this.toggleSpace(args);
       case "reorder_space": return this.reorderSpace(args);
+      case "get_about_you": return this.aboutYou;
+      case "save_about_you": {
+        const { text } = args as { text: string };
+        this.aboutYou = { text, lines: text.split("\n").filter(line => line.startsWith("- ")).map(line => line.slice(2)), version: `v${++this.aboutYouSaves}` };
+        return { page: this.aboutYou, told: "" };
+      }
+      case "undo_about_you": return { page: this.aboutYou, told: "" };
       case "get_sidebar_order": return this.sidebarOrder;
       case "set_sidebar_order": return this.sidebarOrder = (args as { order: SidebarOrder }).order;
       case "daemon_version": return this.pageScenario.daemonVersion ?? "0.14.1";

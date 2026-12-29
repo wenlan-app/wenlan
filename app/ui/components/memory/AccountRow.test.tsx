@@ -4,7 +4,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { i18n } from "../../i18n";
-import { githubSignIn, githubSignInCheck, githubSignInStart, type GithubSignIn } from "../../lib/tauri";
+import { githubSignIn, githubSignInCheck, githubSignInStart, wenlanAccount, type GithubSignIn } from "../../lib/tauri";
 import { setUpdateNotice } from "../../lib/serviceNotices";
 import { AccountRow } from "./AccountRow";
 
@@ -15,7 +15,7 @@ vi.mock("../../lib/tauri", () => ({
   githubSignInCheck: vi.fn(),
   githubSignInStart: vi.fn(),
   libraryOnGithub: vi.fn(() => Promise.resolve({ create: "", allow: "", suggested: "alex/wenlan" })),
-  wenlanAccount: vi.fn(() => Promise.resolve({ state: "off", sign_ins: [], computers: [] })),
+  wenlanAccount: vi.fn(() => Promise.resolve({ state: "signed_out", sign_ins: [], computers: [] })),
 }));
 
 const ALEX: GithubSignIn = { state: "signed_in", login: "alex", name: "Alex Kim", picture: "data:image/png;base64,AA==" };
@@ -49,6 +49,22 @@ describe("the row at the bottom of the sidebar", () => {
     expect(onOpenSettings).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole("button", { name: "Settings" }));
     expect(onOpenSettings).toHaveBeenCalledWith("general");
+  });
+
+  it.each([false, true])("UX-SIGN-17 ux_sign_17_nobody_is_asked_to_sign_in_before_accounts_work (compact: %s)", async (compact) => {
+    vi.mocked(wenlanAccount).mockResolvedValueOnce({ state: "off", sign_ins: [], computers: [] });
+    const { onOpenSettings } = show({ state: "signed_out" }, compact);
+    await waitFor(() => expect(wenlanAccount).toHaveBeenCalled());
+    await act(async () => {});
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+    await userEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(onOpenSettings).toHaveBeenCalledWith("general");
+  });
+
+  it("UX-SIGN-17: whoever is signed in here already keeps their row", async () => {
+    vi.mocked(wenlanAccount).mockResolvedValueOnce({ state: "off", sign_ins: [], computers: [] });
+    show(ALEX);
+    expect(await screen.findByText("Alex Kim")).toBeVisible();
   });
 
   it.each([false, true])("UX-SIGN-11 ux_sign_11_signed_in_the_whole_row_opens_the_account (compact: %s)", async (compact) => {

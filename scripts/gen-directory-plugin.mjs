@@ -21,12 +21,21 @@ import { fileURLToPath } from "node:url";
 
 export const OUT_ROOT = "tooling/plugin-directory";
 const CLAUDE_MANIFEST = "plugin/.claude-plugin/plugin.json";
-const ICON_SOURCE = "app/icons/128x128.png";
-const ICON_OUT = ".claude-plugin/icon.png";
+const ICON_SOURCE = "app/icons/icon.png";
+const ICON_OUT = "images/icon.png";
+// The directory shows the README as the listing's page, so its picture ships too.
+const PICTURE_SOURCE = "docs/assets/readme-demo.png";
+const PICTURE_OUT = "images/demo.png";
+const DOCS_URL = "https://wenlan.app/docs/get-started";
+const SUPPORT_URL = "https://wenlan.app/docs/diagnostics-and-issue-reports";
 const PRIVACY_URL = "https://github.com/wenlan-app/wenlan/blob/main/docs/PRIVACY.md";
 // Web access: the same address the Wenlan app hands out (RELAY_ORIGIN in
 // crates/wenlan-remote-link/src/remote_relay.rs, plus /mcp).
 export const REMOTE_MCP_URL = "https://relay.wenlan.app/mcp";
+// Not "wenlan": both plugins are called wenlan, and Claude Code keeps only one
+// connection per plugin and connection name. With the same name, this one replaced
+// the local connection of a person who already had the regular plugin.
+export const CONNECTION_NAME = "wenlan-web";
 
 export const ALLOWED_EXTENSIONS = [".md", ".txt", ".json", ".yaml", ".yml", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico"];
 export const ALLOWED_TOOLS = ["Read", "Grep", "Glob", "LS"];
@@ -48,7 +57,7 @@ const REFUSED = [
 
 // Only what this edition does; syncing rules and skills is the Wenlan app's.
 const DESCRIPTION =
-  "Tell one agent, and the others know it. Wenlan remembers your decisions and keeps docs current with sources. Needs the free Wenlan app on your computer.";
+  "One brain for you, your team, and your agents. Tell one agent, and the others know it: Wenlan remembers your decisions and keeps docs current with sources. Needs the free Wenlan app on your computer.";
 const KEYWORDS = ["ai-memory", "second-brain", "knowledge-base", "llm-wiki", "mcp", "local-first"];
 
 function manifest(root) {
@@ -61,6 +70,10 @@ function manifest(root) {
     homepage: claude.homepage,
     repository: claude.repository,
     license: claude.license,
+    // The directory reads these for the listing. Without icon it shows a letter.
+    icon: `./${ICON_OUT}`,
+    documentationUrl: DOCS_URL,
+    supportUrl: SUPPORT_URL,
     privacyPolicyUrl: PRIVACY_URL,
     keywords: KEYWORDS,
   };
@@ -69,17 +82,58 @@ function manifest(root) {
 
 const README = `# Wenlan
 
-**Tell one agent, and the others know it.** Wenlan remembers your decisions
-and keeps docs current with sources.
+**One brain for you, your team, and your agents.** Tell one agent, and the others
+know it. Wenlan remembers your decisions and keeps docs current with sources.
 
-It is a shared brain for you, your team and your AI agents. It is a free,
-open-source alternative to Notion and Obsidian, with the best of both: pages you
-can share with a team, kept as Markdown files on your computer.
+![In Claude Code, someone saves a 30-day free trial and the reason for it. Later, Codex adds the trial to the launch plan. The page in Wenlan shows the change and the memory it came from.](${PICTURE_OUT})
 
-With this plugin, Claude can look up what you decided, save what you ask it to
-keep, and write pages for you.
+*A real Wenlan screen with sample data. The terminal text comes from real Claude
+Code and Codex runs, shortened.*
 
-## What you can type
+## What it does for you
+
+- **You stop repeating yourself.** Tell Claude a decision once. Codex, Cursor and your
+  other AI tools can use it too, once you connect them to Wenlan.
+- **Old decisions come back when you need them.** Ask what you decided and why, and
+  see which memory or page the answer came from.
+- **Changing your mind is easy.** Say what changed. Claude saves the new decision in
+  place of the old one, and can fix the page it was on.
+- **It saves as you go.** If you let Claude write to your whole library, it saves a
+  decision when you settle it, and tells you in one line.
+- **You can check the answers.** Ask where a page came from, and Claude lists its
+  sources.
+
+Your library is yours: pages kept as Markdown files on your computer, which you can
+share with a team. Wenlan is a free, open-source alternative to Notion and Obsidian,
+with the best of both.
+
+## Ask Claude
+
+No commands to learn. For example:
+
+- "Does this plan go against anything we decided?"
+- "What did we decide about the free trial, and why?"
+- "The launch moved to March 3. Save that and update the launch page."
+- "Turn this chat into a page I can use in my other AI tools."
+- "Where did we leave off?"
+
+To save and write, choose Search and write when you connect.
+
+## Set up
+
+Already set up Wenlan in Claude Code? You don't need this plugin there.
+
+You need the free Wenlan app. Your library lives in it, on your computer.
+
+1. Install the app from [wenlan.app](https://wenlan.app) and open it.
+2. In the app, open Settings, Connections, Web access, and turn it on. Keep that
+   computer on.
+3. In Claude, connect Wenlan from this plugin's connector (in Claude Code, type
+   \`/mcp\` and pick wenlan-web), then approve it in the Wenlan window. Choose Search
+   and write if Claude should also open whole pages and save. Search only covers
+   looking things up.
+
+## Shortcuts
 
 - \`/wenlan\`: check the connection, or ask for a page in plain words
 - \`/wenlan:brief\`: catch up on a project
@@ -87,19 +141,9 @@ keep, and write pages for you.
 - \`/wenlan:capture\`: save something
 - \`/wenlan:handoff\`: save where you left off
 
-## Set up
-
-1. Install the free Wenlan app from [wenlan.app](https://wenlan.app) on your
-   computer and open it. Your library lives there.
-2. In the app, open Settings, Connections, Web access, and turn it on. Keep that
-   computer on.
-3. In Claude, connect Wenlan from this plugin's connector, then approve it in the
-   Wenlan window. Choose Search and write if Claude should also open whole pages
-   and save. Search only covers looking things up.
-
 ## What runs and where your data goes
 
-- The plugin is five short instruction files, one icon and one connector address.
+- The plugin is five short instruction files, two pictures and one connector address.
   It has no hooks and no scripts, runs no commands, installs nothing and changes
   no settings.
 - The connector is \`${REMOTE_MCP_URL}\`, Wenlan's own service. Claude may
@@ -122,7 +166,7 @@ keep, and write pages for you.
   the rest.
 `;
 
-const MCP_CONFIG = `${JSON.stringify({ mcpServers: { wenlan: { type: "http", url: REMOTE_MCP_URL } } }, null, 2)}\n`;
+const MCP_CONFIG = `${JSON.stringify({ mcpServers: { [CONNECTION_NAME]: { type: "http", url: REMOTE_MCP_URL } } }, null, 2)}\n`;
 
 // --- tree --------------------------------------------------------------------
 
@@ -132,6 +176,7 @@ export function generateAll(root) {
   files.push({ path: `${OUT_ROOT}/README.md`, text: README });
   files.push({ path: `${OUT_ROOT}/.mcp.json`, text: MCP_CONFIG });
   files.push({ path: `${OUT_ROOT}/${ICON_OUT}`, bytes: readFileSync(resolve(root, ICON_SOURCE)) });
+  files.push({ path: `${OUT_ROOT}/${PICTURE_OUT}`, bytes: readFileSync(resolve(root, PICTURE_SOURCE)) });
   return files;
 }
 

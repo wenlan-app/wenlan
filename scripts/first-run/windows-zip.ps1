@@ -1190,7 +1190,11 @@ try {
     # install dir -- so moving the read down loses no coverage.
     $preDataDir = Get-DirPresence $DataDir
     Info "data-dir-before-run" "$($preDataDir.State) -- $($preDataDir.Detail)"
-    Check -Name "setup-basic (wenlan.exe setup --basic)" -Expect "Wenlan is set up for local memory." -Script { & wenlan.exe setup --basic }
+    Check -Name "setup-basic (wenlan.exe setup --basic)" -Expect "Wenlan is set up for local memory." -Script {
+        # A whole `setup` also starts Wenlan through the scheduled task, so it
+        # needs the same licence as `background on` below.
+        if ($MayDriveTask) { & wenlan.exe setup --basic } else { & wenlan.exe setup --basic --config-only }
+    }
     # A setup that failed leaves this `not-owned` -- CreateNew into a directory
     # that is not there raises DirectoryNotFoundException -- and an unowned tree
     # is never deleted.
@@ -1300,7 +1304,7 @@ try {
     Check-Helper -Name "cli-roundtrip-driver" -Interpreter "pwsh" -InterpreterArgs @("-NoProfile", "-File") -Path (Join-Path $Helpers "cli-roundtrip.ps1") -MustDeclare "^cli-"
     $env:MCP_BIN = Join-Path $InstallDir "wenlan-mcp.exe"
     $env:MCP_ARGS = "[]"
-    $env:EXPECT_TOOL_COUNT = "81"
+    $env:EXPECT_TOOL_COUNT = "82"
     $env:MCP_TOOLS = "capture,recall,brief"
     Check-Helper -Name "mcp-roundtrip-driver" -Interpreter "python" -Path (Join-Path $Helpers "mcp-roundtrip.py") -MustDeclare "^mcp-"
 

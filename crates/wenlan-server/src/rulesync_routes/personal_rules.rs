@@ -219,7 +219,7 @@ fn canonical_layer(layer: PersonalRuleLayer) -> Result<PersonalRuleLayer> {
             let is = |name: &str| wenlan_types::personal_rules::tool_name_key(name) == alias;
             is(target.id) || is(target.agent) || is(target.tool.display_name())
         })
-        .context("Unknown AI tool.")?;
+        .context(refusal::UNKNOWN_TOOL)?;
     Ok(PersonalRuleLayer::Tool {
         tool: target.id.to_owned(),
     })
@@ -315,7 +315,7 @@ fn show_layer_text(
     let text = match layer {
         PersonalRuleLayer::Shared => master.shared.clone(),
         PersonalRuleLayer::Tool { tool } => {
-            ensure!(personal_target(tool).is_some(), "Unknown AI tool.");
+            ensure!(personal_target(tool).is_some(), refusal::UNKNOWN_TOOL);
             if !for_history && master.kept_own_rule_files.contains(tool) {
                 let name =
                     personal_target(tool).map_or(tool.as_str(), |item| item.tool.display_name());
@@ -1532,12 +1532,10 @@ pub(super) async fn propose(
                                 tracing::warn!(%error, "[rules] could not withdraw an unanswered AI change");
                             }
                         })?;
-                    plan.told = Some(outcome.told());
-                    if let applied::AiPlanOutcome::Applied { id, .. } = &outcome {
-                        plan.applied = true;
-                        plan.undo_code = Some(wenlan_types::undo::undo_code("rules", id, 0));
-                    }
+                    settle_ai(&setup, &mut plan, &outcome)?;
                     shared.1 = shared_now(&setup);
+                } else {
+                    drop_older(&setup, &plan.id)?;
                 }
                 Ok((plan, shared))
             })
@@ -2056,13 +2054,14 @@ pub(crate) fn pending_page_plans(setup: &Setup) -> Result<Vec<PersonalRulePlan>>
 
 /// After the move, a tool's save or removal of a rule used in every Space
 /// becomes a personal-rule plan for shared rules. No page changes, so a page
-/// never holds a rule the tools are not told while the person decides.
+/// never holds a rule the tools are not told while the person decides. Gives
+/// the plan's id and what to say about an older one it replaced.
 pub(crate) async fn propose_shared_line(
     headers: &HeaderMap,
     generated: crate::skill_grow::ToolFileLines,
     line: String,
     add: bool,
-) -> Result<String, ServerError> {
+) -> Result<(String, String), ServerError> {
     require_local_reader(headers)?;
     let tool = proposer(headers)?;
     tokio::task::spawn_blocking(move || {
@@ -2092,7 +2091,13 @@ pub(crate) async fn propose_shared_line(
             remove: false,
         }];
         let also = AlsoQuery { with_also: true };
-        Ok(build_plan(&setup, edits, &generated, tool, None, also)?.id)
+        let id = build_plan(&setup, edits, &generated, tool, None, also)?.id;
+        let replaced = if drop_older(&setup, &id)? {
+            format!(" {REPLACED_OLDER}")
+        } else {
+            String::new()
+        };
+        Ok((id, replaced))
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?
@@ -2468,8 +2473,13 @@ fn perform_bring_in_undo(
     Ok(applied)
 }
 
+/// The plan is not held any more. Which of these happened is not kept.
+const PLAN_GONE: &str =
+    "This change is no longer waiting: it was already answered, replaced, out of date or expired. \
+     If it is still needed, propose it again.";
+
 fn fresh_plan_id(id: &str) -> Result<Uuid> {
-    Uuid::parse_str(id).context("This plan has expired. Propose the change again.")
+    Uuid::parse_str(id).context(PLAN_GONE)
 }
 
 fn load_plans(setup: &Setup) -> Result<(BTreeMap<String, HeldPlan>, Snapshot)> {
@@ -2569,28 +2579,19 @@ fn remember_plan(
             return Ok(plan.response.clone());
         }
     }
-    // A newer change from the same AI tool to the same rules replaces its
-    // older one that still waits: a card never blocks the next one.
-    if !confirmed && pages.is_none() && restore.is_none() && response.proposer.is_some() {
-        let layers = |edits: &[PersonalRuleEdit]| {
-            edits
-                .iter()
-                .map(|edit| edit.layer.clone())
-                .collect::<BTreeSet<_>>()
-        };
-        let mine = layers(&edits);
-        plans.retain(|_, held| {
-            !(held.pages.is_none()
-                && held.restore.is_none()
-                && held.response.expires_at != NEVER_EXPIRES
-                && held.response.proposer == response.proposer
-                && layers(&held.edits) == mine)
-        });
-    }
+    // Those a newer change replaces leave once it waits itself (`drop_older`).
+    let replaced = if !confirmed && pages.is_none() && restore.is_none() {
+        plans
+            .values()
+            .filter(|held| replaced_by(held, &response, &edits))
+            .count()
+    } else {
+        0
+    };
     // The person already confirmed this change: a queue full of AI
     // proposals must not stop their own edit.
     ensure!(
-        confirmed || plans.len() < MAX_PLANS,
+        confirmed || plans.len() - replaced < MAX_PLANS,
         "Too many personal rule plans are waiting. Review or decline one first."
     );
     plans.insert(
@@ -2610,14 +2611,73 @@ fn remember_plan(
     Ok(response)
 }
 
+/// Said to the AI tool, so it can tell the person what left their list.
+pub(super) const REPLACED_OLDER: &str =
+    "It replaced an earlier suggestion that still waited; tell the person.";
+
+/// Whether `held`, still waiting, is an older change from the same AI tool to
+/// the same rules as this newer one.
+fn replaced_by(held: &HeldPlan, newer: &PersonalRulePlan, edits: &[PersonalRuleEdit]) -> bool {
+    let layers = |edits: &[PersonalRuleEdit]| {
+        edits
+            .iter()
+            .map(|edit| edit.layer.clone())
+            .collect::<BTreeSet<_>>()
+    };
+    newer.proposer.is_some()
+        && held.pages.is_none()
+        && held.restore.is_none()
+        && held.response.expires_at != NEVER_EXPIRES
+        && held.response.expires_at <= newer.expires_at
+        && held.response.proposer == newer.proposer
+        && layers(&held.edits) == layers(edits)
+}
+
+/// A newer change from the same AI tool to the same rules replaces its older
+/// one once it waits too: a card never blocks the next one. One that went on
+/// by itself replaces nothing, and an older one never replaces a newer. Says
+/// whether any left.
+pub(super) fn drop_older(setup: &Setup, id: &str) -> Result<bool> {
+    let _guard = PLANS_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let (mut plans, seen) = load_plans(setup)?;
+    let Some(newer) = plans.get(id).cloned() else {
+        return Ok(false);
+    };
+    if newer.pages.is_some() || newer.restore.is_some() {
+        return Ok(false);
+    }
+    let before = plans.len();
+    plans.retain(|key, held| key == id || !replaced_by(held, &newer.response, &newer.edits));
+    let dropped = plans.len() != before;
+    if dropped {
+        save_plans(setup, &plans, &seen)?;
+    }
+    Ok(dropped)
+}
+
+/// Puts how an AI tool's change ended on its reply. Only one that waits
+/// replaces the tool's older waiting change, and the reply says so.
+fn settle_ai(
+    setup: &Setup,
+    plan: &mut PersonalRulePlan,
+    outcome: &applied::AiPlanOutcome,
+) -> Result<()> {
+    let mut told = outcome.told();
+    if let applied::AiPlanOutcome::Applied { id, .. } = outcome {
+        plan.applied = true;
+        plan.undo_code = Some(wenlan_types::undo::undo_code("rules", id, 0));
+    } else if drop_older(setup, &plan.id)? {
+        told = format!("{told} {REPLACED_OLDER}");
+    }
+    plan.told = Some(told);
+    Ok(())
+}
+
 fn find_plan(setup: &Setup, id: &str, consume: bool) -> Result<HeldPlan> {
     let id = fresh_plan_id(id)?.simple().to_string();
     let _guard = PLANS_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let (mut plans, seen) = load_plans(setup)?;
-    let held = plans
-        .get(&id)
-        .cloned()
-        .context("This plan has expired. Propose the change again.")?;
+    let held = plans.get(&id).cloned().context(PLAN_GONE)?;
     if consume {
         plans.remove(&id);
         save_plans(setup, &plans, &seen)?;
@@ -2631,9 +2691,7 @@ fn consume_applied(setup: &Setup, id: &str) -> Result<()> {
     let id = fresh_plan_id(id)?.simple().to_string();
     let _guard = PLANS_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let (mut plans, seen) = load_plans(setup)?;
-    let held = plans
-        .remove(&id)
-        .context("This plan has expired. Propose the change again.")?;
+    let held = plans.remove(&id).context(PLAN_GONE)?;
     if let Some(pages) = held.pages.as_ref().filter(|pages| is_offer(pages)) {
         drop_offers_like(&mut plans, pages, None);
     }

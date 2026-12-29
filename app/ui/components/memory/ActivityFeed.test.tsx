@@ -14,6 +14,8 @@ const agentsMock = vi.hoisted(() => vi.fn());
 // The Now section mounts inside the feed and reads get_activity. Mock plumbing
 // only: no assertion in this file changes.
 const getActivityMock = vi.hoisted(() => vi.fn());
+const spacesMock = vi.hoisted(() => vi.fn().mockResolvedValue([]));
+const deleteSpaceMock = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 const heldSkillsMock = vi.hoisted(() => vi.fn());
 // Your own saves, from the page version list, and one version's text.
 const versionsMock = vi.hoisted(() => vi.fn().mockResolvedValue([]));
@@ -33,6 +35,8 @@ vi.mock("../../lib/tauri", () => ({
       ? rows.filter((row: AgentActivityItem) => (args[3] === "reads") === ["search", "read", "page_read", "skill_read", "personal_rules_read", "held_skill_read"].includes(row.action))
       : rows),
   listAgents: agentsMock,
+  listSpaces: spacesMock,
+  deleteSpace: deleteSpaceMock,
   listRecentVersionChanges: versionsMock,
   getPageVersion: versionTextMock,
   getPageRevisions: revisionsMock,
@@ -108,6 +112,41 @@ describe("ActivityFeed i18n", () => {
       agent("codex", "Codex"),
       agent("claude-code", "Claude Code"),
     ]);
+  });
+
+  it("UX-CLI-5 says which Space a first save made, and undoes it", async () => {
+    await i18n.changeLanguage("en");
+    activityMock.mockResolvedValue([
+      activity({ action: "space_made", detail: JSON.stringify({ space: "acme-api", id: "s1", joined: 2 }), timestamp: Date.now() / 1000 }),
+    ]);
+    spacesMock.mockResolvedValue([{ id: "s1", name: "API" }]);
+
+    renderActivityFeed();
+
+    expect(await screen.findByText("Made the Space acme-api")).toBeInTheDocument();
+    expect(screen.getByText("Your 2 earlier saves from there moved in")).toBeInTheDocument();
+    spacesMock.mockResolvedValue([]);
+    await userEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    expect(deleteSpaceMock).toHaveBeenCalledWith("API");
+    expect(await screen.findByText("Undone. The saves stay.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  });
+
+  it.each([
+    ["another Space with its name", "s2", 0],
+    ["a Space made more than a week ago", "s1", 8 * 24 * 60 * 60],
+  ])("UX-CLI-5 offers no Undo for %s", async (_what, id, age) => {
+    await i18n.changeLanguage("en");
+    activityMock.mockResolvedValue([
+      activity({ action: "space_made", detail: JSON.stringify({ space: "acme-api", id: "s1", joined: 2 }), timestamp: Date.now() / 1000 - age }),
+    ]);
+    spacesMock.mockResolvedValue([{ id, name: "acme-api" }]);
+
+    renderActivityFeed();
+
+    expect(await screen.findByText("Your 2 earlier saves from there moved in")).toBeInTheDocument();
+    await waitFor(() => expect(spacesMock).toHaveBeenCalled());
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
   });
 
   it("localizes the empty activity state", async () => {

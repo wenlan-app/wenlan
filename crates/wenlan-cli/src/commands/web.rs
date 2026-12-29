@@ -140,7 +140,7 @@ async fn probe(base_url: &str) -> Probe {
 }
 
 /// Whether anything accepts a TCP connection at `base_url`'s host and port.
-async fn listens(base_url: &str) -> bool {
+pub(super) async fn listens(base_url: &str) -> bool {
     let Ok(url) = reqwest::Url::parse(base_url) else {
         return false;
     };

@@ -98,7 +98,10 @@ test("ux_chat_22 a refused click names the address and tries no other way", asyn
     await link.click();
     await link.click();
     await expect(card.getByText(`To see it, open this in your browser: ${LINK}`)).toHaveCount(1);
-    expect((await asked(page)).map((call) => (call as { method: string }).method)).toEqual([method, method]);
+    // The address comes with the first answer; the second request may still be on its way.
+    await expect
+      .poll(async () => (await asked(page)).map((call) => (call as { method: string }).method))
+      .toEqual([method, method]);
   }
 });
 
