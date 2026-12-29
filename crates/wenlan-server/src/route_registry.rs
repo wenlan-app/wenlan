@@ -719,6 +719,8 @@ const NON_SENSITIVE_MIXED_ROUTES: &[(RegisteredMethod, &str)] = &[
     (RegisteredMethod::Put, "/api/spaces/default"),
     (RegisteredMethod::Delete, "/api/spaces/default"),
     (RegisteredMethod::Put, "/api/sidebar/order"),
+    // The person's own edit of their page; its read is the sensitive GET row.
+    (RegisteredMethod::Put, "/api/about-you"),
     (RegisteredMethod::Post, "/api/pages"),
     (RegisteredMethod::Put, "/api/pages/{id}"),
     (RegisteredMethod::Delete, "/api/pages/{id}"),

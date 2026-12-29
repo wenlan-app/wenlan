@@ -132,6 +132,10 @@ pub struct SharedSyncCounts {
     /// forgetting them would have emptied most of the library's memories.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub memories_held_back: u32,
+    /// The library's new pages left for the next pass: more than a warm or
+    /// full computer takes at once.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub waiting: u32,
 }
 
 fn is_zero(n: &u32) -> bool {

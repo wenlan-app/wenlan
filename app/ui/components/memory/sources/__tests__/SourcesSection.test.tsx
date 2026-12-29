@@ -64,6 +64,16 @@ describe("SourcesSection", () => {
     ).toBeInTheDocument();
   });
 
+  it("says the sources could not be loaded instead of saying there are none", async () => {
+    vi.mocked(tauri.listRegisteredSources).mockRejectedValueOnce(new Error("offline"));
+    render(<SourcesSection />, { wrapper });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load your sources.");
+    expect(screen.queryByText("No sources yet")).not.toBeInTheDocument();
+    vi.mocked(tauri.listRegisteredSources).mockResolvedValue([]);
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("No sources yet")).toBeInTheDocument();
+  });
+
   it("renders source rows when obsidian sources exist", async () => {
     vi.mocked(tauri.listRegisteredSources).mockResolvedValue([
       {

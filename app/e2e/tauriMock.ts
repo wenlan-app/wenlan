@@ -42,6 +42,7 @@ export async function installTauriMock(
   );
   const rulesSetup = options.rulesSetup && createRulesSetupFixture();
   await page.exposeBinding("__wenlanTauriInvoke", (_source, command: string, args?: unknown) => {
+    if (options.signInOpen && command === "wenlan_account") return { state: "signed_out", sign_ins: [], computers: [] };
     if (options.skillDirectory) {
       if (command === "rules_setup_held_skills") return options.skillDirectory;
       if (command === "skills_installed" || command === "skills_scan_local") return [];

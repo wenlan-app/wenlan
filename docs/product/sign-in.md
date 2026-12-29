@@ -8,6 +8,12 @@ It keeps a notes folder that is already a private repository on GitHub, or the
 whole library in a private repository of its own. Google and iCloud follow the
 same shape later.
 
+**Not open yet.** Nobody new is offered any of this before Wenlan's account
+service is live ([UX-SIGN-17](../ux/spec.md#signing-in-to-sync)), and rules and
+skills do not come along with a library in a cloud folder yet. To try it on
+one computer, start Wenlan with `WENLAN_ACCOUNT_URL` set to an address on that
+computer.
+
 ## What must be true
 
 1. Signing in is how syncing turns on, and only you can do it. Nothing else in
@@ -65,6 +71,7 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
 | 29 | Alex signs in and never set a name | People they share with see the name from GitHub | test `ux_sign_10_signing_in_to_github_signs_in_to_wenlan_and_removal_ends_both` |
 | 30 | Alex saves a skill for all tools on the laptop | The desktop's AI tools have it too, with Undo; one that can run something asks on the desktop first | test `ux_sign_13_a_skill_from_another_computer_goes_on_when_plain_and_asks_when_it_can_run_something` |
 | 34 | Alex removes a rule, and the power goes out before it is sent | The rule stays removed, on both computers | test `ux_sign_12_a_removed_rule_stays_removed_when_the_removal_was_lost` |
+| 36 | Alex opens Wenlan before accounts work | The bottom row is Settings, Settings has Sync, and nothing asks Alex to sign in | test `ux_sign_17_settings_has_sync_and_no_sign_in_before_accounts_work` |
 
 ## Where it falls short today
 
