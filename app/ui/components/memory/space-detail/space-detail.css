@@ -184,7 +184,7 @@
 .space-saves {
   display: grid;
   gap: 4px;
-  margin: 0 -8px;
+  margin: 0;
   padding: 0;
   list-style: none;
 }
@@ -193,17 +193,17 @@
   display: grid;
   gap: 2px;
   width: 100%;
-  padding: 8px;
+  padding: 8px 0;
   border: 0;
-  border-radius: var(--mem-control-radius);
   background: none;
   color: var(--mem-text);
   text-align: left;
   cursor: pointer;
 }
 
-.space-saves button:hover {
-  background: var(--mem-hover);
+.space-saves button:hover .space-saves-text {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .space-saves-text {
