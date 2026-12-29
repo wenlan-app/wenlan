@@ -6,6 +6,7 @@ import { EditorView } from "@codemirror/view";
 import { isolateHistory, redo, undo, undoDepth } from "@codemirror/commands";
 import { SearchQuery, replaceAll, setSearchQuery } from "@codemirror/search";
 import { i18n } from "../../../i18n";
+import { cardSection } from "../../../lib/materialCards";
 import { CodeMirrorMarkdownEditor } from "./CodeMirrorMarkdownEditor";
 import { renamedLinkEdits } from "../pages/renameLinkRewrite";
 import type {
@@ -67,6 +68,20 @@ describe("CodeMirrorMarkdownEditor", () => {
     expect(editorViewFromTextbox(screen.getByRole("textbox")).state.selection.main)
       .toMatchObject({ anchor: 2, head: 0 });
     expect(props.onDocumentChange).not.toHaveBeenCalled();
+  });
+
+  it("goes to a material card by its title, and not to a heading of that name", () => {
+    const ref = createRef<MarkdownEditorHandle>();
+    render(<CodeMirrorMarkdownEditor ref={ref} {...baseProps({ initialDocument: "# Hall\n\n> [!material] Hall\n> `/f/hall.png`" })} />);
+    const view = editorViewFromTextbox(screen.getByRole("textbox"));
+    const scroll = vi.spyOn(EditorView, "scrollIntoView");
+    const went = () => view.state.doc.lineAt(scroll.mock.lastCall![0] as number).number;
+    act(() => { expect(ref.current?.revealHeading(cardSection("Hall"))).toBe(true); });
+    expect(went()).toBe(3);
+    act(() => { expect(ref.current?.revealHeading("Hall")).toBe(true); });
+    expect(went()).toBe(1);
+    act(() => { expect(ref.current?.revealHeading(cardSection("Lake"))).toBe(false); });
+    scroll.mockRestore();
   });
 
   it("replays an outside link rewrite on text that undo brings back", async () => {

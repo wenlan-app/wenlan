@@ -56,6 +56,7 @@ import { sentenceProposals, setSentenceProposals } from "./sentenceProposals";
 import { fixNow, fixNowAction, fixNowBusy, setFixNow } from "./fixNow";
 import { aiChangeMarks, setAiChangeMarks } from "./aiChangeMarks";
 import { sentenceAuthorship, setSentenceAuthorship } from "./sentenceAuthorship";
+import { cardSectionOf } from "../../../lib/materialCards";
 import { headingKey } from "../../../lib/pageSection";
 
 type ExternalEdits = Parameters<MarkdownEditorHandle["applyExternalEdits"]>[0];
@@ -293,8 +294,9 @@ export const CodeMirrorMarkdownEditor = forwardRef<
             fenced = !fenced;
             continue;
           }
-          if (fenced || !/^ {0,3}#{1,6}[ \t]/.test(line.text)) continue;
-          if (headingKey(line.text) !== want) continue;
+          if (fenced) continue;
+          const shown = /^ {0,3}#{1,6}[ \t]/.test(line.text) ? line.text : cardSectionOf(line.text);
+          if (shown === null || headingKey(shown) !== want) continue;
           view.dispatch({ effects: EditorView.scrollIntoView(line.from, { y: "start", yMargin: 24 }) });
           return true;
         }

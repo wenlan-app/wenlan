@@ -2,9 +2,9 @@
 
 /**
  * Material cards: `> [!material] Title`, then a line of detail, a preview
- * image and the original's full path in backticks. The page stays plain
- * Markdown; the reading view draws neighbouring cards side by side and leaves
- * the paths out, because Wenlan follows those files itself.
+ * image and the full path of each original in backticks. The page stays plain
+ * Markdown; the reading view draws neighbouring cards side by side and shows a
+ * file's name at most, never its path, because Wenlan follows it itself.
  */
 interface CardNode {
   type: string;
@@ -20,9 +20,30 @@ export function isFullPath(text: string): boolean {
 
 const EMBED_LINE = /^!\[\[[^\]\n]+\]\]$/;
 const isPath = (node: CardNode) => node.type === "inlineCode" && isFullPath((node.value ?? "").trim());
+const isGap = (node: CardNode) => node.type === "text" && !/[^\s,;·、，]/.test(node.value ?? "");
+/** The paths of a node, also in bold or a link, as `named_files` in wenlan-core reads them. */
+const pathsIn = (node: CardNode): string[] =>
+  isPath(node) ? [node.value!.trim()] : (node.children ?? []).flatMap(pathsIn);
+/** Whether a node is nothing but paths. */
+const isOnlyPaths = (node: CardNode): boolean =>
+  isPath(node) || (pathsIn(node).length > 0 && node.children!.every((child) => isGap(child) || isOnlyPaths(child)));
+
+/** The steps of a path; only a Windows one goes by backslashes. */
+const stepsOf = (path: string) => path.split(/^[A-Za-z]:/.test(path) ? /[\\/]+/ : /\/+/).filter(Boolean);
+
+/** What a card calls its files: the name, with as many folders in front as tell two of one name apart. */
+export function fileNames(paths: readonly string[]): string[] {
+  const all = paths.map(stepsOf);
+  return all.map((steps, index) => {
+    const last = (from: string[], count: number) => from.slice(-count).join("/");
+    let count = 1;
+    while (count < steps.length && all.some((other, at) => at !== index && last(other, count) === last(steps, count))) count += 1;
+    return last(steps, count);
+  });
+}
 
 /** A paragraph's children, one list per line. */
-function linesOf(children: readonly CardNode[]): CardNode[][] {
+export function linesOf(children: readonly CardNode[]): CardNode[][] {
   const lines: CardNode[][] = [[]];
   for (const child of children) {
     if (child.type === "break") {
@@ -39,31 +60,80 @@ function linesOf(children: readonly CardNode[]): CardNode[][] {
   return lines;
 }
 
+/** What starts a card's `Dropped` line, up to its reason, as `dropped_line` in wenlan-core reads it. */
+const DROPPED = /^\s*(?:dropped(?: for [^:：]+)?|(?:弃用|棄用)(?:[，,]?改用[^:：]+)?)\s*(?:[:：]|[.。]?\s*$)/i;
+/** Its words, without the paths. */
+const wordsOf = (node: CardNode): string => isPath(node) ? "" : node.value ?? (node.children ?? []).map(wordsOf).join("");
+
+/** The line with what it starts with set in bold. */
+function droppedLine(line: CardNode[]): CardNode[] {
+  const [first, ...rest] = line;
+  const label = first.type === "text" ? DROPPED.exec(first.value ?? "")?.[0] : undefined;
+  if (!label) return line;
+  const after = first.value!.slice(label.length);
+  return [{ type: "strong", children: [{ type: "text", value: label }] }, ...(after ? [{ ...first, value: after }] : []), ...rest];
+}
+
+/** A path in a line of words, drawn as a file: `materialCard` gives it its name. */
+function fileNode(path: string, card: ShownCard, inLink = false): CardNode {
+  // A link cannot hold a button, so there it is only the name.
+  const file: CardNode = inLink
+    ? { type: "text", value: path }
+    : { type: "inlineCode", value: path, data: { hProperties: { dataMaterialFile: path } } };
+  card.files.push(file);
+  return file;
+}
+
+/** The node with every path in it drawn as a file. */
+function withFiles(node: CardNode, card: ShownCard, inLink = false): CardNode {
+  if (isPath(node)) return fileNode(node.value!.trim(), card, inLink);
+  if (!node.children) return node;
+  const link = inLink || node.type === "link" || node.type === "linkReference";
+  return { ...node, children: node.children.map((child) => withFiles(child, card, link)) };
+}
+
 /**
  * What the card shows of one node: a line that is only paths goes, and the
  * first line that is only a picture becomes the cover.
  */
-function shownPart(node: CardNode, card: { cover: CardNode | null; paths: string[] }): CardNode | null {
-  if (isPath(node)) card.paths.push((node.value ?? "").trim());
+function shownPart(node: CardNode, card: ShownCard): CardNode | null {
   if (!node.children) return node;
+  // These hold words directly, with no paragraph around them.
+  if (node.type === "heading" || node.type === "tableCell") {
+    card.paths.push(...pathsIn(node));
+    return withFiles(node, card);
+  }
   if (node.type !== "paragraph") {
     const children = node.children.flatMap((child) => shownPart(child, card) ?? []);
     return children.length || !node.children.length ? { ...node, children } : null;
   }
   const kept: CardNode[] = [];
   for (const line of linesOf(node.children)) {
-    line.filter(isPath).forEach((path) => card.paths.push((path.value ?? "").trim()));
-    const words = line.filter((part) => !(part.type === "text" && !/[^\s,;·、，]/.test(part.value ?? "")));
-    if (words.every(isPath)) continue;
+    card.paths.push(...line.flatMap(pathsIn));
+    const words = line.filter((part) => !isGap(part));
+    if (words.every(isOnlyPaths)) continue;
+    // A place for a path that is not filled in yet, as the "/" menu leaves it.
+    if (words.length === 1 && words[0].type === "text" && words[0].value!.trim() === "``") continue;
     const only = words.length === 1 ? words[0] : null;
     if (!card.cover && only && (only.type === "image" || (only.type === "text" && EMBED_LINE.test((only.value ?? "").trim())))) {
       card.cover = only.type === "image" ? only : { ...only, value: only.value!.trim() };
       continue;
     }
     if (kept.length) kept.push({ type: "break" });
-    kept.push(...line);
+    const dropped = DROPPED.test(line.map(wordsOf).join(""));
+    card.dropped ||= dropped;
+    const drawn = line.map((part) => withFiles(part, card));
+    kept.push(...(dropped ? droppedLine(drawn) : drawn));
   }
   return kept.length ? { ...node, children: kept } : null;
+}
+
+interface ShownCard {
+  cover: CardNode | null;
+  paths: string[];
+  /** The files drawn in a line of words. */
+  files: CardNode[];
+  dropped: boolean;
 }
 
 const element = (className: string, children: CardNode[], properties: Record<string, unknown> = {}): CardNode => ({
@@ -74,13 +144,31 @@ const element = (className: string, children: CardNode[], properties: Record<str
 
 /** Draw one card from its title and what the callout holds below it. */
 export function materialCard(title: CardNode[], body: CardNode[]): CardNode {
-  const card = { cover: null as CardNode | null, paths: [] as string[] };
-  title.filter(isPath).forEach((path) => card.paths.push((path.value ?? "").trim()));
-  const shown = body.flatMap((node) => shownPart(node, card) ?? []);
+  const card: ShownCard = { cover: null, paths: [], files: [], dropped: false };
+  card.paths.push(...title.flatMap(pathsIn));
+  const titleShown = title.filter((node) => !isOnlyPaths(node)).map((node) => withFiles(node, card));
+  const shown: CardNode[] = [];
+  // Where the names go: after the lines the first bare path is in, or before its list.
+  let filesAt: number | undefined;
+  for (const node of body) {
+    const alone = card.paths.length > card.files.length;
+    const before = shown.length;
+    shown.push(...[shownPart(node, card) ?? []].flat());
+    if (!alone && card.paths.length > card.files.length) filesAt = node.type === "list" ? before : shown.length;
+  }
+  const paths = [...new Set(card.paths)];
+  // One file needs no name beside the card's own; several are told apart by theirs.
+  if (paths.length > 1) {
+    const inWords = new Set(card.files.map((file) => file.value));
+    const rest = paths.filter((path) => !inWords.has(path)).map((path) => fileNode(path, card));
+    if (rest.length) shown.splice(filesAt ?? shown.length, 0, { type: "paragraph", data: { hProperties: { className: ["material-card__files"] } }, children: rest });
+  }
+  const names = fileNames(paths);
+  for (const file of card.files) file.value = names[paths.indexOf(file.value!)];
   const heading: CardNode = {
     type: "paragraph",
     data: { hProperties: { className: ["material-card__title"] } },
-    children: title.filter((node) => !isPath(node)),
+    children: titleShown,
   };
   return element(
     "material-card",
@@ -88,7 +176,7 @@ export function materialCard(title: CardNode[], body: CardNode[]): CardNode {
       ...(card.cover ? [element("material-card__cover", [card.cover])] : []),
       element("material-card__body", [heading, ...shown]),
     ],
-    { dataMaterial: JSON.stringify({ cover: card.cover !== null, paths: [...new Set(card.paths)] }) },
+    { dataMaterial: JSON.stringify({ cover: card.cover !== null, paths, dropped: card.dropped }) },
   );
 }
 
@@ -105,6 +193,18 @@ export function groupMaterialCards(children: CardNode[]): CardNode[] {
     else out.push({ ...element("material-grid", [child]), type: "materialGrid" });
   }
   return out;
+}
+
+/**
+ * What `requestPageSection` waits for to open a page at one of its cards. The
+ * title may come as drawn or as written, so Markdown marks do not count.
+ */
+export const cardSection = (title: string) => `[!material] ${title.replace(/[*_`]/g, "").trim()}`;
+
+/** The `cardSection` of a card's first line as written, or null for any other line. */
+export function cardSectionOf(line: string): string | null {
+  const title = /^ {0,3}>\s*\[!material\][+-]?(.*)$/i.exec(line)?.[1];
+  return title === undefined ? null : cardSection(title);
 }
 
 /** Whether a page has any card, so its files are worth asking about. */
