@@ -6216,9 +6216,10 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
 - **UX-CLOUD-9** `shipped` Saving and deleting from an AI app on the web looks
   safe, because it is described plainly. Wenlan tells the app in calm words what a
   save is for, so ChatGPT has less cause to warn about a "Suspicious Instruction".
-  Before a memory is deleted, the app is told to show its text and ask, because
-  the app's own permission box shows only an ID. A connection to one Space, and a
-  team member's, are told to save only what they are asked to.
+  When the person asks to delete a memory, the app is told to show its text first,
+  because the app's own permission box shows only an ID; it asks only when several
+  could be meant. A connection to one Space is told to save only what it is asked
+  to.
   Test `ux_cloud_9_web_saves_and_deletes_are_described_plainly` (what the app is
   told; what ChatGPT then shows is checked by hand).
   Proposed by the agents after the ChatGPT test chats of 2026-12-29, where one of
