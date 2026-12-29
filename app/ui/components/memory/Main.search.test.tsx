@@ -2625,6 +2625,32 @@ describe("Main search", () => {
     expect(searchInput).toHaveFocus();
   });
 
+  it.each([
+    ["Win32", "ctrlKey", "metaKey"],
+    ["MacIntel", "metaKey", "ctrlKey"],
+  ] as const)("opens search on Cmd/Ctrl+K in a browser, from a field too (%s)", async (platform, modifier, other) => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+    addressTest.web = true;
+    try {
+      renderMain();
+      const field = document.body.appendChild(document.createElement("textarea"));
+      field.focus();
+      const press = (key: "ctrlKey" | "metaKey") => {
+        const event = new KeyboardEvent("keydown", { key: "k", [key]: true, bubbles: true, cancelable: true });
+        act(() => { field.dispatchEvent(event); });
+        return event.defaultPrevented;
+      };
+      expect(press(other)).toBe(false);
+      expect(field).toHaveFocus();
+      expect(press(modifier)).toBe(true);
+      expect(getSearchInput()).toHaveFocus();
+      field.remove();
+    } finally {
+      addressTest.web = false;
+      vi.restoreAllMocks();
+    }
+  });
+
   it("renders AtlasView as the Graph view — back returns Wiki, node clicks open the entity", async () => {
     const user = userEvent.setup();
     renderMain();

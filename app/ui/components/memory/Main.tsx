@@ -1894,6 +1894,7 @@ export default function Main({
   }, [web]);
 
   // Cmd/Ctrl+K is delivered by App.tsx and opens the shared search dialog.
+  const focusSearchRef = useRef<() => void>(() => {});
   useEffect(() => {
     const focusSearch = () => {
       if (pageSavePending || isInputCompositionActive()) return;
@@ -1905,6 +1906,7 @@ export default function Main({
       selectSearchOnOpenRef.current = true;
       openSearchRef.current();
     };
+    focusSearchRef.current = focusSearch;
     const unlisten = listen("focus-search", focusSearch);
     const unlistenMemory = web && listen<{ sourceId: string }>("navigate-to-memory", ({ payload }) => {
       navigateToRef.current({ kind: "memory", sourceId: payload.sourceId });
@@ -1967,6 +1969,15 @@ export default function Main({
         afterPrimaryNavigationGuards(() => reloadWindow());
         return;
       }
+      // In the app the system hands Cmd/Ctrl+K over (see focus-search above); a
+      // browser tab has only its own keys. Ctrl+K on a Mac deletes to the end
+      // of the line, so there only Cmd+K searches.
+      if (web && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k"
+        && (/Mac|iPhone|iPad/.test(navigator.platform) ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)) {
+        e.preventDefault();
+        focusSearchRef.current();
+        return;
+      }
       if (e.key === "Escape" && movingNoteRef.current) return;
       const target = e.target;
       const closesOpenSearch = e.key === "Escape" && mobileSearchOpen;
@@ -2002,7 +2013,7 @@ export default function Main({
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [mobileSearchOpen, pageEditDirty, pageSavePending, query, responsiveSidebar.open, responsiveSidebar.presentation, view]);
+  }, [mobileSearchOpen, pageEditDirty, pageSavePending, query, responsiveSidebar.open, responsiveSidebar.presentation, view, web]);
 
   // Close dropdowns on outside click
   const handleEntityClick = (entityId: string) => {
