@@ -1,4 +1,4 @@
-<!-- README_SYNC: source=README.md sha256=ef1f36d5a2173490638a4cd28892481423dd589aac1bae5fb8ef29a732056b7a -->
+<!-- README_SYNC: source=README.md sha256=eba0c72729aed502a3dc5d1cd6c1ed2a3778979d3ee28cd29505e17aff5fb00c -->
 
 <p align="center">
   <picture>
@@ -86,6 +86,8 @@ Pantallas reales de Wenlan con datos de ejemplo. La respuesta de Codex procede d
    > **Codex, más tarde:** Con la decisión que guardamos en Wenlan, redacta nuestra lista de control para publicar.
 
 3. Ejecuta `wenlan open` para ver tu biblioteca en el navegador.
+
+¿Usas Claude? Busca Wenlan en el directorio de plugins de Claude. Necesita la app de Wenlan abierta en tu ordenador, con el acceso web activado.
 
 Funciona con Claude Code, Codex, Cursor, GitHub Copilot, Gemini CLI y otras herramientas MCP: [guía de configuración](../setup-with-ai.md). [Otras formas de instalar](../setup-and-data.es-ES.md#installation).
 

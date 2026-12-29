@@ -1,4 +1,4 @@
-<!-- README_SYNC: source=README.md sha256=ef1f36d5a2173490638a4cd28892481423dd589aac1bae5fb8ef29a732056b7a -->
+<!-- README_SYNC: source=README.md sha256=eba0c72729aed502a3dc5d1cd6c1ed2a3778979d3ee28cd29505e17aff5fb00c -->
 
 <p align="center">
   <picture>
@@ -86,6 +86,8 @@ https://github.com/user-attachments/assets/e4247c96-6946-49df-acd2-e3602854dc92
    > **之後在 Codex：** 請根據文瀾裡的發版決定，寫出我們的發版檢查清單。
 
 3. 執行 `wenlan open`，在瀏覽器查看你的圖書館。
+
+使用 Claude？在 Claude 的外掛目錄中就能找到 Wenlan。使用時，電腦上的 Wenlan 要保持開啟，並打開「網頁存取」。
 
 支援 Claude Code、Codex、Cursor、GitHub Copilot、Gemini CLI 和其他 MCP 工具：[設定說明](../setup-with-ai.md)。[其他安裝方式](../setup-and-data.zh-Hant.md#installation)。
 
