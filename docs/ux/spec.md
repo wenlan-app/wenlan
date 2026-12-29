@@ -818,6 +818,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   is tried again; it goes away once the text is saved. When the page changed
   elsewhere, "Save mine" keeps your text and the other version stays in the
   page's history. Tests: `pageAutosave.test.ts`, `PageDetail.test.tsx`.
+- **UX-SAVE-3** `shipped` A page name that cannot be used says why and keeps
+  the cursor in the title, with what you typed; Escape puts the old name back.
+  Proposed by an agent (2026-12-29), not yet settled by the maintainer. Test
+  `keeps the caret in the title after a refused rename, so Escape only cancels it`.
 - **UX-VIEW-3** `shipped` The first screen is only for people; the details for
   AI are one collapsed section.
   原文：第一屏只有給人看的，給 AI 的細節是一個收起來的展開。
