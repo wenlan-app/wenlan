@@ -4019,6 +4019,13 @@ pub(crate) fn collect_tool_proposals_beside(
                 && !held.contains_key(name)
                 && !store.state.kept.contains_key(name)
                 && !holds.contains_key(name)
+                // Copies beside an AI tool's waiting save are listed on its
+                // card instead (UX-SKILL-50).
+                && !store.state.proposals.values().any(|draft| {
+                    draft.name == *name
+                        && draft.web.is_none()
+                        && matches!(draft.source, Candidate::Agent { .. })
+                })
                 && !managed
                     .keys()
                     .any(|other| leaf(other).as_deref() == Some(name))
