@@ -1941,6 +1941,8 @@ pub fn run() {
             search::move_space,
             search::confirm_space,
             search::reorder_space,
+            search::get_sidebar_order,
+            search::set_sidebar_order,
             search::toggle_space_starred,
             search::set_document_space,
             search::set_traffic_lights_visible,

@@ -58,6 +58,7 @@ pub mod save_refusal;
 pub mod session_context;
 pub mod sessions;
 pub mod shared_space;
+pub mod sidebar_order;
 pub mod skill_registry;
 pub mod skills;
 pub mod source_annotations;

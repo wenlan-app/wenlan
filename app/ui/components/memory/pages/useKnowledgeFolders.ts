@@ -4,6 +4,7 @@ import { knowledgeFoldersList, type KnowledgeFolder } from "../../../lib/tauri";
 
 export const KNOWLEDGE_FOLDERS_QUERY_KEY = ["knowledge-folders"] as const;
 const names = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+export const compareNames = names.compare;
 /** Folders A to Z as a person reads them: capitals and small letters together, 2 before 10. */
 export function sortFolders<T extends { readonly folders: KnowledgeFolder[] }>(list: T): T {
   const byPath = (left: KnowledgeFolder, right: KnowledgeFolder) => {
