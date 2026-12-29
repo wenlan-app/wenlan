@@ -99,6 +99,7 @@ async fn the_claim_shows_the_base_before_and_now_and_the_rewrite_confirms_it() {
         &[wenlan_types::steep::SteepLeftOut {
             sentence: CITER_V1.to_string(),
             why: "no_longer_true".to_string(),
+            quote: Some("the living playbook".to_string()),
         }],
         None,
         Some("claude-code"),

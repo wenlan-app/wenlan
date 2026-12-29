@@ -426,28 +426,61 @@ pub(crate) fn typed_links(evidence: Vec<wenlan_types::PageEvidence>) -> Vec<(Str
         .collect()
 }
 
-/// `(memory id, text)` for each source that still exists, in `ids` order,
-/// with text capped the way the automatic run caps it.
+/// Most characters of all sources one claim hands over, and of one of them.
+/// Cost guards, far above an ordinary page's sources.
+const SOURCES_CHARS: usize = 80_000;
+const SOURCE_CHARS: usize = 12_000;
+
+/// Ends a source that was cut, so nobody takes its silence for an answer.
+const SOURCE_GOES_ON: &str =
+    " [This source goes on. What the page says beyond this may rest on the rest: keep it.]";
+
+/// `(memory id, text)` for each source that still exists, in `ids` order, each
+/// whole unless it is very long.
 async fn surviving_sources(
     db: &MemoryDB,
     ids: &[String],
 ) -> Result<Vec<(String, String)>, WenlanError> {
     let found: HashMap<String, String> = db
-        .get_memory_contents_by_ids(ids)
+        .get_refresh_source_contents_by_ids(ids)
         .await?
         .into_iter()
         .collect();
-    let cap = crate::synthesis::distill::CANDIDATE_MEM_SNIPPET_CAP;
+    let cap = SOURCE_CHARS.min(SOURCES_CHARS / found.len().max(1));
     let mut seen = std::collections::HashSet::new();
     Ok(ids
         .iter()
         .filter(|id| seen.insert(id.as_str()))
         .filter_map(|id| {
-            found
-                .get(id)
-                .map(|text| (id.clone(), text.chars().take(cap).collect()))
+            let text = found.get(id)?;
+            let text = match text.char_indices().nth(cap) {
+                Some((end, _)) => format!("{}{SOURCE_GOES_ON}", &text[..end]),
+                None => text.clone(),
+            };
+            Some((id.clone(), text))
         })
         .collect())
+}
+
+/// The sentences of the page that cite only sources that are gone: every one
+/// they name is neither in `sources` nor a linked file or web page.
+fn rests_on_gone(
+    sentence: &wenlan_types::authorship::PageSentence,
+    sources: &[(String, String)],
+    attached_links: &[(String, String)],
+) -> bool {
+    let mut cited = sentence
+        .citations
+        .iter()
+        .filter(|cite| !cite.locator.is_empty())
+        .peekable();
+    cited.peek().is_some()
+        && cited.all(|cite| {
+            !sources.iter().any(|(id, _)| *id == cite.locator)
+                && !attached_links
+                    .iter()
+                    .any(|(id, kind)| *id == cite.locator && kind != "memory")
+        })
 }
 
 /// Ids of every note waiting for steep, in any scope. A route filters them
@@ -808,6 +841,17 @@ async fn claim_as(
         }
     };
     let basis_work = stale_reason == STEEP_REASON_BASIS_CHANGED;
+    // Forgetting a memory marks the page like any change of a source; the tool
+    // has to hear that it is gone.
+    let compiled =
+        chrono::DateTime::parse_from_rfc3339(&page.last_compiled).map_or(0, |at| at.timestamp());
+    let ids = current_source_ids(db, &page).await?;
+    let forgotten = db.forgotten_since(&ids, compiled).await?;
+    let stale_reason = if stale_reason == "source_updated" && !forgotten.is_empty() {
+        "source_removed".to_string()
+    } else {
+        stale_reason
+    };
 
     let sources = match rewrite_sources(db, &page, &fence, scope, false).await? {
         Ok(sources) => sources,
@@ -864,7 +908,7 @@ async fn claim_as(
     };
     note.push_str(
         " A sentence you take off the page, or replace with a new one, goes in left_out with \
-         why; one that stays with a word changed does not.",
+         why and the words that show it; one that stays with a word changed does not.",
     );
     if !basis_work && !bases.is_empty() {
         note.push_str(
@@ -876,6 +920,25 @@ async fn claim_as(
         note.push_str(
             " A source of this page was removed: drop everything that only it supported.",
         );
+        let sentences = crate::sentences::page_sentences(db, page_id).await?;
+        let links = typed_links(db.get_page_evidence(page_id).await?);
+        let lost: Vec<String> = sentences
+            .sentences
+            .iter()
+            .filter(|sentence| !sentence.protected && rests_on_gone(sentence, &sources, &links))
+            .map(|sentence| {
+                format!(
+                    "\n- {}",
+                    crate::citations::strip_markers(&sentence.text).trim()
+                )
+            })
+            .collect();
+        if !lost.is_empty() {
+            note.push_str(&format!(
+                " These sentences cite only what was removed:{}\n",
+                lost.concat()
+            ));
+        }
     } else if !basis_work {
         note.push_str(
             " If the sources changed but the page still says the right thing, commit \
@@ -1599,6 +1662,71 @@ async fn judge(
     })
 }
 
+/// Text as a quote is compared: no markers, marks or line breaks, one case.
+fn quotable(text: &str) -> String {
+    crate::citations::strip_markers(text)
+        .replace(['*', '`', '_'], "")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// The words `said` quotes, when they are enough to show anything: "$12" and
+/// "週五" are.
+fn quote_of(said: &SteepLeftOut) -> Option<String> {
+    let quote = quotable(said.quote.as_deref().unwrap_or_default());
+    let cjk = crate::retrieval::integrity::cjk_count(&quote);
+    (cjk >= 2 || quote.chars().count() >= 3).then_some(quote)
+}
+
+/// What is wrong with a sentence called no longer true: a source has to say
+/// otherwise, in words that are really there, and none that is as new may
+/// still say the sentence. `changed` tells when each source last did.
+fn not_shown_untrue(
+    sentence: &str,
+    said: &SteepLeftOut,
+    snapshot: &Snapshot,
+    bases: &[String],
+    changed: &std::collections::HashMap<String, i64>,
+) -> Option<&'static str> {
+    const NOT_QUOTED: &str = "quote the source's own words that say otherwise, or keep it";
+    let Some(quote) = quote_of(said) else {
+        return Some(NOT_QUOTED);
+    };
+    if bases.iter().any(|text| quotable(text).contains(&quote)) {
+        return None;
+    }
+    let newest = |says: &dyn Fn(&str) -> bool| {
+        let told = snapshot.sources.iter().filter(|(_, text)| {
+            // Wenlan's own note under a long one is not what the source says.
+            says(text.split(SOURCE_GOES_ON).next().unwrap_or(text))
+        });
+        told.map(|(id, _)| changed.get(id).copied().unwrap_or(i64::MAX))
+            .max()
+    };
+    let Some(otherwise) = newest(&|text| quotable(text).contains(&quote)) else {
+        return Some(NOT_QUOTED);
+    };
+    let sentence = quotable(sentence);
+    let still = newest(&|text| {
+        crate::authorship::sentence_units(text)
+            .iter()
+            .any(|unit| quotable(&unit.text) == sentence)
+    });
+    still
+        .is_some_and(|still| still >= otherwise)
+        .then_some("a source as new as that one still says it")
+}
+
+/// The same for one said elsewhere: the page, or one it relies on, has to say it.
+fn not_shown_elsewhere(said: &SteepLeftOut, body: &str, bases: &[String]) -> Option<&'static str> {
+    let mut texts = bases.iter().map(String::as_str).chain([body]);
+    let there =
+        quote_of(said).is_some_and(|quote| texts.any(|text| quotable(text).contains(&quote)));
+    (!there).then_some("quote the sentence that says it, or keep it")
+}
+
 /// The sentences a rewrite takes off the page without saying why (UX-ASK-8):
 /// an update changes what the news is about, and what it does not mention
 /// stays. A sentence is still there when the new text has it anywhere, as it
@@ -1625,10 +1753,10 @@ async fn sentences_left_out(
         return Ok((silent, explained));
     }
     // A reason that is none counts as not given.
-    let said: Vec<(&str, &str)> = said
+    let said: Vec<(&str, &SteepLeftOut)> = said
         .iter()
         .filter(|one| STEEP_LEFT_OUT_REASONS.contains(&one.why.as_str()))
-        .map(|one| (one.sentence.as_str(), one.why.as_str()))
+        .map(|one| (one.sentence.as_str(), one))
         .collect();
     let quoted: Vec<&str> = said.iter().map(|(sentence, _)| *sentence).collect();
     let left_out = crate::authorship::left_out(&page.content, body, &quoted);
@@ -1639,6 +1767,18 @@ async fn sentences_left_out(
     let source_gone = snapshot.stale_reason == "source_removed";
     let norm = crate::authorship::normalize_sentence;
     let reasons = crate::authorship::reasons_for(&left_out, &said, &page.content);
+    let bases: Vec<String> = db
+        .list_basis_context(&page.id)
+        .await?
+        .into_iter()
+        .map(|base| base.content)
+        .collect();
+    let mut changed = std::collections::HashMap::new();
+    for (id, _) in &snapshot.sources {
+        if let Some(memory) = db.get_memory_detail(id).await? {
+            changed.insert(id.clone(), memory.last_modified);
+        }
+    }
     for (text, why) in left_out.into_iter().zip(reasons) {
         let known = sentences
             .sentences
@@ -1647,31 +1787,39 @@ async fn sentences_left_out(
         if known.is_some_and(|sentence| sentence.protected) {
             continue;
         }
-        if let Some(why) = why {
-            explained.push(SteepLeftOut {
-                sentence: text,
-                why,
-            });
-            continue;
-        }
         // Wenlan's own sweep of deleted sources clears the page's citations
         // with them; then nothing says what rested on the source, and the
         // tool does.
-        let cited_only_what_is_gone = known.is_some_and(|sentence| {
-            sentence
-                .citations
-                .iter()
-                .any(|cite| !cite.locator.is_empty())
-                && !sentence.citations.iter().any(|cite| {
-                    let text = snapshot.sources.iter().any(|(id, _)| *id == cite.locator);
-                    // A linked file or web page has no text here, and stays.
-                    text || snapshot
-                        .attached_links
-                        .iter()
-                        .any(|(id, kind)| *id == cite.locator && kind != "memory")
-                })
+        let cited = known.is_some_and(|sentence| {
+            let mut cites = sentence.citations.iter();
+            cites.any(|cite| !cite.locator.is_empty())
         });
-        if !(source_gone && cited_only_what_is_gone) {
+        let cited_only_what_is_gone = known.is_some_and(|sentence| {
+            rests_on_gone(sentence, &snapshot.sources, &snapshot.attached_links)
+        });
+        if let Some(said) = why {
+            let missing = match said.why.as_str() {
+                "source_gone" => (!(cited_only_what_is_gone || (source_gone && !cited)))
+                    .then_some("its source is still there"),
+                "no_longer_true" => not_shown_untrue(&text, said, snapshot, &bases, &changed),
+                _ => not_shown_elsewhere(said, body, &bases),
+            };
+            match missing {
+                Some(missing) => silent.push(format!("{text}\n  Not accepted: {missing}.")),
+                None => explained.push(SteepLeftOut {
+                    sentence: text,
+                    ..said.clone()
+                }),
+            }
+            continue;
+        }
+        if source_gone && cited_only_what_is_gone {
+            explained.push(SteepLeftOut {
+                sentence: text,
+                why: "source_gone".to_string(),
+                quote: None,
+            });
+        } else {
             silent.push(text);
         }
     }
@@ -2056,9 +2204,10 @@ pub async fn commit_saying(
             .collect();
         return Err(SteepError::Invalid(format!(
             "the rewrite was not saved: {} sentence(s) of the page are gone and you did not say \
-             why. Put each back word for word, citing this claim's numbers, or list it in \
-             left_out with why: {}. Then commit once more with the same token, and release the \
-             page if that is refused too:\n{}",
+             why, or what you said is not so. Put each back word for word, citing this claim's \
+             numbers, or list it in left_out with why: {}, and for the first three a quote: the \
+             source's words that say otherwise, or the page's sentence that says it. Then commit \
+             once more with the same token, and release the page if that is refused too:\n{}",
             silent.len(),
             STEEP_LEFT_OUT_REASONS.join(", "),
             shown.join("\n")
@@ -2118,6 +2267,14 @@ pub async fn commit_saying(
         left_out,
     )
     .await;
+    // The page stays claimed, so the tool can put it right.
+    if let Err(WenlanError::Validation(why)) = &result {
+        let why = why.split(" (").next().unwrap_or(why);
+        return Err(SteepError::Invalid(format!(
+            "the rewrite was not saved: {why}. Put that right, then commit again with the same \
+             token"
+        )));
+    }
     release();
     let result = match result {
         Ok(result) => result,

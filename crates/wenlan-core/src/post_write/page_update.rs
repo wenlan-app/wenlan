@@ -1996,13 +1996,16 @@ async fn update_page_db_impl(
             // it off. Human edits are never blocked. Placed AFTER current page
             // load (needs old body), BEFORE early-return. NOT inside the
             // skips_hallucination_guard block: that skips page_growth/re_distill.
+            // A sentence an update says why it leaves out ([`crate::steep`])
+            // is not lost.
             if writer.is_llm_rewrite() {
                 let threshold = merge_shrink_threshold().unwrap_or(REWRITE_MIN_KEPT);
-                if !crate::retrieval::integrity::body_shrink_ok(
-                    &current.content,
-                    landing_content,
-                    threshold,
-                ) {
+                let mut told = landing_content.to_string();
+                for one in &basis.left_out {
+                    told.push_str(&one.sentence);
+                }
+                if !crate::retrieval::integrity::body_shrink_ok(&current.content, &told, threshold)
+                {
                     log::warn!(
                         "[update_page] shrink-guard rejected {edited_by} on {page_id}: new body ({} chars) < {}% of old ({} chars)",
                         landing_content.chars().count(),

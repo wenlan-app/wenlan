@@ -526,11 +526,8 @@ fn ux_ask_8_what_counts_as_left_out() {
     );
     // A reason is for the sentence it names, and not for its twin.
     let both = [eu.to_string(), us.to_string()];
-    let why = |gone: &[String], said: &[(&str, &str)]| reasons_for(gone, said, twins);
-    let (first, second) = (
-        Some("repeated".to_string()),
-        Some("source_gone".to_string()),
-    );
+    let why = |gone: &[String], said: &[(&str, &'static str)]| reasons_for(gone, said, twins);
+    let (first, second) = (Some("repeated"), Some("source_gone"));
     assert_eq!(why(&both, &[(us, "source_gone")]), [None, second.clone()]);
     assert_eq!(
         why(&both, &[(us, "source_gone"), (eu, "repeated")]),
@@ -567,7 +564,7 @@ fn ux_ask_8_what_counts_as_left_out() {
     let item = ["- Refunds in the EU take five days.".to_string()];
     let given = |quote| reasons_for(&item, &[(quote, "repeated")], list);
     assert_eq!(given("- Refunds in the US take five days."), [None]);
-    assert_eq!(given(eu), [Some("repeated".to_string())]);
+    assert_eq!(given(eu), [Some("repeated")]);
     let steps = "1. Pack the box.\n2. Print a label.\n3. Refunds are made by hand.";
     assert_eq!(
         left_out(steps, "- Pack the box.\n- Print a label.", &[]),

@@ -160,6 +160,7 @@ pub mod thing_merge;
 pub mod things;
 pub mod topic_filing;
 mod weekly_retro;
+mod whole_texts;
 use topic_filing::ACTIVE_LINK_SQL;
 pub mod trust_scan;
 mod truth_exposure;
@@ -59384,11 +59385,11 @@ impl MemoryDB {
             .await
     }
 
-    /// Read complete source documents for Wiki candidate refreshes. The
-    /// ordinary reader intentionally keeps its chunk-zero contract for other
+    /// Read complete sources for Wiki candidate refreshes and Steep: every part
+    /// of a folder document and of a memory too long for one. The ordinary reader intentionally keeps its chunk-zero contract for other
     /// recompilation consumers; refresh needs every live chunk so a later
     /// amendment cannot be missed merely because it falls outside chunk zero.
-    pub(crate) async fn get_refresh_source_contents_by_ids(
+    pub async fn get_refresh_source_contents_by_ids(
         &self,
         source_ids: &[String],
     ) -> Result<Vec<(String, String)>, WenlanError> {
@@ -59589,6 +59590,9 @@ impl MemoryDB {
             }
         }
 
+        if include_all_chunks {
+            whole_texts::fill(&conn, &mut results).await?;
+        }
         Ok(results)
     }
 

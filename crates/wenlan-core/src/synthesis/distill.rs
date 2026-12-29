@@ -1504,10 +1504,6 @@ pub(crate) enum CandidateOutcome {
     Unavailable,
 }
 
-/// Limit for compact secondary source previews. Candidate synthesis and its
-/// citation verifier intentionally use full numbered source text.
-pub(crate) const CANDIDATE_MEM_SNIPPET_CAP: usize = 800;
-
 /// Cap on one basis note's text embedded in the "notes this note relies on"
 /// block of an update-from-sources prompt.
 const BASIS_CONTEXT_CHAR_CAP: usize = 2000;
