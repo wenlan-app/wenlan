@@ -15,8 +15,10 @@
 //! is only a card the person decides on. "Update from sources" follows the
 //! same rules ([`catch_up_now`]).
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
+use crate::authorship::sentence_units;
 use crate::contradiction_fix::{
     changed_sources, check_again, settle_changed_page, HELD, SOURCE_REMOVED, WAITS_FOR_AI_TOOL,
 };
@@ -24,6 +26,7 @@ use crate::db::MemoryDB;
 use crate::error::WenlanError;
 use crate::llm_provider::{LlmProvider, LlmRequest};
 use crate::page_addition::{add_to_page, Addition};
+use crate::page_fit::{self, Fit};
 use crate::pages::Page;
 use crate::prompts::PromptRegistry;
 use crate::synthesis::distill::{fits_page_update, refresh_page, RefreshOutcome, RefreshReason};
@@ -42,6 +45,12 @@ struct Offered {
     /// Those that could not be added: the page is not up to date while one is
     /// among what changed. Each is offered twice, as one answer can go wrong.
     refused: Vec<String>,
+    /// Those read against the page that belong on it, to be added next.
+    #[serde(default)]
+    fits: Vec<String>,
+    /// The sentences added from sources that looked alike, by their hash.
+    #[serde(default)]
+    added: Vec<String>,
 }
 
 async fn offered(db: &MemoryDB, page_id: &str) -> Result<Offered, WenlanError> {
@@ -50,6 +59,12 @@ async fn offered(db: &MemoryDB, page_id: &str) -> Result<Offered, WenlanError> {
         .await?
         .and_then(|raw| serde_json::from_str(&raw).ok())
         .unwrap_or_default())
+}
+
+/// What the background added to the page from sources that looked alike, as
+/// the hashes of its sentences.
+pub(crate) async fn added(db: &MemoryDB, page_id: &str) -> Result<Vec<String>, WenlanError> {
+    Ok(offered(db, page_id).await?.added)
 }
 
 /// What is left of the news for a page.
@@ -83,17 +98,40 @@ async fn add_next(
     fence: &crate::db::PageFence,
     knowledge_path: Option<&std::path::Path>,
 ) -> Result<Added, WenlanError> {
-    let added = add(db, llm, prompts, page, source, fence, knowledge_path).await?;
+    let version = source.version_key();
+    let unread = source.matched && !offered(db, &page.id).await?.fits.contains(&version);
+    // One call to the model a turn is all the background gives a page, so a
+    // memory that belongs is added at the next one.
+    let added = if unread {
+        match page_fit::fit(db, llm, page, &source.text).await? {
+            Fit::Yes => Added::Belongs,
+            Fit::No => Added::Nothing,
+            Fit::Unread => Added::Refused,
+        }
+    } else {
+        add(db, llm, prompts, page, source, fence, knowledge_path).await?
+    };
     if added != Added::Moved {
         let mut offered = offered(db, &page.id).await?;
-        let version = source.version_key();
-        let before = offered.refused.len();
-        offered.refused.retain(|refused| *refused != version);
-        let again = added == Added::Refused && offered.refused.len() == before;
-        if added == Added::Refused {
-            offered.refused.push(version.clone());
+        if added == Added::Wrote && source.matched {
+            let hashes = |text: &str| -> HashSet<String> {
+                sentence_units(text).into_iter().map(|u| u.hash).collect()
+            };
+            if let Some(now) = db.get_page(&page.id).await? {
+                let new = &hashes(&now.content) - &hashes(&page.content);
+                offered.added.extend(new);
+            }
         }
-        if !again {
+        let twice = offered.refused.contains(&version);
+        if added == Added::Belongs {
+            offered.fits.push(version);
+        } else if added == Added::Refused && !twice {
+            offered.refused.push(version);
+        } else {
+            if added != Added::Refused {
+                offered.refused.retain(|refused| *refused != version);
+            }
+            offered.fits.retain(|fits| *fits != version);
             offered.sources.push(version);
         }
         let key = format!("{OFFERED_KEY}{}", page.id);
@@ -148,7 +186,7 @@ pub(crate) async fn catch_up(
         .await?;
         return Ok(RefreshOutcome {
             wrote: added == Added::Wrote,
-            reading: matches!(added, Added::Nothing | Added::Refused),
+            reading: matches!(added, Added::Belongs | Added::Nothing | Added::Refused),
             ..nothing()
         });
     }
@@ -295,6 +333,9 @@ pub(crate) struct SourceToAdd {
     pub(crate) last_modified: i64,
     /// Put on the page after it was written, with nothing on it to correct.
     pub(crate) put_on_since: bool,
+    /// Put there because it looked like the page's subject, so it is read
+    /// against the page first.
+    pub(crate) matched: bool,
 }
 
 impl SourceToAdd {
@@ -306,6 +347,8 @@ impl SourceToAdd {
 #[derive(Debug, PartialEq, Eq)]
 enum Added {
     Wrote,
+    /// Nothing yet: it was read against the page and is about its subject.
+    Belongs,
     /// The page says all of it already, or it is about something else.
     Nothing,
     /// The model gave nothing that can be used, or the page takes nothing now.

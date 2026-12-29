@@ -71,6 +71,9 @@ export interface SectionListPageProps {
   readonly onOpenTeamPage?: (teamId: string, pageId: string) => void;
   /** Rules only: opens Skills, where a skill answer that holds back a rules change waits. */
   readonly onOpenSkills?: () => void;
+  /** Rules only: the waiting change a link from an AI tool opens, once. */
+  readonly openChange?: string | null;
+  readonly onChangeOpened?: () => void;
   /** Skills only: opens a held skill as a tab, the way a doc opens. */
   readonly onOpenSkill?: (name: string) => void;
   /** Rules only: opens a rules tile that is not a page as a tab. */
@@ -109,6 +112,8 @@ export function SectionListPage({
   onCreationFolderPathChange,
   onOpenTeamPage,
   onOpenSkills,
+  openChange,
+  onChangeOpened,
   onOpenSkill,
   onOpenRule,
   onBrowseArchived,
@@ -617,7 +622,7 @@ export function SectionListPage({
             kind={tab} query={directoryQuery} onOpen={showPlugin} />
       ) : <>
       {(rulesSetup || rulesOffer) && !teamSide && <RulesSetupSettings onSkills={section === "skills"} skillSearch={skillSearch} menuSlot={menuSlot} onOpenPageId={onOpenPageId}
-        onOpenSkills={onOpenSkills} />}
+        onOpenSkills={onOpenSkills} openChange={openChange} onChangeOpened={onChangeOpened} />}
       {section === "rules" && !rulesRead.refused && <RulesReadState health={rulesRead.health} retry={rulesRead.retry} className="section-list-state"
         failed={t(rulesRead.hasData ? "rulesSetup.statusStale" : "rulesSetup.statusReadFailed")} />}
       {section === "rules" && rulesRead.loading && rulesRead.health === "ok" && !sections.pending

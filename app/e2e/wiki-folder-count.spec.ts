@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, test } from "@playwright/test";
 import { createReviewDecisionFixture } from "./fixtures/reviewDecisions";
-import { showWikiFolders } from "./helpers/wikiWorkspace";
+import { openMore, showWikiFolders } from "./helpers/wikiWorkspace";
 import { collectBrowserErrors, installTauriMock } from "./tauriMock";
 
 // Sixty root notes, every third one distilled about an entity (so it carries
@@ -16,12 +16,13 @@ function fixtureWithManyNotes() {
     content: `# Root page ${index + 1}`,
     status: "active",
     creation_kind: "distilled",
+    space: null,
     entity_id: index % 3 === 0 ? `entity-root-${index}` : null,
     storage_path: `root-note-${index + 1}.md`,
     folder_path: null,
     last_modified: new Date(Date.UTC(2026, 0, 1) - index * 60_000).toISOString(),
   }));
-  const shadow = { ...template, id: "page-entity-shadow", title: "Entity shadow", creation_kind: "entity", entity_id: "entity-root-0", storage_path: null, folder_path: null };
+  const shadow = { ...template, id: "page-entity-shadow", title: "Entity shadow", creation_kind: "entity", space: null, entity_id: "entity-root-0", storage_path: null, folder_path: null };
   return { ...base, pages: [...base.pages, ...notes, shadow] };
 }
 
@@ -36,6 +37,8 @@ for (const mode of ["labels", "icons"] as const) {
     await page.goto("/");
     const directory = await showWikiFolders(page);
     await expect(directory.locator(".wiki-workspace-note-count")).toHaveCount(0);
+    // So many pages in no folder wait under More.
+    await openMore(directory);
     await expect(directory.getByRole("button", { name: "Open Root page 01", exact: true })).toBeVisible();
     await expect(directory.getByRole("button", { name: "Open Entity shadow", exact: true })).toHaveCount(0);
     await page.mouse.move(0, 0);

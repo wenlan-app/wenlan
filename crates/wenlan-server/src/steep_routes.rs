@@ -143,7 +143,7 @@ pub async fn handle_steep_worklist(
     )
     .await?;
     // Best effort: a failed count leaves the list as it was.
-    let new_total = wenlan_core::steep_new::new_material_count(&db, &scope)
+    let new_total = wenlan_core::steep_new::worth_a_run(&db, &scope)
         .await
         .map(|n| u32::try_from(n).unwrap_or(u32::MAX))
         .unwrap_or(0);
@@ -305,12 +305,22 @@ pub async fn handle_steep_commit(
             );
         }
     }
-    let warnings = match (done.outcome, req.content.as_deref()) {
+    let mut warnings = match (done.outcome, req.content.as_deref()) {
         ("written" | "review_card", Some(content)) => {
             wenlan_core::diagrams::diagram_warnings(content)
         }
         _ => Vec::new(),
     };
+    warnings.extend(crate::page_routes::edits_not_applied_warning(
+        &done.edits_not_applied,
+    ));
+    if done.replayed && done.outcome == "written" {
+        warnings.push(
+            "This rewrite was already saved. Its first answer named any of the person's \
+             sentences the page kept; read the page if you did not get that answer."
+                .to_string(),
+        );
+    }
     let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
     let link_targets = match db.get_page(&done.page_id).await? {
         Some(page)
@@ -332,10 +342,10 @@ pub async fn handle_steep_commit(
         }
         _ => Vec::new(),
     };
-    let next_step = if done.outcome == "review_card" {
-        "Wait for the revision card to be reviewed, then call steep with action \"list\"."
-    } else {
-        "Call steep with action \"list\" and continue with the next waiting page."
+    let next_step = match done.outcome {
+        "review_card" => "The page did not change: the revision card waits for the person. Continue with the next waiting page of your list; call steep with action \"list\" only when you have none.",
+        "judged" => "If your answers settled something and more is still stale or not checked, claim this page again. Otherwise continue with the next waiting page of your list.",
+        _ => "Continue with the next waiting page of your list; call steep with action \"list\" only when you have none.",
     };
     Ok(Json(SteepCommitResponse {
         page_id: done.page_id,

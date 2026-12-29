@@ -861,6 +861,9 @@ pub async fn handle_rename_knowledge_folder(
     if let Err(error) = db.rename_initial_folder_paths(&folder, &path).await {
         tracing::warn!("renamed a folder but its drafts keep the old path: {error}");
     }
+    if let Err(error) = wenlan_core::sidebar_order::follow_folder(&db, &folder, Some(&path)).await {
+        tracing::warn!("renamed a folder but it lost its place in the list: {error}");
+    }
     Ok(Json(
         wenlan_types::responses::RenameKnowledgeFolderResponse { path },
     ))
@@ -1019,6 +1022,9 @@ pub async fn handle_delete_knowledge_folder(
     })?;
     if let Err(error) = db.clear_initial_folder_paths(&folder).await {
         tracing::warn!("deleted a folder but its drafts keep the old path: {error}");
+    }
+    if let Err(error) = wenlan_core::sidebar_order::follow_folder(&db, &folder, None).await {
+        tracing::warn!("deleted a folder but the list's order still names it: {error}");
     }
     Ok(Json(
         wenlan_types::responses::DeleteKnowledgeFolderResponse {
