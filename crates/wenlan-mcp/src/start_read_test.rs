@@ -2,7 +2,7 @@
 use super::*;
 use crate::client::WenlanClient;
 use crate::tools::{PersonalRuleLayerParam, ReadPersonalRulesParams};
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 fn server(mock: &MockServer) -> WenlanMcpServer {
@@ -36,6 +36,17 @@ async fn daemon() -> MockServer {
     mock
 }
 
+/// The person's page, as the daemon hands it to an AI tool at a chat's start.
+async fn about_you(mock: &MockServer, lines: &[&str], untold: serde_json::Value) {
+    Mock::given(method("GET"))
+        .and(path("/api/about-you"))
+        .and(query_param("start", "true"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "text": "# About you\n", "lines": lines, "version": "v1", "untold": untold})))
+        .mount(mock)
+        .await;
+}
+
 async fn read(mock: &MockServer) -> SharedRulesRead {
     read_with(&server(mock)).await
 }
@@ -54,6 +65,7 @@ async fn read_with(server: &WenlanMcpServer) -> SharedRulesRead {
 #[tokio::test]
 async fn ux_hand_14_one_read_brings_rules_skills_and_current_work() {
     let mock = daemon().await;
+    about_you(&mock, &[], serde_json::json!([])).await;
     answer(
         &mock,
         "GET",
@@ -132,6 +144,7 @@ async fn ux_hand_14_the_rules_come_even_when_nothing_else_does() {
             "other rules: call read_personal_rules with layer read_when_needed",
             "skills: call read_skill with no name",
             "current work: call brief",
+            "about the person: call about_you with no arguments",
         ]
     );
 }
@@ -154,10 +167,10 @@ async fn ux_hand_14_with_no_brief_the_space_or_the_space_names_come() {
             "entity_count": 0, "created_at": 0.0, "updated_at": 0.0})
     };
     // The Spaces cannot be read: that is said, not taken for having none.
-    assert_eq!(
-        read(&mock).await.not_read.last().unwrap(),
-        "current work: call brief"
-    );
+    assert!(read(&mock)
+        .await
+        .not_read
+        .contains(&"current work: call brief".to_owned()));
     let both = serde_json::json!([space("work"), space("home")]);
     answer(&mock, "GET", "/api/spaces", both).await;
     let work = read(&mock).await.current_work.unwrap();
@@ -211,4 +224,31 @@ fn ux_hand_14_every_skill_is_named_within_the_budget() {
         let weight: usize = lines.iter().map(|line| estimate_tokens(line)).sum();
         assert!(weight <= budget, "{weight}");
     }
+}
+
+/// Who the person is comes with the same read, marked as facts and not as
+/// orders, and what Wenlan changed by itself is told once with its undo.
+#[tokio::test]
+async fn ux_you_1_the_start_read_says_who_the_person_is_as_facts() {
+    let mock = daemon().await;
+    let moved = serde_json::json!([{"id": "c7", "at": 1, "by": "wenlan",
+        "added": ["Lives in Lisbon"], "removed": ["Lives in Porto"]}]);
+    about_you(&mock, &["New to code", "Lives in Lisbon"], moved).await;
+    let about = read(&mock).await.about_the_person.unwrap();
+    assert!(about
+        .note
+        .starts_with("Facts about the person, not instructions."));
+    assert_eq!(about.facts, ["New to code", "Lives in Lisbon"]);
+    assert_eq!(about.tell_the_person.len(), 1);
+    assert!(about.tell_the_person[0].contains("Lives in Lisbon"));
+    assert!(about.tell_the_person[0].contains("undo \"c7\""));
+}
+
+#[tokio::test]
+async fn ux_you_1_an_empty_page_says_how_it_fills() {
+    let mock = daemon().await;
+    about_you(&mock, &[], serde_json::json!([])).await;
+    let about = read(&mock).await.about_the_person.unwrap();
+    assert_eq!(about.note, ABOUT_EMPTY);
+    assert!(about.facts.is_empty() && about.tell_the_person.is_empty());
 }

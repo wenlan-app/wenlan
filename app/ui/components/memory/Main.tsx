@@ -86,6 +86,7 @@ import { WIKI_DIRECTORY_ID, WikiDirectory, type WikiInventoryMode } from "./page
 import { useLibraryInventory } from "./pages/useLibraryInventory";
 import { SecondaryNoteGroup, type ParkedNoteGroup, type SecondaryNoteGroupHandle } from "./pages/SecondaryNoteGroup";
 import { focusGroup, NoteTabs } from "./pages/NoteTabs";
+import { AboutYouView } from "./about/AboutYouView";
 import { isNoteView, isTabView, isTileView, matchesNote, noteId, noteReadingKey, keepNoteTab, noteReadingPositionsFor, openPreviewNoteTab, promoteNoteTab, reorderNoteTab, tileTabKey, upsertNoteTab, type NoteTab, type NoteView, type PageTab, type TabView, type TileView } from "./pages/noteTabState";
 import { EntitiesView } from "./entities/EntitiesView";
 import {
@@ -2121,6 +2122,9 @@ export default function Main({
         ready: !spacesPending && !shellPagesPending,
         activeSpaceId: view.kind === "space" ? view.spaceId ?? spacesOnSide.find((space) => space.name === view.spaceName)?.id : null,
         allSpacesOpen: view.kind === "spaces",
+        // Only the person's own library has it, never a team's or the example.
+        onOpenAboutYou: exampleWiki || teamAccess.member || scope.team ? undefined : () => navigateTo({ kind: "about-you", title: t("aboutYou.title") }),
+        aboutYouOpen: view.kind === "about-you",
         onOpenSpace: (spaceId, spaceName) => navigateTo({ kind: "space", spaceId, spaceName }),
         onOpenAllSpaces: () => navigateSpaces(false),
         onOpenTeamPage: (teamId, pageId) => navigateTo({ kind: "team-page", teamId, pageId }),
@@ -2695,7 +2699,8 @@ export default function Main({
               onSaveOpenPages={saveOpenPages}
               onRestorePage={handlePageRestored}
             >
-              {view.kind === "skill-tile"
+              {view.kind === "about-you" ? <AboutYouView onTitle={(title) => handleTileTitle(tileTabKey(view), title)} />
+                : view.kind === "skill-tile"
                 ? <SkillTabView key={`${view.name}:${addressRef.current === tileTabKey(view) ? addressVisit : ""}`} name={view.name} onGone={addressRef.current === tileTabKey(view) ? () => { addressRef.current = null; leaveTile(view, true); } : undefined} onBackToList={() => leaveTile(view)} onTitle={(title) => handleTileTitle(tileTabKey(view), title)} />
                 : <RuleTabView key={`${view.key}:${addressRef.current === tileTabKey(view) ? addressVisit : ""}`} tileKey={view.key} title={view.title} onGone={addressRef.current === tileTabKey(view) ? () => { addressRef.current = null; leaveTile(view, true); } : undefined} onBackToList={() => leaveTile(view)} onTitle={(title) => handleTileTitle(tileTabKey(view), title)} onOpenTile={openRuleTile} />}
             </WikiWorkspace>

@@ -417,6 +417,13 @@ pub fn wenlan_home() -> PathBuf {
     isolated_data_root().unwrap_or_else(real_wenlan_home)
 }
 
+/// Every folder Wenlan keeps for itself: the one with the page about the
+/// person and the one with its data. Two on an installed Wenlan, one in an
+/// isolated run.
+pub fn own_folders() -> [PathBuf; 2] {
+    [wenlan_home(), data_root()]
+}
+
 #[cfg(not(any(test, feature = "scratch-config")))]
 fn real_wenlan_home() -> PathBuf {
     dirs::home_dir()
