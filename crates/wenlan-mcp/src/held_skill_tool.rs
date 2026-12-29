@@ -20,7 +20,7 @@ const SKILL_FILE: &str = "SKILL.md";
 const FILE_UNKNOWN: &str =
     "No such file in that skill. Call read_skill with the skill's name to see its files.";
 
-fn builtin_skill() -> HeldSkillSummary {
+pub(super) fn builtin_skill() -> HeldSkillSummary {
     let description = BUILTIN_SKILL_TEXT
         .strip_prefix("---\n")
         .and_then(|text| text.split_once("\n---"))
