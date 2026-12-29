@@ -5144,7 +5144,7 @@ impl WenlanMcpServer {
             Vec::new()
         };
         if !unfiled.is_empty() {
-            let mut hits = recall_hits(&unfiled);
+            let mut hits = recall_hits(&unfiled, &req.query);
             for (hit, result) in hits.iter_mut().zip(&unfiled) {
                 hit.saved_from = query_output::saved_from(result, &caller);
             }
