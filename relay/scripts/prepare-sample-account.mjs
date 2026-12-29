@@ -10,6 +10,7 @@ try {
   const { values } = parseArgs({ options: {
     enrollment: { type: 'string' }, space: { type: 'string' }, resource: { type: 'string' },
     output: { type: 'string' }, username: { type: 'string', default: 'reviewer' },
+    write: { type: 'boolean', default: false },
     'synthetic-library': { type: 'boolean', default: false },
   }, strict: true, allowPositionals: false });
   if (!values['synthetic-library'] || !values.enrollment || !values.output || !values.space || !values.resource
@@ -19,6 +20,7 @@ try {
   const enrollment = await readPrivateJson(values.enrollment);
   const prepared = await prepareNewDeviceSampleAccount(enrollment, {
     username: values.username, resource: values.resource, space: values.space,
+    ...(values.write ? { access: 'write' } : {}),
   });
   if (!prepared) throw new Error('invalid enrollment');
   const parent = await realpath(dirname(values.output));

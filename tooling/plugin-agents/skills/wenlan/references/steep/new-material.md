@@ -9,7 +9,8 @@ Work new material before refreshing pages, so attached sources can be handled
 with their page. For an explicit goal, retain its relevance filter and
 exclusions: leave unrelated groups alone even in the same Space.
 
-1. Call `steep(action="new", limit=110, space=...)` once. Use the returned
+1. Call `steep(action="new", limit=110, space=...)` once, unless you just
+   did. Use the returned
    IDs, titles, snippets and existing `page_titles` to group material by a
    real topic. Do not fetch another page of results. Leave items out when
    there is not enough support for a coherent page; one long source can stand
@@ -47,11 +48,12 @@ write path. Respect existing page identity and don't create a duplicate when
 the claim identifies a matching page.
 
 If you were told to work without helpers, stop here: a page that got sources
-waits for the next steep. Otherwise, when
-sources were attached, call `steep(action="list", space=...)` again:
-those pages were not waiting in the initial worklist. Load
+waits for the next steep. Otherwise, when an `attach` or a `write` answers
+`attached` or `merged`, that page took only the sources, not a new text, and
+now waits for a rewrite. Load
 [refresh-pages.md](refresh-pages.md) even when the initial `total` was zero,
-and process relevant pages in the fresh worklist, retaining the goal's scope
+and claim each such page by the `page_id` in the answer, once, after the last
+group that goes into it, without listing again. Keep the goal's scope
 and shared run budget when present. Report new pages by title and attached source
 counts. If material remains, say how much is waiting and that another steep
 pass continues it. The current run is bounded to eight new groups.
