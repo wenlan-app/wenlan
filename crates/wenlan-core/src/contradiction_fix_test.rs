@@ -2741,13 +2741,13 @@ async fn ux_hand_17_all_that_is_wrong_in_a_sentence_changes() {
     assert_eq!(after.stale_reason, None);
 }
 
-/// They said no to it for their own sentence. The AI's beside it stays too,
-/// and the page is not called up to date.
+/// They said no to it for one sentence of theirs. The AI's and their other one
+/// beside it stay too, and the page is not called up to date.
 #[tokio::test]
 async fn ux_hand_17_a_no_on_their_own_sentence_keeps_the_page_marked() {
     let (db, _dir) = test_db().await;
     store_page(&db, "Backups copy Redis at night.\n").await;
-    let body = "Backups copy Redis at night. I like Redis a lot.\n";
+    let body = "Backups copy Redis at night. I like Redis a lot. I run Redis at home.\n";
     db.update_page_content("page_store", body, &["db_old"], "manual_edit")
         .await
         .unwrap();
@@ -2767,14 +2767,16 @@ async fn ux_hand_17_a_no_on_their_own_sentence_keeps_the_page_marked() {
         .await
         .unwrap();
 
-    let model = in_turn(&[answer(&[wrong(0, "Redis", Some("Postgres")), mine])]);
+    let first = wrong(0, "Redis", Some("Postgres"));
+    let last = wrong(2, "Redis", Some("Postgres"));
+    let model = in_turn(&[answer(&[first, mine, last])]);
     let report = super::settle_page(&db, "page_store", &points, &model, None)
         .await
         .unwrap()
         .unwrap();
     let after = db.get_page("page_store").await.unwrap().unwrap();
 
-    assert_eq!((report.changed, report.held), (0, 1));
+    assert_eq!((report.changed, report.held), (0, 2));
     assert_eq!(after.content, body);
     assert!(after.stale_reason.is_some());
 }

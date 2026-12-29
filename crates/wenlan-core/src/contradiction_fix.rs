@@ -1596,31 +1596,34 @@ async fn check_page(
             continue;
         }
         let count = group.len();
-        let others = group
-            .iter()
-            .filter(|item| !may_be_theirs(item.sentence) && !page.review_required)
-            .count();
+        // One they said no to stays with them, and so does the rest: changed
+        // around it, the page would argue with their sentence. The page stays
+        // marked for what they were not asked about.
+        let mut refused = 0;
+        for item in &group {
+            let hash = &item.sentence.hash;
+            if !changes_unasked(item.sentence, &page)
+                && crate::sentences::answered_before(db, &page.id, hash, memory_id).await?
+            {
+                refused += 1;
+            }
+        }
+        if refused > 0 {
+            log::info!(
+                "[contradiction-fix] the person already said no on {}; the page stays",
+                page.id
+            );
+            report.held += count - refused;
+            report.left += count - refused;
+            continue;
+        }
         let mut said = None;
         let mut ask_first = Vec::new();
         let mut direct = Vec::new();
         for item in group {
-            let sentence = item.sentence;
-            if sentence.author == SentenceAuthor::Ai && !sentence.protected && !page.review_required
-            {
+            if changes_unasked(item.sentence, &page) {
                 direct.push(item);
                 continue;
-            }
-            // One they said no to stays with them, and so does the rest:
-            // changed around it, the page would argue with their sentence.
-            if crate::sentences::answered_before(db, &page.id, &sentence.hash, memory_id).await? {
-                log::info!(
-                    "[contradiction-fix] the person already said no on {}; the page stays",
-                    page.id
-                );
-                // What the AI wrote still says what was so before.
-                report.held += others;
-                report.left += others;
-                continue 'groups;
             }
             // Their own words, and they typed what is so now.
             match typed.decides(&item) {
@@ -1829,6 +1832,11 @@ async fn check_page(
         }
     }
     Ok(report)
+}
+
+/// Whether a sentence of `page` is corrected without a question first.
+fn changes_unasked(sentence: &PageSentence, page: &Page) -> bool {
+    sentence.author == SentenceAuthor::Ai && !sentence.protected && !page.review_required
 }
 
 /// A sentence that may be the person's own: one they wrote, or one of unknown
