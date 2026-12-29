@@ -2247,7 +2247,7 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   If they can't be loaded it says so, with Retry, never "No pages yet". Only the person's own Space shows them, never one shared with
   other people. They go once the Space has a page; Memories in Settings, by project, still
   has each one. Search shows no saves. With nothing saved it says "No pages yet". No count.
-  Asked for by the project's coordinator on 2026-12-29; not yet seen by the maintainer.
+  Approved by the maintainer from a picture of it: "Yes for all" (2026-12-29 07:20Z).
   Test `UX-SPACE-4 a Space with no page yet shows what was saved in it`.
 
 ## Memories shared across your AI tools
