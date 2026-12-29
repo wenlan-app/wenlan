@@ -293,14 +293,17 @@ pub(super) async fn known_to_stay_out(program: &Path, version_wait: Duration) ->
 pub(super) fn refused(program: &Path) -> bool {
     let now = on_disk(program);
     managed_here()
-        || VERDICTS
-            .try_lock()
-            .is_ok_and(|verdicts| verdicts.get(program).is_some_and(|v| still_refused(v, now)))
+        || VERDICTS.try_lock().is_ok_and(|verdicts| {
+            verdicts
+                .get(program)
+                .is_some_and(|v| still_refused(v, now, Instant::now()))
+        })
 }
 
-fn still_refused(verdict: &Verdict, now: Option<OnDisk>) -> bool {
+/// `when` is the moment asked about, `now` the program as it stands then.
+fn still_refused(verdict: &Verdict, now: Option<OnDisk>, when: Instant) -> bool {
     verdict.outcome == Outcome::Refused
-        && verdict.at.elapsed() < RETRY_AFTER
+        && when.saturating_duration_since(verdict.at) < RETRY_AFTER
         && verdict.on_disk.is_some()
         && verdict.on_disk == now
 }
