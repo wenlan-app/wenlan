@@ -39,7 +39,9 @@ pub(super) async fn load(context: &OperationsReadContext<'_, '_>) -> Result<Asse
                     && retry_at.is_some()
                     && error.as_deref().is_some_and(|v| !v.is_empty())
             }
-            "done" => retry_at.is_none() && error.is_none(),
+            // The reason stays on a file that could not be read, or was read
+            // but had trouble on the way: a note, not a broken row.
+            "done" | "waiting_for_provider" => retry_at.is_none() && error.as_deref() != Some(""),
             _ => false,
         };
         let expired = status == "paused"

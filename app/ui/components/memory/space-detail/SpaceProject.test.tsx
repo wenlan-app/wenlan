@@ -127,7 +127,7 @@ const save = (id: string, patch: Partial<MemoryItem> = {}) => ({
   source_id: id, title: id, content: `Saved ${id}`, source_agent: "claude-code", last_modified: 1, ...patch,
 }) as MemoryItem;
 
-describe("UX-SPACE-4 a Space with no page yet shows what was saved in it", () => {
+describe("UX-SPACE-5 a Space with no page yet shows what was saved in it", () => {
   it("shows five in their own words with the tool, the rest on Show more, and opens one", async () => {
     vi.mocked(listMemoriesRich).mockResolvedValue([
       save("a"), save("b", { source_agent: "codex" }), save("c", { source_agent: null }),

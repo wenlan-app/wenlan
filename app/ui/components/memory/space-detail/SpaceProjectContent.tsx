@@ -14,7 +14,7 @@ type Props = {
   copy: SpaceDetailCopy;
   spaceId: string;
   spaceName: string;
-  /** Set only on the person's own Space: what is saved there shows until it has a page (UX-SPACE-4). */
+  /** Set only on the person's own Space: what is saved there shows until it has a page (UX-SPACE-5). */
   onOpenMemory?: (sourceId: string) => void;
   pages: readonly Page[];
   pagesPending: boolean;

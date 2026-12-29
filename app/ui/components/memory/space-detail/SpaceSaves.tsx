@@ -24,7 +24,7 @@ async function newestSaves(spaceName: string, count: number): Promise<{ saves: M
   }
 }
 
-/** What was saved in a Space, newest first. Asked only while it has no page to show (UX-SPACE-4). */
+/** What was saved in a Space, newest first. Asked only while it has no page to show (UX-SPACE-5). */
 export function useSpaceSaves(spaceName: string, enabled: boolean) {
   const [count, setCount] = useState(FIRST);
   // Asked for in steps of FETCH, so "Show more" rarely waits. One over, to know whether there are more.
