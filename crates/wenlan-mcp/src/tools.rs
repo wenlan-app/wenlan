@@ -6839,8 +6839,8 @@ impl WenlanMcpServer {
         params: PageFilesParams,
     ) -> Result<CallToolResult, McpError> {
         use wenlan_types::page_files::{
-            FindPageFileRequest, FindPageFileResponse, PageFile, PageFileAction, PageFilesResponse,
-            SettlePageFileRequest,
+            few_names, FindPageFileRequest, FindPageFileResponse, PageFile, PageFileAction,
+            PageFilesResponse, SettlePageFileRequest,
         };
         let refuse = |text: &str| Ok(CallToolResult::error(vec![ContentBlock::text(text)]));
         if !is_opaque_page_id(&params.page_id) {
@@ -6861,7 +6861,10 @@ impl WenlanMcpServer {
         };
         let action = match params.action {
             PageFilesAction::List => {
-                let files: PageFilesResponse = try_call!(self.client.get(&route), "page_files");
+                let mut files: PageFilesResponse = try_call!(self.client.get(&route), "page_files");
+                for file in &mut files.files {
+                    file.new_files = few_names(&file.new_files);
+                }
                 return Ok(CallToolResult::structured(
                     serde_json::to_value(&files).map_err(encode)?,
                 ));
@@ -6878,7 +6881,10 @@ impl WenlanMcpServer {
                 .client
                 .post::<_, PageFile>(&route, &SettlePageFileRequest { path, action })
                 .await
-                .map(serde_json::to_value),
+                .map(|mut file| {
+                    file.new_files = few_names(&file.new_files);
+                    serde_json::to_value(&file)
+                }),
             None => self
                 .client
                 .post::<_, FindPageFileResponse>(
@@ -6935,6 +6941,11 @@ impl WenlanMcpServer {
             .filter(|file| {
                 !matches!(file.state, PageFileState::Ok | PageFileState::Stopped)
                     || file.dropped_elsewhere().is_some()
+            })
+            // Only told to who asks for it with `page_files`.
+            .map(|file| wenlan_types::page_files::PageFile {
+                new_files: Vec::new(),
+                ..file
             })
             .collect()
     }
@@ -9326,7 +9337,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Create or refresh a page. To save conversation content, provide title and content; source_memory_ids are optional. Without page_id, create a new page: distilled with enough cited sources, otherwise authored. With page_id, replace content, sources and optional summary; preserve id, title and created_at, and increment version so wikilinks remain stable. Never delete and recreate to refresh. Use rename_page only on explicit user request. Use steep, not write_page, for pages awaiting updates after sources changed or disappeared. Before refresh, read_page and pass page.version as expected_version; a stale version refuses the write unchanged, so reread. Without expected_version, refreshing human-written or edited pages is refused. review_required stages a revision card. basis [{page_id, version}] records relied-on pages; changed bases stage review (see page_basis). minor:true marks small edits. code_basis records relied-on code lines (see page_code_basis). Keep the page's own layout. Footage, pictures or sound can be a card: `> [!material] Title`, then `> ` lines with a detail, a preview image and the original's full path in backticks. Wenlan watches media named so on any page. If the user drops one, add `> Dropped`, ` for <card>` if they picked it instead, and `: why` if they said why. Refresh is local stdio only, never remote HTTP.",
+        description = "Create or refresh a page. To save conversation content, provide title and content; source_memory_ids are optional. Without page_id, create a new page: distilled with enough cited sources, otherwise authored. With page_id, replace content, sources and optional summary; preserve id, title and created_at, and increment version so wikilinks remain stable. Never delete and recreate to refresh. Use rename_page only on explicit user request. Use steep, not write_page, for pages awaiting updates after sources changed or disappeared. Before refresh, read_page and pass page.version as expected_version; a stale version refuses the write unchanged, so reread. Without expected_version, refreshing human-written or edited pages is refused. review_required stages a revision card. basis [{page_id, version}] records relied-on pages; changed bases stage review (see page_basis). minor:true marks small edits. code_basis records relied-on code lines (see page_code_basis). Keep the page's own layout. Footage, pictures or sound can be a card: `> [!material] Title`, then `> ` lines with a detail, a preview and the original's full path in backticks. Wenlan watches media named so anywhere. If the user picks or drops one, add after its path `Picked` or `Dropped for <other>`, and `: why` if they said. Refresh is local stdio only, never remote HTTP.",
         annotations(
             title = "Write page",
             read_only_hint = false,
@@ -9426,7 +9437,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "The original files a page names: `list` says which are ok, changed, missing or not_here. Look at a changed file, correct the page if needed, then `fine`. `find` looks for a missing one nearby. `stop` only when the user says so. also_in: other pages using it. Never use a missing, changed or dropped file without telling the user. Local stdio only.",
+        description = "Original files a page names. `list`: ok, changed, missing or not_here; new_files: just arrived. Look at a changed file, fix the page, then `fine`. `find` a missing one nearby. `stop` only if the user says so. also_in: other pages using it; `said`: picked or dropped there. Tell the user before using a missing, changed or dropped file. Local stdio only.",
         annotations(
             title = "Page files",
             read_only_hint = false,
