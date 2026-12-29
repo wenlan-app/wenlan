@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { WorkspaceBackButton } from "./navigation/WorkspaceNavigation";
 import { useTranslation } from "react-i18next";
 import type { SettingsSection } from "./settings/SettingsSidebar";
-import { SETTINGS_GROUPS } from "./settings/SettingsSidebar";
+import { useSettingsGroups } from "./settings/SettingsSidebar";
 import GeneralSection from "./settings/sections/GeneralSection";
 import AppearanceSection from "./settings/sections/AppearanceSection";
 import SourcesSection from "./settings/sections/SourcesSection";
@@ -55,7 +55,7 @@ export default function SettingsPage({
     ? "general"
     : section;
 
-  const activeGroup = SETTINGS_GROUPS.find((g) => g.id === effectiveSection);
+  const activeGroup = useSettingsGroups().find((g) => g.id === effectiveSection);
   const content = (
     <>
       {effectiveSection === "general" && <GeneralSection />}

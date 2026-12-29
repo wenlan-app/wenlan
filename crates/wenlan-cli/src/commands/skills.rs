@@ -4585,6 +4585,7 @@ mod receipt_tests {
     fn ux_cli_18_terminal_receipts_match_the_ai_tool() {
         let base = "http://127.0.0.1:7878";
         let saved = SaveRuleResponse {
+            waiting_plan: None,
             status: wenlan_types::SavedRuleStatus::Saved,
             rule_id: Some("r1".into()),
             space_name: String::new(),
@@ -4604,11 +4605,13 @@ mod receipt_tests {
         assert_eq!(saved_for_a_person(&saved, "Ship on\nTuesdays", base),
             "Wenlan · rule created\n\"Ship on Tuesdays\" · every Space\n  sent to: ! Codex needs review\n  Open http://127.0.0.1:7878/#/page/page_1\nTo remove it: `wenlan rules remove r1`. Skipped Cursor. Review its file.\n");
         let removed = RemoveRuleResponse {
+            waiting_plan: None,
             status: wenlan_types::SavedRuleStatus::Removed,
             id: "r1".into(),
             text: Some("Ship on Tuesdays".into()),
             page_id: "page_1".into(),
             page_title: "Rules".into(),
+            was: None,
             revision_card_id: None,
             message: "Removed from Rules, whose history keeps it. Skipped Cursor. Review its file."
                 .into(),
@@ -4617,6 +4620,7 @@ mod receipt_tests {
         assert_eq!(removed_rule_for_a_person(&removed, base),
             "Wenlan · rule removed\n\"Ship on Tuesdays\" · from Rules\nSkipped Cursor. Review its file.\n");
         let skill = SaveSkillResult::Saved {
+            undo: None,
             outdated: false,
             name: "notes".into(),
             delivery: None,
@@ -4653,6 +4657,7 @@ mod receipt_tests {
     #[test]
     fn ux_chat_18_the_terminal_names_the_tools_a_rule_reached() {
         let saved = SaveRuleResponse {
+            waiting_plan: None,
             status: wenlan_types::SavedRuleStatus::Saved,
             rule_id: Some("r1".into()),
             space_name: String::new(),
