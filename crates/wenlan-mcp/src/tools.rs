@@ -10531,7 +10531,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Move one page into a Space, or into no Space (omit space), so it can cite that Space's pages. Pass expected_version from read_page. Text and sources stay; the reply names sources it can no longer read. Local stdio only.",
+        description = "Move one page into a Space, or none (omit space), so it can cite that Space's pages. Pass expected_version from read_page. Text and sources stay; the reply names sources it can no longer read. Local stdio only.",
         annotations(
             title = "Move page to a Space",
             read_only_hint = false,
