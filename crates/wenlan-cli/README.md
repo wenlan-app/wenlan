@@ -2193,6 +2193,22 @@ Options:
 
 - `--clear`: Clear the daemon-owned default save space.
 
+#### `wenlan spaces order`
+
+Show or change the order of Spaces and folders in the app's sidebar. The names you give go to the top, in that order; the others stay as they were.
+
+```text
+wenlan spaces order [OPTIONS] [NAMES]...
+```
+
+Arguments:
+
+- `[NAMES]...`: Spaces, or folders at the top level.
+
+Options:
+
+- `--more <NAME>`: Put this one away under More. Can be given more than once.
+
 #### `wenlan spaces delete`
 
 Delete a Space. The pages in it stay. Asks first.

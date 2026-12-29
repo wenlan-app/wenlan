@@ -1844,6 +1844,9 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   reordered among themselves; pages inside run as before. While the library does
   not answer with the saved order, nothing can be moved, so it is never
   overwritten; an order that is damaged starts over.
+  `wenlan spaces order` shows and changes the same order, so a person or their
+  AI tool can arrange the list without the app. Test
+  `spaces_order_puts_the_named_rows_first_and_leaves_the_rest_where_they_were`.
   Beside the heading Pages are the graph and one pencil, with New page and, on
   the private side, New folder. Pointing at a row shows a plus, for a new page inside, and "…": a
   folder's has New page inside, New folder inside, Rename, Move to More and

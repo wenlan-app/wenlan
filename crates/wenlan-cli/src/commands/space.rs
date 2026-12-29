@@ -4,7 +4,10 @@
 use anyhow::{bail, Result};
 use clap::Subcommand;
 
+use wenlan_types::responses::KnowledgeFolderEntry;
 use wenlan_types::shared_space::SharedKind;
+use wenlan_types::sidebar_order::SidebarOrder;
+use wenlan_types::Space;
 
 use crate::client::WenlanClient;
 use crate::output::ResolvedFormat;
@@ -29,6 +32,16 @@ pub enum SpaceCmd {
         /// Clear the daemon-owned default save space.
         #[arg(long)]
         clear: bool,
+    },
+    /// Show or change the order of Spaces and folders in the app's sidebar.
+    /// The names you give go to the top, in that order; the others stay as
+    /// they were.
+    Order {
+        /// Spaces, or folders at the top level.
+        names: Vec<String>,
+        /// Put this one away under More. Can be given more than once.
+        #[arg(long, value_name = "NAME")]
+        more: Vec<String>,
     },
     /// Delete a Space. The pages in it stay.
     /// Asks first.
@@ -90,6 +103,7 @@ pub async fn run(
         SpaceCmd::Default { name, clear } => {
             default_cmd(client, format, quiet, name.as_deref(), clear).await
         }
+        SpaceCmd::Order { names, more } => order(client, format, quiet, &names, &more).await,
         SpaceCmd::Delete { name, yes } => delete(client, quiet, &name, yes).await,
         SpaceCmd::Move { from, to } => move_cmd(client, format, quiet, &from, &to).await,
         SpaceCmd::Show { name } => {
@@ -185,6 +199,126 @@ async fn add(
     }
     Ok(())
 }
+/// The row a person means by `name`: a Space, or a top-level folder in none.
+/// Rules and Skills keep rows of their own, which do not move.
+fn row_key(name: &str, spaces: &[Space], folders: &[KnowledgeFolderEntry]) -> Option<String> {
+    let space = |name: &str| spaces.iter().find(|space| space.name == name);
+    if let Some(space) = space(name) {
+        return Some(format!("space:{}", space.id));
+    }
+    let folder = folders
+        .iter()
+        .find(|folder| folder.parent_path.is_empty() && folder.name == name)?;
+    match (folder.kept_by.as_deref(), folder.kept_name.as_deref()) {
+        (Some("section"), _) => None,
+        (Some("space"), Some(kept)) => space(kept).map(|space| format!("space:{}", space.id)),
+        _ => Some(format!("folder:{}", folder.path)),
+    }
+}
+
+/// `first` at the top and `away` under More; every other row keeps its place.
+fn arranged(before: SidebarOrder, first: Vec<String>, away: Vec<String>) -> SidebarOrder {
+    let moved = |key: &String| first.contains(key) || away.contains(key);
+    let stay = |keys: Vec<String>| {
+        keys.into_iter()
+            .filter(|key| !moved(key))
+            .collect::<Vec<_>>()
+    };
+    let rest = stay(before.shown.unwrap_or_default());
+    let more = stay(before.more);
+    SidebarOrder {
+        shown: Some([first.clone(), rest].concat()),
+        more: [more, away.clone()].concat(),
+        inside: before.inside,
+    }
+}
+
+async fn order(
+    client: &WenlanClient,
+    format: ResolvedFormat,
+    quiet: bool,
+    names: &[String],
+    more: &[String],
+) -> Result<()> {
+    let spaces = client.list_spaces().await?;
+    let folders = client.list_folders().await?.folders;
+    let mut order = client.get_sidebar_order().await?;
+    if !names.is_empty() || !more.is_empty() {
+        let mut keys = Vec::new();
+        for name in names.iter().chain(more) {
+            let Some(key) = row_key(name, &spaces, &folders) else {
+                bail!("No Space or top-level folder named '{name}'. Names are case-sensitive; `wenlan spaces order` shows them. Nothing changed.");
+            };
+            if keys.contains(&key) {
+                bail!("'{name}' is named twice. Nothing changed.");
+            }
+            keys.push(key);
+        }
+        let away = keys.split_off(names.len());
+        order = client
+            .set_sidebar_order(&arranged(order, keys, away))
+            .await?;
+    }
+    if quiet {
+        return Ok(());
+    }
+    let mut rows: Vec<(String, &str)> = spaces
+        .iter()
+        .map(|space| (format!("space:{}", space.id), space.name.as_str()))
+        .chain(
+            folders
+                .iter()
+                .filter(|folder| folder.parent_path.is_empty())
+                .filter(|folder| {
+                    !matches!(
+                        folder.kept_by.as_deref(),
+                        Some("space" | "section" | "team")
+                    )
+                })
+                .map(|folder| (format!("folder:{}", folder.path), folder.name.as_str())),
+        )
+        .collect();
+    rows.sort_by_key(|(_, name)| name.to_lowercase());
+    // A Space or folder that is gone keeps its place in the saved order, unseen.
+    let named = |keys: &[String]| -> Vec<&str> {
+        let name = |key: &String| {
+            rows.iter()
+                .find(|(row, _)| row == key)
+                .map(|(_, name)| *name)
+        };
+        keys.iter().filter_map(name).collect()
+    };
+    let saved = order.shown.unwrap_or_default();
+    let (shown, away) = (named(&saved), named(&order.more));
+    let unplaced: Vec<&str> = rows
+        .iter()
+        .filter(|(key, _)| !saved.contains(key) && !order.more.contains(key))
+        .map(|(_, name)| *name)
+        .collect();
+    if let ResolvedFormat::Json = format {
+        return crate::output::print_json(&serde_json::json!({
+            "shown": shown, "more": away, "not_placed": unplaced,
+        }));
+    }
+    if shown.is_empty() && away.is_empty() {
+        println!(
+            "Not arranged yet: the sidebar lists the ones used most, A to Z. There are: {}",
+            unplaced.join(", ")
+        );
+        return Ok(());
+    }
+    for name in shown {
+        println!("{name}");
+    }
+    if !unplaced.is_empty() {
+        println!("Then, A to Z: {}", unplaced.join(", "));
+    }
+    if !away.is_empty() {
+        println!("Under More: {}", away.join(", "));
+    }
+    Ok(())
+}
+
 /// The question before a Space goes: what stays, and who loses access.
 fn delete_question(name: &str, hosted: bool) -> String {
     if hosted {
