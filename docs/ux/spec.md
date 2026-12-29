@@ -2091,12 +2091,6 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `ux_find_11_a_merge_of_two_open_questions_stays_open`,
   `ux_find_11_open_points_from_older_versions_are_marked_once` and
   `ux_find_11_a_title_says_it_is_only_a_question`.
-- **UX-FIND-12** `shipped` An AI tool that asks for a page you are still
-  writing by its name is told that it exists and gets its first paragraph,
-  only where that tool may read; the page is never offered for other
-  questions. Proposed by an agent (2026-12-29), not yet settled by the
-  maintainer. Tests: `ux_find_12_an_ai_tool_finds_the_page_being_written_in_its_space_only`,
-  `an_everyday_question_names_no_page`.
 
 ## Activity
 

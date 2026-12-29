@@ -1834,32 +1834,6 @@ async fn handle_search_memory_inner(
         _ => None,
     };
 
-    // The page the person is writing right now is a draft until they leave it,
-    // and search reads only finished pages. Best effort, like the pages above.
-    let unfinished_pages = if req.query == "recent context" {
-        None
-    } else {
-        let trust_level = caller_trust_level(&db, &headers).await;
-        let drafts = db
-            .unfinished_pages_for(
-                &req.query,
-                &scope,
-                &trust_level,
-                wenlan_core::pages::UNFINISHED_PAGE_CAP,
-            )
-            .await
-            .unwrap_or_else(|error| {
-                tracing::warn!("[recall] unfinished pages left out: {error}");
-                Vec::new()
-            });
-        let kept = wenlan_core::truth_adapter::filter_page_refs(&db, &view.grant, drafts, |page| {
-            page.id.as_str()
-        })
-        .await
-        .map_err(|e| ServerError::SearchFailed(e.to_string()))?;
-        (!kept.is_empty()).then_some(kept)
-    };
-
     // The notes this recall showed the AI tool, so the night can find them if
     // the conversation turns out to contradict a sentence in one. Only what the
     // caller was actually given (after the grant filter), so a note it never
@@ -1891,7 +1865,6 @@ async fn handle_search_memory_inner(
     }
     Ok(Json(SearchMemoryResponse {
         linked_pages,
-        unfinished_pages,
         results,
         took_ms,
         supplemental_pages,
@@ -6691,37 +6664,6 @@ mod search_quick_path_page_tests {
         let app = crate::router::build_router(state);
         let unknown = search(app, None).await;
         assert!(unknown.linked_pages.is_none(), "{:?}", unknown.linked_pages);
-    }
-
-    #[tokio::test]
-    async fn recall_names_the_page_still_being_written_apart_from_the_hits() {
-        let (state, _tmp, _page_work_id, _page_cross_id) = build_state_with_pages().await;
-        let db = state.read().await.db.clone().unwrap();
-        let draft = db
-            .create_page_draft(
-                "Zorblax trip",
-                "We leave on Friday, and then",
-                Some("work"),
-                Some("work"),
-            )
-            .await
-            .unwrap();
-
-        let resp = search(
-            crate::router::build_router(state.clone()),
-            Some("trusted-agent"),
-        )
-        .await;
-        let unfinished = resp.unfinished_pages.expect("the draft comes along");
-        assert_eq!(unfinished.len(), 1, "{unfinished:?}");
-        assert_eq!(unfinished[0].id, draft.id);
-        assert_eq!(unfinished[0].point, "We leave on Friday, and then");
-        assert!(resp
-            .supplemental_pages
-            .is_none_or(|pages| pages.iter().all(|page| page.source_id != draft.id)));
-
-        let unknown = search(crate::router::build_router(state), None).await;
-        assert!(unknown.unfinished_pages.is_none());
     }
 
     /// UX-FIND-7: the person's own lookup reads the pages of the Space it asks

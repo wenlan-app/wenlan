@@ -96,49 +96,38 @@ fn format_table(response: &SearchMemoryResponse, base_url: &str) -> String {
             pages.push('\n');
         }
     }
-    let sections = |pages: &Option<Vec<wenlan_types::responses::LinkedPage>>| -> String {
-        pages
-            .iter()
-            .flatten()
-            .map(|page| {
-                let mut section = page
-                    .title
-                    .lines()
-                    .next()
-                    .unwrap_or("(no title)")
-                    .to_string();
-                super::push_day(
-                    &mut section,
-                    page.updated.as_deref(),
-                    page.waiting_for_update,
-                );
+    let linked: String = response
+        .linked_pages
+        .iter()
+        .flatten()
+        .map(|page| {
+            let mut section = page
+                .title
+                .lines()
+                .next()
+                .unwrap_or("(no title)")
+                .to_string();
+            super::push_day(
+                &mut section,
+                page.updated.as_deref(),
+                page.waiting_for_update,
+            );
+            section.push('\n');
+            if let (_, Some(line)) = opener.open_parts(&OpenItem::Page(&page.id)) {
+                section.push_str("  ");
+                section.push_str(&line);
                 section.push('\n');
-                if let (_, Some(line)) = opener.open_parts(&OpenItem::Page(&page.id)) {
-                    section.push_str("  ");
-                    section.push_str(&line);
-                    section.push('\n');
-                }
-                section
-            })
-            .collect()
-    };
-    let linked = sections(&response.linked_pages);
-    let unfinished = sections(&response.unfinished_pages);
-    // A label only when there is more than one kind of result to tell apart; a
-    // page still being written always says so.
-    const UNFINISHED: &str = "Still being written:";
-    for (label, section) in [
-        ("Pages:", pages),
-        ("Linked pages:", linked),
-        (UNFINISHED, unfinished),
-    ] {
+            }
+            section
+        })
+        .collect();
+    // A label only when there is more than one kind of result to tell apart.
+    for (label, section) in [("Pages:", pages), ("Linked pages:", linked)] {
         if section.is_empty() {
             continue;
         }
         if !output.is_empty() {
             output.push_str(&format!("\n{label}\n"));
-        } else if label == UNFINISHED {
-            output.push_str(&format!("{label}\n"));
         }
         output.push_str(&section);
     }
@@ -172,7 +161,6 @@ mod tests {
             linked_pages: None,
             results: Vec::new(),
             took_ms: 3.0,
-            unfinished_pages: None,
             supplemental_pages: Some(vec![super::super::tests::page(
                 "Trip plan",
                 "page-source-1",
@@ -191,7 +179,6 @@ mod tests {
         let response = SearchMemoryResponse {
             results: vec![memory],
             took_ms: 3.0,
-            unfinished_pages: None,
             supplemental_pages: Some(vec![super::super::tests::page(
                 "Trip plan",
                 "page-source-1",
@@ -214,36 +201,11 @@ mod tests {
     }
 
     #[test]
-    fn a_page_still_being_written_says_so_even_when_it_is_the_only_result() {
-        let response = SearchMemoryResponse {
-            linked_pages: None,
-            unfinished_pages: Some(vec![wenlan_types::responses::LinkedPage {
-                id: "page-kitchen".to_string(),
-                title: "Kitchen plan".to_string(),
-                point: "Paint it green, and then".to_string(),
-                linked_from: Vec::new(),
-                space: None,
-                confirmed: true,
-                updated: Some("2025-11-16".to_string()),
-                waiting_for_update: false,
-            }]),
-            results: Vec::new(),
-            took_ms: 3.0,
-            supplemental_pages: None,
-        };
-        assert_eq!(
-            format_table(&response, "http://127.0.0.1:7878"),
-            "Still being written:\nKitchen plan (2025-11-16)\n  Open http://127.0.0.1:7878/#/page/page-kitchen\n"
-        );
-    }
-
-    #[test]
     fn says_so_when_nothing_matched_at_all() {
         let response = SearchMemoryResponse {
             linked_pages: None,
             results: Vec::new(),
             took_ms: 3.0,
-            unfinished_pages: None,
             supplemental_pages: None,
         };
         assert_eq!(

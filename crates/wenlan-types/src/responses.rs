@@ -121,11 +121,6 @@ pub struct SearchMemoryResponse {
     /// older daemons never set it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub linked_pages: Option<Vec<LinkedPage>>,
-    /// Pages the person is still writing that the query names, each cut to its
-    /// first paragraph. They may stop mid-sentence, so they are never among
-    /// the hits. Absent when there are none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub unfinished_pages: Option<Vec<LinkedPage>>,
 }
 
 /// A page a search hit links to: its point, not its whole text. The AI
@@ -3307,7 +3302,6 @@ mod search_memory_response_tests {
     fn none_supplemental_pages_not_serialized() {
         let resp = SearchMemoryResponse {
             linked_pages: None,
-            unfinished_pages: None,
             results: vec![],
             took_ms: 2.0,
             supplemental_pages: None,
