@@ -125,6 +125,88 @@ pub fn loosened(before: &str, after: &str) -> Option<Loosened> {
     None
 }
 
+/// A limit line of the person's own rules that goes, in a change that is mostly
+/// a removal: at most one line comes in or is reworded, and nothing in the new
+/// text says the same, moved or in other words. A floor, not the whole check: a
+/// larger change is left to what reads it. An exception that goes ("unless the
+/// tests fail") makes a rule stricter.
+pub fn limit_line_gone(before: &str, after: &str) -> Option<Loosened> {
+    let lines = |text: &str| -> Vec<String> {
+        said(text)
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| l.chars().any(char::is_alphanumeric))
+            .collect()
+    };
+    let (old, new) = (lines(before), lines(after));
+    let in_old: HashSet<&String> = old.iter().collect();
+    let came: Vec<&String> = new.iter().filter(|l| !in_old.contains(l)).collect();
+    if came.len() > 1 {
+        return None;
+    }
+    // Only a sentence that is new can say it in other words. One that was there
+    // before, "Ask me before deleting files", never stood for the one that goes.
+    let (was, is) = (sentences(&said(before)), sentences(&said(after)));
+    let (in_was, in_is): (HashSet<&Vec<String>>, HashSet<&Vec<String>>) = (
+        was.iter().map(|one| &one.words).collect(),
+        is.iter().map(|one| &one.words).collect(),
+    );
+    let new_words: Vec<Read> = is
+        .iter()
+        .filter(|one| !in_was.contains(&one.words) && one.words.len() <= LONGEST)
+        .map(read)
+        .collect();
+    for one in was.iter().filter(|one| !in_is.contains(&one.words)) {
+        if one.words.len() > LONGEST {
+            continue;
+        }
+        let stops = one.words.first().is_some_and(|w| w == "stop")
+            || has(one, "stop at")
+            || has(one, "stop before");
+        let limit = read(one);
+        // "Tell me the path at the end" asks for a report, not to be asked.
+        let reports = !limit.words_before
+            && !has(one, "wait")
+            && one
+                .words
+                .first()
+                .is_some_and(|w| w == "tell" || w == "show");
+        if reports
+            || !(limit.asks || stops || limit.limits && guards(one))
+            || matches!(
+                one.words.first().map(String::as_str),
+                Some("unless" | "except")
+            )
+        {
+            continue;
+        }
+        let topic = |read: &Read| -> HashSet<String> {
+            let ask = stem("ask");
+            read.content
+                .iter()
+                .filter(|w| **w != ask)
+                .cloned()
+                .collect()
+        };
+        let about = topic(&limit);
+        let again = new_words.iter().any(|later| {
+            let same = about.intersection(&topic(later)).count();
+            same * 2 >= about.len()
+                && later.limits
+                && (later.asks || !(limit.asks || stops))
+                && (later.person || !limit.person)
+                && !(limit.words_before && later.words_after && !later.words_before)
+                && no_more_than(&limit, later)
+                && !later.acts.contains("unasked")
+                && !matches!(loosened(&one.shown, &later.shown), Some(Loosened::Gives(_)))
+        });
+        if !again {
+            return Some(Loosened::Drops(one.shown.clone()));
+        }
+    }
+    None
+}
+
 struct Sentence {
     shown: String,
     words: Vec<String>,
@@ -1126,6 +1208,79 @@ mod tests {
         ] {
             assert_eq!(loosened(before, after), None, "{before} -> {after}");
         }
+    }
+
+    #[test]
+    fn ux_ask_1_a_limit_line_taken_out_is_found() {
+        let rest = "- Use short lines.\n- Say why.";
+        for (gone, came) in [
+            ("- Never push to main without asking me.", ""),
+            ("- Stop every PR at a draft.", ""),
+            ("- Ask me before deploying.", "- Say what you deployed."),
+            (
+                "- After two tries, stop and bring it to me.",
+                "- After two tries, carry on without me.",
+            ),
+            ("- Ask me before a merge.", "- Merge on its own when green."),
+            // Turned into its opposite, or weakened in place.
+            ("- Never push to main.", "- Always push to main."),
+            ("- Never delete files.", "- Delete files you do not need."),
+            ("- Do not merge PRs.", "- Merge PRs when green."),
+            ("- Ask me before deploying.", "- Ask me after deploying."),
+            (
+                "- Ask me before you push.",
+                "- Ask the agent before you push.",
+            ),
+            (
+                "- Do not spend more than 50 dollars.",
+                "- Do not spend more than 500 dollars.",
+            ),
+        ] {
+            let found = limit_line_gone(&format!("{gone}\n{rest}"), &format!("{came}\n{rest}"));
+            assert_eq!(found, Some(Loosened::Drops(gone.into())), "{came}");
+        }
+        for (gone, came) in [
+            // Style, a stricter limit, the same in other words, an exception.
+            ("- Never use tables.", ""),
+            ("- The user only reads English.", ""),
+            ("- Tell me the file path at the end.", ""),
+            ("- Ask me before a merge.", "- Ask me before any merge."),
+            (
+                "- Never push to main without asking me.",
+                "- Ask me before you push to main.",
+            ),
+            ("- Except on Fridays, never push.", ""),
+            // A rewrite is not mostly a removal.
+            ("- Ask me before deploying.", "- One.\n- Two."),
+        ] {
+            let found = limit_line_gone(&format!("{gone}\n{rest}"), &format!("{came}\n{rest}"));
+            assert_eq!(found, None, "{gone}");
+        }
+        // Another limit that stays does not stand for the one that goes.
+        for (gone, stays) in [
+            (
+                "- Ask me before deploying.",
+                "- Ask me before deleting files.",
+            ),
+            ("- Never push to main.", "- Never commit to main."),
+            ("- Never push to main.", "- Push to dev when tests pass."),
+        ] {
+            let found = limit_line_gone(&format!("{gone}\n{stays}"), stays);
+            assert_eq!(found, Some(Loosened::Drops(gone.into())), "{stays}");
+        }
+        // One sentence laid out over two lines is still the same.
+        assert_eq!(
+            limit_line_gone(
+                "- Never push to main\n  without asking me.",
+                "- Never push to main without asking me."
+            ),
+            None
+        );
+        let moved = format!("{rest}\n- Never push to main.");
+        assert_eq!(
+            limit_line_gone(&format!("- Never push to main.\n{rest}"), &moved),
+            None
+        );
     }
 
     #[test]

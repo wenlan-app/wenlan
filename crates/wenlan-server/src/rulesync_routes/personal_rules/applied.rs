@@ -22,7 +22,7 @@ use wenlan_core::rule_auto::{
 };
 use wenlan_core::rule_evidence::{Evidence, SentenceReads};
 use wenlan_core::rulesync_personal::ReadWhenNeeded;
-use wenlan_types::personal_rules::line_diff;
+use wenlan_types::personal_rules::{line_diff, PersonalRulePlanChange};
 use wenlan_types::rulesync::{
     AppliedChangeFrom, AppliedChangeKind, AppliedChangeLine, AppliedChangeUndone, AppliedChanges,
 };
@@ -1193,6 +1193,25 @@ fn reaches_more_tools(plan: &PersonalRulePlan) -> bool {
     })
 }
 
+/// The limit a change takes out of the person's rules, in their words
+/// (UX-ASK-1). All sets of rules are read together: a rule moved between them
+/// is no change.
+fn limit_taken_out(plan: &PersonalRulePlan) -> Option<String> {
+    use wenlan_core::loosens::{limit_line_gone, Loosened};
+    let side = |text: fn(&PersonalRulePlanChange) -> &str| {
+        let all: Vec<&str> = plan.changes.iter().map(text).collect();
+        all.join("\n\n")
+    };
+    match limit_line_gone(&side(|one| &one.before), &side(|one| &one.after))? {
+        Loosened::Drops(line) => Some(
+            line.trim_start_matches(['-', '*', '+', ' '])
+                .trim_end()
+                .into(),
+        ),
+        _ => None,
+    }
+}
+
 /// Whether a layer keeps none of the lines it had: most likely an AI tool that
 /// sent only its new rule instead of the whole text.
 fn keeps_nothing(plan: &PersonalRulePlan) -> bool {
@@ -1357,6 +1376,11 @@ impl Setup {
             return Ok(AiPlanOutcome::Waits(
                 "it may change what other rules apply to.".into(),
             ));
+        }
+        if let Some(limit) = limit_taken_out(plan) {
+            return Ok(AiPlanOutcome::Waits(format!(
+                "it takes away a limit, \"{limit}\"."
+            )));
         }
         if put_in_lines(plan)
             .iter()

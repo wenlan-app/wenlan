@@ -446,13 +446,20 @@ says otherwise, build to these.
   not take back (deleting, publishing, money, access), is gone, lost any of its words or
   gained a condition; a number in a limit went up; or new words name such an act. Moved,
   rewrapped or restyled text asks nothing. An unusual wording can be missed, more so in
-  Chinese. The person's own rules and skills are not asked about this
-  way: on 129 real changes the comparison asked needlessly in 28 (2026-12-29). Planned:
+  Chinese. In
+  the person's own rules an AI tool's change waits when it takes out a limit line, or
+  rewords it into one that no longer stops or asks, and changes almost nothing else: "it
+  takes away a limit, "Never push to main without asking me."." This is a floor, not the
+  whole check. On 65 real rule changes of 60 days, 9 of which should ask, it caught 3
+  and asked needlessly in none; too few for a rate. Their other rules and skills are not asked about by
+  this comparison: on 129 real changes the comparison asked needlessly in 28 (2026-12-29). Planned:
   there it only chooses what a background AI reads, and that AI may never clear a
   question about a publisher's text, which could talk it into a yes. Tests
   `ux_ask_1_words_that_allow_more_are_found`,
   `ux_ask_1_moved_restyled_and_stricter_words_are_not`,
-  `ux_ask_1_a_change_too_large_to_compare_asks` and
+  `ux_ask_1_a_change_too_large_to_compare_asks`,
+  `ux_ask_1_a_limit_line_taken_out_is_found`,
+  `ux_ask_1_an_ai_tool_taking_out_a_limit_waits` and
   `ux_skill_43_a_new_version_is_taken_by_itself_and_can_be_undone`.
 - **UX-ASK-2** `planned` Two notes that only look alike, a sentence that tells history
   ("in March we planned April"), and a change the person undid before are left alone,
@@ -1547,7 +1554,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   the same); a line with hidden
   characters, also at a line's edge, a change that would replace newer lines, a text
   the person undid or declined before, a tool's file that needs review first,
-  a restore, an edit to page rules, a team's copies); a reworded line shows what it was
+  a restore, an edit to page rules, a team's copies, and a change that takes out one of
+  the person's limits, UX-ASK-1, however few lines it is); a reworded line shows what it was
   ("was: …") in the result line; the old line is not kept as a line of the change,
   and Undo puts it back; a team's
   copies left as they were are told after in the same reply; the CLI prints that same

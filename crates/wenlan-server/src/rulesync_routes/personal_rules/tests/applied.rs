@@ -2390,6 +2390,35 @@ fn ux_chat_19_a_missing_last_line_break_is_no_change() {
     assert_eq!(edit(String::new()), "", "an emptied text stays empty");
 }
 
+/// A limit the person set that an AI tool takes out waits, with the line. The
+/// same limit made stricter, and a plain line taken out, go on.
+#[test]
+fn ux_ask_1_an_ai_tool_taking_out_a_limit_waits() {
+    let f = adopted_fixture();
+    let start = shared(&f);
+    let with = |rules: &str| format!("{start}{rules}");
+    let limit = "Never push to main without asking me.\n";
+    super::apply(&f, &ai_edit(&f, with(&format!("{limit}Be kind.\n")))).unwrap();
+    let before = shared(&f);
+    let outcome = ai_apply(&f, &ai_edit(&f, with("Be kind.\n")));
+    assert_eq!(
+        waits_because(&outcome),
+        "it takes away a limit, \"Never push to main without asking me.\"."
+    );
+    assert_eq!(shared(&f), before);
+    for goes in [
+        with(&format!("{limit}")),
+        with("Never push to main or staging without asking me.\n"),
+    ] {
+        let outcome = ai_apply(&f, &ai_edit(&f, goes.clone()));
+        assert!(
+            matches!(outcome, applied::AiPlanOutcome::Applied { .. }),
+            "{outcome:?}"
+        );
+        assert_eq!(shared(&f), goes);
+    }
+}
+
 /// UX-CHAT-19: a change that takes out a few of the person's lines goes on,
 /// the reply and the result line say which, and Undo puts them back.
 #[test]
