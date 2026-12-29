@@ -2203,6 +2203,15 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   原文：「不 sources 放里面我也不知道它能干嘛」（2026-11-10 23:02Z）；同 UX-SPACE-1 草圖。
   版面：「感覺版面啥的不夠好看 UI/UX」（2026-11-11 00:24Z）後，選擇卡「1 淡色底一塊」（2026-11-11 00:30Z）：Brief 一塊，筆記用卡片、上方有「筆記」標題；底色選擇卡「C 白底細框」（2026-11-11 01:02Z）。
   與首頁一致：選 A，「首頁和空間的排版要一致，譬如間距和周遭」（2026-11-11）。首頁對齊空間頁：兩頁用同一條 840px 欄、第一行同高（「我以為是對其 space?」，2026-11-11 02:04Z）；區塊小標題、間距與卡片樣式（細框、無陰影、無圖示）和首頁相同。
+- **UX-SPACE-4** `shipped` A Space with no page yet shows what was saved in it, newest
+  first, in its own words and with the AI tool it was saved from, under "Saved here" in
+  the place of the pages. Five show; "Show more" brings the rest there. Opening one opens
+  that memory. Left out: what waits on hold, what a newer save replaced, imported chat
+  turns and old recaps. Only the person's own Space shows them, never one shared with
+  other people. They go once the Space has a page; Search and Memories in Settings still
+  have each one. With nothing saved it says "No pages yet". No count.
+  Asked for by the project's coordinator on 2026-12-29; not yet seen by the maintainer.
+  Test `UX-SPACE-4 a Space with no page yet shows what was saved in it`.
 
 ## Memories shared across your AI tools
 

@@ -2505,6 +2505,7 @@ export default function Main({
               onReviewAll={() => navigateTo({ kind: "distill-review" })}
               onOpenGraph={(space) => navigateTo({ kind: "graph", focusSpace: space })}
               onSelectPage={(id) => navigateTo({ kind: "page", pageId: id })}
+              onOpenMemory={(sourceId) => navigateTo({ kind: "memory", sourceId })}
               onSpaceDeleted={(spaceId) => {
                 handleSpaceDeleted(spaceId);
                 replaceView({ kind: "spaces" });

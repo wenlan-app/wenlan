@@ -45,6 +45,7 @@ export type SpaceDetailProps = {
   readonly onOpenGraph?: (space: string) => void;
   readonly onCreatePage?: (space: string) => void;
   readonly onSelectPage: (pageId: string) => void;
+  readonly onOpenMemory?: (sourceId: string) => void;
   readonly onRegisterFlush?: (flush: (() => Promise<boolean>) | null) => void;
   /** Opens Settings, where the name people see is changed. */
   readonly onOpenSettings?: (section?: SettingsSection) => void;
@@ -69,6 +70,7 @@ export default function SpaceDetail({
   onOpenGraph,
   onCreatePage,
   onSelectPage,
+  onOpenMemory,
   onRegisterFlush,
   onOpenSettings,
   onOpenSection,
@@ -203,8 +205,12 @@ export default function SpaceDetail({
         key={`${space.id}:${space.name}`}
         copy={copy}
         spaceId={space.id}
+        spaceName={space.name}
+        // Only once it is known that nobody else is in this Space.
+        onOpenMemory={shares.data && !share && !isTeamMemberMode() ? onOpenMemory : undefined}
         pages={pages}
-        pagesPending={pagesQuery.isPending}
+        // An empty Space waits for who shares it, so "No pages yet" never flashes over its saves.
+        pagesPending={pagesQuery.isPending || (pagesQuery.isSuccess && pages.length === 0 && shares.isPending)}
         pagesError={pagesQuery.isError}
         onRetryPages={() => void pagesQuery.refetch()}
         onSelectPage={onSelectPage}
