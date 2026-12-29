@@ -620,6 +620,7 @@ fn ux_skill_50_a_left_out_version_is_remembered_after_a_save_with_the_same_words
     let newer = skills::propose_for_test(&f.setup, "codex", &muse_save("A newer idea.\n")).unwrap();
     answer(&f, &newer.id, SkillReviewAction::Dismiss);
     let left_out = |f: &Fixture| {
+        f.sync_with("");
         let state: serde_json::Value =
             serde_json::from_slice(&fs::read(f.setup.data.join("skills.json")).unwrap()).unwrap();
         let [card] = pending(f).try_into().unwrap();
