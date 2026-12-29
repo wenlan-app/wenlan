@@ -66,7 +66,7 @@ async function setup() {
     resource, scopes: ['wenlan:query'] }, resource, now);
   return { store, device, issued, pair, input: { username: issued.account.username, password: issued.password,
     pairingId: pair.pairingId, browserSecret: pair.browserSecret, approved: true,
-    clientId: 'synthetic-client', resource, space: candidate.space } };
+    clientId: 'synthetic-client', resource, space: candidate.space, access: 'query' } };
 }
 
 test('generated sample credentials are separate and approve only a live consented pairing', async () => {
@@ -88,6 +88,21 @@ test('generated sample credentials are separate and approve only a live consente
   assert.equal(await consumePairing(store, pair.pairingId, pair.browserSecret, clock), null);
 });
 
+test('only an operator-made write account grants writing, and only as shown', async () => {
+  const { store, device, pair, input } = await setup();
+  const issued = await issueSampleAccount(store, device.id, device.managementToken,
+    { username: 'reviewer', resource, expiresAt: 50_000, access: 'write' }, clock);
+  assert.equal(issued?.account.access, 'write');
+  const login = { ...input, password: issued!.password };
+  assert.equal(await approveSamplePairing(store, issued!.account, login, clock), false, 'the page showed search only');
+  assert.equal(await approveSamplePairing(store, issued!.account, { ...login, access: 'write' }, clock), true);
+  const consumed = await consumePairing(store, pair.pairingId, pair.browserSecret, clock);
+  assert.deepEqual(consumed?.grant.scopes, ['wenlan:query', 'wenlan:write']);
+  assert.equal(consumed?.grant.space, candidate.space);
+  const prepared = await prepareNewDeviceSampleAccount(device, { username: 'reviewer', resource, space: '*', access: 'write' }, clock);
+  assert.equal(prepared?.account.access, 'write');
+});
+
 test('wrong login, cookie, consent and scope cannot mutate a pairing', async () => {
   const { store, issued, input } = await setup();
   const before = JSON.stringify([...store.data]);
@@ -96,6 +111,7 @@ test('wrong login, cookie, consent and scope cannot mutate a pairing', async () 
     { password: issued.account.passwordHash }, { approved: false },
     { browserSecret: 'd'.repeat(64) }, { pairingId: 'e'.repeat(64) },
     { clientId: 'other-client' }, { space: 'private' }, { resource: 'https://other.example/mcp' },
+    { access: 'write' }, { access: '' },
   ]) {
     assert.equal(await approveSamplePairing(store, issued.account, { ...input, ...delta }, clock), false);
     assert.equal(JSON.stringify([...store.data]), before);
@@ -124,6 +140,7 @@ test('provisioning requires live device ownership and bounded account lifetime',
 test('malformed or disabled account bindings fail closed', async () => {
   const { store, issued, input } = await setup();
   for (const value of [undefined, null, [], 'account', {}, { ...issued.account, extra: true },
+    { ...issued.account, access: 'admin' }, { ...issued.account, access: undefined },
     { ...issued.account, passwordHash: 'not-a-digest' }, { ...issued.account, generation: -1 },
     { ...issued.account, generation: 0.5 }, { ...issued.account, space: '' },
     { ...issued.account, expiresAt: Infinity }, { ...issued.account, resource: 'https://elsewhere.example/not-mcp' }]) {

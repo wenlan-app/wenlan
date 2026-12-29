@@ -18,7 +18,7 @@ test('real Worker conditional renewal preserves reviewer login and refuses stale
     assert.equal(await renewSampleRoute(input, { fetcher }), 'renewed');
     const a = await beginSampleAuthorization(f);
     const login = { username: f.issued.account.username, password: f.issued.password,
-      clientId: a.client.client_id, approved: true, resource: `${sampleOrigin}/mcp`, space: original.space };
+      clientId: a.client.client_id, approved: true, resource: `${sampleOrigin}/mcp`, space: original.space, access: 'query' };
     const accepted = await f.post('/pairing/sample', login, { cookie: a.cookie, origin: sampleOrigin });
     assert.equal(accepted.status, 200);
     const callback = new URL((await accepted.json()).redirectTo);

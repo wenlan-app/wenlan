@@ -357,7 +357,7 @@ async fn plain_mcp_host_gets_guarded_page_flow_from_daemon_replies() {
     assert!(written["next_step"]
         .as_str()
         .unwrap()
-        .contains("next coherent group"));
+        .contains("other claimed groups"));
 
     let duplicate = text_of(
         &server
