@@ -3296,7 +3296,8 @@ fn parse<'a>(
             .zip(typed.lines.get(&point.memory_id))
             .zip(after.as_deref())
             .is_some_and(|((words, line), after)| {
-                crate::typed_line::decides(&line.text, &words, &sentence.text, after)
+                let before = without_marks(&sentence.text, code);
+                crate::typed_line::decides(&line.text, &words, &before, after)
             });
         let item = Contradiction {
             sentence,
