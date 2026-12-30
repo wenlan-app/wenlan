@@ -31,6 +31,8 @@ pub const CARD_UNDO_TOOL_NAME: &str = "card_undo";
 pub const CARD_KEYS_META_KEY: &str = "wenlan/card-keys";
 /// `{key, count, stay, why}` for the Undo on the card in the same result.
 pub const CARD_UNDO_KEY_META_KEY: &str = "wenlan/card-undo";
+/// The same for what changed outside this chat: a press takes back only that.
+pub const EARLIER_UNDO_KEY_META_KEY: &str = "wenlan/card-undo-earlier";
 
 /// The card reads these words: nobody refused anything, so it may still ask
 /// the app to open the link.
@@ -97,8 +99,9 @@ impl CardLinks {
         let keys: HashMap<String, String> = meta
             .0
             .get(UPDATED_RESULT_META_KEY)
-            .and_then(|card| card["items"].as_array())
             .into_iter()
+            .flat_map(|card| [&card["items"], &card["earlier"]["items"]])
+            .filter_map(|items| items.as_array())
             .flatten()
             .filter_map(|item| item["open_url"].as_str())
             .map(|url| (url.to_owned(), self.key_for(url)))
@@ -114,6 +117,7 @@ impl CardLinks {
     pub(crate) fn add_undo(
         &self,
         result: &mut CallToolResult,
+        meta_key: &str,
         steps: UndoSteps,
         stay: Vec<String>,
         why: Option<&str>,
@@ -133,7 +137,7 @@ impl CardLinks {
         result
             .meta
             .get_or_insert_with(Default::default)
-            .insert(CARD_UNDO_KEY_META_KEY.into(), offer);
+            .insert(meta_key.into(), offer);
     }
 
     pub(crate) fn keep_undo(&self, key: &str, steps: UndoSteps) {
