@@ -441,8 +441,17 @@ fn basis_as_text(action: BasisAction, page: &str, basis: &str, text: &str) -> St
 }
 
 /// The path of the one file `wanted` names, by its path or its card's title.
-fn pick_file(files: &[PageFile], wanted: &str) -> Result<String> {
+fn pick_file(files: &[PageFile], wanted: &str, home: Option<&Path>) -> Result<String> {
     if let Some(file) = files.iter().find(|file| file.path == wanted) {
+        return Ok(file.path.clone());
+    }
+    // Typed without quotes, a leading `~` arrives as the home folder.
+    if let Some(file) = files.iter().find(|file| {
+        file.path
+            .strip_prefix("~/")
+            .zip(home)
+            .is_some_and(|(rest, home)| home.join(rest) == Path::new(wanted))
+    }) {
         return Ok(file.path.clone());
     }
     let needle = wanted.to_lowercase();
@@ -816,7 +825,7 @@ pub fn run_pages(
                     }
                 };
             };
-            let path = pick_file(&files.files, &wanted)?;
+            let path = pick_file(&files.files, &wanted, dirs::home_dir().as_deref())?;
             let text = session.call_text(
                 "page_files",
                 json!({ "page_id": id, "action": action, "path": path }),
@@ -1817,7 +1826,10 @@ pub fn show_person_confirm(
 /// with no AI tool named and the Wenlan on this computer, but found no
 /// terminal to type yes in: what works instead.
 pub fn no_terminal_note(error: anyhow::Error) -> anyhow::Error {
-    if error.to_string().contains("confirm_needs_person") {
+    if error
+        .to_string()
+        .contains("only the person can confirm this")
+    {
         return anyhow!(
             "{error}\nThis command found no terminal to type yes in here, so it ran as an AI \
              tool would. Run it in a terminal window, or confirm the memory on its card in the \
@@ -2225,14 +2237,22 @@ pub(crate) mod tests {
             original("Gorge", "/f/b.mp4", PageFileState::Ok),
             original("Hall", "/f/hall.png", PageFileState::Ok),
         ];
-        assert_eq!(pick_file(&files, "hall").unwrap(), "/f/hall.png");
-        assert_eq!(pick_file(&files, "/f/b.mp4").unwrap(), "/f/b.mp4");
-        let two = pick_file(&files, "Gorge").unwrap_err().to_string();
+        assert_eq!(pick_file(&files, "hall", None).unwrap(), "/f/hall.png");
+        assert_eq!(pick_file(&files, "/f/b.mp4", None).unwrap(), "/f/b.mp4");
+        let two = pick_file(&files, "Gorge", None).unwrap_err().to_string();
         assert!(
             two.contains("/f/a.mp4") && two.contains("/f/b.mp4"),
             "{two}"
         );
-        assert!(pick_file(&files, "Lake").is_err());
+        assert!(pick_file(&files, "Lake", None).is_err());
+        // The shell turned an unquoted `~` into the home folder.
+        let mut files = files;
+        files[0].path = "~/film/hall.png".into();
+        let home = Some(Path::new("/home/ann"));
+        assert_eq!(
+            pick_file(&files, "/home/ann/film/hall.png", home).unwrap(),
+            "~/film/hall.png"
+        );
     }
 
     #[test]
@@ -2890,9 +2910,7 @@ pub(crate) mod tests {
     /// than sending them back to the same command.
     #[test]
     fn ux_chat_8_no_terminal_says_what_works_instead() {
-        let refused = anyhow!(
-            "Wenlan daemon returned HTTP 403: confirm_needs_person: only the person can confirm this."
-        );
+        let refused = anyhow!("only the person can confirm this: on its card in the Wenlan app.");
         let noted = no_terminal_note(refused).to_string();
         assert!(
             noted.contains("found no terminal to type yes in"),

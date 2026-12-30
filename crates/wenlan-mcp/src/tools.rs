@@ -3165,21 +3165,40 @@ fn shown_in_terminal() -> bool {
     std::env::var_os("WENLAN_MCP_IN_TERMINAL").is_some()
 }
 
-/// The reply for a daemon that did not answer, for the AI tool to pass on.
-/// The terminal shows it too, where there is no one to pass it on to.
+/// The reply for a daemon that did not answer, for the AI tool to pass on. The
+/// terminal gets one line, as from every other command.
 fn daemon_not_running_message(address: &str, verb: &str, in_terminal: bool) -> String {
-    let tell = if in_terminal {
-        "Try again once it is running."
-    } else {
-        "Unless the person asked otherwise, your answer also tells them, in one short \
-         line of its own, that Wenlan did not answer and the first step below. Try again once it \
-         is running."
-    };
+    if in_terminal {
+        return if crate::client::is_local_url(address) {
+            format!(
+                "Wenlan is not running at {address}. `wenlan start` starts it; if that fails, \
+                 `wenlan doctor` says why."
+            )
+        } else {
+            format!(
+                "Cannot reach Wenlan at {address}. Check the address (WENLAN_HOST), or that \
+                 Wenlan is running there."
+            )
+        };
+    }
     format!(
-        "Wenlan is not running at {address} (retried 3x over ~6s). The {verb} was NOT done, so \
-         nothing was saved. {tell}\n\n{}",
+        "Wenlan is not running at {address} (retried 3x over ~3s). The {verb} was NOT done, so \
+         nothing was saved. Unless the person asked otherwise, your answer also tells them, in \
+         one short line of its own, that Wenlan did not answer and the first step below. Try \
+         again once it is running.\n\n{}",
         daemon_setup_hint(address)
     )
+}
+
+/// A refusal for a person: Wenlan's own sentence, without the code before it.
+/// `None` when there is only a code.
+fn refusal_sentence(reason: &str) -> Option<&str> {
+    let is_code =
+        |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
+    match reason.split_once(": ") {
+        Some((code, sentence)) if is_code(code) => Some(sentence),
+        _ => (!is_code(reason)).then_some(reason),
+    }
 }
 
 /// Convert a backend error into a tool-level error result (isError: true)
@@ -3835,6 +3854,14 @@ fn tool_error(e: WenlanError, verb: &str) -> CallToolResult {
         WenlanError::Api {
             reason: Some(reason),
             ..
+        } if reason == crate::client::ANOTHER_PROGRAM && shown_in_terminal() => {
+            "Another program is using Wenlan's address, so Wenlan is not running. Stop that \
+             program, then run `wenlan start`; `wenlan status` names the address."
+                .to_owned()
+        }
+        WenlanError::Api {
+            reason: Some(reason),
+            ..
         } if reason == crate::client::ANOTHER_PROGRAM => format!(
             "Wenlan is not running: another program on this computer is using its address. \
              The {verb} was NOT done, so nothing was saved. Tell the person to stop that \
@@ -3862,7 +3889,12 @@ fn tool_error(e: WenlanError, verb: &str) -> CallToolResult {
                 .flatten()
                 .map(|step| format!("{step} "))
                 .unwrap_or_default();
+            let sentence = reason.as_deref().filter(|_| shown_in_terminal());
             match reason {
+                _ if sentence.and_then(refusal_sentence).is_some() => {
+                    let said = sentence.and_then(refusal_sentence).unwrap_or_default();
+                    format!("{}. {step}{outcome}", said.trim_end_matches('.'))
+                }
                 Some(reason) => {
                     let reason = reason.trim_end_matches('.');
                     format!("Wenlan daemon returned HTTP {status}: {reason}. {step}{outcome}")
@@ -3871,8 +3903,9 @@ fn tool_error(e: WenlanError, verb: &str) -> CallToolResult {
             }
         }
         WenlanError::Deserialize => String::from(
-            "Failed to parse daemon response. \
-             This may indicate a version mismatch between wenlan-mcp and the daemon.",
+            "Wenlan's answer could not be read. Run `wenlan status`: it says whether another \
+             program is using Wenlan's address. If Wenlan is running there, its parts may be of \
+             different versions; `npx -y wenlan setup` updates them.",
         ),
         WenlanError::SourceScopeNotConfirmed => String::from(
             "The daemon did not confirm the requested source Space scope. No source text was returned; update/restart the daemon before retrying.",
@@ -16641,7 +16674,20 @@ mod tests {
         let text = |in_terminal| daemon_not_running_message("http://x:1", "save", in_terminal);
         assert!(text(false).contains("your answer also tells them"));
         assert!(!text(true).contains("the person"));
-        assert!(text(true).contains("First step: run `wenlan status`"));
+        assert!(text(true).lines().count() == 1);
+    }
+
+    #[test]
+    fn ux_cli_4_a_refusal_in_the_terminal_leaves_its_code_out() {
+        assert_eq!(
+            refusal_sentence("confirm_needs_person: only the person can confirm this"),
+            Some("only the person can confirm this")
+        );
+        assert_eq!(
+            refusal_sentence("The page is locked"),
+            Some("The page is locked")
+        );
+        assert_eq!(refusal_sentence("too_short"), None);
     }
 
     /// An unmatched reason code still gets the step its status calls for,

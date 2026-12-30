@@ -403,6 +403,17 @@ impl WenlanClient {
         }
         if let Some(error) = last_err {
             tracing::debug!(error = %error, "daemon unreachable");
+            // Of another computer the cause is all a person has to go by.
+            if self.in_terminal && !self.is_local() {
+                let mut cause: &dyn std::error::Error = &error;
+                while let Some(under) = cause.source() {
+                    cause = under;
+                }
+                return Err(WenlanError::Unreachable(format!(
+                    "{} ({cause})",
+                    self.base_url
+                )));
+            }
         }
         // The address tried, not the transport's wording: it is what a person
         // compares with `wenlan status`.
@@ -410,9 +421,9 @@ impl WenlanClient {
     }
 
     /// The answer, unless it came from another program that took Wenlan's port
-    /// on this computer. Only what Wenlan never sends is looked into: a web
-    /// page, a plain-text "no such path", or a refusal in JSON without
-    /// Wenlan's shape. The health check then says who answers.
+    /// on this computer. Only what is not Wenlan's usual answer is looked into:
+    /// a web page, plain text, or a refusal in JSON without Wenlan's shape.
+    /// The health check then says who answers.
     async fn unless_another_program(
         &self,
         answer: reqwest::Response,
@@ -423,8 +434,7 @@ impl WenlanClient {
             .get(reqwest::header::CONTENT_TYPE)
             .and_then(|kind| kind.to_str().ok())
             .unwrap_or_default();
-        let foreign = kind.starts_with("text/html")
-            || (kind.starts_with("text/plain") && matches!(status.as_u16(), 404 | 405 | 501));
+        let foreign = kind.starts_with("text/html") || kind.starts_with("text/plain");
         let refused_in_json = kind.starts_with("application/json")
             && !status.is_success()
             && answer
@@ -480,8 +490,7 @@ impl WenlanClient {
     }
 
     pub(crate) fn is_local(&self) -> bool {
-        reqwest::Url::parse(&self.base_url)
-            .is_ok_and(|url| matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")))
+        is_local_url(&self.base_url)
     }
 
     /// Parse a successful response body as JSON.
@@ -858,6 +867,12 @@ fn handshake_message(mcp_version: &str, daemon_version: &str) -> Option<String> 
 /// about five minutes; answering first lets the save say what happened.
 pub const SAVE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(240);
 
+/// Whether an address is Wenlan's on this computer.
+pub(crate) fn is_local_url(address: &str) -> bool {
+    reqwest::Url::parse(address)
+        .is_ok_and(|url| matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")))
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum WenlanError {
     #[error("Wenlan is not reachable: {0}")]
@@ -1180,6 +1195,10 @@ mod tests {
 
     /// A tiny HTTP server that gives every request the same answer.
     fn answering(kind: &'static str, body: &'static str) -> String {
+        answering_with("404 Not Found", kind, body)
+    }
+
+    fn answering_with(status: &'static str, kind: &'static str, body: &'static str) -> String {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
@@ -1189,7 +1208,7 @@ mod tests {
                 let _ = stream.read(&mut [0u8; 4096]);
                 let _ = write!(
                     stream,
-                    "HTTP/1.1 404 Not Found\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
                 );
             }
@@ -1228,6 +1247,31 @@ mod tests {
                 panic!("{refused:?}");
             };
             assert_eq!(said.as_deref(), reason, "{body}");
+        }
+    }
+
+    #[tokio::test]
+    async fn ux_cli_4_any_answer_from_another_program_is_called_that() {
+        let url = answering_with("200 OK", "text/plain", "hello");
+        let refused = WenlanClient::new(url)
+            .get::<serde_json::Value>("/api/spaces")
+            .await;
+        assert!(
+            matches!(&refused, Err(WenlanError::Api { reason: Some(said), .. }) if said == ANOTHER_PROGRAM),
+            "{refused:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn ux_cli_4_the_terminal_hears_why_another_computer_did_not_answer() {
+        let there = "http://wenlan.invalid:7878";
+        for (in_terminal, bare) in [(true, false), (false, true)] {
+            let client = WenlanClient::new(there.into()).with_in_terminal(in_terminal);
+            let refused = client.get::<serde_json::Value>("/api/spaces").await;
+            let Err(WenlanError::Unreachable(said)) = refused else {
+                panic!("{refused:?}");
+            };
+            assert_eq!(said == there, bare, "{said}");
         }
     }
 
