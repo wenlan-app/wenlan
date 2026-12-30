@@ -107,38 +107,60 @@ fn has_plugin(tool: Tool, home: Option<&Path>, codex_home: Option<&Path>) -> boo
 
 /// The folder Claude Code keeps its settings in when the person moved it.
 fn claude_config_dir() -> Option<PathBuf> {
-    std::env::var_os("CLAUDE_CONFIG_DIR")
+    folder_from("CLAUDE_CONFIG_DIR")
+}
+
+fn folder_from(var: &str) -> Option<PathBuf> {
+    std::env::var_os(var)
         .filter(|dir| !dir.is_empty())
         .map(PathBuf::from)
 }
 
-/// Whether the tool's own settings hold a `wenlan` entry. The daemon
-/// remembers a tool for good, also after its entry was removed, so what it
-/// remembers does not show that the tool is still connected.
-fn has_entry(
-    tool: Tool,
-    home: Option<&Path>,
-    claude_dir: Option<&Path>,
-    codex_home: Option<&Path>,
-) -> bool {
-    let file = match tool.client {
-        McpClient::ClaudeCode => claude_dir.or(home).map(|dir| dir.join(".claude.json")),
+/// The file `wenlan connect` puts this tool's `wenlan` entry in.
+fn settings_file(tool: Tool, home: Option<&Path>, codex_home: Option<&Path>) -> Option<PathBuf> {
+    let home = home.map(Path::to_path_buf);
+    match tool.client {
+        McpClient::ClaudeCode => claude_config_dir()
+            .or(home)
+            .map(|dir| dir.join(".claude.json")),
         McpClient::Codex => codex_home.map(|dir| dir.join("config.toml")),
-        McpClient::Gemini => home.map(|home| home.join(".gemini").join("settings.json")),
-        McpClient::Cursor => home.map(|home| home.join(".cursor").join("mcp.json")),
+        McpClient::Gemini => folder_from("GEMINI_CLI_HOME")
+            .or(home)
+            .map(|dir| dir.join(".gemini").join("settings.json")),
+        McpClient::Cursor => super::mcp::home_dir_path()
+            .ok()
+            .map(|dir| dir.join(".cursor").join("mcp.json")),
         McpClient::ClaudeDesktop | McpClient::Vscode => None,
-    };
-    let Some(text) = file.and_then(|file| std::fs::read_to_string(file).ok()) else {
-        return false;
-    };
+    }
+}
+
+/// Whether a tool's settings hold a `wenlan` entry. Settings that do not read
+/// as plain JSON (Gemini allows comments) count as naming it: connecting
+/// again could replace an entry the person changed.
+fn names_wenlan(tool: Tool, settings: &str) -> bool {
     if matches!(tool.client, McpClient::Codex) {
-        return text.lines().any(|line| {
-            let table = line.split('#').next().unwrap_or("").trim();
-            table == "[mcp_servers.wenlan]" || table == "[mcp_servers.\"wenlan\"]"
+        return settings.lines().any(|line| {
+            let line = line.split('#').next().unwrap_or("");
+            line.contains("mcp_servers") && line.contains("wenlan")
         });
     }
-    serde_json::from_str::<serde_json::Value>(&text)
-        .is_ok_and(|value| value["mcpServers"]["wenlan"].is_object())
+    match serde_json::from_str::<serde_json::Value>(settings) {
+        Ok(value) => !value["mcpServers"]["wenlan"].is_null(),
+        Err(_) => !settings.trim().is_empty(),
+    }
+}
+
+/// Whether the tool's settings no longer name Wenlan. The daemon remembers a
+/// tool for good, also after its entry was removed. A file that is there but
+/// cannot be read is no proof that the entry is gone.
+fn entry_gone(tool: Tool, home: Option<&Path>, codex_home: Option<&Path>) -> bool {
+    let Some(file) = settings_file(tool, home, codex_home) else {
+        return false;
+    };
+    match std::fs::read_to_string(file) {
+        Ok(settings) => !names_wenlan(tool, &settings),
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    }
 }
 
 fn claude_plugin_enabled(settings_json: &str) -> bool {
@@ -263,7 +285,6 @@ pub(super) async fn connect_tools(
         .unwrap_or_default();
     let home = dirs::home_dir();
     let codex = codex_home(home.as_deref());
-    let claude = claude_config_dir();
     let installed = installed_tools(|binary| which::which(binary).is_ok(), home.as_deref());
     let mut tools = Tools {
         connected: Vec::new(),
@@ -271,8 +292,7 @@ pub(super) async fn connect_tools(
         waiting: Vec::new(),
     };
     for tool in installed {
-        let entry = || has_entry(tool, home.as_deref(), claude.as_deref(), codex.as_deref());
-        if known.contains(tool.agent) && entry()
+        if known.contains(tool.agent) && !entry_gone(tool, home.as_deref(), codex.as_deref())
             || has_plugin(tool, home.as_deref(), codex.as_deref())
         {
             tools.connected.push(tool);
@@ -827,39 +847,30 @@ mod tests {
 
     #[test]
     fn ux_cli_6_a_tool_is_connected_only_while_its_settings_name_wenlan() {
-        let dir = tempfile::tempdir().unwrap();
-        let home = dir.path();
-        let codex = home.join(".codex");
-        let moved = home.join("moved");
-        let write = |file: &str, text: &str| {
-            let file = home.join(file);
-            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-            std::fs::write(file, text).unwrap();
-        };
-        let entry = |tool, claude: Option<&Path>| has_entry(tool, Some(home), claude, Some(&codex));
         let json = r#"{"mcpServers":{"wenlan":{"command":"wenlan-mcp"}}}"#;
-        for (tool, file, with, without) in [
-            (CLAUDE_CODE, ".claude.json", json, r#"{"mcpServers":{}}"#),
-            (GEMINI, ".gemini/settings.json", json, "{}"),
-            (CURSOR, ".cursor/mcp.json", json, "not json"),
-            (
-                CODEX,
-                ".codex/config.toml",
-                "[mcp_servers.wenlan]\ncommand = \"wenlan-mcp\"\n",
-                "[mcp_servers.other]\ncommand = \"wenlan\"\n",
-            ),
-        ] {
-            assert!(!entry(tool, None), "{file} is missing");
-            write(file, with);
-            assert!(entry(tool, None), "{file}");
-            write(file, without);
-            assert!(!entry(tool, None), "{file} without Wenlan");
+        let other = r#"{"mcpServers":{"other":{"command":"wenlan"}}}"#;
+        for tool in [CLAUDE_CODE, GEMINI, CURSOR] {
+            assert!(names_wenlan(tool, json));
+            assert!(!names_wenlan(tool, other));
+            assert!(!names_wenlan(tool, "{}"));
+            assert!(!names_wenlan(tool, ""));
+            // Settings with a comment are left as they are.
+            assert!(names_wenlan(tool, "// mine\n{}"));
         }
-        // Claude Code reads only the folder the person moved it to.
-        write(".claude.json", json);
-        assert!(!entry(CLAUDE_CODE, Some(&moved)));
-        write("moved/.claude.json", json);
-        assert!(entry(CLAUDE_CODE, Some(&moved)));
+        assert!(names_wenlan(CODEX, "[mcp_servers.wenlan]\n"));
+        assert!(!names_wenlan(
+            CODEX,
+            "# [mcp_servers.wenlan]\n[mcp_servers.other]\ncommand = \"wenlan\"\n"
+        ));
+
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.toml");
+        assert!(entry_gone(CODEX, None, Some(dir.path())));
+        std::fs::write(&config, "[mcp_servers.wenlan]\n").unwrap();
+        assert!(!entry_gone(CODEX, None, Some(dir.path())));
+        // There, but not readable as text: no proof that the entry is gone.
+        std::fs::write(&config, [0xff, 0xfe]).unwrap();
+        assert!(!entry_gone(CODEX, None, Some(dir.path())));
     }
 
     #[test]
