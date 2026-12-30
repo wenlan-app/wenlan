@@ -38,6 +38,8 @@ import "./pageDraftEditor.css";
 
 /** How long typing rests before a named page becomes an ordinary page. */
 const SETTLE_MS = 1500;
+/** The pause before the next try when Wenlan did not answer. */
+const SETTLE_AGAIN_MS = 10_000;
 
 export type PageDraftEditorHandle = {
   readonly flush: () => Promise<boolean>;
@@ -152,6 +154,7 @@ const HydratedPageDraftEditor = forwardRef<PageDraftEditorHandle, HydratedEditor
     const [ordinary, setOrdinary] = useState(false);
     /** The text that could not become a page; it is tried again once it changes. */
     const refusedTextRef = useRef<string | null>(null);
+    const unansweredRef = useRef(false);
     const leavePromiseRef = useRef<Promise<void> | null>(null);
     const publishedPageRef = useRef<Page | null>(null);
     const projectionIssueRef = useRef<PageProjectionIssue | undefined>(undefined);
@@ -471,6 +474,7 @@ const HydratedPageDraftEditor = forwardRef<PageDraftEditorHandle, HydratedEditor
         return;
       }
       const { draftId: id, version: expectedVersion } = identity;
+      unansweredRef.current = false;
       const settled = (async () => {
         try {
           // The list on screen may be some seconds old, and a Space shared since.
@@ -480,7 +484,9 @@ const HydratedPageDraftEditor = forwardRef<PageDraftEditorHandle, HydratedEditor
           const now = await listShares();
           const shared = isShared(now, text.space) || isShared(queryClient.getQueryData(SHARES_KEY) ?? [], text.space);
           if (shared) void queryClient.invalidateQueries({ queryKey: SHARES_KEY }, { cancelRefetch: false });
-          if (shared || autosave.hasUnsaved(liveSnapshotRef.current)
+          // Deleted or closed while this was asked.
+          if (!mountedRef.current) return;
+          if (shared || composingRef.current || bodyRef.current?.isBusy() || autosave.hasUnsaved(liveSnapshotRef.current)
             || autosave.getIdentity().version !== expectedVersion) {
             setSettleTry((tries) => tries + 1);
             return;
@@ -488,12 +494,19 @@ const HydratedPageDraftEditor = forwardRef<PageDraftEditorHandle, HydratedEditor
           const published = await publishPageDraft({ id, expectedVersion });
           becomeOrdinary(published, { ...text, version: published.version });
         } catch (cause) {
-          // The draft is still there; it is tried again once it changes or is left.
-          refusedTextRef.current = `${text.title}\n${text.content}`;
+          // The draft is still there. Refused, it is tried again once it changes
+          // or is left; without an answer, in a moment.
+          if (errorCode(cause)) refusedTextRef.current = `${text.title}\n${text.content}`;
           if (errorCode(cause) === "page_title_conflict") {
             setPublishConflict(true);
             setPublishError(cause as Error);
-          } else await followOtherWindow().catch(() => undefined);
+          } else {
+            await followOtherWindow().catch(() => undefined);
+            if (!errorCode(cause)) {
+              unansweredRef.current = true;
+              setSettleTry((tries) => tries + 1);
+            }
+          }
         } finally {
           settlingRef.current = null;
         }
@@ -512,7 +525,7 @@ const HydratedPageDraftEditor = forwardRef<PageDraftEditorHandle, HydratedEditor
       && refusedTextRef.current !== `${title}\n${content}`;
     useEffect(() => {
       if (!readyToSettle) return;
-      const timer = setTimeout(settle, SETTLE_MS);
+      const timer = setTimeout(settle, unansweredRef.current ? SETTLE_AGAIN_MS : SETTLE_MS);
       return () => clearTimeout(timer);
     }, [content, readyToSettle, settle, settleTry, title]);
 

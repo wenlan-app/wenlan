@@ -3414,6 +3414,9 @@ fn steep_new_compact(list: &wenlan_types::SteepNewListResponse) -> serde_json::V
         "page_titles": list.page_titles,
         "next_step": list.next_step,
     });
+    if let Some(token) = &list.token {
+        out["token"] = serde_json::json!(token);
+    }
     if let Some(cursor) = &list.next_cursor {
         out["next_cursor"] = serde_json::json!(cursor);
     }
@@ -7050,8 +7053,10 @@ impl WenlanMcpServer {
                     .map(|claim| serde_json::to_value(&claim).map_err(encode))
             }
             SteepAction::New => {
+                // Only a tool that can write from the list is a run.
                 let mut path = format!(
-                    "/api/steep/new?run=true&limit={}",
+                    "/api/steep/new?run={}&limit={}",
+                    self.transport != TransportMode::Http,
                     params.limit.unwrap_or(STEEP_NEW_DEFAULT_LIMIT)
                 );
                 if let Some(cursor) = params.cursor.as_deref().filter(|c| !c.is_empty()) {
@@ -21551,6 +21556,7 @@ mod tests {
             items,
             total: 9_850,
             all_left: false,
+            token: Some("list-token".into()),
             next_cursor: Some("110".into()),
             kinds: Default::default(),
             held: 1,
