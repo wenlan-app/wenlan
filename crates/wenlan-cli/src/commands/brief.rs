@@ -108,6 +108,8 @@ pub async fn run(
                         agent_name: agent_name.map(str::to_owned),
                         reconcile_summary_version: true,
                         session: client.session().map(ToString::to_string),
+                        project: None,
+                        space_guessed: false,
                         payload: OutboxPayload::BriefUpdate(request),
                     };
                     let path = outbox::enqueue(&envelope)?;
@@ -197,7 +199,7 @@ pub fn load_update(path: &Path) -> Result<BriefUpdateRequest> {
 fn format_brief(response: &BriefReadResponse, plain: &BriefPlainView, all: bool) -> String {
     match response.state {
         BriefReadState::SpaceNotResolved => {
-            "No Space for this folder yet. Inside a git repository, `wenlan init` sets one up. \
+            "No Space for this folder yet. The first save from a repository of yours makes one. \
              Elsewhere, `wenlan spaces list` shows yours and `wenlan --space <NAME> brief` reads one.\n"
                 .into()
         }
@@ -608,7 +610,10 @@ mod tests {
             output.starts_with("No Space for this folder yet."),
             "{output}"
         );
-        assert!(output.contains("`wenlan init` sets one up"), "{output}");
+        assert!(
+            output.contains("The first save from a repository of yours makes one"),
+            "{output}"
+        );
         assert!(!output.contains("not resolved"), "{output}");
     }
 

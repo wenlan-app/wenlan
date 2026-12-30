@@ -189,6 +189,7 @@ export function WikiDirectory({
           sidebar={sidebar && {
             ...sidebar,
             onOpenSpace: closeForNavigation(sidebar.onOpenSpace),
+            onOpenAboutYou: sidebar.onOpenAboutYou && closeForNavigation(sidebar.onOpenAboutYou),
             onOpenAllSpaces: closeForNavigation(sidebar.onOpenAllSpaces),
             onOpenTeamPage: sidebar.onOpenTeamPage && closeForNavigation(sidebar.onOpenTeamPage),
             onOpenArchived: archivedEntry ? () => changeInventoryMode("archived") : undefined,

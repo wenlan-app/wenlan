@@ -912,6 +912,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   page's history. When you and an AI tool changed different paragraphs, both
   changes stay without a question; the same paragraph still asks (proposed by
   an agent, 2026-12-29, not yet settled by the maintainer). Tests: `pageAutosave.test.ts`, `PageDetail.test.tsx`.
+- **UX-SAVE-2** `shipped` When Wenlan stops and is back, an open screen reads
+  again by itself what it could not load; nobody has to reload it. Proposed by
+  an agent (2026-12-29), not yet settled by the maintainer. Test
+  `UX-SAVE-2 reads what failed again once Wenlan is back, also when its library opens a little later`.
 - **UX-SAVE-3** `shipped` When a name typed in a page's title field is
   refused, it says why and keeps the cursor there, with what you typed;
   Escape puts the old name back. A name changed in the page's own first
@@ -1406,32 +1410,33 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   resource-not-found for any other URI. Test
   `ux_chat_13_serves_updated_card_resource_with_no_network`.
   原文：Qi-Xuan 2026-11-29（in-chat proof card）。
-- **UX-CHAT-14** `shipped` `write_page`, `add_rule`, `remove_rule`, `save_skill`,
-  `propose_personal_rules`, and `capture` carry `_meta.ui.resourceUri` and
+- **UX-CHAT-14** `shipped` Every tool in `UPDATED_CARD_TOOL_NAMES` (saving, renaming,
+  moving, archiving or putting back a page, a memory, a source, a rule, a skill or a
+  folder) carries `_meta.ui.resourceUri` and
   `_meta["openai/outputTemplate"]` pointing to `ui://wenlan/updated.html` in
   `tools/list` on the person's own connection; team connections list and
   return no card yet. The web relay forwards `resources/list` and reads of
-  that one URI only. Tests `ux_chat_14_six_tools_carry_card_link_in_meta` and
+  that one URI only. Tests `ux_chat_14_changing_tools_carry_card_link_in_meta` and
   the relay's `relay/tests/proxy.test.ts` ("The card page alone can be listed and read").
   原文：Qi-Xuan 2026-11-29（in-chat proof card）。
-- **UX-CHAT-15** `shipped` On success, those six tools keep their own output
+- **UX-CHAT-15** `shipped` On success, those tools keep their own output
   and add the card as `_meta["wenlan/updated"]`, and as `structuredContent.updated`
   when the tool already returns structured output. A text-only tool gains none,
   so hosts that show the model structured output still show its text. The card
   names the change and the client it came from; which AI tools a rule
   reached comes only from the save's own reply (UX-CHAT-18), never from the
-  per-tool status, which answers the person alone. Errors return no card. A change that waits for the person (a
+  per-tool status, which answers the person alone. An error is never called a change. A change that waits for the person (a
   locked rules page, a skill or rules proposal, a memory or page edit held for
   review) is marked waiting and is never called updated or removed; a rule
   saved on a page marked not for AI tools says it was not sent to them; a write
-  that may have changed nothing gets no card: one that landed on a page already
+  that may have changed nothing says "No change to show" (UX-CHAT-31): one that landed on a page already
   there, a refresh whose body stayed the same (even with a new summary), or one
   whose daemon named no outcome. Tests
   `ux_chat_15_successful_save_returns_the_card_and_keeps_the_tools_own_output`,
   `ux_chat_15_a_change_that_waits_or_changed_nothing_is_not_called_updated` and
   `ux_chat_15_a_rule_kept_from_ai_tools_or_a_pending_change_is_never_claimed_done`.
   原文：Qi-Xuan 2026-11-29（in-chat proof card）。
-- **UX-CHAT-16** `shipped` On success, those six tools return a plain-text
+- **UX-CHAT-16** `shipped` On success, a tool that saves a page, a memory, a rule or a skill returns a plain-text
   receipt naming what happened and the item; waiting items say they wait for
   your OK. Multi-layer plans keep the count header and describe each layer.
   When its wording is available, a removed rule is named in quotes.
@@ -1849,6 +1854,101 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `UX-CHAT-25: a link to a rule-file review opens it on the Rules page`,
   `UX-CHAT-25: a link to a waiting change opens it on the Rules page and answers nothing` and
   `UX-CHAT-25 a link to a waiting rule change opens Rules at that change`.
+- **UX-CHAT-29** `shipped` Every change Wenlan makes for an AI tool is told on the
+  card in the word for what happened ("Page archived", "Renamed from Budget",
+  "Memory forgotten", "Skill added"), never "updated" for all of them. The item's
+  name is the card's one link; what is archived or forgotten is no link. A changed
+  page, rule, skill or memory shows its old and new sentences: at most two, then "and
+  6 more changes", or only counts when most of it is new. A change that was only
+  partly made says which part waits for your OK or stayed out because it is your
+  own words. This replaces, for finished changes, what UX-CHAT-15 and 22 put on the
+  card; the text of UX-CHAT-16 stays for AI tools that show no card.
+  About you has no line on the card yet: the AI tool tells that change in its own
+  line (UX-YOU-2), and asks for no empty card. The Space a project gets at its first
+  save (UX-CLI-5) is said in a line beside the card too; Undo on the card leaves it.
+  The card has Undo for what this chat added, changed, moved, archived or forgot:
+  pages (also text you asked for in your own words), folders, memories, rules and
+  skills. Your press on it is what counts: the key is on the card alone,
+  for that one change, and the AI never sees it, so no AI tool can undo (UX-CLI-19).
+  A program on this computer that poses as the AI tool could ask Wenlan itself, as for a yes (UX-CHAT-17).
+  Undo of an added page archives it, of a saved memory forgets it, and both can be
+  brought back.
+  An edit somebody else made in between is never shown, or undone, as this change.
+  When the item changed again since, was forgotten again, or is a memory you confirmed since, nothing is touched and
+  the card says so. What can't be undone from the card says so before you press:
+  "“Office lease” stays." beside "Undo 3 of 4", or "No Undo here. Change it in Wenlan."
+  Proposed by the agents, not yet confirmed by Qi-Xuan: a saved source, a deleted
+  folder, and a skill saved again in the week after an earlier save have no Undo on
+  the card (Wenlan keeps nothing to put back, or would take the earlier save back
+  too); the Undo key ends when the AI tool closes.
+  原文：「So for each operations like delete, add, or not just pages, but maybe skills,
+  rules, all the services, everything can be improved just like the page update
+  here.」（2026-12-28）; "Yes, build it" (their tap on the drawing, 2026-12-28).
+  Tests `ux_chat_29_an_updated_page_shows_its_old_and_new_sentences_and_undoes_that_version`,
+  `ux_chat_29_an_undo_after_a_later_change_touches_nothing_and_says_so`,
+  `ux_chat_29_archive_and_forget_are_told_and_undone`,
+  `ux_chat_29_an_about_you_change_asks_for_no_empty_card`,
+  `ux_chat_29_a_space_made_by_a_save_is_said_beside_the_one_card`,
+  `ux_chat_29_somebody_elses_edit_is_never_shown_or_undone_as_this_change`,
+  `ux_chat_29_a_card_undoes_three_changes_to_one_page`,
+  `ux_chat_29_undo_of_own_words_and_rules_is_asked_the_way_wenlan_takes_it`,
+  `ux_chat_29_undo_archives_a_page_an_ai_added_only_as_it_left_it`,
+  `ux_chat_29_undo_never_takes_what_was_there_before`,
+  `ux_chat_29_a_page_id_never_reaches_the_undo_of_an_added_page`,
+  `ux_chat_29_the_card_undoes_a_rule_change_only_while_the_rules_read_as_it_left_them`,
+  `ux_chat_29_the_card_undoes_the_skill_save_it_shows`,
+  `ux_chat_29_undo_takes_back_one_forgetting_and_not_a_later_one`,
+  `ux_chat_29_a_memory_the_person_said_yes_to_has_no_undo`,
+  `ux_chat_29_a_skill_they_already_have_is_not_told_as_updated`,
+  `ux_chat_29_one_change_is_shown_as_the_old_and_the_new_sentence` and
+  `app/e2e/updated-card-link.spec.ts` (`ux_chat_29 …`).
+- **UX-CHAT-30** `shipped` In the Claude app's Code tab everything one message
+  changed comes on one card, after the last change, however many tools were called;
+  a page whose text changed twice in a row is one line and one Undo. The AI asks for that card once
+  (`show_changes`), and Wenlan fills it from its own record, for that chat alone.
+  If the AI is stopped before it asks, those changes come on the chat's next card,
+  so none goes untold. Every other app that draws cards keeps a card per call,
+  since Wenlan can't tell its chats apart there; a terminal draws none and the AI
+  says it in words (UX-CHAT-16).
+  A card with several changes stays as short as a card with
+  one long change. It says what happened to all of them once ("30 pages updated", "4
+  changes"), gives each item one line with its name and its change ("March →
+  April"; one changed rule goes by its own words), shows four lines, and the rest on "Show 26 more", scrolling
+  inside the card. Undo names how many it takes back: "Undo all 30", "Undo 3 of 4", and
+  then says "3 undone. “Office lease” stays."
+  What waits for your OK stands on the same card, marked so, and is not counted as
+  made ("1 of 2 changes made"). Once you say yes to it in the chat (UX-CHAT-23) it is
+  told there as made, with Undo; other apps say it in words. What was answered
+  elsewhere, or replaced by a newer proposal, is not shown as waiting.
+  Proposed by the agents, not yet confirmed by Qi-Xuan: the number four.
+  原文：「multiple pages updated, how do we render on the cards for users to
+  know?」、「I'm just afraid if the change is too much, then it becomes really long.」（2026-12-28）
+  Tried with a stand-in for the tool: in 12 of 12 real Claude Code chats it asked for
+  the card exactly once, after its last change (2026-12-28).
+  Tests `ux_chat_30_several_changes_share_one_headline`,
+  `ux_chat_30_one_card_tells_all_of_a_message_and_no_other_chat`,
+  `ux_chat_30_the_same_change_made_twice_is_undone_twice`,
+  `ux_chat_30_a_page_changed_twice_reads_and_undoes_as_one_change`,
+  `ux_chat_30_a_new_page_written_on_stays_added_and_a_retry_replaces_its_refusal`,
+  `ux_chat_30_one_card_for_a_message_counts_what_waits_as_not_made`,
+  `ux_chat_30_a_yes_to_what_waited_is_told_as_made_on_the_one_card`,
+  `ux_chat_30_the_one_card_names_only_what_still_waits`,
+  `ux_chat_30_a_change_proposed_again_waits_once`,
+  `ux_chat_30_only_the_claude_app_gets_one_card_for_a_message` and
+  `app/e2e/updated-card-link.spec.ts` (`ux_chat_30 …`).
+- **UX-CHAT-31** `shipped` What did not happen comes first on the card, with its true
+  reason ("Not archived: you edited it", "it is locked"), and the title counts it as not done ("2 of 3 pages
+  archived"). When Wenlan can't tell why a page is yours, it says only you can,
+  never a guess; when Wenlan gave no clear answer, the card says that and not "nothing
+  changed". When only the AI tool got the reason, the card says to ask it. It holds for pages, folders and forgetting; when a new memory, source, rule or skill
+  is refused, the AI says so in words.
+  A change Wenlan never answered for stays on the card, whatever a later try says. A call that changed nothing says "No change to show", so the
+  place the AI app keeps for the card is never an empty box.
+  原文：the "Pricing, not archived" line of the drawing they approved with "Yes, build
+  it" (2026-12-28).
+  Tests `ux_chat_31_what_did_not_happen_comes_first_and_counts_as_not_done`,
+  `ux_chat_31_a_refused_archive_says_the_true_reason` and
+  `app/e2e/updated-card-link.spec.ts` (`ux_chat_31 …`).
 - **UX-CHAT-34** `shipped` A rule change too long for the AI tool's question box
   is asked there as a summary, not split up and not sent elsewhere. In at most
   four lines the box names everything a yes does: how many rules it adds,
@@ -1876,7 +1976,7 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   what waits (`decide_held_memory`, `confirm_memory`), at most 5 at a time and
   after memories on hold (UX-MEM-7). The box shows all of the memory, and the yes
   counts only for those words, kept there and of that kind: if any of it changed
-  meanwhile, nothing is confirmed.
+  meanwhile, or a newer memory took its place, nothing is confirmed.
   A preference outside every Space is asked as "Make this a rule for all your AI
   tools?", and the yes makes it one. In a Space the box names the Space, and a
   rule for all tools waits for a yes of its own, which the reply says.
@@ -1889,7 +1989,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `ux_chat_33_each_waiting_memory_is_asked_and_answered_on_its_own`,
   `ux_chat_33_confirming_one_asks_the_person_there_and_then`,
   `ux_chat_33_a_yes_whose_rule_failed_says_both_parts`,
-  `ux_chat_33_a_yes_that_makes_no_rule_is_not_told_as_one` and
+  `ux_chat_33_a_yes_that_makes_no_rule_is_not_told_as_one`,
+  `ux_chat_33_a_yes_to_a_memory_replaced_meanwhile_confirms_nothing` and
   `ux_chat_33_a_yes_in_the_box_confirms_only_the_memory_it_showed`.
   原文：Qi-Xuan 2026-12-28（"And that includes the skills rule and everything,
   should be able to be approved here, making our life easier."）。
@@ -2004,8 +2105,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   原文：有「在原本的 AI 工具打開」。
 - **UX-FIND-4** `shipped` The left side reads, top to bottom: the
   Private/team switch (only for someone on a team), Search, Activity (活動),
-  Rules (規則), Skills (技能), Starred (UX-FIND-6), Recent, Pages, and Settings
-  at the bottom. Everything on it follows the switch. The order never changes.
+  Rules (規則), Skills (技能), Starred (UX-FIND-6), Recent, Pages with About you
+  (UX-YOU-4) as its first row, and Settings at the bottom. Everything on it follows the switch. The order never changes.
   Rules and Skills keep their rows even when empty and never show totals. A dot
   shows on Activity only when something waits for the person. An open page or
   Space lights its own row; a page kept in Rules or Skills lights that row.
@@ -2033,6 +2134,9 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   reordered among themselves; pages inside run as before. While the library does
   not answer with the saved order, nothing can be moved, so it is never
   overwritten; an order that is damaged starts over.
+  `wenlan spaces order` shows and changes the order of the Spaces and top-level
+  folders, so a person or their AI tool can arrange them without the app. Test
+  `spaces_order_puts_the_named_rows_first_and_leaves_the_rest_where_they_were`.
   Beside the heading Pages are the graph and one pencil, with New page and, on
   the private side, New folder. Pointing at a row shows a plus, for a new page inside, and "…": a
   folder's has New page inside, New folder inside, Rename, Move to More and
@@ -2338,7 +2442,6 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   原文：「不 sources 放里面我也不知道它能干嘛」（2026-11-10 23:02Z）；同 UX-SPACE-1 草圖。
   版面：「感覺版面啥的不夠好看 UI/UX」（2026-11-11 00:24Z）後，選擇卡「1 淡色底一塊」（2026-11-11 00:30Z）：Brief 一塊，筆記用卡片、上方有「筆記」標題；底色選擇卡「C 白底細框」（2026-11-11 01:02Z）。
   與首頁一致：選 A，「首頁和空間的排版要一致，譬如間距和周遭」（2026-11-11）。首頁對齊空間頁：兩頁用同一條 840px 欄、第一行同高（「我以為是對其 space?」，2026-11-11 02:04Z）；區塊小標題、間距與卡片樣式（細框、無陰影、無圖示）和首頁相同。
-
 - **UX-SPACE-4** `shipped` A Space is found whatever capitals its name is typed
   in, when an AI tool searches, saves, lists pages or reads rules; an exact name
   still wins. When reading, a name no Space has comes back with the names of your
@@ -2346,6 +2449,16 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   Proposed by the agents, not yet confirmed by Qi-Xuan. Tests
   `ux_space_4_other_capitals_resolve_the_space` and
   `ux_space_4_a_save_finds_the_space_whatever_its_capitals`.
+- **UX-SPACE-5** `shipped` A Space with no page yet shows what was saved in it, newest
+  first, in its own words and with the AI tool it was saved from, under "Saved here" in
+  the place of the pages. Five show; "Show more" brings the rest there. Opening one opens
+  that memory. Left out: what waits on hold, what was removed or a newer save replaced, imported chat
+  turns, old recaps, a teammate's saves, and files of a linked folder, vault or library.
+  If they can't be loaded it says so, with Retry, never "No pages yet". Only the person's own Space shows them, never one shared with
+  other people. They go once the Space has a page; Memories in Settings, by project, still
+  has each one. Search shows no saves. With nothing saved it says "No pages yet". No count.
+  Approved by the maintainer from a picture of it: "Yes for all" (2026-12-29 07:20Z).
+  Test `UX-SPACE-5 a Space with no page yet shows what was saved in it`.
 
 ## Memories shared across your AI tools
 
@@ -6212,20 +6325,23 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   names the command that starts a stopped Wenlan. When something cannot be
   saved or started because the disk is full, the terminal and the AI tools say
   the disk is full and to free some space; when Wenlan may not write in its
-  pages folder, they say that, and `wenlan doctor` names the folder. When
+  pages folder or its library, they say that, and `wenlan doctor` names the
+  folder; a start that ends at once says why on a Mac and on Linux with no
+  systemd user session. When
   Wenlan goes away before it answers a save, the terminal says it may not have
   been done. A proxy set in the environment never hides a Wenlan that runs
   here. A command other tools have and
   Wenlan does not (`update`, `logs`, `save`) names the one that does it.
   `wenlan sources list` names the connected folders and what is wrong with one
   that cannot be read.
+  When the pages folder was moved or deleted, `wenlan pages` and `wenlan
+  doctor` say so, that Wenlan still has the pages, and how to get the files back.
   `wenlan status` and `wenlan doctor` say when the settings file is damaged,
   which file it is, and when search works by exact words only because its model
   is missing. Tests `connect_errors_are_one_plain_line_across_cli_commands`,
   `ux_cli_4_connect_failure_line_for_each_chain_send_builds`,
   `ux_cli_4_a_bare_or_only_named_transport_error_gets_the_generic_line`,
   `ux_cli_4_an_error_that_is_not_a_connect_failure_keeps_its_chain`,
-  `ux_cli_4_a_proxy_does_not_hide_a_wenlan_that_runs`,
   `ux_cli_4_only_the_daemons_own_failure_on_a_full_disk_is_about_the_disk`,
   `ux_cli_4_a_file_that_does_not_fit_names_the_full_disk`,
   `ux_cli_4_a_pages_folder_that_takes_no_file_is_noticed`,
@@ -6233,23 +6349,75 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_cli_4_a_wenlan_that_stops_midway_is_not_a_transport_error`,
   `ux_cli_4_a_command_wenlan_does_not_have_names_the_one_that_does_it`,
   `ux_cli_4_a_damaged_settings_file_is_named`,
+  `ux_cli_4_a_dash_captures_what_is_piped_in`,
+  `ux_cli_4_a_proxy_does_not_hide_a_wenlan_that_runs`,
   `ux_cli_4_status_says_when_search_has_no_model`,
   `ux_cli_4_connected_folders_are_listed_with_what_is_wrong`,
+  `ux_cli_4_a_pages_folder_that_is_gone_is_not_an_empty_library`,
   `ux_cli_4_another_program_on_the_port_is_named_and_a_capture_is_kept` and
   `ux_cli_4_a_refusal_from_another_program_is_not_called_wenlans`.
   原文：「要讓體驗簡潔易懂」（2026-11-16 08:23Z）。
-- **UX-CLI-5** `shipped` The repository is the Space. Inside a git
-  repository, `wenlan init` sets it up in one step: it makes a Space named
-  after the repository, ties the two, and connects the AI tools on this
-  computer. From then on the terminal and every AI tool started in that
-  folder use that Space without being told, and `wenlan status` shows which
-  Space the folder uses. `wenlan spaces` and `wenlan repo` keep working and
-  sit under `wenlan help all`. When it first ties a repository, `wenlan init`
-  asks once whether to open a pull request every day, and Enter means yes;
+- **UX-CLI-5** `shipped` The repository is the Space, and nobody has to set it
+  up. The first time something is saved from a git repository of yours, by an AI
+  tool started there or by `wenlan capture`, Wenlan makes a Space named after
+  the repository's folder and saves it there. The reply says so in one line,
+  with how many earlier saves came along and the command that takes the Space
+  back. Activity shows the same, with Undo for a week while the Space is there. From then on the terminal and every AI tool started in that folder use
+  that Space without being told, and `wenlan status` shows which Space the
+  folder uses.
+  A repository counts as yours when it has no `origin`, when one of its latest
+  5,000 commits carries your git email, or when GitHub lets you push to it.
+  In anyone else's, in your home folder and in a temporary folder no Space is
+  made and the save goes where it went before. Neither is one made when you
+  chose a default Space, named a Space, mapped the folder to one, removed the
+  one Wenlan made for this repository, or removed another Space of that name
+  whose saves still carry it. A preference or a fact about you belongs
+  to no project: it makes no Space and is not put in the folder's, so every
+  project finds it. A Space you renamed is still that repository's
+  for saves. Two repositories whose folders have the same name share one Space;
+  a folder mapping in `~/.wenlan/spaces.toml` keeps them apart.
+  Earlier saves in no Space come along when Wenlan knows their conversation ran
+  in the same repository. One that a page cites, one that waits for you, a
+  preference and a fact about you stay where they are. Removing the Space undoes
+  all of it: the saves stay, in no Space. Known limit: when two computers share
+  one library, a save the other computer made in that Space before it heard of
+  the removal or the new name brings the old Space back.
+  Nothing you saved before drops out of sight: when the folder picked the Space
+  and a search there finds fewer results than asked for, `recall` fills up with
+  what is saved in no Space, and says which those are. A full answer still gets
+  up to two preferences or facts about you, when they are among the best matches
+  of the whole library. Memories on hold that are in no Space are asked about
+  there too (`decide_held_memory`).
+  `wenlan init` stays for what needs a yes or a wish: it makes the Space at
+  once, also in a repository that is not yours, ties the two so that
+  `wenlan repo publish` can open pull requests, and connects the AI tools on
+  this computer. `wenlan spaces` and `wenlan repo` keep working and
+  sit under `wenlan help all`. The first `wenlan repo publish` asks
+  once whether to open a pull request every day, and Enter means yes;
   with nobody to ask, the daily run stays off and the command that turns it
-  on is named. It never ties a repository that is not yours without a yes;
+  on is named. Wenlan never ties a repository that is not yours without a yes;
   a repository GitHub lets you push to (your team's) counts as yours.
+  Tests `ux_cli_5_the_first_save_in_your_repository_makes_its_space`,
+  `ux_cli_5_a_removed_project_space_is_not_made_again`,
+  `ux_cli_5_a_renamed_project_space_still_takes_its_saves`,
+  `ux_cli_5_a_default_space_you_chose_keeps_your_saves`,
+  `ux_cli_5_earlier_saves_of_the_repository_come_along`,
+  `ux_cli_5_whose_repository_it_is`,
+  `ux_cli_5_a_first_save_from_an_ai_tool_makes_the_space_and_says_so`,
+  `ux_cli_5_a_preference_makes_no_space`,
+  `ux_cli_5_a_held_preference_is_offered_inside_a_project`,
+  `ux_cli_5_a_preference_stays_out_of_the_folders_space`,
+  "UX-CLI-5 says which Space a first save made, and undoes it"
+  (`ActivityFeed.test.tsx`),
+  `ux_cli_5_a_full_recall_still_finds_what_you_prefer`,
+  `ux_cli_5_a_repository_github_lets_you_push_to_is_yours`,
+  `ux_cli_5_a_mapped_folder_makes_no_space`,
+  `ux_cli_5_undo_through_the_daemon_gives_the_saves_back`,
+  `ux_cli_5_a_removed_project_space_leaves_its_page_files`,
+  `ux_cli_5_recall_fills_up_with_what_is_in_no_space` and
+  `ux_cli_5_a_first_capture_makes_the_space_and_says_so`.
   原文：「跟空間啥的一起思考呢？」（2026-11-16 08:15Z）；「對 還有意思是指 讓他們進到 repo 後就可以下指令不用 wenlan repo 動作」（2026-11-16 08:30Z）；「那這樣 wenlan space 還有存在必要？」「還是說要怎麼整合整併」（2026-11-16 08:33Z）；「繼續推進」（2026-11-16 08:35Z）；「感覺可以」（2026-11-16，答「讓 init 多問一句『要不要每天自動開 PR』，預設是要」）；「可」（2026-11-18 06:00Z，答「組織的 repo，init 不要再多一步確認」）。
+  Qi-Xuan, 2026-12-29 ("Agree all", on the journey list: "Set up once, never per project").
 - **UX-CLI-6** `shipped` One command sets Wenlan up. `wenlan setup` (and
   `npx wenlan setup`) writes the settings, connects every AI tool it finds on
   this computer without asking, asks once whether to bring a folder in (Enter
@@ -6263,23 +6431,26 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   before an update is restarted and says so; after `wenlan stop` it stays off
   and `wenlan open` is named. Test
   `ux_cli_6_setup_starts_wenlan_unless_it_was_turned_off`. It works the same
-  outside a repository; inside one
-  it names `wenlan init` and ties nothing. `--config-only` connects nothing
+  outside a repository and inside one, where it ties nothing and
+  asks for nothing: a project gets its Space at the first save (UX-CLI-5). `--config-only` connects nothing
   and asks nothing. Codex hooks are summarized by the hooks actually added,
   or as script updates when already installed; `--details` shows the full
   JSON. The hook question accepts `y` or `yes`. The usual setup text uses
   short lines that fit within 80 columns. Test
   `ux_cli_6_setup_hooks_summary_names_only_hooks_actually_added`.
   原文：「裝完的流程，是要那些需要人手動做，哪些是自動設好，要絲滑的體驗 dx ux」（2026-11-17 06:11Z）；「要的，另外想問如果不在 repo 內的情況，不知是否已考慮過」（2026-11-17 06:24Z）。
-- **UX-CLI-7** `shipped` In a repository Wenlan does not know, the terminal
+- **UX-CLI-7** `shipped` In a repository with no Space, the terminal
   asks only when the command cannot do its work without setup:
   `wenlan repo publish` asks a person once "Set it up now?" and, on a yes,
-  sets the repository up and goes on. A command that works anyway (`recall`,
-  `capture`, `rules`, …) says one line about `wenlan init` the first time in
-  that repository and never again. An AI tool or a script is never asked and
-  is not shown the line; a command that cannot go on fails and names
-  `wenlan init`.
+  sets the repository up and goes on. Nothing else mentions setting up, since a
+  repository of yours gets its Space by itself (UX-CLI-5). Only when
+  `wenlan capture` saves from a repository that does not look like yours does
+  one line say that the save went to no Space and that `wenlan init` makes one,
+  the first time in that repository and never again. An AI tool or a script is
+  never asked and is not shown the line; a command that cannot go on fails and
+  names `wenlan init`.
   原文：「怎樣更好的 DX UX」（2026-11-17 05:28Z）；「沒問題，那繼續」（2026-11-17 06:45Z）。
+  Qi-Xuan, 2026-12-29 ("Agree all", on the journey list: "Set up once, never per project").
 - **UX-CLI-8** `shipped` One `wenlan setup` run brings everything in. Once
   Wenlan answers, setup turns tool sync on, previews the person's AI-tool
   setup, brings it in and syncs once; running setup is the consent, so it asks
@@ -6405,7 +6576,10 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_cli_12_connect_from_an_ai_session_does_not_sync_and_says_who_can`,
   `ux_cli_12_ai_run_setup_names_rules_sync_for_a_newly_connected_tool` and
   `ux_cli_12_connect_keeps_the_adopt_note_when_nothing_was_brought_in`.
-- **UX-CLI-13** `shipped` `wenlan lint` on a new library is clean. With no
+- **UX-CLI-13** `shipped` `wenlan lint` says in plain words what each check
+  that needs a look is about, how many, and what to do next; the check's id
+  comes last, for an AI tool or a bug report, and what is fine is only counted.
+  Test `ux_cli_13_a_finding_says_what_it_looked_at_and_what_to_do`. On a new library it is clean. With no
   pages folder yet and no page in the library, the pages check is complete
   and empty and the command exits zero. A missing pages folder with pages in
   the library, or a pages folder the person chose themselves, still reports
@@ -6493,7 +6667,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `wenlan rules review` lists. A change that was already undone, changed again or
   is not found says so with the next step, and nothing is undone. One with only an
   archive and a put back after it says that. No AI tool (MCP)
-  has an undo tool. Receipts show a command only when it can reach the local
+  can undo; the person's own press on the card can (UX-CHAT-29). Receipts show a command only when it can reach the local
   daemon from that terminal, so an AI tool connected to another address on this
   computer shows none; remote daemons, team members and waiting items
   have no Undo line. Restoring a forgotten memory or archived page requires the
@@ -6597,6 +6771,12 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
 - **UX-ADD-5** `planned` The memories an imported chat adds are only the
   conclusions distilled from it, each pointing back to the lines it came from.
   原文：同 UX-ADD-4：「記憶只放提煉出的結論」（2026-11-08）
+- **UX-ADD-6** `shipped` Once the first chats of an export are in, the screen
+  says how many of them are ("120 of 400"). An import that waits behind
+  another one says only that it is importing.
+  Proposed by an agent (2026-12-29), not yet settled by the maintainer. Tests
+  `bulk_import_flushes_only_at_conversation_boundaries` and
+  `UX-ADD-6 says how many chats are in while an import runs`.
 
 ## Signing in to sync
 
@@ -6681,6 +6861,14 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   the same name both stay until one of them is changed, and a skill taken out on
   one computer stays on the others and comes back only when it changes there.
   原文：「Yes, but I mean, pages/skills/rules, if they sync the gdrive, how is it different than wenlan's account」（2026-12-27 16:44Z）；「We'll still need to handle the integration of accounts and metadata and logic beyond pages/memories/and all the data」（2026-12-27 16:59Z）
+- **UX-SIGN-17** `shipped` Nobody is asked to sign in before Wenlan's account
+  service is live. Until then the bottom row is Settings alone, Settings has
+  Sync, with the cloud folder, where Account will be, and the terminal and AI
+  tools name no way to sign in. Whoever is signed in on a computer already keeps
+  their row and their syncing. A library kept in a cloud folder takes along
+  what it did before, without rules and skills. All of it opens by itself once
+  the service is live.
+  原文：「If things like sign in to cross-device, then that's the bigger release. Later. For now, I think if the sign is ready, then we can publish the next big release. If not, we can have some smaller like fixed improvements on features」（2026-12-29 07:24Z）
 
 ## History
 
@@ -6740,6 +6928,53 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   Summary of the maintainer's 2026-12-09 ask (not his words): the same number
   everywhere on one screen.
 
+## About you
+
+One short page of facts about the person, `USER.md` (Qi-Xuan 2026-12-28: "the md
+focuses on AGENT rule, not about the HUMAN themselves"; "Let's go", 08:06Z, on the
+sketch /mnt/project-files/about-you/about-you-sketch.png). The rule text was
+written by AI.
+
+- **UX-YOU-1** `shipped` Every connected AI tool of the person's gets the page in
+  the one read that starts a chat (UX-HAND-14), marked as facts and not as
+  instructions, to use only when they help. The page is one Markdown file,
+  `USER.md`, in Wenlan's folder; an edit made to it in any editor stands. It has
+  two sections: who the person is, and what is on right now.
+  Tests `ux_you_1_facts_are_kept_in_user_md_with_plans_below` and
+  `ux_you_1_the_start_read_says_who_the_person_is_as_facts`.
+- **UX-YOU-2** `shipped` When the person says a lasting fact about themself, the
+  AI tool puts it on the page with their words behind it, and says so in one
+  line. A new fact takes the old one's place, a plan drops off after its last
+  day, and "undo" takes a change back without losing what came after it.
+  Tests `ux_you_2_a_new_fact_takes_the_old_ones_place_and_undo_puts_it_back` and
+  `ux_you_2_a_fact_said_in_a_chat_is_added_with_the_persons_words`.
+- **UX-YOU-3** `shipped` At night Wenlan adds what the person typed about
+  themself in chats that did not save it, and starts an empty page from what
+  they said before. Only their own typed lines count, never a guess. A line
+  taken off does not come back from an old chat, and an older chat does not
+  replace a newer line. A fact that a newer one replaced comes back only when
+  the person said later that it is true again. Health, money and family stay
+  out unless the person asks an AI tool to add them. The next AI tool tells the
+  person once, with undo.
+  Tests `ux_you_3_a_night_adds_only_what_the_person_typed_themself`,
+  `ux_you_3_a_line_taken_off_is_shown_as_never_again_and_refused` and
+  `ux_you_3_what_was_true_before_can_be_true_again`.
+- **UX-YOU-4** `shipped` "About you" is the first row under Pages. It looks and
+  types like a page and saves as the person types. What an AI tool or Wenlan
+  changed last stands under it with Undo. A line an AI tool adds while the
+  person types stays; a line both changed reads as the person typed it. What
+  could not be saved is kept and tried again, and the page says why. Closing or
+  hiding the tab saves the last words at once.
+  `wenlan about-you` shows and changes the same page in the terminal.
+  Test `ux_you_4_typing_while_a_tool_writes_loses_nothing`.
+- **UX-YOU-5** `shipped` The page is never shared. It is not in the library, so
+  a team Space, a shared page, search, export and library sync do not hold it.
+  A teammate, a teammate's AI tool, a web connection limited to one Space and
+  the search-only connection are refused, and a night reading that writes to a
+  Space other people see is not shown it.
+  Tests `ux_you_5_a_teams_reading_never_sees_the_page` and
+  `ux_you_5_nobody_elses_tool_reads_or_changes_the_page`.
+
 ## Working in the background
 
 - **UX-QUIET-1** `shipped` Wenlan does its own work only when the computer
@@ -6778,10 +7013,17 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   when the computer is warm, short of memory, or low on battery. What you just
   asked for (an import, "steep now", a search, a save from your AI tool) runs
   at once and skips 2, 3 and 5, but still stops when the computer is warm or
-  short of memory. Where a condition cannot be read (today: 2 and 4 on Windows
-  and Linux, 3 on Windows and Linux) the others still apply, and the gap is
-  named, never treated as fine.
-  原文：「我们当时加是因为了要就是确保说它不是用占用整个电脑的资源，让用户的就是整个电脑很烫，然后导致它的体验很糟」（2026-11-04）；選擇卡「写规格并补上缺口」（2026-11-04 18:02）；「如果它的电够的话，跑本地模型也没有问题啊」「读 AI 对话的那部分工作，你打字它也会跑，这很正常啊」（2026-11-04 19:50）；「能不能一些數字不要自己猜，看別人有沒有實測過的基準」（21:02）「那不能看其他開源項目怎麼決定？」（21:34）；選擇卡「拿掉,跟开源项目一样」（22:15）；「memory 要是太多会抢到其他原本正在做的事情…就会变得很卡」（22:16）
+  short of memory. Keeping your computers the same (the library, shared Spaces)
+  is not held back by heat or low memory: it copies changes, makes them
+  findable and runs no language model, and such a computer would otherwise fall
+  behind for hours without a word. There it goes easy: it takes the library's
+  new pages for 10 seconds at a time, so a large first copy arrives in turns,
+  Settings says Syncing until all are there, and memories that arrived become
+  findable by meaning once the computer has room.
+  Where a condition cannot be read (today: 2 and 4 on Windows and Linux, 3 on
+  Windows and Linux) the others still apply, and the gap is named, never treated
+  as fine.
+  原文：「我们当时加是因为了要就是确保说它不是用占用整个电脑的资源，让用户的就是整个电脑很烫，然后导致它的体验很糟」（2026-11-04）；選擇卡「写规格并补上缺口」（2026-11-04 18:02）；「如果它的电够的话，跑本地模型也没有问题啊」「读 AI 对话的那部分工作，你打字它也会跑，这很正常啊」（2026-11-04 19:50）；「能不能一些數字不要自己猜，看別人有沒有實測過的基準」（21:02）「那不能看其他開源項目怎麼決定？」（21:34）；選擇卡「拿掉,跟开源项目一样」（22:15）；「memory 要是太多会抢到其他原本正在做的事情…就会变得很卡」（22:16）；選擇卡「Yes, keep syncing」（2026-12-29 06:56Z，問的是電腦熱或記憶體不足時要不要繼續同步）
 - **UX-QUIET-2** `shipped` An item an AI tool is working on is not listed as
   set aside, so nothing is counted twice. The menu bar panel is titled Wenlan,
   so its main button says only "Open".

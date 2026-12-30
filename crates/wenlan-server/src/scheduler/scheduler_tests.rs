@@ -1215,6 +1215,21 @@ fn directory_sync_scope_allows_first_sync_only_past_cpu_load_but_not_other_guard
 }
 
 #[test]
+fn ux_quiet_1_a_warm_or_full_computer_still_keeps_the_library_the_same() {
+    let just_now = Some(Duration::from_secs(2));
+    assert!(sharing_pass_due(false, None));
+    assert!(sharing_pass_due(false, Some(POLL_INTERVAL)));
+    assert!(
+        !sharing_pass_due(false, just_now),
+        "the quick polls of an import do not each read the whole library"
+    );
+    assert!(
+        sharing_pass_due(true, just_now),
+        "with room nothing changed"
+    );
+}
+
+#[test]
 fn resource_admission_requires_two_idle_samples_and_resets_on_pressure() {
     let policy = ResourcePolicy::conservative();
     let idle = ResourceSnapshot {

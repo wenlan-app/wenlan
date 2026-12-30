@@ -32,7 +32,7 @@ impl OddPagesResponse {
             return String::new();
         }
         let mut text = format!(
-            "Pages to look at ({} of {} written by AI; nothing was changed):\n",
+            "\nPages to look at ({} of {} written by AI; nothing was changed):\n",
             self.pages.len(),
             self.checked
         );
@@ -85,7 +85,7 @@ mod tests {
             }],
         }
         .render_text();
-        assert!(text.starts_with("Pages to look at (1 of 3 written by AI"));
+        assert!(text.starts_with("\nPages to look at (1 of 3 written by AI"));
         assert!(
             text.contains("  the title says nothing (1):\n    - Overview; also it is cut off\n")
         );
