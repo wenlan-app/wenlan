@@ -16,6 +16,8 @@ assert SPEC and SPEC.loader
 SYNC = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = SYNC
 SPEC.loader.exec_module(SYNC)
+sys.path.insert(0, str(SCRIPT.parent))
+from release_lines import LINES, pr_branch  # noqa: E402
 
 REPOSITORY = "wenlan-app/wenlan"
 HEAD_SHA = "a" * 40
@@ -152,6 +154,45 @@ class SyncReleasePrTests(unittest.TestCase):
             ),
         )
         self.assertNotIn("--force", runner.commands[-1])
+
+    def test_the_release_line_uses_only_its_own_branches(self) -> None:
+        branch = "release-please--branches--release"
+        head = {"ref": branch, "sha": HEAD_SHA, "repo": {"full_name": REPOSITORY, "fork": False}}
+        base = {"ref": "release", "repo": {"full_name": REPOSITORY}}
+        api = FakeApi([release_pr(head=head, base=base)])
+        self.assertEqual(SYNC.resolve_release_pr(api, REPOSITORY, "release").number, 430)
+        self.assertEqual(api.calls[0][1]["base"], "release")
+        self.assertEqual(api.calls[0][1]["head"], f"wenlan-app:{branch}")
+        for mixed in ({}, {"head": head}, {"base": base}):
+            with self.subTest(mixed=mixed), self.assertRaisesRegex(SYNC.SyncError, "identity"):
+                SYNC.resolve_release_pr(FakeApi([release_pr(**mixed)]), REPOSITORY, "release")
+
+        runner = FakeRunner()
+        SYNC.synchronize_release_branch(
+            HEAD_SHA, Path("/trusted/bump-version.sh"), "release", run_command=runner
+        )
+        self.assertIn(("git", "fetch", "--no-tags", "origin", "release"), runner.commands)
+        self.assertIn(("git", "merge", "--no-edit", "origin/release"), runner.commands)
+        self.assertIn(
+            ("git", "ls-remote", "--exit-code", "origin", f"refs/heads/{branch}"), runner.commands
+        )
+        self.assertEqual(
+            runner.commands[-1], ("git", "push", "origin", f"HEAD:refs/heads/{branch}")
+        )
+
+    def test_no_other_branch_makes_a_release(self) -> None:
+        with self.assertRaisesRegex(SYNC.SyncError, "no release is made"):
+            SYNC.resolve_release_pr(FakeApi([]), REPOSITORY, "topic")
+        runner = FakeRunner()
+        with self.assertRaisesRegex(SYNC.SyncError, "no release is made"):
+            SYNC.synchronize_release_branch(
+                HEAD_SHA, Path("/trusted/bump-version.sh"), "topic", run_command=runner
+            )
+        self.assertEqual(runner.commands, [])
+
+    def test_the_lines_match_the_shared_list(self) -> None:
+        self.assertEqual(SYNC.LINES, LINES)
+        self.assertEqual([SYNC.release_branch(line) for line in LINES], [pr_branch(line) for line in LINES])
 
     def test_branch_move_is_rejected_before_nonforce_push(self) -> None:
         runner = FakeRunner(remote_sha="b" * 40)
