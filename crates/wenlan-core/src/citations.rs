@@ -1022,38 +1022,65 @@ fn bounded_support(claim: &str, sources: &[&NumberedSource], chunks: &MemoryChun
     ))
 }
 
-/// Normalize raw LLM marker output: `[ 1 ]` -> `[1]`, `[1,3]` -> `[1][3]`.
-pub(crate) fn normalize_markers(body: &str) -> String {
-    let normalized = RE_SPACED_MARKER.replace_all(body, "[$1]");
+/// The stretches of `body` that are code. Brackets there are part of the code:
+/// `ports = [80, 443]` is no list of sources.
+fn code_ranges(body: &str) -> Vec<std::ops::Range<usize>> {
+    use pulldown_cmark::{Event, Options, Parser, Tag};
+    Parser::new_ext(body, Options::ENABLE_TABLES)
+        .into_offset_iter()
+        .filter_map(|(event, range)| {
+            matches!(event, Event::Code(_) | Event::Start(Tag::CodeBlock(_))).then_some(range)
+        })
+        .collect()
+}
 
-    RE_COMMA_MARKER
-        .replace_all(&normalized, |caps: &regex::Captures| {
-            caps[1]
-                .split(',')
-                .map(|n| format!("[{}]", n.trim()))
-                .collect::<String>()
+/// `body` with each match of `marker` outside code replaced.
+fn replace_outside_code(
+    body: &str,
+    marker: &Regex,
+    mut replace: impl FnMut(&regex::Captures) -> String,
+) -> String {
+    if !marker.is_match(body) {
+        return body.to_string();
+    }
+    let code = code_ranges(body);
+    marker
+        .replace_all(body, |caps: &regex::Captures| {
+            let at = caps.get(0).expect("group 0 always present");
+            if code.iter().any(|range| range.contains(&at.start())) {
+                at.as_str().to_string()
+            } else {
+                replace(caps)
+            }
         })
         .into_owned()
 }
 
-/// Strip out-of-range markers (index 0 or > sources.len()), counting each
-/// removal into `stripped`. Returns the cleaned body.
+/// Normalize raw LLM marker output: `[ 1 ]` -> `[1]`, `[1,3]` -> `[1][3]`.
+/// Code stays as it is.
+pub(crate) fn normalize_markers(body: &str) -> String {
+    let normalized =
+        replace_outside_code(body, &RE_SPACED_MARKER, |caps| format!("[{}]", &caps[1]));
+    replace_outside_code(&normalized, &RE_COMMA_MARKER, |caps| {
+        caps[1]
+            .split(',')
+            .map(|n| format!("[{}]", n.trim()))
+            .collect()
+    })
+}
+
+/// Strip out-of-range markers (index 0 or > sources.len()) outside code,
+/// counting each removal into `stripped`. Returns the cleaned body.
 fn strip_out_of_range(body: &str, num_sources: usize, stripped: &mut usize) -> String {
-    let mut out = String::with_capacity(body.len());
-    let mut last_end = 0;
-    for cap in RE_MARKER.captures_iter(body) {
-        let m = cap.get(0).expect("group 0 always present");
-        let n: usize = cap[1].parse().unwrap_or(0);
-        out.push_str(&body[last_end..m.start()]);
+    replace_outside_code(body, &RE_MARKER, |caps| {
+        let n: usize = caps[1].parse().unwrap_or(0);
         if n >= 1 && n <= num_sources {
-            out.push_str(m.as_str());
+            caps[0].to_string()
         } else {
             *stripped += 1;
+            String::new()
         }
-        last_end = m.end();
-    }
-    out.push_str(&body[last_end..]);
-    out
+    })
 }
 
 /// Normalize markers, strip out-of-range ones, then score every remaining
@@ -1138,7 +1165,7 @@ fn process_with_chunks(
         let sentence = bare_body[span_start..span_end].trim();
         let claim_sources = group
             .iter()
-            .filter_map(|&(n, _)| sources.get((n - 1) as usize))
+            .filter_map(|&(n, _)| sources.get((n as usize).checked_sub(1)?))
             .collect::<Vec<_>>();
         // Tier 1: the marker's own sentence. Tier 2 (fallback): the
         // enclosing paragraph — see the para_spans comment above.
@@ -1162,7 +1189,8 @@ fn process_with_chunks(
 
         for &(n, _) in &group {
             occurrence += 1;
-            if let Some(src) = sources.get((n - 1) as usize) {
+            // None for a number in code that is no source.
+            if let Some(src) = (n as usize).checked_sub(1).and_then(|at| sources.get(at)) {
                 // Audit score at the scope that decided the status, and this
                 // source's own verdict: the group's verdict is not copied
                 // onto a source that does not support the claim.
@@ -3360,6 +3388,27 @@ mod tests {
         assert!(out.contains("[1]"));
         assert_eq!(cites.len(), 1);
         assert_eq!(stats.stripped, 1);
+    }
+
+    #[test]
+    fn ux_who_8_numbers_in_code_are_not_source_numbers() {
+        let body = "Ports are open.[1, 2] See `args[0]` and `[3, 4]`.\n\n\
+                    ```toml\nports = [80, 443]  # nginx\nfirst = args[ 0 ]\nlast = args[7]\n```\n\n\
+                    Gone.[9]";
+        let sources = [1, 2].map(|index| NumberedSource {
+            index,
+            source_kind: "memory".into(),
+            locator: format!("mem_{index}"),
+            text: "Ports are open.".into(),
+        });
+        let (clean, cites, stats) = process_citation_output(body, &sources);
+        let kept = body
+            .replace("[1, 2]", "[1][2]")
+            .replace("Gone.[9]", "Gone.");
+        assert_eq!(clean, kept);
+        assert_eq!(stats.stripped, 1);
+        let cites: Vec<_> = cites.iter().map(|c| (c.occurrence, c.marker)).collect();
+        assert_eq!(cites, [(1, 1), (2, 2)]);
     }
 
     #[test]
