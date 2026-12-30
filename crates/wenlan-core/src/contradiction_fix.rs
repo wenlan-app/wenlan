@@ -630,7 +630,28 @@ async fn stays_as_it_is(
 
 /// `all_changes` settles the page whatever way its sources changed; `asked`
 /// is the person's own press ([`crate::page_waits`]).
-async fn settle(
+#[inline(never)]
+fn settle<'a>(
+    db: &'a MemoryDB,
+    page_id: &'a str,
+    also: &'a [SettledPoint],
+    model: &'a dyn LlmProvider,
+    knowledge_path: Option<&'a std::path::Path>,
+    all_changes: bool,
+    asked: bool,
+) -> futures::future::BoxFuture<'a, Result<Option<FixReport>, WenlanError>> {
+    Box::pin(settle_now(
+        db,
+        page_id,
+        also,
+        model,
+        knowledge_path,
+        all_changes,
+        asked,
+    ))
+}
+
+async fn settle_now(
     db: &MemoryDB,
     page_id: &str,
     also: &[SettledPoint],
@@ -2164,7 +2185,31 @@ pub async fn fix_page(
 
 /// [`fix_page`], going on from where an earlier check of this page stopped. It
 /// writes nothing once an AI tool claimed the page more than `claims` times.
-async fn check_page(
+///
+/// Boxed here and not by its callers: a debug build keeps room for the whole
+/// future on the stack of whoever makes it, all through the check.
+#[inline(never)]
+fn check_page<'a>(
+    db: &'a MemoryDB,
+    page: &'a Page,
+    points: &'a [SettledPoint],
+    so_far: Option<SoFar>,
+    model: &'a dyn LlmProvider,
+    knowledge_path: Option<&'a std::path::Path>,
+    claims: u64,
+) -> futures::future::BoxFuture<'a, Result<FixReport, WenlanError>> {
+    Box::pin(check_page_now(
+        db,
+        page,
+        points,
+        so_far,
+        model,
+        knowledge_path,
+        claims,
+    ))
+}
+
+async fn check_page_now(
     db: &MemoryDB,
     page: &Page,
     points: &[SettledPoint],
@@ -2956,7 +3001,28 @@ enum InPlace {
 /// any other refresh. With `said`, what the person typed, it is recorded as
 /// asked by them, which is what may change a sentence of theirs (UX-WHO-2). The
 /// new point's memory joins the note's sources.
-async fn change_in_place(
+#[inline(never)]
+fn change_in_place<'a>(
+    db: &'a MemoryDB,
+    page: &'a Page,
+    expected_version: i64,
+    texts: &'a [(String, String)],
+    memory_id: &'a str,
+    said: Option<&'a str>,
+    knowledge_path: Option<&'a std::path::Path>,
+) -> futures::future::BoxFuture<'a, Result<InPlace, String>> {
+    Box::pin(change_in_place_now(
+        db,
+        page,
+        expected_version,
+        texts,
+        memory_id,
+        said,
+        knowledge_path,
+    ))
+}
+
+async fn change_in_place_now(
     db: &MemoryDB,
     page: &Page,
     expected_version: i64,

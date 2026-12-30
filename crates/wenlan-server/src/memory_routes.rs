@@ -912,10 +912,10 @@ async fn handle_store_memory_inner(
     // The same text again, now naming what it replaces: the saved copy takes
     // that one's place instead of being stored twice.
     if let (Some(saved), Some(target)) = (&already_saved, req.supersedes.as_deref()) {
-        let first = !db
+        let first = db
             .get_memory_detail(saved)
             .await?
-            .is_some_and(|saved| saved.supersedes.is_some());
+            .is_none_or(|saved| saved.supersedes.is_none());
         if !first && moved_from.is_some() {
             return Err(ServerError::ValidationError(
                 wenlan_types::save_refusal::CANNOT_REPLACE.into(),
