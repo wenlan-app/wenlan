@@ -2012,7 +2012,7 @@ pub(super) fn only_the_person(client: &WenlanClient, what: &str, command: &str) 
     require_the_person_at_a_terminal(
         std::io::stdin().is_terminal(),
         std::io::stdout().is_terminal(),
-        client.runs_for_an_ai_tool(),
+        !client.is_the_persons_command(),
         what,
         command,
     )
@@ -2028,7 +2028,8 @@ fn require_the_person_at_a_terminal(
     if runs_for_an_ai_tool {
         bail!(
             "only the person can {what}, and this command is running as an AI tool. Ask them to \
-             run `{command}` in their own terminal"
+             run `{command}` in their own terminal.{}",
+            opened_by_an_ai_tool()
         );
     }
     if !stdin_is_terminal || !stdout_is_terminal {

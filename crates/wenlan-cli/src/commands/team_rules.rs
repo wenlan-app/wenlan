@@ -23,6 +23,7 @@ use wenlan_types::team::{
 };
 
 use crate::client::WenlanClient;
+use crate::commands::page_tools::opened_by_an_ai_tool;
 use crate::commands::skills::{one_line, person_says_yes, NEEDS_A_TERMINAL};
 use crate::output::{print_json, ResolvedFormat};
 
@@ -195,6 +196,16 @@ impl TeamRulesCmd {
         matches!(self, Self::Offer { .. })
     }
 
+    /// Reading and an offer: what a command an AI tool runs may do, though
+    /// it gave no name.
+    pub fn changes_nothing_yet(&self) -> bool {
+        self.open_to_ai_tools()
+            || matches!(
+                self,
+                Self::Shared | Self::Received | Self::Proposals { command: None }
+            )
+    }
+
     /// Preflight before the CLI contacts the daemon.
     pub fn require_person(&self, is_ai_caller: bool) -> Result<()> {
         if self.open_to_ai_tools() {
@@ -202,10 +213,16 @@ impl TeamRulesCmd {
         }
         let locks = matches!(self, Self::Lock { .. } | Self::Unlock { .. });
         // An AI tool is told what the person runs, never to run it itself.
-        ensure!(!(locks && is_ai_caller), "{}", team_lock::ONLY_THE_PERSON);
+        ensure!(
+            !(locks && is_ai_caller),
+            "{}{}",
+            team_lock::ONLY_THE_PERSON,
+            opened_by_an_ai_tool()
+        );
         ensure!(
             !is_ai_caller,
-            "Only you can review the team's Rules. Run this from your own terminal outside an AI session."
+            "Only you can review the team's Rules. Run this from your own terminal outside an AI session.{}",
+            opened_by_an_ai_tool()
         );
         ensure!(
             !matches!(

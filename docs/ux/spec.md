@@ -4259,7 +4259,11 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   agent or Gemini CLI opens a terminal of its own. Saving, sharing, accepting
   or no longer sharing a skill, changing or restoring personal rules or the tool setup
   (UX-CLI-11), reviewing a repository's rule change and going back to a
-  backup stop there too. Reading what waits, a preview and `--confirm <plan id>`
+  backup stop there too. So do starting, joining, leaving or changing a team,
+  what it is given and its rules, and signing in to or out of GitHub or a Wenlan
+  account (`ux_skill_13_a_terminal_an_ai_tool_opened_changes_no_team_or_sign_in`).
+  An offer to a team goes out from there as the AI tool's, never as the person's
+  (`ux_skill_share_4_an_offer_from_an_ai_tools_shell_is_the_ai_tools`). Reading what waits, a preview and `--confirm <plan id>`
   after the person's yes stay open to it. `wenlan rules add`
   and `rules remove` follow UX-CLI-1. Tests
   `ux_skill_13_a_terminal_an_ai_tool_opened_answers_no_rule_or_skill` and
