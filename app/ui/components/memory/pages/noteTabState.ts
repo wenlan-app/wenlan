@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { View } from "../navigation/viewState";
 export type NoteView = Extract<View, { kind: "page" | "page-draft" }>;
-/** A skill or a Rules tile opened as a tab: not a page, so it has no editor, no save and no second group. */
-export type TileView = Extract<View, { kind: "skill-tile" | "rule-tile" }>;
+/** A skill, a Rules tile or About you opened as a tab: not a page, so it has no editor, no save and no second group. */
+export type TileView = Extract<View, { kind: "skill-tile" | "rule-tile" | "about-you" }>;
 /** What a tab can hold: a page or draft, or a skill or Rules tile. */
 export type TabView = NoteView | TileView;
 /** `preview`: opened by a single click; the next such click replaces it until it is edited, double-clicked or kept some other way. */
 export type NoteTab<V extends TabView = TabView> = { readonly key: string; readonly view: V; readonly title: string; readonly preview?: boolean };
 /** A tab of a page or draft: the only kind the second group can hold. */
 export type PageTab = NoteTab<NoteView>;
-export function isTileView(view: View): view is TileView { return view.kind === "skill-tile" || view.kind === "rule-tile"; }
+export function isTileView(view: View): view is TileView { return view.kind === "skill-tile" || view.kind === "rule-tile" || view.kind === "about-you"; }
 /** Any view a tab can show. */
 export function isTabView(view: View): view is TabView { return isNoteView(view) || isTileView(view); }
-export function tileTabKey(view: TileView): string { return view.kind === "skill-tile" ? `skill:${view.name}` : `rule:${view.key}`; }
+export function tileTabKey(view: TileView): string { return view.kind === "about-you" ? "about-you" : view.kind === "skill-tile" ? `skill:${view.name}` : `rule:${view.key}`; }
 export function tileTitle(view: TileView): string { return view.kind === "skill-tile" ? view.name : view.title; }
 export function isNoteView(view: View): view is NoteView { return view.kind === "page" || view.kind === "page-draft"; }
 export function noteId(view: TabView): string | undefined { return view.kind === "page" ? view.pageId : view.kind === "page-draft" ? view.draftId : undefined; }

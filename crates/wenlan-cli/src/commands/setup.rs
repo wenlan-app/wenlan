@@ -178,8 +178,11 @@ pub async fn run_setup(client: &WenlanClient, args: SetupArgs) -> anyhow::Result
     if let Some(note) = super::home_bin::refresh_for_setup() {
         println!("{note}");
     }
+    // The installer runs the settings on their own and quietly; what it uses is
+    // said once, at the end of whichever run the person sees.
+    let settings_only = args.config_only && !args.quiet;
     if args.basic {
-        configure_basic_memory().await?;
+        configure_basic_memory(args.quiet).await?;
     } else if let Some(model_id) = args.model.as_deref() {
         install_model(model_id, args.yes).await?;
         mark_setup_completed()?;
@@ -193,24 +196,25 @@ pub async fn run_setup(client: &WenlanClient, args: SetupArgs) -> anyhow::Result
     } else {
         interactive_setup().await?;
     }
-    print_browser_address();
     if !args.config_only {
         finish(client, &args).await?;
+    } else if settings_only {
+        print_kept_settings();
     }
     Ok(())
 }
 
 /// What follows the settings, so that one `wenlan setup` leaves nothing to do
-/// by hand but restarting the AI tools: connect every AI tool found on this
-/// computer, offer Codex's user hooks and one folder, and say what to try. The
-/// installer (`npx wenlan setup`) runs this as its own step, after Wenlan has started,
+/// by hand but restarting the AI tools: the questions first (one folder, and
+/// Codex's hooks), then the work, then what the person got. The installer
+/// (`npx wenlan setup`) runs this as its own step, after Wenlan has started,
 /// because bringing a folder in needs it running. Wenlan is started here when it is
 /// not, and restarted when it still runs the version from before an update.
 async fn finish(client: &WenlanClient, args: &SetupArgs) -> anyhow::Result<()> {
     use super::service::AfterSetup;
+    use super::setup_report::ToolContents;
     match super::service::ready_after_setup(client.base_url()).await {
-        AfterSetup::Running | AfterSetup::NotRunning(None) => {}
-        AfterSetup::Started => println!("Wenlan is running."),
+        AfterSetup::Running | AfterSetup::Started | AfterSetup::NotRunning(None) => {}
         AfterSetup::Updated => println!("Updated: Wenlan now runs {}.", env!("CARGO_PKG_VERSION")),
         AfterSetup::StillOlder(version) => println!(
             "Wenlan still runs {version}, not {}. `wenlan doctor` shows where it comes from.",
@@ -218,7 +222,19 @@ async fn finish(client: &WenlanClient, args: &SetupArgs) -> anyhow::Result<()> {
         ),
         AfterSetup::NotRunning(Some(why)) => println!("{why}"),
     }
-    println!();
+    let terminal = io::stdin().is_terminal() && io::stdout().is_terminal();
+    let running = client.health().await.is_ok();
+    // Setup is also how Wenlan is updated: whoever connected a folder is not
+    // asked for one again.
+    let has_folder = running && client.list_sources().await.is_ok_and(|all| !all.is_empty());
+    let folder = if running && !has_folder && terminal {
+        ask_folder()?
+    } else {
+        None
+    };
+
+    let home = wenlan_core::rulesync_personal::system_home().ok();
+    let before = home.as_deref().map(ToolContents::read);
     let tools = super::init::connect_tools(
         client,
         super::init::Connect::All,
@@ -227,62 +243,107 @@ async fn finish(client: &WenlanClient, args: &SetupArgs) -> anyhow::Result<()> {
         args.explicit_session.as_deref(),
     )
     .await?;
-    tools.print();
-    if tools.new > 0 {
-        println!("Restart them to pick Wenlan up. `wenlan connect --help` lists more tools.");
-    }
-    if tools.has_codex() {
-        offer_codex_hooks(args.yes, args.details)?;
-    }
-
-    let running = client.health().await.is_ok();
+    let hooks = if tools.has_codex() {
+        offer_codex_hooks(args.yes, args.details, terminal).unwrap_or_else(|error| {
+            println!("Codex hooks were left as they are: {error:#}");
+            CodexHooks::Unchanged
+        })
+    } else {
+        CodexHooks::Unchanged
+    };
+    let (mut adoption, mut share) = Default::default();
     if running {
-        let adopted = super::rulesync::adopt_during_setup(args.format).await;
+        adoption = super::rulesync::adopt_during_setup(args.format).await;
         if should_offer_setup_share(
-            adopted,
+            adoption.adopted,
             args.person,
             io::stdin().is_terminal(),
             io::stdout().is_terminal(),
         ) {
-            super::rulesync::share_during_setup(args.details, &args.keep_rule).await;
+            share = super::rulesync::share_during_setup(args.details, &args.keep_rule).await;
         }
-    }
-    // Setup is also how Wenlan is updated: whoever connected a folder is not
-    // asked for one again.
-    let has_folder = running && client.list_sources().await.is_ok_and(|all| !all.is_empty());
-    let asked =
-        running && !has_folder && std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
-    if asked {
-        if let Some(folder) = ask_folder()? {
-            let added = super::ingest::run(
-                client,
-                crate::output::ResolvedFormat::Table,
-                false,
-                folder,
-                super::ingest::SourceKind::Directory,
-            )
-            .await;
-            if let Err(error) = added {
-                eprintln!(
-                    "wenlan: the folder was not brought in: {}",
-                    crate::client::recovery::display_error(&error)
-                );
-            }
-        }
-    } else if !has_folder {
-        println!("`wenlan sources add <folder>` brings a folder of notes or docs in.");
     }
 
-    if let Some(tool) = tools.first_label() {
-        println!("Try it: open a new session in {tool}.");
-        println!("Say \"remember this in Wenlan: …\" or ask \"what does Wenlan know?\"");
+    if terminal {
+        println!();
     }
-    let in_repository = std::env::current_dir()
-        .is_ok_and(|cwd| wenlan_core::repo_wiki::repository_top_level(&cwd).is_ok());
-    if in_repository {
-        println!("This folder is a git repository. `wenlan init` gives it its own Space.");
+    tools.print();
+    let mut got = String::new();
+    if let (Some(home), Some(before)) = (home.as_deref(), &before) {
+        let received = before.received(&ToolContents::read(home), &share.tools);
+        for line in &received {
+            got.push_str(line);
+            got.push('\n');
+        }
+        let kept: Vec<_> = [(adoption.rules, "rule"), (adoption.skills, "skill")]
+            .into_iter()
+            .filter(|(count, _)| *count > 0)
+            .map(|(count, word)| super::rulesync::plural(count, word))
+            .collect();
+        if received.is_empty() && !kept.is_empty() {
+            got.push_str(&format!(
+                "Wenlan keeps your {}. An AI tool you add later gets them.\n",
+                super::setup_report::listed(&kept)
+            ));
+        }
     }
+    if adoption.left_alone > 0 {
+        let one = adoption.left_alone == 1;
+        got.push_str(&format!(
+            "{} {} left as {}.\n",
+            super::rulesync::plural(adoption.left_alone, "item"),
+            if one { "was" } else { "were" },
+            if one { "it was" } else { "they were" }
+        ));
+    }
+    got.push_str(share.notes.trim_start());
+    if adoption.changed || share.changed {
+        got.push_str("Undo: wenlan rules restore\n");
+    }
+    print!("{}", super::rulesync::wrap_setup_text(&got).unwrap_or(got));
+    print_kept_settings();
+    if let Some(folder) = folder {
+        if let Err(error) = super::ingest::bring_in_during_setup(client, folder).await {
+            eprintln!(
+                "wenlan: the folder was not brought in: {}",
+                crate::client::recovery::display_error(&error)
+            );
+        }
+    } else if !has_folder && !terminal {
+        println!("`wenlan sources add <folder>` brings a folder of notes or docs in.");
+    }
+    if let Some(line) = last_step(&tools.new_labels(), hooks) {
+        if terminal {
+            println!();
+        }
+        println!("{line}");
+    }
+    println!("See it: wenlan open");
     Ok(())
+}
+
+/// The one thing left by hand.
+fn last_step(new: &[&str], hooks: CodexHooks) -> Option<String> {
+    let restart = match new {
+        [] => None,
+        [one] => Some(format!("Restart {one} to finish.")),
+        [_, _] => Some("Restart both to finish.".to_string()),
+        _ => Some("Restart them to finish.".to_string()),
+    };
+    let hooks = match hooks {
+        CodexHooks::Added => Some("In Codex, type /hooks once and trust Wenlan."),
+        CodexHooks::Declined => {
+            Some("Codex has no Wenlan hooks. `wenlan setup --finish --yes` adds them.")
+        }
+        CodexHooks::Outdated => Some(
+            "Wenlan's hooks in Codex are outdated. `wenlan setup --finish --yes` updates them.",
+        ),
+        CodexHooks::Unchanged => None,
+    };
+    match (restart, hooks) {
+        (Some(restart), Some(hooks)) => Some(format!("{restart} {hooks}")),
+        (restart, hooks) => restart.or(hooks.map(str::to_string)),
+    }
 }
 
 fn should_offer_setup_share(
@@ -294,40 +355,51 @@ fn should_offer_setup_share(
     adopted && person && stdin_tty && stdout_tty
 }
 
-fn offer_codex_hooks(yes: bool, details: bool) -> anyhow::Result<()> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CodexHooks {
+    Added,
+    Declined,
+    /// There, from an earlier version, and an update was declined.
+    Outdated,
+    /// They were there, or Codex has no settings folder.
+    Unchanged,
+}
+
+fn offer_codex_hooks(yes: bool, details: bool, terminal: bool) -> anyhow::Result<CodexHooks> {
     let Some(codex_home) = super::init::codex_home(dirs::home_dir().as_deref()) else {
-        return Ok(());
+        return Ok(CodexHooks::Unchanged);
     };
     let plan = super::codex_hooks::plan(&codex_home)?;
     if !plan.needs_install {
-        println!("Wenlan's Codex hooks are already configured.");
-        return Ok(());
+        return Ok(CodexHooks::Unchanged);
     }
-
-    println!();
-    println!("{}", codex_hooks_summary(&plan));
     if details {
+        println!("{}", codex_hooks_summary(&plan));
         println!("Codex hook preview — exact contents:");
         print!("{}", plan.merged_json);
     }
-    let interactive = io::stdin().is_terminal() && io::stdout().is_terminal();
-    let approved = yes
-        || (interactive
-            && matches!(
-                prompt_line("Add these Wenlan hooks to Codex? [y/N]: ")?
-                    .trim()
-                    .to_ascii_lowercase()
-                    .as_str(),
-                "y" | "yes"
-            ));
-    if super::codex_hooks::apply_if_approved(&plan, approved)? {
-        println!("Added Wenlan's Codex hooks.");
-        println!("Codex runs them once you trust each one: type /hooks in Codex to review them.");
+    let question = if plan.added_events.is_empty() {
+        "Update Wenlan's hooks in Codex? [Y/n]: "
     } else {
-        println!("Codex hooks were not changed.");
-        println!("Run `wenlan setup --finish --yes` to add them.");
-    }
-    Ok(())
+        "Add Wenlan's hooks to Codex? [Y/n]: "
+    };
+    let approved = yes || (terminal && enter_means_yes(&prompt_line(question)?));
+    Ok(if super::codex_hooks::apply_if_approved(&plan, approved)? {
+        CodexHooks::Added
+    } else if plan.added_events.is_empty() {
+        CodexHooks::Outdated
+    } else {
+        CodexHooks::Declined
+    })
+}
+
+/// Enter, `y` or `yes`. A closed input is no answer, so it is a no.
+fn enter_means_yes(answer: &str) -> bool {
+    answer.ends_with('\n')
+        && matches!(
+            answer.trim().to_ascii_lowercase().as_str(),
+            "" | "y" | "yes"
+        )
 }
 
 fn codex_hooks_summary(plan: &super::codex_hooks::HookPlan) -> String {
@@ -367,14 +439,6 @@ fn folder_answer(answer: &str, home: Option<&std::path::Path>) -> Option<std::pa
         (_, Some(rest), Some(home)) => home.join(rest),
         _ => std::path::PathBuf::from(typed),
     })
-}
-
-fn print_browser_address() {
-    println!(
-        "Open Wenlan in your browser: {}",
-        wenlan_core::browser_open::browser_url(&origin_host_from_env(), None)
-    );
-    println!("Or run `wenlan open`.");
 }
 
 pub async fn run_model(command: ModelCommand) -> anyhow::Result<()> {
@@ -552,6 +616,12 @@ fn print_data_root() {
     }
     let pages = config::load_config().knowledge_path_or_default();
     println!("Pages folder: {}", pages.display());
+    if matches!(pages.try_exists(), Ok(false)) {
+        println!(
+            "  Not there. A new library has none yet. If it was moved or deleted, Wenlan still has \
+             your pages: put it back, or run `wenlan restart` and Wenlan writes the files again."
+        );
+    }
     if wenlan_core::pages_folder::refuses_new_files(&pages) {
         println!(
             "  This terminal may not write there. If Wenlan cannot either, pages are not \
@@ -634,7 +704,7 @@ async fn interactive_setup() -> anyhow::Result<()> {
 
     let choice = prompt_line("Choose 1, 2, or 3 [1]: ")?;
     match choice.trim() {
-        "" | "1" => configure_basic_memory().await,
+        "" | "1" => configure_basic_memory(false).await,
         "2" => {
             let default = on_device_models::get_default_model();
             print_model_list();
@@ -859,32 +929,36 @@ async fn ensure_daemon_does_not_refuse() -> anyhow::Result<()> {
 /// Setup runs again on a computer that already has Wenlan (an upgrade, a
 /// repair, a stopped daemon), so it only marks setup as done. A saved key,
 /// model or Steep choice goes only through the command that names it.
-async fn configure_basic_memory() -> anyhow::Result<()> {
+async fn configure_basic_memory(quiet: bool) -> anyhow::Result<()> {
     ensure_daemon_does_not_refuse().await?;
-    let cfg = config::update_config(|cfg| {
-        cfg.setup_completed = true;
-        Ok(cfg.clone())
-    })?;
-    println!("Wenlan is set up for local memory.");
-    println!("Storage, search, recall, and MCP memory work without a local model or API key.");
-    let saved = |value: &Option<String>| value.as_deref().is_some_and(|v| !v.trim().is_empty());
-    if saved(&cfg.anthropic_api_key) {
-        println!("Kept your Anthropic key. `wenlan keys clear anthropic` removes it.");
-    }
-    if saved(&cfg.on_device_model) {
-        println!("Kept your local model. `wenlan models clear` stops using it.");
-    }
-    if steep_is_set_up(&cfg) {
-        println!("Kept your Steep (background upkeep) choices. `wenlan steep status` shows them.");
-    } else {
-        println!("Steep (background upkeep) is off.");
+    mark_setup_completed()?;
+    if !quiet {
+        println!("Wenlan is set up for local memory.");
     }
     Ok(())
 }
 
+/// One line for the saved choices Wenlan runs with, from this setup or before.
+fn print_kept_settings() {
+    let cfg = config::load_config();
+    let saved = |value: &Option<String>| value.as_deref().is_some_and(|v| !v.trim().is_empty());
+    let kept: Vec<_> = [
+        (saved(&cfg.anthropic_api_key), "Anthropic key"),
+        (saved(&cfg.on_device_model), "local model"),
+        (steep_is_set_up(&cfg), "Steep (background upkeep) choices"),
+    ]
+    .into_iter()
+    .filter(|(saved, _)| *saved)
+    .map(|(_, name)| name.to_string())
+    .collect();
+    if !kept.is_empty() {
+        println!("Uses your {}.", super::setup_report::listed(&kept));
+    }
+}
+
 /// Allowed, with a source chosen. Whether it can run now is the daemon's to
 /// say (`wenlan steep status`).
-fn steep_is_set_up(cfg: &config::Config) -> bool {
+pub(super) fn steep_is_set_up(cfg: &config::Config) -> bool {
     cfg.background_ai_enabled() && (cfg.everyday_source.is_some() || cfg.synthesis_source.is_some())
 }
 

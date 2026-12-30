@@ -205,7 +205,7 @@ wenlan lint
 
 **`wenlan init`**
 
-Run it once inside a git repository. It makes a Space named after the repository, ties the two, and offers to connect the AI tools it finds. The first time, it also asks whether to open a pull request every day (Enter means yes; `wenlan repo bind --daily off` stops it). After that the terminal and AI tools started in that folder use that Space; `wenlan status` shows which one.
+You rarely need it: your own repository gets a Space named after it the first time you or an AI tool saves something there, and the terminal and AI tools started in that folder use it from then on. `wenlan status` shows which one. Run `wenlan init` to make the Space at once, to make one in a repository that is not yours, or to tie the repository so `wenlan repo publish` can open pull requests. The first publish asks whether to open one every day (Enter means yes; `wenlan repo bind --daily off` stops it).
 
 ```bash
 cd ~/Repos/acme-api
@@ -215,7 +215,7 @@ wenlan status
 
 **`wenlan spaces`**
 
-Manage Spaces by hand. `wenlan init` covers the usual case.
+Manage Spaces by hand. A repository of yours gets its own by itself.
 
 ```bash
 wenlan spaces list
@@ -1660,6 +1660,58 @@ Options:
 
 - `--tool <TOOL>`: The AI tool to connect: `claude-code`, `codex` or `cursor`.
 
+**You**
+
+### `wenlan about-you`
+
+Read or change your About you page, the facts every AI tool of yours starts with.
+
+```text
+wenlan about-you [OPTIONS] [COMMAND]
+```
+
+#### `wenlan about-you add`
+
+Add one fact, such as "New to code".
+
+```text
+wenlan about-you add [OPTIONS] <FACT>
+```
+
+Arguments:
+
+- `<FACT>`: One short sentence.
+
+Options:
+
+- `--replaces <LINE>`: The line on the page it takes the place of.
+- `--until <YYYY-MM-DD>`: For a plan that ends: its last day. The line drops off after it.
+- `--said <WORDS>`: The person's own words, when an AI tool runs this for them.
+
+#### `wenlan about-you remove`
+
+Take one line off the page.
+
+```text
+wenlan about-you remove [OPTIONS] <LINE>
+```
+
+Arguments:
+
+- `<LINE>`: The line as it stands on the page.
+
+#### `wenlan about-you undo`
+
+Take the last change back.
+
+```text
+wenlan about-you undo [OPTIONS] [ID]
+```
+
+Arguments:
+
+- `[ID]`: The id of an earlier change.
+
 **Running**
 
 ### `wenlan connect`
@@ -2114,126 +2166,6 @@ wenlan sources ai-memory follow [OPTIONS] <TOOL>
 Arguments:
 
 - `<TOOL>` Possible values: `claude-code`, `codex`.
-
-### `wenlan account`
-
-See your Wenlan account: how you sign in, your library and your computers.
-
-```text
-wenlan account [OPTIONS] [COMMAND]
-```
-
-#### `wenlan account status`
-
-Show how you sign in, where your library is and your computers (the default).
-
-```text
-wenlan account status [OPTIONS]
-```
-
-#### `wenlan account remove`
-
-Sign another of your computers out. Its pages stay on it.
-
-```text
-wenlan account remove [OPTIONS] <COMPUTER>
-```
-
-Arguments:
-
-- `<COMPUTER>`: The computer's name, as `wenlan account` shows it.
-
-#### `wenlan account delete`
-
-Delete your Wenlan account. Your pages stay on your computers and in your own GitHub.
-
-```text
-wenlan account delete [OPTIONS]
-```
-
-### `wenlan github`
-
-Keep your library or a notes folder in your own private GitHub repository.
-
-```text
-wenlan github [OPTIONS] [COMMAND]
-```
-
-#### `wenlan github status`
-
-Show who is signed in and how each connected folder stands (the default).
-
-```text
-wenlan github status [OPTIONS]
-```
-
-#### `wenlan github connect`
-
-Keep a notes folder the same as its private GitHub repository. Signs in first when needed.
-
-```text
-wenlan github connect [OPTIONS] [FOLDER]
-```
-
-Arguments:
-
-- `[FOLDER]`: The folder; the one you are in when left out. Default: `.`.
-
-#### `wenlan github sync`
-
-Look at a connected folder now instead of within a minute.
-
-```text
-wenlan github sync [OPTIONS] [FOLDER]
-```
-
-Arguments:
-
-- `[FOLDER]`: The folder; the one you are in when left out. Default: `.`.
-
-#### `wenlan github stop`
-
-Stop keeping a folder the same. The notes stay on both sides.
-
-```text
-wenlan github stop [OPTIONS] [FOLDER]
-```
-
-Arguments:
-
-- `[FOLDER]`: The folder; the one you are in when left out. Default: `.`.
-
-#### `wenlan github library`
-
-Keep your whole library in a private GitHub repository of its own, so your other computers have it too. Signs in first when needed; run again to bring both sides together now.
-
-```text
-wenlan github library [OPTIONS] [REPOSITORY]
-```
-
-Arguments:
-
-- `[REPOSITORY]`: `owner/name`; `<you>/wenlan` when left out.
-
-Options:
-
-- `--stop`: Stop on this computer. The pages stay here and on GitHub.
-
-#### `wenlan github sign-in`
-
-Sign in to GitHub with a short code.
-
-```text
-wenlan github sign-in [OPTIONS]
-```
-
-#### `wenlan github sign-out`
-
-Sign out on this computer. The notes and pages stay on both sides.
-
-```text
-wenlan github sign-out [OPTIONS]
-```
 
 ### `wenlan follow`
 

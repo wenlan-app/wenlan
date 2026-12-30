@@ -93,7 +93,10 @@ export function useSidebarRows({ enabled, side, spaces, folders, pages, loose, r
     if (window.innerHeight === last.windowHeight && (above <= last.above || above === FOLDED)) return;
     measured.current = { windowHeight: window.innerHeight, above };
     const row = list.querySelector(".notes-inventory-collection-row")?.getBoundingClientRect().height || 30;
-    const top = list.getBoundingClientRect().top - sidebar.getBoundingClientRect().top + sidebar.scrollTop;
+    // From where the rows start: "About you" stands above them in the list. So
+    // may the form for a new folder, which is gone again soon and takes no room.
+    const start = list.querySelector(":scope > .notes-folder-create, :scope > .notes-inventory-collections") ?? list;
+    const top = start.getBoundingClientRect().top - sidebar.getBoundingClientRect().top + sidebar.scrollTop;
     const foot = parseFloat(getComputedStyle(sidebar).paddingBottom) || 0;
     setRoom(Math.max(FEWEST_ROWS, Math.floor((height - top - foot) / (row + 1)) - 1));
   }, [listRef]);

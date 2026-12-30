@@ -6489,6 +6489,55 @@ async fn ux_chat_17_router_refuses_ai_tool_answers_without_the_local_mcp_server(
     }
 }
 
+/// UX-CHAT-29: the same door guards the Undo on a card.
+#[tokio::test]
+async fn ux_chat_29_router_refuses_an_undo_without_the_local_mcp_server() {
+    use axum::body::Body;
+    use axum::extract::connect_info::ConnectInfo;
+    use axum::http::Request as HttpRequest;
+    use tower::ServiceExt;
+    use wenlan_types::requests::{
+        CALLER_HEADER, MCP_CALLER_VALUE, PERSON_CALLER_VALUE, PERSON_KEY_HEADER,
+    };
+
+    let state = std::sync::Arc::new(tokio::sync::RwLock::new(crate::state::ServerState::new()));
+    let peer = ConnectInfo::<std::net::SocketAddr>("127.0.0.1:50000".parse().unwrap());
+    for (caller, by_person) in [(MCP_CALLER_VALUE, false), (PERSON_CALLER_VALUE, true)] {
+        let mut request = HttpRequest::builder()
+            .method("POST")
+            .uri("/api/rules/personal/ai-tool/undo")
+            .header("content-type", "application/json")
+            .header(CALLER_HEADER, caller);
+        if by_person {
+            request = request.header(PERSON_KEY_HEADER, crate::person_key::test_key());
+        }
+        let undo = serde_json::json!({"kind": "rule_change", "code": "he3sjn"}).to_string();
+        let mut request = request.body(Body::from(undo)).unwrap();
+        if by_person {
+            request.extensions_mut().insert(peer);
+        }
+        let response = crate::router::build_router(state.clone())
+            .oneshot(request)
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status(),
+            axum::http::StatusCode::UNPROCESSABLE_ENTITY
+        );
+        let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let answer: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(
+            answer["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("Only the person's AI tool"),
+            "{caller}: {answer}"
+        );
+    }
+}
+
 /// UX-SKILL-39: a `wenlan-mcp` from before `skipped_tools` refuses unknown
 /// fields, so the waiting list leaves them out unless the caller asks; and a
 /// plan no tool would get is never offered.

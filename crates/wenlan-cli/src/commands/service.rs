@@ -101,9 +101,9 @@ pub enum BackgroundCommand {
     Off,
 }
 
-pub async fn run_background(command: BackgroundCommand) -> Result<()> {
+pub async fn run_background(command: BackgroundCommand, quiet: bool) -> Result<()> {
     match command {
-        BackgroundCommand::On => start(false).await,
+        BackgroundCommand::On => start(false, quiet).await,
         BackgroundCommand::Off => stop().await,
     }
 }
@@ -121,7 +121,7 @@ pub(crate) enum Started {
 
 /// `wenlan start`: keep Wenlan running, and show the menu bar icon unless
 /// `--no-menubar` hides it until the next plain start.
-pub async fn start(no_menubar: bool) -> Result<()> {
+pub async fn start(no_menubar: bool, quiet: bool) -> Result<()> {
     let root = wenlan_core::config::data_root();
     // The choice is saved first so the icon the daemon starts follows it.
     // A start refused before it touched the service changes nothing, so the
@@ -144,6 +144,9 @@ pub async fn start(no_menubar: bool) -> Result<()> {
             return Err(error);
         }
     };
+    if quiet && !no_menubar && matches!(started, Started::Running { .. } | Started::Registered) {
+        return Ok(());
+    }
     match &started {
         Started::Running { base_url } => println!("Wenlan is running at {base_url}"),
         Started::Registered => println!("Wenlan was started."),
@@ -298,11 +301,15 @@ async fn start_for_this_session() -> Result<Started> {
     };
     let started = tokio::select! {
         started = wait_for_first_health(SERVICE_LABEL, &log_marks) => started?,
-        status = exited => anyhow::bail!(
-            "Wenlan stopped right after it started ({}). Its output is in {}.",
-            status?,
-            log_path.display()
-        ),
+        status = exited => {
+            let status = status?;
+            let log = std::fs::read_to_string(&log_path).unwrap_or_default();
+            anyhow::bail!(
+                "Wenlan stopped right after it started. {}. All its output is in {}.",
+                last_words(&log).unwrap_or(&format!("It ended with {status}")),
+                log_path.display()
+            )
+        }
     };
     eprintln!(
         "This system cannot keep Wenlan running in the background (no systemd user session). After this computer restarts, run `wenlan start` again."
@@ -316,6 +323,15 @@ async fn start_for_this_session() -> Result<Started> {
         },
         started => started,
     })
+}
+
+/// Why the daemon ended, as it said last: `Error: <why>`.
+#[cfg(any(target_os = "linux", test))]
+fn last_words(log: &str) -> Option<&str> {
+    log.lines()
+        .rev()
+        .find_map(|line| line.strip_prefix("Error: "))
+        .map(|why| why.trim_end_matches('.'))
 }
 
 /// Whether this computer has a background service that can be asked about.
@@ -1740,7 +1756,7 @@ pub async fn restart() -> Result<()> {
     #[cfg(target_os = "linux")]
     if no_service_manager()? {
         shut_down_daemon(false).await?;
-        return start(icon::icon_off(&wenlan_core::config::data_root())).await;
+        return start(icon::icon_off(&wenlan_core::config::data_root()), false).await;
     }
     let base_url = restart_service().await?;
     println!(
@@ -2674,6 +2690,16 @@ mod tests {
         assert!(note.contains("210 MB embedding model"), "{note}");
         assert!(note.contains("`wenlan status`"), "{note}");
         assert!(note.contains("If it stays down"), "{note}");
+    }
+
+    #[test]
+    fn a_start_that_fails_repeats_the_daemons_last_words() {
+        let log = " INFO starting\nError: The library is newer. Upgrade Wenlan.\n";
+        assert_eq!(
+            last_words(log),
+            Some("The library is newer. Upgrade Wenlan")
+        );
+        assert_eq!(last_words(" INFO starting\n"), None);
     }
 
     #[test]

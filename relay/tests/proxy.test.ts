@@ -494,7 +494,7 @@ test('personal rules are read and suggested only through a whole-library write g
   assert.equal(isWriteToolCall(new TextEncoder().encode(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'read_personal_rules', arguments: {} } }))), true);
 });
 
-test('skills are read only through a whole-library write grant', async () => {
+test('skills and About you are read only through a whole-library write grant', async () => {
   const statusOf = async (as: QueryGrant, selected: ConnectorRoute, name: string, args: object) => {
     const state = setup(selected);
     const response = await forwardQuery(request('tools/call', args, name), as, state.options);
@@ -503,6 +503,7 @@ test('skills are read only through a whole-library write grant', async () => {
   const wholeRoute = { ...route, space: WHOLE_LIBRARY_SPACE };
   const wholeWrite = { ...grant, scopes: ['wenlan:query', 'wenlan:write'], space: WHOLE_LIBRARY_SPACE };
   for (const [name, args] of [
+    ['about_you', {}],
     ['read_skill', {}],
     ['read_skill', { name: 'release-notes' }],
     ['save_skill', { name: 'release-notes', description: 'Write release notes.', body: 'Group by area.' }],

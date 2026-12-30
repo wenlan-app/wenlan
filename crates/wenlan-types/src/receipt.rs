@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared plain-text receipts.
+use crate::text_change::{signed_line_changes, TextChanges};
+use crate::undo::{ChangedPage, UndoStep};
 use serde::{Deserialize, Serialize};
 
 pub const UPDATED_RESULT_META_KEY: &str = "wenlan/updated";
@@ -13,6 +15,8 @@ pub enum UpdatedKind {
     Skill,
     Page,
     Memory,
+    Folder,
+    Source,
 }
 
 impl UpdatedKind {
@@ -22,6 +26,19 @@ impl UpdatedKind {
             Self::Skill => "Skill",
             Self::Page => "Page",
             Self::Memory => "Memory",
+            Self::Folder => "Folder",
+            Self::Source => "Source",
+        }
+    }
+
+    fn plural(self) -> &'static str {
+        match self {
+            Self::Rule => "rules",
+            Self::Skill => "skills",
+            Self::Page => "pages",
+            Self::Memory => "memories",
+            Self::Folder => "folders",
+            Self::Source => "sources",
         }
     }
 }
@@ -72,11 +89,34 @@ pub struct UpdatedItem {
     /// Saved, but on a page marked not for AI tools: no tool is told it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub not_for_ai_tools: bool,
+    /// What happened, as the card says it: "Page updated", "Renamed from Budget".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<String>,
+    /// Which of its sentences changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<TextChanges>,
+    /// The rest of the change, which waits for the person or stayed out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_out: Option<String>,
+    /// Why it did not happen. `action` then names what was asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_done: Option<String>,
+    /// What the card's Undo takes back.
+    #[serde(skip)]
+    pub undo: Option<UndoStep>,
+    #[serde(skip)]
+    pub page: Option<ChangedPage>,
+    /// The waiting change this is, so that its answer is told in its place.
+    #[serde(skip)]
+    pub waits_as: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdatedCard {
     pub count: usize,
+    /// The card's title when it has more than one item, or none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headline: Option<String>,
     pub items: Vec<UpdatedItem>,
     /// A rule change waiting for the person's answer, which the card asks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -112,6 +152,24 @@ impl UpdatedItem {
             sent_to: Vec::new(),
             waiting: false,
             not_for_ai_tools: false,
+            said: None,
+            text: None,
+            left_out: None,
+            not_done: None,
+            undo: None,
+            page: None,
+            waits_as: None,
+        }
+    }
+
+    /// "updated", "archived": the word for what happened, or was asked for.
+    fn verb(&self) -> &str {
+        match (self.kind, self.action.as_deref()) {
+            (UpdatedKind::Memory | UpdatedKind::Source, Some("created") | None) => "saved",
+            (UpdatedKind::Memory, Some("updated")) => "replaced",
+            (_, Some("created")) => "added",
+            (_, Some(action)) => action,
+            (_, None) => "saved",
         }
     }
 
@@ -129,20 +187,87 @@ impl UpdatedItem {
         let ending_changed = !before.is_empty()
             && !after.is_empty()
             && before.ends_with('\n') != after.ends_with('\n');
-        self.changes = Some(rule_changes(diff, ending_changed));
+        let changes = rule_changes(diff, ending_changed);
+        self.text = signed_line_changes(&changes);
+        self.changes = Some(changes);
         self.before = (!before.is_empty()).then_some(before);
         self.after = (!after.is_empty()).then_some(after);
     }
 }
 
 impl UpdatedCard {
+    /// The card for one call. A call whose changes wait is drawn whole, with
+    /// every line the person decides on, and so has no headline.
     pub fn new(items: Vec<UpdatedItem>) -> Self {
+        let mut card = Self::of_message(items);
+        if card.items.iter().any(|item| item.waiting) {
+            card.headline = None;
+        }
+        card
+    }
+
+    /// The card for everything one message changed. What did not happen comes
+    /// first, then what waits.
+    pub fn of_message(mut items: Vec<UpdatedItem>) -> Self {
+        items.sort_by_key(|item| (item.not_done.is_none(), !item.waiting));
+        for item in &mut items {
+            if item.waiting {
+                item.said = Some("Waits for your OK".into());
+            } else if item.said.is_some() {
+                continue;
+            } else if item.not_done.is_some() {
+                item.said = Some(format!("Not {}", item.verb()));
+            } else {
+                item.said = Some(format!("{} {}", item.kind.label(), item.verb()));
+            }
+        }
         Self {
             count: items.len(),
+            headline: headline(&items),
             items,
             waiting_plan: None,
         }
     }
+
+    /// A card for a call that changed nothing it can show, so that its place
+    /// in the chat is never an empty box.
+    pub fn nothing() -> Self {
+        Self {
+            count: 0,
+            headline: Some("No change to show".into()),
+            items: Vec::new(),
+            waiting_plan: None,
+        }
+    }
+}
+
+/// "6 pages updated", "2 of 3 pages archived" or "4 changes".
+fn headline(items: &[UpdatedItem]) -> Option<String> {
+    let (first, rest) = items.split_first()?;
+    if rest.is_empty() {
+        return None;
+    }
+    let all = items.len();
+    if items.iter().all(|item| item.waiting) {
+        return Some(format!("{all} changes wait for your OK"));
+    }
+    let done = items
+        .iter()
+        .filter(|item| item.not_done.is_none() && !item.waiting)
+        .count();
+    let alike = rest
+        .iter()
+        .all(|item| item.kind == first.kind && item.verb() == first.verb());
+    let count = if done == all {
+        all.to_string()
+    } else {
+        format!("{done} of {all}")
+    };
+    Some(match (alike, done == all) {
+        (true, _) => format!("{count} {} {}", first.kind.plural(), first.verb()),
+        (false, true) => format!("{count} changes"),
+        (false, false) => format!("{count} changes made"),
+    })
 }
 
 pub fn short_first_line(content: &str, max_chars: usize) -> String {
@@ -560,6 +685,7 @@ pub fn rule_saved(
     } else {
         item.open_line = opener.answer_rule_line();
     }
+    item.waits_as.clone_from(&response.waiting_plan);
     if response.not_for_ai_tools && response.status != crate::SavedRuleStatus::Waiting {
         item.not_for_ai_tools = true;
     } else {
@@ -589,6 +715,7 @@ pub fn rule_removed(
         item.scope = Some(format!("from {}", response.page_title.trim()));
     }
     item.action = Some("removed".into());
+    item.waits_as.clone_from(&response.waiting_plan);
     if response.revision_card_id.is_some() {
         (item.open_url, item.open_line) = opener.open_parts(&OpenItem::Page(&response.page_id));
     } else if response.status == crate::SavedRuleStatus::Waiting {
@@ -622,6 +749,67 @@ pub fn memory_stored(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn changed(kind: UpdatedKind, title: &str, action: &str) -> UpdatedItem {
+        let mut item = UpdatedItem::new(kind, title, "Claude Code chat");
+        item.action = Some(action.into());
+        item
+    }
+
+    #[test]
+    fn ux_chat_30_several_changes_share_one_headline() {
+        use UpdatedKind::{Memory, Page, Skill};
+        let headline = |items| UpdatedCard::new(items).headline;
+        assert_eq!(headline(vec![changed(Page, "A", "updated")]), None);
+        assert_eq!(
+            headline(vec![
+                changed(Page, "A", "updated"),
+                changed(Page, "B", "updated")
+            ])
+            .unwrap(),
+            "2 pages updated"
+        );
+        assert_eq!(
+            headline(vec![
+                changed(Memory, "A", "created"),
+                changed(Skill, "B", "created")
+            ])
+            .unwrap(),
+            "2 changes"
+        );
+    }
+
+    #[test]
+    fn ux_chat_30_one_card_for_a_message_counts_what_waits_as_not_made() {
+        let mut waiting = changed(UpdatedKind::Skill, "refund-check", "created");
+        waiting.waiting = true;
+        let made = changed(UpdatedKind::Page, "Billing", "updated");
+        let card = UpdatedCard::of_message(vec![made.clone(), waiting.clone()]);
+        assert_eq!(card.headline.as_deref(), Some("1 of 2 changes made"));
+        assert_eq!(card.items[0].said.as_deref(), Some("Waits for your OK"));
+        let card = UpdatedCard::of_message(vec![waiting.clone(), waiting.clone()]);
+        assert_eq!(card.headline.as_deref(), Some("2 changes wait for your OK"));
+        // One call's waiting changes keep their own card, with every line.
+        assert_eq!(
+            UpdatedCard::new(vec![waiting.clone(), waiting]).headline,
+            None
+        );
+    }
+
+    #[test]
+    fn ux_chat_31_what_did_not_happen_comes_first_and_counts_as_not_done() {
+        let mut refused = changed(UpdatedKind::Page, "Pricing", "archived");
+        refused.not_done = Some("You edited it".into());
+        let card = UpdatedCard::new(vec![
+            changed(UpdatedKind::Page, "Office move", "archived"),
+            changed(UpdatedKind::Page, "Press list", "archived"),
+            refused,
+        ]);
+        assert_eq!(card.headline.as_deref(), Some("2 of 3 pages archived"));
+        assert_eq!(card.items[0].title, "Pricing");
+        assert_eq!(card.items[0].said.as_deref(), Some("Not archived"));
+        assert_eq!(card.items[1].said.as_deref(), Some("Page archived"));
+    }
 
     #[test]
     fn ux_cli_19_receipt_shows_undo_only_when_available() {
@@ -716,6 +904,7 @@ mod tests {
             "Wenlan · skill waits for your OK\n\"notes\"\n  Open http://127.0.0.1:7878/#/skills"
         );
         let saved = crate::SaveRuleResponse {
+            waiting_plan: None,
             status: crate::SavedRuleStatus::Saved,
             rule_id: Some("r1".into()),
             space_name: String::new(),
@@ -754,11 +943,13 @@ mod tests {
             "Wenlan · memory created\n\"A note\" · Space: Work\n  Open http://127.0.0.1:7878/#/memory/m1"
         );
         let removed = crate::RemoveRuleResponse {
+            waiting_plan: None,
             status: crate::SavedRuleStatus::Removed,
             id: "r1".into(),
             text: Some("Ship on Tuesdays".into()),
             page_id: "page_1".into(),
             page_title: "Rules".into(),
+            was: None,
             revision_card_id: None,
             message: String::new(),
             sent_to: vec![],

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use wenlan_cli::space_context::{
     resolve_agent_name, resolve_cli_space, resolve_cli_space_offline, resolve_native_read_space,
-    CliSpaceOperation,
+    CliSpaceOperation, CliSpaceSource,
 };
 use wenlan_cli::{client, commands, output};
 use wenlan_types::lint::LintProfile;
@@ -285,6 +285,11 @@ enum Commands {
         #[command(subcommand)]
         action: Option<commands::curate::CurateAction>,
     },
+    /// Read or change your About you page, the facts every AI tool of yours starts with.
+    AboutYou {
+        #[command(subcommand)]
+        cmd: Option<commands::about_you::AboutYouCmd>,
+    },
     /// Manage registered agents (list / show / edit).
     #[command(hide = true)]
     Agents {
@@ -329,12 +334,15 @@ enum Commands {
     },
     /// See your Wenlan account: how you sign in, your library and your
     /// computers.
+    // Hidden with `github` until people can sign in (UX-SIGN-17).
+    #[command(hide = true)]
     Account {
         #[command(subcommand)]
         command: Option<commands::account::AccountCommand>,
     },
     /// Keep your library or a notes folder in your own private GitHub
     /// repository.
+    #[command(hide = true)]
     Github {
         #[command(subcommand)]
         command: Option<commands::github::GithubCommand>,
@@ -358,7 +366,8 @@ enum Commands {
 
 /// Help groups for `wenlan --help`, in display order. Only names live here;
 /// each description stays on its `Commands` doc comment. Hidden subcommands
-/// (`sweep`, `agents`) are deliberately absent. The first `FIRST_PAGE_GROUPS`
+/// (`sweep`, `agents`, and `account` and `github` until people can sign in) are
+/// deliberately absent. The first `FIRST_PAGE_GROUPS`
 /// groups are the short help; `wenlan help all` writes out every group.
 const HELP_GROUPS: &[(&str, &[&str])] = &[
     (
@@ -369,14 +378,15 @@ const HELP_GROUPS: &[(&str, &[&str])] = &[
     ),
     ("Start", &["setup", "init", "status"]),
     ("Team", &["team", "login"]),
+    ("You", &["about-you"]),
     ("Running", &["connect", "doctor"]),
     ("Background", &["start", "stop", "restart"]),
     (
         "More",
         &[
-            "skills", "memories", "sources", "account", "github", "follow", "unfollow", "follows",
-            "spaces", "repo", "undo", "backup", "fix", "activity", "curate", "lint", "models",
-            "keys", "steep", "outbox", "export", "entities", "tool",
+            "skills", "memories", "sources", "follow", "unfollow", "follows", "spaces", "repo",
+            "undo", "backup", "fix", "activity", "curate", "lint", "models", "keys", "steep",
+            "outbox", "export", "entities", "tool",
         ],
     ),
 ];
@@ -512,7 +522,30 @@ fn instead_of(name: &str) -> Option<&'static str> {
 
 /// The tip for a name in [`instead_of`], typed as the command itself.
 fn with_tip_instead(mut error: clap::Error, commands: &clap::Command) -> clap::Error {
-    use clap::error::{ContextKind, ContextValue};
+    use clap::error::{ContextKind, ContextValue, ErrorKind};
+    // `wenlan pages show Trip`, or a title of several words with no quotes.
+    let after_a_title = matches!(
+        error.get(ContextKind::PriorArg),
+        Some(ContextValue::String(prior)) if prior == "[QUERY]"
+    );
+    if error.kind() == ErrorKind::ArgumentConflict
+        && after_a_title
+        && error.get(ContextKind::InvalidSubcommand).is_some()
+        // On Windows the usage names `wenlan.exe`.
+        && error
+            .to_string()
+            .replace("wenlan.exe", "wenlan")
+            .contains("Usage: wenlan pages")
+    {
+        error.insert(
+            ContextKind::Suggested,
+            ContextValue::StyledStrs(vec![
+                "`wenlan pages <TITLE>` opens a page; put quotes around a title of several words."
+                    .into(),
+            ]),
+        );
+        return error;
+    }
     let Some(ContextValue::String(name)) = error.get(ContextKind::InvalidSubcommand) else {
         return error;
     };
@@ -1093,6 +1126,8 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
         }
     }
     let mut effective_cli_space = cli.space.clone();
+    // What the folder says about the Space, for `capture` and `recall`.
+    let mut folder = commands::store::Folder::Settled;
     let client = if is_outbox {
         if cli.space.is_some() || cli.all_spaces {
             anyhow::bail!("--space/--all-spaces are not supported by outbox commands");
@@ -1127,23 +1162,19 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
         let context = match base_client.list_spaces().await {
             Ok(spaces) => {
                 let registered = spaces.into_iter().map(|space| space.name).collect();
-                let cwd = std::env::current_dir().ok();
                 let context = resolve_cli_space(
                     cli.space.clone(),
                     cli.all_spaces,
-                    cwd.clone(),
+                    std::env::current_dir().ok(),
                     operation,
                     &registered,
                 )?;
-                // In a repository Wenlan does not know, a person is told once
-                // about `wenlan init`. `repo` commands say their own.
-                let wants_hint = context.space.is_none()
-                    && !cli.all_spaces
-                    && !cli.quiet
-                    && matches!(cli.format.resolve(), output::ResolvedFormat::Table)
-                    && !matches!(&cli.command, Commands::Wiki { .. });
-                if let (true, Some(cwd)) = (wants_hint, cwd.as_deref()) {
-                    commands::init::say_once_not_set_up(cwd, &registered);
+                match context.source {
+                    CliSpaceSource::Unscoped => folder = commands::store::Folder::NoSpace,
+                    CliSpaceSource::CwdConfig | CliSpaceSource::CwdRepo => {
+                        folder = commands::store::Folder::Picked
+                    }
+                    _ => {}
                 }
                 context
             }
@@ -1161,10 +1192,21 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
                     std::env::current_dir().ok(),
                     operation,
                 )?;
-                if let Some(space) = context.space.as_deref() {
-                    eprintln!(
+                if context.source == CliSpaceSource::CwdRepo {
+                    folder = commands::store::Folder::Unchecked;
+                } else if let Some(space) = context.space.as_deref() {
+                    let mapped = context.source == CliSpaceSource::CwdConfig;
+                    if mapped {
+                        folder = commands::store::Folder::Picked;
+                    }
+                    // A preference does not go to the folder's Space.
+                    let to_none = mapped
+                        && matches!(&cli.command, Commands::Capture { memory_type, .. } if wenlan_types::memory::about_the_person(memory_type.as_deref()));
+                    if !to_none {
+                        eprintln!(
                         "wenlan: Wenlan is not running; saved locally for Space '{space}' and will sync when it starts"
                     );
+                    }
                 }
                 context
             }
@@ -1400,11 +1442,14 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             commands::github::run(&client, command, format, cli.quiet).await?
         }
         Commands::Backup { command } => commands::backup::run(command, format, cli.quiet).await?,
-        Commands::Start { no_menubar } => commands::service::start(no_menubar).await?,
+        Commands::Start { no_menubar } => commands::service::start(no_menubar, cli.quiet).await?,
         Commands::Stop => {
-            commands::service::run_background(commands::service::BackgroundCommand::Off).await?
+            commands::service::run_background(commands::service::BackgroundCommand::Off, cli.quiet)
+                .await?
         }
-        Commands::Background { command } => commands::service::run_background(command).await?,
+        Commands::Background { command } => {
+            commands::service::run_background(command, cli.quiet).await?
+        }
         Commands::Icon { command } => commands::icon::run_icon(command)?,
         Commands::Restart => commands::service::restart().await?,
         Commands::Tool { .. }
@@ -1458,7 +1503,16 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             }
         }
         Commands::Recall { query, limit } => {
-            commands::recall::run(&client, format, cli.quiet, query.join(" "), limit).await?
+            let folder_picked = folder == commands::store::Folder::Picked;
+            commands::recall::run(
+                &client,
+                format,
+                cli.quiet,
+                query.join(" "),
+                limit,
+                folder_picked,
+            )
+            .await?
         }
         Commands::Rules { command } => {
             commands::skills::run_rules(&client, format, cli.quiet, command).await?
@@ -1537,6 +1591,7 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
                 memory_type,
                 effective_cli_space,
                 agent_name.as_deref(),
+                folder,
             )
             .await?
         }
@@ -1580,6 +1635,9 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
         }
         Commands::Curate { action } => {
             commands::curate::run(&client, format, cli.quiet, action).await?
+        }
+        Commands::AboutYou { cmd } => {
+            commands::about_you::run(&client, format, cli.quiet, cmd).await?
         }
         Commands::Agents { cmd } => commands::agents::run(&client, format, cli.quiet, cmd).await?,
         Commands::Spaces { cmd } => {
@@ -2000,6 +2058,18 @@ mod catalog_tests {
 
     /// `wenlan pages lock|unlock <id>` parse as the review-lock actions, and
     /// a plain query (or no argument) still browses pages as before.
+    #[test]
+    fn ux_sign_17_no_help_names_signing_in_before_accounts_work() {
+        let cmd = Cli::command();
+        for name in ["account", "github"] {
+            assert!(cmd.find_subcommand(name).unwrap().is_hide_set(), "{name}");
+        }
+        let help = super::grouped_help_template(&cmd, true).to_lowercase();
+        for word in ["github", "your account"] {
+            assert!(!help.contains(word), "{word}: {help}");
+        }
+    }
+
     #[test]
     fn a_typo_tip_never_names_a_hidden_command() {
         let hidden: Vec<String> = Cli::command()

@@ -72,7 +72,7 @@ model and Steep choice.
 
 Once the daemon answers, run `wenlan setup --finish`: it also turns tool
 sync on and brings the person's AI-tool setup in, then prints a short report.
-Show the person that report, including its `To undo` line. There is no
+Show the person that report, including its `Undo` line. There is no
 separate adopt step.
 
 ### 3. Re-probe health

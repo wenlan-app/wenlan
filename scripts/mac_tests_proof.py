@@ -129,9 +129,10 @@ def main(argv=None):
               ".workflow_runs[] | {id, head_sha, created_at, html_url}")
 
     def jobs_of(run):
+        # GitHub answers 502 for 100 jobs at a time on a run restarted several times.
         jobs, page = [], 1
-        while len(new := gh("%s/runs/%d/jobs?filter=all&per_page=100&page=%d" % (api, run["id"], page),
-                            ".jobs[] | {name, conclusion, run_attempt, runner_id}")) == 100:
+        while len(new := gh("%s/runs/%d/jobs?filter=all&per_page=50&page=%d" % (api, run["id"], page),
+                            ".jobs[] | {name, conclusion, run_attempt, runner_id}")) == 50:
             jobs += new
             page += 1
         return jobs + new

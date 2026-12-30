@@ -471,22 +471,18 @@ describe("a Linux system with no systemd user session", () => {
   test("the daemon is started once and the person is told it will not come back by itself", async () => {
     fs.mkdirSync(dir);
     const spawned = [];
-    const said = [];
     let checks = 0;
-    await startForThisSession(dir, {
+    const startAgain = await startForThisSession(dir, {
       spawn: (program, args, options) => {
         spawned.push({ program, detached: options.detached });
         return { unref() {} };
       },
       healthy: () => (checks += 1) > 1,
       waitMs: 5000,
-      log: (message) => said.push(message),
     });
     assert.deepEqual(spawned, [{ program: path.join(dir, "wenlan-server"), detached: true }]);
-    assert.match(said.join(""), /After this computer restarts, start it again/);
     // The folder is not on PATH here, so the command names it in full.
-    assert.ok(said.join("").includes(`${path.join(dir, "wenlan")} start\n`));
-    assert.doesNotMatch(said.join(""), /wenlan-server/);
+    assert.equal(startAgain, `${path.join(dir, "wenlan")} start`);
   });
 
   test("a daemon that is already running is not started twice", async () => {
@@ -498,7 +494,6 @@ describe("a Linux system with no systemd user session", () => {
         return { unref() {} };
       },
       healthy: () => true,
-      log: () => {},
     });
     assert.equal(spawned, 0);
   });
@@ -510,7 +505,6 @@ describe("a Linux system with no systemd user session", () => {
         spawn: () => ({ unref() {} }),
         healthy: () => false,
         waitMs: 600,
-        log: () => {},
       }),
       /did not start\. Its output is in .*wenlan-server\.log\. Try again with: .*wenlan start$/
     );
@@ -788,9 +782,8 @@ describe("setup steps", () => {
 
   test("settings first, then start, then the finish step that needs Wenlan running", () => {
     assert.deepEqual(setupSteps([], true), [
-      ["setup", "--basic", "--config-only"],
-      ["background", "on"],
-      ["status", "--format", "table"],
+      ["--quiet", "setup", "--basic", "--config-only"],
+      ["--quiet", "background", "on"],
       ["setup", "--finish"],
     ]);
   });
@@ -801,6 +794,7 @@ describe("setup steps", () => {
 
   test("the person's own setup choice is kept", () => {
     assert.deepEqual(setupSteps(["--model", "qwen3.5-4b"], true)[0], [
+      "--quiet",
       "setup",
       "--model",
       "qwen3.5-4b",
@@ -812,7 +806,6 @@ describe("setup steps", () => {
     assert.deepEqual(setupSteps(["--basic", "--config-only"], true), [
       ["setup", "--basic", "--config-only"],
       ["background", "on"],
-      ["status", "--format", "table"],
     ]);
   });
 });

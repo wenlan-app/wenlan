@@ -113,6 +113,7 @@ async fn moved_space_handlers_preserve_typed_contracts() {
     let alpha_request = CreateSpaceRequest {
         name: "space-route-alpha".to_string(),
         description: Some("Space route contract source.".to_string()),
+        project: None,
     };
     let (status, alpha): (StatusCode, Space) = request_typed(
         &router,
@@ -127,10 +128,12 @@ async fn moved_space_handlers_preserve_typed_contracts() {
         CreateSpaceRequest {
             name: "space-route-beta".to_string(),
             description: Some("Space route contract target.".to_string()),
+            project: None,
         },
         CreateSpaceRequest {
             name: "space-route-disposable".to_string(),
             description: None,
+            project: None,
         },
     ] {
         let (status, _): (StatusCode, Space) =
@@ -389,4 +392,52 @@ async fn moved_space_handlers_preserve_typed_contracts() {
         );
         assert_eq!(error.error, "Database not initialized");
     }
+}
+
+#[tokio::test]
+async fn ux_cli_5_undo_through_the_daemon_gives_the_saves_back() {
+    let (router, _tmp, db) = common::test_app_no_gate().await;
+    let project = wenlan_types::folder_space::Project {
+        name: "acme-api".into(),
+        root: "/work/acme-api".into(),
+        remote: None,
+    };
+    let first_save = CreateSpaceRequest::for_project(project);
+    let (status, made): (StatusCode, wenlan_types::responses::CreatedSpace) =
+        request_typed(&router, Method::POST, "/api/spaces", json_body(&first_save)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(made.made);
+    db.upsert_documents(vec![wenlan_core::sources::RawDocument {
+        source: "memory".into(),
+        source_id: "m1".into(),
+        title: "Deploys".into(),
+        content: "acme deploys its staging server every Friday".into(),
+        space: Some("acme-api".into()),
+        ..Default::default()
+    }])
+    .await
+    .unwrap();
+    assert_eq!(
+        db.get_memory_space("m1").await.unwrap().as_deref(),
+        Some("acme-api")
+    );
+
+    let _: (StatusCode, DeletedSpaceResponse) = request_typed(
+        &router,
+        Method::DELETE,
+        "/api/spaces/acme-api",
+        Body::empty(),
+    )
+    .await;
+
+    assert_eq!(db.get_memory_space("m1").await.unwrap(), None);
+    let (status, _) = request_bytes(
+        &router,
+        Method::POST,
+        "/api/spaces",
+        json_body(&first_save),
+        false,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "not made again");
 }

@@ -484,12 +484,14 @@ pub fn assert_wave_4_knowledge_catalog_contract() {
     // Fix now on a selected stretch of a page adds one scoped writer.
     // A conversation reading the AI tools' notes adds one more Global route.
     // The person's own order of the sidebar adds one more Global route.
-    assert_eq!(rows.len(), 246);
+    // Undo of an AI tool's own rule or skill change adds one more Global route.
+    // The About you page read, change and undo add three more.
+    assert_eq!(rows.len(), 250);
     assert_eq!(
         rows.iter()
             .filter(|row| row.scope_binding == ScopeBinding::Global)
             .count(),
-        112
+        116
     );
     assert_eq!(
         rows.iter()
@@ -533,7 +535,7 @@ pub fn assert_global_executed_keys(executed: impl IntoIterator<Item = (Method, &
     let executed = executed.into_iter().collect::<Vec<_>>();
     let unique = executed.iter().copied().collect::<BTreeSet<_>>();
 
-    assert_eq!(expected.len(), 112, "Global route catalog count drifted");
+    assert_eq!(expected.len(), 116, "Global route catalog count drifted");
     assert_eq!(
         unique.len(),
         executed.len(),

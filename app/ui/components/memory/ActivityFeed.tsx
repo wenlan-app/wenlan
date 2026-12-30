@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ArrowRight, NotePencil, ShieldCheck } from "@phosphor-icons/react";
 import type { TFunction } from "i18next";
 import {
+  deleteSpace,
+  listSpaces,
   listHeldSkills,
   listAgentActivity,
   listAgents,
@@ -300,6 +302,8 @@ function naturalLanguage(item: AgentActivityItem, t: TFunction, language: string
     }
     case "personal_rules_read":
       return t("activity.natural.personalRulesRead");
+    case "space_made":
+      return t("activity.natural.spaceMade", { space: truncate(stringField(detail, "space") ?? "", 40) });
     default:
       // A detail written as JSON is for the program, never for a person.
       return language.startsWith("en") && item.detail && !jsonRecord(item.detail)
@@ -389,6 +393,8 @@ function actionLabel(action: string, t: TFunction): string {
       return t("activity.actions.heldSkillRead");
     case "page_read":
       return t("activity.actions.pageRead");
+    case "space_made":
+      return t("activity.actions.spaceMade");
     case "skill_reported":
       return t("activity.actions.skillReported");
     default:
@@ -1337,6 +1343,41 @@ export default function ActivityFeed({
   );
 }
 
+// As long as an Undo is kept elsewhere (UX-SKILL-51).
+const SPACE_UNDO_SECONDS = 7 * 24 * 60 * 60;
+
+/** Under "Made the Space …": how many earlier saves moved in, and Undo for a
+ *  week while that Space is there. Undo removes the Space; the saves stay. */
+function SpaceMade({ detail, at }: { detail: Record<string, unknown> | null; at: number }) {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const id = stringField(detail, "id");
+  const joined = Number(detail?.joined) || 0;
+  const { data: spaces } = useQuery({ queryKey: ["spaces"], queryFn: listSpaces });
+  // By id: it may have a new name, or its name a new Space.
+  const made = spaces?.find((space) => space.id === id);
+  const undo = useMutation({
+    mutationFn: (name: string) => deleteSpace(name),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["spaces"] }),
+  });
+  const said = undo.isSuccess ? t("activity.natural.spaceMadeUndone")
+    : undo.isError ? t("activity.natural.spaceMadeUndoFailed")
+    : joined > 0 ? t("activity.natural.spaceMadeJoined", { count: joined })
+    : null;
+  const canUndo = made && !undo.isSuccess && Date.now() / 1000 - at < SPACE_UNDO_SECONDS;
+  if (!said && !canUndo) return null;
+  return (
+    <span className="mem-activity-space-made" role={undo.isSuccess || undo.isError ? "status" : undefined}>
+      {said}
+      {canUndo && (
+        <button type="button" className="mem-activity-open-text" disabled={undo.isPending} onClick={() => undo.mutate(made.name)}>
+          {t("atlas.undo")}
+        </button>
+      )}
+    </span>
+  );
+}
+
 function ActivityEntry({
   item,
   index,
@@ -1490,6 +1531,8 @@ function ActivityEntry({
         >
           {sentenceCaseForLocale(naturalLanguage(item, t, i18n.language), i18n.language)}
         </span>}
+
+        {item.action === "space_made" && <SpaceMade detail={detail} at={item.timestamp} />}
 
         {/* Agent attribution — secondary. Shows the friendly display name
             (e.g. "Claude Code") while the filter still matches the canonical
