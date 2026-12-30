@@ -810,7 +810,7 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
 - **UX-HAND-13** `shipped` With automatic Steep off, Claude Code may write up
   to three new pages from saved material that is in no page yet, and one when
   the request is short: just before its answer, with one line about them under
-  it. The answer to the person's own request always comes last, so no helper works
+  it, or nothing about it when it wrote none. The answer to the person's own request always comes last, so no helper works
   on after it. `wenlan steep in-chat off` turns it off. Test (what it is told)
   `plugin/hooks/test-session-pages.sh`.
 - **UX-HAND-17** `planned` When a Claude Code or Codex chat saves a decision that
