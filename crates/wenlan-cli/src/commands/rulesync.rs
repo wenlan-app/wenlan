@@ -6689,6 +6689,7 @@ mod tests {
             }],
             sent: vec![wenlan_types::rulesync::ToolChangeSentLine {
                 id: "sent:skill:xyz".into(),
+                undo_code: None,
                 name: "check".into(),
                 tool: "Codex".into(),
                 tools: vec!["Cursor".into()],
@@ -6752,6 +6753,7 @@ mod tests {
         };
         let line = ToolChangeSentLine {
             id: "sent:skill:abc".into(),
+            undo_code: None,
             name: "eli5".into(),
             tool: "Claude Code".into(),
             tools: vec!["Codex".into()],
@@ -6809,6 +6811,7 @@ mod tests {
         let review = RulesReviewList {
             sent: vec![wenlan_types::rulesync::ToolChangeSentLine {
                 id: "sent:abc".into(),
+                undo_code: None,
                 name: "standup".into(),
                 tool: "Claude Code".into(),
                 tools: vec!["Codex".into(), "Cursor".into(), "OpenCode".into()],
@@ -6837,6 +6840,7 @@ mod tests {
             0,
             wenlan_types::rulesync::ToolChangeSentLine {
                 id: "sent:abc-zh".into(),
+                undo_code: None,
                 name: "standup-zh".into(),
                 ..review.sent[0].clone()
             },

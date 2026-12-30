@@ -7881,8 +7881,11 @@ impl Setup {
                     path.file_name() == emitted.file_name() && skill.tool == target.tool
                 };
                 let selected = approved.iter().find(|(path, skill)| matches(path, skill));
-                let adopted_folder = local
-                    .is_some_and(|local| local.files.contains_key(name))
+                // The person's own copy gets the text where it stands: a tool that
+                // reads two folders (Codex) would keep an old one beside a new.
+                let in_place = local.is_some_and(|local| local.files.contains_key(name))
+                    || root.read(&default_folder, false)? == Snapshot::Absent;
+                let adopted_folder = in_place
                     .then(|| adopted.iter().find(|(path, skill)| matches(path, skill)))
                     .flatten();
                 let existing_delivery = target

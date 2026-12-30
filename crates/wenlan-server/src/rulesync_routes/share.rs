@@ -1895,7 +1895,14 @@ impl Setup {
                 continue;
             }
             for target in missing {
-                let folder = Path::new(target.skills.destination).join(name);
+                // Codex reads an older folder too: a copy there is its copy, so a
+                // second one never goes beside it.
+                let holds =
+                    |folder: &PathBuf| !matches!(root.read(folder, false), Ok(Snapshot::Absent));
+                let mut folders = target.skill_roots().map(|at| Path::new(at).join(name));
+                let folder = folders
+                    .find(holds)
+                    .unwrap_or_else(|| Path::new(target.skills.destination).join(name));
                 if !skip_ignored
                     || !target
                         .skill_roots()

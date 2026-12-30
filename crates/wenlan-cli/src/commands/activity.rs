@@ -860,6 +860,7 @@ mod tests {
     fn page_change(at: i64, code: &str, closed: Option<Closed>) -> Candidate {
         Candidate {
             code: code.into(),
+            also: None,
             what: "page updated",
             name: "Harbour lamp rota".into(),
             by: Some("claude-code".into()),
