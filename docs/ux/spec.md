@@ -7305,6 +7305,14 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   Proposed by an agent (2026-12-29), not yet settled by the maintainer. Tests
   `bulk_import_flushes_only_at_conversation_boundaries` and
   `UX-ADD-6 says how many chats are in while an import runs`.
+- **UX-ADD-7** `planned` What a person forgot stays forgotten when its file or
+  chat comes in again, until they restore it. A folder note that is edited or
+  read again keeps its forgotten part out of search and lists, also when that
+  part moved or was partly reworded; restoring it brings back the text the note has
+  now. New text in the same note comes in as usual. A newer export adds nothing
+  to a forgotten chat, and the import's result says how many chats were left
+  out and that restoring them and importing again brings them in.
+  Proposed by the agents, not yet confirmed by Qi-Xuan.
 
 ## Signing in to sync
 

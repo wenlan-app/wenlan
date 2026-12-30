@@ -756,6 +756,45 @@ mod tests {
         assert_eq!(result.memories_stored, 1);
     }
 
+    #[tokio::test]
+    async fn ux_add_7_a_newer_export_adds_nothing_to_a_forgotten_chat() {
+        let (db, _tmp) = crate::db::tests::test_db().await;
+        let db = Arc::new(db);
+        let id = Vendor::Claude.build_source_id("c1");
+        let import = |messages: &'static [&'static str]| {
+            let db = db.clone();
+            async move {
+                bulk_import_conversations(
+                    db,
+                    &[make_convo("c1", messages)],
+                    noop_emitter(),
+                    "imp_test",
+                )
+                .await
+                .unwrap()
+            }
+        };
+        let earlier = &["User: ferry?\nAssistant: At 11:25."][..];
+        let later = &[
+            "User: ferry?\nAssistant: At 11:25.",
+            "User: and back?\nAssistant: At 18:40.",
+        ][..];
+        import(earlier).await;
+        db.forget_memory(&id, "person", "test").await.unwrap();
+
+        let result = import(later).await;
+        assert_eq!(
+            (result.memories_stored, result.conversations_updated),
+            (0, 0)
+        );
+        let rows = db.get_memories_by_source_id("memory", &id).await.unwrap();
+        assert_eq!(rows.len(), 1, "the new message was stored");
+
+        // Restored, the next import brings the rest in.
+        db.restore_forgotten_memory(&id, "person").await.unwrap();
+        assert_eq!(import(later).await.memories_stored, 1);
+    }
+
     /// A newer export of a chat that went on: the last question got its reply,
     /// a reply got the rest of its text, and a repeated message was sent again.
     #[tokio::test]

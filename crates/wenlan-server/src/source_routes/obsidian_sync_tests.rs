@@ -223,6 +223,57 @@ async fn shorter_note_leaves_no_stale_chunks() {
     assert_eq!(stored_ids(&db).await, vec![chunk_id(&path, 0)]);
 }
 
+/// Whether search still finds a part of the vault that says `words`.
+async fn found(db: &MemoryDB, words: &str) -> bool {
+    db.search_memory(
+        words,
+        50,
+        None,
+        &wenlan_core::read_scope::ReadScope::Global,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap()
+    .iter()
+    .any(|row| row.content.contains(words))
+}
+
+#[tokio::test]
+async fn ux_add_7_a_forgotten_part_of_a_note_stays_forgotten_when_the_note_changes() {
+    let _lock = data_dir_lock().await;
+    let _env = DataDirGuard::new();
+    let (db, _db_dir) = new_test_db().await;
+    let vault = tempfile::tempdir().unwrap();
+    let text = long_note("Delta");
+    let path = write(vault.path(), "long.md", &text);
+    register_vault(vault.path());
+    sync(&db).await;
+
+    let last = stored_ids(&db).await.len() - 1;
+    let id = chunk_id(&path, last);
+    let words = "Section 3 line 11 of Delta";
+    assert!(found(&db, words).await);
+    db.forget_memory(&id, "person", "test").await.unwrap();
+    assert!(!found(&db, words).await);
+
+    // A line added at the end of another part.
+    write(
+        vault.path(),
+        "long.md",
+        &text.replacen(
+            "# Delta\n\n",
+            "# Delta\n\nA new opening about the harbour.\n\n",
+            1,
+        ),
+    );
+    sync(&db).await;
+    assert!(found(&db, "A new opening about the harbour").await);
+    assert!(!found(&db, words).await, "the forgotten part came back");
+}
+
 #[tokio::test]
 async fn note_rewritten_to_boilerplate_drops_its_old_text() {
     let _lock = data_dir_lock().await;
