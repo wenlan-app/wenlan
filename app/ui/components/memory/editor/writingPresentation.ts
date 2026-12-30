@@ -27,6 +27,7 @@ import {
 import { tags } from "@lezer/highlight";
 import i18next from "i18next";
 import { hiddenUrlPrefixLength } from "../../../lib/displayUrl";
+import { isFollowedAnywhere } from "../../../lib/materialCards";
 import { SourceLinkCardWidget, SourceLinkIconWidget, sourceLinkInfo, sourceLinkPlaceAt, sourceLinkUrls } from "./sourcePaste";
 import {
   attachmentKind,
@@ -315,6 +316,8 @@ const BARE_FILE_NAME = /^[\w@-][\w.@-]*\.(?:md|markdown|txt|json|jsonl|html?|pdf
 
 export function filePathName(code: string): string | null {
   const path = code.trim();
+  // Any name will do for a file Wenlan follows: footage is often called with spaces.
+  if (isFollowedAnywhere(path)) return path.split(/[\\/]/).pop()!;
   if (!path || /\s/.test(path) || /^[a-z][a-z0-9+.-]*:\/\//i.test(path)) return null;
   const segments = path.split("/");
   // A bare file name reads the same way as the files beside it in a path.
@@ -330,16 +333,62 @@ export function filePathName(code: string): string | null {
   return folder ? `${last}/` : last;
 }
 
+/** Draws what there is to say about a file the text names, right after its name. */
+const textFileStates = Facet.define<TextFileStates, TextFileStates | null>({ combine: (values) => values[0] ?? null });
+
+export interface TextFileStates {
+  show(container: HTMLElement, path: string): void;
+  hide(container: HTMLElement): void;
+}
+
+const FILE_STATE = "[data-file-state]";
+const drawnStates = new WeakMap<Element, TextFileStates>();
+
+/** A closed table cell is a copy of a drawing: gives the copy its own states. */
+export function showFileStates(view: EditorView, root: HTMLElement): void {
+  const states = view.state.facet(textFileStates);
+  if (!states) return;
+  for (const state of root.querySelectorAll<HTMLElement>(FILE_STATE)) {
+    // What the drawing showed when it was copied is not alive here.
+    state.replaceChildren();
+    // Its button is pressed, not the cell around it.
+    for (const type of ["mousedown", "click"]) state.addEventListener(type, (event) => event.stopPropagation());
+    drawnStates.set(state, states);
+    states.show(state, state.dataset.fileState!);
+  }
+}
+
+/** Before a cell or its whole table is drawn again or taken away. */
+export function hideFileStates(root: HTMLElement): void {
+  for (const state of root.querySelectorAll<HTMLElement>(FILE_STATE)) drawnStates.get(state)?.hide(state);
+}
+
 class FilePathWidget extends WidgetType {
-  constructor(readonly name: string, readonly path: string) {
+  constructor(readonly name: string, readonly path: string, readonly states: TextFileStates | null) {
     super();
   }
 
   eq(other: FilePathWidget): boolean {
-    return other.name === this.name && other.path === this.path;
+    return other.name === this.name && other.path === this.path && other.states === this.states;
   }
 
   toDOM(): HTMLElement {
+    const chip = this.chip();
+    if (!this.states) return chip;
+    const box = document.createElement("span");
+    const state = box.appendChild(document.createElement("span"));
+    box.prepend(chip);
+    state.dataset.fileState = this.path;
+    state.addEventListener("mousedown", (event) => event.preventDefault());
+    this.states.show(state, this.path);
+    return box;
+  }
+
+  destroy(dom: HTMLElement): void {
+    if (this.states && dom.lastElementChild) this.states.hide(dom.lastElementChild as HTMLElement);
+  }
+
+  private chip(): HTMLElement {
     const chip = document.createElement("span");
     chip.className = "cm-writing-file-path";
     chip.textContent = this.name;
@@ -705,8 +754,9 @@ function isBrowserUrl(url: string): boolean {
   return /^https?:\/\//i.test(url.trim());
 }
 
-export function writingPresentation(): Extension {
+export function writingPresentation(states?: TextFileStates | null): Extension {
   return [
+    states ? textFileStates.of(states) : [],
     writingCompositionActive,
     steadyMarks(),
     // Let CodeMirror synchronize the DOM selection before revealing its syntax.
@@ -841,7 +891,7 @@ function buildWritingRanges(view: EditorView): WritingRanges {
           const name = filePathName(path);
           const typingIt = contentFocused && caretInside(state, node.from, node.to);
           if (name && !typingIt && !(contentFocused && markIsRevealed(state, node.from, node.to))) {
-            addConcealment(node.from, node.to, new FilePathWidget(name, path.trim()));
+            addConcealment(node.from, node.to, new FilePathWidget(name, path.trim(), isFollowedAnywhere(path.trim()) ? state.facet(textFileStates) : null));
             return false;
           }
           addMarkClass(node.from, node.to, "cm-writing-inline-code");

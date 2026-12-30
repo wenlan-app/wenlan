@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The original files a page's material cards name, and whether they are still
-//! what the card describes.
+//! The original files a page names, and whether they are still what it describes.
 //!
-//! A card is a `> [!material] Title` callout. Each full path in backticks inside
-//! it is one original: a file or a folder that stays where it is and is never
+//! A picture, video or sound counts wherever the page names it: any full path in
+//! backticks, in a list, a table or a sentence. On a material card, a `> [!material]
+//! Title` callout, any other file or folder counts too: elsewhere those are mostly
+//! code, which changes all the time. An original stays where it is and is never
 //! copied. `db/page_files.rs` keeps what each original looked like when it was
 //! first seen or last said to be fine; everything else is worked out when asked.
 //!
@@ -24,8 +25,8 @@ use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
 pub use wenlan_types::page_files::media_type;
 use wenlan_types::page_files::{
-    is_full_path, PageFile, PageFileAction, PageFileDropped, PageFileKind, PageFileState,
-    PageFileUse,
+    is_followed_anywhere, is_full_path, names_originals, PageFile, PageFileAction, PageFileDropped,
+    PageFileKind, PageFileState, PageFileUse,
 };
 
 const BLOCK: u64 = 64 * 1024;
@@ -40,15 +41,17 @@ const FIND_TIME: Duration = Duration::from_secs(5);
 /// cannot take every worker thread.
 static LOOKS: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(4)));
 
-/// An original as one card names it.
+/// An original as one card, or the page's own text, names it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NamedFile {
+    /// The card's title, or the file's own name in the text.
     pub card: String,
+    pub in_text: bool,
     pub path: String,
     pub dropped: Option<PageFileDropped>,
 }
 
-/// A page with material cards, to compare another page's originals with.
+/// Another page that names originals, to compare another page's originals with.
 #[derive(Debug, Clone)]
 pub struct CardPage {
     pub id: String,
@@ -163,14 +166,15 @@ impl DroppedLine {
     }
 }
 
-/// The originals the material cards of `content` name, each once per page, in
-/// page order.
+/// The originals `content` names, each once: those of its material cards, then
+/// those only its text names, both in page order.
 pub fn named_files(content: &str) -> Vec<NamedFile> {
-    use pulldown_cmark::{Event, Parser, Tag, TagEnd, TextMergeStream};
-    if !content.to_ascii_lowercase().contains("[!material]") {
+    use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd, TextMergeStream};
+    if !names_originals(content) {
         return Vec::new();
     }
     let mut files: Vec<NamedFile> = Vec::new();
+    let mut in_text: Vec<NamedFile> = Vec::new();
     let mut quotes = 0usize;
     // The title of the card being read; empty until its first line is known.
     let mut card: Option<String> = None;
@@ -180,7 +184,7 @@ pub fn named_files(content: &str) -> Vec<NamedFile> {
     let mut dropped: Option<DroppedLine> = None;
     let mut lines: Vec<Option<DroppedLine>> = Vec::new();
     let mut titles: Vec<String> = Vec::new();
-    for event in TextMergeStream::new(Parser::new(content)) {
+    for event in TextMergeStream::new(Parser::new_ext(content, Options::ENABLE_TABLES)) {
         match event {
             Event::Start(Tag::BlockQuote(_)) => {
                 quotes += 1;
@@ -215,6 +219,8 @@ pub fn named_files(content: &str) -> Vec<NamedFile> {
                 dropped = dropped.or_else(|| dropped_line(&line));
                 line.clear();
             }
+            // A cell is no line of its own: "Dropped" may be a column's name.
+            Event::End(TagEnd::TableCell) => line.clear(),
             Event::Code(code) => {
                 if let Some(title) = &card {
                     let path = code.trim();
@@ -224,13 +230,23 @@ pub fn named_files(content: &str) -> Vec<NamedFile> {
                     if is_full_path(path) && !files.iter().any(|file| file.path == path) {
                         files.push(NamedFile {
                             card: title.trim().to_owned(),
+                            in_text: false,
                             path: path.to_owned(),
                             dropped: None,
                         });
                     }
-                }
-                if card.is_none() {
+                } else {
                     first_line = false;
+                    let path = code.trim();
+                    if is_followed_anywhere(path) {
+                        let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+                        in_text.push(NamedFile {
+                            card: name.to_owned(),
+                            in_text: true,
+                            path: path.to_owned(),
+                            dropped: None,
+                        });
+                    }
                 }
             }
             _ => {}
@@ -238,6 +254,11 @@ pub fn named_files(content: &str) -> Vec<NamedFile> {
     }
     for (file, line) in files.iter_mut().zip(lines) {
         file.dropped = line.map(|line| line.among(&titles));
+    }
+    for file in in_text {
+        if !files.iter().any(|named| named.path == file.path) {
+            files.push(file);
+        }
     }
     files
 }
@@ -270,7 +291,7 @@ fn nearest<'a>(path: &[String], cards: impl IntoIterator<Item = &'a Vec<String>>
         .map(|(at, _)| at)
 }
 
-/// Say for each of a page's originals which `others` have a card for it too,
+/// Say for each of a page's originals which `others` name it too,
 /// and why one of them dropped it. A card for a folder is also for its files,
 /// except one that has a nearer card on the folder's page: a film that uses the
 /// sound of a folder does not use the clips beside it.
@@ -561,8 +582,9 @@ async fn off_thread<T: Send + 'static>(
     .flatten()
 }
 
-/// Look at every original the page's cards name. A file seen for the first time
-/// is remembered as it is now.
+/// Look at every original the page names. A file seen for the first time is
+/// remembered as it is now. One only the text names that was never seen is left
+/// out: the page may speak of another computer, and nobody made a card for it.
 pub async fn look_at_page_files(
     db: &MemoryDB,
     page_id: &str,
@@ -615,6 +637,14 @@ pub async fn look_at_page_files(
             db.remember_page_file(page_id, &file.path, seen.as_ref(), now)
                 .await?;
         }
+        let never_seen = seen.is_none()
+            && matches!(
+                look.state,
+                PageFileState::NotHere | PageFileState::Unreadable
+            );
+        if file.in_text && never_seen {
+            continue;
+        }
         files.push(PageFile {
             card: file.card,
             path: file.path,
@@ -630,7 +660,7 @@ pub async fn look_at_page_files(
 }
 
 fn not_named() -> WenlanError {
-    WenlanError::NotFound("no material card on this page names that file".into())
+    WenlanError::NotFound("this page does not name that file".into())
 }
 
 /// Say the card holds for the file as it is now, or stop following it.
@@ -822,3 +852,22 @@ pub fn shown_file(path: &str, name: Option<&str>) -> Option<(PathBuf, &'static s
 #[cfg(test)]
 #[path = "page_files_test.rs"]
 mod tests;
+
+// Here, not with the other tests: CI checks this file on every system.
+#[cfg(all(test, unix))]
+mod unreadable_tests {
+    use super::{tests::states, PageFileState};
+
+    #[tokio::test]
+    async fn a_file_only_the_text_names_that_never_could_be_read_is_left_out() {
+        let (db, _tmp) = crate::db::tests::test_db().await;
+        let dir = tempfile::tempdir().unwrap();
+        // A link to itself: there, and never readable, for any user.
+        let file = dir.path().join("loop.mp4");
+        std::os::unix::fs::symlink(&file, &file).unwrap();
+        let path = file.display();
+        assert!(states(&db, &format!("See `{path}`.")).await.is_empty());
+        let card = format!("> [!material] Loop\n> `{path}`");
+        assert_eq!(states(&db, &card).await[0].0, PageFileState::Unreadable);
+    }
+}
