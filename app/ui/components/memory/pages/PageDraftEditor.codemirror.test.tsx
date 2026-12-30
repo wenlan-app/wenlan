@@ -296,7 +296,7 @@ it("opens the ordinary page when it changed elsewhere while the person was leavi
 
 it("tries a refused page again only after more is typed", async () => {
   const { body, view } = await renderEditor();
-  vi.mocked(publishPageDraft).mockRejectedValue(new Error("offline"));
+  vi.mocked(publishPageDraft).mockRejectedValue(Object.assign(new Error("no"), { code: "invalid_page_draft" }));
   vi.useFakeTimers();
   typeTitle("Garden plan");
   body.focus();
@@ -499,4 +499,18 @@ it("UX-SAVE-5 still leaves while the browser says it is offline", async () => {
   act(() => { left = ref.current!.flush(); });
   await act(async () => { expect(await left).toBe(true); });
   expect(publishPageDraft).toHaveBeenCalledTimes(1);
+});
+
+it("UX-SAVE-5 tries again by itself when Wenlan was away in the pause", async () => {
+  const { body, onPublished, view } = await renderEditor();
+  vi.useFakeTimers();
+  vi.mocked(listShares).mockRejectedValueOnce(new Error("Failed to fetch"));
+  typeTitle("Garden plan");
+  body.focus();
+  act(() => replaceDocument(view, "Sow peas"));
+  await pause();
+  expect(publishPageDraft).not.toHaveBeenCalled();
+  await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+  expect(publishPageDraft).toHaveBeenCalledTimes(1);
+  expect(onPublished).toHaveBeenCalledTimes(1);
 });
