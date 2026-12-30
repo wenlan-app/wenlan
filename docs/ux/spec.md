@@ -6420,16 +6420,25 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   saved or started because the disk is full, the terminal and the AI tools say
   the disk is full and to free some space; when Wenlan may not write in its
   pages folder or its library, they say that, and `wenlan doctor` names the
-  folder; a start that ends at once says why on a Mac and on Linux with no
+  folder. A library this account may not write in is named the same way by
+  every command that meets it, `start`, `open`, `setup`, `capture`, `status` and
+  `doctor` among them, with what to do; none sends the person to another
+  command to learn why. A start that ends at once says why on a Mac and on Linux with no
   systemd user session. When
   Wenlan goes away before it answers a save, the terminal says it may not have
   been done. A proxy set in the environment never hides a Wenlan that runs
   here. A command other tools have and
   Wenlan does not (`update`, `logs`, `save`) names the one that does it.
   `wenlan sources list` names the connected folders and what is wrong with one
-  that cannot be read.
+  that cannot be read, one this account may not open included.
   When the pages folder was moved or deleted, `wenlan pages` and `wenlan
   doctor` say so, that Wenlan still has the pages, and how to get the files back.
+  While it runs, Wenlan does not make a deleted folder again by itself, since
+  the person may put it back. A save, or the next start, makes a new one, and
+  the other pages get their files back in it by themselves: 500 at a time, every
+  half minute. A linked vault's notes stay in the vault, and their pages wait
+  without a file until the note changes there. A change that
+  failed is named in words, never by an AI tool's own command (`write_page`).
   `wenlan status` and `wenlan doctor` say when the settings file is damaged,
   which file it is, and when search works by exact words only because its model
   is missing. Tests `connect_errors_are_one_plain_line_across_cli_commands`,
@@ -6448,6 +6457,9 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_cli_4_status_says_when_search_has_no_model`,
   `ux_cli_4_connected_folders_are_listed_with_what_is_wrong`,
   `ux_cli_4_a_pages_folder_that_is_gone_is_not_an_empty_library`,
+  `ux_cli_4_a_save_after_the_pages_folder_was_deleted_brings_the_rest_back`,
+  `ux_cli_4_a_deleted_pages_folder_leaves_a_vaults_only_note_alone`,
+  `ux_cli_4_a_library_of_another_account_is_named`,
   `ux_cli_4_another_program_on_the_port_is_named_and_a_capture_is_kept` and
   `ux_cli_4_a_refusal_from_another_program_is_not_called_wenlans`.
   原文：「要讓體驗簡潔易懂」（2026-11-16 08:23Z）。
@@ -6462,7 +6474,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   A repository counts as yours when it has no `origin`, when one of its latest
   5,000 commits carries your git email, or when GitHub lets you push to it.
   In anyone else's, in your home folder and in a temporary folder no Space is
-  made and the save goes where it went before. Neither is one made when you
+  made and the save goes where it went before; the terminal says once which of
+  these it was. Neither is one made when you
   chose a default Space, named a Space, mapped the folder to one, removed the
   one Wenlan made for this repository, or removed another Space of that name
   whose saves still carry it. A preference or a fact about you belongs
@@ -6497,6 +6510,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_cli_5_a_default_space_you_chose_keeps_your_saves`,
   `ux_cli_5_earlier_saves_of_the_repository_come_along`,
   `ux_cli_5_whose_repository_it_is`,
+  `ux_cli_5_no_space_in_a_temporary_folder_is_said_as_that`,
   `ux_cli_5_a_first_save_from_an_ai_tool_makes_the_space_and_says_so`,
   `ux_cli_5_a_preference_makes_no_space`,
   `ux_cli_5_a_held_preference_is_offered_inside_a_project`,
@@ -6699,11 +6713,15 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   and empty and the command exits zero. A missing pages folder with pages in
   the library, or a pages folder the person chose themselves, still reports
   the check as incomplete. A folder connected since Wenlan started, a file left
-  out on purpose and a file waiting for a model are not problems.
+  out on purpose and a file waiting for a model are not problems. Neither is a
+  page made from a connected file having no page file of its own. Memories that
+  only wait for the search model are said to wait, with no repair offered.
   原文：真實環境測試 2026-12（新用戶第一次跑 `wenlan lint`）。
   Tests `ux_cli_13_an_empty_default_pages_report_exits_zero`,
   `files_left_out_or_waiting_for_a_model_are_not_findings`,
   `lint_knows_a_folder_added_since_the_start`,
+  `a_page_made_from_a_connected_file_needs_no_page_file`,
+  `lint_says_memories_without_a_vector_wait_for_the_search_model`,
   `missing_default_pages_root_is_a_clean_empty_library`,
   `missing_default_pages_root_with_active_pages_stays_incomplete`,
   `missing_default_pages_root_through_symlink_stays_incomplete` and

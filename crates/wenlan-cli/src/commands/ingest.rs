@@ -140,17 +140,33 @@ fn find_source<'a>(sources: &'a [Source], wanted: &str) -> Result<&'a Source, St
     }
 }
 
-/// Whether the folder or file is known to be gone. A Zotero collection has no
-/// folder here, and one that may not be looked at is not gone.
-fn is_gone(source: &Source) -> bool {
-    source.source_type != wenlan_types::sources::SourceType::Zotero
-        && matches!(source.path.try_exists(), Ok(false))
+/// Why the folder or file cannot be read from here, when that is plain to see.
+/// A Zotero collection has no folder here.
+fn unreadable(source: &Source) -> Option<&'static str> {
+    if source.source_type == wenlan_types::sources::SourceType::Zotero {
+        return None;
+    }
+    let opened = if source.path.is_dir() {
+        std::fs::read_dir(&source.path).map(drop)
+    } else {
+        std::fs::File::open(&source.path).map(drop)
+    };
+    match opened.err()?.kind() {
+        std::io::ErrorKind::NotFound => Some("it is not there any more"),
+        std::io::ErrorKind::PermissionDenied => {
+            Some("this terminal may not open it. If Wenlan cannot either, give your user account read access to it")
+        }
+        _ => None,
+    }
 }
 
 /// Each connected folder or file: where it is, how many files are in it, when
-/// Wenlan last read it, and why it cannot read it now. `gone` says whether
-/// one is no longer on this computer.
-fn sources_as_text(sources: &[Source], gone: impl Fn(&Source) -> bool) -> String {
+/// Wenlan last read it, and why it cannot read it now. `unreadable` says why
+/// one cannot be read from here.
+fn sources_as_text(
+    sources: &[Source],
+    unreadable: impl Fn(&Source) -> Option<&'static str>,
+) -> String {
     use wenlan_types::sources::SyncStatus;
     if sources.is_empty() {
         return "Wenlan reads no folder yet. `wenlan sources add <folder>` connects one.\n".into();
@@ -171,15 +187,13 @@ fn sources_as_text(sources: &[Source], gone: impl Fn(&Source) -> bool) -> String
         if matches!(source.status, SyncStatus::Paused) {
             said.push("changes are not followed".into());
         }
-        match (&source.status, source.last_sync) {
-            (SyncStatus::Error(why) | SyncStatus::Unavailable(why), _) => {
+        match (&source.status, source.last_sync, unreadable(source)) {
+            (SyncStatus::Error(why) | SyncStatus::Unavailable(why), _, _) => {
                 said.push(format!("cannot be read now: {why}"));
             }
-            _ if gone(source) => {
-                said.push("cannot be read now: it is not there any more".into());
-            }
-            (_, Some(at)) => said.push(format!("last read {}", super::backup::day(at))),
-            (_, None) => said.push("not read yet".into()),
+            (_, _, Some(why)) => said.push(format!("cannot be read now: {why}")),
+            (_, Some(at), None) => said.push(format!("last read {}", super::backup::day(at))),
+            (_, None, None) => said.push("not read yet".into()),
         }
         match source.last_sync_errors {
             0 => {}
@@ -290,7 +304,9 @@ pub async fn run_sources(
                 ResolvedFormat::Table => {
                     print!(
                         "{}",
-                        sources_as_text(&sources, |source| client.is_local() && is_gone(source))
+                        sources_as_text(&sources, |source| {
+                            client.is_local().then(|| unreadable(source)).flatten()
+                        })
                     );
                     Ok(())
                 }
@@ -715,7 +731,7 @@ mod tests {
     fn ux_cli_4_connected_folders_are_listed_with_what_is_wrong() {
         use wenlan_types::sources::{SourceType, SyncStatus};
         assert_eq!(
-            sources_as_text(&[], |_| false),
+            sources_as_text(&[], |_| None),
             "Wenlan reads no folder yet. `wenlan sources add <folder>` connects one.\n"
         );
         let notes = Source {
@@ -757,7 +773,10 @@ mod tests {
             ..once.clone()
         };
         assert_eq!(
-            sources_as_text(&[notes.clone(), gone, once, deleted], |source| source.path.ends_with("deleted")),
+            sources_as_text(&[notes.clone(), gone, once, deleted], |source| source
+                .path
+                .ends_with("deleted")
+                .then_some("it is not there any more")),
             "/home/me/notes\n  1 file · Space: work · not read yet · 2 files had trouble\n\
              /home/me/gone\n  3 files · cannot be read now: the folder is not there\n\
              /home/me/once\n  5 files · 2 still to read · changes are not followed · not read yet\n\
@@ -769,10 +788,13 @@ mod tests {
             path: "zotero://collection/1".into(),
             ..notes
         };
-        assert!(sources_as_text(&[collection.clone()], is_gone).starts_with("Thesis\n  1 file"));
-        assert!(!is_gone(&collection));
+        assert!(sources_as_text(&[collection.clone()], unreadable).starts_with("Thesis\n  1 file"));
+        assert_eq!(unreadable(&collection), None);
         collection.source_type = SourceType::Directory;
-        assert!(is_gone(&collection));
+        assert_eq!(unreadable(&collection), Some("it is not there any more"));
+        let dir = tempfile::tempdir().unwrap();
+        collection.path = dir.path().to_path_buf();
+        assert_eq!(unreadable(&collection), None);
     }
 
     #[test]

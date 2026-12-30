@@ -1113,6 +1113,23 @@ fn files_by_origin_id(root: &Dir) -> Result<(HashMap<String, Vec<String>>, usize
     Ok((claims, unreadable))
 }
 
+/// The pages that have a record or a file in the pages folder; none for a
+/// folder that is not there. An error when a file could not be opened, since
+/// it may be any page's.
+pub(super) fn pages_with_a_file_or_record(path: &Path) -> Result<HashSet<String>, WenlanError> {
+    if !path.exists() {
+        return Ok(HashSet::new());
+    }
+    KnowledgeProjectionWrite::with_projection_capabilities(path, |capabilities| {
+        let state = read_state_strict(&capabilities.wenlan)?;
+        let (files, unreadable) = files_by_origin_id(&capabilities.root)?;
+        if unreadable > 0 {
+            return Err(WenlanError::Conflict("page_file_unreadable".to_string()));
+        }
+        Ok(state.pages.into_keys().chain(files.into_keys()).collect())
+    })
+}
+
 /// Whether page `page_id`'s recorded file is still gone, checked again just
 /// before it is archived.
 pub fn page_file_still_gone(path: &Path, page_id: &str) -> Result<bool, WenlanError> {

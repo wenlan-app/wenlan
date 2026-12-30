@@ -3711,7 +3711,20 @@ fn refusal_next_step(status: u16, reason: Option<&str>) -> Option<&'static str> 
     }
 }
 
+/// What a request was, in words a person can read: the terminal shows these
+/// replies too, and a tool's name means nothing there.
+fn in_words(verb: &str) -> String {
+    match verb {
+        "write_page" => "page change".into(),
+        "read_page" => "reading of the page".into(),
+        "delete_page" => "page removal".into(),
+        _ if verb.starts_with('/') => "request".into(),
+        _ => verb.replace('_', " "),
+    }
+}
+
 fn tool_error(e: WenlanError, verb: &str) -> CallToolResult {
+    let verb = &*in_words(verb);
     let refused = match &e {
         WenlanError::Api { status, .. } => (400..500).contains(status) && *status != 408,
         WenlanError::Unreachable(_) | WenlanError::SourceScopeNotConfirmed => true,
@@ -22319,6 +22332,16 @@ mod tests {
         assert!(text(409, Some("page_revision_outdated")).contains("Read it again with read_page"));
         assert!(text(422, None).contains("Check each argument"));
         assert!(text(500, None).contains("may not have completed"));
+        // The terminal shows these replies too: no tool's name in them.
+        let failed = tool_error(
+            WenlanError::Api {
+                status: 500,
+                reason: None,
+            },
+            "write_page",
+        );
+        let failed = format!("{failed:?}");
+        assert!(failed.contains("The page change may not have completed."));
     }
 
     #[tokio::test]
