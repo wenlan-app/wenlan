@@ -398,8 +398,8 @@
           "from": [
             "If absent, install and configure local memory with the `wenlan` npm package,",
             "pinned to this plugin's exact version. It installs the runtime into",
-            "`~/.wenlan/bin`, runs `wenlan setup --basic` and `wenlan background on`, and",
-            "prints the status:",
+            "`~/.wenlan/bin`, writes the settings, starts Wenlan, connects the AI tools it",
+            "finds and says what each got:",
             "",
             "```bash",
             "npx -y wenlan@{{plugin_version}} setup",

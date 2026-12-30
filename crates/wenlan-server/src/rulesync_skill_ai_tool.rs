@@ -182,21 +182,25 @@ pub(crate) fn answer_shown(
     if prepared.preview.token != request.token {
         return Err(ServerError::Conflict(NOT_SHOWN.into()));
     }
+    let mut undo = None;
     if let Some(mut receipt) = answer {
         if receipt.previous.is_none() {
             receipt.adopted = setup
                 .adopted_skill_folders(&prepared.proposal.name)
                 .map_err(failed_store)?;
         }
-        sent::record_answer(
-            &mut store.state,
-            receipt,
-            prepared.delivery.tools.iter().copied().collect(),
-        )
-        .map_err(failed_store)?;
+        undo = Some(
+            sent::record_answer(
+                &mut store.state,
+                receipt,
+                prepared.delivery.tools.iter().copied().collect(),
+            )
+            .map_err(failed_store)?,
+        );
     }
     let name = prepared.proposal.name.clone();
-    let result = accept_skill_review(setup, store, prepared, Some(&request.token));
+    let result = accept_skill_review(setup, store, prepared, Some(&request.token))
+        .map(|saved| with_undo(saved, undo));
     drop(lock);
     if result.is_ok() {
         tracing::info!(skill = %name, "A proposed skill was answered in the AI tool");

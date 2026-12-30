@@ -14,7 +14,7 @@
 //!
 //! In doubt it asks. A duty ("always run the tests") is not a limit.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// What the new words do that the person should say yes to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -147,16 +147,27 @@ pub fn limit_line_gone(before: &str, after: &str) -> Option<Loosened> {
     // Only a sentence that is new can say it in other words. One that was there
     // before, "Ask me before deleting files", never stood for the one that goes.
     let (was, is) = (sentences(&said(before)), sentences(&said(after)));
-    let (in_was, in_is): (HashSet<&Vec<String>>, HashSet<&Vec<String>>) = (
-        was.iter().map(|one| &one.words).collect(),
-        is.iter().map(|one| &one.words).collect(),
-    );
+    let in_was: HashSet<&Vec<String>> = was.iter().map(|one| &one.words).collect();
     let new_words: Vec<Read> = is
         .iter()
         .filter(|one| !in_was.contains(&one.words) && one.words.len() <= LONGEST)
         .map(read)
         .collect();
-    for one in was.iter().filter(|one| !in_is.contains(&one.words)) {
+    // Each copy counts: "Ask me before deploying" under Staging does not stand
+    // for the one that goes from Production, nor one tool's own for all tools'.
+    let mut copies: HashMap<&Vec<String>, usize> = HashMap::new();
+    for one in &is {
+        *copies.entry(&one.words).or_default() += 1;
+    }
+    let gone = |one: &&Sentence| match copies.get_mut(&one.words) {
+        Some(left) if *left > 0 => {
+            *left -= 1;
+            false
+        }
+        _ => true,
+    };
+    let mut reworded: HashMap<&Vec<String>, usize> = HashMap::new();
+    for one in was.iter().filter(gone) {
         if one.words.len() > LONGEST {
             continue;
         }
@@ -189,7 +200,7 @@ pub fn limit_line_gone(before: &str, after: &str) -> Option<Loosened> {
                 .collect()
         };
         let about = topic(&limit);
-        let again = new_words.iter().any(|later| {
+        let says_it_again = |later: &&Read| {
             let same = about.intersection(&topic(later)).count();
             same * 2 >= about.len()
                 && later.limits
@@ -199,8 +210,11 @@ pub fn limit_line_gone(before: &str, after: &str) -> Option<Loosened> {
                 && no_more_than(&limit, later)
                 && !later.acts.contains("unasked")
                 && !matches!(loosened(&one.shown, &later.shown), Some(Loosened::Gives(_)))
-        });
-        if !again {
+        };
+        // One new sentence stands for one copy that goes, not for all of them.
+        let stood_for = reworded.entry(&one.words).or_default();
+        *stood_for += 1;
+        if new_words.iter().filter(says_it_again).count() < *stood_for {
             return Some(Loosened::Drops(one.shown.clone()));
         }
     }
@@ -1268,6 +1282,40 @@ mod tests {
             let found = limit_line_gone(&format!("{gone}\n{stays}"), stays);
             assert_eq!(found, Some(Loosened::Drops(gone.into())), "{stays}");
         }
+        // The same limit still stands, but for something else.
+        let ask = "- Ask me before deploying.";
+        let wrapped = "- Ask me before\n  deploying.";
+        for (before, after) in [
+            (
+                format!("## Production\n{ask}\n## Staging\n{ask}\n"),
+                format!("## Production\n## Staging\n{ask}\n"),
+            ),
+            (
+                format!("Production:\n{ask}\n- Use blue.\n\nStaging:\n{ask}\n"),
+                format!("Production:\n- Use blue.\n\nStaging:\n{ask}\n"),
+            ),
+            (
+                format!("## Production\n{wrapped}\n## Staging\n{wrapped}\n"),
+                format!("## Production\n## Staging\n{wrapped}\n"),
+            ),
+        ] {
+            let found = limit_line_gone(&before, &after);
+            assert!(matches!(found, Some(Loosened::Drops(_))), "{after}");
+        }
+        // One copy reworded does not stand for the other one, which goes.
+        let found = limit_line_gone(
+            &format!("## Production\n{ask}\n## Staging\n{ask}\n"),
+            "## Production\n- Ask me before any deploying.\n## Staging\n",
+        );
+        assert_eq!(found, Some(Loosened::Drops(ask.into())));
+        // Both stay, in another order or under a renamed heading.
+        assert_eq!(
+            limit_line_gone(
+                &format!("## Production\n{ask}\n## Staging\n{ask}\n"),
+                &format!("## Staging\n{ask}\n## Live\n{ask}\n"),
+            ),
+            None
+        );
         // One sentence laid out over two lines is still the same.
         assert_eq!(
             limit_line_gone(

@@ -10,6 +10,8 @@ pub const MAX_SAVED_SKILL_FILE_BYTES: usize = 256 * 1024;
 pub const MAX_SAVED_SKILL_BYTES: usize = 512 * 1024;
 pub const PENDING_SKILLS_COMMAND: &str = crate::rulesync::TO_REVIEW_COMMAND;
 
+/// The first word of what a save says when the skill is new.
+pub const SKILL_ADDED: &str = "Added";
 /// What a save says when the skill already held exactly that text.
 pub const SKILL_UNCHANGED: &str = "Already the same as the saved skill; nothing changed.";
 
@@ -185,6 +187,38 @@ pub struct SkillTwin {
     /// The other tools that hold the skill, newest first; a copy that reads
     /// the same as the newer one is named too.
     pub older: Vec<SavedSkillTool>,
+    /// Each different text, the newest first, so the person can pick either.
+    /// Empty when a copy changed since the question was made.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wordings: Vec<SkillWording>,
+    /// `wordings` say every difference. Otherwise a screen offers the changes
+    /// too, so nobody picks a text with a part they were not shown.
+    #[serde(default)]
+    pub all_said: bool,
+}
+
+/// One text of a skill whose copies differ, in the words only it has.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillWording {
+    /// The tools whose copy reads this way, newest first. Answering with the
+    /// first one's scope puts this text in every tool that holds the skill.
+    pub tools: Vec<SavedSkillTool>,
+    /// The sentences this text has and the one it is compared with lacks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub says: Vec<String>,
+    /// Set when `says` is empty: the sentences this text does without.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lacks: Vec<String>,
+    /// Sentences that differ beyond the ones listed.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub more: usize,
+    /// Other files of the skill that differ, by path in its folder.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_files: Vec<String>,
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 /// The check that stopped an AI tool's save from going to the tools by itself.
@@ -315,6 +349,15 @@ pub enum SkillProposalOrigin {
     Delivery { tool: SavedSkillTool },
 }
 
+/// How Wenlan's card takes a skill save back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillUndo {
+    /// Names this save as it stands: a later save of the skill ends it.
+    pub code: String,
+    /// How many saves in a row it takes back.
+    pub saves: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum SaveSkillResult {
@@ -323,6 +366,9 @@ pub enum SaveSkillResult {
         outdated: bool,
         name: String,
         delivery: Option<RulesSyncReport>,
+        /// For an AI tool's save that can still be taken back.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        undo: Option<SkillUndo>,
     },
     Proposed {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
