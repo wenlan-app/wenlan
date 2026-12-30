@@ -4,9 +4,12 @@
 const childProcess = require("child_process");
 const crypto = require("crypto");
 const fs = require("fs");
+const http = require("http");
 const https = require("https");
+const net = require("net");
 const os = require("os");
 const path = require("path");
+const tls = require("tls");
 const { pipeline } = require("stream/promises");
 
 const REPO = "wenlan-app/wenlan";
@@ -93,6 +96,86 @@ const REQUEST_IDLE_MS = 30_000;
 const REQUEST_TOTAL_MS = 5 * 60_000;
 const MAX_REDIRECTS = 10;
 
+// The proxy npm itself would use for `host`, or null to go straight there.
+// Node's own requests ignore these settings, so behind a company proxy npm
+// fetched this package and then the download failed.
+function proxyFor(host, env = process.env) {
+  const first = (...names) => names.map((name) => env[name]).find(Boolean) || "";
+  const direct = first("npm_config_noproxy", "no_proxy", "NO_PROXY")
+    .split(",")
+    .map((name) => name.trim().replace(/^\*?\./, ""))
+    .some((name) => name && (name === "*" || host === name || host.endsWith(`.${name}`)));
+  const proxy = first(
+    // npm's own settings go before the environment, as npm has them.
+    "npm_config_https_proxy",
+    "npm_config_proxy",
+    "https_proxy",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "all_proxy"
+  );
+  if (direct || !proxy) return null;
+  let url;
+  try {
+    url = new URL(proxy.includes("://") ? proxy : `http://${proxy}`);
+    decodeURIComponent(url.username + url.password);
+  } catch {
+    // The value can hold a password, so it is not repeated.
+    throw new Error("The proxy set on this computer is not a valid address. Check HTTPS_PROXY and `npm config get proxy`.");
+  }
+  return ["http:", "https:"].includes(url.protocol) ? url : null;
+}
+
+// Opens a tunnel through the proxy. The TLS connection inside it is still
+// with the download host, checked as always.
+class TunnelAgent extends https.Agent {
+  constructor(proxy) {
+    super();
+    this.proxy = proxy;
+  }
+
+  createConnection(options, callback) {
+    const { protocol, hostname, port, username, password } = this.proxy;
+    const secure = protocol === "https:";
+    const target = `${options.host}:${options.port}`;
+    const headers = { Host: target };
+    if (username) {
+      const login = `${decodeURIComponent(username)}:${decodeURIComponent(password)}`;
+      headers["Proxy-Authorization"] = `Basic ${Buffer.from(login).toString("base64")}`;
+    }
+    const fail = (why) => callback(new Error(`The proxy ${this.proxy.host} ${why}`));
+    const host = hostname.replace(/^\[|\]$/g, "");
+    const req = (secure ? https : http).request({
+      host,
+      // Its own certificate, not the download host's in the Host header.
+      servername: net.isIP(host) ? "" : host,
+      ca: options.ca,
+      port: port || (secure ? 443 : 80),
+      method: "CONNECT",
+      path: target,
+      headers,
+      agent: false,
+    });
+    req.once("connect", (res, socket) => {
+      if (res.statusCode !== 200) {
+        socket.destroy();
+        fail(`refused the download (HTTP ${res.statusCode}).`);
+        return;
+      }
+      callback(null, tls.connect({ ...options, socket, servername: options.host }));
+    });
+    req.once("error", (error) => fail(`cannot be reached: ${error.message}.`));
+    req.end();
+    this.connecting = req;
+  }
+
+  // The download has no socket until the tunnel stands, so ending it does not
+  // end this.
+  stopConnecting() {
+    this.connecting?.destroy(new Error("no answer"));
+  }
+}
+
 function getResponse(url, headers, options) {
   const { get = https.get, idleMs = REQUEST_IDLE_MS, deadline } = options;
   return new Promise((resolve, reject) => {
@@ -100,6 +183,7 @@ function getResponse(url, headers, options) {
     let response;
     let headersTimer;
     let totalTimer;
+    let tunnel;
     const clearTimers = () => {
       clearTimeout(headersTimer);
       clearTimeout(totalTimer);
@@ -109,6 +193,7 @@ function getResponse(url, headers, options) {
       reject(error);
       response?.destroy(error);
       req?.destroy(error);
+      if (!response) tunnel?.stopConnecting();
     };
     const remaining = deadline - Date.now();
     if (remaining <= 0) {
@@ -119,7 +204,9 @@ function getResponse(url, headers, options) {
     headersTimer = setTimeout(timeout, Math.min(idleMs, remaining));
     totalTimer = setTimeout(timeout, remaining);
     try {
-      req = get(url, { headers: { "User-Agent": "wenlan", ...headers } }, (res) => {
+      const proxy = get === https.get ? proxyFor(new URL(url).hostname) : null;
+      if (proxy) tunnel = new TunnelAgent(proxy);
+      req = get(url, { agent: tunnel, headers: { "User-Agent": "wenlan", ...headers } }, (res) => {
         response = res;
         clearTimeout(headersTimer);
         res.once("end", clearTimers);
@@ -670,6 +757,8 @@ module.exports = {
   extractBinaries,
   installBinaries,
   latestTag,
+  proxyFor,
+  TunnelAgent,
   hasUserServiceManager,
   setupSteps,
   START_FOR_THIS_SESSION,
