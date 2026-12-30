@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createRef } from "react";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
@@ -44,7 +44,7 @@ beforeEach(() => {
     id: input.id, title: "", content: "", version: 2, status: "active", creation_kind: "authored",
   }) as Page);
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => { vi.useRealTimers(); onlineManager.setOnline(true); });
 
 async function renderEditor(space: string | null = null, folderPath?: string) {
   const ref = createRef<PageDraftEditorHandle>();
@@ -450,4 +450,33 @@ it("UX-SAVE-5 asks again whether the Space is shared just before the page become
   await pause();
   expect(createPageDraft).toHaveBeenCalled();
   expect(publishPageDraft).not.toHaveBeenCalled();
+});
+
+it("UX-SAVE-5 does not take an older answer about sharing that is still on its way", async () => {
+  const { body, client, view } = await renderEditor("Garden");
+  vi.useFakeTimers();
+  vi.mocked(listShares).mockImplementationOnce(() => new Promise((resolve) => { setTimeout(() => resolve([]), 3_000); }))
+    .mockResolvedValue([{ kind: "space", target: "Garden" }] as never);
+  void client.refetchQueries({ queryKey: ["shares"] });
+  typeTitle("Garden plan");
+  body.focus();
+  act(() => replaceDocument(view, "Sow peas"));
+  await pause();
+  expect(createPageDraft).toHaveBeenCalled();
+  expect(publishPageDraft).not.toHaveBeenCalled();
+});
+
+it("UX-SAVE-5 still leaves while the browser says it is offline", async () => {
+  const { body, ref, view } = await renderEditor();
+  vi.useFakeTimers();
+  typeTitle("Garden plan");
+  body.focus();
+  act(() => replaceDocument(view, "Sow peas"));
+  await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+  onlineManager.setOnline(false);
+  await pause();
+  let left: Promise<boolean>;
+  act(() => { left = ref.current!.flush(); });
+  await act(async () => { expect(await left).toBe(true); });
+  expect(publishPageDraft).toHaveBeenCalledTimes(1);
 });

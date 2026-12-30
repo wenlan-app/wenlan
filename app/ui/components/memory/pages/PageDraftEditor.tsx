@@ -472,7 +472,10 @@ const HydratedPageDraftEditor = forwardRef<PageDraftEditorHandle, HydratedEditor
       const settled = (async () => {
         try {
           // The list on screen may be some seconds old, and a Space shared since.
-          const now = await queryClient.fetchQuery({ queryKey: SHARES_KEY, queryFn: () => listShares(), staleTime: 0 });
+          // Asked here, not through the query: that may join an older request,
+          // and waits while the browser says it is offline.
+          const now = await listShares();
+          queryClient.setQueryData(SHARES_KEY, now);
           if (isShared(now, text.space) || autosave.hasUnsaved(liveSnapshotRef.current)
             || autosave.getIdentity().version !== expectedVersion) {
             setSettleTry((tries) => tries + 1);
