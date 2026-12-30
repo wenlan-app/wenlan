@@ -125,8 +125,9 @@ def check_own_login(home: Path, command: list[str]) -> None:
                 refuse(f"--own-login needs codex exec {flag}")
     try:
         login = json.loads((home / ".codex/auth.json").read_text("utf-8"))
-        renewed = datetime.fromisoformat(login["last_refresh"].replace("Z", "+00:00"))
-        age = datetime.now(timezone.utc) - renewed
+        # To the second: an older Python cannot read the rest.
+        renewed = datetime.fromisoformat(login["last_refresh"][:19])
+        age = datetime.now(timezone.utc) - renewed.replace(tzinfo=timezone.utc)
     except (OSError, ValueError, KeyError, AttributeError, TypeError):
         refuse("Codex's login file does not say when it was renewed")
     if age > LOGIN_MAX_AGE:
