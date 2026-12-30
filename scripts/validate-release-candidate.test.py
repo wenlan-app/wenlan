@@ -11,6 +11,7 @@ import io
 import json
 import os
 import shutil
+import sys
 import tarfile
 import tempfile
 import tomllib
@@ -20,6 +21,7 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
+from release_lines import LINES, pr_branch
 from release_targets import release_assets
 import release_archive
 
@@ -39,6 +41,7 @@ PACKAGE = load_script("package-release-artifacts.py", "package_release_for_valid
 MANIFEST = load_script("release-candidate-manifest.py", "manifest_for_validator")
 
 
+LINE = "main"
 HEAD_SHA = "a" * 40
 BASE_SHA = "b" * 40
 TREE_SHA = "c" * 40
@@ -273,11 +276,11 @@ def candidate_pr_detail(*, state: str, merged: bool) -> dict:
         "merged_at": "2026-08-01T12:34:56Z" if merged else None,
         "merge_commit_sha": "f" * 40 if merged else None,
         "base": {
-            "ref": "main",
+            "ref": LINE,
             "repo": {"id": 2, "full_name": "wenlan-app/wenlan"},
         },
         "head": {
-            "ref": VALIDATOR.RELEASE_BRANCH,
+            "ref": pr_branch(LINE),
             "sha": HEAD_SHA,
             "repo": {
                 "id": 2,
@@ -312,7 +315,7 @@ class TrustedCandidateApi(FakeContentApi):
             }
         if path == f"{prefix}/pulls/42":
             return self.pr
-        if path == f"{prefix}/git/ref/heads/main":
+        if path == f"{prefix}/git/ref/heads/{LINE}":
             return {"object": {"type": "commit", "sha": BASE_SHA}}
         return super().get_json(path, params=params)
 
@@ -576,7 +579,7 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
         original_get_json = api.get_json
 
         def stale_main(path: str, *, params=None):
-            if path.endswith("/git/ref/heads/main"):
+            if path.endswith(f"/git/ref/heads/{LINE}"):
                 return {"object": {"type": "commit", "sha": "f" * 40}}
             return original_get_json(path, params=params)
 
@@ -588,7 +591,7 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
             repository="wenlan-app/wenlan",
         )
         self.assertFalse(trusted)
-        self.assertIn("not the current main", reason)
+        self.assertIn(f"not the current {LINE}", reason)
 
         trusted, reason = CLASSIFIER.classify(
             event_name="pull_request",
@@ -654,7 +657,7 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
                 "event": "pull_request",
                 "status": "completed",
                 "conclusion": "success",
-                "head_branch": VALIDATOR.RELEASE_BRANCH,
+                "head_branch": pr_branch(LINE),
                 "head_sha": HEAD_SHA,
                 "head_repository": {
                     "id": 2,
@@ -695,6 +698,7 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
                     run_attempt=artifact_attempt,
                     pr_number=42,
                     pr_author="7xuanlu",
+                    base_ref=LINE,
                     head_sha=HEAD_SHA,
                     tree_sha=HEAD_TREE_SHA,
                     version="0.15.4",
@@ -724,7 +728,7 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
                             "id": 1,
                             "repository_id": 2,
                             "head_repository_id": 2,
-                            "head_branch": VALIDATOR.RELEASE_BRANCH,
+                            "head_branch": pr_branch(LINE),
                             "head_sha": HEAD_SHA,
                         },
                     }
@@ -1119,7 +1123,7 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
                 event = {
                     "action": "completed",
                     "workflow_run": {
-                        "head_branch": VALIDATOR.RELEASE_BRANCH,
+                        "head_branch": pr_branch(LINE),
                         "conclusion": conclusion,
                     },
                 }
@@ -1137,7 +1141,7 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
                     {
                         "action": "completed",
                         "workflow_run": {
-                            "head_branch": VALIDATOR.RELEASE_BRANCH,
+                            "head_branch": pr_branch(LINE),
                             "conclusion": "cancelled",
                         },
                     }
@@ -1209,7 +1213,7 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
                 "event": "pull_request",
                 "status": "completed",
                 "conclusion": "success",
-                "head_branch": VALIDATOR.RELEASE_BRANCH,
+                "head_branch": pr_branch(LINE),
                 "head_sha": HEAD_SHA,
             },
         }
@@ -1238,7 +1242,7 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
                 "event": "pull_request",
                 "status": "completed",
                 "conclusion": "success",
-                "head_branch": VALIDATOR.RELEASE_BRANCH,
+                "head_branch": pr_branch(LINE),
                 "head_sha": HEAD_SHA,
                 "head_repository": head_repository,
                 "repository": repository,
@@ -1794,7 +1798,7 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
                 "id": 1,
                 "repository_id": 2,
                 "head_repository_id": 2,
-                "head_branch": VALIDATOR.RELEASE_BRANCH,
+                "head_branch": pr_branch(LINE),
                 "head_sha": HEAD_SHA,
             },
         }
@@ -1803,6 +1807,7 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
             expected_name=name,
             run_id=1,
             repository_id=2,
+            head_branch=pr_branch(LINE),
             head_sha=HEAD_SHA,
         )
         for field, value in (("expired", True), ("digest", "sha256:no")):
@@ -1811,6 +1816,7 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
             with self.subTest(field=field), self.assertRaises(VALIDATOR.CandidateError):
                 VALIDATOR._validate_artifact_record(
                     mutated,
+                    head_branch=pr_branch(LINE),
                     expected_name=name,
                     run_id=1,
                     repository_id=2,
@@ -1821,6 +1827,7 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
         with self.assertRaisesRegex(VALIDATOR.CandidateError, "identity mismatch"):
             VALIDATOR._validate_artifact_record(
                 mutated,
+                head_branch=pr_branch(LINE),
                 expected_name=name,
                 run_id=1,
                 repository_id=2,
@@ -1854,6 +1861,7 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
             run_attempt=1,
             pr_number=42,
             pr_author="7xuanlu",
+            base_ref=LINE,
             head_sha=HEAD_SHA,
             tree_sha=TREE_SHA,
             version="0.15.4",
@@ -1880,6 +1888,7 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
             "run_attempt": 1,
             "pr_number": 42,
             "pr_author": "7xuanlu",
+            "base_ref": LINE,
             "head_sha": HEAD_SHA,
             "tree_sha": TREE_SHA,
             "version": "0.15.4",
@@ -1963,6 +1972,7 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
                 run_attempt=1,
                 pr_number=42,
                 pr_author="7xuanlu",
+                base_ref=LINE,
                 head_sha=HEAD_SHA,
                 tree_sha=TREE_SHA,
                 version="0.15.4",
@@ -1991,6 +2001,7 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
                 "run_attempt": 1,
                 "pr_number": 42,
                 "pr_author": "7xuanlu",
+                "base_ref": LINE,
                 "head_sha": HEAD_SHA,
                 "tree_sha": TREE_SHA,
                 "version": "0.15.4",
@@ -2067,4 +2078,7 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main(verbosity=2)
+    # Every test holds for each line a release can be made from.
+    for LINE in LINES:
+        if not unittest.main(verbosity=2, exit=False).result.wasSuccessful():
+            sys.exit(1)

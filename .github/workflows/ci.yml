@@ -1157,6 +1157,7 @@ jobs:
               - 'scripts/release_targets.test.py'
               - 'scripts/package-release-artifacts.py'
               - 'scripts/release_archive.py'
+              - 'scripts/release_lines.py'
               - 'scripts/build-release-binaries.sh'
               - 'scripts/build-release-binaries.test.sh'
               - '.github/workflows/ci.yml'
@@ -1479,6 +1480,7 @@ jobs:
           python3 scripts/release_targets.test.py
           bash scripts/release_preflight_matrix.test.sh
           python3 scripts/release_archive.test.py
+          python3 scripts/release_lines.test.py
           python3 scripts/package-release-artifacts.test.py
           python3 scripts/stage-validated-sidecars.test.py
           python3 scripts/smoke-release-archive.test.py
