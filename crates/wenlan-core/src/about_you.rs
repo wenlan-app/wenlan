@@ -70,6 +70,9 @@ struct Step {
     /// Lines a newer fact took the place of, by [`key`].
     #[serde(default)]
     replaced: Vec<String>,
+    /// The last day of each plan this took off the page, by [`key`], for Undo.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    until: BTreeMap<String, NaiveDate>,
     /// Undo took it back, or it is itself an Undo.
     #[serde(default)]
     settled: bool,
@@ -353,7 +356,9 @@ impl Store {
             .filter(|fact| !no_words(fact))
             .map(|fact| fact.said.trim().to_owned())
             .collect();
-        for (line, day) in until {
+        // Only for lines that stay: one this takes off keeps the day it had.
+        let on: BTreeSet<String> = facts(&text).iter().map(|line| key(line)).collect();
+        for (line, day) in until.into_iter().filter(|(line, _)| on.contains(line)) {
             match day {
                 Some(day) => self.record.until.insert(line, day),
                 None => self.record.until.remove(&line),
@@ -447,6 +452,11 @@ impl Store {
         }
         self.record.history[at].settled = true;
         self.record.untold.remove(&step.id);
+        for line in not_in(&facts(&text), &facts(&self.text)) {
+            if let Some(day) = step.until.get(&key(&line)) {
+                self.record.until.insert(key(&line), *day);
+            }
+        }
         let change = self.step(tidy(&text), by.map(str::to_owned), Vec::new(), true)?;
         self.write_record()?;
         Ok(self.changed(change))
@@ -492,6 +502,7 @@ impl Store {
             after: after.clone(),
             said,
             replaced: Vec::new(),
+            until: BTreeMap::new(),
             settled,
         };
         let change = step.change();
@@ -558,7 +569,15 @@ impl Store {
         write_private(&self.dir, FILE_NAME, page.as_bytes())?;
         // A plan the person reworded or took off has no last day any more.
         let on: BTreeSet<String> = facts(&text).iter().map(|line| key(line)).collect();
-        self.record.until.retain(|line, _| on.contains(line));
+        let (stays, gone) = std::mem::take(&mut self.record.until)
+            .into_iter()
+            .partition(|(line, _)| on.contains(line));
+        self.record.until = stays;
+        if let Some(step) = self.record.history.last_mut() {
+            if step.after == text {
+                step.until.extend::<BTreeMap<_, _>>(gone);
+            }
+        }
         self.text = text;
         self.write_record()
     }
