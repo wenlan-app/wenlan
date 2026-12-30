@@ -527,6 +527,7 @@ async fn deleting_a_folder_archives_its_pages_only_when_told_and_keeps_other_fil
         (409, Some("folder_has_pages"))
     );
     assert_eq!(body["pages"], 2);
+    // `wenlan pages delete-folder` reads the number from the sentence.
     assert!(body["error"].as_str().unwrap().contains("holds pages (2)"));
 
     // A file of the person's keeps the folder, and no page is touched.
