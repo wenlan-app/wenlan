@@ -2570,6 +2570,7 @@ fn ux_cli_6_setup_in_a_terminal_asks_two_things_and_says_what_you_got() {
         .unwrap_or_else(|| panic!("{text}"));
     let asked = said[..after].join(" ");
     assert_eq!(asked.matches('?').count(), 2, "{text}");
+    assert!(asked.starts_with("Bring a folder"), "{text}");
     assert!(
         asked.contains("Bring a folder of notes or docs in?"),
         "{text}"

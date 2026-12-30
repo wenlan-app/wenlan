@@ -4537,7 +4537,8 @@ fn report_for_a_person(
         // The report lists what changed; a file it took away is not there now.
         let gone = home
             .as_deref()
-            .is_some_and(|home| home.join(path).symlink_metadata().is_err());
+            .and_then(|home| home.join(path).symlink_metadata().err())
+            .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound);
         let done = if gone { "Removed" } else { "Wrote" };
         out.push_str(&format!("{done} {}\n", file_label(path)));
     }

@@ -194,7 +194,10 @@ pub async fn run_setup(client: &WenlanClient, args: SetupArgs) -> anyhow::Result
     } else {
         // `--basic` says the same as nothing: a model or a key is asked for by
         // its own flag, never by a menu (UX-CLI-6).
-        configure_basic_memory(args.quiet).await?;
+        // In a terminal the questions come first, so this line would only be in
+        // the way.
+        let asks = !args.config_only && io::stdin().is_terminal() && io::stdout().is_terminal();
+        configure_basic_memory(args.quiet || asks).await?;
     }
     if !args.config_only {
         finish(client, &args).await?;
@@ -270,8 +273,11 @@ async fn finish(client: &WenlanClient, args: &SetupArgs) -> anyhow::Result<()> {
     }
     tools.print();
     let mut got = String::new();
+    let mut gained_skills = false;
     if let (Some(home), Some(before)) = (home.as_deref(), &before) {
-        let received = before.received(&ToolContents::read(home), &share.tools);
+        let now = ToolContents::read(home);
+        gained_skills = before.gained_skills(&now);
+        let received = before.received(&now, &share.tools);
         for line in &received {
             got.push_str(line);
             got.push('\n');
@@ -298,8 +304,9 @@ async fn finish(client: &WenlanClient, args: &SetupArgs) -> anyhow::Result<()> {
         ));
     }
     got.push_str(share.notes.trim_start());
-    // A run by an AI tool or a script brings skills in and does not copy them.
-    if !shares && adoption.skills > 0 && tools.connect_names().len() > 1 {
+    // A run by an AI tool or a script brings skills in; whether they are copied
+    // too is up to the daemon.
+    if !shares && !gained_skills && adoption.skills > 0 && tools.connect_names().len() > 1 {
         got.push_str(&format!(
             "`wenlan rules share` gives your {} to your other tools.\n",
             super::rulesync::plural(adoption.skills, "skill")

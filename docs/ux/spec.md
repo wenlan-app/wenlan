@@ -6625,7 +6625,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   setup continues. `--details` shows the preview with the numbered rule lines and
   `--keep-rule N[,N]` keeps selected lines in their own tools. Servers with literal keys stay in
   their original tools (UX-SKILL-27), one line each. AI and non-interactive setup never share, including with
-  `--yes`; when skills came in and another AI tool is connected, one line names `wenlan rules share`. A plan that
+  `--yes`; when skills came in, another AI tool is connected and none of them got a skill, one line names `wenlan rules share`. A plan that
   cannot be previewed completely, or that Wenlan refuses to adopt, is left
   alone with one line saying so and setup still succeeds. The switch is a
   `rulesync.on` file in the data root, so the daemon and the CLI agree and a
