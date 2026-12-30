@@ -1926,7 +1926,7 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `ux_chat_29_an_undo_after_a_later_change_touches_nothing_and_says_so`,
   `ux_chat_29_archive_and_forget_are_told_and_undone`,
   `ux_chat_29_an_about_you_change_asks_for_no_empty_card`,
-  `ux_chat_29_a_space_made_by_a_save_is_said_beside_the_one_card`,
+  `ux_cli_5_the_ai_tool_is_asked_to_say_the_new_space`,
   `ux_chat_29_somebody_elses_edit_is_never_shown_or_undone_as_this_change`,
   `ux_chat_29_a_card_undoes_three_changes_to_one_page`,
   `ux_chat_29_undo_of_own_words_and_rules_is_asked_the_way_wenlan_takes_it`,
@@ -6487,7 +6487,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
 - **UX-CLI-5** `shipped` The repository is the Space, and nobody has to set it
   up. The first time something is saved from a git repository of yours, by an AI
   tool started there or by `wenlan capture`, Wenlan makes a Space named after
-  the repository's folder and saves it there. The reply says so in one line,
+  the repository's folder and saves it there. The reply says so in one line
+  (the AI tool is asked to pass it on, so the person sees it in the chat),
   with how many earlier saves came along and the command that takes the Space
   back. Activity shows the same, with Undo for a week while the Space is there. From then on the terminal and every AI tool started in that folder use
   that Space without being told, and `wenlan status` shows which Space the
@@ -6531,6 +6532,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_cli_5_earlier_saves_of_the_repository_come_along`,
   `ux_cli_5_whose_repository_it_is`,
   `ux_cli_5_a_first_save_from_an_ai_tool_makes_the_space_and_says_so`,
+  `ux_cli_5_the_ai_tool_is_asked_to_say_the_new_space`,
   `ux_cli_5_a_preference_makes_no_space`,
   `ux_cli_5_a_held_preference_is_offered_inside_a_project`,
   `ux_cli_5_a_preference_stays_out_of_the_folders_space`,
@@ -6558,11 +6560,15 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   the one thing left by hand, which is restarting the AI tools and trusting the
   hooks in Codex. It ends by naming `wenlan open`. On a system that cannot keep
   Wenlan running in the background, one more line names `wenlan start` for
-  after a restart. The steps before that speak only when something is wrong: no
+  after a restart. It shows no menu: a local model or an Anthropic key has
+  its own flag. The steps before that speak only when something is wrong: no
   addresses, service files or health lines. Tests
-  `ux_cli_6_setup_connects_every_ai_tool_it_finds_and_says_what_is_left` and
+  `ux_cli_6_setup_connects_every_ai_tool_it_finds_and_says_what_is_left`,
+  `ux_cli_6_plain_setup_shows_no_menu` and
   `ux_cli_6_setup_in_a_terminal_asks_two_things_and_says_what_you_got`. A tool that already has Wenlan, through its plugin or an earlier
-  run, is left as it is. Running it again keeps a saved key, local model and
+  run, is left as it is. A setup run against a Wenlan on another address
+  writes that address into each tool it connects, test
+  `a_tool_connected_to_another_wenlan_is_told_its_address`. Running it again keeps a saved key, local model and
   Steep choice, and one line says which; `keys clear`, `models clear` and `steep
   disable` drop them. A key Anthropic refuses is not saved, and a key it could
   not be asked about is saved and says so, test
@@ -6603,7 +6609,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   own files before and after: "Codex follows your 2 Claude Code rules and has
   your release-notes skill." When no tool got anything, one line says how many
   rules and skills Wenlan keeps for an AI tool added later. Then how many items
-  were left as they are, if any, and `Undo: wenlan rules restore`. When
+  were left as they are, if any, and `Undo the sharing: wenlan rules restore`,
+  which takes back rules and skills and leaves the tools connected. When
   nothing was brought in it says nothing about rules and shows no undo line; `wenlan rules adopt --dry-run` with nothing to adopt shows no plan
   id. The pointer to remembered facts an earlier Wenlan left in a rule file is
   not brought in, so installing again never doubles it; test
@@ -6618,7 +6625,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   setup continues. `--details` shows the preview with the numbered rule lines and
   `--keep-rule N[,N]` keeps selected lines in their own tools. Servers with literal keys stay in
   their original tools (UX-SKILL-27), one line each. AI and non-interactive setup never share, including with
-  `--yes`. A plan that
+  `--yes`; when skills came in, one line names `wenlan rules share`. A plan that
   cannot be previewed completely, or that Wenlan refuses to adopt, is left
   alone with one line saying so and setup still succeeds. The switch is a
   `rulesync.on` file in the data root, so the daemon and the CLI agree and a

@@ -223,6 +223,7 @@ fn add(args: ConnectArgs, quiet: bool) -> Result<bool> {
         with_agent_name(server_command(), agent_name_for_client(args.client)),
         args.all_tools,
     );
+    let server = with_address(server, &crate::client::origin_host_from_env());
     match args.client {
         McpClient::ClaudeCode => add_native(
             "claude-code",
@@ -850,6 +851,21 @@ fn with_tool_list(mut server: ServerCommand, all_tools: bool) -> ServerCommand {
     server
 }
 
+/// `server` told which Wenlan to talk to when it is not the usual one:
+/// `wenlan-mcp` reads no `WENLAN_HOST`, so without this a tool set up against
+/// another Wenlan (a second port, a test) would use the usual one's library.
+fn with_address(mut server: ServerCommand, host: &str) -> ServerCommand {
+    let usual = ["127.0.0.1", "localhost", "[::1]"]
+        .iter()
+        .any(|name| host == format!("http://{name}:7878"));
+    if !usual {
+        server
+            .args
+            .extend(["--origin-url".to_string(), host.to_string()]);
+    }
+    server
+}
+
 /// What `connect` says about the list it asked for.
 fn tool_list_note(client: McpClient, all_tools: bool) -> String {
     if all_tools {
@@ -1072,6 +1088,20 @@ mod tests {
         assert!(
             tool_list_note(McpClient::Vscode, false).contains("wenlan connect vscode --all-tools")
         );
+    }
+
+    #[test]
+    fn a_tool_connected_to_another_wenlan_is_told_its_address() {
+        for usual in [crate::client::DEFAULT_HOST, "http://localhost:7878"] {
+            assert!(with_address(wenlan_server(), usual).args.is_empty());
+        }
+        let server = with_address(wenlan_server(), "http://127.0.0.1:17942");
+        assert_eq!(server.args, ["--origin-url", "http://127.0.0.1:17942"]);
+        // Still Wenlan's own entry, so it is never copied to another tool.
+        assert!(wenlan_core::rulesync_settings::personal::wenlan_own_mcp(
+            "cursor",
+            &server_json(&server)
+        ));
     }
 
     #[test]

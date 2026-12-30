@@ -1337,6 +1337,21 @@ impl Adoption {
     }
 }
 
+/// A Wenlan address with a host and a port at most: no sign-in, path or query
+/// that could hold a key.
+fn plain_address(value: &str) -> bool {
+    value
+        .strip_prefix("http://")
+        .or_else(|| value.strip_prefix("https://"))
+        .is_some_and(|host| {
+            !host.is_empty()
+                && host.len() <= 160
+                && host
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b".-:[]".contains(&byte))
+        })
+}
+
 fn safe_identifier(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 160
@@ -2465,7 +2480,12 @@ pub fn wenlan_own_mcp(tool: &str, value: &Value) -> bool {
         _ => return false,
     };
     while let [flag, value, tail @ ..] = rest {
-        if !matches!(*flag, "--agent-name" | "--tool-profile") || !safe_identifier(value) {
+        let known = match *flag {
+            "--agent-name" | "--tool-profile" => safe_identifier(value),
+            "--origin-url" => plain_address(value),
+            _ => false,
+        };
+        if !known {
             return false;
         }
         rest = tail;
