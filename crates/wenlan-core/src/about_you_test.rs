@@ -387,6 +387,40 @@ fn ux_you_2_a_fact_undo_brings_back_gets_no_last_day() {
 }
 
 #[test]
+fn ux_you_2_a_fact_that_was_a_plan_once_stays() {
+    let plan = AboutYouFact {
+        until: Some("2027-01-10".into()),
+        said_again: true,
+        ..fact("Works in Berlin")
+    };
+    let gone = ["Works in Berlin".to_owned()];
+    // The person types a plan back as a fact.
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open_at(dir.path(), 1);
+    store
+        .change(std::slice::from_ref(&plan), &[], "codex")
+        .unwrap();
+    store.change(&[], &gone, "codex").unwrap();
+    store.save("## You\n\n- Works in Berlin", "").unwrap();
+    drop(store);
+    let store = Store::open_in(dir.path(), 2, day("2027-01-11")).unwrap();
+    assert_eq!(store.page().lines, gone);
+    drop(store);
+
+    // A fact is taken off, added as a plan, and both are taken back.
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open_at(dir.path(), 1);
+    store.change(&[fact(&gone[0])], &[], "codex").unwrap();
+    store.change(&[], &gone, "codex").unwrap();
+    store.change(&[plan], &[], "codex").unwrap();
+    store.undo(None, None).unwrap();
+    store.undo(None, None).unwrap();
+    drop(store);
+    let store = Store::open_in(dir.path(), 2, day("2027-01-11")).unwrap();
+    assert_eq!(store.page().lines, gone);
+}
+
+#[test]
 fn ux_you_2_a_plan_already_over_is_refused_and_not_told_as_added() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = open_at(dir.path(), 1);
