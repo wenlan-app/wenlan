@@ -34,6 +34,9 @@ const KEPT_STEPS: usize = 50;
 const KEPT_SAVES: usize = 8;
 /// The person's saves while they type are one change.
 const TYPING_SECS: i64 = 600;
+/// An AI tool can leave a change unsaid, or say it and not report that, so
+/// this many chats are asked to pass it on.
+const TELLING_CHATS: u8 = 3;
 
 /// One writer at a time in the daemon, which owns the file.
 static WRITER: Mutex<()> = Mutex::new(());
@@ -48,6 +51,9 @@ struct Record {
     /// Changes made in the night that no AI tool has passed on yet.
     #[serde(default)]
     untold: BTreeSet<String>,
+    /// How many chats were asked to pass each of `untold` on.
+    #[serde(default)]
+    asked: BTreeMap<String, u8>,
     /// Lines taken off by changes no longer in `history`, by [`key`].
     #[serde(default)]
     off: BTreeMap<String, String>,
@@ -452,14 +458,35 @@ impl Store {
         Ok(self.changed(change))
     }
 
-    /// The person has been told of these.
-    pub fn mark_told(&mut self, ids: &[String]) -> Result<(), WenlanError> {
-        let before = self.record.untold.len();
-        self.record.untold.retain(|id| !ids.contains(id));
-        if self.record.untold.len() != before {
-            self.write_record()?;
+    /// A chat starts and is asked to pass on what is in `untold`.
+    pub fn ask_to_tell(&mut self) -> Result<AboutYou, WenlanError> {
+        let page = self.page();
+        for change in &page.untold {
+            let asked = self.record.asked.entry(change.id.clone()).or_default();
+            *asked += 1;
+            if *asked >= TELLING_CHATS {
+                self.record.untold.remove(&change.id);
+            }
         }
-        Ok(())
+        if !page.untold.is_empty() {
+            self.drop_told()?;
+        }
+        Ok(page)
+    }
+
+    /// The person has been told of all a chat was asked to pass on. What
+    /// Wenlan changed since then still waits.
+    pub fn mark_told(&mut self) -> Result<AboutYou, WenlanError> {
+        let asked = &self.record.asked;
+        self.record.untold.retain(|id| !asked.contains_key(id));
+        self.drop_told()?;
+        Ok(self.page())
+    }
+
+    fn drop_told(&mut self) -> Result<(), WenlanError> {
+        let untold = &self.record.untold;
+        self.record.asked.retain(|id, _| untold.contains(id));
+        self.write_record()
     }
 
     fn changed(&self, change: Option<AboutYouChange>) -> AboutYouChanged {

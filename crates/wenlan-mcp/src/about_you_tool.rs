@@ -3,6 +3,7 @@
 //! (UX-YOU-1). It belongs to no Space, so only their own AI tools reach it,
 //! like their personal rules.
 
+use super::start_read::ABOUT_NOTE;
 use super::{message_card, query_success, ToolProfile, TransportMode, WenlanMcpServer};
 use crate::client::WenlanError;
 use rmcp::{model::CallToolResult, ErrorData as McpError};
@@ -23,6 +24,9 @@ pub struct AboutYouParams {
     /// The id of a change to take back, or `last`.
     #[serde(default)]
     pub undo: Option<String>,
+    /// True when your answer tells the person what `tell_the_person` says.
+    #[serde(default)]
+    pub told: bool,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -47,6 +51,24 @@ pub struct AboutYouFactParam {
     pub said_again: bool,
 }
 
+/// The page with how to use it, as the start read gives it.
+#[derive(serde::Serialize)]
+struct PageRead {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    note: Option<&'static str>,
+    #[serde(flatten)]
+    page: AboutYou,
+}
+
+impl From<AboutYou> for PageRead {
+    fn from(page: AboutYou) -> Self {
+        Self {
+            note: (!page.lines.is_empty()).then_some(ABOUT_NOTE),
+            page,
+        }
+    }
+}
+
 impl WenlanMcpServer {
     pub async fn about_you_impl(&self, params: AboutYouParams) -> Result<CallToolResult, McpError> {
         if self.transport != TransportMode::Stdio && !self.owner_web_reads_personal_rules() {
@@ -62,6 +84,15 @@ impl WenlanMcpServer {
                 None,
             ));
         }
+        if params.told {
+            let page = self
+                .client
+                .get::<AboutYou>("/api/about-you?told=true")
+                .await;
+            if page.is_err() || (!changing && params.undo.is_none()) {
+                return answer(page.map(PageRead::from));
+            }
+        }
         if let Some(id) = params.undo {
             let request = AboutYouUndoRequest {
                 id: (id != "last").then_some(id),
@@ -73,7 +104,8 @@ impl WenlanMcpServer {
             );
         }
         if !changing {
-            return answer(self.client.get::<AboutYou>("/api/about-you").await);
+            let page = self.client.get::<AboutYou>("/api/about-you").await;
+            return answer(page.map(PageRead::from));
         }
         // An app on the web never sends the person's exact words (UX-CLOUD-8).
         let without_words = self.tool_profile == ToolProfile::WebWrite;

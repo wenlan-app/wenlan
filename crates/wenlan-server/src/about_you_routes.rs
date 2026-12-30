@@ -54,10 +54,13 @@ async fn with_page<T: Send + 'static>(
 
 #[derive(Debug, Default, Deserialize)]
 pub struct ReadQuery {
-    /// An AI tool starts a chat with this read and passes on what is in
-    /// `untold`, so the next read leaves it out.
+    /// An AI tool starts a chat with this read and is asked to pass on what
+    /// is in `untold`.
     #[serde(default)]
     pub start: bool,
+    /// The AI tool has passed it on.
+    #[serde(default)]
+    pub told: bool,
 }
 
 /// GET /api/about-you
@@ -66,14 +69,11 @@ pub async fn handle_read(
     Query(query): Query<ReadQuery>,
 ) -> Result<Json<AboutYou>, ServerError> {
     require_owner(&headers)?;
-    let telling = query.start && !is_person(&headers);
-    with_page(move |store| {
-        let page = store.page();
-        if telling {
-            let ids: Vec<String> = page.untold.iter().map(|change| change.id.clone()).collect();
-            store.mark_told(&ids)?;
-        }
-        Ok(page)
+    let tool = !is_person(&headers);
+    with_page(move |store| match query {
+        ReadQuery { told: true, .. } if tool => store.mark_told(),
+        ReadQuery { start: true, .. } if tool => store.ask_to_tell(),
+        _ => Ok(store.page()),
     })
     .await
 }

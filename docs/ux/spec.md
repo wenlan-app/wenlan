@@ -7464,7 +7464,8 @@ written by AI.
   `USER.md`, in Wenlan's folder; an edit made to it in any editor stands. It has
   two sections: who the person is, and what is on right now.
   Tests `ux_you_1_facts_are_kept_in_user_md_with_plans_below`,
-  `ux_you_1_the_page_comes_before_a_saved_memory` and
+  `ux_you_1_the_page_comes_before_a_saved_memory`,
+  `ux_you_1_the_page_read_alone_says_it_comes_before_a_memory` and
   `ux_you_1_the_start_read_says_who_the_person_is_as_facts`.
 - **UX-YOU-2** `shipped` When the person says a lasting fact about themself, the
   AI tool puts it on the page with their words behind it (an app on the web sends
@@ -7480,8 +7481,14 @@ written by AI.
   replace a newer line. A fact that a newer one replaced comes back only when
   the person said later that it is true again. Health, money and family stay
   out unless the person asks an AI tool to add them. The next AI tool tells the
-  person once, with undo.
-  Tests `ux_you_3_a_night_adds_only_what_the_person_typed_themself`,
+  person once, with undo, in its first answer, whatever they asked, and says so
+  to Wenlan. Until one does, up to three chats are asked to.
+  After the third none is asked again: the change stays on the page, where it
+  stands under the text with Undo as long as it is the last one (UX-YOU-4).
+  Tests `ux_you_3_what_a_night_added_is_told_in_the_first_answer`,
+  `ux_you_3_a_tool_that_told_the_person_reports_it`,
+  `ux_you_3_a_change_no_chat_passed_on_is_asked_for_in_three_chats`,
+  `ux_you_3_a_night_adds_only_what_the_person_typed_themself`,
   `ux_you_3_a_line_taken_off_is_shown_as_never_again_and_refused` and
   `ux_you_3_what_was_true_before_can_be_true_again`.
 - **UX-YOU-4** `shipped` "About you" is the first row under Pages. It looks and

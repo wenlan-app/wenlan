@@ -202,9 +202,24 @@ fn ux_you_5_a_change_made_in_the_night_is_told_once() {
     store.change(&[fact("New to code")], &[], WENLAN).unwrap();
     let untold = store.page().untold;
     assert_eq!(untold[0].added, ["New to code"]);
-    store.mark_told(&[untold[0].id.clone()]).unwrap();
+    assert_eq!(store.ask_to_tell().unwrap().untold, untold);
+    // Changed after the chat was asked: it still waits.
+    store.change(&[fact("Lives in Lyon")], &[], WENLAN).unwrap();
+    let left = store.mark_told().unwrap().untold;
+    assert_eq!(left[0].added, ["Lives in Lyon"]);
+    assert_eq!(left.len(), 1);
+}
+
+#[test]
+fn ux_you_3_a_change_no_chat_passed_on_is_asked_for_in_three_chats() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open_at(dir.path(), 1);
+    store.change(&[fact("New to code")], &[], WENLAN).unwrap();
     drop(store);
-    assert!(open_at(dir.path(), 2).page().untold.is_empty());
+    for asked in [1, 1, 1, 0, 0] {
+        let mut store = open_at(dir.path(), 2);
+        assert_eq!(store.ask_to_tell().unwrap().untold.len(), asked);
+    }
 }
 
 #[test]

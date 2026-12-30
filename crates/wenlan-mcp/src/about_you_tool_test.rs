@@ -133,6 +133,7 @@ async fn ux_you_5_nobody_elses_tool_reads_or_changes_the_page() {
             },
             AboutYouParams {
                 undo: Some("last".into()),
+                told: false,
                 ..Default::default()
             },
         ] {
@@ -148,6 +149,7 @@ async fn a_change_and_an_undo_in_one_call_are_refused() {
     let both = AboutYouParams {
         add: vec![fact("New to code", "I am new to code")],
         undo: Some("last".into()),
+        told: false,
         ..Default::default()
     };
     assert!(server(&mock, TransportMode::Stdio, ToolProfile::Standard)
@@ -181,4 +183,53 @@ async fn ux_chat_29_an_about_you_change_asks_for_no_empty_card() {
         let text = serde_json::to_string(&result.content).unwrap();
         assert_eq!(text.contains("needs no show_changes"), one_card, "{text}");
     }
+}
+
+/// Read by itself, the page says how to use it, as at a chat's start.
+#[tokio::test]
+async fn ux_you_1_the_page_read_alone_says_it_comes_before_a_memory() {
+    for (lines, noted) in [
+        (serde_json::json!(["Lives in Lyon"]), true),
+        (serde_json::json!([]), false),
+    ] {
+        let mock = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/about-you"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(
+                    serde_json::json!({"text": "", "lines": lines, "version": "v1"}),
+                ),
+            )
+            .mount(&mock)
+            .await;
+        let result = server(&mock, TransportMode::Stdio, ToolProfile::Standard)
+            .about_you_impl(AboutYouParams::default())
+            .await
+            .unwrap();
+        let read = result.structured_content.unwrap();
+        assert_eq!(read["lines"], lines);
+        assert_eq!(read["note"].as_str(), noted.then_some(ABOUT_NOTE));
+    }
+}
+
+#[tokio::test]
+async fn ux_you_3_a_tool_that_told_the_person_reports_it() {
+    let mock = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/about-you"))
+        .and(wiremock::matchers::query_param("told", "true"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            serde_json::json!({"text": "", "lines": ["Lives in Lyon"], "version": "v1"}),
+        ))
+        .expect(1)
+        .mount(&mock)
+        .await;
+    let result = server(&mock, TransportMode::Stdio, ToolProfile::Standard)
+        .about_you_impl(AboutYouParams {
+            told: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_ne!(result.is_error, Some(true));
 }
