@@ -10,6 +10,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::str::FromStr;
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -552,6 +553,16 @@ async fn space_is_private(space: Option<&str>) -> bool {
     .unwrap_or(false)
 }
 
+/// Held from the duplicate check until the memory is stored, so the same text
+/// sent twice at once (an AI tool that got no answer tries again) is stored
+/// once. The Space decides nothing here: texts that share a lock only wait.
+async fn one_save_of_this_text(text: &str) -> tokio::sync::MutexGuard<'static, ()> {
+    static SAVES: [tokio::sync::Mutex<()>; 64] = [const { tokio::sync::Mutex::const_new(()) }; 64];
+    let mut hasher = std::hash::DefaultHasher::new();
+    text.trim().hash(&mut hasher);
+    SAVES[hasher.finish() as usize % SAVES.len()].lock().await
+}
+
 async fn handle_store_memory_inner(
     State(state): State<Arc<RwLock<ServerState>>>,
     headers: HeaderMap,
@@ -626,6 +637,7 @@ async fn handle_store_memory_inner(
         Some(space) => wenlan_core::read_scope::ReadScope::Space(space),
         None => wenlan_core::read_scope::ReadScope::Uncategorized,
     };
+    let _one_save = one_save_of_this_text(&req.content).await;
     let already_saved = db
         .standing_memory_with_content(&req.content, &write_scope)
         .await
@@ -4683,6 +4695,33 @@ mod novelty_store_tests {
         let saved = db.get_memory_detail(&saved).await.unwrap().unwrap();
         assert_eq!(saved.supersedes, None);
         assert!(duplicate(store(with_email, "one", Some("  ")).await));
+    }
+
+    /// An AI tool that got no answer sends the same memory again while the
+    /// first save still runs.
+    #[tokio::test]
+    async fn the_same_memory_sent_twice_at_once_is_stored_once() {
+        let (state, _db, _tmp) = state_with_seed("User prefers dark mode for all IDEs").await;
+        let text = "The bakery closes on Mondays from next month";
+        let store = || {
+            handle_store_memory(
+                State(state.clone()),
+                HeaderMap::new(),
+                crate::space_header::SpaceHeader(None),
+                Json(store_request(text, None)),
+            )
+        };
+        let (a, b, c) = tokio::join!(store(), store(), store());
+        let (saved, refused): (Vec<_>, Vec<_>) =
+            [a, b, c].into_iter().partition(|result| result.is_ok());
+        assert_eq!(saved.len(), 1);
+        for result in refused {
+            assert!(
+                matches!(&result, Err(ServerError::ValidationError(m)) if m == wenlan_types::save_refusal::DUPLICATE),
+                "got {:?}",
+                result.err()
+            );
+        }
     }
 
     #[tokio::test]

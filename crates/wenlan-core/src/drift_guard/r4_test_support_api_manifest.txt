@@ -1292,6 +1292,8 @@ crates/wenlan-core/src/repair_plan_tests.rs|crate::repair_plan::tests::reworded_
 crates/wenlan-core/src/repair_plan_tests.rs|crate::repair_plan::tests::reworded_review_issue_updates_waiting_rows_and_keeps_settled_ones|test_primary_session|1
 crates/wenlan-core/src/steep_new_test.rs|crate::steep_new::steep_new_test::a_source_marked_open_after_the_claim_refuses_the_commit|TestDbSession::execute|1
 crates/wenlan-core/src/steep_new_test.rs|crate::steep_new::steep_new_test::a_source_marked_open_after_the_claim_refuses_the_commit|test_primary_session|1
+crates/wenlan-core/src/steep_new_test.rs|crate::steep_new::steep_new_test::ux_hand_15_one_short_item_joins_its_page_but_makes_none|TestDbSession::execute|1
+crates/wenlan-core/src/steep_new_test.rs|crate::steep_new::steep_new_test::ux_hand_15_one_short_item_joins_its_page_but_makes_none|test_primary_session|1
 crates/wenlan-core/src/contradiction_fix_test.rs|crate::contradiction_fix::contradiction_fix_test::a_page_whose_change_cannot_be_found_is_not_called_up_to_date|TestDbSession::execute|1
 crates/wenlan-core/src/contradiction_fix_test.rs|crate::contradiction_fix::contradiction_fix_test::a_page_whose_change_cannot_be_found_is_not_called_up_to_date|test_primary_session|1
 crates/wenlan-core/src/contradiction_fix_test.rs|crate::contradiction_fix::contradiction_fix_test::a_page_with_a_forgotten_source_stays_as_it_is_and_marked|TestDbSession::execute|1
