@@ -130,6 +130,60 @@ async fn a_folder_names_the_files_that_changed_or_left_and_ignores_new_ones() {
     );
 }
 
+/// Give a file another date, as writing it later would.
+fn date(path: &Path, seconds: u64) {
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(seconds))
+        .unwrap();
+}
+
+#[tokio::test]
+async fn ux_material_2_a_file_of_a_folder_replaced_by_one_of_the_same_size_is_told() {
+    let (db, _dir) = test_db().await;
+    let folder = tempfile::tempdir().unwrap();
+    let inner = folder.path().join("inner");
+    std::fs::create_dir(&inner).unwrap();
+    for name in ["1.png", "2.png"] {
+        std::fs::write(folder.path().join(name), "one").unwrap();
+        date(&folder.path().join(name), 1_000);
+    }
+    let page = card("Paintings", &[folder.path()]);
+    assert_eq!(states(&db, &page).await[0].0, PageFileState::Ok);
+    // What is in a folder of the folder is not followed.
+    std::fs::write(inner.join("x"), "x").unwrap();
+    assert_eq!(states(&db, &page).await[0].0, PageFileState::Ok);
+    std::fs::write(folder.path().join("2.png"), "two").unwrap();
+    let changed = (PageFileState::Changed, vec!["2.png".into()]);
+    assert_eq!(states(&db, &page).await[0], changed);
+    let path = folder.path().to_str().unwrap();
+    settle_page_file(&db, "page_1", &page, path, PageFileAction::Fine)
+        .await
+        .unwrap();
+    assert_eq!(states(&db, &page).await[0].0, PageFileState::Ok);
+}
+
+/// 0.24.6 kept no dates: such a folder is not called changed, and follows them
+/// from the next look on.
+#[tokio::test]
+async fn a_folder_remembered_without_dates_gets_them() {
+    let (db, _dir) = test_db().await;
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("1.png");
+    std::fs::write(&file, "one").unwrap();
+    date(&file, 1_000);
+    let page = card("Paintings", &[folder.path()]);
+    let old: Seen = serde_json::from_str(r#"{"folder":{"entries":[["1.png",3]]}}"#).unwrap();
+    db.settle_page_file_as("page_1", folder.path().to_str().unwrap(), &old)
+        .await
+        .unwrap();
+    assert_eq!(states(&db, &page).await[0].0, PageFileState::Ok);
+    date(&file, 2_000);
+    assert_eq!(states(&db, &page).await[0].0, PageFileState::Changed);
+}
+
 #[tokio::test]
 async fn a_moved_or_renamed_file_is_found_nearby_by_its_content() {
     let (db, _dir) = test_db().await;
@@ -226,7 +280,17 @@ async fn a_new_file_in_a_very_big_folder_pushes_no_remembered_one_out() {
     let page = card("Frames", &[folder.path()]);
     assert_eq!(states(&db, &page).await[0].0, PageFileState::Ok);
     std::fs::write(folder.path().join("a-first.png"), "").unwrap();
-    assert_eq!(states(&db, &page).await[0].0, PageFileState::Ok);
+    let over = look_at_page_files(&db, "page_1", &page).await.unwrap();
+    assert_eq!((over[0].state, over[0].not_checked), (PageFileState::Ok, 1));
+    let first_seen = look_at_page_files(&db, "page_2", &page).await.unwrap();
+    assert_eq!(first_seen[0].not_checked, 1);
+    let path = folder.path().to_str().unwrap();
+    let fine = settle_page_file(&db, "page_2", &page, path, PageFileAction::Fine).await;
+    assert_eq!(
+        fine.unwrap().not_checked,
+        1,
+        "and saying it is fine tells so"
+    );
     std::fs::remove_file(folder.path().join("f04999.png")).unwrap();
     assert_eq!(states(&db, &page).await[0].0, PageFileState::Changed);
 }
@@ -251,4 +315,136 @@ async fn a_typed_place_is_checked_and_only_a_full_path_counts() {
     assert_eq!(at(here.clone()).await, [here]);
     assert!(at(gone.to_str().unwrap().into()).await.is_empty());
     assert!(at("Cargo.toml".into()).await.is_empty());
+}
+
+#[test]
+fn a_dropped_line_gives_the_reason_and_the_card_picked_instead() {
+    let of = |line: &str| {
+        let content = format!("> [!material] Hall\n> `/f/hall.png`\n\n> [!material] Act 1: Lake\n\n> [!material] First try\n> Picture\n> {line}\n> `/f/old.png`");
+        let files = named_files(&content);
+        assert_eq!(files[0].dropped, None, "{line}");
+        files[1].dropped.clone().map(|d| (d.picked, d.reason))
+    };
+    let hall = || Some("Hall".to_owned());
+    for (line, picked, reason) in [
+        (
+            "Dropped for hall: the tail is cut off",
+            hall(),
+            "the tail is cut off",
+        ),
+        ("**Dropped:** too dark: twice", None, "too dark: twice"),
+        ("### Notes\n> Dropped: old", None, "old"),
+        ("Dropped", None, ""),
+        ("Dropped for a card that is not here: old", None, "old"),
+        ("弃用，改用Hall：尾巴被切掉", hall(), "尾巴被切掉"),
+        ("棄用：尾巴被切掉", None, "尾巴被切掉"),
+        ("dropped For `Hall`: old", hall(), "old"),
+        ("`/f/x.png` Dropped: old", None, "old"),
+        (
+            "Dropped for Act 1: Lake: too dark: twice",
+            Some("Act 1: Lake".into()),
+            "too dark: twice",
+        ),
+        ("Dropped for hall.", hall(), ""),
+    ] {
+        assert_eq!(of(line), Some((picked, reason.to_owned())), "{line}");
+    }
+    for line in ["Dropped frames: none", "Not dropped: yes", "droppedout"] {
+        assert_eq!(of(line), None, "{line}");
+    }
+}
+
+#[tokio::test]
+async fn other_pages_with_the_same_file_or_its_folder_are_named_and_say_what_was_dropped() {
+    let (db, _tmp) = test_db().await;
+    let library = CardPage {
+        id: "page_l".into(),
+        title: "Library".into(),
+        content: "> [!material] Gorge\n> `/f/gorge/`\n\n> [!material] Hall\n> `/f/hall.png`\n\n\
+                  > [!material] First try\n> Dropped for Hall: cut off\n> `/f/old.png`"
+            .into(),
+    };
+    let look = |content: &'static str, others: Vec<CardPage>| {
+        let db = &db;
+        async move {
+            let mut files = look_at_page_files(db, "page_f", content).await.unwrap();
+            compare_with_pages(&mut files, &others);
+            files
+        }
+    };
+    let film = "> [!material] A\n> `/f/gorge/1.jpg`\n\n> [!material] B\n> `/f/old.png`\n\n\
+                > [!material] C\n> `/f/gorge2/1.jpg`";
+    let files = look(film, vec![library.clone()]).await;
+    let cards = |file: &PageFile| -> Vec<String> {
+        file.also_in.iter().map(|one| one.card.clone()).collect()
+    };
+    assert_eq!(cards(&files[0]), ["Gorge"]);
+    assert_eq!(files[0].dropped, None);
+    assert_eq!(cards(&files[1]), ["First try"]);
+    assert_eq!(
+        files[1].dropped_elsewhere().unwrap(),
+        "dropped on \"Library\" for \"Hall\": cut off"
+    );
+    assert!(cards(&files[2]).is_empty(), "a folder with a longer name");
+    assert_eq!(steps("C:\\F\\a.png"), steps("c:/f/A.png"));
+    assert_ne!(steps("/F/a.png"), steps("/f/a.png"));
+
+    // Back from the library: the film, and its own line stays its own.
+    let film = CardPage {
+        id: "page_f".into(),
+        title: "Film".into(),
+        content: film.into(),
+    };
+    let files = look(
+        "> [!material] Gorge\n> `/f/gorge/`\n\n> [!material] First try\n> Dropped: cut off\n> `/f/old.png`",
+        vec![film],
+    )
+    .await;
+    assert_eq!(cards(&files[0]), ["A"]);
+    assert_eq!(cards(&files[1]), ["B"]);
+    assert_eq!(files[1].dropped.as_ref().unwrap().on, None);
+    assert_eq!(files[1].dropped_elsewhere(), None);
+}
+
+/// A folder of clips that also holds a sound and a banner with cards of their own.
+#[tokio::test]
+async fn a_folder_is_not_used_by_a_page_that_uses_a_file_with_its_own_card() {
+    let (db, _tmp) = test_db().await;
+    let page = |id: &str, content: &str| CardPage {
+        id: id.into(),
+        title: id.into(),
+        content: content.into(),
+    };
+    let library = page(
+        "library",
+        "> [!material] Clips\n> Dropped: too dark\n> `/f/loop/`\n\n> [!material] Sound\n> `/f/loop/Loop.flac`",
+    );
+    let sound = page("sound", "> [!material] S\n> `/f/loop/Loop.flac`");
+    let clip = page("clip", "> [!material] C\n> `/f/loop/a.mp4`");
+    let whole = page("whole", "> [!material] W\n> `/f/loop`");
+    let used = |from: CardPage, others: Vec<CardPage>| {
+        let db = &db;
+        async move {
+            let mut files = look_at_page_files(db, &from.id, &from.content)
+                .await
+                .unwrap();
+            compare_with_pages(&mut files, &others);
+            files
+                .iter()
+                .map(|file| {
+                    let uses = file.also_in.iter();
+                    let uses = uses.map(|one| format!("{}/{}", one.title, one.card));
+                    (uses.collect::<Vec<_>>(), file.dropped_elsewhere().is_some())
+                })
+                .collect::<Vec<_>>()
+        }
+    };
+    let films = vec![sound.clone(), clip.clone(), whole.clone()];
+    let seen = used(library.clone(), films).await;
+    assert_eq!(seen[0].0, ["clip/C", "whole/W"], "the clips");
+    assert_eq!(seen[1].0, ["sound/S", "whole/W"], "the sound");
+    let of = |name: &str, dropped| vec![(vec![format!("library/{name}")], dropped)];
+    assert_eq!(used(sound, vec![library.clone()]).await, of("Sound", false));
+    assert_eq!(used(clip, vec![library.clone()]).await, of("Clips", true));
+    assert_eq!(used(whole, vec![library]).await, of("Clips", true));
 }

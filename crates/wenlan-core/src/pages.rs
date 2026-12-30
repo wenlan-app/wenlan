@@ -183,13 +183,14 @@ pub const PAGE_RELEVANCE_FLOOR: f32 = 0.3;
 /// A keyword-only hit can reach at most 0.2 / 1.2, about 0.17, so on its own
 /// it could never clear [`PAGE_RELEVANCE_FLOOR`]: recall dropped pages that
 /// contain every word of the query whenever the vector channel missed them.
-/// When `fts_matched_all_terms` says the keyword query required every word,
-/// those pages are lifted to the floor, so they are kept but still rank below
-/// pages both channels found.
+/// When `keep_keyword_hits` is set, because the keyword query required every
+/// word or because the search model is not loaded and words are all there is,
+/// those pages are lifted just over the floor, best match first, so they are
+/// kept but still rank below pages both channels found.
 pub fn fuse_page_channel_scores(
     vector: &[(String, f64)],
     fts: &[String],
-    fts_matched_all_terms: bool,
+    keep_keyword_hits: bool,
 ) -> std::collections::HashMap<String, f32> {
     let rrf_k = 60.0f32;
     let fts_weight = 0.2f32;
@@ -205,10 +206,11 @@ pub fn fuse_page_channel_scores(
     for score in scores.values_mut() {
         *score = (*score / theoretical_max).min(1.0);
     }
-    if fts_matched_all_terms {
+    if keep_keyword_hits {
         for id in fts {
             if let Some(score) = scores.get_mut(id) {
-                *score = score.max(PAGE_RELEVANCE_FLOOR);
+                // The hundredth keeps the keyword order among lifted pages.
+                *score = score.max(PAGE_RELEVANCE_FLOOR + *score * 0.01);
             }
         }
     }
@@ -774,10 +776,12 @@ mod tests {
     #[test]
     fn keyword_hit_on_every_word_clears_the_floor_but_ranks_below_both_channels() {
         let vector = vec![("both".to_string(), 0.4)];
-        let fts = vec!["both".to_string(), "keyword_only".to_string()];
+        let fts = ["both", "keyword_only", "keyword_second"].map(str::to_string);
 
         let lifted = fuse_page_channel_scores(&vector, &fts, true);
-        assert_eq!(lifted["keyword_only"], PAGE_RELEVANCE_FLOOR);
+        assert!(lifted["keyword_only"] > lifted["keyword_second"]);
+        assert!(lifted["keyword_second"] >= PAGE_RELEVANCE_FLOOR);
+        assert!(lifted["keyword_only"] < PAGE_RELEVANCE_FLOOR + 0.01);
         assert!(lifted["both"] > lifted["keyword_only"]);
 
         let pages = vec![

@@ -130,10 +130,12 @@ args=("\$@"); n=\${#args[@]}
 last=\${args[\$((n - 1))]}
 case "\$1" in
   clone) mkdir -p "\$last/.git" ;;
-  fetch|clean) ;;
+  fetch) case "\$*" in *origin\ release*) [ -f "$st/release_sha" ] ;; esac ;;
+  clean) ;;
   rev-parse)
     case "\$2" in
       origin/main) cat "$st/main_sha" ;;
+      origin/release) cat "$st/release_sha" ;;
       HEAD) cat "\$dir/.git/HEAD" ;;
       --verify) echo "\${4%%^*}00000000" ;;
       --git-common-dir) if [ -f "\$dir/.foreign" ]; then echo /elsewhere/.git; else echo "$root/home/.wenlan-dev/src/.git"; fi ;;
@@ -923,6 +925,33 @@ touch "$root/state/no-post"
 check "a release check whose result was not posted fails" '! run "$root" release-check >/dev/null 2>&1'
 rm "$log"; touch "$src/behind"
 check "a build behind main is not checked for a release" '! run "$root" release-check >/dev/null 2>&1 && [ ! -e "$log" ]'
+# A release branch: main's live build when it holds the same product, else a build of its own.
+rm -f "$root/state/no-post"
+check "without a release branch there is nothing to check" '! run "$root" release-check release >/dev/null 2>&1 && [ ! -e "$log" ]'
+check "no other branch is checked for a release" '! run "$root" release-check topic >/dev/null 2>&1 && [ ! -e "$log" ]'
+echo cccccccc99 >"$root/state/release_sha"
+live="$(readlink "$(dev "$root")/builds/current")"
+run "$root" release-check release >/dev/null 2>&1 || true
+check "a release branch ahead of main's build is built for its check, and main stays live" \
+  '[ "$(wc -l <"$log")" -eq 2 ] \
+   && tail -1 "$log" | grep -Eq -- "--bin $(dev "$root")/product-check/release\\.[^/ ]+/build .*--publish --sha cccccccc99 --since v0.0.9 " \
+   && [ "$(readlink "$(dev "$root")/builds/current")" = "$live" ] \
+   && grep -qx "$(cat "$root/state/main_sha")" "$src/.git/HEAD" \
+   && [ ! -e "$(dev "$root")/.lock" ] && ! ls -d "$(dev "$root")"/product-check/release.*/build >/dev/null 2>&1'
+mkdir "$(dev "$root")/.lock" && echo $$ >"$(dev "$root")/.lock/pid"
+rm -f "$log"
+check "while another run builds, the release branch is not checked on an older build" \
+  '! run "$root" release-check release >/dev/null 2>&1 && [ ! -e "$log" ]'
+rm -r "$(dev "$root")/.lock"
+cp "$root/fake-bin/pnpm" "$root/state/pnpm"
+printf '#!/usr/bin/env bash\nexit 1\n' >"$root/fake-bin/pnpm"
+check "a release branch whose web screens did not build is not checked" \
+  '! run "$root" release-check release >/dev/null 2>&1 && [ ! -e "$log" ] \
+   && grep -qx "$(cat "$root/state/main_sha")" "$src/.git/HEAD"'
+cp "$root/state/pnpm" "$root/fake-bin/pnpm"
+rm -f "$log" "$src/behind"; run "$root" release-check release >/dev/null 2>&1 || true
+check "a release branch cut from main's live build is checked on that build" \
+  'tail -1 "$log" | grep -Eq -- "--bin $(dev "$root")/builds/[0-9a-f]+ .*--publish --sha "'
 
 # 20. Low disk frees space first (incremental data, Wenlan's own crates, old
 # builds of main) and builds when that is

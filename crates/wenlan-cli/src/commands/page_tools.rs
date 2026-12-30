@@ -474,10 +474,11 @@ fn files_as_text(files: &[PageFile]) -> String {
     let (mut changed, mut missing, mut unseen) = (false, false, false);
     for file in files {
         let word = match file.state {
-            PageFileState::Ok => {
-                fine += 1;
+            PageFileState::Ok if file.not_checked == 0 => {
+                fine += usize::from(file.dropped.is_none());
                 continue;
             }
+            PageFileState::Ok => "Partly checked",
             PageFileState::Changed => "Changed",
             PageFileState::Missing => "Missing",
             PageFileState::NotHere => "Not on this computer",
@@ -494,6 +495,14 @@ fn files_as_text(files: &[PageFile]) -> String {
         if !file.changed_files.is_empty() {
             out.push_str(&format!("  {}\n", file.changed_files.join(", ")));
         }
+        if let Some(limit) = not_checked_text(file) {
+            out.push_str(&format!("  {limit}\n"));
+        }
+    }
+    for file in files {
+        if let Some(why) = file.dropped_text() {
+            out.push_str(&format!("{}: {why}\n  {}\n", file.card, file.path));
+        }
     }
     out.push_str(&match (fine, out.is_empty()) {
         (0, _) => String::new(),
@@ -502,6 +511,14 @@ fn files_as_text(files: &[PageFile]) -> String {
         (1, false) => "1 other is fine.\n".into(),
         (rest, false) => format!("{rest} others are fine.\n"),
     });
+    for file in files.iter().filter(|file| !file.also_in.is_empty()) {
+        let pages: Vec<&str> = file
+            .also_in
+            .iter()
+            .map(|page| page.title.as_str())
+            .collect();
+        out.push_str(&format!("{} is also in: {}\n", file.card, pages.join(", ")));
+    }
     if changed {
         out.push_str("If a card is still right, say so with --fine <FILE>.\n");
     }
@@ -516,10 +533,24 @@ fn files_as_text(files: &[PageFile]) -> String {
     out
 }
 
+/// What a very big folder leaves unchecked.
+fn not_checked_text(file: &PageFile) -> Option<String> {
+    (file.not_checked > 0).then(|| {
+        format!(
+            "This folder is very big: changes to {} of its files are not noticed.",
+            file.not_checked
+        )
+    })
+}
+
 /// What `--fine` did: a stopped file that is still gone is followed, but not fine.
 fn followed_as_text(file: &PageFile) -> String {
     if file.state == PageFileState::Ok {
-        return "Done. Wenlan follows the file as it is now.".into();
+        let mut out = "Done. Wenlan follows the file as it is now.".to_owned();
+        if let Some(limit) = not_checked_text(file) {
+            out.push_str(&format!("\n{limit}"));
+        }
+        return out;
     }
     format!(
         "Wenlan follows this file again.\n{}",
@@ -1989,6 +2020,9 @@ pub(crate) mod tests {
             kind: wenlan_types::page_files::PageFileKind::Video,
             state,
             changed_files: Vec::new(),
+            also_in: Vec::new(),
+            dropped: None,
+            not_checked: 0,
         }
     }
 
@@ -2017,6 +2051,54 @@ pub(crate) mod tests {
         assert!(followed_as_text(gone)
             .starts_with("Wenlan follows this file again.\nMissing: Hall\n  /f/hall.png\n"));
         assert!(files_as_text(&[]).contains("no material cards"));
+    }
+
+    #[test]
+    fn page_files_name_the_other_pages_and_what_one_of_them_dropped() {
+        use wenlan_types::page_files::{PageFileDropped, PageFileUse};
+        let library = PageFileUse {
+            page_id: "page_l".into(),
+            title: "Material library".into(),
+            card: "Hall, first try".into(),
+        };
+        let mut hall = original("Hall", "/f/hall.png", PageFileState::Ok);
+        hall.also_in = vec![library.clone()];
+        hall.dropped = Some(PageFileDropped {
+            reason: "the tail is cut off".into(),
+            picked: Some("Hall".into()),
+            on: Some(library),
+        });
+        let mut first_try = original("First try", "/f/old.png", PageFileState::Ok);
+        first_try.dropped = Some(PageFileDropped {
+            reason: String::new(),
+            picked: None,
+            on: None,
+        });
+        assert_eq!(
+            files_as_text(&[first_try]),
+            "First try: dropped\n  /f/old.png\n"
+        );
+        assert_eq!(
+            files_as_text(&[hall]),
+            "Hall: dropped on \"Material library\" for \"Hall\": the tail is cut off\n  /f/hall.png\n\
+             Hall is also in: Material library\n"
+        );
+    }
+
+    #[test]
+    fn ux_material_2_a_very_big_folder_says_what_is_not_checked() {
+        let mut frames = original("Frames", "/f/frames", PageFileState::Ok);
+        frames.not_checked = 3214;
+        assert_eq!(
+            followed_as_text(&frames),
+            "Done. Wenlan follows the file as it is now.\n\
+             This folder is very big: changes to 3214 of its files are not noticed."
+        );
+        assert_eq!(
+            files_as_text(&[frames]),
+            "Partly checked: Frames\n  /f/frames\n  \
+             This folder is very big: changes to 3214 of its files are not noticed.\n"
+        );
     }
 
     #[test]
