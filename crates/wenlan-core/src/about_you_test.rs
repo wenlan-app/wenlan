@@ -323,104 +323,6 @@ fn ux_you_2_undo_is_not_spent_on_a_plan_that_ended() {
 }
 
 #[test]
-fn ux_you_2_a_plan_undo_brings_back_still_ends() {
-    let plan = AboutYouFact {
-        until: Some("2027-01-10".into()),
-        ..fact("At a fair in Berlin")
-    };
-    let instead = AboutYouFact {
-        replaces: Some("At a fair in Berlin".into()),
-        ..fact("Likes tea")
-    };
-    // Taken off, replaced by a fact, reworded, and typed on before it went.
-    for how in 0..4 {
-        let dir = tempfile::tempdir().unwrap();
-        let mut store = open_at(dir.path(), 1);
-        store
-            .change(std::slice::from_ref(&plan), &[], "codex")
-            .unwrap();
-        let page = store.page().text;
-        match how {
-            0 => store.change(&[], &["At a fair in Berlin".into()], "codex"),
-            1 => store.change(std::slice::from_ref(&instead), &[], "codex"),
-            2 => store.save(&page.replace("a fair", "two fairs"), &page),
-            _ => store.save(&format!("{page}\n- Likes tea"), &page),
-        }
-        .unwrap();
-        if how == 3 {
-            // Taken off by a second save soon after, kept as one change.
-            let page = store.page().text;
-            store.save("", &page).unwrap();
-        }
-        let back = store.undo(None, None).unwrap().page;
-        assert_eq!(back.lines, ["At a fair in Berlin"], "{how}");
-        drop(store);
-        let store = Store::open_in(dir.path(), 2, day("2027-01-10")).unwrap();
-        assert_eq!(store.page().lines, ["At a fair in Berlin"], "{how}");
-        drop(store);
-        let store = Store::open_in(dir.path(), 3, day("2027-01-11")).unwrap();
-        assert!(store.page().lines.is_empty(), "{how}");
-    }
-}
-
-#[test]
-fn ux_you_2_a_fact_undo_brings_back_gets_no_last_day() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut store = open_at(dir.path(), 1);
-    store
-        .change(&[fact("Works in Berlin")], &[], "codex")
-        .unwrap();
-    // One change that gives the fact a last day and then replaces it.
-    let soon = AboutYouFact {
-        until: Some("2027-01-31".into()),
-        ..fact("Works in Berlin")
-    };
-    let instead = AboutYouFact {
-        replaces: Some("Works in Berlin".into()),
-        ..fact("Works in Paris")
-    };
-    store.change(&[soon, instead], &[], "codex").unwrap();
-    store.undo(None, None).unwrap();
-    drop(store);
-    let store = Store::open_in(dir.path(), 2, day("2027-02-01")).unwrap();
-    assert_eq!(store.page().lines, ["Works in Berlin"]);
-}
-
-#[test]
-fn ux_you_2_a_fact_that_was_a_plan_once_stays() {
-    let plan = AboutYouFact {
-        until: Some("2027-01-10".into()),
-        said_again: true,
-        ..fact("Works in Berlin")
-    };
-    let gone = ["Works in Berlin".to_owned()];
-    // The person types a plan back as a fact.
-    let dir = tempfile::tempdir().unwrap();
-    let mut store = open_at(dir.path(), 1);
-    store
-        .change(std::slice::from_ref(&plan), &[], "codex")
-        .unwrap();
-    store.change(&[], &gone, "codex").unwrap();
-    store.save("## You\n\n- Works in Berlin", "").unwrap();
-    drop(store);
-    let store = Store::open_in(dir.path(), 2, day("2027-01-11")).unwrap();
-    assert_eq!(store.page().lines, gone);
-    drop(store);
-
-    // A fact is taken off, added as a plan, and both are taken back.
-    let dir = tempfile::tempdir().unwrap();
-    let mut store = open_at(dir.path(), 1);
-    store.change(&[fact(&gone[0])], &[], "codex").unwrap();
-    store.change(&[], &gone, "codex").unwrap();
-    store.change(&[plan], &[], "codex").unwrap();
-    store.undo(None, None).unwrap();
-    store.undo(None, None).unwrap();
-    drop(store);
-    let store = Store::open_in(dir.path(), 2, day("2027-01-11")).unwrap();
-    assert_eq!(store.page().lines, gone);
-}
-
-#[test]
 fn ux_you_2_a_plan_already_over_is_refused_and_not_told_as_added() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = open_at(dir.path(), 1);
@@ -506,9 +408,7 @@ fn a_plan_the_person_reworded_no_longer_ends() {
     let opened = store.page().text;
     let typed = opened.replace("At a fair in Berlin", "Works in Berlin");
     store.save(&typed, &opened).unwrap();
-    drop(store);
-    let store = Store::open_in(dir.path(), 2, day("2027-01-21")).unwrap();
-    assert_eq!(store.page().lines, ["Works in Berlin"]);
+    assert!(store.record.until.is_empty());
 }
 
 #[test]
