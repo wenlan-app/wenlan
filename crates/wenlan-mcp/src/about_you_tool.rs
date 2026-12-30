@@ -152,11 +152,12 @@ impl WenlanMcpServer {
     }
 }
 
-/// Only what an id is made of goes into the address.
+/// What is not an id is left out, so it cannot change the address.
 fn told_path(ids: &[String]) -> String {
-    let ids: Vec<String> = ids
+    let ids: Vec<&str> = ids
         .iter()
-        .map(|id| id.chars().filter(char::is_ascii_alphanumeric).collect())
+        .map(String::as_str)
+        .filter(|id| id.chars().all(|c| c.is_ascii_alphanumeric()))
         .collect();
     format!("/api/about-you?told={}", ids.join(","))
 }
