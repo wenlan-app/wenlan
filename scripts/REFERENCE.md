@@ -57,8 +57,10 @@ For a worker or agent job (Codex included), linked from the root `AGENTS.md`.
   unset the tool-folder variables as `scripts/product-check.sh` does, then start the
   daemon with `scripts/real-data-daemon.sh` on a real-data copy or a fresh setup laid
   out as `product-check.sh --fresh` builds it (the script stays running, so run it in the
-  background; ending it stops the daemon), source the `scratch.env` it writes, and
-  start `wenlan-mcp --origin-url "$WENLAN_HOST"`. These never write the maintainer's
+  background; ending it stops the daemon), run each command as
+  `scripts/scratch-run.py <copy> -- <command>` (it checks the folders and the daemon
+  first, and on a Mac blocks writes to the real home and `launchctl`), and
+  start `wenlan-mcp --origin-url "$WENLAN_HOST"` the same way. These never write the maintainer's
   real home or data folders.
 - The worker's own Wenlan tools stay on the real library, so it uses them only for what
   the brief asks (such as saving a handoff), never to test a change.

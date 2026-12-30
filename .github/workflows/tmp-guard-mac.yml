@@ -1,0 +1,32 @@
+name: Try the scratch guard on a Mac (temporary)
+on:
+  push:
+    branches: [claude/scratch-run-guard]
+permissions:
+  contents: read
+jobs:
+  try:
+    runs-on: macos-14
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 scripts/scratch-run.test.py -v
+      - name: Published 0.24.8 through the guard
+        if: always()
+        run: |
+          curl -fsSL -o w.tgz https://github.com/wenlan-app/wenlan/releases/download/v0.24.8/wenlan-darwin-arm64.tar.gz
+          mkdir bin copy && tar xzf w.tgz -C bin
+          B=$(dirname "$(find "$PWD/bin" -name wenlan-server -type f | head -1)"); C=$PWD/copy
+          mkdir -p "$C/ai-tools/home/.codex" "$C/ai-tools/home/.claude" "$C/data" ~/.codex; echo '{}' > ~/.codex/hooks.json
+          if python3 scripts/scratch-run.py "$C" -- "$B/wenlan" setup --basic --yes; then echo "RAN WITHOUT AN ENV FILE"; exit 1; fi
+          for v in "HOME=$C/ai-tools/home" "WENLAN_DATA_DIR=$C/data" "WENLAN_DEV_STATE_DIR=$C" "CODEX_HOME=$C/ai-tools/home/.codex" WENLAN_PORT=17931 WENLAN_HOST=http://127.0.0.1:17931 WENLAN_NO_AUTOSTART=1; do echo "export $v"; done > "$C/scratch.env"
+          (set -a; . "$C/scratch.env"; exec "$B/wenlan-server") > d.log 2>&1 &
+          for i in $(seq 40); do curl -fs http://127.0.0.1:17931/api/health && break; sleep 1; done
+          touch stamp; sleep 1
+          python3 scripts/scratch-run.py "$C" -- "$B/wenlan" setup --basic --yes || echo "setup ended $?"
+          echo "--- ours in the real home:"
+          find ~ -path "$PWD" -prune -o -newer stamp -type f -print 2>/dev/null | grep -iE "codex|claude|wenlan|cursor|LaunchAgents" || echo none
+          cat ~/.codex/hooks.json
+          echo "--- in the copy:"; find "$C/ai-tools" -newer stamp -type f | head -20

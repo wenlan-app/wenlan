@@ -87,6 +87,10 @@ These apply in every session, cloud included.
   or talks to a daemon, or can create pages, isolates the port, `WENLAN_DATA_DIR` and the
   pages path, and checks the daemon it reaches reports those, so it never reaches the
   real library.
+- On a computer with a real library, a scratch command that writes AI-tool settings or
+  starts a service (`wenlan setup`, `connect`, `init`, an AI tool's own CLI) runs only as
+  `scripts/scratch-run.py <copy> -- <command>`. Never `source scratch.env` and go on:
+  zsh does not stop when that file is missing, and the command then runs on the real home.
 - Every test harness and CI job must set `WENLAN_NO_AUTOSTART=1`: without it, a CLI that
   cannot connect starts the developer's real daemon.
 - A worker AI tool keeps its native login; never copy its login files into a temp home.
