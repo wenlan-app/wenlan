@@ -157,7 +157,7 @@ import { mergeEdits } from "./editor/mergeDraft";
 import { PageAutosave } from "./editor/pageAutosave";
 import { NoteReviewNotice, isBlockingRefreshReason, waitsForAiTool } from "./page/NoteReviewNotice";
 import { useBasisActions } from "./page/useBasisActions";
-import { headingOf } from "../../lib/materialCards";
+import { cardSection, headingOf } from "../../lib/materialCards";
 import { useSaveBeforeLeaving } from "../../lib/useSaveBeforeLeaving";
 import { createMaterialGridStore, PageFiles } from "./page/PageFiles";
 import { useCodeBasisActions } from "./page/useCodeBasisActions";
@@ -788,31 +788,50 @@ export default function PageDetail({
     if (page != null && !exampleWiki) renamePinnedPage(page.id, page.title);
   }, [exampleWiki, page?.id, page?.title]);
 
+  const openMaterialCard = useMemo(() => onPageClick && ((targetId: string, card: string) => {
+    requestPageSection(targetId, cardSection(card));
+    onPageClick(targetId);
+  }), [onPageClick]);
+
   // Opened from `[[this page#Heading]]`: show that heading once the page is
   // on screen, in the editor or the reading view, whichever is drawn.
   useEffect(() => {
     const heading = pendingPageSection(pageId);
     if (!heading) return;
+    const isCard = heading.startsWith("[!material] ");
+    let linedUp = false;
     let tries = 0;
     let timer: number | undefined;
     const revealInView = () => {
       const root = pageDetailRootRef.current;
       if (!root) return false;
       const want = headingKey(heading);
-      const hit = Array.from(root.querySelectorAll("h1, h2, h3, h4, h5, h6")).find(
-        (el) => !el.closest(".page-canvas, .note-inspector-panel") && headingKey(el.textContent ?? "") === want,
-      );
-      hit?.scrollIntoView({ block: "start" });
+      const hit = Array.from(root.querySelectorAll("h1, h2, h3, h4, h5, h6, .material-card__title")).find((el) => {
+        const text = el.textContent ?? "";
+        return !el.closest(".page-canvas, .note-inspector-panel")
+          && headingKey(el.matches(".material-card__title") ? cardSection(text) : text) === want;
+      });
+      (hit?.closest(".material-card") ?? hit)?.scrollIntoView({ block: "start" });
       return Boolean(hit);
     };
     const attempt = () => {
-      if (editorRef.current?.revealHeading(heading) || revealInView() || ++tries >= 30) {
+      // The editor draws a card only near what is on screen, so it goes there
+      // first and the card itself is lined up on a later try.
+      const found = isCard
+        ? revealInView() || (editorRef.current?.revealHeading(heading), false)
+        : editorRef.current?.revealHeading(heading) || revealInView();
+      // A page seen before is put back where it was left just after it opens,
+      // so a card is lined up once more.
+      const shown = found && (!isCard || linedUp);
+      linedUp = found;
+      if (shown || ++tries >= 30) {
         clearPageSection(pageId);
         return;
       }
       timer = window.setTimeout(attempt, 100);
     };
-    attempt();
+    // Not in this pass: the page opened before may still be the one drawn.
+    timer = window.setTimeout(attempt, 0);
     return () => window.clearTimeout(timer);
   }, [pageId, page?.id]);
 
@@ -3612,6 +3631,7 @@ export default function PageDetail({
           page={page}
           onEdit={cardsEditable ? editMaterialCard : undefined}
           beforeChange={editing ? flushEditor : undefined}
+          onOpenCard={openMaterialCard}
           grids={materialGrids}
           renderCards={(markdown) => <ContentRenderer
             content={markdown}

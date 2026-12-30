@@ -181,9 +181,7 @@ pub async fn run_setup(client: &WenlanClient, args: SetupArgs) -> anyhow::Result
     // The installer runs the settings on their own and quietly; what it uses is
     // said once, at the end of whichever run the person sees.
     let settings_only = args.config_only && !args.quiet;
-    if args.basic {
-        configure_basic_memory(args.quiet).await?;
-    } else if let Some(model_id) = args.model.as_deref() {
+    if let Some(model_id) = args.model.as_deref() {
         install_model(model_id, args.yes).await?;
         mark_setup_completed()?;
         print_enrichment_opt_in("on-device");
@@ -194,7 +192,12 @@ pub async fn run_setup(client: &WenlanClient, args: SetupArgs) -> anyhow::Result
         mark_setup_completed()?;
         print_enrichment_opt_in("Anthropic");
     } else {
-        interactive_setup().await?;
+        // `--basic` says the same as nothing: a model or a key is asked for by
+        // its own flag, never by a menu (UX-CLI-6).
+        // In a terminal the questions come first, so this line would only be in
+        // the way.
+        let asks = !args.config_only && io::stdin().is_terminal() && io::stdout().is_terminal();
+        configure_basic_memory(args.quiet || asks).await?;
     }
     if !args.config_only {
         finish(client, &args).await?;
@@ -251,15 +254,16 @@ async fn finish(client: &WenlanClient, args: &SetupArgs) -> anyhow::Result<()> {
     } else {
         CodexHooks::Unchanged
     };
-    let (mut adoption, mut share) = Default::default();
+    let (mut adoption, mut share, mut shares) = Default::default();
     if running {
         adoption = super::rulesync::adopt_during_setup(args.format).await;
-        if should_offer_setup_share(
+        shares = should_offer_setup_share(
             adoption.adopted,
             args.person,
             io::stdin().is_terminal(),
             io::stdout().is_terminal(),
-        ) {
+        );
+        if shares {
             share = super::rulesync::share_during_setup(args.details, &args.keep_rule).await;
         }
     }
@@ -269,8 +273,11 @@ async fn finish(client: &WenlanClient, args: &SetupArgs) -> anyhow::Result<()> {
     }
     tools.print();
     let mut got = String::new();
+    let mut gained_skills = false;
     if let (Some(home), Some(before)) = (home.as_deref(), &before) {
-        let received = before.received(&ToolContents::read(home), &share.tools);
+        let now = ToolContents::read(home);
+        gained_skills = before.gained_skills(&now);
+        let received = before.received(&now, &share.tools);
         for line in &received {
             got.push_str(line);
             got.push('\n');
@@ -297,8 +304,16 @@ async fn finish(client: &WenlanClient, args: &SetupArgs) -> anyhow::Result<()> {
         ));
     }
     got.push_str(share.notes.trim_start());
+    // A run by an AI tool or a script brings skills in; whether they are copied
+    // too is up to the daemon.
+    if !shares && !gained_skills && adoption.skills > 0 && tools.connect_names().len() > 1 {
+        got.push_str(&format!(
+            "`wenlan rules share` gives your {} to your other tools.\n",
+            super::rulesync::plural(adoption.skills, "skill")
+        ));
+    }
     if adoption.changed || share.changed {
-        got.push_str("Undo: wenlan rules restore\n");
+        got.push_str("Undo the sharing: wenlan rules restore\n");
     }
     print!("{}", super::rulesync::wrap_setup_text(&got).unwrap_or(got));
     print_kept_settings();
@@ -689,43 +704,6 @@ fn print_daemon_log_paths() {
         "Launchd stderr log: {}",
         super::service::launchd_stderr_log_path(&data_root).display()
     );
-}
-
-async fn interactive_setup() -> anyhow::Result<()> {
-    println!("Set up Wenlan");
-    println!();
-    println!("1) Local Memory");
-    println!("   Store, search, recall, and MCP memory. No local model or API key.");
-    println!("2) Local Model");
-    println!("   Download a model for writing pages on this computer.");
-    println!("3) Anthropic Key");
-    println!("   Write pages with your Anthropic key. Memory stays local.");
-    println!();
-
-    let choice = prompt_line("Choose 1, 2, or 3 [1]: ")?;
-    match choice.trim() {
-        "" | "1" => configure_basic_memory(false).await,
-        "2" => {
-            let default = on_device_models::get_default_model();
-            print_model_list();
-            let input = prompt_line(&format!("Model id [{}]: ", default.id))?;
-            let model_id = if input.trim().is_empty() {
-                default.id
-            } else {
-                input.trim()
-            };
-            install_model(model_id, false).await?;
-            print_enrichment_opt_in("on-device");
-            mark_setup_completed()
-        }
-        "3" => {
-            let key = prompt_secret("Anthropic API key: ")?;
-            set_anthropic_key(key).await?;
-            print_enrichment_opt_in("Anthropic");
-            mark_setup_completed()
-        }
-        other => Err(anyhow::anyhow!("unknown setup choice: {}", other)),
-    }
 }
 
 fn print_model_list() {
@@ -1571,11 +1549,12 @@ fn print_downgrade_barrier_hint() {
     println!("  Fix: upgrade Wenlan, or quit the newer copy. Restarting will not clear it.");
 }
 
-/// Fetch `/api/status` and print the per-path reranker summary (mode + deep + light).
+/// Fetch `/api/status` and print why the search model is missing, when it is,
+/// and the per-path reranker summary (mode + deep + light).
 /// Silent on network error — the daemon being down is already surfaced by the
 /// preceding health check.
 async fn print_reranker_status() {
-    use wenlan_types::responses::RerankerStatus;
+    use wenlan_types::responses::{EmbeddingModelStatus, RerankerStatus};
     let url = origin_url("/api/status");
     let Ok(resp) = run_http_client().get(&url).send().await else {
         return;
@@ -1583,6 +1562,14 @@ async fn print_reranker_status() {
     let Ok(status) = resp.json::<wenlan_types::responses::StatusResponse>().await else {
         return;
     };
+    if let Some(line) = status.embedding_model.missing_line() {
+        println!("{line}");
+        if let EmbeddingModelStatus::Unavailable { reason } = &status.embedding_model {
+            if !reason.is_empty() {
+                println!("  {reason}");
+            }
+        }
+    }
     let fmt = |s: &RerankerStatus| match s {
         RerankerStatus::Disabled => "disabled".to_string(),
         RerankerStatus::Active { model_id } => format!("active ({model_id})"),

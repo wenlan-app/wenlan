@@ -3079,6 +3079,11 @@ pub(super) fn plural(count: usize, word: &str) -> String {
 
 /// The one line setup prints when bringing the tool setup in failed.
 fn setup_adopt_error_text(error: &anyhow::Error, base_url: &str) -> String {
+    if format!("{error:#}").contains(wenlan_core::rulesync_renderer::FETCH_FAILED) {
+        return "Your rules and skills are not shared between your AI tools yet: a helper \
+                could not be downloaded. Check the network, then run `wenlan setup` again.\n"
+            .to_string();
+    }
     let detail = one_line(&printable(&crate::client::recovery::display_error_at(
         error, base_url,
     )));
@@ -4538,8 +4543,15 @@ fn report_for_a_person(
         .collect::<Vec<_>>()
         .join("\n");
     let mut out = format!("{}\n", printable(&message));
+    let home = wenlan_core::rulesync_personal::system_home().ok();
     for path in &report.written {
-        out.push_str(&format!("Wrote {}\n", file_label(path)));
+        // The report lists what changed; a file it took away is not there now.
+        let gone = home
+            .as_deref()
+            .and_then(|home| home.join(path).symlink_metadata().err())
+            .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound);
+        let done = if gone { "Removed" } else { "Wrote" };
+        out.push_str(&format!("{done} {}\n", file_label(path)));
     }
     let pending = report.adopted_sync_pending();
     for path in report

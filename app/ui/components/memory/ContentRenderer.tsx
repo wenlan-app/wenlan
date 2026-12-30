@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createContext, useContext, useState } from "react";
+import { useTranslation } from "react-i18next";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
@@ -15,7 +16,7 @@ import { displayUrl, isBareUrlLink } from "../../lib/displayUrl";
 import MermaidDiagram from "./MermaidDiagram";
 import { remarkReadingWikilinks, type ResolvedReadingWikilink } from "../../lib/readingWikilinks";
 import { attachmentKind, attachmentName, attachmentUrl, mediaEmbedUrl, parseMediaEmbed, soundName, useAttachmentsDir, videoSource } from "../../lib/pageAttachments";
-import { MaterialCard } from "./page/MaterialCard";
+import { MaterialCard, MaterialFile } from "./page/MaterialCard";
 import { remarkCallouts, remarkObsidianEmbeds } from "../../lib/readingObsidian";
 
 interface ContentRendererProps {
@@ -74,14 +75,20 @@ function PageSound({ url, name, onError }: { url: string; name: string; onError?
 }
 
 function AttachmentMedia({ src, name, alt }: { src: string; name: string; alt: string }) {
+  const { t } = useTranslation();
   const url = attachmentUrl(src, useAttachmentsDir());
+  const [failed, setFailed] = useState<string | null>(null);
   if (!url) return <span className="page-attachment-pending">{alt}</span>;
+  if (failed === url) {
+    return <span className="page-attachment-unshown">{t("pageAttachments.unshown", { name: soundName(alt, name) })}</span>;
+  }
   const kind = attachmentKind(name);
-  if (kind === "audio") return <PageSound url={url} name={soundName(alt, name)} />;
+  const onError = () => setFailed(url);
+  if (kind === "audio") return <PageSound url={url} name={soundName(alt, name)} onError={onError} />;
   return kind === "video" ? (
-    <video className="page-attachment page-attachment-video" src={videoSource(url)} controls preload="metadata" aria-label={alt || name} />
+    <video className="page-attachment page-attachment-video" src={videoSource(url)} controls preload="metadata" aria-label={alt || name} onError={onError} />
   ) : (
-    <img className="page-attachment" src={url} alt={alt} loading="lazy" decoding="async" />
+    <img className="page-attachment" src={url} alt={alt} loading="lazy" decoding="async" onError={onError} />
   );
 }
 
@@ -117,7 +124,7 @@ export const markdownComponents = {
   div: ({ node, className, children }: { node?: { properties?: Record<string, unknown> }; className?: string; children?: React.ReactNode }) => {
     const card = node?.properties?.dataMaterial;
     return typeof card === "string"
-      ? <MaterialCard card={JSON.parse(card) as { cover: boolean; paths: string[] }}>{children}</MaterialCard>
+      ? <MaterialCard card={JSON.parse(card) as { cover: boolean; paths: string[]; dropped: boolean }}>{children}</MaterialCard>
       : <div className={className}>{children}</div>;
   },
   pre: ({ node, children }: { node?: HastNode; children?: React.ReactNode }) => {
@@ -240,12 +247,16 @@ export const markdownComponents = {
     </h3>
   ),
   code: ({
+    node,
     children,
     className,
   }: {
+    node?: { properties?: Record<string, unknown> };
     children?: React.ReactNode;
     className?: string;
   }) => {
+    const file = node?.properties?.dataMaterialFile;
+    if (typeof file === "string") return <MaterialFile path={file}>{children}</MaterialFile>;
     if (!className) {
       return (
         <code

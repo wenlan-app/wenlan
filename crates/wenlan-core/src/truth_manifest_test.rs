@@ -470,8 +470,9 @@ fn manifest_counts_match_the_spec() {
     // +1: POST `/api/pages/{id}/fix` (the rewritten stretch of one page).
     // +1: GET `/api/pages/odd` (page titles).
     // +1: POST `/api/steep/sentences/next` (one page's sentences).
+    // +1: GET `/api/pages/{id}/files` (other pages that use the same original).
     // +1: GET `/api/changes/untold` (titles and changed sentences of pages).
-    assert_eq!(bearing, 126, "page-bearing HTTP routes");
+    assert_eq!(bearing, 127, "page-bearing HTTP routes");
 }
 
 #[test]

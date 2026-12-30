@@ -11,6 +11,7 @@ import io
 import json
 import os
 import shutil
+import sys
 import tarfile
 import tempfile
 import tomllib
@@ -20,6 +21,7 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
+from release_lines import LINES, pr_branch
 from release_targets import release_assets
 import release_archive
 
@@ -39,6 +41,7 @@ PACKAGE = load_script("package-release-artifacts.py", "package_release_for_valid
 MANIFEST = load_script("release-candidate-manifest.py", "manifest_for_validator")
 
 
+LINE = "main"
 HEAD_SHA = "a" * 40
 BASE_SHA = "b" * 40
 TREE_SHA = "c" * 40
@@ -273,11 +276,11 @@ def candidate_pr_detail(*, state: str, merged: bool) -> dict:
         "merged_at": "2026-08-01T12:34:56Z" if merged else None,
         "merge_commit_sha": "f" * 40 if merged else None,
         "base": {
-            "ref": "main",
+            "ref": LINE,
             "repo": {"id": 2, "full_name": "wenlan-app/wenlan"},
         },
         "head": {
-            "ref": VALIDATOR.RELEASE_BRANCH,
+            "ref": pr_branch(LINE),
             "sha": HEAD_SHA,
             "repo": {
                 "id": 2,
@@ -287,6 +290,10 @@ def candidate_pr_detail(*, state: str, merged: bool) -> dict:
         },
         "user": {"login": "7xuanlu"},
     }
+
+
+def other_line() -> str:
+    return next(line for line in LINES if line != LINE)
 
 
 def candidate_event() -> dict:
@@ -312,7 +319,7 @@ class TrustedCandidateApi(FakeContentApi):
             }
         if path == f"{prefix}/pulls/42":
             return self.pr
-        if path == f"{prefix}/git/ref/heads/main":
+        if path == f"{prefix}/git/ref/heads/{LINE}":
             return {"object": {"type": "commit", "sha": BASE_SHA}}
         return super().get_json(path, params=params)
 
@@ -473,8 +480,8 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
         old, new = release_contents()
         seen = []
 
-        def pending(api, repository, base_sha):
-            seen.append(base_sha)
+        def pending(api, repository, base_sha, line):
+            seen.append((base_sha, line))
             raise RuntimeError("main CI run 7 is in_progress")
 
         trusted, reason = CLASSIFIER.classify(
@@ -487,14 +494,14 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
         self.assertFalse(trusted)
         self.assertIn("complete matrix", reason)
         self.assertIn("in_progress", reason)
-        self.assertEqual(seen, [candidate_event()["pull_request"]["base"]["sha"]])
+        self.assertEqual(seen, [(BASE_SHA, LINE)])
 
         trusted, reason = CLASSIFIER.classify(
             event_name="pull_request",
             event=candidate_event(),
             api=TrustedCandidateApi(old, new),
             repository="wenlan-app/wenlan",
-            main_ci=lambda api, repository, base_sha: None,
+            main_ci=lambda api, repository, base_sha, line: None,
         )
         self.assertTrue(trusted, reason)
 
@@ -503,13 +510,47 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
 
         class Promotion:
             @staticmethod
-            def verify_main_ci(api, repository, sha, *, wait_seconds):
-                calls.append((repository, sha, wait_seconds))
+            def verify_main_ci(api, repository, sha, *, line, wait_seconds):
+                calls.append((repository, sha, line, wait_seconds))
 
         with mock.patch.object(CLASSIFIER, "_load_promotion", return_value=Promotion):
-            CLASSIFIER.base_main_ci_succeeded(object(), "wenlan-app/wenlan", "a" * 40)
-        self.assertEqual(calls, [("wenlan-app/wenlan", "a" * 40, 0)])
+            CLASSIFIER.base_main_ci_succeeded(
+                object(), "wenlan-app/wenlan", "a" * 40, LINE
+            )
+        self.assertEqual(calls, [("wenlan-app/wenlan", "a" * 40, LINE, 0)])
         self.assertTrue(hasattr(CLASSIFIER._load_promotion(), "verify_main_ci"))
+
+    def test_trusted_classifier_rejects_a_pr_that_crosses_the_lines(self) -> None:
+        old, new = release_contents()
+        for side, ref in (
+            ("base", other_line()),
+            ("base", "topic"),
+            ("head", pr_branch(other_line())),
+        ):
+            for where in ("event", "current"):
+                with self.subTest(side=side, ref=ref, where=where):
+                    event, api = candidate_event(), TrustedCandidateApi(old, new)
+                    changed = event["pull_request"] if where == "event" else api.pr
+                    changed[side]["ref"] = ref
+                    trusted, reason = CLASSIFIER.classify(
+                        event_name="pull_request",
+                        event=event,
+                        api=api,
+                        repository="wenlan-app/wenlan",
+                    )
+                    self.assertFalse(trusted)
+                    self.assertIn("identity", reason)
+        api = TrustedCandidateApi(old, new)
+        api.pr["base"]["ref"] = other_line()
+        api.pr["head"]["ref"] = pr_branch(other_line())
+        trusted, reason = CLASSIFIER.classify(
+            event_name="pull_request",
+            event=candidate_event(),
+            api=api,
+            repository="wenlan-app/wenlan",
+        )
+        self.assertFalse(trusted)
+        self.assertIn("release lines differ", reason)
 
     def test_trusted_classifier_rejects_same_name_fork_without_api_reads(self) -> None:
         event = candidate_event()
@@ -576,7 +617,7 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
         original_get_json = api.get_json
 
         def stale_main(path: str, *, params=None):
-            if path.endswith("/git/ref/heads/main"):
+            if path.endswith(f"/git/ref/heads/{LINE}"):
                 return {"object": {"type": "commit", "sha": "f" * 40}}
             return original_get_json(path, params=params)
 
@@ -588,7 +629,7 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
             repository="wenlan-app/wenlan",
         )
         self.assertFalse(trusted)
-        self.assertIn("not the current main", reason)
+        self.assertIn(f"not the current {LINE}", reason)
 
         trusted, reason = CLASSIFIER.classify(
             event_name="pull_request",
@@ -654,7 +695,7 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
                 "event": "pull_request",
                 "status": "completed",
                 "conclusion": "success",
-                "head_branch": VALIDATOR.RELEASE_BRANCH,
+                "head_branch": pr_branch(LINE),
                 "head_sha": HEAD_SHA,
                 "head_repository": {
                     "id": 2,
@@ -695,6 +736,7 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
                     run_attempt=artifact_attempt,
                     pr_number=42,
                     pr_author="7xuanlu",
+                    base_ref=LINE,
                     head_sha=HEAD_SHA,
                     tree_sha=HEAD_TREE_SHA,
                     version="0.15.4",
@@ -724,7 +766,7 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
                             "id": 1,
                             "repository_id": 2,
                             "head_repository_id": 2,
-                            "head_branch": VALIDATOR.RELEASE_BRANCH,
+                            "head_branch": pr_branch(LINE),
                             "head_sha": HEAD_SHA,
                         },
                     }
@@ -786,6 +828,18 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
             )
             self.assertEqual(receipt["status"], "passed")
             self.assertEqual(receipt["pr_state"], "open")
+            crossed = json.loads(json.dumps(event))
+            crossed["workflow_run"]["head_branch"] = pr_branch(other_line())
+            with self.assertRaisesRegex(
+                VALIDATOR.CandidateError, "control-plane identity mismatch"
+            ):
+                VALIDATOR.validate_candidate(crossed, api, "wenlan-app/wenlan", root)
+            pr["base"]["ref"] = other_line()
+            pr["head"]["ref"] = pr_branch(other_line())
+            with self.assertRaisesRegex(
+                VALIDATOR.CandidateError, "not for the line its CI ran on"
+            ):
+                VALIDATOR.validate_candidate(event, api, "wenlan-app/wenlan", root)
             self.assertIsNone(receipt["merge_commit_sha"])
             self.assertEqual(receipt["run_attempt"], 2)
             self.assertEqual(
@@ -1119,7 +1173,7 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
                 event = {
                     "action": "completed",
                     "workflow_run": {
-                        "head_branch": VALIDATOR.RELEASE_BRANCH,
+                        "head_branch": pr_branch(LINE),
                         "conclusion": conclusion,
                     },
                 }
@@ -1137,7 +1191,7 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
                     {
                         "action": "completed",
                         "workflow_run": {
-                            "head_branch": VALIDATOR.RELEASE_BRANCH,
+                            "head_branch": pr_branch(LINE),
                             "conclusion": "cancelled",
                         },
                     }
@@ -1209,7 +1263,7 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
                 "event": "pull_request",
                 "status": "completed",
                 "conclusion": "success",
-                "head_branch": VALIDATOR.RELEASE_BRANCH,
+                "head_branch": pr_branch(LINE),
                 "head_sha": HEAD_SHA,
             },
         }
@@ -1238,7 +1292,7 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
                 "event": "pull_request",
                 "status": "completed",
                 "conclusion": "success",
-                "head_branch": VALIDATOR.RELEASE_BRANCH,
+                "head_branch": pr_branch(LINE),
                 "head_sha": HEAD_SHA,
                 "head_repository": head_repository,
                 "repository": repository,
@@ -1794,7 +1848,7 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
                 "id": 1,
                 "repository_id": 2,
                 "head_repository_id": 2,
-                "head_branch": VALIDATOR.RELEASE_BRANCH,
+                "head_branch": pr_branch(LINE),
                 "head_sha": HEAD_SHA,
             },
         }
@@ -1803,6 +1857,7 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
             expected_name=name,
             run_id=1,
             repository_id=2,
+            head_branch=pr_branch(LINE),
             head_sha=HEAD_SHA,
         )
         for field, value in (("expired", True), ("digest", "sha256:no")):
@@ -1811,21 +1866,29 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
             with self.subTest(field=field), self.assertRaises(VALIDATOR.CandidateError):
                 VALIDATOR._validate_artifact_record(
                     mutated,
+                    head_branch=pr_branch(LINE),
                     expected_name=name,
                     run_id=1,
                     repository_id=2,
                     head_sha=HEAD_SHA,
                 )
-        mutated = json.loads(json.dumps(artifact))
-        mutated["workflow_run"]["head_repository_id"] = 99
-        with self.assertRaisesRegex(VALIDATOR.CandidateError, "identity mismatch"):
-            VALIDATOR._validate_artifact_record(
-                mutated,
-                expected_name=name,
-                run_id=1,
-                repository_id=2,
-                head_sha=HEAD_SHA,
-            )
+        for field, value in (
+            ("head_repository_id", 99),
+            ("head_branch", pr_branch(other_line())),
+        ):
+            mutated = json.loads(json.dumps(artifact))
+            mutated["workflow_run"][field] = value
+            with self.subTest(field=field), self.assertRaisesRegex(
+                VALIDATOR.CandidateError, "identity mismatch"
+            ):
+                VALIDATOR._validate_artifact_record(
+                    mutated,
+                    expected_name=name,
+                    run_id=1,
+                    repository_id=2,
+                    head_branch=pr_branch(LINE),
+                    head_sha=HEAD_SHA,
+                )
 
     def make_outer_artifact(
         self,
@@ -1854,6 +1917,7 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
             run_attempt=1,
             pr_number=42,
             pr_author="7xuanlu",
+            base_ref=LINE,
             head_sha=HEAD_SHA,
             tree_sha=TREE_SHA,
             version="0.15.4",
@@ -1880,6 +1944,7 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
             "run_attempt": 1,
             "pr_number": 42,
             "pr_author": "7xuanlu",
+            "base_ref": LINE,
             "head_sha": HEAD_SHA,
             "tree_sha": TREE_SHA,
             "version": "0.15.4",
@@ -1963,6 +2028,7 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
                 run_attempt=1,
                 pr_number=42,
                 pr_author="7xuanlu",
+                base_ref=LINE,
                 head_sha=HEAD_SHA,
                 tree_sha=TREE_SHA,
                 version="0.15.4",
@@ -1991,6 +2057,7 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
                 "run_attempt": 1,
                 "pr_number": 42,
                 "pr_author": "7xuanlu",
+                "base_ref": LINE,
                 "head_sha": HEAD_SHA,
                 "tree_sha": TREE_SHA,
                 "version": "0.15.4",
@@ -2067,4 +2134,7 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main(verbosity=2)
+    # Every test holds for each line a release can be made from.
+    for LINE in LINES:
+        if not unittest.main(verbosity=2, exit=False).result.wasSuccessful():
+            sys.exit(1)

@@ -26,12 +26,14 @@ import "./BasisDiffDialog.css";
  * look, and the dialog settles them one after another. A page without cards
  * asks for nothing.
  */
-export function PageFiles({ page, onEdit, beforeChange, grids, renderCards, children }: {
+export function PageFiles({ page, onEdit, beforeChange, onOpenCard, grids, renderCards, children }: {
   page: Page;
   /** Edit the card that names this path; absent when the reader cannot change this page. */
   onEdit?: (path: string) => void;
   /** Save what is still being typed, before a card gets its file's new place; false when that failed. */
   beforeChange?: () => Promise<boolean>;
+  /** Open another page at one of its cards. */
+  onOpenCard?: PageFilesValue["onOpenCard"];
   /** The cards the open editor shows, drawn here so they share this page's files. */
   grids?: MaterialGridStore;
   renderCards?: (markdown: string) => React.ReactNode;
@@ -61,6 +63,7 @@ export function PageFiles({ page, onEdit, beforeChange, grids, renderCards, chil
   const value = useMemo<PageFilesValue>(() => ({
     pageId: page.id,
     files: new Map((files ?? []).map((file) => [file.path, file])),
+    onOpenCard,
     ...(canSettle ? {
       onOpen: setQueue,
       onTrackAgain: (stopped) => {
@@ -70,7 +73,7 @@ export function PageFiles({ page, onEdit, beforeChange, grids, renderCards, chil
           .finally(() => { void queryClient.invalidateQueries({ queryKey: ["page-files", page.id] }); });
       },
     } : {}),
-  }), [files, page.id, canSettle, queryClient]);
+  }), [files, page.id, canSettle, queryClient, onOpenCard]);
   const toSettle = (files ?? []).filter(needsALook);
 
   return <PageFilesContext.Provider value={value}>
