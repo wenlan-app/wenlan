@@ -489,6 +489,9 @@ jobs:
               - 'scripts/check-agents-budget.test.py'
               - 'scripts/pr_body_check.py'
               - 'scripts/pr_body_check.test.py'
+              - 'scripts/real_use.py'
+              - 'scripts/real_use.test.py'
+              - '.github/pull_request_template.md'
               - 'scripts/person_agent_check.py'
               - 'scripts/person_agent_check.test.py'
               - 'scripts/pr_open_overlaps.py'
@@ -3431,6 +3434,7 @@ jobs:
       - name: PR description check
         run: |
           python3 scripts/pr_body_check.test.py
+          python3 scripts/real_use.test.py
           python3 scripts/person_agent_check.test.py
           python3 scripts/pr_open_overlaps.test.py
       - name: Release-please files check

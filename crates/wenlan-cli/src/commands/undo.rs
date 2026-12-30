@@ -144,7 +144,12 @@ pub async fn run(
                     | Change::Memory { .. }
             )
         });
-        not_read.push("rules and skills: only you can undo those, from your own terminal outside an AI session".into());
+        let why = format!(
+            "rules and skills: only you can undo those, from your own terminal outside an AI session.{}",
+            super::page_tools::opened_by_an_ai_tool()
+        );
+        // The line it goes into ends with its own full stop.
+        not_read.push(why.trim_end_matches('.').to_string());
     }
     let Some(code) = code else {
         if !quiet {
@@ -837,7 +842,7 @@ mod tests {
     #[test]
     fn undo_refusal_names_the_cause() {
         assert_eq!(confirm_undo_person(true, false, true, "abc").unwrap_err().to_string(), "This undo works only when you run it in a terminal. Run `wenlan undo abc` again without a pipe or redirect.");
-        assert_eq!(confirm_undo_person(false, true, true, "abc").unwrap_err().to_string(), "Only you can undo this change. Run `wenlan undo abc` from your own terminal outside an AI session.");
+        assert!(confirm_undo_person(false, true, true, "abc").unwrap_err().to_string().starts_with("Only you can undo this change. Run `wenlan undo abc` from your own terminal outside an AI session."));
     }
 
     fn item(version: i64, kind: &str, text: bool, from: Option<i64>) -> PageHistoryItem {

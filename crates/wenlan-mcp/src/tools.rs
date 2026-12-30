@@ -7977,6 +7977,31 @@ impl WenlanMcpServer {
                         .into(),
                 );
             }
+            if !page.turned_down.is_empty() {
+                let changes: Vec<serde_json::Value> = page
+                    .turned_down
+                    .iter()
+                    .map(|no| {
+                        let mut value = serde_json::json!({
+                            "sentence": no.sentence,
+                            "suggested": no.suggested,
+                        });
+                        if let Some(day) = crate::query_output::updated_day(no.ts) {
+                            value["day"] = day.into();
+                        }
+                        value
+                    })
+                    .collect();
+                object.insert(
+                    "turned_down".into(),
+                    serde_json::json!({
+                        "changes": changes,
+                        "note": "The user said no to these suggestions (an empty one was to take \
+                                 the sentence out). Do not suggest or write the same again \
+                                 unless the user asks or something newer than that day speaks for it.",
+                    }),
+                );
+            }
             if !page.linked_changed.is_empty() {
                 object.insert(
                     "linked_changed".into(),
@@ -8456,7 +8481,7 @@ impl WenlanMcpServer {
             }
             None => self.client.post(path, &request).await,
         };
-        let response: wenlan_types::responses::DeleteKnowledgeFolderResponse = match sent {
+        let mut response: wenlan_types::responses::DeleteKnowledgeFolderResponse = match sent {
             Ok(response) => response,
             // The daemon's sentence already says why and what to do instead.
             Err(WenlanError::Api {
@@ -8474,6 +8499,8 @@ impl WenlanMcpServer {
         };
         crate::updated::note_change(crate::updated::CardNote::FolderDeleted {
             archived: response.archived_pages,
+            // For the card alone.
+            pages: std::mem::take(&mut response.archived),
         });
         let value = serde_json::to_value(response)
             .map_err(|error| McpError::internal_error(error.to_string(), None))?;
@@ -9276,6 +9303,8 @@ mod change_card;
 pub mod message_card;
 #[path = "page_look_tool.rs"]
 mod page_look_tool;
+#[path = "untold_line.rs"]
+mod untold_line;
 pub use page_look_tool::{ReadPageLookParams, SetPageLookParams};
 
 #[path = "thing_map_tool.rs"]
@@ -9939,6 +9968,9 @@ impl WenlanMcpServer {
                 )
                 .await;
                 item.left_out = change_card::left_out(held.0, held.1);
+            }
+            if change != wenlan_types::SavedPageChange::Proposal {
+                item.wrote = version.map(|v| (page_id.clone(), v)).into_iter().collect();
             }
             if let (wenlan_types::SavedPageChange::New, Some(version)) = (change, version) {
                 item.undo = Some(wenlan_types::undo::UndoStep::AddedPage {
@@ -11037,11 +11069,16 @@ impl WenlanMcpServer {
             )]));
         };
         let items = self.still_true(changes.take()).await;
-        let card = if items.is_empty() {
+        let earlier = self.earlier_changes(&items).await;
+        let mut card = if items.is_empty() {
             crate::updated::UpdatedCard::nothing()
         } else {
             crate::updated::UpdatedCard::of_message(items)
         };
+        if card.items.is_empty() && earlier.is_some() {
+            card.headline = None;
+        }
+        card.earlier = earlier;
         let mut result =
             CallToolResult::success(vec![ContentBlock::text(message_card::told(&card))]);
         self.attach_changes(&mut result, card)?;
@@ -19618,7 +19655,12 @@ mod tests {
                 ],
                 "linked_changed": [{"page_id": "page_d", "title": "Roadmap", "version": 5}],
                 "sentences_waiting": ["The launch is in March."],
-                "update_waiting": true
+                "update_waiting": true,
+                "turned_down": [{
+                    "sentence": "The launch is in March.",
+                    "suggested": "The launch is in May.",
+                    "ts": 1_798_000_000
+                }]
             })))
             .mount(&mock)
             .await;
@@ -19646,6 +19688,14 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("out of date"));
+        // UX-WHO-16
+        let no = &value["turned_down"]["changes"][0];
+        assert_eq!(no["suggested"], "The launch is in May.");
+        assert!(no["day"].is_string(), "{no}");
+        assert!(value["turned_down"]["note"]
+            .as_str()
+            .unwrap()
+            .contains("Do not suggest or write the same again"));
     }
 
     /// A page with nothing to report keeps the old shape: no `basis`, no

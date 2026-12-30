@@ -108,17 +108,34 @@ pub async fn run(
                 return Ok(());
             }
             println!("{}", who(&sign_in(client).await?));
+            library::say_if_it_comes_back(client).await;
             Ok(())
         }
         GithubCommand::SignOut => {
             only_the_person(client, THE_PERSONS, "wenlan github sign-out")?;
+            // Signing out does not wait for this.
+            let library = library_stands(client).await.ok().flatten();
             client.github_sign_out().await?;
-            println!(
-                "Signed out. Your notes and pages stay here and on GitHub. To end Wenlan's access there \
-                 too, remove it at https://github.com/settings/installations"
-            );
+            let account = client.account().await.map(|account| account.state);
+            let account = account.unwrap_or(AccountState::Off);
+            println!("{}", signed_out(library.is_some(), account));
             Ok(())
         }
+    }
+}
+
+/// The library comes back with the next sign-in, so it is named only once
+/// people can sign in (UX-SIGN-17).
+fn signed_out(had_library: bool, account: AccountState) -> String {
+    let said = "Signed out. Your notes and pages stay here and on GitHub. To end Wenlan's access \
+                there too, remove it at https://github.com/settings/installations";
+    if had_library && account != AccountState::Off {
+        format!(
+            "{said}\nWhen you sign in again, your library syncs again. `wenlan github library \
+             --stop` ends that."
+        )
+    } else {
+        said.to_owned()
     }
 }
 
@@ -131,6 +148,8 @@ struct Standing {
     /// The library's repository.
     #[serde(skip_serializing_if = "Option::is_none")]
     library: Option<FolderSyncStatus>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    library_coming: Option<library::Coming>,
     /// The person can sign in, so what they could keep there is worth a word.
     #[serde(skip)]
     open: bool,
@@ -155,6 +174,10 @@ async fn status(client: &WenlanClient, format: ResolvedFormat, quiet: bool) -> R
     };
     let open = is_open(sign_in.as_ref(), account);
     let library = library_stands(client).await?;
+    let library_coming = match (&sign_in, &library) {
+        (Some(_), None) => library::Coming::of(client.library_on_github().await?),
+        _ => None,
+    };
     let mut folders = client.linked_vaults().await?.vaults;
     folders.retain(|link| link.github.is_some());
     let standing = Standing {
@@ -162,6 +185,7 @@ async fn status(client: &WenlanClient, format: ResolvedFormat, quiet: bool) -> R
         folders,
         library,
         open,
+        library_coming,
     };
     if quiet {
         return Ok(());
@@ -215,7 +239,19 @@ fn for_a_person(standing: &Standing, now: i64) -> String {
             ));
         }
     }
-    if standing.folders.is_empty() && standing.library.is_none() {
+    if let Some(coming) = &standing.library_coming {
+        let stands = match &coming.problem {
+            None => "On its way there.".into(),
+            Some(problem) => format!(
+                "Not there yet. {}",
+                library::why_not_there(problem, &coming.repository)
+            ),
+        };
+        out.push_str(&format!(
+            "\nYour library and github.com/{}\n  {stands}\n",
+            one_line(&coming.repository)
+        ));
+    } else if standing.folders.is_empty() && standing.library.is_none() {
         out.push_str(if standing.open {
             "Nothing is kept on GitHub yet. `wenlan github library` keeps your whole library in a \
              private repository, and `wenlan github connect <folder>` one notes folder.\n"
@@ -400,14 +436,15 @@ async fn sign_in(client: &WenlanClient) -> Result<GithubSignInStatus> {
     }
 }
 
-/// Sign in when needed, and say who that is.
-async fn signed_in(client: &WenlanClient) -> Result<()> {
+/// Sign in when needed, and say who that is. Whether it was needed.
+async fn signed_in(client: &WenlanClient) -> Result<bool> {
     let mut status = client.github_sign_in().await?;
-    if status.state != GithubSignInState::SignedIn {
+    let needed = status.state != GithubSignInState::SignedIn;
+    if needed {
         status = sign_in(client).await?;
     }
     println!("{}\n", who(&status));
-    Ok(())
+    Ok(needed)
 }
 
 async fn connect(client: &WenlanClient, folder: &Path) -> Result<()> {
@@ -421,7 +458,9 @@ async fn connect(client: &WenlanClient, folder: &Path) -> Result<()> {
                  then run this again"
             )
         })?;
-    signed_in(client).await?;
+    if signed_in(client).await? {
+        library::say_if_it_comes_back(client).await;
+    }
     let links = client.linked_vaults().await?.vaults;
     let link = entry(&links, &path);
     let question = question(&shown, &repository, link.is_none());

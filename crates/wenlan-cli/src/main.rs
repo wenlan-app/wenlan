@@ -960,7 +960,10 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
                 commands::page_tools::run_memories(action, &caller, format, quiet).map_err(
                     |error| {
                         let opened = commands::page_tools::opened_by_an_ai_tool();
-                        if confirms && !opened.is_empty() {
+                        if confirms
+                            && !opened.is_empty()
+                            && error.to_string().contains("confirm_needs_person")
+                        {
                             return anyhow::anyhow!("{error:#}{opened}");
                         }
                         if confirm_found_no_terminal {
