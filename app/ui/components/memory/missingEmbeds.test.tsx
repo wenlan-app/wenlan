@@ -8,7 +8,7 @@ const resolvePageEmbed = vi.hoisted(() => vi.fn());
 vi.mock("../../lib/tauri", async (original) => ({ ...await original<object>(), resolvePageEmbed }));
 
 import { resetAttachmentsDirForTest, resetMediaEmbedsForTest } from "../../lib/pageAttachments";
-import ContentRenderer from "./ContentRenderer";
+import ContentRenderer, { EmbedPageContext } from "./ContentRenderer";
 import { installCodeMirrorDomPolyfills } from "./editor/editorTestUtils";
 import { writingPresentation } from "./editor/writingPresentation";
 
@@ -53,4 +53,14 @@ it("UX-VIEW-10: names an embedded picture that did not load while reading", asyn
   await waitFor(() => expect(container.querySelector("img[alt]")).not.toBeNull());
   fireEvent.error(container.querySelector("img[alt]")!);
   expect(container.querySelector(".page-attachment-unshown")?.textContent).toBe(LINE);
+});
+
+it("UX-VIEW-10: opening another page does not look for this page's missing pictures again", async () => {
+  resolvePageEmbed.mockResolvedValue(null);
+  const show = (id: string) => render(<EmbedPageContext.Provider value={id}><ContentRenderer content={PAGE} variant="detail" preserveMarkdown /></EmbedPageContext.Provider>);
+  const first = show("one");
+  await waitFor(() => expect(first.container.querySelector(".page-attachment-unshown")).not.toBeNull());
+  const second = show("two");
+  await waitFor(() => expect(second.container.querySelector(".page-attachment-unshown")).not.toBeNull());
+  expect(resolvePageEmbed.mock.calls.map(([, id]) => id)).toEqual(["one", "two"]);
 });

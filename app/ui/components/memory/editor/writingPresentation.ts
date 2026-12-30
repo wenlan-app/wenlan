@@ -412,7 +412,7 @@ class WritingPresentationValue {
   private readonly stopAttachmentWatch: () => void;
 
   constructor(view: EditorView) {
-    lookAgainForMissingEmbeds();
+    lookAgainForMissingEmbeds(view.state.facet(writingPageId));
     ({ decorations: this.decorations, atomic: this.atomic } = buildWritingRanges(view));
     // Page images from `_attachments/` show once the folder is known.
     this.stopAttachmentWatch = subscribeAttachmentsDir(() => {

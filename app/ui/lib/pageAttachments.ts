@@ -223,9 +223,13 @@ export function mediaEmbedIsMissing(embed: MediaEmbed, pageId?: string | null): 
   return embedPaths.get(embedKey(embed, pageId)) === null;
 }
 
-/** Embeds that were not found are looked for again: call it where a page opens. */
-export function lookAgainForMissingEmbeds(): void {
-  for (const [key, path] of embedPaths) if (path === null) embedPaths.delete(key);
+/** Embeds of this page that were not found, or only `embed`, are looked for
+ *  again: call it where the page opens. Other open pages keep their answers. */
+export function lookAgainForMissingEmbeds(pageId?: string | null, embed?: MediaEmbed | null): void {
+  const page = `${pageId ?? ""}\u0000`;
+  for (const [key, path] of embedPaths) {
+    if (path === null && (embed ? key === embedKey(embed, pageId) : key.startsWith(page))) embedPaths.delete(key);
+  }
 }
 
 /** Re-renders when the daemon answers where an embed is. */

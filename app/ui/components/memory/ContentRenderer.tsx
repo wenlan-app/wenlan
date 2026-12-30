@@ -102,8 +102,11 @@ function EmbedMedia({ inner, alt, width }: { inner: string; alt: string; width?:
   useAttachmentsDir();
   useEmbedAnswers();
   const pageId = useContext(EmbedPageContext);
-  const [failed, setFailed] = useState<string | null>(() => { lookAgainForMissingEmbeds(); return null; });
   const embed = parseMediaEmbed(inner);
+  const [failed, setFailed] = useState<string | null>(() => {
+    if (embed) lookAgainForMissingEmbeds(pageId, embed);
+    return null;
+  });
   const url = embed ? mediaEmbedUrl(embed, pageId) : null;
   if (embed && (url ? url === failed : mediaEmbedIsMissing(embed, pageId))) {
     return <span className="page-attachment-unshown">{t("pageAttachments.unshown", { name: soundName(embed.alt, embed.name) })}</span>;
