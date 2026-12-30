@@ -1923,7 +1923,14 @@ export default function PageDetail({
     const goesOn = handed !== null && prepareMarkdownSource(sourcePage.content).canEditLosslessly;
     // Words typed here that the last window could not save open with the page.
     const left = goesOn ? null : takeUnsavedWords(sourcePage.id);
-    const words = left && left.source !== sourcePage.content && prepareMarkdownSource(left.source).canEditLosslessly ? left : null;
+    // Words back at the page's text still count while an older save may yet land.
+    const unsettled = left && (left.source !== sourcePage.content || (left.pending !== null && left.pending.content !== left.source));
+    const words = unsettled && prepareMarkdownSource(left.source).canEditLosslessly ? left : null;
+    // Another window left the page in a shape that opens only by hand: what was
+    // typed here since waits for that, like the words of a closed window.
+    if (handed && !goesOn && handed.document !== handed.base.content) {
+      leaveUnsavedWords({ baseline: { pageId: sourcePage.id, ...handed.base }, source: handed.document, pending: null });
+    }
     resumeWordsRef.current = false;
     const prepared = prepareMarkdownSource(words?.source ?? sourcePage.content);
     const carried = goesOn ? handed : null;
