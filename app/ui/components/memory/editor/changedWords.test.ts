@@ -19,6 +19,8 @@ describe("changedWords", () => {
     ["Pat will |call.\nBring tea.", "Sam will call.\nBring milk.", "Sam will |call.\nBring milk."],
     ["Pat will |call on Monday.", "Sam will call on Friday.", "Sam will |call on Friday."],
     ["\u9031\u4e00\u6211\u5011|\u53bb\u53f0\u5317\u3002", "\u9031\u4e8c\u6211\u5011\u53bb\u53f0\u5357\u3002", "\u9031\u4e8c\u6211\u5011|\u53bb\u53f0\u5357\u3002"],
+    ["red\u2014gr|een\u2014blue", "black\u2014green\u2014white", "black\u2014gr|een\u2014white"],
+    ["A\nB|", "C\r\nB", "C\nB|"],
     ["One |two.", "One two. New line.", "One |two. New line."],
   ])("%j", (before, after, want) => expect(taken(before, after)).toBe(want));
 });

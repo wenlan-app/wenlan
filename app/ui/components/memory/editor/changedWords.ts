@@ -3,14 +3,17 @@ import { diffWords } from "../../../lib/wordDiff";
 
 interface Edit { from: number; to: number; insert: string }
 
-/** Words and the spaces between them; Chinese, Japanese and Korean go by the character. */
-const pieces = (text: string) => text.match(/\s+|[^\s\u3000-\ud7ff]+|[\u3000-\ud7ff]/g) ?? [];
+/** Words, the spaces between them and marks; Chinese, Japanese and Korean go by the character. */
+const pieces = (text: string) =>
+  text.match(/\s+|[\u3000-\ud7ff\p{P}\p{S}]|[^\s\u3000-\ud7ff\p{P}\p{S}]+/gu) ?? [];
 
 /**
  * The edits that turn `before`, which starts at `at`, into `after`, one for each
  * run of changed words, so a caret between two of them stays where it is.
  */
 export function changedWords(before: string, after: string, at: number): Edit[] {
+  // The editor's own line ends, as it would make them itself.
+  after = after.replace(/\r\n?/g, "\n");
   const shorter = Math.min(before.length, after.length);
   let start = 0;
   while (start < shorter && before[start] === after[start]) start += 1;
