@@ -1439,11 +1439,14 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             commands::github::run(&client, command, format, cli.quiet).await?
         }
         Commands::Backup { command } => commands::backup::run(command, format, cli.quiet).await?,
-        Commands::Start { no_menubar } => commands::service::start(no_menubar).await?,
+        Commands::Start { no_menubar } => commands::service::start(no_menubar, cli.quiet).await?,
         Commands::Stop => {
-            commands::service::run_background(commands::service::BackgroundCommand::Off).await?
+            commands::service::run_background(commands::service::BackgroundCommand::Off, cli.quiet)
+                .await?
         }
-        Commands::Background { command } => commands::service::run_background(command).await?,
+        Commands::Background { command } => {
+            commands::service::run_background(command, cli.quiet).await?
+        }
         Commands::Icon { command } => commands::icon::run_icon(command)?,
         Commands::Restart => commands::service::restart().await?,
         Commands::Tool { .. }

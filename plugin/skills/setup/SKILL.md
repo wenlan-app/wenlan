@@ -103,8 +103,8 @@ command -v wenlan >/dev/null 2>&1 && echo present || echo absent
 
 If absent, install and configure local memory with the `wenlan` npm package,
 pinned to this plugin's exact version. It installs the runtime into
-`~/.wenlan/bin`, runs `wenlan setup --basic` and `wenlan background on`, and
-prints the status:
+`~/.wenlan/bin`, writes the settings, starts Wenlan, connects the AI tools it
+finds and says what each got:
 
 ```bash
 npx -y wenlan@0.24.7 setup
@@ -130,7 +130,7 @@ model and Steep choice.
 
 Once the daemon answers, run `wenlan setup --finish`: it also turns tool
 sync on and brings the person's AI-tool setup in, then prints a short report.
-Show the person that report, including its `To undo` line. There is no
+Show the person that report, including its `Undo` line. There is no
 separate adopt step.
 
 ### 4. Re-probe health and version

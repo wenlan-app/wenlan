@@ -101,9 +101,9 @@ pub enum BackgroundCommand {
     Off,
 }
 
-pub async fn run_background(command: BackgroundCommand) -> Result<()> {
+pub async fn run_background(command: BackgroundCommand, quiet: bool) -> Result<()> {
     match command {
-        BackgroundCommand::On => start(false).await,
+        BackgroundCommand::On => start(false, quiet).await,
         BackgroundCommand::Off => stop().await,
     }
 }
@@ -121,7 +121,7 @@ pub(crate) enum Started {
 
 /// `wenlan start`: keep Wenlan running, and show the menu bar icon unless
 /// `--no-menubar` hides it until the next plain start.
-pub async fn start(no_menubar: bool) -> Result<()> {
+pub async fn start(no_menubar: bool, quiet: bool) -> Result<()> {
     let root = wenlan_core::config::data_root();
     // The choice is saved first so the icon the daemon starts follows it.
     // A start refused before it touched the service changes nothing, so the
@@ -144,6 +144,9 @@ pub async fn start(no_menubar: bool) -> Result<()> {
             return Err(error);
         }
     };
+    if quiet && !no_menubar && matches!(started, Started::Running { .. } | Started::Registered) {
+        return Ok(());
+    }
     match &started {
         Started::Running { base_url } => println!("Wenlan is running at {base_url}"),
         Started::Registered => println!("Wenlan was started."),
@@ -1753,7 +1756,7 @@ pub async fn restart() -> Result<()> {
     #[cfg(target_os = "linux")]
     if no_service_manager()? {
         shut_down_daemon(false).await?;
-        return start(icon::icon_off(&wenlan_core::config::data_root())).await;
+        return start(icon::icon_off(&wenlan_core::config::data_root()), false).await;
     }
     let base_url = restart_service().await?;
     println!(
