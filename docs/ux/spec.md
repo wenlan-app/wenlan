@@ -625,6 +625,10 @@ asked not to happen but not stopped. A sentence, list item or line of code
 that a source said and no source says any more, or not with as many of its words, is named to the tool, whether it cites
 one or not, and the page is not marked up to date while it is there in those words,
 also not when Wenlan's background or a chat checks it one sentence at a time.
+Proposed by the agents, not yet confirmed by Qi-Xuan. A line judged only by its
+own words counts as gone only once a source it cites changed. A new source on the page
+is no such change. An imported chat can grow without a trace, so a line citing one is
+judged by its own words each time.
 When a source is gone, so is every line of the page that no source left says, except
 on a page that also rests on code. A line whose words can't tell (a very short one, one
 in another script than the sources left, or one citing a link that is still there) is
@@ -761,7 +765,11 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   (a confirmed preference, tool problem or lesson, or any memory when the tool
   is not fully trusted) changes no page until they give it. A page shared on
   its own, and the closest pages of a Space shared with other people, are not
-  touched unless they cite it. With automatic organizing off, a conversation
+  touched unless they cite it.
+  Proposed by the agents, not yet confirmed by Qi-Xuan. When a line of a table
+  or code block changes, the AI adds the new source beside the old ones on its own
+  sentence just before the block. Your words and other members’ words stay as written.
+  With automatic organizing off, a conversation
   does it (UX-HAND-9). Tests
   `ux_hand_7_a_sentence_no_decision_contradicts_is_never_deleted_or_changed`,
   `ux_hand_7_a_model_not_seen_to_tell_them_apart_changes_no_sentence`,
@@ -1193,6 +1201,9 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   sentence you wrote, edited or accepted, the page stays as it is and the
   rebuild waits as one card for that page; only you accept it, in the Wenlan
   app, and an AI write that could not land on your sentences says which ones.
+  Proposed by the agents, not yet confirmed by Qi-Xuan. Moving or renaming
+  an AI's page leaves its words the AI's own. It does not take
+  away what you wrote, edited or accepted there.
   When a source changes, the automatic update goes sentence by sentence
   instead, on a page you edited too: the AI's own sentences change in place
   and yours stay, with a proposal only when their facts changed. A page that

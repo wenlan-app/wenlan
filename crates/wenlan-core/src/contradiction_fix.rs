@@ -2317,7 +2317,13 @@ async fn check_page(
                 // An earlier point changed these very words: looked at again.
                 continue 'writes;
             };
-            texts.push((hash, text));
+            let block = fixed.blocks.get(&item.sentence.idx);
+            let intro = block
+                .copied()
+                .flatten()
+                .and_then(|i| shown.get(i).copied())
+                .filter(|s| changes_unasked(s, page));
+            texts.push((hash, text, block.is_some(), intro));
         }
         match change_in_place(
             db,
@@ -2341,7 +2347,7 @@ async fn check_page(
                 let units = page_now.map_or_else(Vec::new, |page| {
                     crate::authorship::sentence_units(&page.content)
                 });
-                for (item, (hash, text)) in group.iter().zip(texts) {
+                for (item, (hash, text, ..)) in group.iter().zip(texts) {
                     let sentence = item.sentence;
                     if let Some(line) = said.filter(|_| may_be_theirs(sentence)) {
                         own.push(OwnSentenceChange {
@@ -2746,7 +2752,7 @@ async fn change_in_place(
     db: &MemoryDB,
     page: &Page,
     expected_version: i64,
-    texts: &[(String, String)],
+    texts: &[(String, String, bool, Option<&PageSentence>)],
     memory_id: &str,
     said: Option<&str>,
     knowledge_path: Option<&std::path::Path>,
@@ -2769,9 +2775,9 @@ async fn change_in_place(
         sources.push(memory_id.to_string());
     }
     let mut citations = None;
-    for (hash, text) in texts {
-        let (content, cites) = crate::sentences::body_with_replaced_sentence(
-            &current, hash, text, &sources, memory_id,
+    for (hash, text, block, intro) in texts {
+        let (content, cites) = crate::sentences::replace_sentence_in_context(
+            &current, hash, text, &sources, memory_id, *block, *intro,
         )
         .map_err(|e| e.to_string())?;
         current.content = content;
@@ -2961,6 +2967,8 @@ struct Lines {
     /// Never changed one by one.
     quoted: HashSet<u32>,
     code: HashSet<u32>,
+    /// Table and code lines, with the sentence that introduces them if there is one.
+    blocks: HashMap<u32, Option<usize>>,
 }
 
 /// The sentences, by number, that are never changed one by one: quotations, and
@@ -3002,9 +3010,35 @@ fn lines_of(body: &str) -> Lines {
             .map(|(_, idx)| idx)
             .collect()
     };
+    // Markdown also allows tables without outer pipes. Take a whole table
+    // or code block at once, including its header or opening fence.
+    use pulldown_cmark::{Event, Options, Parser, Tag};
+    let mut blocks = HashMap::new();
+    for (event, range) in Parser::new_ext(body, Options::ENABLE_TABLES).into_offset_iter() {
+        if !matches!(event, Event::Start(Tag::Table(_) | Tag::CodeBlock(_))) {
+            continue;
+        }
+        let first = units.partition_point(|u| u.start < range.start);
+        let end = units.partition_point(|u| u.start < range.end);
+        let intro = first.checked_sub(1).filter(|&i| {
+            let unit = &units[i];
+            let line = body[..unit.end]
+                .rsplit('\n')
+                .next()
+                .unwrap_or_default()
+                .trim_start();
+            !blocks.contains_key(&(i as u32))
+                && !line.starts_with(['#', '>', '|'])
+                && body[unit.end..range.start].trim().is_empty()
+        });
+        for idx in first..end {
+            blocks.insert(idx as u32, intro);
+        }
+    }
     Lines {
         quoted: within(&fenced),
         code: within(&code),
+        blocks,
     }
 }
 

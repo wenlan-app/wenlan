@@ -210,51 +210,35 @@ pub(crate) async fn holds_person_sentences(
         .any(|row| row.author == SentenceAuthor::Person))
 }
 
-/// The writers whose change nobody asked for or accepted.
-const AI_OWN_WRITERS: [&str; 6] = [
+/// AI writes nobody asked for or accepted, and changes that leave the text alone.
+const AI_OR_NON_TEXT_WRITERS: [&str; 8] = [
     "agent_refresh",
     "distill",
     "re_distill",
     "page_growth",
     "link_rename",
     "citation_backfill",
+    "title_rename",
+    "space_move",
 ];
 
-/// Does a rewrite of the whole of `page` wait for the person because the page is
-/// theirs? A page with few or no sources is `authored` whoever wrote it, so that
-/// kind alone does not say. It is an AI tool's own only when its history says a
-/// tool made it, every sentence is known to be the AI's and no other member's,
-/// and every change in its log is this person's AI's own. The lock is the
-/// caller's to ask about.
-pub(crate) async fn is_the_persons(db: &MemoryDB, page: &Page) -> Result<bool, WenlanError> {
-    is_the_persons_beside(db, page, &[]).await
-}
-
-/// The same about the text alone. Who gave a page a new name or Space is not
-/// on record, and neither is a word on the page.
+/// A page with few sources is `authored` whoever wrote it. Its text is the
+/// AI's own only if a tool made it and all the words are still its own.
+/// A new title or Space changes neither. The caller checks the page lock.
 pub(crate) async fn text_is_the_persons(db: &MemoryDB, page: &Page) -> Result<bool, WenlanError> {
-    is_the_persons_beside(db, page, &["title_rename", "space_move"]).await
-}
-
-async fn is_the_persons_beside(
-    db: &MemoryDB,
-    page: &Page,
-    no_text: &[&str],
-) -> Result<bool, WenlanError> {
     if page.user_edited || !crate::post_write::page_is_human_owned(page) {
         return Ok(page.user_edited);
     }
     let history = db.list_page_history(&page.id, HISTORY_LIMIT).await?;
     let only_ai_versions = history.iter().all(|entry| {
         entry.version == 1 && entry.edited_by == "agent_create"
-            || AI_OWN_WRITERS.contains(&entry.edited_by.as_str())
-            || no_text.contains(&entry.edited_by.as_str())
+            || AI_OR_NON_TEXT_WRITERS.contains(&entry.edited_by.as_str())
     });
     let made_by_a_tool = db
         .page_birth_agent(&page.id)
         .await?
         .is_some_and(|tool| is_an_ai_tool(&tool));
-    if !made_by_a_tool || !only_ai_versions || !only_ai_changes_logged(page, no_text) {
+    if !made_by_a_tool || !only_ai_versions || !only_ai_changes_logged(page) {
         return Ok(true);
     }
     Ok(page_authorship(db, page)
@@ -275,11 +259,11 @@ fn is_an_ai_tool(name: &str) -> bool {
         && wenlan_types::team::split_team_agent(name).is_none()
 }
 
-/// Sentences do not show who took text out, so the change log must name only
-/// AI writes nobody asked for: not a save, an accepted change, a request in
+/// Sentences do not show who took text out, so the only text changes in the log
+/// must be AI writes nobody asked for: not a save, an accepted change, a request in
 /// chat, a synced or restored version, or a member's tool. The log keeps its
 /// newest entries, so a full or unreadable one may have lost such a line.
-fn only_ai_changes_logged(page: &Page, no_text: &[&str]) -> bool {
+fn only_ai_changes_logged(page: &Page) -> bool {
     const LOG_CAP: usize = 20;
     let raw = page.changelog.as_deref().unwrap_or("[]");
     let Ok(log) = serde_json::from_str::<Vec<serde_json::Value>>(raw) else {
@@ -289,7 +273,7 @@ fn only_ai_changes_logged(page: &Page, no_text: &[&str]) -> bool {
         && log.iter().all(|entry| {
             let field = |name: &str| entry[name].as_str().unwrap_or_default();
             let by = field("edited_by");
-            (AI_OWN_WRITERS.contains(&by) || no_text.contains(&by))
+            AI_OR_NON_TEXT_WRITERS.contains(&by)
                 && (by != "agent_refresh" || is_an_ai_tool(field("agent")))
                 && entry["restored_from"].is_null()
         })
@@ -931,6 +915,20 @@ pub fn body_with_replaced_sentence(
     sources: &[String],
     backed_by: &str,
 ) -> Result<(String, Option<(String, String)>), WenlanError> {
+    replace_sentence_in_context(page, hash, after, sources, backed_by, false, None)
+}
+
+/// A block without its own marker can cite the decision beside the last
+/// marker of the AI's introduction. Check its position again after prior edits.
+pub(crate) fn replace_sentence_in_context(
+    page: &Page,
+    hash: &str,
+    after: &str,
+    sources: &[String],
+    backed_by: &str,
+    in_block: bool,
+    introduction: Option<&PageSentence>,
+) -> Result<(String, Option<(String, String)>), WenlanError> {
     let units = authorship::sentence_units(&page.content);
     let idx = units
         .iter()
@@ -943,6 +941,13 @@ pub fn body_with_replaced_sentence(
         ));
     }
     let unit = &units[idx];
+    let intro = introduction.and_then(|s| {
+        units
+            .get(s.idx as usize)
+            .filter(|u| u.end <= unit.start && u.hash == s.hash)
+    });
+    let mut append_at = None;
+    let mut already_cited = false;
     let by_occurrence: HashMap<u32, &PageCitation> =
         page.citations.iter().map(|c| (c.occurrence, c)).collect();
     // What the other sentences cite, each record at its marker's new place.
@@ -965,6 +970,12 @@ pub fn body_with_replaced_sentence(
         if start < unit.start {
             before = place;
         }
+        if intro.is_some_and(|u| (u.start..u.end).contains(&start)) {
+            if let Some(record) = record {
+                already_cited |= record.locator == backed_by;
+                append_at = Some((end, place));
+            }
+        }
         if let Some(record) = record {
             let mut record = (*record).clone();
             record.occurrence = place;
@@ -973,27 +984,33 @@ pub fn body_with_replaced_sentence(
     }
     // `[n]` is the n-th source. Where the text uses that number for another
     // one, or nothing says which one it means, the sentence cites nothing.
+    let inline = !in_block && !own.is_empty() && !after.ends_with('|');
     let marker = crate::citations::source_ids_in_marker_order(sources, &kept)
         .iter()
         .position(|id| id == backed_by)
         .and_then(|at| u32::try_from(at + 1).ok())
         .filter(|n| {
             let number = format!("[{n}]");
-            let same = own.iter().any(|written| written.trim() == number);
-            !own.is_empty()
-                && !after.ends_with('|')
+            let same = inline && own.iter().any(|written| written.trim() == number);
+            (inline || (append_at.is_some() && !already_cited && !after.is_empty()))
                 && others
                     .iter()
                     .filter(|(written, _)| written.trim() == number)
                     .all(|(_, source)| source.map_or(same, |source| source == backed_by))
         });
-    let content = match marker {
-        Some(n) => {
+    let content = match (marker, append_at) {
+        (Some(n), Some((at, place))) if !inline => {
+            let mut body = body_with(&page.content, unit, after);
+            body.insert_str(at, &format!("[{n}]"));
+            before = place;
+            body
+        }
+        (Some(n), _) => {
             let words = after.trim_end_matches(['.', '!', '?', '。', '！', '？']);
             let after = format!("{words} [{n}]{}", &after[words.len()..]);
             body_with(&page.content, unit, &after)
         }
-        None => body_with(&page.content, unit, after),
+        (None, _) => body_with(&page.content, unit, after),
     };
     if page.citations.is_empty() {
         return Ok((content, None));

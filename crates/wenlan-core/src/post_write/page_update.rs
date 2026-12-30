@@ -1655,7 +1655,7 @@ async fn update_page_db_impl(
                 && !current.review_required
                 && !selection_review_pending(&current)
                 && page_is_human_owned(&current)
-                && !crate::sentences::is_the_persons(db, &current).await?;
+                && !crate::sentences::text_is_the_persons(db, &current).await?;
             // A forced rebuild that comes back byte-identical, from the same
             // sources, proposes nothing: it is acknowledged below like any
             // no-op compile, with no card.

@@ -1039,21 +1039,30 @@ impl MemoryDB {
     }
 
     /// The occurrences of `page`'s text whose sentence its sources said when it
-    /// was written, whatever they say now.
-    pub(crate) async fn once_said(&self, page: &Page) -> Result<BTreeSet<u32>, WenlanError> {
+    /// was written, whatever they say now, and the sources that changed since.
+    pub(crate) async fn once_said(
+        &self,
+        page: &Page,
+    ) -> Result<(BTreeSet<u32>, BTreeSet<String>), WenlanError> {
         let conn = self.conn.lock().await;
         let saved: Option<CitationProvenance> = load(&conn, &key("page", &page.id)?).await?;
         let Some(now) = page_on(&conn, &page.id).await? else {
-            return Ok(BTreeSet::new());
+            return Ok(Default::default());
         };
         let text = digest(&page.content);
+        let mut changed = BTreeSet::new();
         let mut said: BTreeSet<u32> = said_in(&page.citations).collect();
         if let Some(saved) =
             saved.filter(|saved| saved.incarnation == now.incarnation && saved.body_digest == text)
         {
             said.extend(saved.once_said());
+            // The impacts and not `affected_locators`: those start anew when the
+            // sentences are checked again.
+            let since = saved.impacts.into_iter();
+            let since = since.filter(|impact| impact.page_version == saved.version);
+            changed.extend(since.flat_map(|impact| impact.source_ids));
         }
-        Ok(said)
+        Ok((said, changed))
     }
 
     /// None: no valid historical map. Some(false): concurrent writer won;

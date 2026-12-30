@@ -689,7 +689,7 @@ pub async fn steep_update_page_with_bases(
     // D5); steep moves to that rule in its own change.
     let human_owned = match code_rewrite {
         None => match db.get_page(page_id).await? {
-            Some(page) => crate::sentences::is_the_persons(db, &page).await?,
+            Some(page) => crate::sentences::text_is_the_persons(db, &page).await?,
             None => false,
         },
         Some(_) => false,

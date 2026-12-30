@@ -178,7 +178,7 @@ fn owned_for_code(page: &crate::pages::Page) -> bool {
 /// Whether steep's rewrite of `page` from its sources goes to the user as a
 /// revision card: a page that is theirs, or one locked for review.
 async fn owned(db: &MemoryDB, page: &crate::pages::Page) -> Result<bool, WenlanError> {
-    Ok(page.review_required || crate::sentences::is_the_persons(db, page).await?)
+    Ok(page.review_required || crate::sentences::text_is_the_persons(db, page).await?)
 }
 
 #[derive(Debug, Clone)]
@@ -592,7 +592,12 @@ async fn cut_from_sources(
     links: &[(String, String)],
     removed: bool,
 ) -> Result<Cut, WenlanError> {
-    let said = db.once_said(page).await?;
+    // A short line was judged with the lines around it when it was written, so
+    // its own words alone don't show a loss while its sources stand unchanged.
+    let (said, changed) = db.once_said(page).await?;
+    // An imported chat grows without that being recorded.
+    let may_have_changed =
+        |id: &str| changed.contains(id) || crate::chat_import::Vendor::from_source_id(id).is_some();
     let ids: Vec<String> = sources.iter().map(|(id, _)| id.clone()).collect();
     let kinds = db.resolve_source_kinds(&ids).await?;
     // A line that cites nothing, or code: whether a source said it before it
@@ -679,6 +684,7 @@ async fn cut_from_sources(
             && !only_a_mark(&text)
             && cites.iter().all(|cite| readable(&cite.locator, &text))
             && cites.iter().any(|cite| said.contains(&cite.occurrence))
+            && cites.iter().any(|cite| may_have_changed(&cite.locator))
             && !supports(&text, &|id| cites.iter().any(|cite| cite.locator == id))
             && !supports(&text, &|_| true)
     });
@@ -1160,7 +1166,9 @@ async fn claim_as(
     } else {
         String::from(
             "Rewrite the page from the numbered sources only. Cite each claim with its source \
-             number, like [1]. Keep the title and the page's language, and every sentence \
+             number, like [1]. When you change a table, code block or label, also cite the \
+             source of the new value in the sentence that introduces it. \
+             Keep the title and the page's language, and every sentence \
              the sources do not contradict word for word. The sources are what the user \
              saved: where a new one, or one that changed, says otherwise than the page, the \
              page says the new thing in its place. Do not keep the old statement beside it, \

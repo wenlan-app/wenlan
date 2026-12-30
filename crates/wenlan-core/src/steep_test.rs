@@ -2027,3 +2027,158 @@ async fn ux_ask_8_a_short_source_that_stands_keeps_its_sentence() {
     let claimed = claim(&db, "page_t", &global, None).await.unwrap();
     assert!(!claimed.note.contains(long), "{}", claimed.note);
 }
+
+#[tokio::test]
+async fn ux_ask_8_a_short_line_counts_as_gone_only_once_its_note_changed() {
+    let cases = [
+        (
+            "### Paper for the next batch\n\nThe printer needs these colours. [1]\n\n| Copy | Paper |\n| --- | --- |\n| Top | Yellow |\n| Bottom | White |",
+            "Order slips at the pottery stall\n\nNext batch for printer: top yellow, bottom white.",
+            "We decided to print the top copy of the next batch of pottery order slips on pink paper instead of yellow.",
+            "Order slips at the pottery stall\n\nNext batch for printer: top pink, bottom white.",
+            "The printer needs these colours. [1]",
+        ),
+        (
+            "### What to record\n\n- Which paw he lifts [1]\n- Where he was walking [1]\n- Whether he stopped to rest [1]",
+            "Record paw lifted, walking location and whether he stopped to rest.",
+            "We decided to give the clinic Brisketuff's limp update in person instead of calling.",
+            "Record walking location and whether he stopped to rest.",
+            "- Which paw he lifts [1]",
+        ),
+        (
+            "### Shipping schedule for Monday pickup\n\n- Overnight express surcharge $12 [1]",
+            "Shipping schedule for Monday pickup. Express fee is $12.",
+            "We decided to pack the Monday parcels in paper instead of foam.",
+            "Shipping schedule for Monday pickup. Express fee is $18.",
+            "- Overnight express surcharge $12 [1]",
+        ),
+        // An imported chat that grew: nothing records that it did.
+        (
+            "### What to record\n\n- Which paw he lifts [1]\n- Where he was walking [1]\n- Whether he stopped to rest [1]",
+            "Record paw lifted, walking location and whether he stopped to rest.",
+            "We decided to give the clinic Brisketuff's limp update in person instead of calling.",
+            "Record paw lifted, walking location and whether he stopped to rest. No, leave the paw out.",
+            "- Which paw he lifts [1]",
+        ),
+    ];
+    for (at, (body, source, decision, later, line)) in cases.into_iter().enumerate() {
+        let chat = at == 3;
+        let id = if chat { "import_claude_a" } else { "mem_a" };
+        let (db, _dir) = crate::db::tests::test_db().await;
+        memory(&db, id, source).await;
+        let numbered = crate::citations::NumberedSource {
+            index: 1,
+            source_kind: "memory".into(),
+            locator: id.into(),
+            text: source.into(),
+        };
+        let (_, cites, _) = crate::citations::process_citation_output(body, &[numbered]);
+        assert!(cites[0].shares_words() && cites[0].scope == "sentence");
+        db.insert_page_with_kind(
+            "page_t",
+            "Notes",
+            None,
+            body,
+            None,
+            Some("test"),
+            &[id],
+            &chrono::Utc::now().to_rfc3339(),
+            "distilled",
+            "confirmed",
+            None,
+            Some(&serde_json::to_string(&cites).unwrap()),
+        )
+        .await
+        .unwrap();
+        memory(&db, "mem_b", decision).await;
+        db.link_page_source("page_t", "mem_b", "manual")
+            .await
+            .unwrap();
+        let next = claim(&db, "page_t", &ReadScope::Global, None)
+            .await
+            .unwrap();
+        assert_eq!(next.plan, STEEP_PLAN_REWRITE);
+        assert!(next.sources.iter().any(|s| s.text == decision));
+        assert!(
+            chat || !says_what_was_cut(&db, "page_t").await.unwrap(),
+            "{}",
+            next.note
+        );
+        if chat {
+            db.extend_raw_import_memory(id, later).await.unwrap();
+        } else {
+            db.update_memory(id, later).await.unwrap();
+        }
+        let cut = said_no_more(&db, &page(&db, "page_t").await).await.unwrap();
+        assert!(cut.iter().any(|text| text == line), "{line}: {cut:?}");
+    }
+}
+
+#[tokio::test]
+async fn ux_who_2_a_move_and_rename_leave_the_text_the_ais_own() {
+    let (db, _dir) = crate::db::tests::test_db().await;
+    let global = ReadScope::Global;
+    db.create_space("test", None, false).await.unwrap();
+    memory(&db, "mem_a", SRC_A).await;
+    memory(&db, "mem_b", SRC_B).await;
+    for (id, mine) in [("ai", false), ("mixed", true)] {
+        db.insert_page_with_basis(
+            id,
+            id,
+            None,
+            BODY_A,
+            None,
+            None,
+            &["mem_a", "mem_b"],
+            &chrono::Utc::now().to_rfc3339(),
+            "authored",
+            "unconfirmed",
+            None,
+            None,
+            &[],
+            "codex",
+            None,
+            &[],
+            None,
+        )
+        .await
+        .unwrap();
+        db.set_page_space(id, Some("test"), 1, &global)
+            .await
+            .unwrap();
+        let title = format!("Invoices {id}");
+        crate::post_write::rename_page(&db, id, &title, 2, &global, None)
+            .await
+            .unwrap();
+        if mine {
+            db.update_page_content(
+                id,
+                &format!("{BODY_A}\nI keep paper receipts."),
+                &["mem_a", "mem_b"],
+                "revision_accept",
+            )
+            .await
+            .unwrap();
+        }
+        db.set_page_stale(id, "source_updated").await.unwrap();
+        let before = page(&db, id).await;
+        let work = claim(&db, id, &global, None).await.unwrap();
+        let done = rewrite(&db, &work.token.unwrap(), BODY_AB).await.unwrap();
+        let after = page(&db, id).await;
+        assert_eq!(after.title, title);
+        assert_eq!(after.space.as_deref(), Some("test"));
+        assert_eq!(
+            db.get_pending_revision_for(id).await.unwrap().is_some(),
+            mine
+        );
+        if mine {
+            assert_eq!(work.plan, STEEP_PLAN_REVIEW_CARD);
+            assert_eq!(done.outcome, "review_card");
+            assert_eq!(after.content, before.content);
+        } else {
+            assert_eq!(work.plan, STEEP_PLAN_REWRITE);
+            assert_eq!(done.outcome, "written");
+            assert_eq!(after.content, BODY_AB);
+        }
+    }
+}

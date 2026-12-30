@@ -3891,3 +3891,98 @@ fn an_address_in_code_changes_and_a_link_does_not() {
         assert!(super::with_changes(link, &change, false).is_none());
     }
 }
+
+#[tokio::test]
+async fn ux_hand_7_a_changed_block_cites_the_decision_on_its_introduction() {
+    let table = "| Job | Store |\n| --- | --- |\n| Queue | Redis |\n| Cache | Redis |";
+    let code = "```ini\n[queue]\nstore=Redis\n```";
+    for (block, mine) in [
+        (table, false),
+        ("Job | Store\n--- | ---\nQueue | Redis", false),
+        (code, false),
+        (table, true),
+    ] {
+        let (db, _dir) = test_db().await;
+        let body = format!("Here are the settings. [1]\n\n{block}\n\nSave the file. [1]");
+        old_store_page(&db, &body).await;
+        if mine {
+            db.update_page_content(
+                "page_store",
+                &body.replace("Here are", "I chose"),
+                &["db_old"],
+                "revision_accept",
+            )
+            .await
+            .unwrap();
+        }
+        let records = [1, 2].map(|occurrence| {
+            serde_json::json!({
+                "occurrence": occurrence, "marker": 1, "source_kind": "memory", "locator": "db_old",
+                "score": 1.0, "status": "verified", "scope": "sentence"
+            })
+        });
+        db.set_page_citations(
+            "page_store",
+            Some(&serde_json::to_string(&records).unwrap()),
+        )
+        .await
+        .unwrap();
+        save(&db, "db_new", "We use Postgres.", "decision", None).await;
+        let point = super::SettledPoint {
+            memory_id: "db_new".into(),
+            text: "We use Postgres.".into(),
+            replaced: None,
+        };
+        let before = db.get_page("page_store").await.unwrap().unwrap();
+        let changes: Vec<_> = crate::authorship::sentence_units(&before.content)
+            .iter()
+            .enumerate()
+            .filter(|(_, u)| u.text.contains("Redis"))
+            .map(|(i, _)| wrong(i as u32, "Redis", Some("Postgres")))
+            .collect();
+        let model = in_turn(&[answer(&changes)]);
+        let report = super::fix_page(&db, &before, &[point], &model, None)
+            .await
+            .unwrap();
+        assert_eq!(report.writes, 1);
+        let after = db.get_page("page_store").await.unwrap().unwrap();
+        let mut expected = before.content.replace("Redis", "Postgres");
+        if !mine {
+            expected = expected.replacen("[1]", "[1][2]", 1);
+        }
+        assert_eq!(after.content, expected);
+        let cites: Vec<_> = after
+            .citations
+            .iter()
+            .map(|c| (c.occurrence, c.marker, c.locator.as_str()))
+            .collect();
+        if mine {
+            assert_eq!(cites, [(1, 1, "db_old"), (2, 1, "db_old")]);
+        } else {
+            assert_eq!(
+                cites,
+                [(1, 1, "db_old"), (2, 2, "db_new"), (3, 1, "db_old")]
+            );
+        }
+    }
+}
+
+#[test]
+fn ux_hand_7_a_block_cannot_borrow_a_citation_across_a_heading_or_from_another_block() {
+    for gap in [
+        "## Queue [1]",
+        "> Note: short term [1]",
+        "| Job | Queue [1] |",
+        "```\nqueue [1]\n```",
+        "---",
+        "Cache\n---",
+    ] {
+        let body = format!("Here are the settings. [1]\n\n{gap}\n\n| Store |\n| --- |\n| Redis |");
+        let last = crate::authorship::sentence_units(&body).len() as u32 - 1;
+        assert_eq!(
+            super::lines_of(&body).blocks.get(&last),
+            Some(&None),
+            "{gap}"
+        );
+    }
+}
