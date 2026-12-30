@@ -69,11 +69,12 @@ export function SignInDialog({ start, onClose }: SignInDialogProps) {
   const signedIn = useCallback(async () => {
     setPending(true);
     try {
-      // Kept through another folder, or here already: nothing left to ask.
+      // Kept through another folder, here already, or on its way back to
+      // where it was before signing out: nothing left to ask.
       const now = await libraryOnGithub();
       if (!live.current) return;
       queryClient.setQueryData(LIBRARY_ON_GITHUB_KEY, now);
-      if (now.library || now.other_folder) close.current();
+      if (now.library || now.other_folder || now.starting) close.current();
       else setStep("library");
     } catch {
       // Signed in all the same; Settings says how the library stands.

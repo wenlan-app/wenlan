@@ -128,7 +128,17 @@ pub async fn start(no_menubar: bool, quiet: bool) -> Result<()> {
     // earlier choice is put back; after a later failure the daemon may
     // already have read it, so it stays.
     let was_enabled = !icon::icon_off(&root);
-    icon::set_icon_enabled(&root, !no_menubar)?;
+    // One that cannot be saved does not keep Wenlan off.
+    if let Err(error) = icon::set_icon_enabled(&root, !no_menubar) {
+        if no_menubar {
+            return Err(error);
+        }
+        eprintln!(
+            "Could not bring the {} back: {}",
+            wenlan_core::menubar::icon_noun(false),
+            crate::client::recovery::display_error(&error)
+        );
+    }
     let started = match start_background().await {
         Ok(started) => started,
         Err(error) => {
@@ -186,6 +196,12 @@ pub(crate) async fn start_background() -> Result<Started> {
         anyhow::bail!(
             "This computer's disk is full, so Wenlan could not start. Free some space, then run `wenlan start`."
         );
+    }
+    let root = wenlan_core::config::data_root();
+    if matches!(started, Err(_) | Ok(Started::Pending { .. }))
+        && wenlan_core::pages_folder::library_refuses(&root)
+    {
+        anyhow::bail!(wenlan_core::pages_folder::locked_line(&root));
     }
     started
 }
@@ -1998,8 +2014,12 @@ async fn health_line(base_url: &str) -> String {
 }
 
 /// What works less well than it should and would otherwise go unsaid: a
-/// damaged settings file, and search without its model.
+/// library this account may not write in, a damaged settings file, and search without its model.
 pub(super) async fn print_what_is_missing() {
+    let root = wenlan_core::config::data_root();
+    if wenlan_core::pages_folder::library_refuses(&root) {
+        println!("Library: {}", wenlan_core::pages_folder::locked_line(&root));
+    }
     if let Some(problem) = wenlan_core::config::settings_problem() {
         println!("Settings: {problem}");
     }

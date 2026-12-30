@@ -114,7 +114,7 @@ pub struct StoreMemoryResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub write_outcome: Option<WriteOutcome>,
     /// For a decision saved without `supersedes`: the standing decisions
-    /// closest to it. The AI tool that saved it knows whether it takes the
+    /// closest to it; for a fact, the one saved before that is much like it. The AI tool that saved it knows whether it takes the
     /// place of one, and says so by saving the same text with `supersedes`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub earlier_decisions: Vec<EarlierDecision>,
@@ -147,7 +147,16 @@ pub struct SearchMemoryResponse {
     /// older daemons never set it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub linked_pages: Option<Vec<LinkedPage>>,
+    /// The search model is not loaded, so only items sharing words with the
+    /// query were found, none by meaning (UX-FIND-12).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub words_only: bool,
 }
+
+/// What to tell whoever searched when `words_only` is set.
+pub const WORDS_ONLY_NOTE: &str = "Wenlan's search model is not loaded, so this search only \
+matched words, not meaning. Search again with other words for the same thing before deciding \
+nothing is saved; if this goes on, `wenlan doctor` in a terminal shows why.";
 
 /// A page a search hit links to: its point, not its whole text. The AI
 /// tool reads the rest with `read_page` when it needs it.
@@ -262,8 +271,27 @@ pub enum EmbeddingModelStatus {
     /// could not serve without the model.
     #[default]
     Ready,
-    /// Not loaded yet. `reason` is the last load error.
+    /// Not loaded yet. `reason` is the last load error, empty while the first
+    /// load still runs.
     Unavailable { reason: String },
+}
+
+impl EmbeddingModelStatus {
+    /// The line for a person while the model is missing, or `None` when it is
+    /// loaded.
+    pub fn missing_line(&self) -> Option<String> {
+        let Self::Unavailable { reason } = self else {
+            return None;
+        };
+        let why = if reason.is_empty() {
+            "still loading"
+        } else {
+            "not loaded"
+        };
+        Some(format!(
+            "Search model: {why}. Until then search matches words, not meaning."
+        ))
+    }
 }
 
 /// Background document-enrichment queue state, surfaced on `/api/status` so
@@ -1039,6 +1067,10 @@ pub struct PageReadResponse {
     /// the person's answer, so the page may be out of date.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub update_waiting: bool,
+    /// Suggestions the person said no to, for sentences the page still says,
+    /// newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub turned_down: Vec<crate::authorship::TurnedDownChange>,
     /// The body in its three layers (short, the part for people, the details
     /// for AI), so a reader need not parse `page.content`. Older daemons omit
     /// it.
@@ -1963,6 +1995,14 @@ pub struct PageChangelogEntry {
     /// The earlier version this one put back ("restored version N").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restored_from: Option<i64>,
+    /// The sentences an AI tool took off the page in this version, each with
+    /// its reason (UX-ASK-8).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<crate::steep::SteepLeftOut>,
+    /// The saved decision this version was changed for (UX-HAND-17): the same
+    /// id on every page that changed for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<String>,
 }
 
 impl PageChangelogEntry {
@@ -2084,11 +2124,29 @@ pub struct PageHistoryItem {
     /// For an edit that put an earlier version back: that version.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restored_from: Option<i64>,
+    /// The sentences an AI tool took off the page in this version, each with
+    /// its reason (UX-ASK-8).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<crate::steep::SteepLeftOut>,
+    /// The decision this version was changed for (UX-HAND-17).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<PageChangeDecision>,
     /// For the person's saves listed as one change (UX-HIST-3): the first
     /// version of the run. `version` is its last; every version in between is
     /// still stored. None for an entry that is a single version.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_version: Option<i64>,
+}
+
+/// The decision a page changed for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageChangeDecision {
+    /// The saved item's id, the same on every page that changed for it.
+    pub id: String,
+    /// The line the person typed when there is one, or else the saved text.
+    pub text: String,
+    /// `text` is the person's own line, not the AI's wording.
+    pub typed: bool,
 }
 
 // ===== Sources =====
@@ -3374,6 +3432,7 @@ mod search_memory_response_tests {
     #[test]
     fn none_supplemental_pages_not_serialized() {
         let resp = SearchMemoryResponse {
+            words_only: false,
             linked_pages: None,
             results: vec![],
             took_ms: 2.0,

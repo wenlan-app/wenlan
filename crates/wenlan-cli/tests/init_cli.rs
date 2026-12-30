@@ -321,6 +321,7 @@ fn ux_cli_5_status_shows_the_space_and_repository_of_this_folder() {
         STATUS_CALL,
         STATUS_CALL,
         STATUS_CALL,
+        STATUS_CALL,
         ("GET /api/spaces", json!([space("acme-api")]).to_string()),
         (
             "GET /api/spaces/acme-api/wiki/repo",
@@ -347,13 +348,14 @@ fn status_in_a_repository_with_no_space_says_how_it_gets_one() {
         STATUS_CALL,
         STATUS_CALL,
         STATUS_CALL,
+        STATUS_CALL,
         ("GET /api/spaces", json!([space("other")]).to_string()),
     ]);
 
     let (_ok, stdout, _stderr) = run(&host, &repo, &home, &["status"]);
 
     assert!(
-        stdout.contains("  No Space yet. Your own repository gets one at its first save; `wenlan init` makes one now."),
+        stdout.contains("  No Space here. The first save in a repository of yours makes one, unless you removed it; `wenlan init` makes one now."),
         "{stdout}"
     );
 }

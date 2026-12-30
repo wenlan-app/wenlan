@@ -74,6 +74,12 @@ fn not_done(item: &mut UpdatedItem, note: Option<&CardNote>) {
     }
 }
 
+/// The person said yes to `item`, and Wenlan never said whether it went on.
+pub(super) fn may_have_happened(item: &mut UpdatedItem) {
+    item.waiting = false;
+    not_done(item, Some(&CardNote::Unsure));
+}
+
 /// What a page's history says the person asked, where Undo needs their word.
 const UNDO_PRESSED: &str = "Undo, pressed on Wenlan's card";
 const CHANGED_SINCE: &str = "changed again since, so it stayed.";
@@ -181,8 +187,13 @@ impl WenlanMcpServer {
         if items.is_empty() {
             return Ok(());
         }
-        let text = wenlan_types::receipt::format_updated_text(&UpdatedCard::new(items.clone()));
-        result.content.push(rmcp::model::ContentBlock::text(text));
+        // The reply already says what is not known to have happened.
+        let mut told = items.clone();
+        told.retain(|item| item.not_done.is_none());
+        if !told.is_empty() {
+            let text = wenlan_types::receipt::format_updated_text(&UpdatedCard::new(told));
+            result.content.push(rmcp::model::ContentBlock::text(text));
+        }
         self.show_on_card(result, items)
     }
 

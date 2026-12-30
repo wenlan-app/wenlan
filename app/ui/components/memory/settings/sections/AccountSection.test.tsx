@@ -151,6 +151,19 @@ describe("Settings › Account", () => {
     expect(screen.queryByRole("button", { name: "Not made yet?" })).toBeNull();
   }, 10_000);
 
+  it("UX-SIGN-9: signing in again brings the library back without another step", async () => {
+    now({ signIn: { state: "signed_out" }, library: PAGES });
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Sign in" }));
+    press("Continue with GitHub");
+    await screen.findByText("WDJB-MJHT");
+    now({ library: { ...NOT_KEPT, suggested: "alex/notes", starting: true } });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull(), { timeout: 4000 });
+    expect(await screen.findByText("alex/notes")).toBeVisible();
+    expect(screen.getByText("Syncing…")).toBeVisible();
+    expect(keepLibraryOnGithub).not.toHaveBeenCalled();
+  }, 10_000);
+
   it("UX-SIGN-9: says why a repository cannot hold the library, and tries again", async () => {
     now({});
     show();
@@ -285,6 +298,16 @@ describe("Settings › Account", () => {
     press("Remove Windows PC");
     press("Remove");
     await waitFor(() => expect(removeAccountComputer).toHaveBeenCalledWith("d2"));
+  });
+
+  it.each(["on GitHub", "in a folder"])("UX-SIGN-15: a library whose place %s could not be read is not shown as off", async (which) => {
+    now({ library: PAGES });
+    vi.mocked(which === "on GitHub" ? libraryOnGithub : listShares).mockRejectedValue(new Error("not now"));
+    show();
+    expect(await screen.findByText("Couldn't read this just now. Wenlan keeps trying.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Keep it in GitHub/ })).toBeNull();
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(screen.queryByText("Next steps")).toBeNull();
   });
 
   it("changes which computer organizes the pages, with no account too", async () => {

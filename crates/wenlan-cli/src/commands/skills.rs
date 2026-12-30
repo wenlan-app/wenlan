@@ -31,6 +31,7 @@ use wenlan_types::{
 use wenlan_core::rulesync_personal::{personal_target, PersonalTarget, PERSONAL_TARGETS};
 use wenlan_core::skill_registry::{printable, without_leading_bom};
 
+use super::page_tools::{in_an_ai_tools_shell, opened_by_an_ai_tool};
 use super::rulesync::{file_label, terminal_error, terminal_json, tool_names};
 use crate::client::WenlanClient;
 use crate::output::{print_json, ResolvedFormat};
@@ -321,7 +322,7 @@ pub async fn run_skills(
             action: None,
             ..
         } => {
-            let pending = personal_skill_client(client)?
+            let pending = personal_skill_reader(client)?
                 .pending_saved_skills()
                 .await
                 .map_err(terminal_error)?;
@@ -352,7 +353,18 @@ pub async fn run_skills(
     }
 }
 
+/// For what changes a skill or answers for the person.
 fn personal_skill_client(client: &WenlanClient) -> Result<WenlanClient> {
+    ensure!(
+        !in_an_ai_tools_shell(),
+        "Use your own terminal to share, save or review personal skills. AI tools can propose them with save_skill.{}",
+        opened_by_an_ai_tool()
+    );
+    personal_skill_reader(client)
+}
+
+/// For the list of what waits, which any terminal may read.
+fn personal_skill_reader(client: &WenlanClient) -> Result<WenlanClient> {
     ensure!(
         !client.names_an_agent() && client.session().is_none(),
         "Use your own terminal to share, save or review personal skills. AI tools can propose them with save_skill."
@@ -773,8 +785,11 @@ pub(super) async fn review_saved_skill(
     scope: Option<SavedSkillScope>,
 ) -> Result<()> {
     ensure!(
-        std::io::stdin().is_terminal() && std::io::stdout().is_terminal(),
-        "{NEEDS_A_TERMINAL}"
+        std::io::stdin().is_terminal()
+            && std::io::stdout().is_terminal()
+            && !in_an_ai_tools_shell(),
+        "{NEEDS_A_TERMINAL}{}",
+        opened_by_an_ai_tool()
     );
     let accept = matches!(action, SkillReviewChoice::Accept);
     ensure!(
@@ -1890,6 +1905,12 @@ fn local_for_a_person(found: &LocalSkillsResponse) -> String {
         if let Some(description) = skill.description.as_deref() {
             out.push_str(&format!("  {}\n", one_line(description)));
         }
+        if skill.too_large {
+            out.push_str("  It is too large for Wenlan to take in, so it stays in that tool.\n");
+        }
+    }
+    if found.skills.iter().all(|skill| skill.too_large) {
+        return out;
     }
     out.push_str(
         "\nTake them into Wenlan to use them in every AI tool: wenlan skills import\n\
@@ -1971,6 +1992,16 @@ fn import_result_for_a_person(result: &SkillImportResult, base: &str) -> String 
 /// Installing, taking in and removing change every AI tool's folder, so only
 /// the person may ask (UX-SKILL-13).
 const THE_PERSONS: &str = "install, take in or remove a skill";
+
+/// [`only_the_person`] for a skill, and not in a terminal an AI tool opened.
+fn the_persons_own_yes(client: &WenlanClient, command: &str) -> Result<()> {
+    ensure!(
+        !in_an_ai_tools_shell(),
+        "only the person can {THE_PERSONS}. Ask them to run `{command}` in their own terminal.{}",
+        opened_by_an_ai_tool()
+    );
+    only_the_person(client, THE_PERSONS, command)
+}
 
 /// Only the person may `what`: the command must be typed by them in a
 /// terminal, where they can read what is shown and answer. A pipe, a script
@@ -2073,9 +2104,8 @@ async fn install(
     only_in: Option<String>,
 ) -> Result<()> {
     let (source, skill_id) = skill_address(skill)?;
-    only_the_person(
+    the_persons_own_yes(
         client,
-        THE_PERSONS,
         &format!("wenlan skills install {}", one_line(skill.trim())),
     )?;
     let scope = match only_in.map(|name| name.trim().to_string()) {
@@ -2117,6 +2147,22 @@ async fn install(
     })
 }
 
+/// Leaves out what the take-in would refuse for its size, so the person is
+/// never asked about it, and says so by name.
+fn leave_out_too_large(found: &mut LocalSkillsResponse) -> String {
+    let mut said = String::new();
+    found.skills.retain(|skill| {
+        if skill.too_large {
+            said.push_str(&format!(
+                "{} is too large for Wenlan to take in, so it stays in that tool.\n",
+                one_line(&skill.name)
+            ));
+        }
+        !skill.too_large
+    });
+    said
+}
+
 async fn import(
     client: &WenlanClient,
     format: ResolvedFormat,
@@ -2127,7 +2173,7 @@ async fn import(
         .chain(names.iter().map(|name| one_line(name)))
         .collect::<Vec<_>>()
         .join(" ");
-    only_the_person(client, THE_PERSONS, &command)?;
+    the_persons_own_yes(client, &command)?;
     let mut found = client.scan_local_skills().await?;
     if !names.is_empty() {
         if let Some(missing) = names
@@ -2142,6 +2188,11 @@ async fn import(
     }
     if found.skills.is_empty() {
         print!("{}", local_for_a_person(&found));
+        return Ok(());
+    }
+    print!("{}", leave_out_too_large(&mut found));
+    if found.skills.is_empty() {
+        println!("Nothing was taken in.");
         return Ok(());
     }
     println!("Wenlan would take in:\n");
@@ -2364,7 +2415,7 @@ async fn remove(
         ),
         None => format!("wenlan skills remove {}", one_line(name)),
     };
-    only_the_person(client, THE_PERSONS, &command)?;
+    the_persons_own_yes(client, &command)?;
     let tool = tool
         .map(|tool| {
             named_skill_tool(tool)
@@ -4422,6 +4473,31 @@ mod tests {
                 "Undo wenlan undo {code} (with WENLAN_HOST set to http://127.0.0.1:8790)"
             ))
         );
+    }
+
+    #[test]
+    fn ux_skill_42_a_too_large_skill_is_never_offered_by_scan_or_import() {
+        let skill = |name: &str, too_large| LocalSkill {
+            name: name.into(),
+            path: format!("/home/me/.claude/skills/{name}"),
+            description: None,
+            tool: Some("claudecode".into()),
+            too_large,
+        };
+        let mut found = LocalSkillsResponse {
+            skills: vec![skill("long", true)],
+        };
+        let said = local_for_a_person(&found);
+        assert!(said.contains("too large for Wenlan"), "{said}");
+        assert!(!said.contains("skills import"), "{said}");
+        found.skills.push(skill("short", false));
+        let said = local_for_a_person(&found);
+        assert!(said.contains("wenlan skills import"), "{said}");
+        assert_eq!(
+            leave_out_too_large(&mut found),
+            "long is too large for Wenlan to take in, so it stays in that tool.\n"
+        );
+        assert_eq!(found.skills, vec![skill("short", false)]);
     }
 
     #[test]
