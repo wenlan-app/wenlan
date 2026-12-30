@@ -23,7 +23,7 @@ pub struct AboutYouParams {
     /// The id of a change to take back, or `last`.
     #[serde(default)]
     pub undo: Option<String>,
-    /// The ids in `tell_the_person` whose line you have told the person.
+    /// The ids of the new changes your answer tells the person about.
     #[serde(default)]
     pub told: Vec<String>,
 }

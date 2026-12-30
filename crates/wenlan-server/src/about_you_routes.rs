@@ -58,6 +58,10 @@ pub struct ReadQuery {
     /// is in `untold`.
     #[serde(default)]
     pub start: bool,
+    /// The same from Wenlan's start hook. An older Wenlan does not know the
+    /// word and tells nothing, where `start` would count it all as told.
+    #[serde(default)]
+    pub chat: bool,
     /// The ids of the changes the AI tool has passed on, with commas between.
     #[serde(default)]
     pub told: String,
@@ -73,7 +77,7 @@ pub async fn handle_read(
     with_page(move |store| {
         if tool && !query.told.is_empty() {
             store.mark_told(&query.told.split(',').collect::<Vec<_>>())
-        } else if tool && query.start {
+        } else if tool && (query.start || query.chat) {
             store.ask_to_tell()
         } else {
             Ok(store.page())

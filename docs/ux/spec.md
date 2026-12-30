@@ -7477,7 +7477,8 @@ written by AI.
   Wenlan's start hook prints, since on a small task they make no read: what the
   person has not heard yet, then as many facts as fit in 2,000 characters. The
   hook runs again when a chat is resumed, cleared or shortened. Web apps,
-  directory connections and teammates have no such text.
+  directory connections and teammates have no such text. A chat held to one
+  Space gets it too: the page is about the person, not about a Space.
   Tests `ux_you_1_the_start_text_holds_what_fits_and_what_is_untold_first`,
   `plugin/hooks/test-brief-context.sh`, `ux_you_1_facts_are_kept_in_user_md_with_plans_below`,
   `ux_you_1_the_page_comes_before_a_saved_memory`,

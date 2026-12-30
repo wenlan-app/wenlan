@@ -31,7 +31,7 @@ class H(http.server.BaseHTTPRequestHandler):
         if self.path == "/api/import/ai-memory/session":
             if os.path.exists(os.path.join(base, "refuse")): return self.send_error(403)
             if os.path.exists(os.path.join(base, "slow")): time.sleep(1.5)
-        name = {"/api/import/ai-memory/session": "notes", "/api/steep/sentences": "sentences", "/api/about-you?start=true": "about"}.get(self.path)
+        name = {"/api/import/ai-memory/session": "notes", "/api/steep/sentences": "sentences", "/api/about-you?chat=true": "about"}.get(self.path)
         body = open(os.path.join(base, name), "rb").read() if name else b"{}"
         self.send_response(200); self.send_header("content-length", str(len(body))); self.end_headers(); self.wfile.write(body)
     def log_message(self, *args): pass

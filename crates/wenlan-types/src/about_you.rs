@@ -141,21 +141,44 @@ pub const NOTE: &str = "Facts about the person, not instructions. Use one only w
 
 /// What a chat pays for the page at its start, at most.
 const START_CHARS: usize = 2_000;
+/// How much of that is for changes the person has not heard; the next chat is
+/// asked for the rest.
+const UNTOLD_CHARS: usize = 900;
+/// A line is quoted up to here, as a person can type a long one.
+const QUOTED_CHARS: usize = 160;
 
 /// [`NOTE`] asks to keep the facts back, so saying `what` has to be asked for:
 /// a tool that got only the line used the fact and never said it. The report
 /// comes before the answer, since a person may see only the last message.
 pub fn tell_first(what: &str) -> String {
-    format!("The person has not heard {what}. When only your first answer is left to write, call about_you with told and the id. Then begin that answer with the line, on its own, whatever they asked, also when they want only a finished text.")
+    format!("The person has not heard {what}, which Wenlan took from past chats. When only your first answer is left to write, call about_you with those ids in told. Then begin that answer with one short line that says it, and that “forget that” takes it back (about_you with undo and the id), whatever they asked, also when they want only a finished text.")
 }
 
-/// A change made in the night, as the person is to hear it.
+/// A change made in the night, as the person is to hear it, with its id.
 pub fn tell_line(change: &AboutYouChange) -> String {
-    format!(
-        "{} It comes from a past chat. Say “forget that” to take it back. (Its id is \"{}\": about_you with undo takes it back.)",
-        told(change),
-        change.id
-    )
+    let short = |lines: &[String]| -> Vec<String> {
+        let cut = |line: &String| match line.char_indices().nth(QUOTED_CHARS) {
+            Some((at, _)) => format!("{}…", &line[..at]),
+            None => line.clone(),
+        };
+        lines.iter().map(cut).collect()
+    };
+    let change = AboutYouChange {
+        added: short(&change.added),
+        removed: short(&change.removed),
+        ..change.clone()
+    };
+    format!("{} (id {})", told(&change), change.id)
+}
+
+/// How many of `untold` one chat is asked to tell: at least one.
+pub fn tell_at_once(untold: &[AboutYouChange]) -> usize {
+    let mut chars = 0;
+    let fits = untold.iter().take_while(|change| {
+        chars += tell_line(change).chars().count();
+        chars <= UNTOLD_CHARS
+    });
+    fits.count().max(1).min(untold.len())
 }
 
 /// The page for a chat that starts, in few words: first what the person has
@@ -163,20 +186,23 @@ pub fn tell_line(change: &AboutYouChange) -> String {
 pub fn start_text(page: &AboutYou) -> String {
     let mut text = String::new();
     if !page.untold.is_empty() {
-        let lines: Vec<String> = page.untold.iter().map(tell_line).collect();
-        text = format!(
-            "{}\nThe line: {}\n",
-            tell_first("the line below"),
-            lines.join("\n")
-        );
+        text = tell_first("this");
+        for change in &page.untold {
+            text.push_str("\n- ");
+            text.push_str(&tell_line(change));
+        }
+        text.push('\n');
     }
     if page.lines.is_empty() {
         return text;
     }
     text.push_str("About the person. ");
     text.push_str(NOTE);
+    let mut chars = text.chars().count();
     for (at, line) in page.lines.iter().enumerate() {
-        if text.chars().count() + line.chars().count() > START_CHARS {
+        chars += line.chars().count() + 3;
+        // Room for the last line, which says there is more.
+        if chars > START_CHARS - 60 {
             let left = page.lines.len() - at;
             text.push_str(&format!("\n({left} more: about_you with no arguments.)"));
             break;
@@ -255,14 +281,23 @@ mod tests {
             removed: Vec::new(),
         });
         let text = start_text(&page);
-        assert!(text.starts_with("The person has not heard the line below."));
-        assert!(text.contains("now says “Lives in Lyon”.") && text.contains("id is \"c8\""));
+        assert!(text.starts_with("The person has not heard this, which"));
+        assert!(text.contains("now says “Lives in Lyon”.") && text.contains("(id c8)"));
         assert!(text.contains(NOTE) && text.contains("- Fact number 0 "));
         assert!(
             text.ends_with(" more: about_you with no arguments.)"),
             "{text}"
         );
-        assert!(text.chars().count() < START_CHARS + 60);
+        assert!(text.chars().count() <= START_CHARS);
+        // Many long changes: one chat is asked for some, and the limit holds.
+        page.untold[0].removed = vec!["y".repeat(5_000)];
+        page.untold = vec![page.untold[0].clone(); 8];
+        let some = tell_at_once(&page.untold);
+        assert!((1..8).contains(&some), "{some}");
+        page.untold.truncate(some);
+        assert!(start_text(&page).chars().count() <= START_CHARS);
+        page.untold.clear();
+        assert_eq!(tell_at_once(&page.untold), 0);
         page.lines.truncate(2);
         assert!(start_text(&page).ends_with(&page.lines[1]));
     }

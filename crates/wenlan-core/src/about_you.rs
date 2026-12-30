@@ -465,6 +465,8 @@ impl Store {
     /// A chat starts and is asked to pass on what is in `untold`.
     pub fn ask_to_tell(&mut self) -> Result<AboutYou, WenlanError> {
         let mut page = self.page();
+        page.untold
+            .truncate(wenlan_types::about_you::tell_at_once(&page.untold));
         // The third chat's reads are over before the change is dropped.
         for change in &page.untold {
             let (asked, at) = self.record.asked.entry(change.id.clone()).or_default();

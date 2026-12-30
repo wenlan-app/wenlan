@@ -119,7 +119,7 @@ if not os.environ.get("WENLAN_SPACE"):
 # Who the person is (UX-YOU-1): on a small task no tool is called, so it comes here.
 about = ""
 try:
-    about = str(ask("/api/about-you?start=true", 0.5).get("start_text") or "")
+    about = str(ask("/api/about-you?chat=true", 0.5).get("start_text") or "")
 except Exception:
     pass
 brief = body.get("brief") or {}
