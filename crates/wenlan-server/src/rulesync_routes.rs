@@ -190,6 +190,10 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
             post(personal_rules::ai_tool::answer),
         )
         .route(
+            "/api/rules/personal/ai-tool/undo",
+            post(personal_rules::ai_tool::undo),
+        )
+        .route(
             "/api/rules/personal/applied",
             get(personal_rules::applied::list),
         )
@@ -3775,6 +3779,19 @@ impl SkillReviewDelivery {
         true
     }
 
+    /// Put these bytes back as they were, where the plan writes the same
+    /// words laid out another way.
+    pub(crate) fn write_exactly(&mut self, files: &BTreeMap<PathBuf, Vec<u8>>) {
+        let writes = self.delivery.iter_mut().flat_map(|it| &mut it.plan.writes);
+        for op in writes {
+            if let (Some(exact), Snapshot::File { bytes, .. }) =
+                (files.get(&op.path), &mut op.desired)
+            {
+                bytes.clone_from(exact);
+            }
+        }
+    }
+
     /// Whether the plan writes or records anything under `folder`.
     pub(crate) fn plans_under(&self, folder: &Path) -> bool {
         self.delivery.as_ref().is_some_and(|delivery| {
@@ -7355,6 +7372,24 @@ impl Setup {
             // A stored skill that fails its checks is reported by delivery;
             // here only its name counts, so no skill in a tool turns "new".
             rulesync_registry::held_for_review().as_ref(),
+            &rulesync_registry::TakenIn {
+                authored: manifest
+                    .master
+                    .skills
+                    .iter()
+                    .filter(|skill| skill.upstream.is_some())
+                    .map(|skill| skill.name.clone())
+                    .collect(),
+                texts: manifest
+                    .master
+                    .skills
+                    .iter()
+                    .flat_map(|skill| {
+                        let folders = skill.locations.values().flatten();
+                        folders.map(|folder| (folder.clone(), skill.files.clone()))
+                    })
+                    .collect(),
+            },
         )?;
         let Pullback {
             drafts,
@@ -7900,6 +7935,7 @@ impl Setup {
                         files: &delivery.files,
                         modes: local.and_then(|local| local.modes.get(name)),
                         snapshot: None,
+                        as_approved: false,
                         explicit_file_modes,
                     };
                     let (entries, wanted) =
@@ -7964,6 +8000,7 @@ impl Setup {
                     files: &delivery.files,
                     modes: local.and_then(|local| local.modes.get(name)),
                     snapshot: current.as_ref(),
+                    as_approved: !reviewing && approved.is_some() && approved == current.as_ref(),
                     explicit_file_modes,
                 };
                 let planned =
@@ -8955,6 +8992,8 @@ struct RegistryPackage<'a> {
     files: &'a SkillFiles,
     modes: Option<&'a SkillModes>,
     snapshot: Option<&'a ManagedSkill>,
+    /// The copy is byte for byte one the person approved or was given back.
+    as_approved: bool,
     explicit_file_modes: Option<&'a BTreeSet<PathBuf>>,
 }
 
@@ -9093,6 +9132,7 @@ fn plan_registry_entries(
         files,
         modes,
         snapshot,
+        as_approved,
         explicit_file_modes,
     } = package;
     let mut directories = BTreeMap::from([(folder.to_owned(), None)]);
@@ -9222,7 +9262,11 @@ fn plan_registry_entries(
         };
         let bytes = match &seen {
             Snapshot::File { bytes: current, .. } => {
-                keep_tool_blank_lines(relative, bytes, current)
+                if as_approved && only_the_header_is_laid_out_apart(relative, bytes, current) {
+                    current.clone()
+                } else {
+                    keep_tool_blank_lines(relative, bytes, current)
+                }
             }
             _ => bytes.clone(),
         };
@@ -9679,6 +9723,20 @@ fn preserve_rendered_frontmatter_and_source_body(
     (source_body == rendered_body).then(|| [rendered_front, source_blank, source_body].concat())
 }
 
+/// The file on disk says the same as the one to write, with the same body: only
+/// the front matter is wrapped or quoted another way. It stays as it is.
+fn only_the_header_is_laid_out_apart(relative: &Path, wanted: &[u8], current: &[u8]) -> bool {
+    let one = |bytes: &[u8]| SkillFiles::from([(relative.to_owned(), bytes.to_vec())]);
+    relative == Path::new("SKILL.md")
+        && wanted != current
+        && split_skill_frontmatter(wanted)
+            .zip(split_skill_frontmatter(current))
+            .is_some_and(|((wanted_front, _, wanted_body), (front, _, body))| {
+                wanted_body == body && wanted_front != front
+            })
+        && wenlan_core::rulesync_skill::same_skill_reading(&one(wanted), &one(current))
+}
+
 fn crlf_frontmatter(text: &[u8]) -> bool {
     text.starts_with(b"---\r\n")
 }
@@ -9738,7 +9796,7 @@ pub(crate) fn skill_files_equal_ignoring_blank_lines(
 /// A tool's existing SKILL.md keeps its own blank lines after the front
 /// matter: staging and the renderer drop them and the source may differ, so
 /// without this every copy would churn on its first sync. A new copy follows
-/// the source, and every other difference is still written.
+/// the source, and any other difference in the words is still written.
 fn keep_tool_blank_lines(relative: &Path, desired: &[u8], current: &[u8]) -> Vec<u8> {
     // Copies with different line endings are not mixed.
     if relative != Path::new("SKILL.md") || crlf_frontmatter(desired) != crlf_frontmatter(current) {
