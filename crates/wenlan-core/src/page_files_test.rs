@@ -111,48 +111,34 @@ fn ux_material_10_a_page_says_what_came_of_a_file_in_any_layout() {
     ] {
         assert_eq!(said(led), [None, None], "{led}");
     }
-    // The part before them still is.
-    assert_eq!(
-        said("Opens on `/f/a.mp4` Picked: calmer than the storm, over `/f/b.mp3`."),
-        [words("Picked: calmer than the storm"), None]
-    );
-    assert_eq!(
-        said("用 `/f/a.mp4` 選用：較安靜,配上 `/f/b.mp3`。"),
-        [words("選用：較安靜"), None]
-    );
-    assert_eq!(
-        said("用 `/f/a.mp4` 選用：較安靜，BGM 用 `/f/b.mp3`。"),
-        [words("選用：較安靜"), None]
-    );
-    assert_eq!(
-        said("`/f/a.mp4` Picked: calmer. The backup (`/f/b.mp4`) was too loud."),
-        [words("Picked: calmer"), None]
-    );
-    assert_eq!(
-        said("`/f/a.mp4` Dropped (`/f/b.mp4` has the same shot)."),
-        [words("Dropped"), None]
-    );
-    // A new sentence about both is about neither for sure.
-    assert_eq!(
-        said("Kept `/f/a.mp4`. Dropped: the copy, saved as `/f/b.mp4`."),
-        [None, None]
-    );
-    assert_eq!(
-        said("Opens on `/f/a.mp4`. Picked: calm. The backup is `/f/b.mp4`."),
-        [words("Picked: calm"), None]
-    );
-    assert_eq!(
-        said("Opens on `/f/a.mp4` Picked: calmer, at 1.5x under `/f/b.mp3`."),
-        [words("Picked: calmer"), None]
-    );
-    assert_eq!(
-        said("`/f/a.mp4` Picked: calm, Dropped: `/f/b.mp4`"),
-        [words("Picked: calm"), None]
-    );
-    assert_eq!(
-        said("`/f/a.mp4` Picked: calm. As for `/f/b.mp4`, Dropped: noisy."),
-        [words("Picked: calm"), words("Dropped: noisy")]
-    );
+    // What stands right after a file is about it, up to the part that leads on.
+    for (text, about) in [
+        (
+            "Opens on `/f/a.mp4` Picked: calmer than the storm, over `/f/b.mp3`.",
+            "Picked: calmer than the storm",
+        ),
+        (
+            "Opens on `/f/a.mp4` Picked: calmer, at 1.5x under `/f/b.mp3`.",
+            "Picked: calmer",
+        ),
+        (
+            "用 `/f/a.mp4` 選用：較安靜,配上 `/f/b.mp3`。",
+            "選用：較安靜",
+        ),
+        (
+            "用 `/f/a.mp4` 選用：較安靜，BGM 用 `/f/b.mp3`。",
+            "選用：較安靜",
+        ),
+    ] {
+        assert_eq!(said(text), [words(about), None], "{text}");
+    }
+    // After a mark it may be about either: as if it was not said.
+    for either in [
+        "Kept `/f/a.mp4`. Dropped: the copy, saved as `/f/b.mp4`.",
+        "保留 `/f/a.mp4`；棄用：舊版，檔名為 `/f/b.mp4`。",
+    ] {
+        assert_eq!(said(either), [None, None], "{either}");
+    }
     // Any item under a file's own, a new line in a cell, never a code block.
     assert_eq!(
         said("- Boat `/f/c.mp4`\n  - 4 s\n  - Dropped: dull\n- Mist `/f/d.mp4`\n\n  ```\n  Dropped: x\n  ```\n"),

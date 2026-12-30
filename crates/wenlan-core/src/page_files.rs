@@ -221,31 +221,21 @@ impl Said {
         !self.about.is_empty()
             && words.trim_end().ends_with(" for")
             && decision(&format!("{words} it")).is_some()
-            && decision(&format!("{} it", &words[last_part(words)..])).is_some()
     }
 
     fn names(&mut self, at: usize, files: &mut [NamedFile]) {
         let apart = self.ended || self.words.chars().any(char::is_alphanumeric);
-        // "Kept `a`, dropped `b`" or "Dropped: `b`": the last part leads to this
-        // file and is not about the last one. So does the part before a bracket,
-        // "The backup (`b`)", when there is one before it.
-        let words = self.words.trim_end();
-        let cut = if words.ends_with(char::is_alphanumeric) || words.ends_with(COLONS) {
-            Some(last_part(words))
-        } else {
-            words
-                .strip_suffix(['(', '（'])
-                .map(|before| match last_part(before) {
-                    0 => before.len(),
-                    at => at,
-                })
-        };
-        if let Some(cut) = cut {
-            // "Kept `a`. Dropped: the copy, saved as `b`": a new sentence that
-            // runs on to this file is about neither for sure.
-            let new_sentence = words.trim_start().starts_with(['.', '。']);
-            let runs_on = !words[cut..].starts_with(['.', '。']);
-            let cut = if new_sentence && runs_on { 0 } else { cut };
+        // "Kept `a`, dropped `b`": these words lead to this file, not from the last.
+        // What stands right after the last, "`a` Picked: calmer, over `b`", is about
+        // it up to the last part.
+        let words = self.words.trim();
+        if words.ends_with(char::is_alphanumeric) {
+            let right_after = words.starts_with(char::is_alphanumeric);
+            let cut = if right_after {
+                last_part(&self.words)
+            } else {
+                0
+            };
             self.words.truncate(cut);
         }
         self.line_ends(files);
