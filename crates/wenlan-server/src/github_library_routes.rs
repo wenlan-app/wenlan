@@ -12,6 +12,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use axum::extract::State;
 use axum::http::HeaderMap;
@@ -27,6 +28,7 @@ use wenlan_types::github_folder::{
     ConnectLibraryRequest, FolderSyncProblem, FolderSyncState, FolderSyncStatus, LibraryOnGithub,
     MayDelete, SyncLibraryRequest,
 };
+use wenlan_types::github_sign_in::GithubSignInState;
 use wenlan_types::shared_space::SharedSyncRequest;
 
 use crate::error::ServerError;
@@ -64,6 +66,27 @@ struct FirstTime {
     /// `None` while it is under way: sharing is not on yet, and can still be
     /// stopped.
     ended_with: Option<FolderSyncProblem>,
+    /// When [`come_back`] tries it again by itself: only one that signing in
+    /// started and that GitHub did not answer.
+    again: Option<Again>,
+}
+
+/// The tries grow apart: a large library that fails each time is not fetched
+/// anew every minute.
+#[derive(Debug, Clone, Copy)]
+struct Again {
+    tries: u32,
+    at: Instant,
+}
+
+impl Again {
+    fn after(tries: u32) -> Self {
+        let wait = Duration::from_secs(60) * 2u32.saturating_pow(tries.min(3));
+        Self {
+            tries: tries + 1,
+            at: Instant::now() + wait,
+        }
+    }
 }
 
 fn first_time() -> MutexGuard<'static, Option<FirstTime>> {
@@ -111,28 +134,47 @@ enum By {
 }
 
 /// One first time, while it runs.
-struct Starting(u64);
+struct Starting {
+    number: u64,
+    /// How often this one was tried before.
+    tries: u32,
+}
 
 impl Starting {
     fn now(repository: &str) -> Self {
         static NUMBER: AtomicU64 = AtomicU64::new(0);
         let number = NUMBER.fetch_add(1, Ordering::SeqCst);
-        *first_time() = Some(FirstTime {
+        let before = first_time().replace(FirstTime {
             repository: repository.to_owned(),
             number,
             ended_with: None,
+            again: None,
         });
-        Self(number)
+        let tries = before
+            .filter(|before| before.repository == repository)
+            .and_then(|before| before.again)
+            .map_or(0, |again| again.tries);
+        Self { number, tries }
     }
 
     /// Unless it was stopped, or another one began since.
     fn ended(&self, problem: Option<FolderSyncProblem>) {
         let mut first = first_time();
-        if let Some(mine) = first.take_if(|first| first.number == self.0) {
+        if let Some(mine) = first.take_if(|first| first.number == self.number) {
             *first = problem.map(|problem| FirstTime {
                 ended_with: Some(problem),
                 ..mine
             });
+        }
+    }
+
+    /// After [`Self::ended`]: [`come_back`] tries it once more later.
+    fn try_again(&self) {
+        if let Some(mine) = first_time()
+            .as_mut()
+            .filter(|first| first.number == self.number)
+        {
+            mine.again = Some(Again::after(self.tries));
         }
     }
 }
@@ -140,7 +182,7 @@ impl Starting {
 impl Drop for Starting {
     /// Also when it broke off.
     fn drop(&mut self) {
-        first_time().take_if(|first| first.number == self.0 && first.ended_with.is_none());
+        first_time().take_if(|first| first.number == self.number && first.ended_with.is_none());
     }
 }
 
@@ -274,6 +316,22 @@ pub(crate) async fn signed_in(state: &SharedState) {
     }
 }
 
+/// Once a minute: what [`signed_in`] started and GitHub did not answer, or
+/// what a restart cut off, is tried again until the library is back. One that
+/// ended with something for the person to settle waits for them.
+pub(crate) async fn come_back(state: &SharedState) {
+    let waits = first_time()
+        .as_ref()
+        .is_some_and(|first| first.again.is_none_or(|again| Instant::now() < again.at));
+    let signed_in_here = match state.read().await.github_sign_in.clone() {
+        Some(sign_in) => sign_in.status().state == GithubSignInState::SignedIn,
+        None => false,
+    };
+    if !waits && signed_in_here {
+        signed_in(state).await;
+    }
+}
+
 fn leave() -> Result<(), ServerError> {
     if connected().is_some() {
         leave_at(&settings_path(), &Scope::Library)?;
@@ -387,6 +445,9 @@ fn start(
             crate::account_routes::library_is(&state, &repository).await;
         }
         starting.ended(worth_saying(&ended, by));
+        if by == By::SigningIn && matches!(ended, Err(ServerError::Upstream(_))) {
+            starting.try_again();
+        }
         ended
     })
 }

@@ -80,6 +80,7 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
 | 39 | Alex removes a rule, and the power goes out before it is sent | The rule stays removed, on both computers | test `ux_sign_12_a_removed_rule_stays_removed_when_the_removal_was_lost` |
 | 40 | Alex changes the same line of a skill on both computers | The newest is used on both, and the other text is kept until Alex says which one stays | test `ux_sign_13_the_same_line_changed_on_both_computers_keeps_both_versions` |
 | 41 | The account's sign-in on this computer runs out | Settings › Account asks Alex to sign in again; syncing goes on | tests `ux_sign_10_signing_in_to_github_signs_in_to_wenlan_and_removal_ends_both`, `UX-SIGN-10: an account that needs the person again asks for one press, while syncing goes on` |
+| 42 | Alex signs in again and the internet drops before the library is back | It comes back by itself within minutes of GitHub answering | test `ux_sign_9_the_library_comes_back_when_the_same_person_signs_in_again` |
 
 ## Where it falls short today
 
@@ -149,9 +150,9 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
 - A notes folder on another branch of a library's repository is refused only where
   that library is on this computer. Elsewhere each keeps to its own branch.
 - The library is kept in a repository with another name only from the terminal.
-- After signing in again the library is tried once. When that ends early, as
-  without a connection or after something was taken back on GitHub, Settings and
-  `wenlan github` say why, and the person connects it again.
+- After signing in again the library is tried until it is back, minutes apart.
+  When only the person can settle it, as after something was taken back on
+  GitHub, Settings and `wenlan github` say why, and the person connects it again.
 - When the person moved the library to another repository from a second computer
   meanwhile, the first one still goes back to the old one, and the two are apart
   until it is stopped there and connected to the new one.

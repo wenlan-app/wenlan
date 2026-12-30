@@ -7407,7 +7407,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   the library syncs, and never syncs a notes folder with that repository. Edits
   on two computers come together, and signing out leaves every page here and on
   GitHub. When the same person signs in again here, the library comes back to
-  the same repository by itself, unless they had stopped it. AI tools can see
+  the same repository by itself, unless they had stopped it, also when GitHub
+  cannot be reached just then or Wenlan restarts. AI tools can see
   where the library is kept and how it stands, in `wenlan github`, and cannot
   change it.
   原文：「simple one's better」（2026-12-27 06:53Z，對象：儲存庫名字）；選擇卡「In your own Google or GitHub」（2026-12-27 16:56Z）

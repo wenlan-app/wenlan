@@ -228,14 +228,53 @@ async fn ux_sign_9_the_library_comes_back_when_the_same_person_signs_in_again() 
     assert_eq!(status, StatusCode::NOT_FOUND, "nothing left to stop");
     sign_out(&alex).await;
 
+    // GitHub did not answer, or Wenlan started again before it was back: it is
+    // tried again by itself, but not at once, and not what the person has to
+    // settle first.
+    let settled = || async {
+        while starting() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        ask(&alex, ("GET", LIBRARY), true, true, None).await.1
+    };
+    let remembered = LibraryBefore {
+        login: "alex".into(),
+        repository: "alex/notes".into(),
+    };
+    sign_in(&alex).await;
+    remember(Some(remembered.clone()));
+    let offline = Err(ServerError::Upstream("no answer".into()));
+    let unanswered = Starting::now("alex/notes");
+    unanswered.ended(worth_saying(&offline, By::SigningIn));
+    unanswered.try_again();
+    come_back(&alex).await;
+    assert_eq!(
+        settled().await["problem"]["why"],
+        "keeps_failing",
+        "not yet"
+    );
+    let due = Instant::now();
+    first_time().as_mut().unwrap().again.as_mut().unwrap().at = due;
+    come_back(&alex).await;
+    assert!(tried(&settled().await), "GitHub answered this time");
+    let number = first_time().as_ref().unwrap().number;
+    come_back(&alex).await;
+    settled().await;
+    let same = first_time().as_ref().unwrap().number == number;
+    assert!(same, "the person has to allow it first");
+    *first_time() = None;
+    come_back(&alex).await;
+    assert!(tried(&settled().await), "Wenlan started again");
+    sign_out(&alex).await;
+    come_back(&alex).await;
+    assert!(!starting() && !tried(&settled().await), "signed out");
+    remember(None);
+
     // Another folder the person chose meanwhile stays, and stopping it does
     // not bring this one back.
     let drive = scratch.path().join("Drive");
     syncs_through(&drive);
-    remember(Some(LibraryBefore {
-        login: "alex".into(),
-        repository: "alex/notes".into(),
-    }));
+    remember(Some(remembered));
     assert!(!tried(&sign_in(&alex).await));
     assert_eq!(library_folder(), Some(drive));
     for folder in [None, Some(&copy)] {
@@ -317,4 +356,11 @@ fn the_page_to_make_a_repository_on_has_its_name() {
     let mine = "https://github.com/new?name=notes&visibility=private&owner=@me";
     assert_eq!(of("alex/notes", "Alex"), mine);
     assert!(of("garden-club/notes", "alex").ends_with("&owner=garden-club"));
+}
+
+#[test]
+fn the_tries_to_bring_the_library_back_grow_apart() {
+    let minutes = |tries| (Again::after(tries).at - Instant::now()).as_secs_f64() / 60.0;
+    let waits: Vec<_> = (0..6).map(|tries| minutes(tries).round()).collect();
+    assert_eq!(waits, [1.0, 2.0, 4.0, 8.0, 8.0, 8.0]);
 }

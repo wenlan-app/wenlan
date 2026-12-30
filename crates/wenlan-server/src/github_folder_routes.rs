@@ -176,6 +176,7 @@ pub fn keep_folders_the_same(
             if *shutdown.borrow() {
                 return;
             }
+            crate::github_library_routes::come_back(&shared).await;
             for folder in connected().await {
                 if !waits(&folder) {
                     look(&shared, &folder.path, MayDelete::default()).await;
