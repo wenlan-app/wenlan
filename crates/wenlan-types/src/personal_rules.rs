@@ -28,6 +28,20 @@ pub fn tool_name_key(name: &str) -> String {
         .collect()
 }
 
+/// [`tool_name_key`] of the id Wenlan keeps a tool's own rules under, for every
+/// name that tool goes by.
+pub fn rule_tool_key(name: &str) -> String {
+    let key = tool_name_key(name);
+    match key.as_str() {
+        "claude" => "claudecode".into(),
+        "codex" => "codexcli".into(),
+        "gemini" => "geminicli".into(),
+        "antigravity" => "antigravityide".into(),
+        "githubcopilotcli" => "copilotcli".into(),
+        _ => key,
+    }
+}
+
 /// The proposer Wenlan records on a rule it moved in from the person's pages.
 pub const PAGES_PROPOSER: &str = "Wenlan pages";
 
@@ -291,6 +305,10 @@ pub struct PersonalRuleProposeRequest {
     /// changed in Wenlan since then stay; only its own edit is made.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared_read: Option<String>,
+    /// The other texts this edits, as the AI tool last read or sent them. An
+    /// edit of one that changed in Wenlan since then is refused.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_reads: Vec<PersonalRuleEdit>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1311,6 +1329,11 @@ pub mod refusal {
     pub const RULES_CHANGED_SINCE_READ: &str =
         "The rules changed since you read them, and this edit changes nothing in them now. Call read_personal_rules and send the edit again.";
 
+    /// An AI tool's edit of an older text of one tool's rules, or of a
+    /// read-when-needed rule.
+    pub const RULE_CHANGED_SINCE_READ: &str =
+        "Nothing changed. One of these rules changed since you read it. Read it again with read_personal_rules, put your edit on it, and send it again.";
+
     /// Another rules step (a delivery, a plan, an apply) still holds the
     /// rules, or the library could not be read, after a short wait.
     /// Nothing was changed.
@@ -1327,6 +1350,7 @@ pub mod refusal {
 
     // What is wrong with an edit as it was sent. The sender can fix each of
     // these alone, so they name no text of the edit and reach AI tools.
+    pub const NO_SUCH_RULE: &str = "That read-when-needed rule does not exist.";
     pub const UNKNOWN_TOOL: &str =
         "Unknown AI tool. Use claude-code, codex, gemini-cli, antigravity, copilot-cli, cursor, opencode or muse-code.";
     pub const LAYER_TWICE: &str = "Each layer can appear only once in a plan.";
@@ -1446,6 +1470,8 @@ pub mod refusal {
         });
         reason == SETUP_WRITE_PENDING
             || reason == RULES_CHANGED_SINCE_READ
+            || reason == RULE_CHANGED_SINCE_READ
+            || reason == NO_SUCH_RULE
             || reason == RULES_BUSY
             || reason == RENDER_TOO_SLOW
             || reason == RULES_ALREADY_SAY_THIS

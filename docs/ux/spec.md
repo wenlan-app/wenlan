@@ -1876,7 +1876,7 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   the same); a line with hidden
   characters, also at a line's edge, a change that would replace newer lines (rules that
   changed since the tool read them stay, and two rules added in one place are both kept; once one connection has read more than one
-  version of the text, an edit names the `version` it was made on, or nothing changes and the AI tool is told to send it; the same for a skill it saves), a text
+  version of the text, an edit names the `version` it was made on, or nothing changes and the AI tool is told to send it; the same for a skill it saves; an edit of one tool's own rules or of a read-when-needed rule that changed since the tool read it is refused, and the tool is told to read it again), a text
   the person undid or declined before, a tool's file that needs review first,
   a restore, an edit to page rules, a team's copies, and a change that takes out one of
   the person's limits, UX-ASK-1, however few lines it is); a reworded line shows what it was
