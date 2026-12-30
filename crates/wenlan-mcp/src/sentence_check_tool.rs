@@ -19,7 +19,17 @@ fn checked_text(pages: &[CheckedPage]) -> Option<String> {
     if pages.is_empty() {
         return None;
     }
-    let mut out = String::from(
+    let mut out = String::new();
+    // First, so an AI tool that cuts a long answer short still has them.
+    for page in pages {
+        for own in &page.own {
+            out.push_str(&format!(
+                "Show the user their own sentence on \"{}\", old then new: \"{}\" -> \"{}\". It changed because they typed \"{}\".\n",
+                page.title, own.before, own.after, own.said
+            ));
+        }
+    }
+    out.push_str(
         "Changed so far. Under the full answer to the user's own request, tell them in one short line per page: how many sentences, on which page, because of which decision, and once that they can say undo, which takes all of it back.",
     );
     for (at, page) in pages.iter().enumerate() {
@@ -31,11 +41,16 @@ fn checked_text(pages: &[CheckedPage]) -> Option<String> {
             ));
         } else if page.changed > 0 {
             did.push(format!(
-                "{} changed; undo with restore_page_version(page_id=\"{}\", version={}, expected_version={})",
+                "{} changed; undo with restore_page_version(page_id=\"{}\", version={}, expected_version={}{})",
                 count(page.changed, "sentence", "sentences"),
                 page.page_id,
                 page.before,
-                page.version
+                page.version,
+                if page.own.is_empty() {
+                    ""
+                } else {
+                    ", person_asked=the user's exact words asking for the undo"
+                }
             ));
         }
         if page.suggested > 0 {
@@ -51,12 +66,6 @@ fn checked_text(pages: &[CheckedPage]) -> Option<String> {
             );
         }
         out.push_str(&format!("\n- \"{}\": {}", page.title, did.join("; ")));
-        for own in &page.own {
-            out.push_str(&format!(
-                "\n  - the user's own sentence, changed because they typed \"{}\"; show them both, old then new: \"{}\" -> \"{}\"",
-                own.said, own.before, own.after
-            ));
-        }
     }
     Some(out)
 }
@@ -107,6 +116,10 @@ fn check_text(check: &SentenceCheck) -> String {
         ),
         (AiMemorySessionState::Done, _) if !check.waits.is_empty() => {
             "Stop here: this conversation checked its share.".into()
+        }
+        // `left` is told above as waiting for a later run.
+        (AiMemorySessionState::Done, _) if check.checked.iter().any(|page| page.left > 0) => {
+            "Stop here: this conversation can't change the rest.".into()
         }
         (AiMemorySessionState::Done, _) => {
             "Nothing is left to check. Nothing more to do.".into()
@@ -297,7 +310,20 @@ mod tests {
             "{text}"
         );
         // UX-ASK-5: their own sentence is shown as it was and as it is now.
-        assert!(text.contains("they typed \"let's ship on Friday\"; show them both, old then new: \"We ship on Monday.\" -> \"We ship on Friday.\""), "{text}");
+        // It comes first: Codex cut a longer answer short before reaching it.
+        assert!(text.starts_with("Show the user their own sentence on \"My notes\", old then new: \"We ship on Monday.\" -> \"We ship on Friday.\". It changed because they typed \"let's ship on Friday\"."), "{text}");
+        // Undoing it needs their words, so the call named here must say so.
+        let mut own = check.clone();
+        own.checked.remove(0);
+        (own.checked[0].changed, own.checked[0].version) = (1, 8);
+        let text = check_text(&own);
+        assert!(text.contains("restore_page_version(page_id=\"page_2\", version=7, expected_version=8, person_asked=the user's exact words asking for the undo)"), "{text}");
+        let mut later = check.clone();
+        later.state = AiMemorySessionState::Done;
+        later.waits.clear();
+        later.checked[0].left = 1;
+        let text = check_text(&later);
+        assert!(!text.contains("Nothing is left to check"), "{text}");
         let mut kept = check.clone();
         kept.checked.truncate(1);
         (kept.checked[0].changed, kept.checked[0].left) = (0, 1);

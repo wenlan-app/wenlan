@@ -608,7 +608,9 @@ UX-SKILL-36, UX-SKILL-43 (a new version's text now counts too), UX-SKILL-45 and
 UX-SKILL-50. The PR that builds a part changes that rule.
 
 Built so far for UX-ASK-5: the person's own sentences on a page, in a Claude Code or Codex
-conversation (UX-WHO-2).
+conversation (UX-WHO-2). The old and the new sentence come first in what the AI tool
+is told, and the call that takes them back is one it has listed, named with all it
+needs (`ux_hand_9_a_check_names_each_page_it_changed_and_the_way_back`).
 
 Built so far for UX-ASK-8: when a memory or a decision changed, Wenlan's
 background corrects one sentence at a time or adds a passage (UX-HAND-7,

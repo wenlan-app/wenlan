@@ -402,8 +402,9 @@ fn startup_rules_note(lines: &[wenlan_types::skills::SkillLine]) -> Option<Strin
 const QUERY_ONLY_TOOL_NAMES: &[&str] = &["brief", "recall", "get_page_sources", "read_space_rules"];
 /// What the `daily` profile lists: reading, saving, writing and reshaping
 /// pages, the approved working rules and saving one the person asks for,
-/// listing, finding and proposing skills, and writing pages on demand. Left out are the review queues, health
-/// checks and repairs, entities, folders, version history, reliance tracking
+/// listing, finding and proposing skills, writing pages on demand, and putting
+/// an earlier page version back. Left out are the review queues, health
+/// checks and repairs, entities, folders, the version list, reliance tracking
 /// and the organize and research runs; a person reaches those with
 /// `wenlan connect <client> --all-tools` or `wenlan tool call` in a terminal.
 pub const DAILY_TOOL_NAMES: &[&str] = &[
@@ -439,6 +440,8 @@ pub const DAILY_TOOL_NAMES: &[&str] = &[
     "handoff",
     "write_page",
     "rename_page",
+    // What "undo" in the chat calls after a page was corrected.
+    "restore_page_version",
     "delete_page",
     "forget",
     "read_page_look",
@@ -480,7 +483,6 @@ pub const PLUGIN_EXTRA_TOOL_NAMES: &[&str] = &[
     "reject_refinement",
     "delete_folder",
     "rename_folder",
-    "restore_page_version",
     "set_page_space",
     "theme",
 ];
