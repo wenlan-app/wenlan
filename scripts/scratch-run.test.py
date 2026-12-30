@@ -15,8 +15,10 @@ import tempfile
 import threading
 import unittest
 import uuid
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from unittest import mock
 
 SCRIPT = Path(__file__).with_name("scratch-run.py")
 REAL_HOME = Path(pwd.getpwuid(os.getuid()).pw_dir)
@@ -140,6 +142,65 @@ class ScratchRun(unittest.TestCase):
             [sys.executable, SCRIPT, REAL_HOME, "--", "true"], capture_output=True, text=True
         )
         self.assertIn("holds the real home folder", ran.stderr)
+
+    def own_login(self, *command: str, path: str = "") -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, SCRIPT, "--own-login", self.copy, "--", *command],
+            capture_output=True,
+            text=True,
+            env={**os.environ, "PATH": f"{path}:{os.environ['PATH']}"},
+        )
+
+    @unittest.skipIf(sys.platform == "darwin", "a Mac can block writes")
+    def test_own_login_needs_the_write_block(self) -> None:
+        self.write_env()
+        self.assertIn("only a Mac has", self.own_login("codex", "exec").stderr)
+
+    def allowed(self, command: list[str], renewed: str | None) -> str:
+        """What --own-login says to this command on a Mac: "" or the refusal."""
+        login = self.copy / "person/.codex/auth.json"
+        login.parent.mkdir(parents=True, exist_ok=True)
+        login.write_text(json.dumps({"last_refresh": renewed} if renewed else {}))
+        with mock.patch.object(guard.sys, "platform", "darwin"):
+            try:
+                guard.check_own_login(self.copy / "person", command)
+            except SystemExit as error:
+                return str(error)
+        return ""
+
+    def test_own_login_starts_only_a_chat_that_keeps_nothing(self) -> None:
+        now = datetime.now(timezone.utc)
+        fresh = now.strftime("%Y-%m-%dT%H:%M:%S.123456789Z")
+        chat = ["codex", "exec", *guard.OWN_LOGIN_FLAGS, "hello"]
+        self.assertEqual(self.allowed(chat, fresh), "")
+        self.assertEqual(self.allowed(["codex", "login", "status"], fresh), "")
+        for command in (
+            ["wenlan", "setup"],
+            ["codex", "logout"],
+            ["codex", "login"],
+            ["codex", "mcp", "add"],
+            ["claude", "-p"],
+            ["sh", "-c", "true"],
+        ):
+            self.assertIn("does not start", self.allowed(command, fresh), command)
+        for flag in guard.OWN_LOGIN_FLAGS:
+            self.assertIn(flag, self.allowed([a for a in chat if a != flag], fresh))
+        old = (now - timedelta(days=7)).isoformat()
+        self.assertIn("about to renew", self.allowed(chat, old))
+        self.assertIn("does not say", self.allowed(chat, None))
+
+    @unittest.skipUnless(sys.platform == "darwin", "the write block is macOS only")
+    def test_own_login_may_write_only_the_login_file(self) -> None:
+        home = self.copy / "person"
+        (home / ".codex").mkdir(parents=True)
+        inside = home / "copy"
+        inside.mkdir()
+        block = guard.profile(home, inside, own_login=True)
+        for name, ok in (("auth.json", True), ("history.jsonl", False), ("config.toml", False)):
+            ran = subprocess.run(
+                [guard.SANDBOX, "-p", block, "/usr/bin/touch", home / ".codex" / name]
+            )
+            self.assertEqual(ran.returncode == 0, ok, name)
 
     @unittest.skipUnless(sys.platform == "darwin", "the write block is macOS only")
     def test_a_mac_blocks_the_real_home_port_and_services(self) -> None:

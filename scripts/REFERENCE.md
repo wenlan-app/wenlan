@@ -61,7 +61,10 @@ For a worker or agent job (Codex included), linked from the root `AGENTS.md`.
   `scripts/scratch-run.py <copy> -- <command>` (it checks the folders and the daemon
   first; on a Mac it also blocks writes to the real home and the real Wenlan's port, and
   elsewhere nothing blocks a write, so it refuses where it sees a real library), and
-  start `wenlan-mcp --origin-url "$WENLAN_HOST"` the same way. Off a Mac a
+  start `wenlan-mcp --origin-url "$WENLAN_HOST"` the same way. For a signed-in
+  Codex chat add `--own-login` (Mac only; the script's header says what it needs), and
+  give Codex the copy's Wenlan with `-c mcp_servers.wenlan...` and its `--origin-url`.
+  Claude Code has no such mode. Off a Mac a
   command can still reach real AI-tool settings by a full path: read what it writes first.
 - The worker's own Wenlan tools stay on the real library, so it uses them only for what
   the brief asks (such as saving a handoff), never to test a change.
