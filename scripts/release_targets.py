@@ -11,12 +11,15 @@ import sys
 from collections.abc import Iterable
 from pathlib import Path
 
+from release_lines import LINES
+
 
 class TargetError(ValueError):
     """A requested target is not part of the shipped release surface."""
 
 
-MERGE_QUEUE_REF_PREFIX = "refs/heads/gh-readonly-queue/main/"
+PUSH_REFS = tuple(f"refs/heads/{line}" for line in LINES)
+MERGE_QUEUE_REF_PREFIXES = tuple(f"refs/heads/gh-readonly-queue/{line}/" for line in LINES)
 
 _TARGETS = (
     {
@@ -152,7 +155,7 @@ def _event_preflight_matrix(*, event_name: str, ref: str, head_ref: str) -> dict
             exclude_targets=["x86_64-pc-windows-msvc", "aarch64-apple-darwin"]
         )
     if event_name == "push":
-        if ref != "refs/heads/main":
+        if ref not in PUSH_REFS:
             raise TargetError(f"release preflight does not accept push ref {ref!r}")
         # Linux was proved in the queue. Windows warms its cache here.
         return release_matrix(
@@ -167,7 +170,7 @@ def _event_preflight_matrix(*, event_name: str, ref: str, head_ref: str) -> dict
         # become. The Windows cache warmer stays on the main push, the only
         # event allowed to save that cache; darwin runs in the nightly full
         # run and the Release PR, so no queue entry waits for a macOS runner.
-        if not ref.startswith(MERGE_QUEUE_REF_PREFIX):
+        if not ref.startswith(MERGE_QUEUE_REF_PREFIXES):
             raise TargetError(f"release preflight does not accept merge queue ref {ref!r}")
         return release_matrix(
             exclude_targets=["x86_64-pc-windows-msvc", "aarch64-apple-darwin"]

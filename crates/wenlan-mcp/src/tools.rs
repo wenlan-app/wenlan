@@ -3172,33 +3172,56 @@ fn daemon_not_running_message(address: &str, verb: &str) -> String {
 /// (no protocol-level McpError) while telling the caller what happened.
 /// A refresh the daemon refused with 409 wrote nothing: the page moved past
 /// the caller's `expected_version`. Say so plainly, with the recovery steps.
-fn page_write_conflict_result(
-    page_id: &str,
-    current_version: Option<i64>,
-    sent_version: bool,
-) -> CallToolResult {
-    if !sent_version {
-        let retry = current_version
-            .map(|version| format!("expected_version {version}"))
-            .unwrap_or_else(|| "its page.version as expected_version".to_string());
-        return CallToolResult::error(vec![ContentBlock::text(format!(
-            "write_page refused, nothing was written: page {page_id} can hold \
-             writing that must not be lost, so a refresh must say which version it read. Read it with read_page \
-             and retry write_page with {retry}."
-        ))]);
-    }
-    let text = match current_version {
-        Some(version) => format!(
-            "write_page refused, nothing was written: page {page_id} moved to v{version}. \
-             Re-read it with read_page and retry write_page with expected_version {version}."
-        ),
-        None => format!(
-            "write_page refused, nothing was written: page {page_id} moved to a newer version. \
-             Re-read it with read_page and retry write_page with its page.version as \
+/// Never hand over the number to retry with: an AI tool that sent it with its
+/// old text took out what another one had just added.
+fn page_write_conflict_result(page_id: &str, sent_version: bool) -> CallToolResult {
+    let text = if !sent_version {
+        format!(
+            "write_page refused, nothing was written: page {page_id} can hold writing that must \
+             not be lost, so a refresh must say which version it read. Call read_page first and \
+             make your change in the text it returns, then send that reply's page.version as \
              expected_version."
-        ),
+        )
+    } else {
+        format!(
+            "write_page refused, nothing was written: page {page_id} changed after you read it, \
+             so your text misses what was written since. Call read_page again and make your \
+             change in the text it returns, then send that reply's page.version as \
+             expected_version."
+        )
     };
     CallToolResult::error(vec![ContentBlock::text(text)])
+}
+
+/// What a Brief write says when part of it was refused.
+const BRIEF_CHANGED_SINCE: &str = "What `conflicts` lists was not saved: the Brief changed after \
+    you read it. Call brief again, put your change into the words it shows now, and send that. An \
+    item it no longer shows is done or was never there: leave that change out.";
+
+/// Take the current version numbers out of a refused Brief write: one of them
+/// sent back with the old words takes out what another AI tool just wrote.
+fn forget_the_versions(receipt: &mut serde_json::Value) {
+    let mut summary_refused = false;
+    for conflict in receipt["conflicts"].as_array_mut().into_iter().flatten() {
+        summary_refused |= conflict["reason"] == "brief_version_mismatch";
+        if let Some(conflict) = conflict.as_object_mut() {
+            conflict.remove("current_version");
+        }
+    }
+    if let Some(receipt) = receipt.as_object_mut().filter(|_| summary_refused) {
+        receipt.remove("brief_version");
+    }
+}
+
+/// A refresh refused with 409 although the page is still at the version the
+/// caller read: reading it again would not help.
+fn page_write_run_refused_result(page_id: &str) -> CallToolResult {
+    CallToolResult::error(vec![ContentBlock::text(format!(
+        "write_page refused, nothing was written: page {page_id} did not change since you read \
+         it, so reading it again will not help. If this write belongs to an organizing run, that \
+         run ended, changed or waits for the person, or a page listed in `basis` is archived, \
+         deleted or in another Space; otherwise tell the person it was refused."
+    ))])
 }
 
 /// A `page_basis` call the daemon refused, in words that say what to do next.
@@ -3668,20 +3691,6 @@ fn page_removal_refused_result(error: &WenlanError) -> Option<CallToolResult> {
         _ => return None,
     };
     Some(CallToolResult::error(vec![ContentBlock::text(text)]))
-}
-
-/// How many pages are in a folder the daemon kept only because of them. A yes
-/// covers the person's own as well.
-fn pages_in_the_way(refused: &CallToolResult) -> Option<usize> {
-    let text = &refused.content.first()?.as_text()?.text;
-    let count = match text.split_once("” holds pages (") {
-        Some((_, count)) => count,
-        None => {
-            let (_, own) = text.split_once("” holds pages with the person's own writing")?;
-            own.split_once(" of ")?.1
-        }
-    };
-    count.split_once(')')?.0.parse().ok()
 }
 
 /// The box could not show the question whole, or got no answer: a deletion
@@ -4205,10 +4214,21 @@ impl WenlanMcpServer {
             None => try_call!(self.client.get("/api/skills/rules"), "read_space_rules"),
         };
         if self.tool_profile.projects_query_output() {
-            query_success(query_output::project_space_rules(&response))
-        } else {
-            query_success(response)
+            return query_success(query_output::project_space_rules(&response));
         }
+        let mut output = serde_json::to_value(response)
+            .map_err(|error| McpError::internal_error(error.to_string(), None))?;
+        // An empty `space_name` alone reads as a Space without a name.
+        if effective_space(&params.space).is_none() {
+            let names = self.names_of_spaces().await;
+            if !names.is_empty() {
+                output["next_step"] = serde_json::json!(format!(
+                    "No Space was given, so these are only the rules for every Space. The user's Spaces: {}. If this chat is about one of them, call this again with `space` set to it.",
+                    names.join(", ")
+                ));
+            }
+        }
+        query_success(output)
     }
 
     pub async fn report_space_rule_use_impl(
@@ -5126,6 +5146,16 @@ impl WenlanMcpServer {
             }
             Err(error) => return Ok(tool_error(error, "keep original")),
         };
+        if resp.created {
+            crate::updated::note_change(crate::updated::CardNote::Page {
+                page_id: resp.page_id.clone(),
+                title: Some(resp.title.clone()),
+                change: wenlan_types::SavedPageChange::New,
+                space: None,
+                version: Some(1),
+                held: (0, 0),
+            });
+        }
         let kept = if resp.created {
             "Kept"
         } else {
@@ -5332,6 +5362,27 @@ impl WenlanMcpServer {
         Some(found.results)
     }
 
+    /// The person's Space names, sorted. Empty for a locked or team
+    /// connection, which may not see every Space, and when the read fails.
+    async fn names_of_spaces(&self) -> Vec<String> {
+        if self.transport != TransportMode::Stdio
+            || crate::lock_state::is_locked()
+            || self.agent_identity.team_member().is_some()
+        {
+            return Vec::new();
+        }
+        let mut names: Vec<String> = self
+            .client
+            .space_names()
+            .await
+            .into_iter()
+            .flatten()
+            .filter(|name| !name.contains(char::is_control))
+            .collect();
+        names.sort_unstable();
+        names
+    }
+
     async fn space_read_error(
         &self,
         error: WenlanError,
@@ -5349,17 +5400,7 @@ impl WenlanMcpServer {
             ) if reason.as_deref() == Some("unknown Space") => name.replace(char::is_control, " "),
             _ => return tool_error(error, verb),
         };
-        let mut names = Vec::new();
-        // A locked or team connection may not see every Space: name none.
-        if self.transport == TransportMode::Stdio
-            && !crate::lock_state::is_locked()
-            && self.agent_identity.team_member().is_none()
-        {
-            if let Some(spaces) = self.client.space_names().await {
-                names.extend(spaces.into_iter().filter(|s| !s.contains(char::is_control)));
-                names.sort_unstable();
-            }
-        }
+        let names = self.names_of_spaces().await;
         let step = if !names.is_empty() {
             format!(
                 "Use the exact name of one of your Spaces: {}.",
@@ -5409,7 +5450,16 @@ impl WenlanMcpServer {
             wenlan_types::BriefReadState::SpaceNotResolved => {
                 // A new install has no Space yet: say that nothing is wrong
                 // and what makes one, so the tool does not report a failure.
-                "No Brief to show: this folder has no Space yet. Nothing is wrong. The first save from a repository of theirs makes one; pass `space` to read another Space's Brief.".to_string()
+                let names = self.names_of_spaces().await;
+                let next = if names.is_empty() {
+                    "The first save from a repository of theirs makes one; pass `space` to read another Space's Brief.".to_string()
+                } else {
+                    format!(
+                        "The user's Spaces: {}. If this chat is about one of them, call brief again with `space` set to it, and pass the same `space` when you save.",
+                        names.join(", ")
+                    )
+                };
+                format!("No Brief to show: this folder has no Space yet. Nothing is wrong. {next}")
             }
             wenlan_types::BriefReadState::BriefNotCreated => {
                 let mut output = format!(
@@ -6536,6 +6586,7 @@ impl WenlanMcpServer {
                 let sent_version = params.expected_version.is_some();
                 let params_expected = params.expected_version;
                 let sent_basis = !params.basis.is_empty();
+                let for_a_run = params.organize_run_id.is_some();
                 let sent_person_asked = params.person_asked.is_some();
                 let req = wenlan_types::requests::RefreshPageRequest {
                     person_asked: params.person_asked,
@@ -6570,8 +6621,7 @@ impl WenlanMcpServer {
                     // refresh of a user-written page sent none, and
                     // nothing was written. The client withholds daemon
                     // free text from agents, so read the page's current
-                    // version here and give the same recovery steps the
-                    // daemon's 409 body carries.
+                    // version here to tell which of those it was.
                     Err(e) if matches!(&e, WenlanError::Api { reason: Some(reason), .. } if is_source_read_refusal(reason)) =>
                     {
                         return Ok(
@@ -6587,12 +6637,16 @@ impl WenlanMcpServer {
                             .map(|page| page.page.page.version);
                         // The page is still at the version the caller read,
                         // so the refusal came from a note listed in `basis`
-                        // (archived, deleted, in another Space), not from a
-                        // concurrent edit.
-                        if sent_basis && current.is_some() && current == params_expected {
-                            return Ok(page_write_basis_refused_result(&page_id));
+                        // (archived, deleted, in another Space) or from an
+                        // organizing run, not from a concurrent edit.
+                        if current.is_some() && current == params_expected {
+                            return Ok(if sent_basis && !for_a_run {
+                                page_write_basis_refused_result(&page_id)
+                            } else {
+                                page_write_run_refused_result(&page_id)
+                            });
                         }
-                        return Ok(page_write_conflict_result(&page_id, current, sent_version));
+                        return Ok(page_write_conflict_result(&page_id, sent_version));
                     }
                     Err(e) if is_code_basis_refusal(&e, sent_code_basis) => {
                         return Ok(page_write_code_basis_refused_result(&e));
@@ -7134,6 +7188,26 @@ impl WenlanMcpServer {
             Ok(value) => {
                 let mut value = value?;
                 if let Some((page_id, title, change)) = steep_page_change(action, &value) {
+                    // The same commit again changed nothing, and sources that
+                    // went to a page left its text as it was.
+                    let count = |key: &str| {
+                        let count = value.get(key).and_then(serde_json::Value::as_u64);
+                        count.map_or(0, |count| count as usize)
+                    };
+                    let again = value.get("replayed") == Some(&serde_json::Value::Bool(true));
+                    if !again && (action == SteepAction::Commit || title.is_some()) {
+                        crate::updated::note_change(crate::updated::CardNote::Page {
+                            page_id: page_id.clone(),
+                            title: title.clone(),
+                            change,
+                            space: None,
+                            version: match change {
+                                wenlan_types::SavedPageChange::New => Some(1),
+                                _ => value.get("version").and_then(serde_json::Value::as_i64),
+                            },
+                            held: (count("changes_waiting"), count("changes_not_made")),
+                        });
+                    }
                     let client = self.session_client(session_arg.as_deref()).await;
                     if let (Some(line), Some(object)) = (
                         self.saved_in_line(&client, Some((&page_id, title.as_deref(), change)))
@@ -7215,8 +7289,8 @@ impl WenlanMcpServer {
         params: PageFilesParams,
     ) -> Result<CallToolResult, McpError> {
         use wenlan_types::page_files::{
-            FindPageFileRequest, FindPageFileResponse, PageFile, PageFileAction, PageFilesResponse,
-            SettlePageFileRequest,
+            few_names, FindPageFileRequest, FindPageFileResponse, PageFile, PageFileAction,
+            PageFilesResponse, SettlePageFileRequest,
         };
         let refuse = |text: &str| Ok(CallToolResult::error(vec![ContentBlock::text(text)]));
         if !is_opaque_page_id(&params.page_id) {
@@ -7237,7 +7311,10 @@ impl WenlanMcpServer {
         };
         let action = match params.action {
             PageFilesAction::List => {
-                let files: PageFilesResponse = try_call!(self.client.get(&route), "page_files");
+                let mut files: PageFilesResponse = try_call!(self.client.get(&route), "page_files");
+                for file in &mut files.files {
+                    file.new_files = few_names(&file.new_files);
+                }
                 return Ok(CallToolResult::structured(
                     serde_json::to_value(&files).map_err(encode)?,
                 ));
@@ -7254,7 +7331,10 @@ impl WenlanMcpServer {
                 .client
                 .post::<_, PageFile>(&route, &SettlePageFileRequest { path, action })
                 .await
-                .map(serde_json::to_value),
+                .map(|mut file| {
+                    file.new_files = few_names(&file.new_files);
+                    serde_json::to_value(&file)
+                }),
             None => self
                 .client
                 .post::<_, FindPageFileResponse>(
@@ -7311,6 +7391,11 @@ impl WenlanMcpServer {
             .filter(|file| {
                 !matches!(file.state, PageFileState::Ok | PageFileState::Stopped)
                     || file.dropped_elsewhere().is_some()
+            })
+            // Only told to who asks for it with `page_files`.
+            .map(|file| wenlan_types::page_files::PageFile {
+                new_files: Vec::new(),
+                ..file
             })
             .collect()
     }
@@ -8174,6 +8259,18 @@ impl WenlanMcpServer {
                     }),
                 );
             }
+            if !page.undone.is_empty() {
+                object.insert(
+                    "undone".into(),
+                    serde_json::json!({
+                        "changes": &page.undone,
+                        "note": "Wenlan corrected these after a newer decision and the user undid it, \
+                                 so the page has the old words again. The newer decision still stands. \
+                                 Say so when your answer rests on it; do not correct the page again \
+                                 unless the user asks.",
+                    }),
+                );
+            }
             if !page.linked_changed.is_empty() {
                 object.insert(
                     "linked_changed".into(),
@@ -8240,6 +8337,7 @@ impl WenlanMcpServer {
                 );
             }
         }
+        crate::query_output::trim_page_read(&mut value);
         Ok(CallToolResult::structured(value))
     }
 
@@ -8570,25 +8668,27 @@ impl WenlanMcpServer {
     async fn delete_folder_asking(
         &self,
         peer: &Peer<RoleServer>,
-        mut params: DeleteFolderParams,
+        params: DeleteFolderParams,
     ) -> Result<CallToolResult, McpError> {
         if !self.can_ask_about_memories(peer) {
             return self.delete_folder_impl(params).await;
         }
-        // Without leave to archive, the daemon deletes only an empty folder,
-        // and says how many pages stop it.
-        let without = DeleteFolderParams {
+        // Asked first, the daemon deletes only an empty folder, and names the
+        // pages in any other.
+        let asking = wenlan_types::requests::DeleteKnowledgeFolderRequest {
             path: params.path.clone(),
             archive_pages: false,
+            ask_first: true,
+            yes: None,
         };
-        let first = self.delete_folder_impl(without).await?;
-        let Some(pages) = pages_in_the_way(&first) else {
+        let (first, pages) = self.send_delete_folder(asking).await?;
+        if pages.is_empty() {
             return Ok(first);
-        };
+        }
         let path = params.path.trim_matches('/');
         let form = self.box_form(peer);
         let asks = format!("Delete the folder “{path}”?");
-        let what = match pages {
+        let what = match pages.len() {
             1 => "The 1 page in it goes to Archived pages. You can restore it.".to_string(),
             n => format!("The {n} pages in it go to Archived pages. You can restore them."),
         };
@@ -8614,8 +8714,13 @@ impl WenlanMcpServer {
             source: wenlan_types::personal_rules::AiToolAnswerSource::HostPrompt,
             shown_pages: pages,
         };
-        params.archive_pages = true;
-        let mut deleted = self.delete_folder_with(params, Some(yes)).await?;
+        let approved = wenlan_types::requests::DeleteKnowledgeFolderRequest {
+            path: params.path,
+            archive_pages: true,
+            ask_first: false,
+            yes: Some(yes),
+        };
+        let (mut deleted, _) = self.send_delete_folder(approved).await?;
         if deleted.is_error != Some(true) {
             tell_the_answer(&mut deleted, rule_answer_tool::SAID_YES, false);
         }
@@ -8626,24 +8731,27 @@ impl WenlanMcpServer {
         &self,
         params: DeleteFolderParams,
     ) -> Result<CallToolResult, McpError> {
-        self.delete_folder_with(params, None).await
-    }
-
-    async fn delete_folder_with(
-        &self,
-        params: DeleteFolderParams,
-        yes: Option<wenlan_types::requests::DeleteFolderYes>,
-    ) -> Result<CallToolResult, McpError> {
-        if self.transport == TransportMode::Http {
-            return Ok(CallToolResult::error(vec![ContentBlock::text(
-                "This tool is not available over remote connections. Use local stdio MCP on the machine running Wenlan.",
-            )]));
-        }
         let request = wenlan_types::requests::DeleteKnowledgeFolderRequest {
             path: params.path,
             archive_pages: params.archive_pages,
-            yes,
+            ask_first: false,
+            yes: None,
         };
+        Ok(self.send_delete_folder(request).await?.0)
+    }
+
+    /// Send the deletion. The second part is the pages the person must be
+    /// asked about first; with any there, nothing was deleted.
+    async fn send_delete_folder(
+        &self,
+        request: wenlan_types::requests::DeleteKnowledgeFolderRequest,
+    ) -> Result<(CallToolResult, Vec<String>), McpError> {
+        let no_pages = |result| Ok((result, Vec::new()));
+        if self.transport == TransportMode::Http {
+            return no_pages(CallToolResult::error(vec![ContentBlock::text(
+                "This tool is not available over remote connections. Use local stdio MCP on the machine running Wenlan.",
+            )]));
+        }
         let (name, value) = crate::plan_answer::AI_TOOL_MARKER;
         let path = "/api/knowledge/folders/delete";
         let sent = match &request.yes {
@@ -8664,12 +8772,16 @@ impl WenlanMcpServer {
                 if reason.contains("Pages already archived stay") {
                     crate::updated::note_change(crate::updated::CardNote::FolderHalfDeleted);
                 }
-                return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
+                return no_pages(CallToolResult::error(vec![ContentBlock::text(format!(
                     "The folder was not deleted. {reason}"
                 ))]));
             }
-            Err(error) => return Ok(tool_error(error, "delete_folder")),
+            Err(error) => return no_pages(tool_error(error, "delete_folder")),
         };
+        let pages = std::mem::take(&mut response.ask_about);
+        if !pages.is_empty() {
+            return Ok((not_asked_to_delete("folder"), pages));
+        }
         crate::updated::note_change(crate::updated::CardNote::FolderDeleted {
             archived: response.archived_pages,
             // For the card alone.
@@ -8677,7 +8789,7 @@ impl WenlanMcpServer {
         });
         let value = serde_json::to_value(response)
             .map_err(|error| McpError::internal_error(error.to_string(), None))?;
-        Ok(CallToolResult::structured(value))
+        no_pages(CallToolResult::structured(value))
     }
 
     pub async fn move_page_impl(&self, params: MovePageParams) -> Result<CallToolResult, McpError> {
@@ -8951,9 +9063,18 @@ impl WenlanMcpServer {
             return Ok(refusal);
         }
         let Some(space) = effective_space(&params.space) else {
-            return Ok(CallToolResult::error(vec![ContentBlock::text(
-                "Nothing was saved: this folder has no Space yet. Pass `space`, or have the user run `wenlan init` inside the repository to make one.".to_string(),
-            )]));
+            let names = self.names_of_spaces().await;
+            let step = if names.is_empty() {
+                "Pass `space`, or have the user run `wenlan init` inside their repository to make one.".to_string()
+            } else {
+                format!(
+                    "Pass `space`. The user's Spaces: {}. A name that is not there makes a new Space.",
+                    names.join(", ")
+                )
+            };
+            return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
+                "Nothing was saved: this folder has no Space yet. {step}"
+            ))]));
         };
         if params.summary.is_none() && params.mutations.is_empty() {
             return Err(McpError::invalid_params(
@@ -8982,8 +9103,13 @@ impl WenlanMcpServer {
         } else {
             try_call!(client.patch(endpoint, &request), verb)
         };
-        let value = serde_json::to_value(receipt)
+        let changed_since = !receipt.conflicts.is_empty();
+        let mut value = serde_json::to_value(receipt)
             .map_err(|error| McpError::internal_error(error.to_string(), None))?;
+        if changed_since {
+            forget_the_versions(&mut value);
+            value["next_step"] = BRIEF_CHANGED_SINCE.into();
+        }
         Ok(CallToolResult::structured(value))
     }
 
@@ -9192,6 +9318,11 @@ fn format_update_page_response(
         }
     } else {
         match resp.write_outcome {
+            Some(wenlan_types::responses::PageWriteOutcome::Unchanged)
+                if resp.next_step == wenlan_types::responses::ONLY_SUMMARY_SAVED =>
+            {
+                format!("Refreshed page {page_id}: only its summary changed")
+            }
             Some(wenlan_types::responses::PageWriteOutcome::Unchanged) => {
                 format!("Page unchanged: {page_id}")
             }
@@ -9764,9 +9895,15 @@ impl WenlanMcpServer {
     )]
     async fn keep_original(
         &self,
+        peer: Peer<RoleServer>,
         Parameters(params): Parameters<KeepOriginalParams>,
     ) -> Result<CallToolResult, McpError> {
-        self.keep_original_impl(params).await
+        let session = params.session.clone();
+        let (result, note) = crate::updated::with_card_note(self.keep_original_impl(params)).await;
+        let mut result = result?;
+        self.show_written_page(&peer, &mut result, note, session.as_deref())
+            .await?;
+        Ok(result)
     }
 
     #[tool(
@@ -10069,7 +10206,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Create or refresh a page. To save conversation content, provide title and content; source_memory_ids are optional. Without page_id, create a new page: distilled with enough cited sources, otherwise authored. With page_id, replace content, sources and optional summary; preserve id, title and created_at, and increment version so wikilinks remain stable. Never delete and recreate to refresh. Use rename_page only on explicit user request. Use steep, not write_page, for pages awaiting updates after sources changed or disappeared. Before refresh, read_page and pass page.version as expected_version; a stale version refuses the write unchanged, so reread. Without expected_version, refreshing human-written or edited pages is refused. review_required stages a revision card. basis [{page_id, version}] records relied-on pages; changed bases stage review (see page_basis). minor:true marks small edits. code_basis records relied-on code lines (see page_code_basis). Keep the page's own layout. Footage, pictures or sound can be a card: `> [!material] Title`, then `> ` lines with a detail, a preview image and the original's full path in backticks. Wenlan watches media named so on any page. If the user drops one, add `> Dropped`, ` for <card>` if they picked it instead, and `: why` if they said why. Refresh is local stdio only, never remote HTTP.",
+        description = "Create or refresh a page. To save conversation content, provide title and content; source_memory_ids are optional. Without page_id, create a new page: distilled with enough cited sources, otherwise authored. With page_id, replace content, sources and optional summary; preserve id, title and created_at, and increment version so wikilinks remain stable. Never delete and recreate to refresh. Use rename_page only on explicit user request. Use steep, not write_page, for pages awaiting updates after sources changed or disappeared. Before refresh, read_page and pass page.version as expected_version; a stale version refuses the write unchanged, so reread. Without expected_version, refreshing human-written or edited pages is refused. review_required stages a revision card. basis [{page_id, version}] records relied-on pages; changed bases stage review (see page_basis). minor:true marks small edits. code_basis records relied-on code lines (see page_code_basis). Keep the page's own layout. Media can be a card: `> [!material] Title`, then `> ` lines with detail, a preview and the original's full path in backticks. Wenlan watches media named so. If the user picks or drops one, add after its path `Picked` or `Dropped`, ` for <other>` if picked instead, and `: why` if said. Refresh is local stdio only, never remote HTTP.",
         annotations(
             title = "Write page",
             read_only_hint = false,
@@ -10210,7 +10347,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "The original files a page names: `list` says which are ok, changed, missing or not_here. Look at a changed file, correct the page if needed, then `fine`. `find` looks for a missing one nearby. `stop` only when the user says so. also_in: other pages using it. Never use a missing, changed or dropped file without telling the user. Local stdio only.",
+        description = "Original files a page names. `list`: ok, changed, missing or not_here; new_files: just arrived. Look at a changed file, fix the page, then `fine`. `find` a missing one nearby. `stop` only if the user says so. also_in: other pages using it; `said`: picked or dropped there. Tell the user before using a missing, changed or dropped file. Local stdio only.",
         annotations(
             title = "Page files",
             read_only_hint = false,
@@ -10255,9 +10392,15 @@ impl WenlanMcpServer {
     )]
     async fn steep(
         &self,
+        peer: Peer<RoleServer>,
         Parameters(params): Parameters<SteepParams>,
     ) -> Result<CallToolResult, McpError> {
-        self.steep_impl(params).await
+        let session = params.session.clone();
+        let (result, note) = crate::updated::with_card_note(self.steep_impl(params)).await;
+        let mut result = result?;
+        self.show_written_page(&peer, &mut result, note, session.as_deref())
+            .await?;
+        Ok(result)
     }
 
     #[tool(
@@ -11152,8 +11295,8 @@ impl WenlanMcpServer {
                 })
             };
             let applied = plan.applied
-                || matches!(answer, Some(Ok(message)) if message == rule_answer_tool::CHANGE_APPLIED
-                    || message == rule_answer_tool::CHANGE_APPLIED_TEAM_LEFT);
+                || matches!(answer, Some(Ok(message))
+                    if rule_answer_tool::CHANGE_APPLIED_WORDS.contains(&message));
             if applied {
                 self.knows_shared_rules(sent);
             }
@@ -13154,13 +13297,13 @@ mod tests {
             rmcp::model::ContentBlock::Text(text) => text.text.clone(),
             other => panic!("unexpected tool error content: {other:?}"),
         };
-        let unversioned = text(page_write_conflict_result("page_a", Some(4), false));
+        let unversioned = text(page_write_conflict_result("page_a", false));
         assert!(unversioned.contains("must say which version it read"));
-        assert!(unversioned.contains("expected_version 4"));
-        assert!(!unversioned.contains("moved to"));
-        let stale = text(page_write_conflict_result("page_a", Some(4), true));
-        assert!(stale.contains("moved to v4"));
-        assert!(stale.contains("expected_version 4"));
+        assert!(unversioned.contains("Call read_page first"));
+        assert!(!unversioned.contains("changed after you read it"));
+        let stale = text(page_write_conflict_result("page_a", true));
+        assert!(stale.contains("changed after you read it"));
+        assert!(stale.contains("Call read_page again"));
     }
 
     // ===== call_tool boundary: every LOCAL_ONLY_TOOL_NAMES entry is refused =====
@@ -17583,8 +17726,8 @@ mod tests {
     }
 
     /// A 409 from the refresh route means the page moved past
-    /// `expected_version`: the agent is told nothing was written, the page's
-    /// current version, and to re-read with read_page before retrying.
+    /// `expected_version`: the agent is told nothing was written, and to
+    /// re-read with read_page before retrying.
     #[tokio::test]
     async fn write_page_refresh_conflict_tells_the_agent_to_reread_and_retry() {
         use wiremock::matchers::{method, path};
@@ -17596,7 +17739,7 @@ mod tests {
             .respond_with(ResponseTemplate::new(409).set_body_json(serde_json::json!({
                 "error": "page page_x moved to v5; re-read it with read_page and retry write_page with expected_version 5"
             })))
-            .expect(1)
+            .expect(2)
             .mount(&mock)
             .await;
         Mock::given(method("GET"))
@@ -17612,8 +17755,8 @@ mod tests {
             "agent".into(),
             None,
         );
-        let result = server
-            .write_page_impl(WritePageParams {
+        let write = |expected_version| {
+            server.write_page_impl(WritePageParams {
                 person_asked: None,
                 citation_targets: vec![],
                 organize_run_id: None,
@@ -17624,14 +17767,14 @@ mod tests {
                 summary: None,
                 entity_id: None,
                 space: None,
-                expected_version: Some(4),
+                expected_version: Some(expected_version),
                 session: None,
                 basis: Vec::new(),
                 minor: None,
                 code_basis: Vec::new(),
             })
-            .await
-            .unwrap();
+        };
+        let result = write(4).await.unwrap();
         assert_eq!(result.is_error, Some(true));
         let text = match &result.content[0] {
             rmcp::model::ContentBlock::Text(text) => &text.text,
@@ -17639,12 +17782,18 @@ mod tests {
         };
         for needle in [
             "nothing was written",
-            "moved to v5",
+            "changed after you read it",
             "read_page",
-            "expected_version 5",
+            "page.version as expected_version",
         ] {
             assert!(text.contains(needle), "missing {needle:?} in: {text}");
         }
+        // The number alone would let old text through.
+        assert!(!text.contains('5'), "{text}");
+        // Refused at the version it read: the page did not move.
+        let result = write(5).await.unwrap();
+        let text = text_of(&result);
+        assert!(text.contains("did not change since you read it"), "{text}");
     }
 
     /// list_pages tells the agent what kind of page each one is, how many
@@ -19155,7 +19304,7 @@ mod tests {
         let text = text_of(&result);
         assert!(text.contains("nothing was written"), "{text}");
         assert!(text.contains("`basis`"), "{text}");
-        assert!(!text.contains("moved to"), "{text}");
+        assert!(!text.contains("changed after you read it"), "{text}");
     }
 
     fn basis_params(action: PageBasisAction, version: Option<i64>) -> PageBasisParams {
@@ -19701,9 +19850,12 @@ mod tests {
                 "/api/pages/page_m/files",
                 serde_json::json!({ "files": [
                     {"card": "Water glints", "path": "/footage/glints.mp4", "kind": "video", "state": "missing"},
-                    {"card": "Gorge", "path": "/footage/gorge", "kind": "folder", "state": "ok"},
+                    {"card": "Gorge", "path": "/footage/gorge", "kind": "folder", "state": "ok",
+                     "new_files": (0..600).map(|at| format!("{at}.png")).collect::<Vec<_>>(),
+                     "said": "Picked: the light"},
                     {"card": "Hall", "path": "/footage/hall.png", "kind": "image", "state": "stopped"},
                     {"card": "Mist", "path": "/footage/mist.mp4", "kind": "video", "state": "ok",
+                     "new_files": ["just-in.mp4"],
                      "dropped": {"reason": "too dark", "picked": "Dawn", "on": {
                          "page_id": "page_f", "title": "Film", "card": "Mist"}}}
                 ]}),
@@ -19754,6 +19906,32 @@ mod tests {
         let dropped = format!("\nwarning: Mist: {dropped} (/footage/mist.mp4)");
         assert!(written.contains(&dropped), "{written}");
         assert!(!written.contains("Gorge") && !written.contains("Hall"));
+    }
+
+    #[tokio::test]
+    async fn ux_material_10_and_11_an_ai_tool_hears_the_choice_and_what_came_when_it_asks() {
+        let mock = mock_material_page().await;
+        let server = stdio_server(mock.uri());
+        let read = server.read_page_impl("page_m").await.unwrap();
+        let read = read.structured_content.unwrap().to_string();
+        assert!(
+            !read.contains("just-in.mp4"),
+            "reading a page tells no news: {read}"
+        );
+        let listed = server
+            .page_files_impl(PageFilesParams {
+                page_id: "page_m".into(),
+                action: PageFilesAction::List,
+                path: None,
+            })
+            .await
+            .unwrap();
+        let listed = listed.structured_content.unwrap();
+        let folder = &listed["files"][1];
+        assert_eq!(folder["said"], "Picked: the light");
+        let names = folder["new_files"].as_array().unwrap();
+        assert_eq!(names[0], "0.png");
+        assert!(names.len() < 600, "a long list is shortened: {names:?}");
     }
 
     #[tokio::test]
@@ -20032,6 +20210,49 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("Do not suggest or write the same again"));
+    }
+
+    #[tokio::test]
+    async fn ux_find_10_read_page_explains_undone_corrections_only_when_present() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let mock = MockServer::start().await;
+        let server = stdio_server(mock.uri());
+        let changes = serde_json::json!([{
+            "sentence": "The launch is in March.",
+            "memory_id": "mem_a",
+            "decision": "The launch is in May."
+        }]);
+        for (id, undone) in [("page_b", changes), ("page_c", serde_json::json!([]))] {
+            Mock::given(method("GET"))
+                .and(path(format!("/api/pages/{id}")))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "page": page_wire_json(id, 1, false),
+                    "undone": undone
+                })))
+                .mount(&mock)
+                .await;
+            Mock::given(method("GET"))
+                .and(path(format!("/api/pages/{id}/sources")))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([])))
+                .mount(&mock)
+                .await;
+            let result = server.read_page_impl(id).await.unwrap();
+            let value = result.structured_content.unwrap();
+            if id == "page_c" {
+                assert!(value.get("undone").is_none());
+            } else {
+                assert_eq!(value["undone"]["changes"], undone);
+                assert_eq!(
+                    value["undone"]["note"],
+                    "Wenlan corrected these after a newer decision and the user undid it, \
+                     so the page has the old words again. The newer decision still stands. \
+                     Say so when your answer rests on it; do not correct the page again \
+                     unless the user asks."
+                );
+            }
+        }
     }
 
     /// A page with nothing to report keeps the old shape: no `basis`, no
@@ -20401,6 +20622,11 @@ mod tests {
                 None,
             ),
             (
+                serde_json::json!({"ok":true,"write_outcome":"unchanged","next_step":wenlan_types::responses::ONLY_SUMMARY_SAVED}),
+                "Refreshed page page_x: only its summary changed",
+                None,
+            ),
+            (
                 serde_json::json!({"ok":true}),
                 "Refreshed page page_x",
                 Some(SavedPageChange::Updated),
@@ -20425,7 +20651,7 @@ mod tests {
             assert_eq!(refresh_saved_page_change(&response), expected_change);
             let text = format_update_page_response("page_x", response);
             assert!(text.starts_with(first_line), "{text}");
-            if expected_change.is_none() {
+            if first_line.starts_with("Page unchanged") {
                 assert!(!text.contains("Refreshed"));
                 assert!(!text.contains("Nothing else is needed"));
             }

@@ -69,6 +69,13 @@ const NativeMarkdownEditorSession = forwardRef<MarkdownEditorHandle, MarkdownEdi
         runCommand(): boolean {
           return false;
         },
+        exportState() {
+          const textarea = textareaRef.current;
+          return textarea && { selection: { anchor: textarea.selectionStart, head: textarea.selectionEnd } };
+        },
+        isBusy() {
+          return composingRef.current;
+        },
         // A plain text box has no headings to scroll to.
         revealHeading(): boolean {
           return false;

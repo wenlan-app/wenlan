@@ -24,6 +24,8 @@ pub enum AccountCommand {
     Delete,
 }
 
+/// Whether Wenlan's account service is live, for who may not ask the daemon.
+pub(super) const OPEN: bool = false;
 /// Said while Wenlan's account service is not live (UX-SIGN-17).
 pub(super) const NOT_OPEN: &str =
     "Signing in to Wenlan is not open yet. It comes in a later version.";
@@ -38,10 +40,11 @@ pub async fn run(
 ) -> Result<()> {
     match command.unwrap_or(AccountCommand::Status) {
         AccountCommand::Status => {
-            if client.runs_for_an_ai_tool() {
+            if !client.is_the_persons_command() {
                 anyhow::bail!(
                     "only the person can see their account. `wenlan github` says how their library \
-                     stands"
+                     stands.{}",
+                    super::page_tools::opened_by_an_ai_tool()
                 );
             }
             let account = client.account().await?;

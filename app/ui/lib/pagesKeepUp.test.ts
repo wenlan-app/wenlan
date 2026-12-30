@@ -11,11 +11,12 @@ const page = (id: string, version = 1, status = "active") =>
   ({ id, version, status, last_modified: `${id}-${version}` }) as Page;
 
 async function open(pages: Page[], startDrafts: Page[] = []) {
-  const wenlan = { pages, archived: [] as Page[], reads: 0, looks: 0, openPageReads: 0, asked: 0, broken: false, drafts: startDrafts, during: () => {} };
+  const wenlan = { pages, archived: [] as Page[], reads: 0, looks: 0, openPageReads: 0, asked: 0, broken: false, awayFromRead: false, drafts: startDrafts, during: () => {} };
+  let away = false;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const list = new QueryObserver(client, {
     queryKey: SHELL_PAGES_QUERY_KEY,
-    queryFn: async () => { wenlan.reads += 1; if (wenlan.broken) throw new Error("busy"); const read = [...wenlan.pages]; wenlan.during(); return read; },
+    queryFn: async () => { wenlan.reads += 1; if (wenlan.awayFromRead) wenlan.broken = away = true; if (wenlan.broken) throw new Error("busy"); const read = [...wenlan.pages]; wenlan.during(); return read; },
   });
   const openPage = new QueryObserver(client, {
     queryKey: ["page", "soup"],
@@ -29,6 +30,7 @@ async function open(pages: Page[], startDrafts: Page[] = []) {
   const leave = [drafts.subscribe(() => {}), pagesList.subscribe(() => {}), list.subscribe(() => {}), openPage.subscribe(() => {})];
   const stop = pagesKeepUp(client, async (status) => {
     wenlan.looks += 1;
+    if (away && wenlan.broken) throw new Error("away");
     return (status === "active" ? wenlan.pages : wenlan.archived)[0];
   });
   await vi.advanceTimersByTimeAsync(0);
@@ -102,6 +104,19 @@ it("UX-SAVE-4 a list that could not be read is read again", async () => {
 
   wenlan.broken = false;
   await vi.advanceTimersByTimeAsync(15_000);
+  expect(shown()).toEqual(["stew", "soup"]);
+  end();
+});
+
+it("UX-SAVE-4 a list is read again when Wenlan was away for the read and the look after it", async () => {
+  const { wenlan, shown, end } = await open([page("soup")]);
+  wenlan.pages = [page("stew"), page("soup")];
+  wenlan.awayFromRead = true;
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(shown()).toEqual(["soup"]);
+
+  wenlan.awayFromRead = wenlan.broken = false;
+  await vi.advanceTimersByTimeAsync(20_000);
   expect(shown()).toEqual(["stew", "soup"]);
   end();
 });
@@ -184,6 +199,20 @@ it("UX-SAVE-4 several pages deleted while another arrives during the read all go
   await vi.advanceTimersByTimeAsync(30_000);
   expect(shown()).toEqual(["curry", "soup"]);
   expect(inPages()).toEqual(["curry", "soup"]);
+  const { reads } = wenlan;
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(wenlan.reads).toBe(reads);
+  end();
+});
+
+it("UX-SAVE-4 a page deleted right after the window opened goes too, with another deleted after it", async () => {
+  const { wenlan, shown, inPages, end } = await open([page("soup"), page("stew")]);
+  const now = new Date().toISOString();
+  wenlan.pages = [page("soup")];
+  wenlan.archived = [{ ...page("brief", 2, "archived"), last_modified: now }, page("stew", 2, "archived")];
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(shown()).toEqual(["soup"]);
+  expect(inPages()).toEqual(["soup"]);
   const { reads } = wenlan;
   await vi.advanceTimersByTimeAsync(60_000);
   expect(wenlan.reads).toBe(reads);

@@ -477,7 +477,9 @@ fn files_as_text(files: &[PageFile]) -> String {
     for file in files {
         let word = match file.state {
             PageFileState::Ok if file.not_checked == 0 => {
-                fine += usize::from(file.dropped.is_none());
+                let told =
+                    file.dropped.is_some() || file.said.is_some() || !file.new_files.is_empty();
+                fine += usize::from(!told);
                 continue;
             }
             PageFileState::Ok => "Partly checked",
@@ -502,7 +504,16 @@ fn files_as_text(files: &[PageFile]) -> String {
         }
     }
     for file in files {
-        if let Some(why) = file.dropped_text() {
+        if !file.new_files.is_empty() {
+            out.push_str(&format!(
+                "{}: new since it was last fine: {}\n",
+                file.card,
+                file.new_files.join(", ")
+            ));
+        }
+        // The page's own words, unless a card already said the same.
+        let said = file.said.clone().filter(|_| file.dropped.is_none());
+        if let Some(why) = file.dropped_text().or(said) {
             out.push_str(&format!("{}: {why}\n  {}\n", file.card, file.path));
         }
     }
@@ -514,10 +525,13 @@ fn files_as_text(files: &[PageFile]) -> String {
         (rest, false) => format!("{rest} others are fine.\n"),
     });
     for file in files.iter().filter(|file| !file.also_in.is_empty()) {
-        let pages: Vec<&str> = file
+        let pages: Vec<String> = file
             .also_in
             .iter()
-            .map(|page| page.title.as_str())
+            .map(|page| match &page.said {
+                Some(said) => format!("{} ({}: {said})", page.title, page.card),
+                None => page.title.clone(),
+            })
             .collect();
         out.push_str(&format!("{} is also in: {}\n", file.card, pages.join(", ")));
     }
@@ -549,6 +563,10 @@ fn not_checked_text(file: &PageFile) -> Option<String> {
 fn followed_as_text(file: &PageFile) -> String {
     if file.state == PageFileState::Ok {
         let mut out = "Done. Wenlan follows the file as it is now.".to_owned();
+        if !file.new_files.is_empty() {
+            out.push_str(" It now also holds: ");
+            out.push_str(&file.new_files.join(", "));
+        }
         if let Some(limit) = not_checked_text(file) {
             out.push_str(&format!("\n{limit}"));
         }
@@ -589,6 +607,14 @@ fn undo_code_in(text: &str) -> Option<String> {
     let line = text.lines().rev().find(|line| line.starts_with("Undo "))?;
     line.rsplit_once(" undo ")
         .and_then(|(_, code)| code.split_whitespace().next().map(str::to_owned))
+}
+
+/// The warning lines of a page tool's reply, which a receipt has no place for.
+pub(super) fn warnings_in(text: &str) -> String {
+    text.lines()
+        .filter(|line| line.starts_with("warning: "))
+        .map(|line| format!("{line}\n"))
+        .collect()
 }
 
 pub(super) fn page_receipt(
@@ -784,10 +810,10 @@ pub fn run_pages(
                     let found: FindPageFileResponse =
                         serde_json::from_value(super::tool::json_in(&text)?)?;
                     if found.found.is_empty() {
-                        "Not found near where it was. If you know where it is, put the new path in the card.".to_owned()
+                        "Not found near where it was. If you know where it is, replace the old path on the page.".to_owned()
                     } else {
                         format!(
-                            "Found here. Put the new path in the card:\n  {}",
+                            "Found here. Replace the old path on the page with:\n  {}",
                             found.found.join("\n  ")
                         )
                     }
@@ -1010,6 +1036,7 @@ pub fn run_pages(
                         Some(format!("version {version}"))
                     )
                 );
+                print!("{}", warnings_in(&text));
             } else {
                 show(format, quiet, &text)?;
             }
@@ -2015,6 +2042,16 @@ fn pending_as_text(answer: &Value) -> String {
 pub(crate) mod tests {
     use super::*;
 
+    #[test]
+    fn a_restore_receipt_keeps_the_warnings_of_the_reply() {
+        let reply = "Restored version 2 of page page_x\nwarning: The page's summary did not go back.\nUndo it";
+        assert_eq!(
+            warnings_in(reply),
+            "warning: The page's summary did not go back.\n"
+        );
+        assert_eq!(warnings_in("Restored version 2 of page page_x"), "");
+    }
+
     fn original(card: &str, path: &str, state: PageFileState) -> PageFile {
         PageFile {
             card: card.into(),
@@ -2022,8 +2059,10 @@ pub(crate) mod tests {
             kind: wenlan_types::page_files::PageFileKind::Video,
             state,
             changed_files: Vec::new(),
+            new_files: Vec::new(),
             also_in: Vec::new(),
             dropped: None,
+            said: None,
             not_checked: 0,
         }
     }
@@ -2057,11 +2096,12 @@ pub(crate) mod tests {
 
     #[test]
     fn page_files_name_the_other_pages_and_what_one_of_them_dropped() {
-        use wenlan_types::page_files::{PageFileDropped, PageFileUse};
+        use wenlan_types::page_files::{few_names, PageFileDropped, PageFileUse};
         let library = PageFileUse {
             page_id: "page_l".into(),
             title: "Material library".into(),
             card: "Hall, first try".into(),
+            said: Some("Dropped for Hall: the tail is cut off".into()),
         };
         let mut hall = original("Hall", "/f/hall.png", PageFileState::Ok);
         hall.also_in = vec![library.clone()];
@@ -2076,6 +2116,18 @@ pub(crate) mod tests {
             picked: None,
             on: None,
         });
+        let mut folder = original("Paintings", "/f/paintings/", PageFileState::Ok);
+        folder.new_files = vec!["4.png".into()];
+        assert!(followed_as_text(&folder).ends_with("It now also holds: 4.png"));
+        // The daemon's tool has already shortened the list.
+        let names: Vec<String> = (0..5010).map(|at| format!("{at}.png")).collect();
+        folder.new_files = few_names(&names);
+        let text = files_as_text(&[folder]);
+        assert!(
+            text.starts_with("Paintings: new since it was last fine: 0.png, "),
+            "{text}"
+        );
+        assert!(text.ends_with("99.png, and 4910 more\n"), "{text}");
         assert_eq!(
             files_as_text(&[first_try]),
             "First try: dropped\n  /f/old.png\n"
@@ -2083,7 +2135,7 @@ pub(crate) mod tests {
         assert_eq!(
             files_as_text(&[hall]),
             "Hall: dropped on \"Material library\" for \"Hall\": the tail is cut off\n  /f/hall.png\n\
-             Hall is also in: Material library\n"
+             Hall is also in: Material library (Hall, first try: Dropped for Hall: the tail is cut off)\n"
         );
     }
 
@@ -2101,6 +2153,21 @@ pub(crate) mod tests {
             "Partly checked: Frames\n  /f/frames\n  \
              This folder is very big: changes to 3214 of its files are not noticed.\n"
         );
+        // What came into it and what the page says of it are told too.
+        let mut grown = original("Frames", "/f/frames", PageFileState::Ok);
+        grown.not_checked = 2;
+        grown.new_files = vec!["b.png".into()];
+        grown.said = Some("Picked: calmer".into());
+        let fine = original("Hall", "/f/hall.png", PageFileState::Ok);
+        let text = files_as_text(&[grown, fine]);
+        for line in [
+            "changes to 2 of its files are not noticed.\n",
+            "Frames: new since it was last fine: b.png\n",
+            "Frames: Picked: calmer\n",
+            "1 other is fine.\n",
+        ] {
+            assert!(text.contains(line), "{text}");
+        }
     }
 
     #[test]

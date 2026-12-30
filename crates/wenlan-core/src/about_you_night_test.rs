@@ -46,12 +46,12 @@ fn ux_you_3_a_night_adds_only_what_the_person_typed_themself() {
     ];
     let facts = night.facts(
         r#"{"points": [], "about": [
-            {"fact": "Owns a bakery", "line": "L2"},
+            {"fact": "Owns a bakery", "kind": "other", "line": "L2"},
             {"fact": "No line"},
-            {"fact": "A guess", "line": "L9"},
-            {"fact": "From before", "line": "B0"},
-            {"fact": "Lives in Lisbon", "line": "L0", "replaces": "A0"},
-            {"fact": "Lives in Sintra", "line": "L0", "replaces": "A0"}
+            {"fact": "A guess", "kind": "other", "line": "L9"},
+            {"fact": "From before", "kind": "other", "line": "B0"},
+            {"fact": "Lives in Lisbon", "kind": "other", "line": "L0", "replaces": "A0"},
+            {"fact": "Lives in Sintra", "kind": "other", "line": "L0", "replaces": "A0"}
         ]}"#,
         &chats,
     );
@@ -61,6 +61,33 @@ fn ux_you_3_a_night_adds_only_what_the_person_typed_themself() {
     assert_eq!(page.page().lines, ["Lives in Lisbon"]);
     // Told once, by the next AI tool the person talks to.
     assert_eq!(page.page().untold.len(), 1);
+}
+
+/// The model is told to leave these out; this holds when it does not.
+#[test]
+fn ux_you_3_a_private_or_unlabeled_fact_stays_off_the_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut page = store(dir.path());
+    let night = NightPage::of(&page, vec!["My daughter has asthma".into()]);
+    let chats = [conv(
+        &["I have asthma", "I am a nurse", "I earn 40k"],
+        false,
+    )];
+    assert!(night
+        .question("English", &chats)
+        .contains("private facts are thrown away"));
+    let facts = night.facts(
+        r#"{"about": [
+            {"fact": "Has asthma", "kind": "private", "line": "L0"},
+            {"fact": "Has a daughter with asthma", "kind": "private", "line": "B0"},
+            {"fact": "Works as a nurse", "kind": "work", "line": "L1"},
+            {"fact": "Earns 40k", "line": "L2"},
+            {"fact": "Earns 40k a year", "kind": "money", "line": "L2"}
+        ]}"#,
+        &chats,
+    );
+    keep(&mut page, facts);
+    assert_eq!(page.page().lines, ["Works as a nurse"]);
 }
 
 #[test]
@@ -76,7 +103,7 @@ fn ux_you_3_a_line_taken_off_is_shown_as_never_again_and_refused() {
     assert!(asked.contains("never write these again, in any words:\n- Lives in Porto"));
     let chats = [conv(&["I live in Porto", "I am new to code"], false)];
     let facts = night.facts(
-        r#"{"about": [{"fact": "Lives in Porto", "line": "L0"}, {"fact": "New to code", "line": "L1"}]}"#,
+        r#"{"about": [{"fact": "Lives in Porto", "kind": "other", "line": "L0"}, {"fact": "New to code", "kind": "other", "line": "L1"}]}"#,
         &chats,
     );
     keep(&mut page, facts);
@@ -92,7 +119,7 @@ fn ux_you_3_an_empty_page_starts_from_what_the_person_said_before() {
         .question("English", &[])
         .contains("B0: I run a ceramics studio"));
     let facts = night.facts(
-        r#"{"about": [{"fact": "Runs a ceramics studio", "line": "B0"}]}"#,
+        r#"{"about": [{"fact": "Runs a ceramics studio", "kind": "other", "line": "B0"}]}"#,
         &[],
     );
     keep(&mut page, facts);
@@ -107,7 +134,7 @@ fn ux_you_3_an_older_chat_does_not_replace_a_newer_line() {
     let mut page = Store::open_in(dir.path(), 11, "2027-01-10".parse().unwrap()).unwrap();
     page.save("- Lives in Lisbon", "").unwrap();
     let night = NightPage::of(&page, Vec::new());
-    let answer = r#"{"about": [{"fact": "Lives in Porto", "line": "L0", "replaces": "A0"}]}"#;
+    let answer = r#"{"about": [{"fact": "Lives in Porto", "kind": "other", "line": "L0", "replaces": "A0"}]}"#;
     assert!(night
         .facts(answer, &[conv(&["I live in Porto"], false)])
         .is_empty());
@@ -129,7 +156,7 @@ fn ux_you_3_what_was_true_before_can_be_true_again() {
     let asked = night.question("English", std::slice::from_ref(&back));
     assert!(asked.contains("in any words:\n(none)"), "{asked}");
     assert!(asked.contains("- Lives in Porto (until 1970-01-01)"));
-    let answer = r#"{"about": [{"fact": "Lives in Porto", "line": "L0", "replaces": "A0"}]}"#;
+    let answer = r#"{"about": [{"fact": "Lives in Porto", "kind": "other", "line": "L0", "replaces": "A0"}]}"#;
     // Said before the move: it does not undo it.
     let mut old = back.clone();
     old.first_at = 0;

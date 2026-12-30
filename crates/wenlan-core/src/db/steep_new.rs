@@ -35,6 +35,9 @@ const ORGANIZING: &str = "p.status = 'active' AND COALESCE(p.kind, 'concept') <>
 fn unpaged_where(legacy_param: &str) -> String {
     let live = super::not_self_archived("m");
     let not_superseded = super::distillation_not_superseded("m");
+    // A decision keeps the one it replaced, muted. A new page written from the
+    // old one would say what is no longer true.
+    let replaced = super::superseder_archives(&ReadScope::Global, "m");
     let reviewed = super::distillation_row_is_reviewed("m");
     let organizing = ORGANIZING;
     format!(
@@ -42,6 +45,7 @@ fn unpaged_where(legacy_param: &str) -> String {
            AND (m.pinned = 0 OR m.pinned IS NULL) \
            AND {live} \
            AND {not_superseded} \
+           AND NOT {replaced} \
            AND {reviewed} \
            AND m.source_id NOT IN (SELECT value FROM json_each({legacy_param})) \
            AND m.source_id NOT LIKE 'merged_%' \

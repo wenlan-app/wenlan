@@ -9,10 +9,10 @@ whole library in a private repository of its own. Google and iCloud follow the
 same shape later.
 
 **Not open yet.** Nobody new is offered any of this before Wenlan's account
-service is live ([UX-SIGN-17](../ux/spec.md#signing-in-to-sync)), and rules and
-skills do not come along with a library in a cloud folder yet. To try it on
-one computer, start Wenlan with `WENLAN_ACCOUNT_URL` set to an address on that
-computer.
+service is live ([UX-SIGN-17](../ux/spec.md#signing-in-to-sync)), and rules,
+skills and the sidebar's order do not come along with a library in a cloud
+folder yet. To try it on one computer, start Wenlan with `WENLAN_ACCOUNT_URL`
+set to an address on that computer.
 
 ## What must be true
 
@@ -72,7 +72,10 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
 | 30 | Alex saves a skill for all tools on the laptop | The desktop's AI tools have it too, with Undo; one that can run something asks on the desktop first | test `ux_sign_13_a_skill_from_another_computer_goes_on_when_plain_and_asks_when_it_can_run_something` |
 | 31 | Alex signs out, and later signs in again as alex | The library comes back by itself, in the same repository as before | test `ux_sign_9_the_library_comes_back_when_the_same_person_signs_in_again` |
 | 32 | Someone else signs in, or Alex had pressed Stop | The library stays off GitHub until the person connects it | test `ux_sign_9_the_library_comes_back_when_the_same_person_signs_in_again` |
+| 33 | The power goes out while the library is being saved | Syncing goes on by itself afterwards, and nothing damaged is sent to GitHub | test `ux_sign_9_a_damaged_file_is_not_sent_and_the_page_still_syncs` |
+| 34 | Alex puts a picture in a page on the laptop | The page shows it on the desktop too | test `ux_sign_9_a_page_brings_its_pictures` |
 | 36 | Alex opens Wenlan before accounts work | The bottom row is Settings, Settings has Sync, and nothing asks Alex to sign in | test `ux_sign_17_settings_has_sync_and_no_sign_in_before_accounts_work` |
+| 38 | Alex drags Recipes above Work on the laptop | The desktop's sidebar shows the same order | test `ux_sign_16_an_order_made_on_one_computer_shows_on_the_other` |
 
 ## Where it falls short today
 
@@ -88,8 +91,25 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
 - An edit takes 2 to 5 minutes to reach the other computer. Wenlan first waits
   until the page has been left alone for 2 minutes.
 - With the library, pages, memories, rules and skills come along, but not those of
+  a Space or page you share on its own, nor a linked notes folder's. Settings,
+  stars and page looks stay on each computer, and so do the files you imported.
+- The order of the sidebar comes along whole: when two computers both moved
+  something, only the newest move stays. The order inside a folder that only one
+  of them had arranged stays too, and so does the place of a new Space or
+  folder. An order from before this comes along with the next move on that
+  computer; a move on another one before that replaces it. It carries the names of your Spaces and
+  folders, also the ones you share on their own, a team's, and those of a linked
+  notes folder.
+- Folders are each computer's own: renaming or deleting one here changes nothing
+  on the other computer. A new Space or folder with a deleted one's name takes
+  the place that one had, also under More.
+- The computers' clocks decide which move is the newest.
   a Space or page you share on its own, nor a linked notes folder's. Settings
   stay on each computer, and so do the files you imported.
+- A picture or video placed in a page comes along up to 20 MB each and 200 MB
+  in all. The rest stay on their computer, as do files put in the folder by
+  hand and `![[name]]`, and Wenlan does not say so yet. A picture stays on
+  GitHub after its page is deleted.
 - A skill stays on its computer when it is only for some tools, was installed
   from elsewhere, holds a file that is not text, looks like it holds a key, or
   holds something an AI tool's save could not hold, such as an invisible

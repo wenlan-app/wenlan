@@ -1234,6 +1234,8 @@ crates/wenlan-core/src/steep_new_automatic_test.rs|crate::steep_new::automatic::
 crates/wenlan-core/src/steep_new_automatic_test.rs|crate::steep_new::automatic::steep_new_automatic_test::question_row|test_primary_session|1
 crates/wenlan-core/src/steep_new_automatic_test.rs|crate::steep_new::automatic::steep_new_automatic_test::row|TestDbSession::execute|1
 crates/wenlan-core/src/steep_new_automatic_test.rs|crate::steep_new::automatic::steep_new_automatic_test::row|test_primary_session|1
+crates/wenlan-core/src/steep_new_test.rs|crate::steep_new::steep_new_test::a_decision_another_replaced_is_no_new_material|TestDbSession::execute|1
+crates/wenlan-core/src/steep_new_test.rs|crate::steep_new::steep_new_test::a_decision_another_replaced_is_no_new_material|test_primary_session|1
 crates/wenlan-core/src/steep_new_test.rs|crate::steep_new::steep_new_test::a_source_edited_after_the_claim_refuses_the_commit|TestDbSession::execute|1
 crates/wenlan-core/src/steep_new_test.rs|crate::steep_new::steep_new_test::a_source_edited_after_the_claim_refuses_the_commit|test_primary_session|1
 crates/wenlan-core/src/steep_new_test.rs|crate::steep_new::steep_new_test::row_at|TestDbSession::execute|1

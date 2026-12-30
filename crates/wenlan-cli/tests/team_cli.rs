@@ -18,6 +18,7 @@ fn cli() -> Command {
         .env_remove("WENLAN_AGENT_NAME")
         .env_remove("WENLAN_SESSION")
         .env_remove("CODEX_THREAD_ID");
+    common::outside_ai_tools(&mut command);
     command
 }
 
@@ -1952,4 +1953,41 @@ fn a_handoff_file_session_does_not_stand_in_for_the_caller() {
     let (output, lines) = handoff("codex:sess-1");
     assert!(output.status.success(), "{output:?}");
     assert_eq!(lines, ["GET /api/health", "POST /api/handoff"]);
+}
+
+/// UX-SKILL-SHARE-4: an offer from a shell an AI tool runs, though it gave no
+/// name, does not carry the person's key. The stub takes only that key.
+#[test]
+fn ux_skill_share_4_an_offer_from_an_ai_tools_shell_is_the_ai_tools() {
+    let data_root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        wenlan_types::person_key::path_in(data_root.path()),
+        "ab".repeat(32),
+    )
+    .unwrap();
+    let health =
+        json!({"status":"ok","db_initialized":true,"version":"test","data_root":data_root.path()});
+    let sent = json!({"team":"Acme","url":SERVER,"by_ai_tool":false,
+        "outcome":"sent","id":"offer-1","name":"ship","space":"everyone"});
+    for (tool, as_the_person) in [("", true), ("1", false)] {
+        let (host, requests) = common::spawn_stub(vec![
+            ("GET /api/health", health.to_string()),
+            (
+                "POST /api/team/skills/offer",
+                format!("AUTH403 x-wenlan-caller person {sent}"),
+            ),
+        ]);
+        let output = cli()
+            .env("WENLAN_HOST", &host)
+            .env("WENLAN_DATA_DIR", data_root.path())
+            .env("CLAUDECODE", tool)
+            .args(["team", "skills", "offer", "ship"])
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert_eq!(output.status.success(), as_the_person, "{said}");
+        assert!(served(&requests)
+            .iter()
+            .any(|(line, _)| line == "POST /api/team/skills/offer"));
+    }
 }

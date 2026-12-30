@@ -505,6 +505,13 @@ pub async fn handle_get_page(
                     .await,
                 update_waiting: wenlan_core::sentences::update_waiting_if_read(&db, &id).await,
                 turned_down: wenlan_core::sentences::turned_down_if_read(&db, &id).await,
+                undone: if full {
+                    wenlan_core::contradiction_fix::undone_changes(&db, &page)
+                        .await
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                },
                 body,
                 // The full list is the top-level `basis`; the entry's own
                 // non-ok list is for inventories.
@@ -3834,11 +3841,13 @@ async fn handle_refresh_page_inner(
     } else if result.outcome == WriteOutcome::Unchanged {
         if req.content != saved.content {
             "The page was left unchanged because the person's text was preserved. Read the page before proposing another change; no revision card was created."
+        } else if saved.summary != existing.summary {
+            wenlan_types::responses::ONLY_SUMMARY_SAVED
         } else {
             "The page already matches this content; no change was written."
         }
     } else if link_targets.is_empty() {
-        "Nothing else is needed for this page."
+        NOTHING_ELSE_NEEDED
     } else {
         "If any link_targets fit, add them as [[links]] in this page's next write."
     };
@@ -3974,6 +3983,7 @@ pub async fn handle_restore_page_version(
         crate::agent_presence::calling_tool(&headers, None).as_deref(),
     )
     .await?;
+    let newer_facts = facts_newer_than(&db, &earlier.source_memory_ids, &scope).await;
     let refresh = wenlan_types::requests::RefreshPageRequest {
         organize_space: None,
         organize_run_id: None,
@@ -3987,7 +3997,7 @@ pub async fn handle_restore_page_version(
         minor: None,
         person_asked,
     };
-    let (outcome, write) = handle_refresh_page_inner(
+    let (outcome, mut write) = handle_refresh_page_inner(
         State(state),
         Path(id.clone()),
         header_space.as_deref(),
@@ -4007,10 +4017,70 @@ pub async fn handle_restore_page_version(
             tracing::warn!("[session] failed to stamp page {id} with {session}: {error}");
         }
     }
+    // A version keeps the text and sources, not the summary, so the one from
+    // the undone rewrite stays and may say what the text no longer does.
+    let summary = page.summary.as_deref().unwrap_or_default();
+    let summary = summary.split_whitespace().collect::<Vec<_>>().join(" ");
+    if outcome == wenlan_core::post_write::WriteOutcome::Wrote && !summary.is_empty() {
+        write.warnings.push(format!(
+            "The page's summary did not go back with the text; it still says \"{summary}\". If \
+             that no longer fits, write the page again with this text and a summary that does."
+        ));
+    }
+    if outcome == wenlan_core::post_write::WriteOutcome::Wrote && !newer_facts.is_empty() {
+        write.warnings.push(format!(
+            "Newer saved facts replaced some that this version was written from, so it may state \
+             what is no longer true. What is saved now: {}.",
+            newer_facts.join("; ")
+        ));
+        let compare = "Compare the page with the newer facts in the warning. If a sentence says \
+                       otherwise, tell the person and ask which is right.";
+        write.next_step = if write.next_step == NOTHING_ELSE_NEEDED {
+            compare.into()
+        } else {
+            format!("{compare} {}", write.next_step)
+        };
+    }
     Ok(Json(wenlan_types::responses::RestorePageVersionResponse {
         restored_from: req.version,
         write,
     }))
+}
+
+/// The next step of a page write that leaves nothing to do.
+const NOTHING_ELSE_NEEDED: &str = "Nothing else is needed for this page.";
+
+/// The saved facts that replaced one the earlier version stood on, each as its
+/// id and its first words: putting that version back brings the replaced words
+/// back with it, and nothing marks the page as outdated. Only advice, so an
+/// error leaves it out instead of refusing the restore.
+async fn facts_newer_than(
+    db: &wenlan_core::db::MemoryDB,
+    earlier_sources: &[String],
+    scope: &wenlan_core::read_scope::ReadScope,
+) -> Vec<String> {
+    let newer = db
+        .facts_that_replaced(earlier_sources, scope)
+        .await
+        .unwrap_or_else(|error| {
+            tracing::warn!("[pages] could not look up newer facts for a restore: {error}");
+            Vec::new()
+        });
+    newer
+        .into_iter()
+        .map(|fact| {
+            let words = fact
+                .content
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            let mut short: String = words.chars().take(200).collect();
+            if short.len() < words.len() {
+                short.push('…');
+            }
+            format!("{} (\"{short}\")", fact.source_id)
+        })
+        .collect()
 }
 
 fn restore_version_error(
