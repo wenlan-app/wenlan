@@ -503,7 +503,20 @@ says otherwise, build to these.
   After Undo the line says what came back, or why it could not. Later the skill's tile says it,
   with Undo while it is kept. Tests in `SkillUpdatedLine.test.tsx`.
 - **UX-ASK-6** `planned` Everything else that is settled just updates, told in one line
-  with a count and Undo.
+  with a count and Undo. Built for pages on the one card of UX-CHAT-30: what
+  another chat, another AI tool or Wenlan itself changed is one line under the chat's own
+  changes ("Meanwhile: 3 pages updated, 1 added"), with Show for each page and an Undo that
+  leaves the chat's own changes. The person's own edits, a change already undone and one
+  they said yes to are not on it. A page the person also wrote on in between, or changed
+  more often than Wenlan keeps versions of, is on it without Undo. Past 100 pages, or when
+  reading them takes too long, the line ends in "and more", and the rest is not
+  listed later. A page an AI tool archived is on it too, without
+  what it changed there just before; one Wenlan archived by itself, or with no
+  name recorded, is not.
+  Not yet on it: memories, rules, skills, About you (told in its own line, UX-YOU-2).
+  Checked by `ux_ask_6_several_updates_of_a_page_are_one_change_with_one_undo`,
+  `ux_ask_6_a_page_an_ai_tool_archived_is_told_with_its_undo` and
+  `ux_ask_6 what changed outside the chat is one line, with a list and an Undo of its own`.
 - **UX-ASK-7** `planned` "The person said it" means Wenlan finds the line in a message
   they typed: pasted text, a file, or an AI's report of what they said does not count.
   "Settled" means the person said it, or the source the sentence was written from says
@@ -517,7 +530,15 @@ says otherwise, build to these.
   then today's rules hold.
 - **UX-ASK-9** `planned` A change made while the person is away is shown in their next
   chat. Proposed by the agents, not yet confirmed by Qi-Xuan: it also stays in Activity,
-  with Undo where UX-CLI-19 allows it.
+  with Undo where UX-CLI-19 allows it. Built for pages: Wenlan remembers what a card
+  was given, so a change is told by whichever chat shows a card first and not again; nothing
+  is told on the first day, and a chat held to one Space ticks off only what it showed. Two
+  chats that draw a card at the same moment, a card Wenlan got no clear answer for, or a chat
+  whose own card comes after another chat told its change may tell it twice. A chat stopped
+  before its card appears loses the line; the change stays in the page's history.
+  Checked by `ux_ask_9_a_change_is_told_until_a_card_showed_it` and
+  `ux_ask_9_a_refused_write_does_not_hide_what_another_tool_changed`. Not yet: a chat that
+  changes nothing itself shows no card, so it does not tell.
 
 What waits today for safety still waits, such as hidden characters, text that looks
 like a key, a change that would replace newer lines, a tool's file under review, and a
@@ -774,6 +795,22 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `ux_hand_14_with_no_brief_the_space_or_the_space_names_come`,
   `ux_hand_14_the_owners_web_app_gets_the_built_in_skill_too` and
   `ux_hand_14_every_skill_is_named_within_the_budget`.
+- **UX-HAND-15** `shipped` One short new fact goes into the page it belongs to:
+  the person's AI tool reads the page and may add the fact to it, by that page's
+  exact title and in the fact's own Space, but never makes a page of it alone.
+  When an AI tool has seen the short facts that wait and left them, they start no
+  other run until a new or changed fact or page comes, so nobody pays each night
+  for the same answer; asked for, the list still shows them. Automatic Steep
+  leaves such a fact to the AI tool. Proposed by the agents, not yet confirmed
+  by Qi-Xuan. Tests
+  `ux_hand_15_one_short_item_joins_its_page_but_makes_none` and
+  `ux_hand_15_short_items_a_run_left_start_no_run_until_something_is_new`.
+- **UX-HAND-16** `shipped` Pages and facts that wait for Steep are the AI tool's
+  work: it brings them up to date and names the pages in one line, or leaves
+  them for a later run and says so only when asked. It never tells the person to
+  run Steep, except in the first steps of a new library. Proposed by the agents,
+  not yet confirmed by Qi-Xuan. Test
+  `ux_hand_16_what_waits_for_steep_is_never_handed_to_the_person`.
 
 ## Home
 
@@ -6321,6 +6358,18 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
   whose tools ask for them (2026-12-29). Tests `ux_cloud_8_no_web_tool_asks_for_the_persons_exact_words` and
   `ux_cloud_8_a_web_app_adds_a_fact_without_the_persons_words`.
   原文：「Yes, stop sending them」（2026-12-29，回答：Stop web AI apps from sending your exact words to Wenlan when they save?）
+
+- **UX-CLOUD-9** `shipped` Saving and deleting from an AI app on the web looks
+  safe, because it is described plainly. Wenlan tells the app in calm words what a
+  save is for, so ChatGPT has less cause to warn about a "Suspicious Instruction".
+  When the person asks to delete a memory, the app is told to show its text first,
+  because the app's own permission box shows only an ID; it asks only when several
+  could be meant. A connection to one Space is told to save only what it is asked
+  to.
+  Test `ux_cloud_9_web_saves_and_deletes_are_described_plainly` (what the app is
+  told; what ChatGPT then shows is checked by hand).
+  Proposed by the agents after the ChatGPT test chats of 2026-12-29, where one of
+  two saves showed the warning; not yet confirmed by Qi-Xuan.
 
 - **UX-CLOUD-5** `planned` Setting up a web tool is easy to find and easy to do,
   and then it just works, with nothing to look after: for example by adding Wenlan

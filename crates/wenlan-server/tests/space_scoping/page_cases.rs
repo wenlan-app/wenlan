@@ -78,6 +78,13 @@ pub async fn unknown_selectors_are_rejected() {
         ),
         (
             HttpMethod::GET,
+            "/api/changes/untold".to_string(),
+            None,
+            "/api/changes/untold",
+            Method::Get,
+        ),
+        (
+            HttpMethod::GET,
             "/api/pages?space=missing-space".to_string(),
             None,
             "/api/pages",

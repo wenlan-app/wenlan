@@ -3572,6 +3572,9 @@ pub struct RenameKnowledgeFolderResponse {
 pub struct DeleteKnowledgeFolderResponse {
     pub path: String,
     pub archived_pages: usize,
+    /// Each page this archived, and the version that left it at.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub archived: Vec<(String, i64)>,
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub struct MovePageResponse {
