@@ -18,6 +18,7 @@ fn cli() -> Command {
         .env_remove("WENLAN_AGENT_NAME")
         .env_remove("WENLAN_SESSION")
         .env_remove("CODEX_THREAD_ID");
+    common::outside_ai_tools(&mut command);
     command
 }
 

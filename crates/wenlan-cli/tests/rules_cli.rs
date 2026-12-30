@@ -2575,6 +2575,7 @@ fn ux_cli_8_setup_shares_without_asking_unless_there_are_hooks() {
     for (hooks, ai_tool) in [
         (vec![], ""),
         (vec!["Stop: say done"], ""),
+        (vec![], "1"),
         (vec!["Stop: say done"], "1"),
     ] {
         let state = tempfile::tempdir().unwrap();
@@ -2598,7 +2599,7 @@ fn ux_cli_8_setup_shares_without_asking_unless_there_are_hooks() {
             .iter()
             .any(|route| route == "POST /api/rules/setup/share");
         assert_eq!(asked, !hooks.is_empty() && ai_tool.is_empty(), "{text}");
-        assert_eq!(shared, hooks.is_empty(), "{text}");
+        assert_eq!(shared, hooks.is_empty() && ai_tool.is_empty(), "{text}");
         assert_eq!(
             text.contains("Codex has 1 of your commands."),
             shared,

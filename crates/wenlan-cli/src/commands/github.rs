@@ -145,7 +145,7 @@ fn is_open(sign_in: Option<&GithubSignInStatus>, account: AccountState) -> bool 
 
 async fn status(client: &WenlanClient, format: ResolvedFormat, quiet: bool) -> Result<()> {
     let account = client.account().await.map(|account| account.state);
-    let (sign_in, account) = if client.runs_for_an_ai_tool() {
+    let (sign_in, account) = if !client.is_the_persons_command() {
         (None, account.unwrap_or(AccountState::Off))
     } else {
         (

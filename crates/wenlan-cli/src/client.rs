@@ -11,6 +11,8 @@
 
 use anyhow::{Context, Result};
 use reqwest::header::{HeaderMap, HeaderValue};
+
+use crate::commands::page_tools::{in_an_ai_tools_shell, opened_by_an_ai_tool};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use wenlan_types::sidebar_order::SidebarOrder;
 use wenlan_types::{
@@ -2518,6 +2520,13 @@ impl WenlanClient {
         self.names_an_agent() || self.session().is_some()
     }
 
+    /// Whether the person may be the one who runs this: no AI tool named
+    /// itself, no AI chat is attached, and no AI tool's shell runs it.
+    pub fn is_the_persons_command(&self) -> bool {
+        // An AI tool may run the unit tests, which call this in their process.
+        !self.runs_for_an_ai_tool() && (cfg!(test) || !in_an_ai_tools_shell())
+    }
+
     /// GET `path` with query parameters, each value encoded.
     async fn get_json_with_query<R: DeserializeOwned>(
         &self,
@@ -2789,8 +2798,9 @@ impl WenlanClient {
     /// Refuses joining a team for an AI tool, before anything is asked.
     pub(crate) fn joining_person(&self) -> Result<()> {
         anyhow::ensure!(
-            !self.names_an_agent() && self.session().is_none(),
-            ONLY_YOU_JOIN_A_TEAM
+            self.is_the_persons_command(),
+            "{ONLY_YOU_JOIN_A_TEAM}{}",
+            opened_by_an_ai_tool()
         );
         Ok(())
     }
@@ -2807,8 +2817,9 @@ impl WenlanClient {
         body: Option<serde_json::Value>,
     ) -> Result<T> {
         anyhow::ensure!(
-            !self.names_an_agent() && self.session().is_none(),
-            ONLY_YOU_MANAGE_THE_TEAM
+            self.is_the_persons_command(),
+            "{ONLY_YOU_MANAGE_THE_TEAM}{}",
+            opened_by_an_ai_tool()
         );
         let key = self.person_key().await;
         // A client of its own: of the default headers only the session rides

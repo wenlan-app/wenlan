@@ -13,6 +13,7 @@ use wenlan_types::team::{
 };
 
 use crate::client::WenlanClient;
+use crate::commands::page_tools::opened_by_an_ai_tool;
 use crate::output::ResolvedFormat;
 use wenlan_types::team_library::{TeamLibraryReach, TeamTerminalAction};
 
@@ -259,8 +260,10 @@ pub async fn run(
             | TeamCmd::NewKey { .. }
     ) {
         anyhow::ensure!(
-            !client.names_an_agent() && client.session().is_none(),
-            crate::client::ONLY_YOU_MANAGE_THE_TEAM
+            client.is_the_persons_command(),
+            "{}{}",
+            crate::client::ONLY_YOU_MANAGE_THE_TEAM,
+            opened_by_an_ai_tool()
         );
     }
     match cmd {
@@ -532,8 +535,9 @@ async fn role(
 ) -> Result<()> {
     use std::io::{self, IsTerminal};
     anyhow::ensure!(
-        !client.names_an_agent() && client.session().is_none(),
-        ONLY_YOU_MAKE_ADMINS
+        client.is_the_persons_command(),
+        "{ONLY_YOU_MAKE_ADMINS}{}",
+        opened_by_an_ai_tool()
     );
     anyhow::ensure!(
         io::stdin().is_terminal() && io::stdout().is_terminal(),

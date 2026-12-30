@@ -184,8 +184,11 @@ impl WikiCommand {
             "Run this command in your own terminal and type yes when asked."
         );
         ensure!(
-            !matches!(self, Self::RulesReview { .. }) || !in_an_ai_tools_shell(),
-            "Only you can review a repository rule proposal. Run this in your own terminal.{}",
+            !matches!(
+                self,
+                Self::RulesReview { .. } | Self::SharedRulesReview { .. } | Self::RulesTeam { .. }
+            ) || !in_an_ai_tools_shell(),
+            "Only you can review or turn on rules for a repository or a team. Run this in your own terminal.{}",
             opened_by_an_ai_tool()
         );
         Ok(())

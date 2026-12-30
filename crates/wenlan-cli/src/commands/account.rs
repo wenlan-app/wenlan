@@ -38,7 +38,7 @@ pub async fn run(
 ) -> Result<()> {
     match command.unwrap_or(AccountCommand::Status) {
         AccountCommand::Status => {
-            if client.runs_for_an_ai_tool() {
+            if !client.is_the_persons_command() {
                 anyhow::bail!(
                     "only the person can see their account. `wenlan github` says how their library \
                      stands"
