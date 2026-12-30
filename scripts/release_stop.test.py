@@ -84,8 +84,15 @@ class ReleaseStop(unittest.TestCase):
                 base = self.commit(script)
                 head = self.commit("version.txt")
                 env = dict(os.environ, BASE=base, HEAD=head, RUNNER_TEMP=os.getcwd(), GITHUB_STEP_SUMMARY="summary")
-                got = subprocess.run(["bash", "-e", "-c", step], env=env, capture_output=True)
-                self.assertEqual(got.returncode, code, (name, got.stderr))
+                # A version that is published already is main catching up, not a release.
+                os.makedirs("bin", exist_ok=True)
+                for published, expected in ((False, code), (True, 0)):
+                    with open("bin/gh", "w") as f:
+                        f.write("#!/bin/sh\nexit %d\n" % (not published))
+                    os.chmod("bin/gh", 0o755)
+                    env["PATH"] = os.path.abspath("bin") + os.pathsep + os.environ["PATH"]
+                    got = subprocess.run(["bash", "-e", "-c", step], env=env, capture_output=True)
+                    self.assertEqual(got.returncode, expected, (name, published, got.stderr))
 
     def test_the_newest_mark_decides_and_an_older_versions_does_not_count(self):
         self.marks[self.code] = [mark("success", GOOD), mark("failure", BAD, "2026-01-02T00:00:00Z")]
