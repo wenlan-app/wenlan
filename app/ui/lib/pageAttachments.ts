@@ -189,6 +189,8 @@ export const MEDIA_EMBED = /!\[\[([^\]\n]+)\]\]/g;
 
 const embedPaths = new Map<string, string | null>();
 const embedLookups = new Set<string>();
+let embedAnswers = 0;
+const embedKey = (embed: MediaEmbed, pageId?: string | null) => `${pageId ?? ""}\u0000${embed.name}`;
 
 /**
  * The webview URL for an embed on page `pageId`. The daemon finds the file
@@ -198,7 +200,7 @@ const embedLookups = new Set<string>();
  * when an answer arrives.
  */
 export function mediaEmbedUrl(embed: MediaEmbed, pageId?: string | null): string | null {
-  const key = `${pageId ?? ""}\u0000${embed.name}`;
+  const key = embedKey(embed, pageId);
   const resolved = embedPaths.get(key);
   if (resolved) return convertFileSrc(resolved);
   if (resolved === undefined && !embedLookups.has(key)) {
@@ -208,11 +210,27 @@ export function mediaEmbedUrl(embed: MediaEmbed, pageId?: string | null): string
       .catch(() => { embedPaths.set(key, null); })
       .finally(() => {
         embedLookups.delete(key);
-        if (embedPaths.get(key)) listeners.forEach((listener) => listener());
+        embedAnswers += 1;
+        listeners.forEach((listener) => listener());
       });
   }
   if (embed.name.includes("/")) return null;
   return attachmentUrl(`${ATTACHMENTS_PREFIX}${encodeURIComponent(embed.name)}`);
+}
+
+/** The daemon looked for this embed and it is in no folder. */
+export function mediaEmbedIsMissing(embed: MediaEmbed, pageId?: string | null): boolean {
+  return embedPaths.get(embedKey(embed, pageId)) === null;
+}
+
+/** Embeds that were not found are looked for again: call it where a page opens. */
+export function lookAgainForMissingEmbeds(): void {
+  for (const [key, path] of embedPaths) if (path === null) embedPaths.delete(key);
+}
+
+/** Re-renders when the daemon answers where an embed is. */
+export function useEmbedAnswers(): void {
+  useSyncExternalStore(subscribe, () => embedAnswers, () => embedAnswers);
 }
 
 /** For tests: forget resolved embeds. */

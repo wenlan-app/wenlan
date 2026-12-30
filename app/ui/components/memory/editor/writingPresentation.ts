@@ -33,6 +33,8 @@ import {
   attachmentName,
   attachmentUrl,
   MEDIA_EMBED,
+  lookAgainForMissingEmbeds,
+  mediaEmbedIsMissing,
   mediaEmbedUrl,
   parseMediaEmbed,
   primeAttachmentsDir,
@@ -410,6 +412,7 @@ class WritingPresentationValue {
   private readonly stopAttachmentWatch: () => void;
 
   constructor(view: EditorView) {
+    lookAgainForMissingEmbeds();
     ({ decorations: this.decorations, atomic: this.atomic } = buildWritingRanges(view));
     // Page images from `_attachments/` show once the folder is known.
     this.stopAttachmentWatch = subscribeAttachmentsDir(() => {
@@ -1137,10 +1140,11 @@ function buildWritingRanges(view: EditorView): WritingRanges {
       const to = from + match[0].length;
       if (from <= frontmatterEnd || insideCode(tree.resolveInner(from, 1))) continue;
       const embed = parseMediaEmbed(match[1]);
-      const source = embed && mediaEmbedUrl(embed, state.facet(writingPageId));
-      if (!embed || !source) continue;
+      if (!embed) continue;
+      const source = mediaEmbedUrl(embed, state.facet(writingPageId));
+      if (!source && !mediaEmbedIsMissing(embed, state.facet(writingPageId))) continue;
       const alt = embed.kind === "audio" ? soundName(embed.alt, embed.name) : embed.alt;
-      if (unshownSources.get(view)?.has(source)) {
+      if (!source || unshownSources.get(view)?.has(source)) {
         if (!mediaIsRevealed(state, from, to, contentFocused)) {
           addConcealment(from, to, new UnshownFileWidget(soundName(embed.alt, embed.name)));
         }

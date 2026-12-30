@@ -15,7 +15,7 @@ import { referenceTargetFromHref } from "./links/referenceTypes";
 import { displayUrl, isBareUrlLink } from "../../lib/displayUrl";
 import MermaidDiagram from "./MermaidDiagram";
 import { remarkReadingWikilinks, type ResolvedReadingWikilink } from "../../lib/readingWikilinks";
-import { attachmentKind, attachmentName, attachmentUrl, mediaEmbedUrl, parseMediaEmbed, soundName, useAttachmentsDir, videoSource } from "../../lib/pageAttachments";
+import { attachmentKind, attachmentName, attachmentUrl, lookAgainForMissingEmbeds, mediaEmbedIsMissing, mediaEmbedUrl, parseMediaEmbed, soundName, useAttachmentsDir, useEmbedAnswers, videoSource } from "../../lib/pageAttachments";
 import { MaterialCard, MaterialFile } from "./page/MaterialCard";
 import { remarkCallouts, remarkObsidianEmbeds } from "../../lib/readingObsidian";
 
@@ -98,20 +98,25 @@ function AttachmentMedia({ src, name, alt }: { src: string; name: string; alt: s
 export const EmbedPageContext = createContext<string | null>(null);
 
 function EmbedMedia({ inner, alt, width }: { inner: string; alt: string; width?: number }) {
+  const { t } = useTranslation();
   useAttachmentsDir();
+  useEmbedAnswers();
   const pageId = useContext(EmbedPageContext);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string | null>(() => { lookAgainForMissingEmbeds(); return null; });
   const embed = parseMediaEmbed(inner);
-  const url = embed && !failed ? mediaEmbedUrl(embed, pageId) : null;
+  const url = embed ? mediaEmbedUrl(embed, pageId) : null;
+  if (embed && (url ? url === failed : mediaEmbedIsMissing(embed, pageId))) {
+    return <span className="page-attachment-unshown">{t("pageAttachments.unshown", { name: soundName(embed.alt, embed.name) })}</span>;
+  }
   if (!embed || !url) return <span className="page-attachment-pending">{`![[${inner}]]`}</span>;
   const style = width ? { width: `${width}px` } : undefined;
   if (embed.kind === "audio") {
-    return <PageSound url={url} name={soundName(embed.alt, embed.name)} onError={() => setFailed(true)} />;
+    return <PageSound url={url} name={soundName(embed.alt, embed.name)} onError={() => setFailed(url)} />;
   }
   return embed.kind === "video" ? (
-    <video className="page-attachment page-attachment-video" src={videoSource(url)} controls preload="metadata" aria-label={alt} style={style} onError={() => setFailed(true)} />
+    <video className="page-attachment page-attachment-video" src={videoSource(url)} controls preload="metadata" aria-label={alt} style={style} onError={() => setFailed(url)} />
   ) : (
-    <img className="page-attachment" src={url} alt={alt} loading="lazy" decoding="async" style={style} onError={() => setFailed(true)} />
+    <img className="page-attachment" src={url} alt={alt} loading="lazy" decoding="async" style={style} onError={() => setFailed(url)} />
   );
 }
 
