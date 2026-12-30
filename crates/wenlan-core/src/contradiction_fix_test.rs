@@ -1657,6 +1657,7 @@ async fn a_check_that_gets_nowhere_holds_up_no_edited_source() {
     let (db, _dir) = test_db().await;
     page(&db).await;
     save(&db, "other", "The banner says one brain.", "decision", None).await;
+    said_yes(&db, "other").await;
     db.age_memories(7200).await;
     db.update_memory("old", "The banner says a library.")
         .await
@@ -2548,7 +2549,8 @@ async fn ux_hand_17_the_chat_that_changes_a_decision_fixes_its_pages_and_names_t
     more_pages(&db).await;
     refresh(&db, NOTHING).await; // marks where to start
     let text = "The banner says one brain for you.";
-    save(&db, "apart", text, "decision", None).await;
+    let apart = "The office plants get water on Mondays.";
+    save(&db, "apart", apart, "decision", None).await;
     // It replaced nothing, so it costs the conversation nothing.
     assert!(super::put_first(&db, "apart").await.unwrap().is_empty());
 
@@ -3519,11 +3521,17 @@ async fn ux_ask_10_a_page_whose_title_has_the_old_value_stays_marked() {
 /// a newer source says something about the same thing.
 #[tokio::test]
 async fn ux_ask_10_only_newer_word_on_the_same_thing_drops_a_fact() {
-    for newer in [false, true] {
+    // A decision nobody settled counts as a fact here.
+    for (kind, newer) in [
+        ("fact", false),
+        ("fact", true),
+        ("decision", false),
+        ("decision", true),
+    ] {
         let (db, _dir) = test_db().await;
         old_store_page(&db, "We use Redis for the queue [1].\n\nMore to com.\n").await;
         check_all(&db, &in_turn(&[])).await;
-        save(&db, "fact", "We use Postgres for the queue.", "fact", None).await;
+        save(&db, "fact", "We use Postgres for the queue.", kind, None).await;
         assert_eq!(super::waiting(&db).await.unwrap().pages, 1);
         tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
         if newer {

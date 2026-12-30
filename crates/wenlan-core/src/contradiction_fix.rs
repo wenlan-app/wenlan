@@ -799,14 +799,14 @@ async fn title_left(db: &MemoryDB, before: &Page) -> Result<bool, WenlanError> {
 /// Whether the page has newer word than this memory on what it says, so it has
 /// nothing to correct there: a source that stands says something about the same
 /// thing and is newer, or none does and the page is. The day a page was last
-/// written tells nothing: a typo corrected is no newer word. A decision always
-/// has something to correct.
+/// written tells nothing: a typo corrected is no newer word. A settled
+/// decision always has something to correct: those are checked in order of day.
 async fn outdated_fact(
     db: &MemoryDB,
     page: &Page,
     memory: &wenlan_types::memory::MemoryItem,
 ) -> Result<bool, WenlanError> {
-    if memory.memory_type.as_deref() == Some("decision") || memory.supersedes.is_some() {
+    if memory.supersedes.is_some() || db.is_settled(&memory.source_id).await? {
         return Ok(false);
     }
     let written = db.first_written(&memory.source_id).await?;
@@ -1098,14 +1098,20 @@ pub(crate) async fn changed_sources(
                 matched,
             });
         }
+        // A decision goes in, unless nobody settled it and the page has newer word.
+        let about = crate::db::source_lines::may_correct(&page.content, &memory.content);
+        let stays_out = if about {
+            outdated_fact(db, page, &memory).await?
+        } else {
+            !decision
+        };
+        if joined && never_said && !more && stays_out {
+            to_add.retain(|source| source.id != memory.source_id);
+            new_detail = true;
+            continue;
+        }
         if joined && never_said && !decision && !more {
             to_add.retain(|source| source.id != memory.source_id);
-            if !crate::db::source_lines::may_correct(&page.content, &memory.content)
-                || outdated_fact(db, page, &memory).await?
-            {
-                new_detail = true;
-                continue;
-            }
             may_correct.push(memory.source_id.clone());
         }
         only_new_detail = false;

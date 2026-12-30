@@ -206,6 +206,25 @@ async fn ux_ask_10_a_new_fact_with_another_value_is_a_correction() {
     }
 }
 
+/// Nobody settled it and it is older than the page: it goes in when it adds
+/// something, and not when the page has newer word.
+#[tokio::test]
+async fn ux_ask_10_an_older_decision_nobody_settled_only_adds() {
+    for (text, waits) in [
+        ("Gift cards never expire.", None),
+        ("The shop color is red.", Some(Waits::NewDetail)),
+    ] {
+        let (db, _dir) = test_db().await;
+        save(&db, "early", text, "decision", None).await;
+        db.age_memories(3600).await;
+        shop(&db).await;
+        db.link_page_source("shop", "early", "steep_attach")
+            .await
+            .unwrap();
+        assert_eq!(why(&db).await, waits, "{text}");
+    }
+}
+
 /// Every word of the line is a short one.
 #[tokio::test]
 async fn ux_ask_10_a_new_value_in_a_short_line_updates_the_page() {

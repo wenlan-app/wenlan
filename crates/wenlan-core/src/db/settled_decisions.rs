@@ -280,6 +280,18 @@ impl MemoryDB {
         }
     }
 
+    /// Whether this memory is a settled decision.
+    pub(crate) async fn is_settled(&self, id: &str) -> Result<bool, WenlanError> {
+        let sql = format!(
+            "SELECT 1 FROM memories m WHERE m.source_id = ?1 AND {}",
+            settled()
+        );
+        let err = |e: libsql::Error| WenlanError::VectorDb(format!("is settled: {e}"));
+        let conn = self.conn.lock().await;
+        let mut rows = conn.query(&sql, [id]).await.map_err(err)?;
+        Ok(rows.next().await.map_err(err)?.is_some())
+    }
+
     /// The first plain fact saved after `cursor`, oldest first.
     pub(crate) async fn next_saved_fact(
         &self,
