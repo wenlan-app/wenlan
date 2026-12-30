@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Wire types for the original files a page's material cards name.
+//! Wire types for the original files a page names.
 //!
 //! A material card is a `> [!material] Title` callout. Every full path it holds
-//! in backticks is one original file or folder, which stays where it is.
+//! in backticks is one original file or folder, which stays where it is. So is a
+//! picture, video or sound the rest of the page names that way.
 
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -47,6 +48,22 @@ pub fn media_type(path: &str) -> Option<&'static str> {
     })
 }
 
+/// Whether an original counts wherever a page names it, not only on a card: a
+/// picture, video or sound by its full path.
+pub fn is_followed_anywhere(path: &str) -> bool {
+    is_full_path(path) && !path.ends_with(['/', '\\']) && media_type(path).is_some()
+}
+
+/// Whether a page may name an original: it has a material card, or a path that
+/// is followed anywhere, in backticks. Cheap; misses only a path that itself
+/// holds a backtick.
+pub fn names_originals(content: &str) -> bool {
+    content.to_ascii_lowercase().contains("[!material]")
+        || content
+            .split('`')
+            .any(|piece| is_followed_anywhere(piece.trim()))
+}
+
 /// What the daemon found when it last looked at an original.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -82,13 +99,13 @@ pub enum PageFileKind {
     Other,
 }
 
-/// A card on another page that names the same original, the folder it is in, or
+/// Where another page names the same original, the folder it is in, or
 /// a file inside it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PageFileUse {
     pub page_id: String,
     pub title: String,
-    /// That card's title.
+    /// The title of its card, or the file's name when only the text names it.
     pub card: String,
 }
 
@@ -105,10 +122,10 @@ pub struct PageFileDropped {
     pub on: Option<PageFileUse>,
 }
 
-/// One original named by a material card.
+/// One original a page names.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PageFile {
-    /// The card's title.
+    /// The card's title, or the file's name when only the text names it.
     pub card: String,
     /// The path exactly as the page writes it.
     pub path: String,
@@ -117,7 +134,7 @@ pub struct PageFile {
     /// Files of a changed folder that changed or are gone, by name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changed_files: Vec<String>,
-    /// Other pages with a card for it. Filled in when a page's files are listed.
+    /// Other pages that name it. Filled in when a page's files are listed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub also_in: Vec<PageFileUse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

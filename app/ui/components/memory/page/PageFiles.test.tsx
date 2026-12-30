@@ -265,6 +265,28 @@ describe("material cards", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
+  it("UX-MATERIAL-9 says what is up with a file the text names, right after it, and settles it", async () => {
+    const list = "- Water glints `/f/water glints.mp4`\n- Boat `/f/boat.mov`\n- Rain `/f/rain.wav`\n- Code `/f/main.rs`\n\n```\n/f/rain.wav\n```";
+    api.listPageFiles.mockResolvedValue([
+      file("water glints.mp4", "/f/water glints.mp4", "changed", { kind: "video" }),
+      file("boat.mov", "/f/boat.mov", "ok", { kind: "video" }),
+      file("rain.wav", "/f/rain.wav", "stopped", { kind: "audio" }),
+    ]);
+    show(() => {}, list);
+    const [glints, boat, rain, code] = await screen.findAllByRole("listitem");
+    expect(await within(glints).findByText(/File changed/)).toBeInTheDocument();
+    expect(boat.textContent).toBe("Boat /f/boat.mov");
+    expect(document.querySelector("pre")!.querySelector(".text-file-state")).toBeNull();
+    expect(code.textContent).toBe("Code /f/main.rs");
+    fireEvent.click(within(rain).getByRole("button", { name: "Track again: rain.wav" }));
+    await waitFor(() => expect(api.settlePageFile).toHaveBeenCalledWith("page_m", "/f/rain.wav", "fine"));
+    fireEvent.click(within(glints).getByRole("button", { name: "Look: water glints.mp4" }));
+    const dialog = screen.getByRole("dialog", { name: "water glints.mp4" });
+    expect(within(dialog).getByRole("button", { name: "Edit the text" })).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Still fine" }));
+    await waitFor(() => expect(api.settlePageFile).toHaveBeenCalledWith("page_m", "/f/water glints.mp4", "fine"));
+  });
+
   it("follows a stopped file again and asks nothing for a page without cards", async () => {
     api.listPageFiles.mockResolvedValue([file("Hall", "/f/hall.png", "stopped")]);
     const { unmount } = show(() => {});

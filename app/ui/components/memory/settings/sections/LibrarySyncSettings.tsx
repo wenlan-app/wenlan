@@ -19,7 +19,7 @@ import {
 import { ConfirmDialog } from "../../../ConfirmDialog";
 import { relativeMs } from "../../page/format";
 import { FolderIcon } from "../../sharing/ShareDialog";
-import { SHARES_KEY, cloudName, shortFolder, useShares } from "../../sharing/sharing";
+import { SHARES_KEY, cloudName, notRead, shortFolder, useShares } from "../../sharing/sharing";
 import { SettingsGroup } from "../SettingsView";
 import { Button, SettingRow } from "../primitives";
 import { pickFolder } from "../../../../lib/pickFolder";
@@ -54,19 +54,24 @@ function syncLine(share: SharedStatus, t: TFunction, locale: string): string {
   return `${cloudLabel} · ${t("librarySync.synced", { when })}`;
 }
 
-export default function LibrarySyncSettings({ heading, first, orSignIn = false }: {
+export default function LibrarySyncSettings({ heading, first, orSignIn = false, unread }: {
   readonly heading?: string;
   /** Another place to keep the library, offered before this one. */
   readonly first?: ReactNode;
   /** Signing in, just above, is the other way to have the library everywhere. */
   readonly orSignIn?: boolean;
+  /** Set while it is not known whether the library is on GitHub. */
+  readonly unread?: "loading" | "unavailable";
 }) {
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage ?? i18n.language;
   const queryClient = useQueryClient();
   const shares = useShares();
-  const share = libraryShare(shares.data);
-  const or = !share && (Boolean(first) || orSignIn);
+  // Not read is not the same as off: nothing is offered and nothing is said
+  // to be syncing until it is known.
+  const unknown = unread ?? notRead(shares);
+  const share = unknown ? undefined : libraryShare(shares.data);
+  const or = !share && !unknown && (Boolean(first) || orSignIn);
   const [dialog, setDialog] = useState(false);
   const [confirmingStop, setConfirmingStop] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -91,13 +96,13 @@ export default function LibrarySyncSettings({ heading, first, orSignIn = false }
   const web = isWebBuild();
   return (
     <SettingsGroup heading={heading} className="mem-fade-up" style={{ animationDelay: "0ms" }}>
-      {!share && first}
+      {!share && !unknown && first}
       <SettingRow
         title={t(or ? "librarySync.titleOr" : "librarySync.title")}
-        description={share ? syncLine(share, t, locale) : t(or ? "librarySync.hintOr" : "librarySync.hint")}
+        description={unknown === "unavailable" ? t("librarySync.unread") : share ? syncLine(share, t, locale) : t(or ? "librarySync.hintOr" : "librarySync.hint")}
         enabled={Boolean(share)}
-        valueUnknown={shares.data === undefined}
-        unknownState={shares.isPending ? "loading" : "unavailable"}
+        valueUnknown={unknown !== undefined}
+        unknownState={unknown}
         onToggle={() => {
           if (share) setConfirmingStop(true);
           else setDialog(true);
