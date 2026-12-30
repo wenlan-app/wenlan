@@ -67,6 +67,8 @@ pub enum CardNote {
         /// Changes to the person's own sentences: waiting for them, dropped.
         held: (usize, usize),
     },
+    /// The pages Steep's check of sentences changed so far.
+    Checked(Vec<wenlan_types::steep::CheckedPage>),
     /// An error that leaves open whether the change was made.
     Unsure,
     Renamed {

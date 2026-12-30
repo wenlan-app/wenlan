@@ -10,9 +10,11 @@
 //! inside the Claude app. Everywhere else each call keeps its own card, since
 //! two chats on one connection would end up on each other's.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use wenlan_types::receipt::{UpdatedCard, UpdatedItem};
+use wenlan_types::steep::CheckedPage;
 use wenlan_types::text_change::text_changes;
 use wenlan_types::undo::UndoStep;
 
@@ -56,7 +58,11 @@ pub fn is_terminal(entrypoint: Option<&str>) -> bool {
 
 /// What this chat changed since its last card.
 #[derive(Clone, Default)]
-pub(super) struct MessageChanges(Arc<Mutex<Vec<UpdatedItem>>>);
+pub(super) struct MessageChanges(
+    Arc<Mutex<Vec<UpdatedItem>>>,
+    /// The version of each page Steep's check told last.
+    Arc<Mutex<HashMap<String, i64>>>,
+);
 
 impl MessageChanges {
     pub(super) fn add(&self, items: Vec<UpdatedItem>) {
@@ -67,6 +73,17 @@ impl MessageChanges {
         });
         for item in items {
             fold(&mut noted, item);
+        }
+    }
+
+    /// Every reply of Steep's check lists all it changed so far: the version
+    /// to tell `page` from, or `None` when nothing is new.
+    pub(super) fn checked_since(&self, page: &CheckedPage) -> Option<i64> {
+        let mut told = self.1.lock().unwrap_or_else(PoisonError::into_inner);
+        match told.insert(page.page_id.clone(), page.version) {
+            Some(last) if last >= page.version => None,
+            Some(last) if last > page.before => Some(last),
+            _ => Some(page.before),
         }
     }
 

@@ -1703,6 +1703,10 @@ async fn ux_chat_30_a_page_steep_wrote_or_that_was_kept_is_on_this_chats_card() 
         let reply = client.call_tool(tool, call.clone()).await;
         let read = reply["result"]["content"].to_string();
         assert!(read.contains("call show_changes once"), "{reply}");
+        // Claude Code hands the model only this part where there is one.
+        let only = &reply["result"]["structuredContent"];
+        assert_eq!(only.is_object(), *tool == "steep", "{reply}");
+        assert_eq!(only["show_changes"].is_string(), *tool == "steep");
     }
     let shown = client.call_tool("show_changes", json!({})).await;
     let items = card_of(&shown).items;
@@ -1739,6 +1743,86 @@ async fn ux_chat_30_a_page_steep_wrote_or_that_was_kept_is_on_this_chats_card() 
         assert!(reply["result"].get("_meta").is_none(), "{reply}");
     }
     other_task.abort();
+}
+
+/// Every reply of the check repeats what it changed so far.
+#[tokio::test]
+async fn ux_chat_30_steeps_check_is_one_change_however_often_it_is_told() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let mock = MockServer::start().await;
+    let text = |version: i64| match version {
+        3 => "We launch on March 3.\n\nAnna writes it.",
+        4 => "We launch on April 14.\n\nAnna writes it.",
+        _ => "We launch on April 14.\n\nBen writes it.",
+    };
+    Mock::given(method("GET"))
+        .and(path("/api/pages/page_1"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(page_body(5, json!({"content": text(5)}))),
+        )
+        .mount(&mock)
+        .await;
+    for version in 3..=5 {
+        Mock::given(method("GET"))
+            .and(path("/api/pages/page_1/revisions"))
+            .and(wiremock::matchers::query_param(
+                "version",
+                version.to_string(),
+            ))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"version": version, "text": text(version)})),
+            )
+            .mount(&mock)
+            .await;
+    }
+    let page = |changed: usize, version: i64| {
+        json!({"page_id": "page_1", "title": "Budget", "changed": changed, "suggested": 0,
+               "before": 3, "version": version})
+    };
+    for checked in [page(1, 4), page(1, 4), page(2, 5), page(2, 5)] {
+        Mock::given(method("POST"))
+            .and(path("/api/steep/sentences/next"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"state": "done", "checked": [checked]})),
+            )
+            .up_to_n_times(1)
+            .mount(&mock)
+            .await;
+    }
+    Mock::given(method("POST"))
+        .and(path("/api/pages/page_1/restore-version"))
+        .and(wiremock::matchers::body_json(
+            json!({"version": 3, "expected_version": 5}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"restored_from": 3, "write": {"ok": true, "write_outcome": "wrote"}}),
+        ))
+        .expect(1)
+        .mount(&mock)
+        .await;
+    let (mut client, _, task) = McpTestClient::connect(
+        server(mock.uri()).with_entrypoint(Some("claude-desktop")),
+        json!({"name": "claude-code", "version": "1.0"}),
+    )
+    .await;
+    let check = json!({"action": "check"});
+    for _ in 0..3 {
+        client.call_tool("steep", check.clone()).await;
+    }
+    let shown = client.call_tool("show_changes", json!({})).await;
+    let items = card_of(&shown).items;
+    assert_eq!(items.len(), 1, "{shown}");
+    assert_eq!(items[0].said.as_deref(), Some("Page updated"));
+    assert_eq!(items[0].text.as_ref().unwrap().count, 2);
+    // The next card does not tell it again.
+    client.call_tool("steep", check).await;
+    assert_nothing_to_show(&client.call_tool("show_changes", json!({})).await);
+    let key = undo_key(&shown);
+    let undone = client.call_tool("card_undo", json!({"key": key})).await;
+    assert_eq!(said(&undone), "Undone.", "{undone}");
+    task.abort();
 }
 
 /// What no card showed yet is one line, with an Undo of its own, and is told

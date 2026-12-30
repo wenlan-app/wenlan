@@ -137,7 +137,7 @@ pub async fn handle_untold(
             Told::page
         };
         let mut page = read(&told, &now.id, &now.title, now.version, &history);
-        // Only the person removes a page that was kept as it is.
+        // The undo of an added page takes no page that was kept as it is.
         if let Some(page) = page.as_mut().filter(|page| page.added) {
             page.back_to = page.back_to.filter(|_| now.creation_kind != "original");
         }

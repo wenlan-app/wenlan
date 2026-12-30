@@ -115,7 +115,11 @@ impl WenlanMcpServer {
             .post::<_, SentenceCheck>("/api/steep/sentences/next", &request)
             .await
         {
-            Ok(check) => CallToolResult::success(vec![ContentBlock::text(check_text(&check))]),
+            Ok(check) => {
+                let text = check_text(&check);
+                crate::updated::note_change(crate::updated::CardNote::Checked(check.checked));
+                CallToolResult::success(vec![ContentBlock::text(text)])
+            }
             Err(WenlanError::Api {
                 reason: Some(reason),
                 ..

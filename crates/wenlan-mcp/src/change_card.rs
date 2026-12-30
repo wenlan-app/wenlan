@@ -5,10 +5,12 @@
 use rmcp::model::CallToolResult;
 use rmcp::service::Peer;
 use rmcp::{ErrorData as McpError, RoleServer};
+use serde_json::Value;
 use wenlan_types::pages::Page;
 use wenlan_types::personal_rules::{AiToolUndoRequest, PersonalRuleLayer, PersonalRulePlanChange};
 use wenlan_types::receipt::{page_saved, OpenItem, UpdatedItem, UpdatedKind};
 use wenlan_types::rulesync_skill::{AiToolWaitingSkill, SkillUndo};
+use wenlan_types::steep::CheckedPage;
 use wenlan_types::text_change::text_changes;
 use wenlan_types::undo::{undo_code, ChangedPage, UndoStep};
 use wenlan_types::untold::ToldRequest;
@@ -161,6 +163,10 @@ impl WenlanMcpServer {
             result
                 .content
                 .push(rmcp::model::ContentBlock::text(message_card::NOT_SEEN_YET));
+            // Claude Code hands the model only this part where there is one.
+            if let Some(Value::Object(told)) = &mut result.structured_content {
+                told.insert("show_changes".into(), message_card::NOT_SEEN_YET.into());
+            }
             return Ok(());
         }
         self.attach_changes(result, UpdatedCard::new(items))
@@ -343,8 +349,17 @@ impl WenlanMcpServer {
         note: Option<CardNote>,
         session: Option<&str>,
     ) -> Result<(), McpError> {
-        if self.message_changes.is_none() {
+        let Some(message) = &self.message_changes else {
             return Ok(());
+        };
+        if let Some(CardNote::Checked(pages)) = note {
+            let mut items = Vec::new();
+            for page in &pages {
+                if let Some(since) = message.checked_since(page) {
+                    items.push(self.checked_item(peer, page, since, session).await);
+                }
+            }
+            return self.show_on_card(result, items);
         }
         let Some(CardNote::Page {
             page_id,
@@ -394,7 +409,7 @@ impl WenlanMcpServer {
                 .as_ref()
                 .is_none_or(|page| page.creation_kind != "original")
             {
-                // An original is one only the person removes, in Wenlan.
+                // The daemon's undo of an added page takes no kept one.
                 item.undo = Some(UndoStep::AddedPage {
                     id: page_id.clone(),
                     version,
@@ -406,6 +421,54 @@ impl WenlanMcpServer {
             texts: None,
         });
         self.show_on_card(result, vec![item])
+    }
+
+    /// A page whose sentences Steep's check corrected after version `since`, or
+    /// left a suggestion on.
+    async fn checked_item(
+        &self,
+        peer: &Peer<RoleServer>,
+        page: &CheckedPage,
+        since: i64,
+        session: Option<&str>,
+    ) -> UpdatedItem {
+        let id = &page.page_id;
+        let made = page.version > since;
+        let mut item = page_saved(
+            id,
+            &page.title,
+            made.then_some("updated"),
+            None,
+            !made,
+            self.updated_from(peer),
+            &self.client.opener(),
+        );
+        let mut texts = None;
+        if made {
+            item.left_out = left_out(page.suggested, 0);
+            item.wrote = (since + 1..=page.version)
+                .map(|version| (id.clone(), version))
+                .collect();
+            item.undo = Some(UndoStep::PageText {
+                id: id.clone(),
+                version: page.version,
+                back_to: since,
+                persons: false,
+            });
+            if let Some(now) = self.page_for_card(id, session).await {
+                let then = self.page_at_version(now.clone(), since, session).await;
+                let left = self.page_at_version(now, page.version, session).await;
+                texts = then
+                    .zip(left)
+                    .map(|(then, left)| (then.content, left.content));
+            }
+        }
+        item.text = texts.as_ref().and_then(|(old, new)| text_changes(old, new));
+        item.page = Some(ChangedPage {
+            id: id.clone(),
+            texts,
+        });
+        item
     }
 
     /// `page` as it stood at `version`, while its history has that text.
