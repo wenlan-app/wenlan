@@ -72,6 +72,8 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
 | 30 | Alex saves a skill for all tools on the laptop | The desktop's AI tools have it too, with Undo; one that can run something asks on the desktop first | test `ux_sign_13_a_skill_from_another_computer_goes_on_when_plain_and_asks_when_it_can_run_something` |
 | 31 | Alex signs out, and later signs in again as alex | The library comes back by itself, in the same repository as before | test `ux_sign_9_the_library_comes_back_when_the_same_person_signs_in_again` |
 | 32 | Someone else signs in, or Alex had pressed Stop | The library stays off GitHub until the person connects it | test `ux_sign_9_the_library_comes_back_when_the_same_person_signs_in_again` |
+| 33 | The power goes out while the library is being saved | Syncing goes on by itself afterwards, and nothing damaged is sent to GitHub | test `ux_sign_9_a_damaged_file_is_not_sent_and_the_page_still_syncs` |
+| 34 | Alex puts a picture in a page on the laptop | The page shows it on the desktop too | test `ux_sign_9_a_page_brings_its_pictures` |
 | 36 | Alex opens Wenlan before accounts work | The bottom row is Settings, Settings has Sync, and nothing asks Alex to sign in | test `ux_sign_17_settings_has_sync_and_no_sign_in_before_accounts_work` |
 
 ## Where it falls short today
@@ -90,6 +92,10 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
 - With the library, pages, memories, rules and skills come along, but not those of
   a Space or page you share on its own, nor a linked notes folder's. Settings
   stay on each computer, and so do the files you imported.
+- A picture or video placed in a page comes along up to 20 MB each and 200 MB
+  in all. The rest stay on their computer, as do files put in the folder by
+  hand and `![[name]]`, and Wenlan does not say so yet. A picture stays on
+  GitHub after its page is deleted.
 - A skill stays on its computer when it is only for some tools, was installed
   from elsewhere, holds a file that is not text, looks like it holds a key, or
   holds something an AI tool's save could not hold, such as an invisible

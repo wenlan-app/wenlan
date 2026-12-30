@@ -10,6 +10,42 @@ use super::MemoryDB;
 use crate::error::WenlanError;
 use crate::synthesis::distill::extract_page_summary;
 
+/// Whether the page's line in the page list is the first sentence of its
+/// body. A summary somebody wrote separately is not, and stays theirs.
+pub(super) async fn summary_follows_body(
+    conn: &libsql::Connection,
+    page_id: &str,
+) -> Result<bool, WenlanError> {
+    let error = |e| WenlanError::VectorDb(format!("page summary read: {e}"));
+    let mut rows = conn
+        .query(
+            "SELECT summary, content FROM pages WHERE id = ?1",
+            libsql::params![page_id],
+        )
+        .await
+        .map_err(error)?;
+    let Some(row) = rows.next().await.map_err(error)? else {
+        return Ok(false);
+    };
+    let summary: Option<String> = row.get(0).map_err(error)?;
+    let content: String = row.get(1).map_err(error)?;
+    Ok(summary.is_some() && summary == extract_page_summary(&content))
+}
+
+pub(super) async fn set_summary_from_body(
+    conn: &libsql::Connection,
+    page_id: &str,
+    content: &str,
+) -> Result<(), WenlanError> {
+    conn.execute(
+        "UPDATE pages SET summary = ?1 WHERE id = ?2",
+        libsql::params![extract_page_summary(content), page_id],
+    )
+    .await
+    .map_err(|e| WenlanError::VectorDb(format!("page summary write: {e}")))?;
+    Ok(())
+}
+
 impl MemoryDB {
     /// Set every distilled, machine-owned page's summary to the first prose
     /// sentence of its body when the stored summary differs. Pages a human
@@ -139,5 +175,42 @@ The app process is the only writer [3].\n\n## Open Questions\n\
             let page = db.get_page(id).await.unwrap().unwrap();
             assert_eq!(page.summary.as_deref(), Some("A summary someone chose."));
         }
+    }
+
+    #[tokio::test]
+    async fn ux_find_13_a_correction_reaches_the_page_list_without_a_restart() {
+        let (db, _dir) = test_db().await;
+        let now = chrono::Utc::now().to_rfc3339();
+        let body = "The launch is on March 3. Plans start at $12.";
+        for (id, summary) in [
+            ("page_derived", "The launch is on March 3."),
+            ("page_own_words", "All about the launch"),
+        ] {
+            db.insert_page(id, id, Some(summary), body, None, None, &[], &now)
+                .await
+                .unwrap();
+            db.update_page_content(
+                id,
+                "The launch is on April 7. Plans start at $12.",
+                &[],
+                "agent_edit",
+            )
+            .await
+            .unwrap();
+        }
+
+        let listed = db.list_pages("active", 10, 0).await.unwrap();
+        let line = |id: &str| {
+            let page = listed.iter().find(|page| page.id == id).unwrap();
+            page.summary.clone()
+        };
+        assert_eq!(
+            line("page_derived").as_deref(),
+            Some("The launch is on April 7.")
+        );
+        assert_eq!(
+            line("page_own_words").as_deref(),
+            Some("All about the launch")
+        );
     }
 }

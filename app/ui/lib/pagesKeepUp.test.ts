@@ -189,3 +189,17 @@ it("UX-SAVE-4 several pages deleted while another arrives during the read all go
   expect(wenlan.reads).toBe(reads);
   end();
 });
+
+it("UX-SAVE-4 a page deleted right after the window opened goes too, with another deleted after it", async () => {
+  const { wenlan, shown, inPages, end } = await open([page("soup"), page("stew")]);
+  const now = new Date().toISOString();
+  wenlan.pages = [page("soup")];
+  wenlan.archived = [{ ...page("brief", 2, "archived"), last_modified: now }, page("stew", 2, "archived")];
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(shown()).toEqual(["soup"]);
+  expect(inPages()).toEqual(["soup"]);
+  const { reads } = wenlan;
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(wenlan.reads).toBe(reads);
+  end();
+});
