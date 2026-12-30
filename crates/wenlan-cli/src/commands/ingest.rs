@@ -482,10 +482,10 @@ fn chats_line(result: &wenlan_types::import::ImportChatExportResponse) -> String
     };
     let forgotten = match result.conversations_left_out {
         0 => String::new(),
-        1 => " 1 chat you forgot was left out. Restore it and import again to bring it in."
+        1 => " 1 chat you forgot was left out. To bring it in, restore it with `wenlan undo` and import again."
             .to_string(),
         n => format!(
-            " {n} chats you forgot were left out. Restore them and import again to bring them in."
+            " {n} chats you forgot were left out. To bring them in, restore them with `wenlan undo` and import again."
         ),
     };
     if new + updated == 0 && known > 0 {
@@ -857,11 +857,11 @@ mod tests {
         };
         assert_eq!(
             chats_line(&result),
-            "1 chat you forgot was left out. Restore it and import again to bring it in."
+            "1 chat you forgot was left out. To bring it in, restore it with `wenlan undo` and import again."
         );
         result.conversations_left_out = 2;
         assert!(chats_line(&result).contains(
-            "2 chats you forgot were left out. Restore them and import again to bring them in."
+            "2 chats you forgot were left out. To bring them in, restore them with `wenlan undo` and import again."
         ));
     }
 
