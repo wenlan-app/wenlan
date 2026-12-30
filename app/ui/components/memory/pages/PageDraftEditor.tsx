@@ -1,4 +1,4 @@
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { SidebarSimple } from "@phosphor-icons/react";
 import {
   forwardRef,
@@ -270,7 +270,9 @@ const HydratedPageDraftEditor = forwardRef<PageDraftEditorHandle, HydratedEditor
         editor: bodyRef.current?.exportState() ?? null,
         focused: document.activeElement?.closest(".page-draft-content") != null,
       });
-      onPublished(page.id, projectionIssueRef.current, true);
+      // The page is on screen before the next key: one typed in between would
+      // land in the text that is going away.
+      flushSync(() => onPublished(page.id, projectionIssueRef.current, true));
     }, [nameTypedSince, onPublished, renameTypedSince]);
 
     // A word being composed or a name being typed is finished first. A refused
@@ -475,8 +477,10 @@ const HydratedPageDraftEditor = forwardRef<PageDraftEditorHandle, HydratedEditor
           // Asked here, not through the query: that may join an older request,
           // and waits while the browser says it is offline.
           const now = await listShares();
-          queryClient.setQueryData(SHARES_KEY, now);
-          if (isShared(now, text.space) || autosave.hasUnsaved(liveSnapshotRef.current)
+          const shared = isShared(now, text.space);
+          // Read again and not filled in: this answer may be the older one by now.
+          if (shared) void queryClient.invalidateQueries({ queryKey: SHARES_KEY });
+          if (shared || autosave.hasUnsaved(liveSnapshotRef.current)
             || autosave.getIdentity().version !== expectedVersion) {
             setSettleTry((tries) => tries + 1);
             return;

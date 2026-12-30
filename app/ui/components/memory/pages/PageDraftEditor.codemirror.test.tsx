@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { createRef } from "react";
+import { createRef, useState } from "react";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { createPageDraft, getPage, listShares, publishPageDraft, renamePage, updatePage, updatePageDraft, type Page } from "../../../lib/tauri";
 import {
@@ -51,15 +51,17 @@ async function renderEditor(space: string | null = null, folderPath?: string) {
   const onBack = vi.fn();
   const onPublished = vi.fn();
   const client = new QueryClient();
-  render(
-    <QueryClientProvider client={client}>
-      <PageDraftEditor ref={ref} space={space} folderPath={folderPath} onBack={onBack} onOpenExisting={vi.fn()} onPublished={onPublished} />
-    </QueryClientProvider>,
-  );
+  let swap = () => {};
+  const Screen = () => {
+    const [gone, setGone] = useState(false);
+    swap = () => setGone(true);
+    return gone ? null : <PageDraftEditor ref={ref} space={space} folderPath={folderPath} onBack={onBack} onOpenExisting={vi.fn()} onPublished={onPublished} />;
+  };
+  render(<QueryClientProvider client={client}><Screen /></QueryClientProvider>);
   // The first CodeMirror mount in a cold worker can take over a second when
   // the whole suite shares the CPU.
   const body = await screen.findByRole("textbox", { name: "Content" }, { timeout: 5_000 });
-  return { ref, onBack, onPublished, client, body, view: editorViewFromTextbox(body) };
+  return { ref, onBack, onPublished, client, body, swap: () => swap(), view: editorViewFromTextbox(body) };
 }
 
 it("writes the body in CodeMirror with the placeholder and autosaves it", async () => {
@@ -452,18 +454,35 @@ it("UX-SAVE-5 asks again whether the Space is shared just before the page become
   expect(publishPageDraft).not.toHaveBeenCalled();
 });
 
-it("UX-SAVE-5 does not take an older answer about sharing that is still on its way", async () => {
+it("UX-SAVE-5 never puts its own answer about sharing over a newer one", async () => {
+  const garden = [{ kind: "space", target: "Garden" }] as never;
   const { body, client, view } = await renderEditor("Garden");
   vi.useFakeTimers();
-  vi.mocked(listShares).mockImplementationOnce(() => new Promise((resolve) => { setTimeout(() => resolve([]), 3_000); }))
-    .mockResolvedValue([{ kind: "space", target: "Garden" }] as never);
-  void client.refetchQueries({ queryKey: ["shares"] });
+  let own!: (answer: never) => void;
+  vi.mocked(listShares).mockImplementationOnce(() => new Promise((resolve) => { own = resolve; })).mockResolvedValue(garden);
   typeTitle("Garden plan");
   body.focus();
   act(() => replaceDocument(view, "Sow peas"));
   await pause();
-  expect(createPageDraft).toHaveBeenCalled();
-  expect(publishPageDraft).not.toHaveBeenCalled();
+  act(() => { client.setQueryData(["shares"], garden); });
+  await act(async () => { own([] as never); await vi.advanceTimersByTimeAsync(10); });
+  expect(client.getQueryData(["shares"])).toEqual(garden);
+});
+
+it("UX-SAVE-5 shows the ordinary page in the same step as it takes the text over", async () => {
+  const { body, onPublished, swap, view } = await renderEditor();
+  vi.useFakeTimers();
+  let still: boolean | null = null;
+  onPublished.mockImplementation(() => {
+    swap();
+    // Runs before any key can arrive.
+    queueMicrotask(() => { still = body.isConnected; });
+  });
+  typeTitle("Garden plan");
+  body.focus();
+  act(() => replaceDocument(view, "Sow peas"));
+  await pause();
+  expect(still).toBe(false);
 });
 
 it("UX-SAVE-5 still leaves while the browser says it is offline", async () => {
