@@ -274,6 +274,16 @@ impl SteepLeases {
         self.claims().get(page_id).copied().unwrap_or_default()
     }
 
+    /// [`Self::claims_of`] as it was when the check that holds the note began.
+    /// One less when an AI tool holds it already: it came between.
+    pub(crate) fn claims_at_check(&self, page_id: &str) -> u64 {
+        let leases = self.lock();
+        let claimed = leases
+            .get(page_id)
+            .is_some_and(|lease| lease.holder == SteepHolder::OnDemand);
+        self.claims_of(page_id).wrapping_sub(u64::from(claimed))
+    }
+
     /// Who holds the note now, if anyone.
     pub fn holder_of(&self, page_id: &str) -> Option<SteepHolder> {
         let now = Instant::now();

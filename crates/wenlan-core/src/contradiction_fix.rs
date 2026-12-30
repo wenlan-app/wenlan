@@ -486,7 +486,7 @@ async fn settle(
     all_changes: bool,
     asked: bool,
 ) -> Result<Option<FixReport>, WenlanError> {
-    let claims = db.steep_leases().claims_of(page_id);
+    let claims = db.steep_leases().claims_at_check(page_id);
     let Some(mut fence) = db.try_get_page_fence(page_id).await? else {
         return Ok(None);
     };
@@ -599,11 +599,11 @@ async fn settle(
     let checked = check_page(db, &page, &points, so_far, model, knowledge_path, claims).await;
     if db.steep_leases().claims_of(page_id) != claims {
         // An AI tool rewrites it, or did: nothing here says how the page is
-        // now. It is checked against the points in a while.
+        // now. It is checked against the points in a while, as if for the
+        // first time: nothing failed.
         let again = Unfinished {
             revision,
             points: ids,
-            tries: unfinished.tries,
             ..Unfinished::default()
         };
         try_again(db, page_id, again).await?;

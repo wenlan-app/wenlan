@@ -2943,6 +2943,22 @@ async fn ux_hand_17_a_check_nobody_answers_blocks_no_rewrite() {
         let waits = super::all_unfinished(&db).await.unwrap();
         assert_eq!(waits["page_store"].points, ["db_new"]);
     }
+
+    // Claimed between the check's reservation and its first look at the page.
+    let (db, _dir) = test_db().await;
+    store_page(&db, STORE).await;
+    let _check = crate::steep::hold_for_check(&db, "page_store").unwrap();
+    crate::steep::claim(
+        &db,
+        "page_store",
+        &crate::read_scope::ReadScope::Global,
+        None,
+    )
+    .await
+    .unwrap();
+    let model = in_turn(&[answer(&[wrong(0, "Redis", Some("Postgres"))])]);
+    let (report, after) = settle_store(&db, &model).await;
+    assert_eq!((report.changed, after.content.as_str()), (0, STORE));
 }
 
 /// A line of code changes with the sentence beside it, and stays code.
