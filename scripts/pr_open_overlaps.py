@@ -26,6 +26,7 @@ from concurrent.futures import ThreadPoolExecutor
 UX_SPEC = 'docs/ux/spec.md'
 # Files that many changes touch without meaning to meet there.
 SHARED = re.compile(r'(^|/)(Cargo\.lock|pnpm-lock\.yaml|package-lock\.json|CHANGELOG\.md)$|/i18n/|/contracts/|generated')
+RULE = re.compile(r'- \*\*(UX-[A-Z-]+-\d+)\*\*')
 MARK = '<!-- same-place:'
 
 
@@ -41,25 +42,40 @@ def overlaps(my_files, open_prs, my_number=None):
     return result
 
 
-def rules_changed(patch, text):
-    """Ids of the spec rules whose lines `patch` adds or removes; `text` is the spec after it."""
-    owner, current = [None], None
-    for line in text.split('\n'):
-        started = re.match(r'- \*\*(UX-[A-Z]+-\d+)\*\*', line)
+def owners(lines):
+    """The spec rule each line belongs to, or None."""
+    result, current = [], None
+    for line in lines:
+        started = RULE.match(line)
         if started or line.startswith('#'):
             current = started and started[1]
-        owner.append(current)
-    found, at = set(), 0
+        result.append(current)
+    return result
+
+
+def rules_changed(patch, text):
+    """Ids of the spec rules whose lines `patch` adds or removes; `text` is the spec after it."""
+    new = text.split('\n')
+    old, added, removed, at = [], [], [], 0
     for line in patch.split('\n'):
-        hunk = re.match(r'@@ -\d+(?:,\d+)? \+(\d+)', line)
+        hunk = re.match(r'@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))?', line)
         if hunk:
-            at = int(hunk[1])
-            continue
-        if line[:1] in ('+', '-'):
-            removed = re.match(r'-- \*\*(UX-[A-Z]+-\d+)\*\*', line)
-            found.add(removed[1] if removed else owner[at] if at < len(owner) else None)
-        at += line[:1] != '-'
-    return found - {None}
+            # The lines between two hunks are the same before and after. A hunk
+            # that leaves no line names the line before it.
+            start = int(hunk[1]) - (hunk[2] != '0')
+            old += new[at:start]
+            at = start
+        elif line[:1] == '-':
+            removed.append(len(old))
+            old.append(line[1:])
+        elif line[:1] == '+':
+            added.append(at)
+            at += 1
+        elif line[:1] == ' ':
+            old.append(line[1:])
+            at += 1
+    before, after = owners(old), owners(new)
+    return ({before[i] for i in removed} | {after[i] for i in added if i < len(after)}) - {None}
 
 
 def old_lines(patch):
@@ -82,22 +98,38 @@ def same_place(mine, other):
     return rules + files
 
 
+def spec_counts(mine, other):
+    """Most changes a person sees touch the spec, so sharing it counts when both change the same
+    rule, or when GitHub shows no lines for one of them (too large, or renamed)."""
+    return UX_SPEC not in other['files'] or bool(mine['rules'] & other['rules']) or not (
+        mine['patches'].get(UX_SPEC) and other['patches'].get(UX_SPEC))
+
+
 def run(*args):
     return subprocess.run(args, check=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
 
 
+def ask(*args):
+    """Reads from GitHub, twice if needed: one failed answer must not fail an unrelated PR's check."""
+    try:
+        return run('gh', 'api', *args)
+    except subprocess.CalledProcessError:
+        return run('gh', 'api', *args)
+
+
 def pages(path):
-    return [item for page in json.loads(run('gh', 'api', path, '--paginate', '--slurp')) for item in page]
+    return [item for page in json.loads(ask(path, '--paginate', '--slurp')) for item in page]
 
 
-def read(repo, pr):
+def read(repo, pr, spec=True):
     """Adds what a PR changes; a renamed file counts under its old and new path."""
     changed = pages(f"repos/{repo}/pulls/{pr['number']}/files?per_page=100")
     pr['files'] = sorted({name for f in changed for name in (f['filename'], f.get('previous_filename')) if name})
     pr['patches'] = {f['filename']: f.get('patch') or '' for f in changed}
     pr['rules'] = set()
-    if UX_SPEC in pr['patches']:
-        text = run('gh', 'api', '-H', 'Accept: application/vnd.github.raw', f"repos/{repo}/contents/{UX_SPEC}?ref={pr['head']['sha']}")
+    if spec and pr['patches'].get(UX_SPEC):
+        gone = any(f['filename'] == UX_SPEC and f['status'] == 'removed' for f in changed)
+        text = '' if gone else ask('-H', 'Accept: application/vnd.github.raw', f"repos/{repo}/contents/{UX_SPEC}?ref={pr['head']['sha']}")
         pr['rules'] = rules_changed(pr['patches'][UX_SPEC], text)
     return pr
 
@@ -110,7 +142,7 @@ def comment(repo, number, found):
         return
     marks = ' '.join(str(other) for other, _, _ in new)
     lines = [f'{MARK} {marks} -->', 'Another open pull request changes the same place:', '']
-    lines += [f"- #{other}: {', '.join(f'`{place}`' for place in places[:5])}{' and more' if len(places) > 5 else ''}"
+    lines += [f"- #{other}: {', '.join('`' + place.replace('`', '') + '`' for place in places[:5])}{' and more' if len(places) > 5 else ''}"
               for other, _, places in new]
     lines += ['', 'Read it before you go on, and agree with its thread who lands first or whether one change can do both. '
               'This is a warning and blocks nothing.']
@@ -134,10 +166,9 @@ def main():
         prs = [pr for pr in pages(f'repos/{repo}/pulls?state=open&per_page=100')
                if not pr['head']['ref'].startswith(('release-please--', 'dependabot/')) and pr['number'] != args.pr
                and (not args.numbers or pr['number'] < args.pr)]
+        mine = read(repo, json.loads(ask(f'repos/{repo}/pulls/{args.pr}'))) if args.pr else None
         with ThreadPoolExecutor(8) as pool:
-            prs = list(pool.map(lambda pr: read(repo, pr), prs))
-        if args.pr:
-            mine = read(repo, json.loads(run('gh', 'api', f'repos/{repo}/pulls/{args.pr}')))
+            prs = list(pool.map(lambda pr: read(repo, pr, not mine or UX_SPEC in mine['files']), prs))
         if args.same_place:
             found = [(pr['number'], pr['title'], places) for pr in prs if (places := same_place(mine, pr))]
             if args.comment:
@@ -146,9 +177,9 @@ def main():
             my_files = mine['files'] if args.pr else args.paths or run(
                 'git', 'diff', '--name-only', '--no-renames', 'origin/main...HEAD').splitlines()
             for pr in prs:
-                # Most changes a person sees touch the spec: in CI only the same rule counts.
-                pr['files'] = [path for path in pr['files']
-                               if path != UX_SPEC or not args.pr or mine['rules'] & pr['rules']] + sorted(pr['rules'])
+                if args.pr and not spec_counts(mine, pr):
+                    pr['files'].remove(UX_SPEC)
+                pr['files'] += sorted(pr['rules'])
             found = overlaps(my_files, prs, args.pr)
         if args.numbers:
             print(','.join(str(number) for number, _, _ in found))
