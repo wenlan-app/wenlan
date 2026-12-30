@@ -7365,7 +7365,7 @@ impl WenlanMcpServer {
                 .map(|found| {
                     let next = if found.found.is_empty() {
                         "Not found near where it was. Ask the user where it is now."
-                    } else if found.found.contains(&path) {
+                    } else if found.found == [path.as_str()] {
                         "The file is where the page says. Nothing to change."
                     } else {
                         "Replace the old path on the page with write_page."
@@ -7442,7 +7442,7 @@ impl WenlanMcpServer {
         if !files.is_empty() && !shown_in_terminal() {
             text.push_str(
                 "\ntell_user: your answer also tells the person, in one short line of its own, \
-                 what the file warnings above say, whatever they asked.",
+                 what the file warnings above say.",
             );
         }
         text
@@ -19943,7 +19943,7 @@ mod tests {
         let dropped = format!("\nwarning: Mist: {dropped} (/footage/mist.mp4)");
         assert!(written.contains(&dropped), "{written}");
         assert!(
-            written.ends_with("what the file warnings above say, whatever they asked."),
+            written.ends_with("what the file warnings above say."),
             "{written}"
         );
         assert!(!written.contains("Gorge") && !written.contains("Hall"));
@@ -20126,11 +20126,12 @@ mod tests {
         use wiremock::{Mock, ResponseTemplate};
 
         for (found, says) in [
-            (
-                serde_json::json!(["~/a.mp4", "/copy/a.mp4"]),
-                "Nothing to change",
-            ),
+            (serde_json::json!(["~/a.mp4"]), "Nothing to change"),
             (serde_json::json!(["/new/a.mp4"]), "Replace the old path"),
+            (
+                serde_json::json!(["~/a.mp4", "/new/a.mp4"]),
+                "Replace the old path",
+            ),
             (serde_json::json!([]), "Ask the user"),
         ] {
             let mock = mock_material_page().await;

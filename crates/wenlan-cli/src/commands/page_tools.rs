@@ -472,7 +472,8 @@ fn found_as_text(path: &str, found: &[String]) -> String {
         return "Not found near where it was. If you know where it is, replace the old path on the page."
             .into();
     }
-    if found.iter().any(|at| at == path) {
+    // With another place beside it, the person sees both and decides.
+    if found == [path] {
         return "The file is where the page says. Nothing to change.".into();
     }
     format!(
