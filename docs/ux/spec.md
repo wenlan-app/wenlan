@@ -1250,7 +1250,12 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `ux_ask_1_a_page_others_read_never_changes_what_the_person_wrote` and
   `ux_ask_1_a_locked_page_still_asks_for_what_the_person_typed`. A restore is never refused because sources no longer back
   the old text; those citations are marked as weak. The Lock still holds: a
-  locked page still waits as a card.
+  locked page still waits as a card. Anyone may lock a page; only you unlock it,
+  with its Lock switch in Wenlan or `wenlan pages unlock` in your own terminal,
+  never an AI tool or a command one runs. The same holds for how far an AI tool
+  is trusted (`wenlan agents edit`) and for what Wenlan reads from your AI
+  tools (UX-MEM-9). Tests `ux_who_2_only_the_person_unlocks_a_page` and
+  `ux_who_2_only_the_persons_terminal_unlocks_a_page`.
   You can delete a page you wrote from its menu in Wenlan or by typing
   `wenlan pages delete` in your own terminal and answering yes; it goes to
   Archived pages and can be undone. A pipe or `--yes` cannot, nor can

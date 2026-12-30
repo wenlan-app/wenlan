@@ -722,8 +722,12 @@ async fn reject_entity_page_mutation(
 /// (an agent refresh with or without `expected_version`, and every pipeline
 /// stage) stages a revision card instead of landing; human edits are never
 /// gated by it. The flag is metadata: it does not bump the page version.
+///
+/// Anyone may lock a page. Only the person may unlock one: an AI tool that
+/// could would let its own changes in.
 pub async fn handle_set_page_review_required(
     State(state): State<Arc<RwLock<ServerState>>>,
+    headers: HeaderMap,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     Path(id): Path<String>,
     Json(req): Json<wenlan_types::requests::SetPageReviewRequiredRequest>,
@@ -736,6 +740,14 @@ pub async fn handle_set_page_review_required(
     crate::read_scope::require_in_scope(&db, header_space.as_deref(), &id, &format!("page {id}"))
         .await?;
     reject_entity_page_mutation(&db, &id).await?;
+    if !req.required && !crate::memory_routes::caller_is_person(&headers) {
+        return Err(ServerError::ValidationError(
+            "page_unlock_needs_the_person: only the person can unlock a page. Ask them to do it \
+             with the page's Lock switch in Wenlan, or with `wenlan pages unlock` in their own \
+             terminal. Nothing was changed."
+                .into(),
+        ));
+    }
     if !db.set_page_review_required(&id, req.required).await? {
         return Err(ServerError::NotFound(format!("page {id} not found")));
     }
@@ -5870,6 +5882,7 @@ pub(crate) mod create_page_endpoint_tests {
             version
         );
 
+        // Nobody but the person unlocks it.
         let (status, body) = send_json(
             &app,
             "PUT",
@@ -5877,9 +5890,9 @@ pub(crate) mod create_page_endpoint_tests {
             json!({ "required": false }),
         )
         .await;
-        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
         assert!(
-            !db.get_page(&page_id)
+            db.get_page(&page_id)
                 .await
                 .unwrap()
                 .unwrap()
