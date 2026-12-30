@@ -17,6 +17,7 @@ use wenlan_types::repo_wiki::{
     RepoWikiDaily, RepoWikiPublishResult, RepoWikiPublishStatus, RepoWikiRunner,
 };
 
+use super::page_tools::{in_an_ai_tools_shell, opened_by_an_ai_tool};
 use super::rulesync::{file_label, terminal_error, terminal_json};
 use super::skills::{one_line, person_says_yes};
 use crate::client::WenlanClient;
@@ -182,6 +183,17 @@ impl WikiCommand {
             ) || (io::stdin().is_terminal() && io::stdout().is_terminal()),
             "Run this command in your own terminal and type yes when asked."
         );
+        ensure!(
+            !matches!(
+                self,
+                Self::RulesReview { .. }
+                    | Self::SharedRulesPropose { .. }
+                    | Self::SharedRulesReview { .. }
+                    | Self::RulesTeam { .. }
+            ) || !in_an_ai_tools_shell(),
+            "Only you can review or turn on rules for a repository or a team. Run this in your own terminal.{}",
+            opened_by_an_ai_tool()
+        );
         Ok(())
     }
 }
@@ -282,12 +294,20 @@ pub async fn run(
             print_binding(format, quiet, &binding)
         }
         WikiCommand::Publish => {
+            let before = client.repo_wiki_binding(space).await?;
             let result = client.publish_repo_wiki(space).await?;
             if !quiet {
                 match format {
                     ResolvedFormat::Json => print_json(&result)?,
                     ResolvedFormat::Table => println!("{}", describe_publish(&result)),
                 }
+            }
+            if let Some(before) = before {
+                let interactive = !quiet
+                    && matches!(format, ResolvedFormat::Table)
+                    && std::io::stdin().is_terminal()
+                    && std::io::stdout().is_terminal();
+                super::init::offer_daily(client, &before, interactive).await?;
             }
             Ok(())
         }

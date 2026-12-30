@@ -216,11 +216,11 @@ async fn brief_says_how_many_notes_rely_on_code_that_changed() {
     for (pending, expected) in [
         (
             Some(3_u32),
-            Some("3 pages rely on code that changed; /wenlan steep brings them up to date (Codex: $wenlan steep)"),
+            Some("3 pages rely on code that changed. The `steep` tool, where you have it, brings them up to date; never ask the user to run it."),
         ),
         (
             Some(1),
-            Some("1 page relies on code that changed; /wenlan steep brings them up to date (Codex: $wenlan steep)"),
+            Some("1 page relies on code that changed. The `steep` tool, where you have it, brings them up to date; never ask the user to run it."),
         ),
         (Some(0), None),
         (None, None),
@@ -248,7 +248,7 @@ async fn brief_says_how_many_notes_rely_on_code_that_changed() {
             Some(line) => assert!(text.contains(line), "{text}"),
             None => {
                 assert!(!text.contains("rely on code that changed"), "{text}");
-                assert!(!text.contains("/wenlan steep brings"), "{text}");
+                assert!(!text.contains("brings them up to date"), "{text}");
             }
         }
     }
@@ -258,7 +258,7 @@ async fn brief_says_how_many_notes_rely_on_code_that_changed() {
         (
             Some(2_u32),
             Some(
-                "2 pages rely on code that changed; /wenlan steep brings them up to date (Codex: $wenlan steep)",
+                "2 pages rely on code that changed. The `steep` tool, where you have it, brings them up to date; never ask the user to run it.",
             ),
         ),
         (Some(0), None),
@@ -325,7 +325,7 @@ async fn brief_says_when_the_model_has_already_looked_at_every_changed_note() {
         let text = text_of(&result);
         assert!(text.contains("2 pages rely on code that changed"), "{text}");
         assert_eq!(
-            text.contains("AI has looked at them; /wenlan steep fixes the obvious ones and the rest need a person (Codex: $wenlan steep)."),
+            text.contains("AI has looked at them. The `steep` tool, where you have it, fixes the obvious ones; the rest need a person."),
             expect_suffix,
             "{text}"
         );
@@ -442,7 +442,7 @@ async fn brief_tells_a_new_user_the_next_step_even_without_a_project() {
             text.starts_with("No Brief to show: this folder has no Space yet. Nothing is wrong."),
             "{text}"
         );
-        assert!(text.contains("`wenlan init`"), "{text}");
+        assert!(text.contains("The first save from a repository"), "{text}");
         assert!(text.contains(counts), "{text}");
         assert!(text.contains("Next step for the user: "), "{text}");
         assert!(text.contains(next), "{text}");

@@ -18,6 +18,7 @@ fn cli() -> Command {
         .env_remove("WENLAN_AGENT_NAME")
         .env_remove("WENLAN_SESSION")
         .env_remove("CODEX_THREAD_ID");
+    common::outside_ai_tools(&mut command);
     command
 }
 
@@ -669,6 +670,11 @@ fn a_refused_setup_command_writes_no_config() {
             .env("WENLAN_DATA_DIR", data_root.path())
             .env("HOME", data_root.path())
             .env("FIXTURE_KEY", "fixture-new")
+            // Anthropic is not asked about the fixture.
+            .env("HTTPS_PROXY", "http://127.0.0.1:9")
+            .env("https_proxy", "http://127.0.0.1:9")
+            .env("NO_PROXY", "")
+            .env("no_proxy", "")
             .args(args)
             .output()
             .unwrap();
@@ -690,6 +696,28 @@ fn a_refused_setup_command_writes_no_config() {
     let data_root = tempfile::tempdir().unwrap();
     let config = data_root.path().join("config.json");
     std::fs::write(&config, r#"{"anthropic_api_key":"fixture-kept"}"#).unwrap();
+    // A key Anthropic refuses is not saved; one it cannot be asked about is,
+    // and says so.
+    for (key, saved, says) in [
+        ("two\nlines", "fixture-kept", "so it was not saved"),
+        ("fixture-new", "fixture-new", "could not check the key"),
+    ] {
+        let output = cli()
+            .env("WENLAN_HOST", "http://127.0.0.1:9")
+            .env("WENLAN_DATA_DIR", data_root.path())
+            .env("FIXTURE_KEY", key)
+            .env("HTTPS_PROXY", "http://127.0.0.1:9")
+            .env("https_proxy", "http://127.0.0.1:9")
+            .env("NO_PROXY", "")
+            .env("no_proxy", "")
+            .args(["keys", "set", "anthropic", "--env", "FIXTURE_KEY"])
+            .output()
+            .unwrap();
+        let said = format!("{output:?}");
+        assert!(said.contains(says), "{said}");
+        let config = std::fs::read_to_string(&config).unwrap();
+        assert!(config.contains(saved), "{config}");
+    }
     cli()
         .env("WENLAN_HOST", "http://127.0.0.1:9")
         .env("WENLAN_DATA_DIR", data_root.path())
@@ -698,7 +726,7 @@ fn a_refused_setup_command_writes_no_config() {
         .success();
     assert!(!std::fs::read_to_string(&config)
         .unwrap()
-        .contains("fixture-kept"));
+        .contains("fixture-new"));
 
     let (host, _requests) = common::spawn_stub(vec![(
         "DELETE /api/setup/anthropic-key",
@@ -1918,11 +1946,48 @@ fn a_handoff_file_session_does_not_stand_in_for_the_caller() {
     assert!(!output.status.success(), "{output:?}");
     let said = String::from_utf8_lossy(&output.stderr);
     // The stub's refusal sentence, shown to the caller as it is.
-    assert!(said.contains("auth required"), "{output:?}");
+    assert!(said.contains("the stub requires auth"), "{output:?}");
     assert_eq!(lines, ["GET /api/health"]);
 
     // It accepts the caller: the write is credited to the file's session.
     let (output, lines) = handoff("codex:sess-1");
     assert!(output.status.success(), "{output:?}");
     assert_eq!(lines, ["GET /api/health", "POST /api/handoff"]);
+}
+
+/// UX-SKILL-SHARE-4: an offer from a shell an AI tool runs, though it gave no
+/// name, does not carry the person's key. The stub takes only that key.
+#[test]
+fn ux_skill_share_4_an_offer_from_an_ai_tools_shell_is_the_ai_tools() {
+    let data_root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        wenlan_types::person_key::path_in(data_root.path()),
+        "ab".repeat(32),
+    )
+    .unwrap();
+    let health =
+        json!({"status":"ok","db_initialized":true,"version":"test","data_root":data_root.path()});
+    let sent = json!({"team":"Acme","url":SERVER,"by_ai_tool":false,
+        "outcome":"sent","id":"offer-1","name":"ship","space":"everyone"});
+    for (tool, as_the_person) in [("", true), ("1", false)] {
+        let (host, requests) = common::spawn_stub(vec![
+            ("GET /api/health", health.to_string()),
+            (
+                "POST /api/team/skills/offer",
+                format!("AUTH403 x-wenlan-caller person {sent}"),
+            ),
+        ]);
+        let output = cli()
+            .env("WENLAN_HOST", &host)
+            .env("WENLAN_DATA_DIR", data_root.path())
+            .env("CLAUDECODE", tool)
+            .args(["team", "skills", "offer", "ship"])
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert_eq!(output.status.success(), as_the_person, "{said}");
+        assert!(served(&requests)
+            .iter()
+            .any(|(line, _)| line == "POST /api/team/skills/offer"));
+    }
 }

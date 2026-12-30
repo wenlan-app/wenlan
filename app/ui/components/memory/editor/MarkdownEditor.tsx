@@ -11,6 +11,7 @@ import {
 import type { ComponentType, RefAttributes } from "react";
 import { NativeMarkdownEditor } from "./NativeMarkdownEditor";
 import type { MaterialGrids } from "./materialCardsEditing";
+import type { TextFileStates } from "./writingPresentation";
 import type { PageLayersSettings } from "./pageLayersEditing";
 import type { SentenceProposalSettings } from "./sentenceProposals";
 import type { FixNowSettings } from "./fixNow";
@@ -41,6 +42,17 @@ export interface MarkdownEditorHandle {
   /** Scroll so the heading whose words are `text` sits at the top, without
    *  moving the cursor. False when the page has no such heading. */
   revealHeading(text: string): boolean;
+  /** The caret and undo steps, for another editor to go on with. */
+  exportState(): MarkdownEditorState | null;
+  /** A menu, the find panel, a table cell, selected text or an unfinished word
+   *  would be lost if another editor took over now. */
+  isBusy(): boolean;
+}
+
+export interface MarkdownEditorState {
+  readonly selection: MarkdownEditorSelection;
+  /** Undo steps of the document they were made in; absent in a plain text box. */
+  readonly history?: unknown;
 }
 
 /** Replace `from`..`to` of the document with `insert`. */
@@ -91,6 +103,8 @@ export interface MarkdownEditorSelection {
 export interface MarkdownEditorProps {
   initialDocument: string;
   initialSelection?: MarkdownEditorSelection;
+  /** Undo steps from the editor this one goes on from; `initialDocument` must be its text. */
+  initialHistory?: unknown;
   sessionId: string;
   seamless?: boolean;
   /** Smallest editor height in CSS pixels; defaults to 300. */
@@ -151,6 +165,8 @@ export interface MarkdownEditorProps {
   /** Draws a page's material cards. The plain-text fallback editor shows
    *  their Markdown. */
   materialGrids?: MaterialGrids | null;
+  /** Says what is up with a file the text names, after its name. */
+  textFiles?: TextFileStates | null;
 }
 
 export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(
@@ -172,6 +188,7 @@ const MarkdownEditorSession = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
     });
     const originalDocumentRef = useRef(props.initialDocument);
     const originalSelectionRef = useRef(props.initialSelection);
+    const originalHistoryRef = useRef(props.initialHistory);
     const fallbackEmittedRef = useRef(false);
     const [loadState, setLoadState] = useState<LoadState>(() => {
       const Editor = loadedCodeMirrorEditor()?.CodeMirrorMarkdownEditor;
@@ -205,6 +222,12 @@ const MarkdownEditorSession = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
         },
         revealHeading(text): boolean {
           return editorRef.current?.revealHeading(text) ?? false;
+        },
+        exportState(): MarkdownEditorState | null {
+          return editorRef.current?.exportState() ?? null;
+        },
+        isBusy(): boolean {
+          return editorRef.current?.isBusy() ?? true;
         },
         requestCancel(): boolean {
           if (editorRef.current) return editorRef.current.requestCancel();
@@ -305,6 +328,7 @@ const MarkdownEditorSession = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
       ...props,
       initialDocument: originalDocumentRef.current,
       initialSelection: originalSelectionRef.current,
+      initialHistory: originalHistoryRef.current,
     };
 
     if (loadState.status === "fallback") {

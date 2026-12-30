@@ -32,6 +32,7 @@ fn setup() -> Setup {
         folder: "second-brain".into(),
         ai_edits: None,
         linked_at: None,
+        github: None,
     };
     Setup {
         _dir: dir,
@@ -648,19 +649,43 @@ fn the_id_line_is_taken_out_exactly() {
 #[test]
 fn a_vault_inside_the_pages_folder_or_around_it_is_refused() {
     let s = setup();
+    let own = [s.vault.join("not-here")];
     let inner = s.pages.join("inner");
     std::fs::create_dir_all(&inner).unwrap();
-    assert!(check_link(&inner, &s.pages, "inner2", &[]).is_err());
+    assert!(check_link(&inner, &s.pages, &own, "inner2", &[]).is_err());
     let outer = s.pages.parent().unwrap().to_path_buf();
-    assert!(check_link(&outer, &s.pages, "x", &[]).is_err());
-    check_link(&s.vault, &s.pages, "second-brain", &[]).unwrap();
+    assert!(check_link(&outer, &s.pages, &own, "x", &[]).is_err());
+    check_link(&s.vault, &s.pages, &own, "second-brain", &[]).unwrap();
     assert!(check_link(
         &s.vault,
         &s.pages,
+        &own,
         "second-brain",
         std::slice::from_ref(&s.link)
     )
     .is_err());
+}
+
+/// The page about the person is in Wenlan's own folder (UX-YOU-5).
+#[test]
+fn ux_you_5_wenlans_own_folders_are_never_linked_as_notes() {
+    let s = setup();
+    // Two folders, as on an installed Wenlan: `~/.wenlan` and the data one.
+    let (home, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let own = [home.path().to_path_buf(), data.path().to_path_buf()];
+    let inside = data.path().join("linked-vaults");
+    std::fs::create_dir_all(&inside).unwrap();
+    for folder in [home.path(), data.path(), inside.as_path()] {
+        let refused = check_link(folder, &s.pages, &own, "x", &[]).unwrap_err();
+        assert!(
+            refused
+                .to_string()
+                .contains("linked_vault_overlaps_pages_folder"),
+            "{refused}"
+        );
+    }
+    // What the daemon passes names the folder the page is kept in.
+    assert!(crate::config::own_folders().contains(&crate::config::wenlan_home()));
 }
 
 #[test]
@@ -705,6 +730,7 @@ fn no_answer_about_ai_changes_counts_as_no() {
         folder: "v".into(),
         ai_edits: None,
         linked_at: None,
+        github: None,
     })
     .unwrap();
     assert_eq!(
@@ -734,4 +760,18 @@ fn a_note_page_is_locked_until_the_person_lets_the_ai_in() {
     assert!(note_needs_lock(&vaults(&s), "second-brain/收件匣.md"));
     s.link.ai_edits = Some(true);
     assert!(!note_needs_lock(&vaults(&s), "second-brain/收件匣.md"));
+}
+
+/// With one note, "none left" is not yet a sign of a lost folder.
+#[test]
+fn ux_cli_4_a_deleted_pages_folder_leaves_a_vaults_only_note_alone() {
+    let s = setup();
+    s.put_vault("only.md", "The only note.\n");
+    assert_eq!(s.pass().to_wiki, 1);
+    std::fs::remove_dir_all(&s.pages).unwrap();
+    std::fs::create_dir(&s.pages).unwrap();
+    for _ in 0..2 {
+        assert_eq!(s.pass().moved_to_trash, 0);
+        assert!(s.vault.join("only.md").exists());
+    }
 }

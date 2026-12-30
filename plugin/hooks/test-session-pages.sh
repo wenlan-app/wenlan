@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Bash tests for session-pages.sh: the SessionStart hook asks the conversation
+# Bash tests for session-pages.sh (UX-HAND-13): the SessionStart hook asks the conversation
 # to write a few waiting pages only when steeping is On demand and material is
 # waiting that no other run holds. A stand-in daemon on a free loopback port
 # answers; the real daemon's port is never used.
@@ -70,18 +70,27 @@ printf '{"background_ai_enabled": false}' >"$tmpbase/config.json"
 printf '{"items": [], "total": 12, "held": 2}' >"$tmpbase/new.json"
 out="$(run)"
 case "$out" in
-    *"10 item(s) in Wenlan are not in any page yet"*"at most 3 of them"*) got=yes ;;
+    *"10 item(s) in Wenlan are not in any page yet"*"at most 3 pages from them"*) got=yes ;;
     *) got="$out" ;;
 esac
 check "On demand with waiting material asks for at most three pages" yes "$got"
+# A helper reports after the answer, so its report would be the last thing the person reads.
+case "$out" in *"only your answer is left to write"*"Do all its tasks yourself"*"start a helper or background agent"*"answer their request in full"*) got=yes ;; *) got="$out" ;; esac
+check "the answer comes last and is not held up" yes "$got"
+for from in resume compact; do
+    check "silent when a conversation goes on ($from)" "" "$(printf '{"session_id":"abc-123", "source": "%s"}' "$from" | WENLAN_HOST="$host" bash "$HOOK")"
+done
 
 printf '{"items": [], "total": 2, "held": 0}' >"$tmpbase/new.json"
 out="$(run)"
-case "$out" in *"at most 2 of them"*) got=yes ;; *) got="$out" ;; esac
+case "$out" in *"at most 2 pages from them"*) got=yes ;; *) got="$out" ;; esac
 check "never asks for more pages than are waiting" yes "$got"
 
 printf '{"items": [], "total": 4, "held": 4}' >"$tmpbase/new.json"
 check "silent when every waiting item is already being written" "" "$(run)"
+
+printf '{"items": [], "total": 2, "held": 0, "all_left": true}' >"$tmpbase/new.json"
+check "silent when an AI tool already read what waits and left it" "" "$(run)"
 
 printf '{"items": [], "total": 0}' >"$tmpbase/new.json"
 check "silent when nothing is waiting" "" "$(run)"
@@ -107,7 +116,7 @@ check "names the tool and the conversation that asks" yes "$got"
 
 printf '{"items": [], "total": 2, "held": 0}' >"$tmpbase/new.json"
 out="$(WENLAN_AGENT_NAME='文瀾助手' run)"
-case "$out" in *"at most 2 of them"*) got=yes ;; *) got="$out" ;; esac
+case "$out" in *"2 item(s) in Wenlan"*) got=yes ;; *) got="$out" ;; esac
 grep -qiF 'x-agent-name: 文瀾助手' "$tmpbase/headers" || got="not sent as UTF-8: $got"
 check "a tool name in any script is sent and answered" yes "$got"
 

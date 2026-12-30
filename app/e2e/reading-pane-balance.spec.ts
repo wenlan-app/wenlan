@@ -89,6 +89,15 @@ for (const cfg of [
 
     await openPrimaryDestination(page, t.sidebar.pages);
     await openWikiNote(page, "Fixture architecture");
+    if (cfg.mode === "icons") {
+      // Choosing from the list widened the sidebar; drag it narrow again.
+      const edge = (await page.getByRole("separator", { name: "Resize sidebar", exact: true }).boundingBox())!;
+      await page.mouse.move(edge.x + edge.width / 2, 400);
+      await page.mouse.down();
+      await page.mouse.move(60, 400, { steps: 6 });
+      await page.mouse.up();
+      await expect(page.locator(".memory-shell")).toHaveAttribute("data-sidebar-layout", "icons");
+    }
     await expect(page.locator(".page-detail .cm-content")).toBeVisible();
     await readable(".page-detail-document", ".note-group-content");
     const wikiStart = (await page.locator(".page-detail-document").boundingBox())!.x;
@@ -98,23 +107,23 @@ for (const cfg of [
     await expect(page.locator(".note-group-document-tools .page-detail-actions-menu-trigger")).toBeVisible();
     await capture("wiki-info-closed");
     // Info and the note list open and close independently.
-    const directory = page.locator(".wiki-workspace-directory");
+    const directory = page.locator(".notes-workspace-sidebar .wiki-sidebar-directory");
     const listShown = await directory.isVisible();
     const shell = page.locator(".memory-shell");
     await expect(shell).toHaveAttribute("data-sidebar-layout", cfg.mode);
     await page.getByRole("button", { name: t.pageInspector.info, exact: true }).click();
     await expect(pane).toBeVisible();
     // Labels fold to icons while the rail, Info and a 600px note do not fit.
-    // No list of pages sits in the rail or beside the note (UX-FIND-4).
+    // The list of pages is part of the sidebar, never a column beside the note (UX-FIND-4).
     const folds = cfg.mode === "labels" && cfg.width < 240 + 320 + 600;
-    await expect(page.locator(".notes-workspace-sidebar .wiki-sidebar-directory")).toHaveCount(0);
+    await expect(page.locator(".wiki-workspace-directory")).toHaveCount(0);
     await expect(shell).toHaveAttribute("data-sidebar-layout", folds ? "icons" : cfg.mode);
     await expect(page.locator(".memory-shell[data-sidebar-auto-transition]")).toHaveCount(0);
     expect((await pane.boundingBox())!.width).toBe(320);
     await readable(".page-detail-document", ".note-group-content");
     expect(await page.locator(".page-detail .cm-line:not(.cm-writing-heading)").first().evaluate(el => ({ size: getComputedStyle(el).fontSize, leading: getComputedStyle(el).lineHeight }))).toEqual(sourceType);
     await balancedStart(".page-detail-document");
-    await expect(directory).toBeVisible({ visible: listShown });
+    await expect(directory).toBeVisible({ visible: listShown && !folds });
     await capture("wiki-info-open");
     if (folds) {
       // The rail toggle brings the labels back while Info stays open.

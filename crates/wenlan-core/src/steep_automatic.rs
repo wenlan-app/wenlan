@@ -56,13 +56,17 @@ pub enum CodeRewriteOutcome {
 
 /// Rewrite at most one `code_changed` note with `llm`. `None` when no note
 /// was waiting that this run may take (none judged `stale`, or each one held
-/// by an on-demand caller, waiting on a card, or already failed as it is).
+/// by an on-demand caller, waiting on a card, or already failed as it is), or
+/// when `llm` may not change pages by itself: the note waits for an AI tool.
 pub async fn rewrite_one_code_page(
     db: &MemoryDB,
     llm: &Arc<dyn LlmProvider>,
     prompts: &PromptRegistry,
     knowledge_path: Option<&std::path::Path>,
 ) -> Result<Option<CodeRewriteOutcome>, WenlanError> {
+    if !llm.corrects_sentences() {
+        return Ok(None);
+    }
     for (page, stale, _) in db.list_steep_code_pages().await? {
         if stale == 0 {
             continue;
@@ -188,11 +192,16 @@ async fn generate(
     }
 }
 
-/// `body` without `[n]` citation markers (and the space before each).
-fn drop_markers(body: &str) -> String {
-    static MARKER: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r" ?\[\d+(?:\s*,\s*\d+)*\]").unwrap());
-    MARKER.replace_all(body, "").into_owned()
+/// `body` without `[n]` citation markers (and the space before each). Numbers
+/// in code stay: `ports: [80, 443]` cites nothing.
+pub(crate) fn drop_markers(body: &str) -> String {
+    static MARKER: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"(?s)(?P<code>```.*?(?:```|\z)|~~~.*?(?:~~~|\z)|`[^`\n]+`)| ?\[\d+(?:\s*,\s*\d+)*\]",
+        )
+        .unwrap()
+    });
+    MARKER.replace_all(body, "$code").into_owned()
 }
 
 /// The reply without a code fence wrapped around all of it. A note that opens

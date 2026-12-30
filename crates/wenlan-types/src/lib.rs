@@ -5,6 +5,8 @@
 //! wenlan-core, wenlan-server, and the Tauri app. Dependencies are
 //! limited to serde and serde_json -- no heavy runtime deps.
 
+pub mod about_you;
+pub mod account;
 pub mod activity;
 pub mod ai_memory_import;
 pub mod attachments;
@@ -19,6 +21,8 @@ pub mod conversations;
 pub mod entities;
 pub mod events;
 pub mod folder_space;
+pub mod github_folder;
+pub mod github_sign_in;
 pub mod held_skills;
 pub mod import;
 pub mod lint;
@@ -55,9 +59,11 @@ pub mod rulesync;
 pub mod rulesync_settings;
 pub mod rulesync_skill;
 pub mod save_refusal;
+pub mod saved_from;
 pub mod session_context;
 pub mod sessions;
 pub mod shared_space;
+pub mod sidebar_order;
 pub mod skill_registry;
 pub mod skills;
 pub mod source_annotations;
@@ -68,10 +74,13 @@ pub mod steep_new;
 pub mod system_info;
 pub mod team;
 pub mod team_library;
+pub mod text_change;
 pub mod theme;
 pub mod things;
+pub mod this_computer;
 pub mod trust_scan;
 pub mod undo;
+pub mod untold;
 pub mod zotero;
 
 pub use undo::undo_code;
@@ -138,7 +147,7 @@ pub use sessions::{
     SessionReadEntry, SessionReadKind, SessionRef, UpsertSessionRequest, SESSION_HEADER,
 };
 pub use skills::{
-    saved_from_label, saved_from_self_named, RemoveRuleRequest, RemoveRuleResponse,
+    saved_from_label, saved_from_self_named, RemoveRuleRequest, RemoveRuleResponse, RemovedRule,
     RuleToolReached, RulesDeliveryMethod, RulesDeliveryResponse, RulesDeliveryState,
     SaveRuleRequest, SaveRuleResponse, SavedBy, SavedByKind, SavedRuleStatus, SkillBorrowRecord,
     SkillLine, SkillLineKind, SkillReportKind, SkillReportRequest, SkillSuggestion,

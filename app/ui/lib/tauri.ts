@@ -1394,6 +1394,16 @@ export interface AdoptedSkillUpdate {
 }
 
 export type SavedSkillScope = { kind: "shared" } | { kind: "tool"; tool: string };
+/** One text of a skill whose copies differ, in the words only it has (UX-SKILL-53). */
+export interface SkillWording {
+  tools: string[];
+  says?: string[];
+  /** Set when `says` is empty: the sentences this text does without. */
+  lacks?: string[];
+  more?: number;
+  other_files?: string[];
+}
+
 export interface RulesSkillProposal {
   id: string;
   name: string;
@@ -1419,7 +1429,7 @@ export interface RulesSkillProposal {
   /** Why an AI tool's save asks instead of going on by itself: the check that stopped it (UX-SKILL-50). */
   hold?: RulesSkillHold;
   /** Several tools keep their own, different copy of this new skill: one card, the newest copy as its text (UX-SKILL-53). */
-  twin?: { newer: string; older: string[] };
+  twin?: { newer: string; older: string[]; wordings?: SkillWording[]; /** The wordings say every difference. */ all_said?: boolean };
 }
 
 export type RulesSkillHold = "runs_command" | "looks_like_key" | "hidden_text" | "file_added_or_removed" | "other_version"
@@ -1567,7 +1577,26 @@ export interface ToolChangeSentLine {
   from_ai_tool?: boolean;
   added?: boolean;
   answer?: "accepted" | "added" | "dismissed";
+  /** The old and the new words of the skill's text (UX-ASK-5). */
+  changes?: TextChanges;
+  /** The same changes in whole sentences, up to a limit. */
+  all_changes?: { old?: string; new?: string }[];
+  /** The skill's other files that changed with it. */
+  other_files?: string[];
+  /** The person's other tools that did not get it, and why. Absent when Wenlan did not note them. */
+  left_out?: ToolLeftOut[];
+  /** The tool it was made in has moved on since, so it is only in `tools`. */
+  earlier?: boolean;
   at: number;
+}
+export interface TextChanges {
+  count: number;
+  /** The first changes; without `old` one was added, without `new` it was taken out. Empty when most of the text is new. */
+  shown?: { old?: string; new?: string }[];
+}
+export interface ToolLeftOut {
+  tool: string;
+  why: "not_there" | "own_version";
 }
 export interface SkillUpdatedLine {
   /** Names this update for Undo. */
@@ -1828,6 +1857,8 @@ export interface SharedSyncCounts {
   conflicts: number;
   skipped: number;
   held_back?: number;
+  /** The library's new pages left for the next pass. */
+  waiting?: number;
 }
 
 export interface SharedSyncRun {
@@ -3325,6 +3356,34 @@ export async function confirmSpace(name: string): Promise<void> {
   return invoke("confirm_space", { name });
 }
 
+/** The person's own order for the sidebar's Spaces and folders, kept with the
+ *  library. Rows are `space:<id>` or `folder:<top-level path>`; `shown` is null
+ *  until the person first arranges the list; `inside` is a folder's path and
+ *  the names of the folders in it. */
+export interface SidebarOrder { shown: string[] | null; more: string[]; inside: Record<string, string[]>; }
+export function getSidebarOrder(): Promise<SidebarOrder> {
+  return invoke("get_sidebar_order");
+}
+/** One change to the About you page; `by` is missing for the person's own. */
+export interface AboutYouChange { id: string; at: number; by?: string | null; added?: string[]; removed?: string[]; }
+/** The person's page of facts about themself (`USER.md`), not a page of the library. */
+export interface AboutYou { text: string; lines: string[]; version: string; last_change?: AboutYouChange | null; untold?: AboutYouChange[]; }
+export interface AboutYouChanged { page: AboutYou; change?: AboutYouChange | null; told: string; }
+export function getAboutYou(): Promise<AboutYou> {
+  return invoke("get_about_you");
+}
+/** `base` is the text the edit started from; Wenlan merges what changed
+    since. The same `id` sent again is saved once. */
+export function saveAboutYou(text: string, base: string, id: string): Promise<AboutYouChanged> {
+  return invoke("save_about_you", { text, base, id });
+}
+export function undoAboutYou(id: string): Promise<AboutYouChanged> {
+  return invoke("undo_about_you", { id });
+}
+export function setSidebarOrder(order: SidebarOrder): Promise<SidebarOrder> {
+  return invoke("set_sidebar_order", { order });
+}
+
 export async function reorderSpace(name: string, newOrder: number): Promise<void> {
   return invoke("reorder_space", { name, newOrder });
 }
@@ -4408,12 +4467,14 @@ export interface PageRedistillResponse {
    */
   gated?: boolean;
   revision_card_id?: string | null;
+  /** Suggestions filed beside the person's own sentences. */
+  suggested?: number;
   /** The note already says what its sources say; nothing was staged. */
   unchanged?: boolean;
   hint?: string | null;
   /**
-   * Present when `updated === false` because the daemon discarded the rebuild
-   * (today: the citation verification gate) rather than finding nothing to do.
+   * Why the page is still outdated, or why the daemon discarded a rebuild,
+   * rather than finding nothing to do.
    */
   reason?: string | null;
 }
@@ -4802,6 +4863,16 @@ export async function removePageCodeBasis(
 
 export type PageFileState = "ok" | "changed" | "missing" | "not_here" | "unreadable" | "stopped";
 
+/** A card on another page that names the same original. */
+export interface PageFileUse {
+  page_id: string;
+  title: string;
+  /** That card's title. */
+  card: string;
+  /** What that page says came of it, such as `Picked: calmer`. */
+  said?: string;
+}
+
 /** One original file a page's material card names, as it is on this computer now. */
 export interface PageFile {
   /** The card's title. */
@@ -4812,6 +4883,16 @@ export interface PageFile {
   state: PageFileState;
   /** Files of a changed folder that changed or are gone, by name. */
   changed_files?: string[];
+  /** Files that came into a folder since then and that the page does not name. */
+  new_files?: string[];
+  /** Other pages with a card for it. */
+  also_in?: PageFileUse[];
+  /** Why the version was dropped; `on` is absent when this page's own card says so. */
+  dropped?: { reason: string; picked?: string; on?: PageFileUse };
+  /** What this page says came of it. */
+  said?: string;
+  /** How many files of a very big folder are not followed. */
+  not_checked?: number;
 }
 
 export async function listPageFiles(pageId: string): Promise<PageFile[]> {
@@ -6271,6 +6352,58 @@ export interface LinkedVault {
   kept_notes?: KeptNotes;
   /** Notes Git left a conflict in, which wait until the person settles it. */
   conflicts?: KeptNotes;
+  /** Its GitHub repository, when the person connected it. */
+  github?: GithubFolderStatus;
+}
+
+/** Why a connected folder waits for the person; `why` is the daemon's code. */
+export interface GithubFolderProblem {
+  why: string;
+  count?: number;
+  on_github?: boolean;
+  files?: string[];
+  file?: string;
+  said?: string;
+}
+
+/** Where a connected folder stands. */
+export interface GithubFolderStatus {
+  /** `owner/name` on GitHub. */
+  repository: string;
+  state: "not_yet" | "synced" | "later" | "stopped";
+  problem?: GithubFolderProblem;
+  /** Second versions of files both sides had changed, while they are there. */
+  kept_both?: string[];
+  synced_at?: number;
+}
+
+/** How many files may go on each side, because that many went on the other. */
+export interface MayDelete {
+  in_folder?: number;
+  on_github?: number;
+}
+
+/** A linked folder that belongs to a repository on GitHub, connected or not. */
+export interface FolderOnGithub {
+  path: string;
+  repository: string;
+}
+
+/** The person's GitHub sign-in. It never holds a token. */
+export interface GithubSignIn {
+  state: "signed_out" | "waiting" | "signed_in" | "sign_in_again";
+  login?: string;
+  /** The name the person gave on GitHub, if any. */
+  name?: string;
+  /** Their picture there, as a `data:` address. */
+  picture?: string;
+  /** While waiting: the short code, and the GitHub page to type it on. */
+  code?: string;
+  open?: string;
+  /** While waiting: seconds to leave between two checks. */
+  check_every?: number;
+  /** Why the last code did not work. */
+  problem?: "code_expired" | "declined" | "refused";
 }
 
 export interface LinkedVaults {
@@ -6292,6 +6425,110 @@ export async function listLinkedVaults(): Promise<LinkedVaults> {
 /** Answer "may the AI change this vault's notes directly?" (asked once). */
 export async function setLinkedVaultAiEdits(path: string, allow: boolean): Promise<LinkedVaults> {
   return invoke("set_linked_vault_ai_edits", { path, allow });
+}
+
+/** The linked folders that belong to a repository on GitHub. */
+export async function listFoldersOnGithub(): Promise<FolderOnGithub[]> {
+  const answer = await invoke<{ folders: FolderOnGithub[] }>("list_folders_on_github");
+  return answer.folders;
+}
+
+/** Keep a linked folder the same as its GitHub repository, or stop. */
+export async function connectFolderToGithub(path: string, on: boolean): Promise<LinkedVaults> {
+  return invoke("connect_folder_to_github", { path, on });
+}
+
+/**
+ * Look at a connected folder now; the first time can take minutes.
+ * `mayDelete` is what the person said may go although it is many.
+ */
+export async function syncFolderWithGithub(path: string, mayDelete: MayDelete = {}): Promise<LinkedVaults> {
+  return invoke("sync_folder_with_github", { path, mayDelete });
+}
+
+/** Who is signed in to GitHub. */
+export async function githubSignIn(): Promise<GithubSignIn> {
+  return invoke("github_sign_in");
+}
+
+/** A new short code to type on GitHub. */
+export async function githubSignInStart(): Promise<GithubSignIn> {
+  return invoke("github_sign_in_start");
+}
+
+/** Whether the code was used yet. */
+export async function githubSignInCheck(): Promise<GithubSignIn> {
+  return invoke("github_sign_in_check");
+}
+
+/** Forget the sign-in on this computer. */
+export async function githubSignOut(): Promise<GithubSignIn> {
+  return invoke("github_sign_out");
+}
+
+/** Where the library is kept on GitHub, and where it could be. */
+export interface LibraryOnGithub {
+  /** `owner/wenlan`, or the one the person's other computers use. */
+  suggested?: string;
+  /** GitHub's page that makes that repository, filled in. */
+  create: string;
+  /** GitHub's page where the person lets Wenlan use it. */
+  allow: string;
+  library?: GithubFolderStatus;
+  /** Bringing both sides together the first time, which can take minutes. */
+  starting?: boolean;
+  /** The folder the library syncs through instead. */
+  other_folder?: string;
+  /** Why the repository just asked for could not be used. */
+  problem?: GithubFolderProblem;
+}
+
+export async function libraryOnGithub(): Promise<LibraryOnGithub> {
+  return invoke("library_on_github");
+}
+
+/** Keep the library in this private repository. The first time can take
+ *  minutes, and goes on without anyone waiting for it. */
+export async function keepLibraryOnGithub(repository: string): Promise<LibraryOnGithub> {
+  return invoke("keep_library_on_github", { repository });
+}
+
+/** Look at the library's repository now. */
+export async function syncLibraryWithGithub(mayDelete: MayDelete = {}): Promise<LibraryOnGithub> {
+  return invoke("sync_library_with_github", { mayDelete });
+}
+
+/** One computer signed in to the person's Wenlan account. */
+export interface AccountComputer {
+  /** The id the library's folder knows it by too. */
+  id: string;
+  name: string;
+  here: boolean;
+  seen_at: number;
+}
+
+/** The person's Wenlan account, as it stood at the last look. */
+export interface WenlanAccount {
+  /** `off`: this Wenlan has no account service to ask. */
+  state: "off" | "signed_out" | "signed_in" | "removed_elsewhere";
+  sign_ins: { provider: string; login: string }[];
+  /** Where the library is, as `github:alex/wenlan`. */
+  library?: string;
+  computers: AccountComputer[];
+}
+
+export async function wenlanAccount(): Promise<WenlanAccount> {
+  return invoke("wenlan_account");
+}
+
+/** Sign another computer out. Its pages stay there. */
+export async function removeAccountComputer(id: string): Promise<WenlanAccount> {
+  return invoke("remove_account_computer", { id });
+}
+
+/** Delete what the account's service knows, and sign out here. */
+export async function deleteAccount(): Promise<WenlanAccount> {
+  return invoke("delete_account");
 }
 
 /** Restart the daemon so it moves the pages folder. Rejects with a typed restart error. */

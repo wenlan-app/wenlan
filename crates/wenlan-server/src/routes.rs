@@ -687,8 +687,8 @@ pub struct DistillRequest {
     #[serde(default, alias = "page_id")]
     pub target: Option<String>,
 
-    /// Explicit single-page rebuild used internally by steep. Protection is
-    /// retained during generation; authored content and review locks stay gated.
+    /// "Update from sources" on one page: adds and corrects, never writes the
+    /// page anew. The person's sentences and locked pages get proposals.
     /// Only valid when target resolves to a single page; otherwise returns a hint.
     /// Requires daemon LLM.
     #[serde(default)]
@@ -764,9 +764,22 @@ fn add_preview_outcome(
             response["revision_card_id"] = serde_json::json!(card);
         }
     }
+    if outcome.suggested > 0 {
+        response["suggested"] = serde_json::json!(outcome.suggested);
+    }
     if outcome.acknowledged {
         response["unchanged"] = serde_json::json!(true);
     }
+    let hint = match outcome.discard_reason.as_deref() {
+        Some(wenlan_core::contradiction_fix::WAITS_FOR_AI_TOOL) => {
+            "the model set up here may not change a page that exists; steep this page in your AI tool"
+        }
+        Some(wenlan_core::contradiction_fix::SOURCE_REMOVED) => {
+            "a source of this page was deleted, and the page may still say what it said; Wenlan leaves such a page as it is, marked"
+        }
+        _ => return,
+    };
+    response["hint"] = serde_json::json!(hint);
 }
 
 fn distill_response_generated(response: &serde_json::Value) -> bool {
@@ -920,13 +933,10 @@ async fn handle_distill_inner(
                     "page_id": page_id,
                     "updated": outcome.wrote,
                 });
-                // Say WHY nothing was written when the citation gate
-                // discarded the rebuild — otherwise `updated: false`
-                // reads as "already up to date".
-                if !outcome.wrote {
-                    if let Some(reason) = outcome.discard_reason.clone() {
-                        response["reason"] = serde_json::json!(reason);
-                    }
+                // Why the page is still outdated, or why a rebuild was
+                // discarded; `updated: false` alone reads as "up to date".
+                if let Some(reason) = outcome.discard_reason.clone() {
+                    response["reason"] = serde_json::json!(reason);
                 }
                 add_preview_outcome(&mut response, &outcome);
                 return Ok(Json(response));
@@ -1263,12 +1273,10 @@ async fn handle_redistill_inner(
             "status": "ok",
             "updated": outcome.wrote,
         });
-        // Say WHY nothing was written when the citation gate discarded the
-        // rebuild — otherwise `updated: false` reads as "already up to date".
-        if !outcome.wrote {
-            if let Some(reason) = outcome.discard_reason.clone() {
-                response["reason"] = serde_json::json!(reason);
-            }
+        // Why the page is still outdated, or why a rebuild was discarded;
+        // `updated: false` alone reads as "already up to date".
+        if let Some(reason) = outcome.discard_reason.clone() {
+            response["reason"] = serde_json::json!(reason);
         }
         add_preview_outcome(&mut response, &outcome);
         Ok(Json(response))
@@ -2804,6 +2812,7 @@ mod redistill_contract_tests {
     #[tokio::test]
     async fn page_redistill_with_only_external_llm_runs_the_rebuild() {
         let (app, state, db, page_id, _tmp) = seeded_user_edited_page().await;
+        db.set_page_stale(&page_id, "source_updated").await.unwrap();
         // Only the external slot (Ollama / LM Studio) is populated; the
         // on-device (`llm`) and Anthropic routine (`api_llm`) slots stay None.
         let mock: Arc<dyn LlmProvider> = Arc::new(RebuildMockProvider { available: true });
@@ -2831,10 +2840,10 @@ mod redistill_contract_tests {
             payload["status"], "ok",
             "external-only server must run the rebuild, not skip: {payload}"
         );
-        assert!(
-            payload.get("hint").is_none(),
-            "a completed rebuild carries no skip hint: {payload}"
-        );
+        // This model may not change a page that exists, and the answer says
+        // what can.
+        assert_eq!(payload["reason"], "waits_for_ai_tool");
+        assert!(payload["hint"].as_str().unwrap().contains("AI tool"));
 
         let page = db
             .get_page(&page_id)
@@ -3086,6 +3095,11 @@ mod redistill_contract_tests {
         db.set_page_stale(&page_id, "source_updated")
             .await
             .expect("mark page stale");
+        // A locked page: the kind that "Update from sources" still writes
+        // again, as a card.
+        db.set_page_review_required(&page_id, true)
+            .await
+            .expect("lock the page");
         let page = db
             .get_page(&page_id)
             .await

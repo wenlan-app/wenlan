@@ -521,9 +521,10 @@ function readWhenNeededWhen(text: string | undefined): string {
   return /^When:[ \t]*(.*)$/mu.exec(text ?? "")?.[1].trim() ?? "";
 }
 
-/** The tools named on a read-when-needed rule's `Only:` line; none means every tool. */
+/** The tools named on a read-when-needed rule's `Only:` line; none means every
+ *  tool. Only the second line counts, as in Wenlan's own reading of it. */
 function readWhenNeededOnly(text: string | undefined): string[] {
-  const line = /^Only:[ \t]*(.*)$/mu.exec(text ?? "")?.[1] ?? "";
+  const line = /^Only:[ \t]*(.*)$/u.exec((text ?? "").split("\n")[1]?.trimEnd() ?? "")?.[1] ?? "";
   return line.split(",").map((id) => id.trim()).filter(Boolean);
 }
 
@@ -540,6 +541,26 @@ export function readWhenNeededScope(t: TFunction, language: string | undefined, 
     : t("rulesSetup.readWhenNeededAllTools");
 }
 
+/** "All your tools (was: Only for Codex)" when an edit changes which tools a
+ *  read-when-needed rule is for; the diff leaves that line out. */
+function scopeChange(t: TFunction, language: string | undefined, change: PersonalRulePlan["changes"][number]): string | null {
+  if (change.layer?.kind !== "read_when_needed" || readWhenNeededKind(change) !== "edit") return null;
+  const [was, now] = [readWhenNeededOnly(change.before), readWhenNeededOnly(change.after)];
+  if ([...was].sort().join() === [...now].sort().join()) return null;
+  return t("rulesSetup.readWhenNeededScopeWas", { now: readWhenNeededScope(t, language, now), was: readWhenNeededScope(t, language, was) });
+}
+
+/** One line per rule that a plan gives to other tools, for its closed row:
+ *  Apply is there too, so it says this before the change is opened. */
+export function planScopeChanges(t: TFunction, language: string | undefined, plan: PersonalRulePlan): string[] {
+  return plan.changes.flatMap((change) => {
+    const scope = scopeChange(t, language, change);
+    if (!scope || change.layer?.kind !== "read_when_needed") return [];
+    const name = humanName(change.layer.name ?? "");
+    return [name ? `${name} · ${scope}` : scope];
+  });
+}
+
 function PersonalRuleChange({ change, titled, exact, hideMoved = false, labelled = false }: { readonly change: PersonalRulePlan["changes"][number]; readonly titled: boolean; readonly exact: boolean; readonly hideMoved?: boolean; readonly labelled?: boolean }) {
   const { t, i18n } = useTranslation();
   if (change.layer?.kind !== "read_when_needed") {
@@ -554,8 +575,15 @@ function PersonalRuleChange({ change, titled, exact, hideMoved = false, labelled
   const kind = readWhenNeededKind(change);
   const text = kind === "remove" ? change.before : change.after;
   const when = readWhenNeededWhen(text);
-  // The heading and the scope line already say the When and Only fields, so the diff shows only the rule's text.
   const only = readWhenNeededOnly(text);
+  const moved = scopeChange(t, i18n.resolvedLanguage, change);
+  const scope = moved ?? readWhenNeededScope(t, i18n.resolvedLanguage, only);
+  // The heading and the scope line say these fields, so the diff leaves them
+  // out; an edit's old `When:`, or an `Only:` line in its text, is said nowhere else.
+  const onlyInText = [change.before, change.after].some((doc) => (doc ?? "").split("\n").slice(2).some((line) => line.startsWith("Only:")));
+  const hide = kind !== "edit" ? /^(When|Only):/u : moved && !onlyInText ? /^Only:/u : undefined;
+  // Only who the rule is for changes: the scope line says all of it.
+  const textChanges = !moved || !hide || (change.diff ?? "").split("\n").some((line) => /^[+-](?![+-]{2} )/u.test(line) && !!line.slice(1).trim() && !hide.test(line.slice(1)));
   if (labelled) {
     // On a row: the group's heading says "Read when needed" once; each rule is
     // its title, the tools only when not every tool, then its text.
@@ -563,15 +591,15 @@ function PersonalRuleChange({ change, titled, exact, hideMoved = false, labelled
     const name = change.layer.name ? humanName(change.layer.name) : when;
     return <section className="rules-need-change rules-need-rwn">
       <h4>{name ? t(`rulesSetup.readWhenNeededTitle.${kind}`, { when: name }) : t("rulesSetup.store.readWhenNeeded")}
-        {only.length > 0 && ` · ${readWhenNeededScope(t, i18n.resolvedLanguage, only)}`}</h4>
+        {(moved || only.length > 0) && ` · ${scope}`}</h4>
       {when && when !== name && <p className="rules-need-when" title={when}>{when}</p>}
-      {change.diff && <RulesSetupDiff diff={change.diff} skipBlank hide={/^(When|Only):/u} exact={exact} />}
+      {change.diff && textChanges && <RulesSetupDiff diff={change.diff} skipBlank hide={hide} exact={exact} />}
     </section>;
   }
   return <section>
     {titled && <h3>{when ? t(`rulesSetup.readWhenNeededTitle.${kind}`, { when }) : t("rulesSetup.store.readWhenNeeded")}</h3>}
-    <p className="rules-setup-files">{readWhenNeededScope(t, i18n.resolvedLanguage, only)}</p>
-    {change.diff && <RulesSetupDiff diff={change.diff} skipBlank hide={/^(When|Only):/u} exact={exact} />}
+    <p className="rules-setup-files">{scope}</p>
+    {change.diff && textChanges && <RulesSetupDiff diff={change.diff} skipBlank hide={hide} exact={exact} />}
   </section>;
 }
 
@@ -707,7 +735,9 @@ export function skillConsequences(t: TFunction, language: string | undefined, na
 export function skillProposalTitle(t: TFunction, proposal: RulesSkillProposal, toolName: (id: string) => string = savedToolName): string {
   const name = humanName(proposal.name);
   if (proposal.twin) {
-    const { newer, older } = proposal.twin;
+    const { newer, wordings = [] } = proposal.twin;
+    // The tools whose words differ; a copy nobody touched is not named.
+    const older = wordings.length > 1 ? wordings.slice(1).map((one) => one.tools[0]) : proposal.twin.older;
     const other = older.length === 1 ? toolName(older[0]) : t("rulesSetup.need.skillTwinOthers", { count: older.length });
     return t("rulesSetup.need.skillTwinTitle", { name, newer: toolName(newer), other });
   }
@@ -721,7 +751,8 @@ export function skillProposalTitle(t: TFunction, proposal: RulesSkillProposal, t
     }
     return t("rulesSetup.need.skillToolChange", { name, tool: toolName(proposal.origin.tool) });
   }
-  return t(proposal.origin.kind === "agent" && proposal.changes ? "rulesSetup.need.skillChange" : "rulesSetup.need.skillProposal", { name });
+  if (proposal.origin.kind !== "agent" || !proposal.changes) return t("rulesSetup.need.skillProposal", { name });
+  return t(proposal.origin.agent === FROM_LIBRARY ? "rulesSetup.need.skillChangeLibrary" : "rulesSetup.need.skillChange", { name });
 }
 
 /** Who made a version that waits beside a card, in plain words: a tool's own copy, an AI tool it
@@ -730,11 +761,14 @@ export function skillVersionMaker(t: TFunction, version: RulesSkillProposal, too
   const { origin } = version;
   if (origin.kind === "tool") return t("rulesSetup.need.versionOwnCopy", { tool: toolName(origin.tool) });
   if (origin.kind === "agent" && !version.from_web) {
+    if (origin.agent === FROM_LIBRARY) return t("rulesSetup.skillList.setBy.fromLibrary");
     const known = knownSaver(origin.agent);
     return known ? t("rulesSetup.need.versionSavedBy", { tool: known }) : t("rulesSetup.need.versionSavedByAi");
   }
   return t(version.from_web ? "rulesSetup.need.versionSavedByWeb" : "rulesSetup.need.versionSavedByAi");
 }
+/** Who the daemon says saved a skill that came along through the library (`FROM_LIBRARY`). */
+export const FROM_LIBRARY = "another computer";
 const SAVED_TOOL_AGENTS = ["claude-code", "codex", "gemini-cli", "antigravity", "copilot-cli", "cursor", "opencode", "muse-code"];
 /** The name of the AI tool that saved something; nothing for an id a person would not know. */
 export function knownSaver(agent: string): string | undefined {
@@ -746,10 +780,11 @@ export function knownSaver(agent: string): string | undefined {
 export function skillSavedLines(t: TFunction, proposal: RulesSkillProposal): string[] {
   if (proposal.origin.kind !== "agent") return [];
   const others = proposal.other_versions?.length ? proposal.other_versions : (proposal.also_saved_by ?? []);
+  const from = proposal.from_web ? "savedByWeb" : proposal.origin.agent === FROM_LIBRARY ? "fromLibrary" : "savedByLocal";
   // Another AI tool's version is already said by its own line.
   const why = proposal.hold && proposal.hold !== "other_version" ? [t(`rulesSetup.need.hold.${proposal.hold}`)] : [];
   return [
-    t(proposal.from_web ? "rulesSetup.need.savedByWeb" : "rulesSetup.need.savedByLocal"),
+    t(`rulesSetup.need.${from}`),
     ...(others.length ? [t("rulesSetup.need.alsoSavedBy", { count: others.length })] : []),
     ...why,
   ];

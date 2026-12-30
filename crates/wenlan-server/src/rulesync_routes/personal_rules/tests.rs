@@ -8,6 +8,7 @@ use wenlan_types::personal_rules::{PersonalRuleEdit, PersonalRuleLayer};
 
 mod applied;
 mod carry;
+mod library;
 mod real_shapes;
 mod stuck_tool;
 
@@ -1379,11 +1380,17 @@ fn legacy_donor_receipts_are_recovered_or_refused_without_losing_local_lines() {
     }
 }
 
+/// A record that still names a shared rule taken out long ago is refused as
+/// it is. Loading the setup forgets that name, so the person is not stuck
+/// and the rule does not come back.
 #[test]
-fn stale_legacy_shared_donor_is_refused_instead_of_resurrected() {
+fn stale_legacy_shared_donor_is_forgotten_instead_of_resurrected() {
     use super::super::tests::{accept_local_rule_additions, CODEX};
 
     let fixture = adopted_fixture();
+    let original = text(&fixture.setup.load().unwrap().unwrap().backup[Path::new(CODEX)])
+        .unwrap()
+        .to_owned();
     let line = "A portable donor rule.\n";
     accept_local_rule_additions(&fixture, line);
     share_fixture_rules(&fixture);
@@ -1429,12 +1436,9 @@ fn stale_legacy_shared_donor_is_refused_instead_of_resurrected() {
         .expect("a stale donor cannot be safely restored");
     assert!(error.to_string().contains("origin"), "{error:#}");
     let restored = fixture.setup.restore().unwrap();
-    assert!(
-        restored.blocked.iter().any(|item| item.contains("origin")),
-        "{restored:?}"
-    );
-    assert_eq!(fixture.text(CODEX), before);
+    assert!(restored.blocked.is_empty(), "{restored:?}");
     assert!(!before.contains(line));
+    assert_eq!(fixture.text(CODEX), original);
 }
 
 #[test]
@@ -1507,7 +1511,7 @@ fn propose(fixture: &Fixture, edits: Vec<PersonalRuleEdit>) -> PersonalRulePlan 
     propose_with_origin(fixture, edits, Some("claude-code".into()), None)
 }
 
-fn propose_with_origin(
+pub(in crate::rulesync_routes) fn propose_with_origin(
     fixture: &Fixture,
     edits: Vec<PersonalRuleEdit>,
     proposer: Option<String>,
@@ -6075,7 +6079,7 @@ fn ux_rule_share_1_only_a_yes_in_wenlan_changes_the_team_copy() {
 fn ux_chat_17_ai_tool_answer_applies_once_and_records_answered_via() {
     let fixture = adopted_fixture();
     let (plan, snapshot, generated) = ai_tool_page_move(&fixture);
-    let listed = ai_tool::relayable_plans(&fixture.setup).unwrap();
+    let listed = ai_tool::relayable_plans(&fixture.setup, false).unwrap();
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].id, plan.id);
     assert_eq!(listed[0].rule_count, 2);
@@ -6125,7 +6129,9 @@ fn ux_chat_17_ai_tool_answer_applies_once_and_records_answered_via() {
     let after = std::fs::read(fixture.setup.data.join(storage::MANIFEST)).unwrap();
     let again = ai_tool::shown_plan(&fixture.setup, &request).unwrap_err();
     assert!(matches!(again, ServerError::NotFound(_)), "{again}");
-    assert!(ai_tool::relayable_plans(&fixture.setup).unwrap().is_empty());
+    assert!(ai_tool::relayable_plans(&fixture.setup, false)
+        .unwrap()
+        .is_empty());
     assert_eq!(
         std::fs::read(fixture.setup.data.join(storage::MANIFEST)).unwrap(),
         after
@@ -6144,7 +6150,12 @@ fn ux_chat_17_ai_tool_answer_refuses_wrong_fingerprint_unknown_and_expired() {
     wrong.fingerprint = "0".repeat(64);
     let error = ai_tool::shown_plan(&fixture.setup, &wrong).unwrap_err();
     assert!(matches!(error, ServerError::Conflict(_)), "{error}");
-    assert_eq!(ai_tool::relayable_plans(&fixture.setup).unwrap().len(), 1);
+    assert_eq!(
+        ai_tool::relayable_plans(&fixture.setup, false)
+            .unwrap()
+            .len(),
+        1
+    );
 
     for id in [Uuid::new_v4().simple().to_string(), "not-a-plan".into()] {
         let unknown = AiToolAnswerRequest {
@@ -6163,7 +6174,9 @@ fn ux_chat_17_ai_tool_answer_refuses_wrong_fingerprint_unknown_and_expired() {
     std::fs::write(&plans_file, serde_json::to_vec(&plans).unwrap()).unwrap();
     let error = ai_tool::shown_plan(&fixture.setup, &ai_tool_answer(&plan)).unwrap_err();
     assert!(matches!(error, ServerError::NotFound(_)), "{error}");
-    assert!(ai_tool::relayable_plans(&fixture.setup).unwrap().is_empty());
+    assert!(ai_tool::relayable_plans(&fixture.setup, false)
+        .unwrap()
+        .is_empty());
     assert_eq!(
         std::fs::read(fixture.setup.data.join(storage::MANIFEST)).unwrap(),
         before
@@ -6178,7 +6191,7 @@ fn ux_chat_19_ai_tool_lists_and_applies_a_small_proposed_change() {
     let fixture = adopted_fixture();
     let (edits, _, _) = shared_and_claude_edits(&fixture);
     let plan = propose(&fixture, edits);
-    let listed = ai_tool::relayable_plans(&fixture.setup).unwrap();
+    let listed = ai_tool::relayable_plans(&fixture.setup, false).unwrap();
     assert_eq!(listed.len(), 1, "{listed:?}");
     assert_eq!(listed[0].id, plan.id);
     assert_eq!(listed[0].kind, AiToolPlanKind::Change);
@@ -6228,16 +6241,21 @@ fn ux_chat_19_ai_tool_lists_and_applies_a_small_proposed_change() {
     // Counts once.
     let again = ai_tool::shown_plan(&fixture.setup, &request).unwrap_err();
     assert!(matches!(again, ServerError::NotFound(_)), "{again}");
+    // A second yes on another screen hears that it was answered, not that
+    // the change has to be made again.
+    let second = apply(&fixture, &plan).unwrap_err().to_string();
+    assert!(second.contains("already answered"), "{second}");
 }
 
 /// UX-CHAT-19: a restore, a change that would replace newer lines, a change
-/// that drops a heading and one too long to read in one question box are
-/// answered in Wenlan only, and stay waiting there.
+/// that drops a heading are answered in Wenlan only, and stay waiting there.
+/// One too long to read in one question box goes only to a caller that asks
+/// with its summary (UX-CHAT-34).
 #[test]
-fn ux_chat_19_ai_tool_cannot_answer_a_restore_a_conflict_or_a_long_change() {
+fn ux_chat_19_ai_tool_cannot_answer_a_restore_or_a_conflict_and_sums_up_a_long_change() {
     let in_wenlan_only = |fixture: &Fixture, plan: &PersonalRulePlan| {
         assert!(
-            ai_tool::relayable_plans(&fixture.setup)
+            ai_tool::relayable_plans(&fixture.setup, true)
                 .unwrap()
                 .iter()
                 .all(|listed| listed.id != plan.id),
@@ -6281,7 +6299,19 @@ fn ux_chat_19_ai_tool_cannot_answer_a_restore_a_conflict_or_a_long_change() {
         .changes
         .iter()
         .all(|change| change.shown_lines().is_some()));
-    in_wenlan_only(&fixture, &plan);
+    let sent = |with_long| {
+        let listed = ai_tool::relayable_plans(&fixture.setup, with_long).unwrap();
+        listed.iter().any(|one| one.id == plan.id)
+    };
+    assert!(sent(true) && !sent(false));
+    let unshown = |with_long| {
+        ai_tool::unshown_plans(&fixture.setup, with_long)
+            .unwrap()
+            .len()
+    };
+    assert_eq!((unshown(false), unshown(true)), (1, 0));
+    let shown = ai_tool::shown_plan(&fixture.setup, &ai_tool_answer(&plan)).unwrap();
+    assert_eq!(shown.id, plan.id);
 
     // A change that puts in a heading: the rules below it change meaning.
     let fixture = adopted_fixture();
@@ -6459,6 +6489,55 @@ async fn ux_chat_17_router_refuses_ai_tool_answers_without_the_local_mcp_server(
     }
 }
 
+/// UX-CHAT-29: the same door guards the Undo on a card.
+#[tokio::test]
+async fn ux_chat_29_router_refuses_an_undo_without_the_local_mcp_server() {
+    use axum::body::Body;
+    use axum::extract::connect_info::ConnectInfo;
+    use axum::http::Request as HttpRequest;
+    use tower::ServiceExt;
+    use wenlan_types::requests::{
+        CALLER_HEADER, MCP_CALLER_VALUE, PERSON_CALLER_VALUE, PERSON_KEY_HEADER,
+    };
+
+    let state = std::sync::Arc::new(tokio::sync::RwLock::new(crate::state::ServerState::new()));
+    let peer = ConnectInfo::<std::net::SocketAddr>("127.0.0.1:50000".parse().unwrap());
+    for (caller, by_person) in [(MCP_CALLER_VALUE, false), (PERSON_CALLER_VALUE, true)] {
+        let mut request = HttpRequest::builder()
+            .method("POST")
+            .uri("/api/rules/personal/ai-tool/undo")
+            .header("content-type", "application/json")
+            .header(CALLER_HEADER, caller);
+        if by_person {
+            request = request.header(PERSON_KEY_HEADER, crate::person_key::test_key());
+        }
+        let undo = serde_json::json!({"kind": "rule_change", "code": "he3sjn"}).to_string();
+        let mut request = request.body(Body::from(undo)).unwrap();
+        if by_person {
+            request.extensions_mut().insert(peer);
+        }
+        let response = crate::router::build_router(state.clone())
+            .oneshot(request)
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status(),
+            axum::http::StatusCode::UNPROCESSABLE_ENTITY
+        );
+        let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let answer: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(
+            answer["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("Only the person's AI tool"),
+            "{caller}: {answer}"
+        );
+    }
+}
+
 /// UX-SKILL-39: a `wenlan-mcp` from before `skipped_tools` refuses unknown
 /// fields, so the waiting list leaves them out unless the caller asks; and a
 /// plan no tool would get is never offered.
@@ -6483,6 +6562,7 @@ fn ux_skill_39_waiting_list_suits_an_older_wenlan_mcp() {
         tools: tools.iter().map(|tool| (*tool).to_owned()).collect(),
         fingerprint: "0".repeat(64),
         skipped_tools: skipped.iter().map(|tool| (*tool).to_owned()).collect(),
+        left_out_tools: None,
         kind: Default::default(),
         changes: Vec::new(),
         also_does: Vec::new(),
@@ -6526,6 +6606,8 @@ fn ux_skill_39_waiting_list_suits_an_older_wenlan_mcp() {
         with_also: true,
         with_kept_blanks: true,
         with_proposer: true,
+        with_unshown: false,
+        with_long: false,
     };
     // A client from before `proposed_by` refuses it, so it is left out.
     let before_proposer = ai_tool::WaitingQuery {
@@ -6552,7 +6634,7 @@ fn ux_chat_19_only_clients_that_show_kept_blanks_get_the_whole_plan() {
     let fixture = adopted_fixture();
     let (edits, _, _) = shared_and_claude_edits(&fixture);
     propose(&fixture, edits);
-    let mut listed = ai_tool::relayable_plans(&fixture.setup).unwrap();
+    let mut listed = ai_tool::relayable_plans(&fixture.setup, false).unwrap();
     assert_eq!(listed[0].changes.len(), 2);
     let old = ai_tool::WaitingQuery {
         with_skipped: true,
@@ -6572,6 +6654,42 @@ fn ux_chat_19_only_clients_that_show_kept_blanks_get_the_whole_plan() {
         ..old
     };
     assert_eq!(ai_tool::for_caller(listed.clone(), &current), listed);
+}
+
+/// What the question box can't show is still told as waiting, with nothing an
+/// answer could use.
+#[test]
+fn ux_chat_23_a_change_the_box_cannot_show_is_listed_without_its_text() {
+    let fixture = adopted_fixture();
+    let whole = |text: &str| PersonalRuleEdit {
+        layer: PersonalRuleLayer::Shared,
+        text: text.into(),
+        remove: false,
+    };
+    let (edits, _, _) = shared_and_claude_edits(&fixture);
+    let small = propose(&fixture, edits);
+    assert!(ai_tool::unshown_plans(&fixture.setup, false)
+        .unwrap()
+        .is_empty());
+    let headed = propose_with_origin(
+        &fixture,
+        vec![whole("# New heading\n- Rule.\n")],
+        Some("codex".into()),
+        None,
+    );
+    let shown = ai_tool::relayable_plans(&fixture.setup, false).unwrap();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].id, small.id);
+    let unshown = ai_tool::unshown_plans(&fixture.setup, false).unwrap();
+    assert_eq!(unshown.len(), 1);
+    assert_eq!(unshown[0].id, headed.id);
+    assert!(unshown[0].changes.is_empty() && unshown[0].fingerprint.is_empty());
+    let answer = AiToolAnswerRequest {
+        plan_id: headed.id,
+        fingerprint: String::new(),
+        source: wenlan_types::personal_rules::AiToolAnswerSource::HostPrompt,
+    };
+    assert!(ai_tool::shown_plan(&fixture.setup, &answer).is_err());
 }
 
 /// A rules step held by another one refuses with a clear reason once the

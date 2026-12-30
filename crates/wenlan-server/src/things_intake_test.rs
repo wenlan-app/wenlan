@@ -1766,7 +1766,7 @@ async fn night_over_read_notes_in(
     night
 }
 
-const SHIPS_ON_TUESDAY: &str = r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "Tuesday", "now": "Wednesday", "text": "The release ships on Wednesday."}]}"#;
+const SHIPS_ON_TUESDAY: &str = r#"{"contradicted": [{"sentence": 0, "point": 0, "now": "Wednesday", "changes": [{"was": "Tuesday", "becomes": "Wednesday"}]}]}"#;
 
 #[tokio::test]
 async fn a_night_checks_read_notes_only_against_decided_points() {
@@ -1791,7 +1791,7 @@ async fn a_night_checks_read_notes_only_against_decided_points() {
             r#"{"conclusion": []}"#,
         ],
         &[
-            r#"{"contradicted": [{"sentence": 0, "point": 1, "was": "Tuesday", "now": "Wednesday", "text": "The release ships on Wednesday."}]}"#,
+            r#"{"contradicted": [{"sentence": 0, "point": 1, "now": "Wednesday", "changes": [{"was": "Tuesday", "becomes": "Wednesday"}]}]}"#,
         ],
     );
     dream_with(
@@ -1916,11 +1916,12 @@ async fn a_night_only_proposes_when_the_contradicted_sentence_is_the_persons() {
         &db,
         &found,
         &due,
-        &[r#"{"contradicted": [{"sentence": 1, "point": 0, "was": "Tuesday", "now": "Wednesday", "text": "I check the release on Wednesday morning."}]}"#],
+        // Asked about the other Tuesday too, it leaves that one as it is.
+        &[r#"{"contradicted": [{"sentence": 1, "point": 0, "now": "Wednesday", "changes": [{"was": "Tuesday", "becomes": "Wednesday"}]}]}"#; 2],
     )
     .await;
 
-    assert_eq!(night.read_page_prompts.lock().unwrap().len(), 1);
+    assert_eq!(night.read_page_prompts.lock().unwrap().len(), 2);
     let after = db.get_page(&note).await.unwrap().unwrap();
     assert_eq!(after.content, before.content);
     assert_eq!(after.version, before.version);
@@ -1987,11 +1988,11 @@ async fn a_read_note_with_no_contradicted_sentence_is_not_written() {
             2,
         ),
         (
-            r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "Tuesday", "now": "Wednesday", "text": "The release ships on Tuesday."}]}"#,
+            r#"{"contradicted": [{"sentence": 0, "point": 0, "now": "Wednesday", "changes": [{"was": "Tuesday", "becomes": "Tuesday"}]}]}"#,
             1,
         ),
     ] {
-        let night = night_over_read_notes(&db, &found, &due, &[answer]).await;
+        let night = night_over_read_notes(&db, &found, &due, &[answer, answer]).await;
         assert_eq!(
             night.read_page_prompts.lock().unwrap().len(),
             asks,
@@ -2151,9 +2152,9 @@ async fn a_night_never_deletes_a_sentence() {
     let before = db.get_page(&note).await.unwrap().unwrap();
 
     for rest in [
-        r#""was": "Tuesday", "now": "Wednesday", "text": """#,
-        r#""was": "Tuesday", "now": "Wednesday""#,
-        r#""was": "Tuesday", "now": "Wednesday", "text": "[1]""#,
+        r#""now": "Wednesday", "changes": [{"was": "Tuesday", "becomes": ""}]"#,
+        r#""now": "Wednesday", "changes": [{"was": "Tuesday"}]"#,
+        r#""now": "Wednesday", "changes": [{"was": "Tuesday", "becomes": "[1]"}]"#,
     ] {
         let answer = format!(r#"{{"contradicted": [{{"sentence": 0, "point": 0, {rest}}}]}}"#);
         night_over_read_notes(&db, &found, &due, &[&answer]).await;
@@ -2221,11 +2222,11 @@ async fn a_proposal_already_waiting_or_refused_is_not_filed_again() {
     )
     .await;
     conversation_read(&db, &due, 0, wenlan_types::SessionReadKind::ReadPage, &note).await;
-    let answer = r#"{"contradicted": [{"sentence": 1, "point": 0, "was": "Tuesday", "now": "Wednesday", "text": "I check the release on Wednesday morning."}]}"#;
+    let answer = r#"{"contradicted": [{"sentence": 1, "point": 0, "now": "Wednesday", "changes": [{"was": "Tuesday", "becomes": "Wednesday"}]}]}"#;
 
-    night_over_read_notes(&db, &found, &due, &[answer]).await;
+    night_over_read_notes(&db, &found, &due, &[answer, answer]).await;
     // The same night again, with the same point: nothing new is filed.
-    night_over_read_notes(&db, &found, &due, &[answer]).await;
+    night_over_read_notes(&db, &found, &due, &[answer, answer]).await;
     let view = wenlan_core::sentences::page_sentences(&db, &note)
         .await
         .unwrap();
@@ -2235,7 +2236,7 @@ async fn a_proposal_already_waiting_or_refused_is_not_filed_again() {
     wenlan_core::sentences::reject_sentence_proposal(&db, &note, &view.proposals[0].id, None)
         .await
         .unwrap();
-    night_over_read_notes(&db, &found, &due, &[answer]).await;
+    night_over_read_notes(&db, &found, &due, &[answer, answer]).await;
     let view = wenlan_core::sentences::page_sentences(&db, &note)
         .await
         .unwrap();
@@ -2336,7 +2337,7 @@ async fn a_point_tonights_tidy_evicted_changes_nothing_on_a_read_note() {
         &due,
         &[
             // The newest-read note is asked first.
-            r#"{"contradicted": [{"sentence": 1, "point": 0, "was": "first day", "now": "Wednesday", "text": "I file mine on Wednesday."}]}"#,
+            r#"{"contradicted": [{"sentence": 1, "point": 0, "now": "Wednesday", "changes": [{"was": "the first day", "becomes": "Wednesday"}]}]}"#,
             SHIPS_ON_TUESDAY,
         ],
         None,
@@ -2376,16 +2377,16 @@ async fn a_rejected_suggestion_does_not_come_back_under_another_memory() {
     )
     .await;
     conversation_read(&db, &due, 0, wenlan_types::SessionReadKind::ReadPage, &note).await;
-    let answer = r#"{"contradicted": [{"sentence": 1, "point": 0, "was": "Tuesday", "now": "Wednesday", "text": "I check the release on Wednesday morning."}]}"#;
-    let reworded = r#"{"contradicted": [{"sentence": 1, "point": 0, "was": "Tuesday", "now": "Wednesday", "text": "I check it on Wednesday."}]}"#;
+    let answer = r#"{"contradicted": [{"sentence": 1, "point": 0, "now": "Wednesday", "changes": [{"was": "Tuesday", "becomes": "Wednesday"}]}]}"#;
+    let reworded = r#"{"contradicted": [{"sentence": 1, "point": 0, "now": "Wednesday", "changes": [{"was": "the release on Tuesday morning", "becomes": "it on Wednesday"}]}]}"#;
 
     // mem_0 makes the claim; the suggestion waits.
     let first = Keep(&db, Default::default());
-    night_over_read_notes_in(&db, &found, &due, &[answer], None, &first).await;
+    night_over_read_notes_in(&db, &found, &due, &[answer, answer], None, &first).await;
     // A different memory (mem_1) makes the same claim, worded another way:
     // still one suggestion on that sentence.
     let second = Keep(&db, std::sync::atomic::AtomicUsize::new(1));
-    night_over_read_notes_in(&db, &found, &due, &[reworded], None, &second).await;
+    night_over_read_notes_in(&db, &found, &due, &[reworded, reworded], None, &second).await;
     let view = wenlan_core::sentences::page_sentences(&db, &note)
         .await
         .unwrap();
@@ -2396,7 +2397,7 @@ async fn a_rejected_suggestion_does_not_come_back_under_another_memory() {
         .await
         .unwrap();
     let third = Keep(&db, std::sync::atomic::AtomicUsize::new(2));
-    night_over_read_notes_in(&db, &found, &due, &[answer], None, &third).await;
+    night_over_read_notes_in(&db, &found, &due, &[answer, answer], None, &third).await;
     let view = wenlan_core::sentences::page_sentences(&db, &note)
         .await
         .unwrap();
@@ -2530,6 +2531,70 @@ async fn night_with(
     .await
     .unwrap();
     night
+}
+
+/// [`Keep`] with the person's own page in a folder of the test's.
+struct KeepWithPage<'a>(Keep<'a>, std::path::PathBuf);
+
+impl PointWriter for KeepWithPage<'_> {
+    fn write(&self, request: StoreMemoryRequest, is_open_question: bool) -> Written<'_> {
+        self.0.write(request, is_open_question)
+    }
+
+    fn about_you(&self) -> Option<wenlan_core::about_you::Store> {
+        let day = "2027-01-10".parse().unwrap();
+        Some(wenlan_core::about_you::Store::open_in(&self.1, 1, day).unwrap())
+    }
+}
+
+const ABOUT_NIGHT: &str = r#"{"points": [], "about": [{"fact": "New to code", "line": "L0"}]}"#;
+
+/// A night fills the person's page from a personal conversation.
+#[tokio::test]
+async fn ux_you_3_a_night_puts_a_fact_on_the_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = new_db(&dir).await;
+    let (found, due) = one_thing_two_conversations(&db, "home", "home").await;
+    let keep = KeepWithPage(Keep(&db, Default::default()), dir.path().join("about"));
+    let night = night_with(&db, &due, &found, &[ABOUT_NIGHT], &keep, &no_teams()).await;
+    assert!(night.prompts.lock().unwrap()[0].contains("\"about\""));
+    let page = keep.about_you().unwrap().page();
+    assert_eq!(page.lines, ["New to code"]);
+    // It is a page of its own, not a memory search or sharing could reach.
+    assert!(db.get_memory_detail("mem_0").await.unwrap().is_none());
+}
+
+/// A reading that writes to a Space other people see is not shown the page,
+/// and cannot write to it.
+#[tokio::test]
+async fn ux_you_5_a_teams_reading_never_sees_the_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = new_db(&dir).await;
+    let settings = share_with_team(dir.path(), &["team"]);
+    let repo = dir.path().join("proj");
+    std::fs::create_dir_all(repo.join(".git")).unwrap();
+    bind_repo(&dir.path().join("repos.json"), &repo, "team");
+    let (mut found, due) = one_thing_two_conversations(&db, "team", "team").await;
+    for conversation in found.values_mut() {
+        conversation.cwd = Some(repo.to_string_lossy().into_owned());
+    }
+    let keep = KeepWithPage(Keep(&db, Default::default()), dir.path().join("about"));
+    let secret = wenlan_types::about_you::AboutYouFact {
+        fact: "Lives in Porto".into(),
+        said: "I live in Porto".into(),
+        ..Default::default()
+    };
+    keep.about_you()
+        .unwrap()
+        .change(&[secret], &[], "codex")
+        .unwrap();
+    let facts = facts_in(dir.path(), &settings);
+    let night = night_with(&db, &due, &found, &[ABOUT_NIGHT], &keep, &facts).await;
+    for asked in night.prompts.lock().unwrap().iter() {
+        assert!(!asked.contains("Lives in Porto") && !asked.contains("\"about\""));
+    }
+    let page = keep.about_you().unwrap().page();
+    assert_eq!(page.lines, ["Lives in Porto"]);
 }
 
 /// What the night reads in "my dentist is on Friday" (L0) and "ok" (L1).

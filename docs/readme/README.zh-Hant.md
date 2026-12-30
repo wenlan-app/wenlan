@@ -1,4 +1,4 @@
-<!-- README_SYNC: source=README.md sha256=ef1f36d5a2173490638a4cd28892481423dd589aac1bae5fb8ef29a732056b7a -->
+<!-- README_SYNC: source=README.md sha256=cb2e36a1c940ff50762674e338f3e95b01c020c92ae6763e1b022c45683fcd52 -->
 
 <p align="center">
   <picture>
@@ -86,6 +86,8 @@ https://github.com/user-attachments/assets/e4247c96-6946-49df-acd2-e3602854dc92
    > **之後在 Codex：** 請根據文瀾裡的發版決定，寫出我們的發版檢查清單。
 
 3. 執行 `wenlan open`，在瀏覽器查看你的圖書館。
+
+使用 Claude？在 Claude 的外掛目錄中就能找到 Wenlan。使用時，電腦上的 Wenlan 要保持開啟，並打開「網頁存取」。已經在 Claude Code 裡設定過 Wenlan？那裡就不需要它。
 
 支援 Claude Code、Codex、Cursor、GitHub Copilot、Gemini CLI 和其他 MCP 工具：[設定說明](../setup-with-ai.md)。[其他安裝方式](../setup-and-data.zh-Hant.md#installation)。
 
@@ -225,7 +227,7 @@ wenlan init
 - **AI 工具自己的筆記。** 文瀾會讀取 Claude Code 和 Codex 存在這台電腦上的筆記，從不改動它們，並把值得留下的存成私人記憶。開啟自動沉澱，並設好上面其中一種時，它的供應商會如上所述收到這些筆記。否則由你下一次的 Claude Code 或 Codex 對話來讀，所以那個工具的供應商會收到，包括另一個工具寫的筆記。執行 `wenlan sources ai-memory stop` 就會關閉。
 - 你交接工作後，即使自動沉澱已關閉，文瀾仍可能把同一段對話後來的訊息加進那項工作。
 - 使用統計預設關閉。
-- **網頁存取（實驗中）** 讓 Claude 或 ChatGPT 等網頁 AI 應用程式經由中繼服務使用你的圖書館。你開啟之前，它都是關閉的。你允許寫入的應用程式，也會把你在對話裡定下的決定連同你的原話存下來，用一句話告訴你；你說不要，它就收回。
+- **網頁存取（實驗中）** 讓 Claude 或 ChatGPT 等網頁 AI 應用程式經由中繼服務使用你的圖書館。你開啟之前，它都是關閉的。你允許寫入的應用程式，也會把你在對話裡定下的決定存下來，用一句話告訴你；你說不要，它就收回。
 
 [隱私詳情](../PRIVACY.md) · [備份與移除](../setup-and-data.zh-Hant.md#backup-and-removal)
 

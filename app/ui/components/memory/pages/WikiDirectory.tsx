@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { Archive, CaretLeft, FolderPlus, NotePencil, Plus, PuzzlePiece, ShareNetwork } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { useExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import type { Page } from "../../../lib/tauri";
 import { ArchivedNotesPanel } from "./ArchivedNotesPanel";
-import { ARCHIVED_PAGES_QUERY_KEY, EXPLICIT_BROWSE_QUERY_POLICY, isKnowledgePage, listAllArchivedPagesExplicitBrowse } from "./listAllPages";
-import { PageInventoryPanel } from "./PageInventoryPanel";
+import { PageInventoryPanel, type SidebarList } from "./PageInventoryPanel";
+import { useHasArchived } from "./useHasArchived";
 import { WikiFolderCreationContext } from "./WikiFolderCreationContext";
 import type { WikiInventoryScope } from "./pageInventory";
 import { useSectionPages } from "./useSectionPages";
 import { useShownJoinedPageCount } from "../team/joinedLibrary";
+import { useScope } from "../team/scope";
 import { useTeamAccess } from "../../../web/teamAccess";
 
 /** The id of the one directory the shell renders (see Main). */
@@ -24,11 +24,11 @@ export type WikiInventoryMode = "folders" | "archived";
 
 export interface WikiDirectoryProps {
   readonly id?: string;
-  /** Where the directory sits: its own column in the Wiki workspace, or a
-   *  section of the app's one left sidebar, below the destinations. */
-  readonly placement?: "workspace" | "sidebar";
-  /** Leads the header row in the sidebar: the Wiki destination itself. */
-  readonly heading?: ReactNode;
+  /** Set when the directory is a section of the app's one left sidebar (its
+   *  list of Spaces, folders and pages), not a column of the Wiki workspace. */
+  readonly sidebar?: Omit<SidebarList, "onOpenArchived">;
+  /** The sidebar's New page, where the open page or Space says where it goes. */
+  readonly onNewPage?: () => void;
   readonly inventoryScope?: WikiInventoryScope;
   readonly currentPageId?: string | null;
   readonly currentFolderPath?: string | null;
@@ -38,7 +38,7 @@ export interface WikiDirectoryProps {
   readonly filter?: string;
   readonly onFilterChange?: (filter: string) => void;
   readonly onBrowse: (scope: WikiInventoryScope) => void;
-  readonly onCreatePage: (folderPath?: string) => void;
+  readonly onCreatePage: (folderPath?: string, space?: string) => void;
   /** Opens Library › Skills (find and install skills from skills.sh). */
   readonly onFindSkills?: () => void;
   readonly onCreationFolderPathChange?: (path: string | null) => void;
@@ -64,8 +64,8 @@ export interface WikiDirectoryProps {
 /** Every page of the Wiki, by folder; or, for a moment, the archived pages. */
 export function WikiDirectory({
   id,
-  placement = "workspace",
-  heading,
+  sidebar,
+  onNewPage,
   inventoryScope = "all",
   currentPageId = null,
   currentFolderPath,
@@ -139,20 +139,19 @@ export function WikiDirectory({
     onNavigate?.();
     callback(...args);
   };
-  const inSidebar = placement === "sidebar";
+  const inSidebar = !!sidebar;
 
   return (
     <WikiFolderCreationContext.Provider value={folderCreationContext}>
-    <aside id={id} className={`wiki-workspace-directory${inSidebar ? " wiki-sidebar-directory" : ""}`}>
+    <aside id={id} className={inSidebar ? "wiki-sidebar-directory" : "wiki-workspace-directory"}>
       <div className="wiki-workspace-mode-row">
-        {heading}
         {inventoryMode === "archived" && (
           <button type="button" className="wiki-workspace-mode wiki-workspace-back" onClick={() => changeInventoryMode("folders")}>
             <CaretLeft aria-hidden="true" size={inSidebar ? 12 : 16} />
             <span>{t("pages.archive.back")}</span>
           </button>
         )}
-        {!heading && inventoryMode === "folders" && <h2 className="wiki-workspace-mode wiki-workspace-title">{t("sidebar.notes")}</h2>}
+        {inventoryMode === "folders" && <h2 className={inSidebar ? "notes-rail-heading" : "wiki-workspace-mode wiki-workspace-title"}>{t("sidebar.notes")}</h2>}
         {/* The sidebar is narrow: its header keeps only what you act on. */}
         {!inSidebar && inventoryMode === "folders" && docsCount !== null && (
           <span className="wiki-workspace-note-count" title={t("pages.folders.noteCount", { count: docsCount })}>
@@ -171,7 +170,8 @@ export function WikiDirectory({
           <NewMenu
             exampleWiki={exampleWiki}
             canCreateFolder={canCreateFolder}
-            onNewPage={() => closeForNavigation(onCreatePage)(creationFolderPath ?? currentFolderPath ?? undefined)}
+            inSidebar={inSidebar}
+            onNewPage={() => onNewPage ? closeForNavigation(onNewPage)() : closeForNavigation(onCreatePage)(creationFolderPath ?? currentFolderPath ?? undefined)}
             // The New button has focus again, so the folder form returns it there.
             onNewFolder={() => { requestCreateFolder(); }}
             onFindSkills={onFindSkills ? () => closeForNavigation(onFindSkills)() : undefined}
@@ -186,6 +186,14 @@ export function WikiDirectory({
           currentPageId={currentPageId}
           currentFolderPath={creationFolderPath ?? currentFolderPath}
           fileTree
+          sidebar={sidebar && {
+            ...sidebar,
+            onOpenSpace: closeForNavigation(sidebar.onOpenSpace),
+            onOpenAboutYou: sidebar.onOpenAboutYou && closeForNavigation(sidebar.onOpenAboutYou),
+            onOpenAllSpaces: closeForNavigation(sidebar.onOpenAllSpaces),
+            onOpenTeamPage: sidebar.onOpenTeamPage && closeForNavigation(sidebar.onOpenTeamPage),
+            onOpenArchived: archivedEntry ? () => changeInventoryMode("archived") : undefined,
+          }}
           browsing={browsing}
           filter={filter}
           onFilterChange={onFilterChange}
@@ -199,7 +207,7 @@ export function WikiDirectory({
           onNoteCountChange={setNoteCount}
         />
       )}
-      {archivedEntry && inventoryMode === "folders" && <ArchivedEntry onOpen={() => changeInventoryMode("archived")} />}
+      {!inSidebar && archivedEntry && inventoryMode === "folders" && <ArchivedEntry onOpen={() => changeInventoryMode("archived")} />}
       {children}
     </aside>
     </WikiFolderCreationContext.Provider>
@@ -209,8 +217,7 @@ export function WikiDirectory({
 /** The way to archived pages at the foot of the tree, only when there is one. No count beside it (UX-HOME-2). */
 function ArchivedEntry({ onOpen }: { readonly onOpen: () => void }) {
   const { t } = useTranslation();
-  const archived = useQuery({ queryKey: ARCHIVED_PAGES_QUERY_KEY, queryFn: listAllArchivedPagesExplicitBrowse, ...EXPLICIT_BROWSE_QUERY_POLICY });
-  if (!(archived.data ?? []).some(isKnowledgePage)) return null;
+  if (!useHasArchived(true)) return null;
   return (
     <button type="button" className="wiki-archive-entry wiki-archive-entry--tree" onClick={onOpen}>
       <Archive aria-hidden="true" size={16} />
@@ -220,7 +227,8 @@ function ArchivedEntry({ onOpen }: { readonly onOpen: () => void }) {
 }
 
 /** The directory's one New button: a small menu with New page and New folder. */
-function NewMenu({ exampleWiki, canCreateFolder, onNewPage, onNewFolder, onFindSkills }: {
+function NewMenu({ inSidebar, exampleWiki, canCreateFolder, onNewPage, onNewFolder, onFindSkills }: {
+  readonly inSidebar: boolean;
   readonly exampleWiki: boolean;
   readonly canCreateFolder: boolean;
   readonly onNewPage: () => void;
@@ -229,6 +237,7 @@ function NewMenu({ exampleWiki, canCreateFolder, onNewPage, onNewFolder, onFindS
 }) {
   const { t } = useTranslation();
   const teamAccess = useTeamAccess();
+  const scope = useScope();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -262,12 +271,13 @@ function NewMenu({ exampleWiki, canCreateFolder, onNewPage, onNewFolder, onFindS
         aria-controls={open ? menuId : undefined}
         onClick={() => setOpen(value => !value)}
       >
-        <Plus aria-hidden="true" size={16} />
+        {inSidebar ? <NotePencil aria-hidden="true" size={16} /> : <Plus aria-hidden="true" size={16} />}
       </button>
       {open && (
         <div
           id={menuId}
           className="mem-popover-surface notes-folder-context-menu wiki-workspace-new-popover"
+          data-sidebar-escape-scope="true"
           role="menu"
           aria-label={t("pages.folders.newMenu")}
           onKeyDown={event => {
@@ -287,8 +297,9 @@ function NewMenu({ exampleWiki, canCreateFolder, onNewPage, onNewFolder, onFindS
             </button>
           )}
           {/* A member gets New folder only where they can make one: the
-              owner keeps each Space in a folder and they can edit one. */}
-          {(!teamAccess.member || canCreateFolder) && (
+              owner keeps each Space in a folder and they can edit one. On a
+              team's side a folder belongs in one of its Spaces: their menus offer it. */}
+          {(!teamAccess.member || canCreateFolder) && !(inSidebar && scope.team) && (
             <button type="button" role="menuitem" aria-disabled={folderDisabled} onClick={() => { if (folderDisabled) return; close(true); onNewFolder(); }}>
               <FolderPlus aria-hidden="true" size={16} />
               <span>{t("pages.folders.newFolder")}</span>

@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import SettingsPage from "../SettingsPage";
 
 const updateProfileMock = vi.hoisted(() => vi.fn().mockResolvedValue(null));
+const githubSignInMock = vi.hoisted(() => vi.fn().mockResolvedValue({ state: "signed_out" }));
 const setRunAtLoginMock = vi.hoisted(() => vi.fn().mockResolvedValue(null));
 
 vi.mock("../../../lib/tauri", () => ({
@@ -26,6 +27,8 @@ vi.mock("../../../lib/tauri", () => ({
     pending_operations: 0,
   }),
   updateProfile: updateProfileMock,
+  githubSignIn: githubSignInMock,
+  wenlanAccount: vi.fn().mockResolvedValue({ state: "off", sign_ins: [], computers: [] }),
   setAvatar: vi.fn().mockResolvedValue(null),
   removeAvatar: vi.fn().mockResolvedValue(null),
   getCaptureStats: vi.fn().mockResolvedValue({ clipboard: 0, screen: 0 }),
@@ -81,6 +84,14 @@ describe("SettingsPage profile display block", () => {
     expect(screen.queryByText(/How Wenlan sees you/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/What Wenlan knows/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Local account/i)).not.toBeInTheDocument();
+  });
+
+  it("shows the account's picture when the person chose none", async () => {
+    const picture = "data:image/png;base64,AAAA";
+    githubSignInMock.mockResolvedValueOnce({ state: "signed_in", login: "lucian", picture });
+    const { container } = renderSettingsPage();
+
+    await waitFor(() => expect(container.querySelector(".account-picture")).toHaveAttribute("src", picture));
   });
 
   it("saves display name edits through the existing profile API", async () => {

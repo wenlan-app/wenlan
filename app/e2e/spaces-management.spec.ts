@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, test, type Page } from "@playwright/test";
+import { openPrimaryDestination } from "./helpers/primaryNavigation";
 import { collectBrowserErrors, installTauriMock } from "./tauriMock";
 
 async function openOverview(page: Page): Promise<void> {
-  await page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: /^(All Spaces|More \(\d+\))$/ }).click();
+  await openPrimaryDestination(page, "Spaces");
   await expect(page.getByRole("heading", { level: 1, name: "Spaces" })).toHaveClass(/sr-only/);
   await expect(page.locator(".spaces-overview-header")).toBeVisible();
 }
@@ -15,7 +16,7 @@ function confirmedSpaceRow(page: Page, id: string) {
 async function openMenu(page: Page, id: string, name: string): Promise<void> {
   const row = confirmedSpaceRow(page, id);
   await row.hover();
-  await row.getByRole("button", { name: `Actions for ${name}` }).click();
+  await row.getByRole("button", { name: `Actions for ${name}`, exact: true }).click();
 }
 
 test("manages Spaces, cleans MRU, and preserves data after a rejected mutation", async ({ page }) => {
@@ -129,7 +130,7 @@ test("recovers from corrupt recent-space storage on reload", async ({ page }) =>
   // Then invalid history is treated as no visits, so Recents is omitted without browser errors.
   await expect(page.getByRole("heading", { level: 1, name: "Open a page", exact: true })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Recent spaces" })).toHaveCount(0);
-  await page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: /^(All Spaces|More \(\d+\))$/ }).click();
+  await openPrimaryDestination(page, "Spaces");
   await page.getByTestId("space-row-space-wenlan").getByRole("button", { name: "Wenlan", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Wenlan", exact: true })).toBeVisible();
   const history = await page.evaluate(() => JSON.parse(localStorage.getItem("wenlan:recent-spaces:v1")!));

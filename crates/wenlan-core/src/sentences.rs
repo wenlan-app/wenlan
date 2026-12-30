@@ -32,8 +32,8 @@ use wenlan_types::authorship::{
     ActorKind, AiEditMode, EvidenceState, HistoryActor, HistoryEntry, HistoryTarget, PageSentence,
     PageSentencesResponse, SentenceAcceptResponse, SentenceAuthor, SentenceAuthorship,
     SentenceCitation, SentenceFlagResponse, SentenceProposal, SentenceProposalStatus,
-    SentenceRecheckResponse, WeakReason, OP_SENTENCE_ACCEPT, OP_SENTENCE_FLAG, OP_SENTENCE_PROPOSE,
-    OP_SENTENCE_REJECT, OP_SENTENCE_REVERT,
+    SentenceRecheckResponse, TurnedDownChange, WeakReason, OP_SENTENCE_ACCEPT, OP_SENTENCE_FLAG,
+    OP_SENTENCE_PROPOSE, OP_SENTENCE_REJECT, OP_SENTENCE_REVERT,
 };
 use wenlan_types::authorship::{LastAiUpdate, SentenceRevertResponse};
 use wenlan_types::pages::PageCitation;
@@ -715,21 +715,7 @@ pub async fn propose_contradicted_sentence(
     }) {
         return Ok(None);
     }
-    let answered = |id: &str, by: &str| {
-        existing.iter().any(|p| {
-            p.id == id
-                && (p.status == SentenceProposalStatus::Rejected
-                    || (p.status == SentenceProposalStatus::Accepted && by == memory_id))
-        })
-    };
-    let answered_before = entries.iter().any(|entry| {
-        entry.op == OP_SENTENCE_PROPOSE
-            && str_field(entry, "sentence_hash") == Some(req.sentence_hash.as_str())
-            && str_field(entry, "contradicted_by").is_some_and(|by| {
-                str_field(entry, "proposal_id").is_some_and(|id| answered(id, by))
-            })
-    });
-    if answered_before {
+    if answered_in(&entries, &existing, &req.sentence_hash, memory_id) {
         return Ok(None);
     }
     // The person reads the new point beside the sentence it would replace.
@@ -752,6 +738,42 @@ pub async fn propose_contradicted_sentence(
     )
     .await
     .map(Some)
+}
+
+/// Whether the person said no to a suggestion a newer point made for this
+/// sentence, or undid the one `memory_id` made.
+fn answered_in(
+    entries: &[HistoryEntry],
+    existing: &[SentenceProposal],
+    sentence_hash: &str,
+    memory_id: &str,
+) -> bool {
+    let answered = |id: &str, by: &str| {
+        existing.iter().any(|p| {
+            p.id == id
+                && (p.status == SentenceProposalStatus::Rejected
+                    || (p.status == SentenceProposalStatus::Accepted && by == memory_id))
+        })
+    };
+    entries.iter().any(|entry| {
+        entry.op == OP_SENTENCE_PROPOSE
+            && str_field(entry, "sentence_hash") == Some(sentence_hash)
+            && str_field(entry, "contradicted_by").is_some_and(|by| {
+                str_field(entry, "proposal_id").is_some_and(|id| answered(id, by))
+            })
+    })
+}
+
+/// [`answered_in`] for a sentence of `page_id`.
+pub(crate) async fn answered_before(
+    db: &MemoryDB,
+    page_id: &str,
+    sentence_hash: &str,
+    memory_id: &str,
+) -> Result<bool, WenlanError> {
+    let entries = db.list_sentence_history("page", page_id).await?;
+    let existing = proposals_from(&entries, page_id);
+    Ok(answered_in(&entries, &existing, sentence_hash, memory_id))
 }
 
 /// Whether two Space references (a name or an id, either may be absent) name
@@ -1041,6 +1063,56 @@ pub async fn sentences_waiting_if_read(db: &MemoryDB, page_id: &str) -> Vec<Stri
             log::warn!("[sentences] the suggestions of page {page_id} can't be read: {error}");
             Vec::new()
         })
+}
+
+/// The suggestions the person said no to, newest first, each once. Only for
+/// sentences the page still says: once a sentence changed, the no is about
+/// words that are gone.
+pub async fn turned_down(
+    db: &MemoryDB,
+    page_id: &str,
+) -> Result<Vec<TurnedDownChange>, WenlanError> {
+    let entries = db.list_sentence_history("page", page_id).await?;
+    let proposals = proposals_from(&entries, page_id);
+    if !proposals
+        .iter()
+        .any(|p| p.status == SentenceProposalStatus::Rejected)
+    {
+        return Ok(Vec::new());
+    }
+    let page = load_page(db, page_id).await?;
+    let on_page: HashMap<String, String> = authorship::sentence_units(&page.content)
+        .into_iter()
+        .map(|unit| (unit.hash, unit.text))
+        .collect();
+    let mut seen = HashSet::new();
+    Ok(entries
+        .iter()
+        .rev()
+        .filter(|entry| entry.op == OP_SENTENCE_REJECT)
+        .filter_map(|entry| {
+            let id = str_field(entry, "proposal_id")?;
+            let no = proposals.iter().find(|p| p.id == id)?;
+            let sentence = on_page.get(&no.sentence_hash)?;
+            seen.insert((&no.sentence_hash, &no.after))
+                .then(|| TurnedDownChange {
+                    sentence: sentence.clone(),
+                    suggested: no.after.clone(),
+                    ts: entry.ts,
+                })
+        })
+        .collect())
+}
+
+/// [`turned_down`] for a reader that only shows them: a page whose history
+/// can't be read is shown without.
+pub async fn turned_down_if_read(db: &MemoryDB, page_id: &str) -> Vec<TurnedDownChange> {
+    turned_down(db, page_id).await.unwrap_or_else(|error| {
+        log::warn!(
+            "[sentences] the turned-down suggestions of page {page_id} can't be read: {error}"
+        );
+        Vec::new()
+    })
 }
 
 /// Whether a suggested update of the whole page from its changed sources waits

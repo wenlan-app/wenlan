@@ -1113,6 +1113,23 @@ fn files_by_origin_id(root: &Dir) -> Result<(HashMap<String, Vec<String>>, usize
     Ok((claims, unreadable))
 }
 
+/// The pages that have a record or a file in the pages folder; none for a
+/// folder that is not there. An error when a file could not be opened, since
+/// it may be any page's.
+pub(super) fn pages_with_a_file_or_record(path: &Path) -> Result<HashSet<String>, WenlanError> {
+    if !path.exists() {
+        return Ok(HashSet::new());
+    }
+    KnowledgeProjectionWrite::with_projection_capabilities(path, |capabilities| {
+        let state = read_state_strict(&capabilities.wenlan)?;
+        let (files, unreadable) = files_by_origin_id(&capabilities.root)?;
+        if unreadable > 0 {
+            return Err(WenlanError::Conflict("page_file_unreadable".to_string()));
+        }
+        Ok(state.pages.into_keys().chain(files.into_keys()).collect())
+    })
+}
+
 /// Whether page `page_id`'s recorded file is still gone, checked again just
 /// before it is archived.
 pub fn page_file_still_gone(path: &Path, page_id: &str) -> Result<bool, WenlanError> {
@@ -1310,6 +1327,15 @@ pub fn create_knowledge_folder(
     parent_path: &str,
     name: &str,
 ) -> Result<String, WenlanError> {
+    add_knowledge_folder(path, parent_path, name).map(|(created, _)| created)
+}
+
+/// [`create_knowledge_folder`], also saying whether the folder was there already.
+pub fn add_knowledge_folder(
+    path: &Path,
+    parent_path: &str,
+    name: &str,
+) -> Result<(String, bool), WenlanError> {
     validate_knowledge_folder_path(parent_path)?;
     validate_component(name)?;
     if reserved_directory(name) {
@@ -1325,8 +1351,9 @@ pub fn create_knowledge_folder(
     KnowledgeProjectionWrite::with_projection_capabilities(path, |capabilities| {
         read_state_strict(&capabilities.wenlan)?;
         let parent = open_folder(&capabilities.root, parent_path)?;
+        let existed = parent.symlink_metadata(name).is_ok();
         ensure_child_folder(&parent, name)?;
-        Ok(created_path)
+        Ok((created_path, existed))
     })
 }
 

@@ -122,7 +122,8 @@ async fn checked_member_edit_preserves_host_citations_summary_and_private_links(
     {
         let conn = db.conn.lock().await;
         conn.execute(
-            "UPDATE pages SET citations=?2,summary='Team planning summary' WHERE id=?1",
+            "UPDATE pages SET citations=?2,summary='Team planning summary',
+                    stale_reason='source_updated' WHERE id=?1",
             params![ID, citations],
         )
         .await
@@ -157,6 +158,9 @@ async fn checked_member_edit_preserves_host_citations_summary_and_private_links(
         MemberSyncOutcome::Applied { wrote: true, .. }
     ));
     let saved = db.get_page(ID).await.unwrap().unwrap();
+    // Nobody checked the page against the source that changed.
+    assert_eq!(saved.stale_reason.as_deref(), Some("source_updated"));
+    assert_eq!(saved.last_compiled, "2026-09-01");
     assert_eq!(saved.title, "Agenda");
     assert_eq!(
         saved.content,
@@ -189,7 +193,9 @@ async fn checked_member_edit_leaves_notes_that_rely_on_the_page_waiting() {
     let editor = add_editor(&settings);
     db.create_space(SPACE, None, false).await.unwrap();
     let body = "The meeting is in May.";
-    let page = seed(&db, ID, SPACE, "Planning note", body).await;
+    let mut page = seed(&db, ID, SPACE, "Planning note", body).await;
+    db.update_page_summary(ID, Some(body)).await.unwrap();
+    page.summary = Some(body.into());
     seed(
         &db,
         "page-plan",
@@ -228,6 +234,8 @@ async fn checked_member_edit_leaves_notes_that_rely_on_the_page_waiting() {
         result,
         MemberSyncOutcome::Applied { wrote: true, .. }
     ));
+    let saved = db.get_page(ID).await.unwrap().unwrap();
+    assert_eq!(saved.summary.as_deref(), Some("The meeting moved to June."));
     let basis = db
         .list_page_basis("page-plan")
         .await

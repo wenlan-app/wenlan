@@ -18,6 +18,12 @@
 # 64 usage error (unknown flag).
 set -u
 
+# Wenlan on this computer is asked directly, never through a proxy.
+# `*` already covers it, and curl takes that only alone.
+if [ "${no_proxy:-${NO_PROXY:-}}" != "*" ]; then
+  export no_proxy="${no_proxy:-${NO_PROXY:-}},127.0.0.1,localhost,::1"
+fi
+
 HEALTH_URL=""
 MANIFEST=""
 IGNORE_PATCH=0

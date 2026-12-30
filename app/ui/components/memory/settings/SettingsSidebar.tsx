@@ -8,12 +8,15 @@
 import { useEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft, ArrowSquareOut, Brain, ShieldCheck } from "@phosphor-icons/react";
+import { ArrowLeft, ArrowSquareOut, Brain, Info, Laptop, ShieldCheck, Sparkle, UserCircle } from "@phosphor-icons/react";
 import { open as openExternal } from "@tauri-apps/plugin-shell";
 import { ICONS_SIDEBAR_WIDTH, type SidebarMode } from "../navigation/navigationPreferences";
 import { isWebBuild } from "../../../web/runtime";
 import { isTeamMemberMode } from "../../../web/team";
 import { getDaemonVersion } from "../../../lib/tauri";
+import { AskAiDialog } from "../askAi/AskAiDialog";
+import { UpdateAction } from "../appUpdateMark";
+import { useSignInOpen } from "./sections/accountQueries";
 
 export type SettingsSection =
   | "sources"
@@ -23,7 +26,7 @@ export type SettingsSection =
   | "diagnostics"
   | "general"
   | "appearance"
-  | "sync"
+  | "account"
   | "team"
   | "experiments";
 
@@ -33,6 +36,7 @@ type SettingsGroupLabelKey =
   | "settings.groups.intelligence.label"
   | "settings.groups.diagnostics.label"
   | "settings.groups.agents.label"
+  | "settings.groups.account.label"
   | "settings.groups.sync.label"
   | "settings.groups.sources.label"
   | "settings.groups.memories.label"
@@ -45,6 +49,7 @@ type SettingsGroupHintKey =
   | "settings.groups.intelligence.hint"
   | "settings.groups.diagnostics.hint"
   | "settings.groups.agents.hint"
+  | "settings.groups.account.hint"
   | "settings.groups.sync.hint"
   | "settings.groups.sources.hint"
   | "settings.groups.memories.hint"
@@ -70,6 +75,12 @@ export interface SettingsGroup {
  * stacking them as siblings was just noise.
  */
 export const SETTINGS_GROUPS: SettingsGroup[] = [
+  {
+    id: "account",
+    labelKey: "settings.groups.account.label",
+    hintKey: "settings.groups.account.hint",
+    icon: <UserCircle size={14} weight="regular" aria-hidden="true" focusable="false" />,
+  },
   {
     id: "general",
     labelKey: "settings.groups.general.label",
@@ -128,17 +139,6 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     ),
   },
   {
-    id: "sync",
-    labelKey: "settings.groups.sync.label",
-    hintKey: "settings.groups.sync.hint",
-    icon: (
-      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-        <rect x="4" y="5" width="16" height="11" rx="1.5" />
-        <path d="M2 19h20" />
-      </svg>
-    ),
-  },
-  {
     id: "sources",
     labelKey: "settings.groups.sources.label",
     hintKey: "settings.groups.sources.hint",
@@ -183,6 +183,18 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
   },
 ];
 
+/** The groups as shown. While nobody can sign in yet (UX-SIGN-17), Account is
+ *  what it was before: Sync, in its old place. */
+export function useSettingsGroups(): SettingsGroup[] {
+  if (useSignInOpen()) return SETTINGS_GROUPS;
+  return SETTINGS_GROUPS.filter((group) => group.id !== "account").flatMap((group): SettingsGroup[] => group.id === "sources" ? [{
+    id: "account",
+    labelKey: "settings.groups.sync.label",
+    hintKey: "settings.groups.sync.hint",
+    icon: <Laptop size={14} weight="regular" aria-hidden="true" focusable="false" />,
+  }, group] : [group]);
+}
+
 interface SettingsSidebarProps {
   hidden: boolean;
   mode: SidebarMode;
@@ -195,6 +207,40 @@ interface SettingsSidebarProps {
   /** No home on this side (UX-HOME-8): going back lands on Docs. */
   noHome?: boolean;
   navigationDisabled?: boolean;
+  /** The desktop app's own entries, in place of the account menu the sidebar
+   *  had: an app update, what the person's AI can do, and About. */
+  onOpenAbout?: () => void;
+  onConnectTool?: () => void;
+}
+
+function AppEntries({ compact, onOpenAbout, onConnectTool }: {
+  compact: boolean;
+  onOpenAbout: () => void;
+  onConnectTool?: () => void;
+}) {
+  const { t } = useTranslation();
+  const [askAi, setAskAi] = useState(false);
+  const askAiEntry = useRef<HTMLButtonElement>(null);
+  const entry = compact ? "notes-rail-button" : "notes-primary-link";
+  return (
+    <div className={`notes-rail-utilities${compact ? " notes-rail-utilities--icons" : ""}`}>
+      <UpdateAction className={entry} compact={compact} />
+      <button ref={askAiEntry} aria-label={t("askAi.entry")} className={entry} onClick={() => setAskAi(true)} title={compact ? t("askAi.entry") : undefined} type="button">
+        <span aria-hidden="true" className="notes-navigation-glyph"><Sparkle /></span>
+        {!compact && <span>{t("askAi.entry")}</span>}
+      </button>
+      <button aria-label={t("identityCard.aboutWenlan")} className={entry} onClick={onOpenAbout} title={compact ? t("identityCard.aboutWenlan") : undefined} type="button">
+        <span aria-hidden="true" className="notes-navigation-glyph"><Info /></span>
+        {!compact && <span>{t("identityCard.aboutWenlan")}</span>}
+      </button>
+      {askAi && (
+        <AskAiDialog
+          onClose={() => { setAskAi(false); askAiEntry.current?.focus(); }}
+          onConnectTool={onConnectTool && (() => { setAskAi(false); onConnectTool(); })}
+        />
+      )}
+    </div>
+  );
 }
 
 export default function SettingsSidebar({
@@ -208,10 +254,13 @@ export default function SettingsSidebar({
   onNavigateHome,
   noHome = false,
   navigationDisabled = false,
+  onOpenAbout,
+  onConnectTool,
 }: SettingsSidebarProps) {
   const web = isWebBuild();
   const teamMember = isTeamMemberMode();
   const { t } = useTranslation();
+  const groups = useSettingsGroups();
   const [appVersion, setAppVersion] = useState<string>("");
   const [linkFailed, setLinkFailed] = useState(false);
   const asideRef = useRef<HTMLElement>(null);
@@ -313,7 +362,7 @@ export default function SettingsSidebar({
         {/* Group list */}
         <div className="notes-icon-rail">
           <nav aria-label={t("settings.title")} className={`notes-rail-nav${compact ? " notes-rail-nav--icons" : " notes-rail-nav--labels"}`}>
-            {SETTINGS_GROUPS.filter((group) => !teamMember || group.id === "general" || group.id === "appearance").map((group) => {
+            {groups.filter((group) => !teamMember || group.id === "general" || group.id === "appearance").map((group) => {
               const isActive = group.id === active;
               return (
                 <button
@@ -337,6 +386,13 @@ export default function SettingsSidebar({
           </nav>
         </div>
 
+        {onOpenAbout && (
+          <AppEntries
+            compact={compact}
+            onOpenAbout={() => { if (overlay) onRequestClose?.(); onOpenAbout(); }}
+            onConnectTool={onConnectTool && (() => { if (overlay) onRequestClose?.(); onConnectTool(); })}
+          />
+        )}
         <div className="settings-sidebar-policy">
           {linkFailed && <div className="settings-sidebar-link-error" role="alert">{t("aboutWenlan.linkError")}</div>}
           <a

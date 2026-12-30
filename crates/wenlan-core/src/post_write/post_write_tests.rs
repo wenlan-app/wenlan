@@ -1313,6 +1313,7 @@ async fn create_page_borns_authored_without_keep_card() {
 #[tokio::test]
 async fn create_page_attaches_same_workspace_near_duplicate_without_new_page() {
     let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     let existing_sources = [
         (
             "mem-pagewrite-existing-a",
@@ -1431,6 +1432,7 @@ async fn create_page_attaches_same_workspace_near_duplicate_without_new_page() {
 #[tokio::test]
 async fn create_page_does_not_attach_no_space_candidate_to_workspace_page() {
     let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     for (source_id, content) in [
         (
             "mem-pagewrite-cross-existing-a",
@@ -1533,6 +1535,69 @@ async fn create_page_does_not_attach_no_space_candidate_to_workspace_page() {
 }
 
 #[tokio::test]
+async fn ux_hand_12_a_new_page_on_a_subject_that_has_one_changes_nothing() {
+    let (db, _dir) = test_db().await;
+    let body = "Rust workspaces share Cargo lockfiles, inherited metadata, and all-crate checks";
+    for id in ["mem-new-only-old", "mem-new-only-new"] {
+        seed_memory(&db, id, body).await;
+    }
+    db.insert_page_with_kind(
+        "page_new_only",
+        "Rust Workspace Operations",
+        Some("Rust workspace operations"),
+        body,
+        None,
+        Some("work"),
+        &["mem-new-only-old"],
+        &chrono::Utc::now().to_rfc3339(),
+        "distilled",
+        "confirmed",
+        Some("work"),
+        None,
+    )
+    .await
+    .unwrap();
+
+    // The second finds the page by its subject, not its title.
+    for title in ["Rust Workspace Operations", "Rust Workspace Operation"] {
+        let result = page_write_new_only(
+            &db,
+            PageWrite::Create {
+                page_id: None,
+                knowledge_path: None,
+                page_min_cluster_size: 1,
+                page_match_threshold: 0.8,
+                citations_json: None,
+                basis_marks: Vec::new(),
+                basis_space_guard: None,
+                skip_protected_title_match: true,
+                member_write: false,
+                research_write: None,
+                req: CreateConceptRequest {
+                    title: title.to_string(),
+                    content: body.to_string(),
+                    summary: Some("Rust workspace operations".to_string()),
+                    entity_id: None,
+                    space: wenlan_types::WriteSpaceTarget::Named("work".into()),
+                    source_memory_ids: vec!["mem-new-only-new".to_string()],
+                    creation_kind: Some("distilled".to_string()),
+                    workspace: Some("work".to_string()),
+                },
+                agent: "test",
+            },
+            &[],
+        )
+        .await
+        .unwrap();
+        assert!(!result.wrote, "{title}");
+        assert_eq!(result.id, "page_new_only", "{title}");
+    }
+    assert_eq!(db.list_pages("active", 10, 0).await.unwrap().len(), 1);
+    let evidence = db.get_page_evidence("page_new_only").await.unwrap();
+    assert_eq!(evidence.len(), 1, "{evidence:?}");
+}
+
+#[tokio::test]
 async fn create_page_does_not_attach_different_space_candidate() {
     let (db, _dir) = test_db().await;
     for (source_id, content) in [
@@ -1625,6 +1690,7 @@ async fn create_page_does_not_attach_different_space_candidate() {
 #[tokio::test]
 async fn create_page_strict_same_title_in_another_visible_space_attaches() {
     let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     seed_memory(
         &db,
         "same-title-visible-source",

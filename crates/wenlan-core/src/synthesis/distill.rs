@@ -9,7 +9,7 @@ use crate::citations::{SourcesOutside, OTHERS_READ_THE_PAGE};
 use crate::db::MemoryDB;
 use crate::error::WenlanError;
 use crate::llm_provider::{LlmBackend, LlmError, LlmProvider, LlmRequest};
-use crate::post_write::{page_write, PageWrite};
+use crate::post_write::{page_write, page_write_new_only, PageWrite};
 use crate::prompts::PromptRegistry;
 use crate::refinery::helpers::{
     is_all_generic_tokens, looks_like_code, looks_like_commit_message, looks_like_markup_styled,
@@ -674,16 +674,25 @@ async fn distill_one_cluster_with_tuning(
             );
             return Ok(None);
         }
+        if m.intersection > 0 && !llm.corrects_sentences() {
+            // This model may not judge what belongs on a page.
+            return Ok(None);
+        }
         if m.intersection > 0 {
             // Partial overlap: attach the cluster's explicit evidence before
             // queueing refresh. PageWrite::Attach is idempotent for already
             // linked ids and atomically marks the page source_updated for each
             // new link, so the stale sweep reads the evidence that caused it.
+            let ids = &cluster.source_ids;
+            let may = crate::page_waits::that_may_grow(db, &m.page_id, ids).await?;
+            if may.is_empty() {
+                return Ok(None);
+            }
             page_write(
                 db,
                 PageWrite::Attach {
                     page_id: &m.page_id,
-                    source_memory_ids: &cluster.source_ids,
+                    source_memory_ids: &may,
                     link_reason: "distill_partial_overlap",
                     agent: "distill",
                 },
@@ -693,7 +702,7 @@ async fn distill_one_cluster_with_tuning(
                 "[emergence] cluster '{}' partially overlaps page '{}' ({} new memories) — attached evidence and queued refresh, skipping new-page synth",
                 topic,
                 m.page_title,
-                cluster_size - m.intersection
+                may.len()
             );
             return Ok(None);
         }
@@ -718,17 +727,25 @@ async fn distill_one_cluster_with_tuning(
             )
             .await?
         {
+            if !llm.corrects_sentences() {
+                return Ok(None);
+            }
+            // What may not be added now stays unplaced.
+            let ids = &cluster.source_ids;
+            let attached = crate::page_waits::that_may_grow(db, &matched.id, ids).await?;
+            if attached.is_empty() {
+                return Ok(None);
+            }
             page_write(
                 db,
                 PageWrite::Attach {
                     page_id: &matched.id,
-                    source_memory_ids: &cluster.source_ids,
+                    source_memory_ids: &attached,
                     link_reason: "distill_attach",
                     agent: "distill",
                 },
             )
             .await?;
-            let attached = cluster.source_ids.clone();
             // P3: the scoped-match attach consumes these memories into an existing
             // page, so demote them too. Stamp ONLY the ids that actually attached —
             // never-attached memories must keep ranking normally. (Resolves P2 TODO.)
@@ -743,7 +760,7 @@ async fn distill_one_cluster_with_tuning(
             log::info!(
                 "[distill] cluster '{}' attached {} sources to existing page '{}' (scoped match), skipping new-page synth",
                 topic,
-                cluster.source_ids.len(),
+                attached.len(),
                 matched.title
             );
             return Ok(None);
@@ -935,33 +952,34 @@ async fn distill_one_cluster_with_tuning(
             let citations_json = serde_json::to_string(&cites).unwrap_or_else(|_| "[]".into());
 
             let projection = knowledge_writer.map(|writer| writer.begin_projection_write());
-            let write_result = page_write(
-                db,
-                PageWrite::Create {
-                    page_id: None,
-                    req: CreateConceptRequest {
-                        title: title.clone(),
-                        content: content.clone(),
-                        summary: summary.clone(),
-                        entity_id: cluster.entity_id.clone(),
-                        space: (cluster.space.clone()).into(),
-                        source_memory_ids: cluster.source_ids.clone(),
-                        creation_kind: Some("distilled".to_string()),
-                        workspace: cluster.space.clone(),
-                    },
-                    agent: "system",
-                    knowledge_path: None,
-                    page_min_cluster_size: tuning.page_min_cluster_size,
-                    page_match_threshold: tuning.page_match_threshold,
-                    citations_json: Some(citations_json),
-                    basis_marks: Vec::new(),
-                    basis_space_guard: None,
-                    skip_protected_title_match: true,
-                    member_write: false,
-                    research_write: None,
+            let write = PageWrite::Create {
+                page_id: None,
+                req: CreateConceptRequest {
+                    title: title.clone(),
+                    content: content.clone(),
+                    summary: summary.clone(),
+                    entity_id: cluster.entity_id.clone(),
+                    space: (cluster.space.clone()).into(),
+                    source_memory_ids: cluster.source_ids.clone(),
+                    creation_kind: Some("distilled".to_string()),
+                    workspace: cluster.space.clone(),
                 },
-            )
-            .await?;
+                agent: "system",
+                knowledge_path: None,
+                page_min_cluster_size: tuning.page_min_cluster_size,
+                page_match_threshold: tuning.page_match_threshold,
+                citations_json: Some(citations_json),
+                basis_marks: Vec::new(),
+                basis_space_guard: None,
+                skip_protected_title_match: true,
+                member_write: false,
+                research_write: None,
+            };
+            let write_result = if llm.corrects_sentences() {
+                page_write(db, write).await?
+            } else {
+                page_write_new_only(db, write, &[]).await?
+            };
             let page_id = write_result.id;
             if !write_result.wrote && write_result.attached_to.is_none() {
                 return Ok(None);
@@ -1400,6 +1418,8 @@ pub struct RefreshOutcome {
     pub acknowledged: bool,
     /// Id of the staged revision card, present iff `gated`.
     pub revision_card_id: Option<String>,
+    /// Suggestions filed beside sentences of the person's own.
+    pub suggested: usize,
     /// Why the synthesis was discarded without a write (for example, failed
     /// citation verification or source context exceeding the model input
     /// budget). Also persisted on
@@ -1494,10 +1514,6 @@ pub(crate) enum CandidateOutcome {
     Unavailable,
 }
 
-/// Limit for compact secondary source previews. Candidate synthesis and its
-/// citation verifier intentionally use full numbered source text.
-pub(crate) const CANDIDATE_MEM_SNIPPET_CAP: usize = 800;
-
 /// Cap on one basis note's text embedded in the "notes this note relies on"
 /// block of an update-from-sources prompt.
 const BASIS_CONTEXT_CHAR_CAP: usize = 2000;
@@ -1538,6 +1554,11 @@ fn refresh_input_budget(llm: &dyn LlmProvider) -> usize {
     } else {
         llm.synthesis_token_limit()
     }
+}
+
+/// Whether one page-update request fits what this model takes in.
+pub(crate) fn fits_page_update(llm: &dyn LlmProvider, system: &str, user: &str) -> bool {
+    estimate_prompt_tokens(system, user) <= refresh_input_budget(llm)
 }
 
 /// One token per three UTF-8 bytes over the complete system and user prompts.
@@ -2036,6 +2057,16 @@ async fn record_refresh_discard(
     })
 }
 
+/// Why a rewrite nobody asked for would lose text of the page, or `None`. The
+/// writer is not shown the page, so what it leaves out is no judgement about it.
+fn loses_text(page: &crate::pages::Page, rewritten: &str) -> Option<String> {
+    let length = |text: &str| crate::citations::strip_markers(text).trim().chars().count();
+    let (before, after) = (length(&page.content), length(rewritten));
+    (after < before).then(|| {
+        format!("the rewritten page would be shorter than before ({after} of {before} characters)")
+    })
+}
+
 /// The body of [`refresh_page`], given its system prompt. Goes through the ONE
 /// re-distill path: citation verification, fail-closed citation gate, atomic
 /// `update_page`, staleness CAS.
@@ -2129,8 +2160,12 @@ async fn refresh_page_with_prompt(
     // fallback for legacy pages.
     let sources = db.get_page_sources(page_id).await?;
     let mut source_ids: Vec<String> = sources.iter().map(|s| s.memory_source_id.clone()).collect();
-    if source_ids.is_empty() {
-        source_ids = page.source_memory_ids.clone();
+    // One only the page's own list has is still its source: writing the page
+    // without it would drop it.
+    for id in &page.source_memory_ids {
+        if !source_ids.contains(id) {
+            source_ids.push(id.clone());
+        }
     }
     if source_ids.is_empty() && bases.is_empty() {
         if !left_out_bases.is_empty() {
@@ -2187,6 +2222,20 @@ async fn refresh_page_with_prompt(
         }
         CandidateOutcome::Verified(candidate) => candidate,
     };
+
+    // A card, on a locked page or one that follows others, is for the person
+    // to judge.
+    let lands = match reason {
+        RefreshReason::SourceChanged => !page.review_required,
+        RefreshReason::UserForced => !page.review_required && !has_basis,
+        RefreshReason::Explicit => false,
+    };
+    if lands {
+        if let Some(lost) = loses_text(&page, &candidate.content) {
+            log::warn!("[refresh] page '{page_id}' stays as it is: {lost}");
+            return record_refresh_discard(db, page_id, &page_fence, lost).await;
+        }
+    }
 
     // Atomicity (spec §5.1): pass the freshly verified [N] citation map INTO
     // update_page so content, citations, and changelog commit in ONE
@@ -2364,8 +2413,7 @@ async fn refresh_page_with_prompt(
         gated: result.gated,
         acknowledged: result.acknowledged || settled,
         revision_card_id: result.revision_card_id,
-        discard_reason: None,
-        reading: false,
+        ..RefreshOutcome::default()
     })
 }
 
@@ -2408,13 +2456,12 @@ pub async fn deep_distill_single(
     .await
 }
 
-/// User-forced Re-distill of a single page (the Re-distill routes). Same
-/// contract as [`deep_distill_single`], except a `user_edited` page is rebuilt
-/// in place instead of being staged as a revision card. Edit protection is
-/// never cleared ahead of generation: `user_edited`, `stale_reason`, and any
-/// pending revision card survive a provider failure, a dropped future, and
-/// discarded or unavailable output. Only the UPDATE that lands the new body
-/// releases them, under the source-revision fence read before generation.
+/// "Update from sources" on a single page (the Re-distill routes): it adds and
+/// corrects as the background does ([`crate::page_catch_up`]). Only a page made
+/// from files alone is written again, and one that is locked or follows other
+/// pages as a card. Edit protection is never cleared ahead of generation:
+/// `user_edited`, `stale_reason`, and any pending revision card survive a
+/// provider failure, a dropped future, and discarded or unavailable output.
 pub async fn force_redistill_single(
     db: &MemoryDB,
     llm: Option<&Arc<dyn LlmProvider>>,
@@ -2436,15 +2483,7 @@ pub async fn force_redistill_single(
         }
     };
 
-    refresh_page(
-        db,
-        llm,
-        prompts,
-        page_id,
-        RefreshReason::UserForced,
-        knowledge_path,
-    )
-    .await
+    crate::page_catch_up::catch_up_now(db, llm, prompts, page_id, knowledge_path).await
 }
 
 /// Apply a merge result based on the stability tier of the involved memories.
@@ -3380,7 +3419,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
             "page_m",
             "Tokio",
             Some("Does Tokio scale past one core?"),
-            "original body\n\n## Open Questions\n- Does Tokio scale past one core?",
+            "- Does Tokio scale past one core?",
             None,
             Some("test"),
             &["mem_seed"],
@@ -4848,6 +4887,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
     #[tokio::test]
     async fn overlapping_cluster_attaches_to_source_less_seed_no_duplicate() {
         let (db, _dir) = crate::db::tests::test_db().await;
+        crate::page_waits::open_all(&db).await;
         let now = chrono::Utc::now().to_rfc3339();
         // 1. Source-less CONFIRMED distilled seed on topic "Tokio", in space "work".
         //    insert_page_with_kind embeds title+summary; make summary ~= the cluster
@@ -4926,12 +4966,20 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         // and starts with "- " (summary extraction works). WITHOUT the attach,
         // this would emit a REAL duplicate page — making the no-duplicate
         // assertions load-bearing, not masked by the guard rejecting junk text.
-        let llm: Arc<dyn LlmProvider> = Arc::new(MockProvider::new(
-            "- Tokio is an asynchronous runtime for the Rust programming language.\n\
+        let answer = "- Tokio is an asynchronous runtime for the Rust programming language.\n\
              - It provides a multi-threaded work-stealing scheduler, an async TCP and UDP \
-             socket API, and a reactor backed by the operating system event queue.",
-        ));
+             socket API, and a reactor backed by the operating system event queue.";
         let prompts = PromptRegistry::default();
+
+        // A model that may not judge what belongs on a page leaves it alone.
+        let weak: Arc<dyn LlmProvider> = Arc::new(MockProvider::new(answer));
+        let r = distill_one_cluster(&db, &weak, &prompts, &cluster, None)
+            .await
+            .unwrap();
+        assert!(r.is_none());
+        assert!(db.get_page_evidence("seed_tokio").await.unwrap().is_empty());
+
+        let llm: Arc<dyn LlmProvider> = Arc::new(MockProvider::new(answer).that_corrects());
         let r = distill_one_cluster(&db, &llm, &prompts, &cluster, None)
             .await
             .unwrap();
@@ -5042,6 +5090,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
     #[tokio::test]
     async fn distill_cluster_attaches_to_same_title_even_without_vector_match() {
         let (db, _dir) = crate::db::tests::test_db().await;
+        crate::page_waits::open_all(&db).await;
         let now = chrono::Utc::now().to_rfc3339();
         db.insert_page_with_kind(
             "seed_tokio_title",
@@ -5075,21 +5124,30 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
             page_min_cluster_size: 1,
             ..Default::default()
         };
-        let llm: Arc<dyn LlmProvider> = Arc::new(SequencedMockProvider::new(vec![
+        let answers = [
             "Tokio is an asynchronous runtime for Rust programs with a scheduler, reactor, and async network APIs. It coordinates tasks across worker threads, exposes timers and channels, and lets services process many connections without assigning one operating-system thread to every request [1].",
             "tokio runtime notes",
-        ]));
+        ];
+        let prompts = PromptRegistry::default();
 
-        let result = distill_one_cluster_with_tuning(
-            &db,
-            &llm,
-            &PromptRegistry::default(),
-            &cluster,
-            &tuning,
-            None,
-        )
-        .await
-        .unwrap();
+        // A model that may not judge what belongs on a page leaves it alone.
+        let weak: Arc<dyn LlmProvider> = Arc::new(SequencedMockProvider::new(answers.to_vec()));
+        let result = distill_one_cluster_with_tuning(&db, &weak, &prompts, &cluster, &tuning, None)
+            .await
+            .unwrap();
+        assert!(result.is_none());
+        assert_eq!(db.list_pages("active", 10, 0).await.unwrap().len(), 1);
+        assert!(db
+            .get_page_evidence("seed_tokio_title")
+            .await
+            .unwrap()
+            .is_empty());
+
+        let llm: Arc<dyn LlmProvider> =
+            Arc::new(SequencedMockProvider::new(answers.to_vec()).that_corrects());
+        let result = distill_one_cluster_with_tuning(&db, &llm, &prompts, &cluster, &tuning, None)
+            .await
+            .unwrap();
 
         assert!(
             result.is_none(),
@@ -5104,6 +5162,59 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
             .filter_map(|row| row.locator)
             .collect();
         assert!(evidence.contains(&"mem_title_guard".to_string()));
+    }
+
+    #[tokio::test]
+    async fn ux_hand_12_a_page_that_has_some_of_the_memories_gets_the_rest_only_from_a_model_that_may_judge(
+    ) {
+        let (db, _dir) = crate::db::tests::test_db().await;
+        let on_page = "Backups run every night at two in the morning.";
+        let new = "Backups are kept for thirty days in the second region.";
+        upsert_test_sources(&db, &[("mem_on", on_page), ("mem_new", new)], Some("work")).await;
+        db.insert_page_with_kind(
+            "page_backups",
+            "Backups",
+            None,
+            on_page,
+            None,
+            Some("work"),
+            &["mem_on"],
+            &chrono::Utc::now().to_rfc3339(),
+            "distilled",
+            "confirmed",
+            Some("work"),
+            None,
+        )
+        .await
+        .unwrap();
+        let cluster = crate::db::DistillationCluster {
+            source_ids: vec!["mem_on".into(), "mem_new".into()],
+            contents: vec![on_page.into(), new.into()],
+            entity_id: None,
+            entity_name: Some("Backups".into()),
+            space: Some("work".into()),
+            estimated_tokens: 40,
+            centroid_embedding: None,
+        };
+
+        for (llm, more, sources) in [
+            (MockProvider::new("unused"), false, 1),
+            // No decision, so for now it would only mark the page (UX-ASK-10).
+            (MockProvider::new("unused").that_corrects(), false, 1),
+            (MockProvider::new("unused").that_corrects(), true, 2),
+        ] {
+            if more {
+                crate::page_waits::open_all(&db).await;
+            }
+            let llm: Arc<dyn LlmProvider> = Arc::new(llm);
+            let written =
+                distill_one_cluster(&db, &llm, &PromptRegistry::default(), &cluster, None)
+                    .await
+                    .unwrap();
+            assert!(written.is_none());
+            let evidence = db.get_page_evidence("page_backups").await.unwrap();
+            assert_eq!(evidence.len(), sources, "{evidence:?}");
+        }
     }
 
     const FORCED_SOURCE_TEXT: &str = "Tokio is an async runtime for Rust programs";
@@ -5331,6 +5442,18 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         }
     }
 
+    /// The rewrite "Update from sources" makes of a page it may write again.
+    async fn forced_refresh(
+        db: &crate::db::MemoryDB,
+        llm: Option<&Arc<dyn LlmProvider>>,
+        prompts: &PromptRegistry,
+        page_id: &str,
+        path: Option<&std::path::Path>,
+    ) -> Result<RefreshOutcome, WenlanError> {
+        let reason = RefreshReason::UserForced;
+        refresh_page(db, llm.unwrap(), prompts, page_id, reason, path).await
+    }
+
     fn forced_rebuild_provider(
         db: &Arc<crate::db::MemoryDB>,
         page_id: &'static str,
@@ -5356,7 +5479,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         let provider = forced_rebuild_provider(&db, "page_forced", MidGeneration::Observe);
         let llm: Arc<dyn LlmProvider> = provider.clone();
 
-        let outcome = force_redistill_single(
+        let outcome = forced_refresh(
             &db,
             Some(&llm),
             &PromptRegistry::default(),
@@ -5418,7 +5541,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         let provider = forced_rebuild_provider(&db, "page_forced_same", MidGeneration::Observe);
         let llm: Arc<dyn LlmProvider> = provider.clone();
 
-        let outcome = force_redistill_single(
+        let outcome = forced_refresh(
             &db,
             Some(&llm),
             &PromptRegistry::default(),
@@ -5463,7 +5586,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         );
         let llm: Arc<dyn LlmProvider> = provider.clone();
 
-        let outcome = force_redistill_single(
+        let outcome = forced_refresh(
             &db,
             Some(&llm),
             &PromptRegistry::default(),
@@ -5501,7 +5624,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         let provider = forced_rebuild_provider(&db, "page_forced_discard", MidGeneration::Discard);
         let llm: Arc<dyn LlmProvider> = provider.clone();
 
-        let outcome = force_redistill_single(
+        let outcome = forced_refresh(
             &db,
             Some(&llm),
             &PromptRegistry::default(),
@@ -5541,10 +5664,9 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         let provider = forced_rebuild_provider(&db, page_id, mid_generation);
         let llm: Arc<dyn LlmProvider> = provider.clone();
 
-        let outcome =
-            force_redistill_single(&db, Some(&llm), &PromptRegistry::default(), page_id, None)
-                .await
-                .unwrap();
+        let outcome = forced_refresh(&db, Some(&llm), &PromptRegistry::default(), page_id, None)
+            .await
+            .unwrap();
         let generations = provider.observed.lock().await.len();
         assert!(generations >= 1, "the provider ran and recreated the page");
 
@@ -5645,7 +5767,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         let provider = forced_rebuild_provider(&db, "page_forced_race", MidGeneration::HumanEdit);
         let llm: Arc<dyn LlmProvider> = provider.clone();
 
-        let outcome = force_redistill_single(
+        let outcome = forced_refresh(
             &db,
             Some(&llm),
             &PromptRegistry::default(),
@@ -5684,7 +5806,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         let provider = forced_rebuild_provider(&db, "page_forced_draft", MidGeneration::Observe);
         let llm: Arc<dyn LlmProvider> = provider.clone();
 
-        let err = force_redistill_single(
+        let err = forced_refresh(
             &db,
             Some(&llm),
             &PromptRegistry::default(),
@@ -5727,7 +5849,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         let provider = forced_rebuild_provider(&db, "page_forced_authored", MidGeneration::Observe);
         let llm: Arc<dyn LlmProvider> = provider.clone();
 
-        let outcome = force_redistill_single(
+        let outcome = forced_refresh(
             &db,
             Some(&llm),
             &PromptRegistry::default(),
@@ -5782,7 +5904,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         let provider =
             forced_rebuild_provider(&db, "page_fresh_blocked_authored", MidGeneration::Observe);
         let llm: Arc<dyn LlmProvider> = provider.clone();
-        let outcome = force_redistill_single(
+        let outcome = forced_refresh(
             &db,
             Some(&llm),
             &PromptRegistry::default(),
@@ -5850,7 +5972,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
             100_000,
         ));
         let llm: Arc<dyn LlmProvider> = provider.clone();
-        force_redistill_single(&db, Some(&llm), &PromptRegistry::default(), "launch", None)
+        forced_refresh(&db, Some(&llm), &PromptRegistry::default(), "launch", None)
             .await
             .unwrap();
         let prompt = provider.calls().join("\n");
@@ -5889,10 +6011,9 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         db.mark_page_basis("ours", "private", version, "test")
             .await
             .unwrap();
-        let outcome =
-            force_redistill_single(&db, Some(&llm), &PromptRegistry::default(), "ours", None)
-                .await
-                .unwrap();
+        let outcome = forced_refresh(&db, Some(&llm), &PromptRegistry::default(), "ours", None)
+            .await
+            .unwrap();
         assert!(!outcome.wrote && outcome.discard_reason.is_some());
     }
 
@@ -5954,7 +6075,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         let provider =
             forced_rebuild_provider(&db, "page_fresh_blocked_basis", MidGeneration::Observe);
         let llm: Arc<dyn LlmProvider> = provider.clone();
-        let outcome = force_redistill_single(
+        let outcome = forced_refresh(
             &db,
             Some(&llm),
             &PromptRegistry::default(),
@@ -5986,7 +6107,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         db.set_page_stale("page_fresh_blocked_basis", "source_updated")
             .await
             .unwrap();
-        let outcome = force_redistill_single(
+        let outcome = forced_refresh(
             &db,
             Some(&llm),
             &PromptRegistry::default(),

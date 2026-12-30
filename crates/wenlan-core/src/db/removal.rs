@@ -184,6 +184,30 @@ impl MemoryDB {
             .await
     }
 
+    /// How often this memory was put on hold or released at or after `since`:
+    /// each marks the pages written from it, and changes none of its words.
+    pub(crate) async fn holds_changed_since(
+        &self,
+        source_id: &str,
+        since: i64,
+    ) -> Result<i64, WenlanError> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT COUNT(*) FROM memories m, json_each(COALESCE(NULLIF(m.changelog, ''), '[]')) c
+                  WHERE m.source = 'memory' AND m.source_id = ?1 AND m.chunk_index = 0
+                    AND json_extract(c.value, '$.retirement') IN ('hold', 'release')
+                    AND json_extract(c.value, '$.at') >= ?2",
+                libsql::params![source_id, since],
+            )
+            .await
+            .map_err(db_err("holds changed"))?;
+        match rows.next().await.map_err(db_err("holds changed row"))? {
+            Some(row) => row.get(0).map_err(db_err("holds changed count")),
+            None => Ok(0),
+        }
+    }
+
     /// A point `from`'s note held and `to`'s note holds too, once `from`
     /// is undone: a reason that names `from` names `to` instead, without
     /// `from`'s words. Any other reason, and the hold itself, stay.
@@ -398,6 +422,33 @@ impl MemoryDB {
         source_id: &str,
         agent: &str,
     ) -> Result<bool, WenlanError> {
+        self.undo_forgetting(source_id, agent, None).await
+    }
+
+    /// The version forgetting `source_id` gave it, which names that one
+    /// forgetting. `None` when it is not forgotten.
+    pub async fn forgotten_version(&self, source_id: &str) -> Result<Option<i64>, WenlanError> {
+        let conn = self.conn.lock().await;
+        Ok(Self::newest_forgotten(
+            &Self::forget_rows(&conn, source_id).await?,
+        ))
+    }
+
+    fn newest_forgotten(rows: &[ForgetRow]) -> Option<i64> {
+        rows.iter()
+            .filter(|row| row.mode.as_deref() == Some("evicted"))
+            .map(|row| row.version)
+            .max()
+    }
+
+    /// [`Self::restore_forgotten_memory`], refused as a conflict when the
+    /// memory was forgotten again after `forgotten_version`.
+    pub async fn undo_forgetting(
+        &self,
+        source_id: &str,
+        agent: &str,
+        forgotten_version: Option<i64>,
+    ) -> Result<bool, WenlanError> {
         let conn = self.conn.lock().await;
         conn.execute("BEGIN", ())
             .await
@@ -405,7 +456,15 @@ impl MemoryDB {
         let result = async {
             let now = chrono::Utc::now().timestamp();
             let mut restored = false;
-            for mut row in Self::forget_rows(&conn, source_id).await? {
+            let rows = Self::forget_rows(&conn, source_id).await?;
+            if let (Some(asked), Some(now)) = (forgotten_version, Self::newest_forgotten(&rows)) {
+                if asked != now {
+                    return Err(WenlanError::Conflict(
+                        "this memory was forgotten again since".into(),
+                    ));
+                }
+            }
+            for mut row in rows {
                 if row.mode.as_deref() != Some("evicted") {
                     continue;
                 }

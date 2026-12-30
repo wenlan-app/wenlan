@@ -11,7 +11,10 @@
 
 use anyhow::{Context, Result};
 use reqwest::header::{HeaderMap, HeaderValue};
+
+use crate::commands::page_tools::{in_an_ai_tools_shell, opened_by_an_ai_tool};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use wenlan_types::sidebar_order::SidebarOrder;
 use wenlan_types::{
     repo_wiki::ProjectRuleProposal,
     requests::{
@@ -42,7 +45,7 @@ pub(crate) const RECENT_PAGES: usize = 100;
 mod lint;
 pub(crate) mod recovery;
 pub use lint::origin_host_from_env;
-pub use recovery::{connect_failure_line, is_connect_failure};
+pub use recovery::{connect_failure_line, is_another_program, is_connect_failure, plain_line};
 
 pub(crate) const DEFAULT_HOST: &str = "http://127.0.0.1:7878";
 
@@ -262,6 +265,30 @@ impl WenlanClient {
         })
     }
 
+    /// The same client writing to and reading from `space`.
+    pub fn in_space(&self, space: Option<&str>) -> Result<Self> {
+        let mut headers = self.headers.clone();
+        headers.remove("x-wenlan-space");
+        if let Some(space) = space {
+            headers.insert(
+                "x-wenlan-space",
+                HeaderValue::from_str(space).context("invalid Space header value")?,
+            );
+        }
+        Ok(Self {
+            base_url: self.base_url.clone(),
+            http: reqwest::Client::builder()
+                .default_headers(headers.clone())
+                .build()
+                .context("building Wenlan HTTP client")?,
+            headers,
+            recovery_enabled: self.recovery_enabled,
+            session: self.session.clone(),
+            session_announced: tokio::sync::OnceCell::new(),
+            person_key_root: self.person_key_root.clone(),
+        })
+    }
+
     /// A client for `base_url` with no identity headers, for tests in other
     /// modules that must never reach the real daemon.
     #[cfg(test)]
@@ -392,7 +419,16 @@ impl WenlanClient {
         };
         let response = req.send().await;
         match response {
-            Ok(response) => Ok(response),
+            Ok(response) => {
+                // Wenlan answers a request it took in JSON. Anything else can
+                // be another program on its port, so ask before trusting it.
+                if !answered_in_json(&response) {
+                    if let Some(another) = recovery::another_program_at(&self.base_url).await {
+                        return Err(another.into());
+                    }
+                }
+                Ok(response)
+            }
             Err(error) if error.is_connect() => {
                 let Some(retry) = retry else {
                     return Err(error)
@@ -401,9 +437,15 @@ impl WenlanClient {
                 };
                 let original = anyhow::Error::new(error).context(what.to_owned());
                 if let Err(recovery_error) = recovery::recover(&self.base_url).await {
-                    return Err(original.context(format!("{recovery_error:#}")).context(
-                        "the daemon did not come up on its own — run `wenlan doctor` to see why",
-                    ));
+                    let said = original.context(format!("{recovery_error:#}"));
+                    // Off or never set up already says the one command to run.
+                    return Err(if recovery_error.is::<recovery::NotStarted>() {
+                        said
+                    } else {
+                        said.context(
+                            "the daemon did not come up on its own — run `wenlan doctor` to see why",
+                        )
+                    });
                 }
                 retry
                     .send()
@@ -416,7 +458,21 @@ impl WenlanClient {
                         )
                     })
             }
-            Err(error) => Err(error).with_context(|| what.to_owned()),
+            Err(error) => {
+                if !error.is_timeout() {
+                    if let Some(another) = recovery::another_program_at(&self.base_url).await {
+                        return Err(another.into());
+                    }
+                    if self.is_local() && error.is_request() {
+                        return Err(recovery::StoppedMidway {
+                            // A search is a POST that changes nothing.
+                            reading: what.starts_with("GET ") || what.contains("/search "),
+                        }
+                        .into());
+                    }
+                }
+                Err(error).with_context(|| what.to_owned())
+            }
         }
     }
 
@@ -447,9 +503,25 @@ impl WenlanClient {
         };
         let resp = self.send(self.http.get(&url), &what).await?;
         let resp = ensure_ok(resp, &url).await?;
-        resp.json()
-            .await
-            .with_context(|| format!("parsing {} response", path))
+        self.answer_of(resp, path).await
+    }
+
+    /// The JSON answer to `path`. One this command cannot read can come from
+    /// another program on Wenlan's port that says yes to everything.
+    async fn answer_of<R: DeserializeOwned>(
+        &self,
+        resp: reqwest::Response,
+        path: &str,
+    ) -> Result<R> {
+        match resp.json().await {
+            Ok(answer) => Ok(answer),
+            Err(error) => {
+                if let Some(another) = recovery::another_program_at(&self.base_url).await {
+                    return Err(another.into());
+                }
+                Err(error).with_context(|| format!("parsing {path} response"))
+            }
+        }
     }
 
     /// POST `path` with a JSON `body` and deserialize the JSON response.
@@ -466,9 +538,7 @@ impl WenlanClient {
             )
             .await?;
         let resp = ensure_ok(resp, &url).await?;
-        resp.json()
-            .await
-            .with_context(|| format!("parsing {} response", path))
+        self.answer_of(resp, path).await
     }
 
     /// POST `path` with no body and deserialize the JSON response.
@@ -478,9 +548,7 @@ impl WenlanClient {
             .send(self.http.post(&url), &format!("POST {} failed", url))
             .await?;
         let resp = ensure_ok(resp, &url).await?;
-        resp.json()
-            .await
-            .with_context(|| format!("parsing {} response", path))
+        self.answer_of(resp, path).await
     }
 
     /// PUT `path` with a JSON `body` and deserialize the JSON response.
@@ -493,9 +561,7 @@ impl WenlanClient {
             )
             .await?;
         let resp = ensure_ok(resp, &url).await?;
-        resp.json()
-            .await
-            .with_context(|| format!("parsing {} response", path))
+        self.answer_of(resp, path).await
     }
 
     /// PATCH `path` with a JSON `body` and deserialize the JSON response.
@@ -512,9 +578,7 @@ impl WenlanClient {
             )
             .await?;
         let resp = ensure_ok(resp, &url).await?;
-        resp.json()
-            .await
-            .with_context(|| format!("parsing {} response", path))
+        self.answer_of(resp, path).await
     }
 
     /// POST `path` with a JSON `body`, treating any 2xx as success and
@@ -812,6 +876,151 @@ impl WenlanClient {
             .await
     }
 
+    /// GET /api/github/sign-in, as the person: who is signed in to GitHub.
+    pub async fn github_sign_in(&self) -> Result<wenlan_types::github_sign_in::GithubSignInStatus> {
+        self.get_local_as_person("/api/github/sign-in").await
+    }
+
+    /// POST /api/github/sign-in/start: a short code to type on GitHub.
+    pub async fn github_sign_in_start(
+        &self,
+    ) -> Result<wenlan_types::github_sign_in::GithubSignInStatus> {
+        self.post_json_as_person(
+            "/api/github/sign-in/start",
+            &serde_json::json!({}),
+            None,
+            true,
+        )
+        .await
+    }
+
+    /// POST /api/github/sign-in/check: whether the code was used.
+    pub async fn github_sign_in_check(
+        &self,
+    ) -> Result<wenlan_types::github_sign_in::GithubSignInStatus> {
+        self.post_json_as_person(
+            "/api/github/sign-in/check",
+            &serde_json::json!({}),
+            None,
+            true,
+        )
+        .await
+    }
+
+    /// POST /api/github/sign-out.
+    pub async fn github_sign_out(
+        &self,
+    ) -> Result<wenlan_types::github_sign_in::GithubSignInStatus> {
+        self.post_json_as_person("/api/github/sign-out", &serde_json::json!({}), None, true)
+            .await
+    }
+
+    /// POST /api/linked-vaults: make a folder's notes pages.
+    pub async fn link_vault(
+        &self,
+        path: &str,
+    ) -> Result<wenlan_types::responses::LinkedVaultsResponse> {
+        let request = wenlan_types::requests::LinkVaultRequest {
+            path: path.to_owned(),
+        };
+        self.post_json_as_person("/api/linked-vaults", &request, None, true)
+            .await
+    }
+
+    /// POST /api/linked-vaults/github: connect a linked folder, or stop.
+    pub async fn connect_folder_to_github(
+        &self,
+        path: &str,
+        on: bool,
+    ) -> Result<wenlan_types::responses::LinkedVaultsResponse> {
+        let request = wenlan_types::github_folder::ConnectFolderRequest {
+            path: path.to_owned(),
+            on,
+        };
+        self.post_json_as_person("/api/linked-vaults/github", &request, None, true)
+            .await
+    }
+
+    /// POST /api/linked-vaults/github/sync: look at a connected folder now.
+    /// The first time can take as long as sending all of it.
+    pub async fn sync_folder_with_github(
+        &self,
+        path: &str,
+        may_delete: wenlan_types::github_folder::MayDelete,
+    ) -> Result<wenlan_types::responses::LinkedVaultsResponse> {
+        let request = wenlan_types::github_folder::SyncFolderRequest {
+            path: path.to_owned(),
+            may_delete,
+        };
+        self.post_json_as_person("/api/linked-vaults/github/sync", &request, None, true)
+            .await
+    }
+
+    /// GET /api/library/github: whether the library is kept on GitHub.
+    pub async fn library_on_github(&self) -> Result<wenlan_types::github_folder::LibraryOnGithub> {
+        self.get_local_as_person("/api/library/github").await
+    }
+
+    /// POST /api/library/github: keep the library in this repository. The
+    /// first time can take as long as sending all of it.
+    pub async fn keep_library_on_github(
+        &self,
+        repository: &str,
+    ) -> Result<wenlan_types::github_folder::LibraryOnGithub> {
+        let request = wenlan_types::github_folder::ConnectLibraryRequest {
+            repository: Some(repository.to_owned()),
+        };
+        self.post_json_as_person("/api/library/github", &request, None, true)
+            .await
+    }
+
+    /// POST /api/library/github/sync: bring both sides together now.
+    pub async fn sync_library_with_github(
+        &self,
+        may_delete: wenlan_types::github_folder::MayDelete,
+    ) -> Result<wenlan_types::github_folder::LibraryOnGithub> {
+        let request = wenlan_types::github_folder::SyncLibraryRequest { may_delete };
+        self.post_json_as_person("/api/library/github/sync", &request, None, true)
+            .await
+    }
+
+    /// DELETE /api/library/shared: stop syncing the library from here.
+    pub async fn stop_syncing_library(&self) -> Result<()> {
+        let path = "/api/library/shared";
+        let nothing = None::<&()>;
+        let _: wenlan_types::responses::SuccessResponse = self
+            .local_as_person(reqwest::Method::DELETE, path, nothing)
+            .await?;
+        Ok(())
+    }
+
+    /// GET /api/account: the person's Wenlan account.
+    pub async fn account(&self) -> Result<wenlan_types::account::AccountStatus> {
+        self.get_local_as_person("/api/account").await
+    }
+
+    /// DELETE /api/account/computers/{id}: sign that computer out.
+    pub async fn remove_account_computer(
+        &self,
+        id: &str,
+    ) -> Result<wenlan_types::account::AccountStatus> {
+        // The service gave it, but it goes into an address.
+        anyhow::ensure!(
+            id.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
+            "that is not a computer's id"
+        );
+        let path = format!("/api/account/computers/{id}");
+        self.local_as_person(reqwest::Method::DELETE, &path, None::<&()>)
+            .await
+    }
+
+    /// DELETE /api/account: delete the account and sign out here.
+    pub async fn delete_account(&self) -> Result<wenlan_types::account::AccountStatus> {
+        self.local_as_person(reqwest::Method::DELETE, "/api/account", None::<&()>)
+            .await
+    }
+
     /// GET /api/linked-vaults — the linked vaults, and what each one keeps.
     pub async fn linked_vaults(&self) -> Result<wenlan_types::responses::LinkedVaultsResponse> {
         self.get_json("/api/linked-vaults", true).await
@@ -969,6 +1178,27 @@ impl WenlanClient {
             .await
     }
 
+    /// `GET /api/about-you`
+    pub async fn about_you(&self) -> Result<wenlan_types::about_you::AboutYou> {
+        self.get_json("/api/about-you", false).await
+    }
+
+    /// `POST /api/about-you/change`
+    pub async fn change_about_you(
+        &self,
+        request: &wenlan_types::about_you::AboutYouChangeRequest,
+    ) -> Result<wenlan_types::about_you::AboutYouChanged> {
+        self.post_json("/api/about-you/change", request).await
+    }
+
+    /// `POST /api/about-you/undo`
+    pub async fn undo_about_you(
+        &self,
+        request: &wenlan_types::about_you::AboutYouUndoRequest,
+    ) -> Result<wenlan_types::about_you::AboutYouChanged> {
+        self.post_json("/api/about-you/undo", request).await
+    }
+
     /// GET /api/agents — list registered agents.
     pub async fn list_agents(&self) -> Result<Vec<AgentResponse>> {
         self.get_json("/api/agents", false).await
@@ -983,6 +1213,15 @@ impl WenlanClient {
     pub async fn create_space(&self, name: &str) -> Result<()> {
         self.post_ok("/api/spaces", &serde_json::json!({"name": name}))
             .await
+    }
+
+    /// The Space the person's repository uses, made now when it has none.
+    pub async fn project_space(
+        &self,
+        project: wenlan_types::folder_space::Project,
+    ) -> Result<wenlan_types::responses::CreatedSpace> {
+        let request = wenlan_types::requests::CreateSpaceRequest::for_project(project);
+        self.post_json("/api/spaces", &request).await
     }
 
     /// DELETE /api/spaces/{name} — remove the Space. Its pages and memories stay, unfiled.
@@ -1075,6 +1314,21 @@ impl WenlanClient {
     /// DELETE /api/spaces/default — clear the daemon-owned default save Space.
     pub async fn clear_default_space(&self) -> Result<()> {
         self.delete_ok("/api/spaces/default").await
+    }
+
+    /// GET /api/sidebar/order — the person's own order of Spaces and folders.
+    pub async fn get_sidebar_order(&self) -> Result<SidebarOrder> {
+        self.get_json("/api/sidebar/order", false).await
+    }
+
+    /// PUT /api/sidebar/order — replace that order.
+    pub async fn set_sidebar_order(&self, order: &SidebarOrder) -> Result<SidebarOrder> {
+        self.put_json("/api/sidebar/order", order).await
+    }
+
+    /// GET /api/knowledge/folders — every folder pages are kept in.
+    pub async fn list_folders(&self) -> Result<wenlan_types::responses::KnowledgeFoldersResponse> {
+        self.get_json("/api/knowledge/folders", false).await
     }
 
     /// PUT /api/pages/{id}/review-required — set or clear a page's review
@@ -1177,11 +1431,32 @@ impl WenlanClient {
             &wenlan_types::requests::DeleteKnowledgeFolderRequest {
                 path: path.to_string(),
                 archive_pages,
+                yes: None,
             },
             None,
             true,
         )
         .await
+    }
+
+    /// Archive a page as the person, who may archive pages they wrote.
+    pub(crate) async fn delete_page_as_person(
+        &self,
+        id: &str,
+    ) -> Result<wenlan_types::responses::PageRemovalResponse> {
+        let path = format!("/api/pages/{}", page_id_in_path(id)?);
+        let request = self
+            .person_request_here(reqwest::Method::DELETE, &path)
+            .await?;
+        let url = format!("{}{path}", self.base_url);
+        ensure_ok(
+            self.send(request, &format!("DELETE {url} failed")).await?,
+            &url,
+        )
+        .await?
+        .json()
+        .await
+        .context("parsing page removal response")
     }
 
     /// A request the person makes from their own terminal, such as
@@ -1263,6 +1538,18 @@ impl WenlanClient {
         .await
         .context("parsing page response")?;
         Ok(read.page.page)
+    }
+
+    /// Whether search can go by meaning (`embedding_model` of `/api/status`),
+    /// or `None` when the daemon did not answer.
+    pub(crate) async fn embedding_model(
+        &self,
+    ) -> Option<wenlan_types::responses::EmbeddingModelStatus> {
+        let mut status = self
+            .get_json::<serde_json::Value>("/api/status", false)
+            .await
+            .ok()?;
+        serde_json::from_value(status["embedding_model"].take()).ok()
     }
 
     /// The tool Fix now would ask (`fix_tool` of `/api/status`:
@@ -1520,6 +1807,14 @@ impl WenlanClient {
             }
             offset += count;
         }
+    }
+
+    /// Whether the library has any written page the caller can see.
+    pub async fn has_pages(&self) -> Result<bool> {
+        let inventory: wenlan_types::responses::PageInventoryResponse = self
+            .get_json("/api/pages?limit=1&knowledge_only=true", true)
+            .await?;
+        Ok(!inventory.pages.is_empty())
     }
 
     /// GET /api/pages/{id} — one page with its live-file metadata.
@@ -2152,12 +2447,23 @@ impl WenlanClient {
             .with_context(|| format!("parsing {path} response"))
     }
 
-    /// PUT `path` with a JSON `body` as the person, on the local daemon
-    /// only, as [`Self::get_local_as_person`] reads.
+    /// PUT `path` with a JSON `body` as the person ([`Self::local_as_person`]).
     async fn put_local_as_person<B: Serialize, R: DeserializeOwned>(
         &self,
         path: &str,
         body: &B,
+    ) -> Result<R> {
+        self.local_as_person(reqwest::Method::PUT, path, Some(body))
+            .await
+    }
+
+    /// A change as the person, on the local daemon only, as
+    /// [`Self::get_local_as_person`] reads.
+    async fn local_as_person<B: Serialize, R: DeserializeOwned>(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<&B>,
     ) -> Result<R> {
         anyhow::ensure!(
             self.is_local() && !self.names_an_agent() && self.session().is_none(),
@@ -2173,15 +2479,18 @@ impl WenlanClient {
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .context("building Wenlan HTTP client")?;
-        let request = http
-            .put(&url)
+        let mut request = http
+            .request(method.clone(), &url)
             .header(
                 wenlan_types::requests::CALLER_HEADER,
                 wenlan_types::requests::PERSON_CALLER_VALUE,
             )
-            .header(wenlan_types::requests::PERSON_KEY_HEADER, key)
-            .json(body);
-        let response = self.send(request, &format!("PUT {url} failed")).await?;
+            .header(wenlan_types::requests::PERSON_KEY_HEADER, key);
+        if let Some(body) = body {
+            request = request.json(body);
+        }
+        let what = format!("{method} {url} failed");
+        let response = self.send(request, &what).await?;
         ensure_ok(response, &url)
             .await?
             .json()
@@ -2215,6 +2524,19 @@ impl WenlanClient {
     /// Whether this process told the daemon it is an AI tool.
     pub fn names_an_agent(&self) -> bool {
         self.headers.contains_key("x-agent-name")
+    }
+
+    /// Whether an AI tool runs this: one that named itself, or one whose chat
+    /// this is. Codex gives the chat and not its name.
+    pub fn runs_for_an_ai_tool(&self) -> bool {
+        self.names_an_agent() || self.session().is_some()
+    }
+
+    /// Whether the person may be the one who runs this: no AI tool named
+    /// itself, no AI chat is attached, and no AI tool's shell runs it.
+    pub fn is_the_persons_command(&self) -> bool {
+        // An AI tool may run the unit tests, which call this in their process.
+        !self.runs_for_an_ai_tool() && (cfg!(test) || !in_an_ai_tools_shell())
     }
 
     /// GET `path` with query parameters, each value encoded.
@@ -2488,8 +2810,9 @@ impl WenlanClient {
     /// Refuses joining a team for an AI tool, before anything is asked.
     pub(crate) fn joining_person(&self) -> Result<()> {
         anyhow::ensure!(
-            !self.names_an_agent() && self.session().is_none(),
-            ONLY_YOU_JOIN_A_TEAM
+            self.is_the_persons_command(),
+            "{ONLY_YOU_JOIN_A_TEAM}{}",
+            opened_by_an_ai_tool()
         );
         Ok(())
     }
@@ -2506,8 +2829,9 @@ impl WenlanClient {
         body: Option<serde_json::Value>,
     ) -> Result<T> {
         anyhow::ensure!(
-            !self.names_an_agent() && self.session().is_none(),
-            ONLY_YOU_MANAGE_THE_TEAM
+            self.is_the_persons_command(),
+            "{ONLY_YOU_MANAGE_THE_TEAM}{}",
+            opened_by_an_ai_tool()
         );
         let key = self.person_key().await;
         // A client of its own: of the default headers only the session rides
@@ -3105,7 +3429,7 @@ impl WenlanClient {
         body: &B,
     ) -> Result<A> {
         // `for_local_rules_with_identity` carries a session in the headers only.
-        if !self.names_an_agent() && !self.headers.contains_key(SESSION_HEADER) {
+        if self.is_the_persons_command() && !self.headers.contains_key(SESSION_HEADER) {
             return self.post_url_as_person(url, body, None, true).await;
         }
         let response = self
@@ -3261,7 +3585,11 @@ pub struct DaemonRefusal {
 
 impl std::fmt::Display for DaemonRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.status.is_client_error() && !self.message.is_empty() {
+        // A full disk or a locked folder is said in Wenlan's own plain
+        // sentence too.
+        let own_sentence = self.status.is_client_error()
+            || wenlan_types::responses::says_what_to_fix(&self.message);
+        if own_sentence && !self.message.is_empty() {
             return write!(f, "{}", self.message);
         }
         write!(f, "Wenlan returned {} for {}", self.status, self.url)?;
@@ -3299,6 +3627,14 @@ fn route_is_missing(status: reqwest::StatusCode, body: &str) -> bool {
     status == reqwest::StatusCode::NOT_FOUND && daemon_error_message(body) == "not found"
 }
 
+fn answered_in_json(response: &reqwest::Response) -> bool {
+    response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|kind| kind.starts_with("application/json"))
+}
+
 /// Non-success response -> a [`DaemonRefusal`] carrying the daemon's own
 /// words. Every generic request helper goes through this.
 async fn ensure_ok(resp: reqwest::Response, url: &str) -> Result<reqwest::Response> {
@@ -3307,6 +3643,16 @@ async fn ensure_ok(resp: reqwest::Response, url: &str) -> Result<reqwest::Respon
     }
     let status = resp.status();
     let body = resp.text().await.unwrap_or_default();
+    if !serde_json::from_str(&body)
+        .is_ok_and(|refusal| wenlan_types::responses::refused_as_wenlan(&refusal))
+    {
+        let origin = reqwest::Url::parse(url)
+            .map(|url| url.origin().ascii_serialization())
+            .unwrap_or_default();
+        if let Some(another) = recovery::another_program_at(&origin).await {
+            return Err(another.into());
+        }
+    }
     Err(DaemonRefusal {
         status,
         url: url.to_owned(),

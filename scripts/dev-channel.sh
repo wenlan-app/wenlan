@@ -27,7 +27,10 @@
 #                                       build, in the background
 #   scripts/dev-channel.sh release-check  before a release: compare main's build
 #                                       with the last release (about an hour and a half;
-#                                       not from midnight until the nightly one ends)
+#                                       not from midnight until the nightly one ends);
+#                                       `release-check release` compares that branch's
+#                                       build. Run it in the background: a time limit
+#                                       that stops it mid-build frees the lock too early
 #
 # Live testing happens in the browser at http://localhost:7878/, not in the
 # desktop app.
@@ -425,11 +428,12 @@ build_tree() {
     done
   fi
   (
-    cd "$tree"
+    # Joined: callers test the result, and bash ignores `set -e` there.
     export WENLAN_NO_AUTOSTART=1 CI=1
-    pnpm install --frozen-lockfile --silent >>"$LOG" 2>&1
-    pnpm build:web >>"$LOG" 2>&1
-    cargo build --release -p wenlan-server -p wenlan-mcp -p wenlan -p wenlan-tray >>"$LOG" 2>&1
+    cd "$tree" \
+      && pnpm install --frozen-lockfile --silent >>"$LOG" 2>&1 \
+      && pnpm build:web >>"$LOG" 2>&1 \
+      && cargo build --release -p wenlan-server -p wenlan-mcp -p wenlan -p wenlan-tray >>"$LOG" 2>&1
   ) || return 1
   rm -rf "$out.partial"
   mkdir -p "$out.partial"
@@ -507,10 +511,23 @@ backup_data() {
   echo "$dest"
 }
 
+# The person's sign-in to GitHub and to their Wenlan account.
+SIGN_IN_FILES=(github-sign-in.json account.json)
+
+forget_sign_in() {
+  local file
+  for file in "${SIGN_IN_FILES[@]}"; do
+    rm -f "$1/$file" "$1/.$file".*.tmp || return 1
+  done
+}
+
 copy_data_to() {
   local dest=$1 pages
   mkdir -p "$dest" || return 1
   clone_dir "$DATA_ROOT" "$dest/data" || return 1
+  # A copied sign-in outlives signing out, and an old one put back does not
+  # work any more.
+  forget_sign_in "$dest/data" || return 1
   clone_dir "$HOME_STATE" "$dest/home-wenlan" || return 1
   pages=$(external_pages)
   if [[ -n $pages && -d $pages ]]; then
@@ -567,6 +584,12 @@ restore_backup() {
     to=${tos[$i]}
     if [[ -d $to ]]; then mv "$to" "$aside/${names[$i]}"; fi
     mv "$to.restoring" "$to"
+  done
+  # Backups leave the sign-in out, so the one of now stays.
+  for file in "${SIGN_IN_FILES[@]}"; do
+    if [[ -f $aside/data/$file && -d $src/data ]]; then
+      mv "$aside/data/$file" "$DATA_ROOT/" || say "could not keep the sign-in; sign in again"
+    fi
   done
   # Carry over queued writes newer than the backup.
   if [[ -d $aside/data/outbox && -d $src/data ]]; then
@@ -1038,6 +1061,9 @@ try_run() {
   if [[ -f $PREVIEW_KEY ]]; then
     (umask 077; cp "$PREVIEW_KEY" "$data/person.key")
   fi
+  # Nor the real sign-in: it reaches real repositories, and renewing it or
+  # signing out in the copy would end the one your live Wenlan uses.
+  forget_sign_in "$data"
   # Shared Spaces name real folders (a Google Drive folder, say) and the
   # repo wiki names a real repository it commits to; the PR's code must
   # never write into them.
@@ -1152,9 +1178,11 @@ limited() {
   /usr/bin/perl -e '
     my $most = shift; my $pid = fork; defined $pid or exit 125;
     if (!$pid) { setpgrp; exec @ARGV; exit 127 }
+    my $stop; $SIG{$_} = sub { $stop = shift; kill "TERM", $pid } for "INT", "TERM";
     $SIG{ALRM} = sub { kill "TERM", $pid; $SIG{ALRM} = sub { kill "KILL", -$pid }; alarm 60 };
     alarm $most;
     1 while waitpid($pid, 0) != $pid;
+    if ($stop) { $SIG{$stop} = "DEFAULT"; kill $stop, $$; sleep 1 }
     exit($? & 127 ? 124 : $? >> 8)' "$@"
 }
 
@@ -1407,11 +1435,12 @@ check_scripts() {
     || rm -f "$2/product_check_web.cjs"
 }
 
-# The last release's published build, into folder $1. Sets `last` (its version) and
+# The last release's published build, into folder $1. The last one is the version that
+# branch $2 holds (main when not given). Sets `last` (its version) and
 # `made` (when, in local time, as the results folders are named).
 last_release() {
   local gh
-  last="v$(git -C "$SRC" show origin/main:version.txt)" && mkdir -p "$1" || return 1
+  last="v$(git -C "$SRC" show "origin/${2:-main}:version.txt")" && mkdir -p "$1" || return 1
   gh=$(find_gh)
   # Ten minutes at most: a download can hang.
   limited 600 "${gh:-gh}" release download "$last" --repo wenlan-app/wenlan --pattern wenlan-darwin-arm64.tar.gz --output - \
@@ -1419,30 +1448,106 @@ last_release() {
   made=$(git -C "$SRC" log -1 --date=format-local:%Y%m%d-%H%M%S --format=%cd "$last")
 }
 
+# The newest backup whose library has an older format than today's; nothing when none has.
+older_library() {
+  python3 - "$DATA_ROOT" "$BACKUPS" <<'PY'
+import glob, os, re, sys
+
+
+def version(data):
+    # PRAGMA user_version from the file's header, so that no library is opened. A change
+    # still in the log is missed: then there is no comparison, never a wrong one.
+    db = os.path.join(data, "memorydb", "origin_memory.db")
+    with open(db, "rb") as f:
+        return int.from_bytes(f.read(64)[60:64], "big")
+
+
+now = version(sys.argv[1])
+for folder in sorted(glob.glob(os.path.join(sys.argv[2], "*")), reverse=True):
+    if re.fullmatch(r"\d{8}-\d{6}-\d+", os.path.basename(folder)):
+        try:
+            if version(os.path.join(folder, "data")) < now:
+                print(os.path.join(folder, "data"))
+                break
+        except OSError:
+            continue
+PY
+}
+
+# When the last release's build ($1/last) could not open today's library (its results: $2),
+# both it and main's build ($3) are tried on the newest backup in an older format: a change in the
+# library is then not taken for a worse build. Sets `same` for the check of main.
+same_library() {
+  local out=$1 before=$2 bin=$3 check="$1/check/scripts/product-check.sh" data which results found=()
+  same=()
+  [[ -d $before && ! -f $before/your-setup.json ]] || return 0
+  data=$(older_library 2>/dev/null) || data=""
+  [[ -n $data ]] || { say "no backup from before the library's new format; comparing with earlier nights"; return 0; }
+  for which in "$out/last" "$bin"; do
+    # As long as cmd_nightly_check gives the last release.
+    limited 5400 /bin/bash "$check" --your-setup --data "$data" --bin "$which" >"$out/same-${#found[@]}.log" 2>&1 || true
+    results=$(sed -n 's/^results: //p' "$out/same-${#found[@]}.log")
+    if [[ -z $results || ! -f $results/your-setup.json ]]; then
+      say "${which##*/}: no result on the older library; see $out/same-${#found[@]}.log"
+      # Main's build giving none there is passed on: it stops a release.
+      [[ ${#found[@]} -eq 1 ]] || { say "comparing with earlier nights"; return 0; }
+      results="$out/no-result"
+    fi
+    found+=("$results")
+  done
+  same=(--same-library "${found[@]}")
+}
+
 # The release stop's check (docs/RELEASING.md): the same check, today, on the last
-# release's published build and then on main's build, which gets the result.
+# release's published build and then on main's build, which gets the result. With
+# `release` it is that branch's build, made here for the check only: main stays live.
 cmd_release_check() {
-  local bin sha last out before embed made missing
+  local line=${1:-main} bin sha last out before embed made missing same=()
+  [[ $line == main || $line == release ]] || die "a release is made from main or release, not from $line"
+  [[ $line == main ]] || { require_macos; require_tools; }
   # The build itself, not the link: main may be updated during the hour.
   bin="$BUILDS/$(link_name current)"
   sha=$(git -C "$SRC" rev-parse --verify --quiet "$(link_name current)^{commit}" 2>/dev/null) \
     || die "cannot tell which commit main's build is; run update first"
   git -C "$SRC" fetch --quiet --tags origin main
-  (cd "$SRC" && git show "origin/main:scripts/release_stop.py" | python3 - --base origin/main --is-current "$sha") \
-    || die "this Mac's build (${sha:0:8}) is behind main; run 'swap' and wait until 'status' shows main live"
+  [[ $line == main ]] || git -C "$SRC" fetch --quiet origin release:refs/remotes/origin/release --force \
+    || die "there is no release branch; nothing to check"
+  mkdir -p "$DEV_ROOT/product-check"
   out=$(mktemp -d "$DEV_ROOT/product-check/release.XXXXXX")
-  check_scripts "$sha" "$out/check/scripts" || die "main's build has no $missing"
-  last_release "$out/last" || die "could not get the published build of $last"
+  if ! (cd "$SRC" && git show "origin/$line:scripts/release_stop.py" | python3 - --base "origin/$line" --is-current "$sha"); then
+    [[ $line == release ]] \
+      || die "this Mac's build (${sha:0:8}) is behind main; run 'swap' and wait until 'status' shows main live"
+    sha=$(git -C "$SRC" rev-parse origin/release)
+    bin="$out/build"
+    # In a subshell, so that the watcher waits only for the build, not for the check.
+    # The checkout goes back to main's: `update` copies its own script from there.
+    (
+      lock
+      was=$(git -C "$SRC" rev-parse HEAD) \
+        && disk_ok "the build of release ${sha:0:8}" \
+        && git -C "$SRC" checkout --quiet --force "$sha" \
+        && git -C "$SRC" clean -fdq -e target -e node_modules \
+        && trim_target own \
+        && build_tree "$SRC" "$bin"
+      trim_target incremental
+      [[ -z $was ]] || git -C "$SRC" checkout --quiet --force "$was"
+    ) || true
+    [[ -x $bin/wenlan-server ]] || die "release ${sha:0:8} was not built; run it again later (log: $LOG)"
+  fi
+  check_scripts "$sha" "$out/check/scripts" || die "$line's build has no $missing"
+  last_release "$out/last" "$line" || die "could not get the published build of $last"
   embed="$DATA_ROOT/memorydb/fastembed_cache"
-  say "release check: first $last, then main's build ${sha:0:8} ($out)"
+  say "release check: first $last, then $line's build ${sha:0:8} ($out)"
   /bin/bash "$out/check/scripts/product-check.sh" --fresh --your-setup --bin "$out/last" --embed-cache "$embed" 2>&1 \
     | tee "$out/last.log"
   before=$(sed -n 's/^results: //p' "$out/last.log")
   [[ -d $before ]] || die "the check of $last did not run; see $out/last.log"
+  same_library "$out" "$before" "$bin"
   /bin/bash "$out/check/scripts/product-check.sh" --fresh --your-setup --bin "$bin" --embed-cache "$embed" \
-    --web-from "$SRC" --publish --sha "$sha" --since "$last" "$before" "$made" 2>&1 | tee "$out/main.log"
+    --web-from "$SRC" --publish --sha "$sha" --since "$last" "$before" "$made" ${same[@]+"${same[@]}"} 2>&1 | tee "$out/main.log"
   before=$(sed -n 's/^results: //p' "$out/main.log")
   [[ -f $before/release ]] || die "the result was not posted; see $out/main.log"
+  [[ $bin != "$out/build" ]] || rm -rf "$out/build"
   say "release check: $(cat "$before/release")"
 }
 
@@ -1452,7 +1557,7 @@ cmd_release_check() {
 # docs/RELEASING.md) and a release of this commit needs no check of its own. When that
 # comparison can't be made, main's build is checked without it.
 cmd_nightly_check() {
-  local out=$1 bin=$2 sha=$3 check embed last="" made="" before="" web=() since=()
+  local out=$1 bin=$2 sha=$3 check embed last="" made="" before="" web=() since=() same=()
   check="$out/check/scripts/product-check.sh"
   embed="$DATA_ROOT/memorydb/fastembed_cache"
   [[ ! -f $out/check/scripts/product_check_web.cjs ]] || web=(--web-from "$SRC")
@@ -1467,12 +1572,13 @@ cmd_nightly_check() {
       before=$(sed -n 's/^results: //p' "$out/last.log")
     fi
   fi
-  rm -rf "$out/last"
   if [[ -n $before && -d $before ]]; then
-    since=(--since "$last" "$before" "$made")
+    same_library "$out" "$before" "$bin"
+    since=(--since "$last" "$before" "$made" ${same[@]+"${same[@]}"})
   else
     say "nightly: no result for the last release; not comparing tonight"
   fi
+  rm -rf "$out/last"
   /bin/bash "$check" --fresh --your-setup --bin "$bin" --embed-cache "$embed" --publish --sha "$sha" \
     ${web[@]+"${web[@]}"} ${since[@]+"${since[@]}"}
 }
@@ -1560,7 +1666,7 @@ case "${1:-}" in
   previews) cmd_previews ;;
   cleanup) cmd_cleanup ;;
   nightly) cmd_nightly ;;
-  release-check) cmd_release_check ;;
+  release-check) shift; cmd_release_check "$@" ;;
   nightly-check) shift; cmd_nightly_check "$@" ;; # started by nightly
-  *) sed -n '4,30p' "$0"; exit 2 ;;
+  *) sed -n '4,32p' "$0"; exit 2 ;;
 esac

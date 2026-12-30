@@ -11,7 +11,9 @@
 #   - the person turned it off (`wenlan steep in-chat off`, or
 #     WENLAN_SESSION_PAGES=0),
 #   - steeping is Automatic (Wenlan's own model writes the pages),
-#   - nothing is waiting, or every waiting item is already being written,
+#   - the conversation was resumed or compacted: its first request is over,
+#   - nothing is waiting, or every waiting item is already being written, or an
+#     AI tool already read them all and left them (short, and no page fits),
 #   - the daemon does not answer within two seconds, or python3 is missing.
 # Never blocks the session.
 set -u
@@ -29,6 +31,9 @@ if [ ! -t 0 ]; then
 fi
 sid=$(printf '%s' "$input" | tr -d '\r\n' |
   sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
+case "$(printf '%s' "$input" | tr -d ' \t\r\n')" in
+  *'"source":"resume"'* | *'"source":"compact"'*) exit 0 ;;
+esac
 session="${WENLAN_SESSION:-}"
 case "$sid" in
   '' | *[!A-Za-z0-9._-]*) ;;
@@ -58,17 +63,18 @@ try:
     waiting = int(listing.get("total") or 0) - int(listing.get("held") or 0)
 except Exception:
     sys.exit(0)
-if waiting <= 0:
+if waiting <= 0 or listing.get("all_left") is True:
     sys.exit(0)
 
 limit = min(3, waiting)
 print(
     f"[wenlan] {waiting} item(s) in Wenlan are not in any page yet, and the user "
-    f"leaves writing pages to you. Write at most {limit} of them into pages with "
-    "the Wenlan steep workflow for new material: in a background agent if you can, "
-    "otherwise as the last step of the user’s first request, when only your answer "
-    "is left to write, and only one if that request was short. Then answer their request in full, with which pages you wrote "
-    "in one short line under it. Skip it if the user asks you not to."
+    f"leaves writing pages to you. Write at most {limit} pages from them with "
+    "the Wenlan steep workflow for new material, as the last step of the user’s first "
+    "request, when only your answer is left to write, and only one if that request was "
+    "short. Do all its tasks yourself, also where the workflow or a tool reply says to "
+    "start a helper or background agent: its report would come after your answer. "
+    "Then answer their request in full, with which pages you wrote in one short line under it instead of the workflow’s report. Skip it if the user asks you not to."
 )
 ' 2>/dev/null
 exit 0

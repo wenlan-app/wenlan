@@ -8,16 +8,17 @@ import {
 import {
   defaultKeymap,
   history,
+  historyField,
   historyKeymap,
   redo,
   redoDepth,
   undo,
   undoDepth,
 } from "@codemirror/commands";
-import { closeSearchPanel, findNext, findPrevious, openSearchPanel, search } from "@codemirror/search";
+import { closeSearchPanel, findNext, findPrevious, openSearchPanel, search, searchPanelOpen } from "@codemirror/search";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
-import { ChangeSet, Compartment, EditorState, Transaction, type TransactionSpec } from "@codemirror/state";
+import { ChangeSet, Compartment, EditorState, type EditorStateConfig, Transaction, type TransactionSpec } from "@codemirror/state";
 import {
   drawSelection,
   dropCursor,
@@ -30,6 +31,7 @@ import { tags } from "@lezer/highlight";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { toast } from "sonner";
+import { caretStays } from "./caretStays";
 import { createSelectionMenu, type SelectionMenuLabels } from "./selectionMenu";
 import { createSlashEditing, refreshSlashLabels, slashItems, type SlashLabels } from "./slashEditing";
 import { mediaPaste } from "./mediaPaste";
@@ -56,7 +58,9 @@ import { sentenceProposals, setSentenceProposals } from "./sentenceProposals";
 import { fixNow, fixNowAction, fixNowBusy, setFixNow } from "./fixNow";
 import { aiChangeMarks, setAiChangeMarks } from "./aiChangeMarks";
 import { sentenceAuthorship, setSentenceAuthorship } from "./sentenceAuthorship";
+import { cardSectionOf } from "../../../lib/materialCards";
 import { headingKey } from "../../../lib/pageSection";
+import { changedWords } from "./changedWords";
 
 type ExternalEdits = Parameters<MarkdownEditorHandle["applyExternalEdits"]>[0];
 
@@ -186,7 +190,7 @@ export const CodeMirrorMarkdownEditor = forwardRef<
     const changes = edits(view.state.doc.toString());
     if (changes.length === 0) return;
     view.dispatch({
-      changes: changes.map(({ from, to, insert }) => ({ from, to, insert })),
+      changes: changes.flatMap(({ from, to, insert }) => changedWords(view.state.sliceDoc(from, to), insert, from)),
       annotations: [Transaction.addToHistory.of(false), Transaction.remote.of(true)],
     });
   };
@@ -221,8 +225,9 @@ export const CodeMirrorMarkdownEditor = forwardRef<
     return tr.startState.update(tr as unknown as TransactionSpec, ...specs);
   };
 
+  const composing = (view: EditorView): boolean => compositionActiveRef.current || view.compositionStarted;
   const actionsBlocked = (view: EditorView): boolean =>
-    view.state.readOnly || fixNowBusy(view.state) || compositionActiveRef.current || view.compositionStarted;
+    view.state.readOnly || fixNowBusy(view.state) || composing(view);
 
   const requestSave = (): boolean => {
     const view = viewRef.current;
@@ -259,13 +264,26 @@ export const CodeMirrorMarkdownEditor = forwardRef<
       },
       applyExternalEdits(edits): boolean {
         const view = viewRef.current;
-        if (!view || actionsBlocked(view)) return false;
+        // Goes in while Fix now works too: that fix is of the older text, and is
+        // refused when it answers.
+        if (!view || view.state.readOnly || composing(view)) return false;
         // Undo can bring back text from before this edit (a deleted
         // paragraph that still names the old title); see the filter below.
         externalEditsRef.current = [...externalEditsRef.current.slice(-7), edits];
         applyOutsideHistory(view, edits);
         publishStatus(view);
         return true;
+      },
+      exportState() {
+        const view = viewRef.current;
+        if (!view) return null;
+        const { anchor, head } = view.state.selection.main;
+        return { selection: { anchor, head }, history: view.state.toJSON({ history: historyField }).history };
+      },
+      isBusy(): boolean {
+        const view = viewRef.current;
+        return !view || actionsBlocked(view) || !view.state.selection.main.empty || searchPanelOpen(view.state)
+          || !!openCellEditor(view) || !!view.dom.querySelector("[aria-expanded=true]") || !!document.querySelector(".cm-link-menu");
       },
       selectText(text): boolean {
         const view = viewRef.current;
@@ -293,8 +311,9 @@ export const CodeMirrorMarkdownEditor = forwardRef<
             fenced = !fenced;
             continue;
           }
-          if (fenced || !/^ {0,3}#{1,6}[ \t]/.test(line.text)) continue;
-          if (headingKey(line.text) !== want) continue;
+          if (fenced) continue;
+          const shown = /^ {0,3}#{1,6}[ \t]/.test(line.text) ? line.text : cardSectionOf(line.text);
+          if (shown === null || headingKey(shown) !== want) continue;
           view.dispatch({ effects: EditorView.scrollIntoView(line.from, { y: "start", yMargin: 24 }) });
           return true;
         }
@@ -470,7 +489,7 @@ export const CodeMirrorMarkdownEditor = forwardRef<
         dispatchTransactions: (transactions, target) => {
           target.update(transactions.map(withExternalEditsReplayed));
         },
-        state: withSettledCaret(EditorState.create({
+        state: withSettledCaret(startState(props.initialHistory, {
           doc: props.initialDocument,
           selection: props.initialSelection && {
             anchor: Math.max(0, Math.min(Math.trunc(props.initialSelection.anchor) || 0, props.initialDocument.length)),
@@ -487,6 +506,7 @@ export const CodeMirrorMarkdownEditor = forwardRef<
             sentenceAuthorship(props.sentenceAuthorship ?? null),
             searchPhrasesCompartmentRef.current.of(EditorState.phrases.of(searchPhrases(t))),
             drawSelection(),
+            caretStays,
             dropCursor(),
             highlightSpecialChars(),
             EditorView.lineWrapping,
@@ -701,7 +721,7 @@ export const CodeMirrorMarkdownEditor = forwardRef<
                 outline: "1px solid var(--mem-accent-amber)",
               },
             }),
-            writingPresentation(),
+            writingPresentation(props.textFiles),
             markdownBlocks({
               labels: () => tableLabelsRef.current,
               held: (page) => fixNowBusy(page.state),
@@ -710,7 +730,7 @@ export const CodeMirrorMarkdownEditor = forwardRef<
                 linkCompletion(),
                 wikiLinks(cellReferences(latestLinksRef.current.context)),
                 markdownHighlighting,
-                writingPresentation(),
+                writingPresentation(props.textFiles),
                 markdownBrackets(),
                 compositionHandlers(page),
               ],
@@ -898,6 +918,17 @@ function dispatchToOpenCell(view: EditorView | null, effects: TransactionSpec["e
 }
 
 /** The first caret, too, starts after a heading's hidden mark. */
+/** A new editor state, with the undo steps another editor of the same text left. */
+function startState(savedHistory: unknown, config: EditorStateConfig & { readonly doc: string }): EditorState {
+  const fresh = EditorState.create(config);
+  if (savedHistory === undefined) return fresh;
+  return EditorState.fromJSON(
+    { doc: config.doc, selection: fresh.selection.toJSON(), history: savedHistory },
+    { extensions: config.extensions },
+    { history: historyField },
+  );
+}
+
 function withSettledCaret(state: EditorState): EditorState {
   return state.update({ selection: state.selection }).state;
 }

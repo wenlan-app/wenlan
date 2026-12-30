@@ -64,6 +64,10 @@ pub const MEMBERS_DIR: &str = "members";
 pub const PAGES_DIR: &str = "pages";
 /// `members/<member_id>/memories/<memory_id>/<sha256>.wlv` (the library only).
 pub const MEMORIES_DIR: &str = "memories";
+/// `members/<member_id>/rules/<part>/<sha256>.wlv` (the library only).
+pub const RULES_DIR: &str = "rules";
+/// `members/<member_id>/skills/<name>/<sha256>.wlv` (the library only).
+pub const SKILLS_DIR: &str = "skills";
 /// `members/<member_id>/proposals/<page_id>/<sha256>.wlv`: an AI tool's change
 /// to a locked page, waiting for a member to take it. A version file with
 /// `proposal: true`; it never takes part in picking a page's head.
@@ -501,6 +505,21 @@ pub trait Versioned {
     fn by_person(&self) -> bool;
 }
 
+/// Whether the version `sha`, which this computer wrote, is neither here nor
+/// what another version comes from: it was lost before anyone took it.
+pub(crate) fn is_lost<T: Versioned>(versions: &[T], sha: &str) -> bool {
+    !versions
+        .iter()
+        .any(|version| version.sha() == sha || version.parents().contains(&sha))
+}
+
+/// Whether a person edited it on another computer after it was deleted for
+/// good here (`deleted_at`): that edit wins, as [`head`] picks.
+pub(crate) fn is_edited_after<T: Versioned>(winner: &T, deleted_at: Option<i64>) -> bool {
+    let edited_at = ts_key(winner.ts()).map(|at| at.timestamp());
+    winner.by_person() && edited_at.is_some_and(|at| deleted_at.is_some_and(|gone| at > gone))
+}
+
 impl Versioned for PageVersion {
     fn sha(&self) -> &str {
         &self.sha
@@ -735,7 +754,7 @@ pub(super) fn long_path_folder(dir: &Path) -> PathBuf {
 }
 
 /// [`write_version`] into `kind` (one of [`KIND_DIRS`], or the library's
-/// [`MEMORIES_DIR`]).
+/// [`MEMORIES_DIR`], [`RULES_DIR`] and [`SKILLS_DIR`]).
 pub fn write_file(
     folder: &Path,
     member: &str,
@@ -744,7 +763,7 @@ pub fn write_file(
     text: &str,
 ) -> Result<(String, bool), WenlanError> {
     use std::io::Write;
-    if !KIND_DIRS.contains(&kind) && kind != MEMORIES_DIR {
+    if !KIND_DIRS.contains(&kind) && ![MEMORIES_DIR, RULES_DIR, SKILLS_DIR].contains(&kind) {
         return Err(invalid(format!("{kind} is not a shared folder kind")));
     }
     if !is_safe_id(member) || !is_safe_id(id) {

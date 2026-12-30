@@ -23,8 +23,8 @@ const TOLD_KEY: &str = "ai_memory_told_v1";
 /// The rule holds are judged by. Raised whenever holds made or kept by an
 /// earlier build have to be judged once more: 2 after passes whose model
 /// calls all failed, 3 after holds came back for notes that were set aside
-/// as not knowledge.
-pub const HOLD_RULE: u32 = 3;
+/// as not knowledge, 4 once a conflict had to quote both sentences.
+pub const HOLD_RULE: u32 = 4;
 
 /// The ledger's source id in `source_sync_state`.
 pub(crate) const LEDGER: &str = "ai-memory";

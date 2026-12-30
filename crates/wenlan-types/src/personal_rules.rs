@@ -287,6 +287,10 @@ pub struct PersonalRuleEdit {
 #[serde(deny_unknown_fields)]
 pub struct PersonalRuleProposeRequest {
     pub edits: Vec<PersonalRuleEdit>,
+    /// The shared rules as the AI tool last read or sent them. Lines that
+    /// changed in Wenlan since then stay; only its own edit is made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_read: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -551,6 +555,11 @@ pub struct AiToolWaitingPlan {
     /// by display name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped_tools: Vec<String>,
+    /// Other tools that will not get the change: they keep their own version
+    /// of their rule file, or Wenlan no longer writes it. Sent only to a
+    /// caller that asks about long changes; `None` is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_out_tools: Option<Vec<String>>,
     /// The plan's "Also does" lines, as plain text.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub also_does: Vec<String>,
@@ -581,6 +590,18 @@ impl PersonalRulePlanChange {
     /// not show as itself.
     pub fn shown_lines(&self) -> Option<Vec<ShownRuleLine<'_>>> {
         shown_text_lines_impl(&self.before, &self.after, true)
+    }
+
+    /// Whether all this change does is give a read-when-needed rule kept to
+    /// some tools to more of them: every other line of it stays. A question
+    /// can say that whole, also where [`Self::shown_lines`] can't (a list
+    /// right under the `Only:` line).
+    pub fn only_reaches_more_tools(&self) -> bool {
+        let (was, now) = (only_tools(&self.before), only_tools(&self.after));
+        matches!(self.layer, PersonalRuleLayer::ReadWhenNeeded { .. })
+            && !was.is_empty()
+            && (now.is_empty() || now.iter().any(|tool| !was.contains(tool)))
+            && without_only(&self.before) == without_only(&self.after)
     }
 }
 
@@ -946,6 +967,22 @@ pub(crate) fn hidden_char(c: char) -> bool {
         | 0x1F300..=0x1FAFF)
 }
 
+/// The tool ids on a read-when-needed rule's `Only:` line, its second line.
+/// Empty when the rule is for every tool.
+pub fn only_tools(document: &str) -> Vec<&str> {
+    let line = document.lines().nth(1).unwrap_or_default();
+    let ids = line.strip_prefix("Only:").unwrap_or_default().split(',');
+    ids.map(str::trim).filter(|id| !id.is_empty()).collect()
+}
+
+/// The rule's document with its `Only:` line left out.
+fn without_only(document: &str) -> Vec<&str> {
+    let limited = !only_tools(document).is_empty();
+    let lines = document.split('\n').enumerate();
+    let kept = lines.filter(|(nth, _)| !(limited && *nth == 1));
+    kept.map(|(_, line)| line).collect()
+}
+
 /// Each line of a rules text that is not blank or a heading, with where it
 /// sits: its headings, the line that introduces its list and the items it is
 /// nested in. `None` when a place would not name one spot.
@@ -1205,6 +1242,25 @@ pub struct AiToolAnswerReply {
     pub mcp_key_notices: Vec<String>,
 }
 
+/// The person's press on Undo on Wenlan's card in their AI tool, for one
+/// change that chat made to their rules or skills.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum AiToolUndoRequest {
+    /// A plain change Wenlan let through, by [`PersonalRulePlan::undo_code`].
+    RuleChange { code: String },
+    /// The history version a yes in the AI tool's question box made.
+    RuleVersion { id: String },
+    /// A skill save, by its [`crate::rulesync_skill::SkillUndo::code`].
+    Skill { code: String },
+}
+
+/// The change is as it was before.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiToolUndoReply {
+    pub undone: bool,
+}
+
 /// Where the person said yes inside their AI tool.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1248,6 +1304,10 @@ pub mod refusal {
     pub const SETUP_WRITE_PENDING: &str =
         "A setup write is pending. Finish or undo it before changing rules.";
 
+    /// An AI tool's edit of an older text comes to nothing on today's.
+    pub const RULES_CHANGED_SINCE_READ: &str =
+        "The rules changed since you read them, and this edit changes nothing in them now. Call read_personal_rules and send the edit again.";
+
     /// Another rules step (a delivery, a plan, an apply) still holds the
     /// rules, or the library could not be read, after a short wait.
     /// Nothing was changed.
@@ -1258,6 +1318,44 @@ pub mod refusal {
     /// was changed.
     pub const RENDER_TOO_SLOW: &str =
         "Wenlan took too long to prepare your tool files and stopped. Try again in a minute; nothing changed.";
+
+    /// The proposed text is what the rules already say.
+    pub const RULES_ALREADY_SAY_THIS: &str = "The rules already say this, so nothing changed.";
+
+    // What is wrong with an edit as it was sent. The sender can fix each of
+    // these alone, so they name no text of the edit and reach AI tools.
+    pub const UNKNOWN_TOOL: &str =
+        "Unknown AI tool. Use claude-code, codex, gemini-cli, antigravity, copilot-cli, cursor, opencode or muse-code.";
+    pub const LAYER_TWICE: &str = "Each layer can appear only once in a plan.";
+    pub const RULE_NAME: &str =
+        "A read-when-needed rule name uses only lowercase letters, digits and dashes, up to 64 characters.";
+    pub const NO_RULE_TO_REMOVE: &str =
+        "There is no read-when-needed rule with that name to remove.";
+    pub const REMOVES_ONLY_READ_WHEN_NEEDED: &str =
+        "Only a read-when-needed rule can be removed. To take lines out of other rules, send their text without those lines.";
+    pub const REMOVAL_HAS_TEXT: &str = "A removal carries no text.";
+    pub const RULE_EMPTY: &str = "Write the rule text, or remove the rule.";
+    pub const RULE_NEEDS_WHEN: &str = "Start the rule with a `When:` line saying when to read it.";
+    pub const RULE_WHEN_LENGTH: &str =
+        "The `When:` line needs one sentence of 1 to 200 characters.";
+    pub const RULE_ONLY_TOOLS: &str =
+        "The `Only:` line takes these names with commas between them: claudecode, codexcli, geminicli, antigravity-ide, copilotcli, cursor, opencode, musecode.";
+    pub const RULE_NO_BODY: &str = "The rule has no text after the `When:` line.";
+    pub const RULE_TOO_LONG: &str = "The rule text is longer than 64 KiB.";
+    const EDIT_FAULTS: [&str; 12] = [
+        UNKNOWN_TOOL,
+        LAYER_TWICE,
+        RULE_NAME,
+        NO_RULE_TO_REMOVE,
+        REMOVES_ONLY_READ_WHEN_NEEDED,
+        REMOVAL_HAS_TEXT,
+        RULE_EMPTY,
+        RULE_NEEDS_WHEN,
+        RULE_WHEN_LENGTH,
+        RULE_ONLY_TOOLS,
+        RULE_NO_BODY,
+        RULE_TOO_LONG,
+    ];
 
     /// The change edits the line a tool edit waiting on its scope card edited.
     pub fn conflicts_with_open_card(tool: &str) -> String {
@@ -1344,8 +1442,11 @@ pub mod refusal {
                 .collect::<Vec<_>>()
         });
         reason == SETUP_WRITE_PENDING
+            || reason == RULES_CHANGED_SINCE_READ
             || reason == RULES_BUSY
             || reason == RENDER_TOO_SLOW
+            || reason == RULES_ALREADY_SAY_THIS
+            || EDIT_FAULTS.contains(&reason)
             || tool_sets
                 .into_iter()
                 .any(|names| reason == same_lines_as_tool_edit(&names))
@@ -1396,6 +1497,9 @@ pub mod refusal {
                     tool.agent_id()
                 )));
                 assert!(is_fixed(&all_tools_would_empty(name)));
+            }
+            for tool in TOOLS {
+                assert!(UNKNOWN_TOOL.contains(tool.agent_id()));
             }
             assert!(is_fixed(SETUP_WRITE_PENDING));
             // Several tools are all named, in the fixed order.
@@ -1626,6 +1730,40 @@ mod shown_lines_tests {
         )
         .is_none());
         assert!(try_shown("- a\n", "- a\n- b  \n").is_none());
+    }
+
+    #[test]
+    fn ux_chat_19_only_who_a_rule_is_for_changes() {
+        let before = "When: deploying.\nOnly: codexcli\n\n- Ask first.\n";
+        let only = |after: &str| {
+            PersonalRulePlanChange {
+                layer: PersonalRuleLayer::ReadWhenNeeded {
+                    name: "deploys".into(),
+                },
+                before: before.into(),
+                after: after.into(),
+                diff: String::new(),
+                affected_tools: Vec::new(),
+            }
+            .only_reaches_more_tools()
+        };
+        assert!(only("When: deploying.\n\n- Ask first.\n"));
+        assert!(only(&before.replace("codexcli", "codexcli, claudecode")));
+        assert!(only(&before.replace("codexcli", "claudecode")));
+        for more in [
+            before.to_string(),
+            String::new(),
+            before.replace("Only: codexcli", "This one is for Codex."),
+            before.replace("Only: codexcli\n\n", "\nOnly: codexcli\n"),
+            before
+                .replace("Only: codexcli\n", "")
+                .replace("first", "last"),
+            before
+                .replace("Only: codexcli\n", "")
+                .replace("deploying", "always"),
+        ] {
+            assert!(!only(&more), "{more}");
+        }
     }
 
     #[test]

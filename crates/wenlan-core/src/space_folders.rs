@@ -927,6 +927,15 @@ pub async fn arrange(
                     if let Err(error) = crate::config::rename_source_space(&space, &folder) {
                         log::warn!("[space-folders] the sources of {space} did not follow its new name {folder}: {error}");
                     }
+                    if let Some(from) = layout.get(&space) {
+                        let followed =
+                            crate::sidebar_order::follow_folder(db, from, Some(&folder)).await;
+                        if let Err(error) = followed {
+                            log::warn!(
+                                "[space-folders] the folders in {folder} lost their order: {error}"
+                            );
+                        }
+                    }
                     log::info!(
                         "[space-folders] Space {space} renamed to {folder}, as its folder was"
                     );

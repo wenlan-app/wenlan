@@ -62,7 +62,7 @@ wenlan-mcp --origin-url http://127.0.0.1:7879
 
 ## Tools
 
-The local stdio surface is locked at exactly 79 tools. The table below calls
+The local stdio surface is locked at exactly 83 tools; `show_changes` is listed only in the Claude app, so others see 82. The table below calls
 out the wiki loop, the primary memory loop, and the unique refinement-review
 queue.
 
@@ -79,12 +79,16 @@ queue.
 | `read_entity` | Read a topic's identity, observations and current relations |
 | `list_pages` | List wiki pages (id, title, summary, Space, status, last modified, creation kind, source count, review lock) to browse what exists. |
 | `read_memory` | Read a memory in full using its source ID from recall; for a copied AI-tool note, also reports the original note’s current state (the note itself only to a caller on this computer). |
-| `read_page` | Read one wiki page in full, including its version and review lock, together with the source memories it cites, the notes it relies on (`basis`), the code it relies on (`code_basis`), plain links that changed (`linked_changed`), and, with `map: true`, its mind map as a small text tree with a link that opens it in Wenlan. |
+| `read_page` | Read one wiki page in full, including its version and review lock, together with the source memories it cites, the notes it relies on (`basis`), the code it relies on (`code_basis`), plain links that changed (`linked_changed`), sentence changes you said no to (`turned_down`), and, with `map: true`, its mind map as a small text tree with a link that opens it in Wenlan. |
 | `read_space_rules` | Read the working rules for one Space, with source page titles and rule ids. A rule the person asked to be saved says which tool it was saved from. |
-| `read_personal_rules` | Read shared personal rules, one named tool's overlay, or the read-when-needed rules (list them, or read one by name) from the Wenlan store. Choose the layer explicitly; local stdio only. |
+| `about_you` | Read or change the person's "About you" page (`USER.md`): a few facts on who they are, sent with `read_personal_rules` when a chat starts. Adds a fact from their own words, replaces or removes a line, or takes a change back. The person's own AI tools only. |
+| `read_personal_rules` | Read shared personal rules, one named tool's overlay, or the read-when-needed rules (list them, or read one by name) from the Wenlan store. Reading the shared rules also names the read-when-needed rules, the skills and the current work, so one read starts a session. Choose the layer explicitly; local stdio only. |
 | `propose_personal_rules` | Propose one plan and diff containing one or more edits to explicitly named shared, tool or read-when-needed layers. Use a read-when-needed rule for long, situational guidance ("before X, read Y") instead of growing the always-loaded rules. A plain change applies at once with Undo; any other waits for the person, who answers in the question box when it shows the whole change, on the Rules page or with `wenlan rules review`. Local stdio only. |
-| `ask_to_sync_rules` | Ask the person, through the host's own prompt or the card, whether to send the rules from their pages to their AI tools and keep them in sync. Only the person's answer counts; the model cannot answer it. |
+| `ask_to_sync_rules` | Ask the person, through the host's own prompt or the card, about each rule change and skill waiting for their yes (or only `id`), and whether to keep the rules from their pages in sync with their AI tools. Only the person's answer counts; the model cannot answer it. |
 | `answer_rule_plan` | Called only by the card's "Turn on" button (listed for the app, not the model). A plain call is refused. |
+| `card_click` | Called only by the card when the person clicks its link: opens that page in the browser, also where the AI app opens no link to this computer. It takes the key on the card and no address, so it opens nothing else. Local stdio only. |
+| `card_undo` | Called only by the card when the person presses Undo: puts back what that card says changed. It takes the key on the card and works once; a thing that changed again since stays as it is. Local stdio only. |
+| `show_changes` | Listed only when Claude Code runs inside the Claude app (`CLAUDE_CODE_ENTRYPOINT=claude-desktop`): shows one card with everything the message changed. There the other tools carry no card of their own. Local stdio only. |
 | `ai_memory` | Read what your AI tools have brought in, or ask to turn sharing off or take back one tool's memories. Changes require your answer in the host prompt. |
 | `decide_held_memory` | Show held versions privately in the host prompt. You can keep a version, forget the memory, or leave it for later. |
 | `offer_team_rule_change` | On a teammate's computer: offer the team's owner or an admin a change to one of the team's rules pages (`everyone` or a team project), as the page's whole new text. The team's current text is in the tool's own rules file under "Team rules for <team>". It goes as the person's AI tool, with this computer's member key, and changes nothing until the owner or an admin accepts; that holds for a locked rule too. An out-of-date offer comes back with the current text to redraft on. Local stdio only. |

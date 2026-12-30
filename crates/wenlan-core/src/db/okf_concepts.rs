@@ -427,9 +427,7 @@ impl MemoryDB {
     /// target concept id. A link to the page itself is dropped.
     ///
     /// The `okf_concepts` row is the liveness authority, not `stale_reason`:
-    /// the sync deletes the row when a concept is removed or deprecated, and
-    /// a concept that later returns keeps its page's `source_removed` mark
-    /// (the source replace path never clears it) while being live again.
+    /// the sync deletes the row when a concept is removed or deprecated.
     pub(crate) async fn okf_links_for_page(
         &self,
         page_id: &str,

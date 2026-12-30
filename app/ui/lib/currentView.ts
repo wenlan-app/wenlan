@@ -9,7 +9,7 @@ import type { IndexedFileInfo } from "./tauri";
 // A Record, so a new Settings section that is not listed here fails the type check.
 const SETTINGS_SECTION_SET: Record<SettingsSection, true> = {
   sources: true, memories: true, agents: true, intelligence: true, diagnostics: true, general: true,
-  appearance: true, sync: true, team: true, experiments: true,
+  appearance: true, account: true, team: true, experiments: true,
 };
 const SETTINGS_SECTIONS = Object.keys(SETTINGS_SECTION_SET) as SettingsSection[];
 
@@ -67,6 +67,8 @@ export function storableView(view: View, draftId?: string): View {
       return { kind: "skill-tile", name: view.name };
     case "rule-tile":
       return { kind: "rule-tile", key: view.key, title: view.title };
+    case "about-you":
+      return { kind: "about-you", title: view.title };
     case "space":
       return { kind: "space", spaceId: view.spaceId ?? null, spaceName: view.spaceName };
     case "settings":
@@ -166,6 +168,8 @@ function parse(raw: unknown): View | null {
     case "rule-tile":
       // A tile's title may still be empty while its rule loads; the tab names itself once it has.
       return isText(value.key) && typeof value.title === "string" ? { kind: "rule-tile", key: value.key, title: value.title } : null;
+    case "about-you":
+      return typeof value.title === "string" ? { kind: "about-you", title: value.title } : null;
     case "space":
       return isText(value.spaceName) && (value.spaceId === null || isText(value.spaceId))
         ? { kind: "space", spaceId: value.spaceId as string | null, spaceName: value.spaceName } : null;
@@ -227,7 +231,7 @@ function parse(raw: unknown): View | null {
 export type KeptTab = { readonly view: TabView; readonly title: string; readonly preview?: boolean };
 
 function isTab(view: View | null): view is TabView {
-  return view?.kind === "page" || view?.kind === "page-draft" || view?.kind === "skill-tile" || view?.kind === "rule-tile";
+  return view?.kind === "page" || view?.kind === "page-draft" || view?.kind === "skill-tile" || view?.kind === "rule-tile" || view?.kind === "about-you";
 }
 
 export function rememberCurrentView(view: View, store: Store | null = sessionStore(), draftId?: string): void {

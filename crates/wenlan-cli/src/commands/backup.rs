@@ -72,7 +72,7 @@ pub fn print_status_line() {
     println!("Daily backup: {line}. See them with `wenlan backup`.");
 }
 
-fn day(at: i64) -> String {
+pub(super) fn day(at: i64) -> String {
     chrono::Local
         .timestamp_opt(at, 0)
         .earliest()
@@ -150,9 +150,14 @@ async fn restore(places: &Places, name: Option<&str>) -> Result<()> {
         }
     };
     ensure!(
-        std::io::stdin().is_terminal() && std::io::stdout().is_terminal(),
-        "Only you can go back to a backup. Run `wenlan backup restore {}` in your own terminal.",
-        chosen.name
+        super::page_tools::confirm_is_the_persons(
+            false,
+            std::io::stdin().is_terminal(),
+            std::io::stdout().is_terminal()
+        ),
+        "Only you can go back to a backup. Run `wenlan backup restore {}` in your own terminal.{}",
+        chosen.name,
+        super::page_tools::opened_by_an_ai_tool()
     );
     println!("{}", question(chosen));
     print!("Go back? [y/N] ");

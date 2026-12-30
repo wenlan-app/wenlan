@@ -10,6 +10,7 @@ import {
 import { runMarkdownCommand } from "./markdownCommands";
 import "./tableControls.css";
 import type { MarkdownParser } from "@lezer/markdown";
+import { hideFileStates, showFileStates } from "./writingPresentation";
 import { createTableControls, type TableControls, type TableSpot } from "./tableControls";
 import {
   type CellSpot, cellAtSelection, decodeCell, deleteColumn, deleteRow, deleteTable, fillRow, findTables, insertColumn, insertRow,
@@ -87,6 +88,7 @@ class CellDrawer {
   constructor(private readonly page: EditorView) {}
 
   draw(cell: HTMLElement, raw: string): void {
+    hideFileStates(cell);
     const { text } = decodeCell(raw);
     const options = this.page.state.facet(tableOptions);
     if (!options || PLAIN.test(text)) {
@@ -109,6 +111,7 @@ class CellDrawer {
       this.drawn.set(raw, copy);
     }
     cell.replaceChildren(...copy.cloneNode(true).childNodes);
+    showFileStates(this.page, cell);
   }
 
   /** Forgets every drawing, after what the links lead to has changed. */
@@ -153,6 +156,7 @@ class TableWidget extends WidgetType {
 
   destroy(box: HTMLElement): void {
     controlsOf.get(box)?.closeMenu();
+    hideFileStates(box);
   }
 
   updateDOM(box: HTMLElement, view: EditorView): boolean {
@@ -187,6 +191,7 @@ class TableWidget extends WidgetType {
 
   private draw(table: HTMLTableElement, view: EditorView): void {
     const drawer = view.plugin(tableEditor)?.drawer ?? new CellDrawer(view);
+    hideFileStates(table);
     table.replaceChildren();
     const head = table.createTHead();
     const body = table.createTBody();
@@ -330,6 +335,7 @@ class TableEditor {
       this.refresh(this.open.editor, text, spot);
     } else {
       const old = this.open;
+      hideFileStates(element);
       element.replaceChildren();
       this.open = { editor: this.createEditor(element, text, spot), element, row: spot.row, column: spot.column };
       this.open.editor.focus();

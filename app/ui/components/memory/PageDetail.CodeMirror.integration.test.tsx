@@ -6,6 +6,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import PageDetail from "./PageDetail";
 import { loadCodeMirrorEditor } from "./editor/loadCodeMirrorEditor";
+import { handOverPage } from "./editor/pageHandover";
+import { leaveUnsavedWords, takeUnsavedWords } from "../../lib/unsavedPageWords";
 import { setExperiment } from "../../lib/experiments";
 import {
   editorViewFromTextbox,
@@ -424,6 +426,67 @@ describe("PageDetail with the real MarkdownEditor and CodeMirror", () => {
     await waitFor(() => expect(screen.queryByText("Another page already has this title. Choose a different title.")).toBeNull());
   });
 
+  it.each([
+    ["saved", "{Enter}"],
+    ["cancelled", "{Escape}"],
+  ])("opens the page for writing again after a rename is %s, so a click puts the caret where it lands", async (_how, key) => {
+    tauriMocks.renamePage.mockImplementation(async (id: string, title: string, expectedVersion: number) => {
+      tauriMocks.getPage.mockResolvedValue({ ...PAGE, title, version: expectedVersion + 1 });
+      return { id, title, version: expectedVersion + 1, links_updated: 0, links_pending_review: 0, links_not_updated: 0 };
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={client}>
+        <PageDetail pageId={PAGE.id} initialMode="edit" onBack={vi.fn()} onMemoryClick={vi.fn()} onPageClick={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("textbox", { name: "Page editor" });
+
+    await user.click(screen.getByRole("button", { name: "Rename page" }));
+    await user.type(await screen.findByRole("textbox", { name: "Page title" }), ` two${key}`);
+
+    expect(await screen.findByRole("textbox", { name: "Page editor" })).not.toHaveFocus();
+    expect(screen.getByRole("button", { name: "Rename page" })).toHaveFocus();
+    expect(tauriMocks.updatePage).not.toHaveBeenCalled();
+  });
+
+  it("says why no rename started, with the page open for writing again", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={client}>
+        <PageDetail pageId={PAGE.id} initialMode="edit" onBack={vi.fn()} onMemoryClick={vi.fn()} onPageClick={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("textbox", { name: "Page editor" });
+    tauriMocks.getPage.mockRejectedValueOnce(new Error("daemon offline"));
+
+    await user.click(screen.getByRole("button", { name: "Rename page" }));
+
+    expect(await screen.findByRole("textbox", { name: "Page editor" })).toBeInTheDocument();
+    expect(await screen.findByText("Could not rename this page. Reload and try again.")).toBeInTheDocument();
+  });
+
+  it("keeps the map open when a rename ends under it", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={client}>
+        <PageDetail pageId={PAGE.id} initialMode="edit" onBack={vi.fn()} onMemoryClick={vi.fn()} onPageClick={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("textbox", { name: "Page editor" });
+    await user.click(screen.getByRole("button", { name: "Rename page" }));
+    await screen.findByRole("textbox", { name: "Page title" });
+
+    await user.click(screen.getByRole("button", { name: /mind map/i }));
+    await user.click(screen.getByRole("button", { name: "Cancel rename" }));
+
+    expect(await screen.findByRole("button", { name: "Rename page" })).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Page editor" })).toBeNull();
+  });
+
   it("keeps the page line when the title is the document's own first heading", async () => {
     // Earlier tests here open the same page: start with no recorded visit.
     localStorage.clear();
@@ -771,6 +834,275 @@ describe("PageDetail with the real MarkdownEditor and CodeMirror", () => {
     const confirmedUnload = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(confirmedUnload);
     expect(confirmedUnload.defaultPrevented).toBe(false);
+  });
+
+  it("saves the last words at once when the tab is closed before the typing pause", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <PageDetail pageId={PAGE.id} initialMode="edit" onBack={vi.fn()} onMemoryClick={vi.fn()} onPageClick={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    const view = editorViewFromTextbox(await screen.findByRole("textbox", { name: "Page editor" }));
+    act(() => replaceDocument(view, "Last words."));
+    expect(tauriMocks.updatePage).not.toHaveBeenCalled();
+    await act(async () => { window.dispatchEvent(new Event("beforeunload", { cancelable: true })); });
+    expect(tauriMocks.updatePage).toHaveBeenCalledWith(expect.objectContaining({ content: "Last words." }));
+  });
+
+  describe("UX-SAVE-1 a tab closed right after an AI tool changed the page", () => {
+    const start = { ...PAGE, content: "One.\n\nTwo.\n\nThree." };
+    const theirs = { ...start, content: "One.\n\nTwo.\n\nThree, from an AI tool.", version: PAGE.version + 1 };
+    const open = () => {
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      return { client, ...render(
+        <QueryClientProvider client={client}>
+          <PageDetail pageId={PAGE.id} initialMode="edit" onBack={vi.fn()} onMemoryClick={vi.fn()} onPageClick={vi.fn()} />
+        </QueryClientProvider>,
+      ) };
+    };
+    const editor = async () => editorViewFromTextbox(await screen.findByRole("textbox", { name: "Page editor" }));
+    /** The library, with an AI tool's change already in it, and exactly-once saves. */
+    const library = (first: typeof start) => {
+      let now = first;
+      const done = new Set<string>();
+      tauriMocks.getPage.mockImplementation(async () => now);
+      tauriMocks.updatePage.mockImplementation(async (input: { content: string; expectedVersion: number; operationId: string }) => {
+        if (done.has(input.operationId)) return { outcome: "saved" };
+        if (input.expectedVersion !== now.version) return { outcome: "conflict", message: "changed" };
+        done.add(input.operationId);
+        now = { ...now, content: input.content, version: now.version + 1 };
+        return { outcome: "saved" };
+      });
+      return { page: () => now, change: (content: string) => { now = { ...now, content, version: now.version + 1 }; } };
+    };
+    /** Types, then closes the tab: the save is sent and its answer never heard. */
+    const typeAndClose = async (typed: string, send: (input: never) => Promise<unknown>) => {
+      const { unmount } = open();
+      const view = await editor();
+      const save = tauriMocks.updatePage.getMockImplementation() as never;
+      tauriMocks.updatePage.mockImplementation((input: never) => { void send(input); return new Promise(() => {}); });
+      act(() => view.dispatch({ changes: { from: 3, insert: typed } }));
+      await act(async () => { window.dispatchEvent(new Event("beforeunload", { cancelable: true })); });
+      act(() => { window.dispatchEvent(new Event("pagehide")); });
+      unmount();
+      tauriMocks.updatePage.mockImplementation(save);
+    };
+    const kept = () => Object.keys(localStorage).filter((key) => key.startsWith("wenlan.unsaved-page."));
+    beforeEach(() => localStorage.clear());
+
+    it("brings the words back beside the AI tool's change when the page opens again", async () => {
+      const shelf = library(start);
+      const save = tauriMocks.updatePage.getMockImplementation() as (input: never) => Promise<unknown>;
+      await typeAndClose(", typed here", async (input) => { shelf.change(theirs.content); return save(input); });
+      expect(shelf.page().content).toBe(theirs.content);
+      expect(kept()).toHaveLength(1);
+      open();
+      const view = await editor();
+      const both = "One, typed here.\n\nTwo.\n\nThree, from an AI tool.";
+      await waitFor(() => expect(shelf.page().content).toBe(both));
+      expect(view.state.doc.toString()).toBe(both);
+      await waitFor(() => expect(kept()).toHaveLength(0));
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it("adds nothing twice when the last save had gone through and the page changed after it", async () => {
+      const shelf = library(start);
+      const save = tauriMocks.updatePage.getMockImplementation() as (input: never) => Promise<unknown>;
+      await typeAndClose(", typed here", save);
+      shelf.change("One, typed here, and reworded by an AI tool.\n\nTwo.\n\nThree.");
+      open();
+      const view = await editor();
+      await waitFor(() => expect(view.state.doc.toString()).toBe(shelf.page().content));
+      expect(shelf.page().content).toBe("One, typed here, and reworded by an AI tool.\n\nTwo.\n\nThree.");
+      await waitFor(() => expect(kept()).toHaveLength(0));
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it("keeps words taken back again when the save before them lands late", async () => {
+      const shelf = library(start);
+      const typed = "One, typed here.\n\nTwo.\n\nThree.";
+      const baseline = { pageId: PAGE.id, content: start.content, version: PAGE.version };
+      const pending = { operationId: "sent-before-closing", content: typed, expectedVersion: PAGE.version };
+      leaveUnsavedWords({ baseline, source: start.content, pending });
+      open();
+      await editor();
+      await waitFor(() => expect(tauriMocks.updatePage).toHaveBeenCalledTimes(2));
+      expect(tauriMocks.updatePage.mock.calls.map(([input]) => input.content)).toEqual([typed, start.content]);
+      expect(shelf.page().content).toBe(start.content);
+      await waitFor(() => expect(kept()).toHaveLength(0));
+    });
+
+    it("UX-SAVE-5 keeps what was typed when a new page can no longer open for writing by itself", async () => {
+      library({ ...start, content: "One.\r\nFrom another window.\n" });
+      handOverPage(PAGE.id, { document: "One, typed on.", base: { version: PAGE.version, content: "One." }, editor: null, focused: true });
+      open();
+      expect(await screen.findByRole("alert")).toBeInTheDocument();
+      expect(kept()).toHaveLength(1);
+      expect(takeUnsavedWords(PAGE.id)?.source).toBe("One, typed on.");
+    });
+
+    it("asks when the same paragraph changed, with the words still there", async () => {
+      const shelf = library(start);
+      const save = tauriMocks.updatePage.getMockImplementation() as (input: never) => Promise<unknown>;
+      await typeAndClose(", typed here", async (input) => { shelf.change("One, from an AI tool.\n\nTwo.\n\nThree."); return save(input); });
+      open();
+      const view = await editor();
+      expect(await screen.findByRole("alert")).toBeInTheDocument();
+      expect(view.state.doc.toString()).toContain("One, typed here.");
+    });
+
+    it("leaves nothing while the window stays open, and takes it back when the browser brings the window back", async () => {
+      library(start);
+      tauriMocks.updatePage.mockImplementation(() => new Promise(() => {}));
+      open();
+      const view = await editor();
+      act(() => view.dispatch({ changes: { from: 3, insert: ", typed here" } }));
+      await act(async () => { window.dispatchEvent(new Event("beforeunload", { cancelable: true })); });
+      act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+      expect(kept()).toHaveLength(0);
+      act(() => { window.dispatchEvent(new Event("pagehide")); });
+      expect(kept()).toHaveLength(1);
+      act(() => { window.dispatchEvent(new Event("pageshow")); });
+      expect(kept()).toHaveLength(0);
+    });
+
+    it("lets words go after a month", async () => {
+      library(start);
+      const words = { baseline: { pageId: PAGE.id, content: start.content, version: PAGE.version }, source: "Old words.", pending: null };
+      localStorage.setItem(`wenlan.unsaved-page.v1.${PAGE.id}.${Date.now() - 31 * 24 * 60 * 60 * 1000}.a`, JSON.stringify(words));
+      open();
+      expect((await editor()).state.doc.toString()).toBe(start.content);
+      expect(kept()).toHaveLength(0);
+    });
+
+    it("leaves nothing behind when the save is confirmed", async () => {
+      const shelf = library(start);
+      open();
+      const view = await editor();
+      act(() => view.dispatch({ changes: { from: 3, insert: ", typed here" } }));
+      await act(async () => { window.dispatchEvent(new Event("beforeunload", { cancelable: true })); });
+      await waitFor(() => expect(shelf.page().content).toContain("typed here"));
+      await waitFor(() => expect(screen.getByText("Saved")).toBeInTheDocument());
+      act(() => { window.dispatchEvent(new Event("pagehide")); });
+      expect(kept()).toHaveLength(0);
+    });
+
+    it("keeps the caret between its words when an AI tool changes another word on the line", async () => {
+      const shelf = library({ ...start, content: "Call Pat on Monday." });
+      const { client } = open();
+      const view = await editor();
+      act(() => { view.focus(); view.dispatch({ selection: { anchor: 5 } }); });
+      shelf.change("Call Pat on Friday.");
+      act(() => { client.setQueryData(["page", PAGE.id], shelf.page()); });
+      await waitFor(() => expect(view.state.doc.toString()).toBe("Call Pat on Friday."));
+      expect(view.state.selection.main.head).toBe(5);
+    });
+
+    it("keeps the caret in the text when an AI tool changes another paragraph", async () => {
+      const shelf = library(start);
+      const { client } = open();
+      const view = await editor();
+      act(() => { view.focus(); view.dispatch({ selection: { anchor: 3 } }); });
+      shelf.change(theirs.content);
+      act(() => { client.setQueryData(["page", PAGE.id], shelf.page()); });
+      await waitFor(() => expect(view.state.doc.toString()).toBe(theirs.content));
+      expect(await editor()).toBe(view);
+      expect(view.contentDOM).toHaveFocus();
+      expect(view.state.selection.main.head).toBe(3);
+      expect(tauriMocks.updatePage).not.toHaveBeenCalled();
+    });
+  });
+
+  it.each(["seen before the save", "met by the save"])("keeps both when another paragraph changed elsewhere (%s)", async (when) => {
+    const start = { ...PAGE, content: "One.\n\nTwo.\n\nThree." };
+    const theirs = { ...start, content: "One.\n\nTwo.\n\nThree, from an AI tool.", version: PAGE.version + 1 };
+    const both = "One, typed here.\n\nTwo.\n\nThree, from an AI tool.";
+    tauriMocks.getPage.mockResolvedValue(start);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const register = vi.fn();
+    render(
+      <QueryClientProvider client={client}>
+        <PageDetail pageId={PAGE.id} initialMode="edit" onBack={vi.fn()} onMemoryClick={vi.fn()} onPageClick={vi.fn()} onRegisterFlush={register} />
+      </QueryClientProvider>,
+    );
+    const view = editorViewFromTextbox(await screen.findByRole("textbox", { name: "Page editor" }));
+    act(() => view.dispatch({ changes: { from: 3, insert: ", typed here" }, selection: { anchor: 15 } }));
+    if (when === "seen before the save") {
+      act(() => { client.setQueryData(["page", PAGE.id], theirs); });
+      await waitFor(() => expect(view.state.doc.toString()).toBe(both));
+    } else {
+      tauriMocks.updatePage.mockResolvedValueOnce({ outcome: "conflict", message: "changed" });
+      tauriMocks.getPage.mockResolvedValueOnce(theirs);
+    }
+    tauriMocks.updatePage.mockImplementationOnce(async (input: { content: string }) => {
+      tauriMocks.getPage.mockResolvedValue({ ...theirs, content: input.content, version: theirs.version + 1 });
+      return { outcome: "saved" };
+    });
+    const flush = register.mock.lastCall?.[0] as () => Promise<boolean>;
+    await act(async () => expect(await flush()).toBe(true));
+    expect(tauriMocks.updatePage).toHaveBeenLastCalledWith(expect.objectContaining({ content: both, expectedVersion: theirs.version }));
+    expect(view.state.doc.toString()).toBe(both);
+    expect(view.state.selection.main.head).toBe(15);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it.each([
+    ["the heading", "# New heading\n\nOne.\n\nTwo.", PAGE.title],
+    ["the page's name and heading", "# New heading\n\nOne.\n\nTwo.", "New heading"],
+  ])("UX-SAVE-1 never renames a page because an AI tool changed %s while you typed", async (_what, content, title) => {
+    const start = { ...PAGE, content: `# ${PAGE.title}\n\nOne.\n\nTwo.` };
+    const theirs = { ...start, title, content, version: PAGE.version + 1 };
+    tauriMocks.getPage.mockResolvedValue(start);
+    let version = theirs.version;
+    tauriMocks.updatePage.mockImplementation(async (input: { content: string; expectedVersion: number }) => {
+      if (input.expectedVersion !== version) return { outcome: "conflict", message: "changed" };
+      version += 1;
+      tauriMocks.getPage.mockResolvedValue({ ...theirs, content: input.content, version });
+      return { outcome: "saved" };
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const register = vi.fn();
+    render(
+      <QueryClientProvider client={client}>
+        <PageDetail pageId={PAGE.id} initialMode="edit" onBack={vi.fn()} onMemoryClick={vi.fn()} onPageClick={vi.fn()} onRegisterFlush={register} />
+      </QueryClientProvider>,
+    );
+    const view = editorViewFromTextbox(await screen.findByRole("textbox", { name: "Page editor" }));
+    act(() => view.dispatch({ changes: { from: view.state.doc.length, insert: " Typed." }, selection: { anchor: view.state.doc.length + 7 } }));
+    act(() => { client.setQueryData(["page", PAGE.id], theirs); });
+    await waitFor(() => expect(view.state.doc.toString()).toBe(`${content} Typed.`));
+    const flush = register.mock.lastCall?.[0] as () => Promise<boolean>;
+    await act(async () => expect(await flush()).toBe(true));
+    act(() => view.dispatch({ changes: { from: view.state.doc.length, insert: " More." }, selection: { anchor: view.state.doc.length + 6 } }));
+    await act(async () => { await flush(); });
+    expect(tauriMocks.renamePage).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps the name you are typing in the heading when an AI tool changes another paragraph", async () => {
+    const start = { ...PAGE, content: `# ${PAGE.title}\n\nOne.\n\nTwo.` };
+    const theirs = { ...start, content: `# ${PAGE.title}\n\nOne.\n\nTwo, from an AI tool.`, version: PAGE.version + 1 };
+    tauriMocks.getPage.mockResolvedValue(start);
+    tauriMocks.updatePage.mockImplementation(async (input: { content: string }) => {
+      tauriMocks.getPage.mockResolvedValue({ ...theirs, content: input.content, version: theirs.version + 1 });
+      return { outcome: "saved" };
+    });
+    tauriMocks.renamePage.mockResolvedValue({ outcome: "saved" });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <PageDetail pageId={PAGE.id} initialMode="edit" onBack={vi.fn()} onMemoryClick={vi.fn()} onPageClick={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    const view = editorViewFromTextbox(await screen.findByRole("textbox", { name: "Page editor" }));
+    const end = 2 + PAGE.title.length;
+    act(() => view.dispatch({ changes: { from: end, insert: " two" }, selection: { anchor: end + 4 } }));
+    act(() => { client.setQueryData(["page", PAGE.id], theirs); });
+    await waitFor(() => expect(view.state.doc.toString()).toContain("from an AI tool"));
+    act(() => view.dispatch({ selection: { anchor: view.state.doc.length } }));
+    await waitFor(() => expect(tauriMocks.renamePage).toHaveBeenCalled());
+    expect(JSON.stringify(tauriMocks.renamePage.mock.calls[0])).toContain(`${PAGE.title} two`);
   });
 
   it("Back waits for canonical confirmation and leaves the editor intact until then", async () => {

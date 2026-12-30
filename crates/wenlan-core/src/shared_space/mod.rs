@@ -97,6 +97,8 @@ mod memories;
 pub mod merge;
 mod received_rules;
 pub mod remote;
+pub mod rules;
+pub mod skills;
 mod team_offer;
 mod team_skill_offer;
 #[cfg(any(test, feature = "scratch-config"))]
@@ -181,6 +183,12 @@ impl Scope {
             Scope::Library => LIBRARY_KEY.to_string(),
         }
     }
+}
+
+/// Whether this writer's version came from another computer, whoever wrote it.
+pub(crate) fn came_by_sync(edited_by: &str) -> bool {
+    let own = [OWN_DEVICE_PERSON, OWN_DEVICE_AI, OWN_DEVICE_UNKNOWN];
+    own.contains(&edited_by) || shared_writer(edited_by).is_some()
 }
 
 /// Who wrote a version that came from another member, from its
@@ -293,6 +301,9 @@ struct SettingsStore {
     /// The whole library, shared between this person's own computers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     library: Option<ShareSettings>,
+    /// Where the library was kept on GitHub when the person signed out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    library_before: Option<LibraryBefore>,
     /// Team Spaces this person stopped syncing here ([`left_key`]): they
     /// are not followed again until joined by hand.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -309,6 +320,16 @@ struct SettingsStore {
     /// The last approved Rules version pulled for each Space on each server.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     team_rules: BTreeMap<String, BTreeMap<String, TeamRuleLayer>>,
+}
+
+/// Where the library was kept on GitHub when the person signed out here, so
+/// that it is kept there again once the same person signs in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibraryBefore {
+    /// Who signed out, as GitHub names them.
+    pub login: String,
+    /// `owner/name` on GitHub.
+    pub repository: String,
 }
 
 /// This person on one team server ([`SettingsStore::memberships`]).
@@ -923,6 +944,23 @@ pub fn share_settings_at(path: &Path, scope: &Scope) -> Result<Option<ShareSetti
     Ok(read_settings(path)?.remove(scope))
 }
 
+/// Where the library was kept on GitHub before the person signed out here.
+pub fn library_before_at(path: &Path) -> Result<Option<LibraryBefore>, WenlanError> {
+    Ok(read_settings(path)?.library_before)
+}
+
+/// Remembers that, or forgets it with `None`.
+pub fn set_library_before_at(
+    path: &Path,
+    before: Option<LibraryBefore>,
+) -> Result<(), WenlanError> {
+    change_settings(path, |store| {
+        let changed = store.library_before != before;
+        store.library_before = before;
+        (changed, ())
+    })
+}
+
 /// Everything this Wenlan shares, Spaces first.
 pub fn shares_at(path: &Path) -> Result<Vec<(Scope, ShareSettings)>, WenlanError> {
     Ok(read_settings(path)?.all())
@@ -962,7 +1000,7 @@ fn change_settings<T>(
 /// sharing settings: the library shared again from here (stopped and
 /// started, or another folder) is the same computer, so it stays the main
 /// one when it was.
-fn this_computer_id(settings_path: &Path) -> String {
+pub(crate) fn this_computer_id(settings_path: &Path) -> String {
     let file = settings_path.with_file_name("this-computer-id");
     if let Ok(id) = std::fs::read_to_string(&file) {
         let id = id.trim();
@@ -1566,6 +1604,22 @@ struct SpaceRun {
     progress: std::sync::Mutex<Option<wenlan_types::shared_space::SharedSyncProgress>>,
 }
 
+/// How long a computer that is warm or short of memory takes the library's
+/// new pages in one automatic pass. The next pass comes 30 seconds later, so a
+/// first copy of a large library keeps it busy about a quarter of the time.
+pub const EASY_TURN: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Who a pass is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pace {
+    /// The person asked and waits for it.
+    Asked,
+    /// Wenlan's own pass. It waits for the folder to be whole ([`ready`]) and
+    /// for typing to stop, and after `turn` leaves the library's other new
+    /// pages to the next one.
+    ByItself { turn: Option<std::time::Duration> },
+}
+
 /// Keeps a running pass's progress where its status reads it, and clears
 /// it when the pass ends, however it ends.
 struct Progress(Arc<SpaceRun>);
@@ -1821,6 +1875,7 @@ fn status_of(
         main_device,
         this_device: (library && !settings.device_id.is_empty())
             .then(|| settings.device_id.clone()),
+        github: None,
         reading_copy_error: if library {
             library::reading_copy_error(settings_path)
         } else {
@@ -2016,12 +2071,15 @@ pub async fn sync_space(
     let was_shared = share_settings_at(target.settings_path, &scope)?.is_some();
     let run = space_run(target.settings_path, &key);
     let _pass = run.lock.lock().await;
+    // While this waited for another pass, sharing may have been stopped, or the
+    // Space deleted (and made again).
+    if was_shared && share_settings_at(target.settings_path, &scope)?.is_none() {
+        return Err(WenlanError::Conflict(
+            "Sharing was stopped meanwhile. Share it again if you still want to.".into(),
+        ));
+    }
     if let Scope::Space(space) = &scope {
-        // While this waited for another pass, the Space may have been deleted
-        // (and made again) or no longer be shared.
-        if local_space_id(db, space).await? != space_id
-            || (was_shared && share_settings_at(target.settings_path, &scope)?.is_none())
-        {
+        if local_space_id(db, space).await? != space_id {
             return Err(WenlanError::Conflict(format!(
                 "{space} changed while it was being shared. Share it again if you still want to."
             )));
@@ -2061,7 +2119,7 @@ pub async fn sync_space(
             settings,
             target.settings_path,
             target.knowledge_path,
-            false,
+            Pace::Asked,
             target.rules_edit_proposals,
         )
         .await
@@ -2093,15 +2151,14 @@ pub async fn sync_space(
 /// One pass of `scope`, with the team server's pull before it and push
 /// after it when the Space syncs through one. `Ok(Err(reason))` when it is
 /// paused: the server or the folder cannot be reached, nothing was
-/// changed here. `automatic` passes also wait for the folder to be whole
-/// ([`ready`]).
+/// changed here.
 async fn run_pass(
     db: &MemoryDB,
     scope: &Scope,
     mut settings: ShareSettings,
     settings_path: &Path,
     knowledge_path: Option<&Path>,
-    automatic: bool,
+    pace: Pace,
     rules_edit_proposals: &[String],
 ) -> Result<Result<SharedSyncCounts, SyncPause>, WenlanError> {
     let folder = folder_for(scope, &settings.folder);
@@ -2157,7 +2214,7 @@ async fn run_pass(
     if let Some(reason) = share_ended(db, settings_path, scope, &settings).await? {
         return Ok(Err(reason.into()));
     }
-    if automatic {
+    if pace != Pace::Asked {
         if let Err(reason) = ready(db, scope, &settings).await {
             return Ok(Err(reason.into()));
         }
@@ -2176,7 +2233,6 @@ async fn run_pass(
             list_team_members(settings_path, &folder, space).await;
         }
     }
-    let edit_settle = if automatic { EDIT_SETTLE_SECS } else { 0 };
     let deleted_pages = listed
         .as_ref()
         .map(|(_, listed)| listed.deleted_pages.as_slice())
@@ -2187,7 +2243,7 @@ async fn run_pass(
         &settings,
         settings_path,
         knowledge_path,
-        edit_settle,
+        pace,
         deleted_pages,
     )
     .await?;
@@ -2278,13 +2334,15 @@ async fn stop_page_shares_in(
 /// is paused: nothing here is changed, and the next pass that finds the
 /// folder carries on. `person_name` is the name in this Wenlan's profile:
 /// when it is set and differs, every share takes it. Returns each one's
-/// result, by [`Scope::key`].
+/// result, by [`Scope::key`]. With `turn`, each takes the library's new pages
+/// for that long and leaves the others to the next pass.
 pub async fn sync_shared_spaces(
     db: &MemoryDB,
     settings_path: &Path,
     knowledge_path: Option<&Path>,
     person_name: Option<&str>,
     rules_edit_proposals: &[String],
+    turn: Option<std::time::Duration>,
 ) -> Vec<(String, SharedSyncRun)> {
     follow::follow_teams(db, settings_path, false).await;
     let shares = match shares_at(settings_path) {
@@ -2340,7 +2398,7 @@ pub async fn sync_shared_spaces(
             settings,
             settings_path,
             knowledge_path,
-            true,
+            Pace::ByItself { turn },
             rules_edit_proposals,
         )
         .await
@@ -2675,9 +2733,13 @@ async fn pass(
     settings: &ShareSettings,
     settings_path: &Path,
     knowledge_path: Option<&Path>,
-    edit_settle: i64,
+    pace: Pace,
     deleted_pages: &[String],
 ) -> Result<SharedSyncCounts, WenlanError> {
+    let (edit_settle, turn) = match pace {
+        Pace::Asked => (0, None),
+        Pace::ByItself { turn } => (EDIT_SETTLE_SECS, turn),
+    };
     let folder = folder_for(scope, &settings.folder);
     let me = SpaceMember {
         id: settings.member_id.clone(),
@@ -2944,6 +3006,7 @@ async fn pass(
     }
     let total = ids.len();
     let progress = Progress::start(settings_path, &key, total);
+    let mut taking = std::time::Duration::ZERO;
     for (done, id) in ids.into_iter().enumerate() {
         progress.set(done, total);
         if !team_host && ctx.deleted_pages.contains(id) && !rulesync_team::is_master_page(id) {
@@ -2960,7 +3023,13 @@ async fn pass(
         }
         let versions = read.pages.get(id).unwrap_or(&empty);
         let before = held.get(id).cloned();
-        let exported = counts.exported;
+        let new_here = ctx.library && before.is_none() && !local.contains_key(id);
+        if new_here && turn.is_some_and(|turn| taking >= turn) {
+            counts.waiting += 1;
+            continue;
+        }
+        let (exported, applied) = (counts.exported, counts.applied);
+        let began = std::time::Instant::now();
         let now = match local.get(id) {
             Some(page) => {
                 ctx.sync_page(page, versions, before.as_ref(), &mut counts)
@@ -2992,6 +3061,9 @@ async fn pass(
         if unsaved && counts.exported != exported {
             save_held(db, &key, &held).await?;
             unsaved = false;
+        }
+        if new_here && counts.applied != applied {
+            taking += began.elapsed();
         }
     }
     if unsaved {
@@ -3681,12 +3753,29 @@ impl Pass<'_> {
                     && !winner.meta.archived
                     && versions.iter().any(|version| &version.sha == sha)
         );
+        // The marker went missing with the library's copy of the repository
+        // before it was sent: it is written again, or the page came back.
+        let mut marker_lost = self.library
+            && self.deleted_for_good.contains(id)
+            && !winner.is_delete_marker()
+            && matches!(
+                held,
+                Some(Held { sha, version: None, .. }) if version::is_lost(versions, sha)
+            );
+        if marker_lost && self.unread > 0 {
+            // It may be the file that cannot be read: wait until the folder
+            // is whole.
+            counts.skipped += 1;
+            return Ok(None);
+        }
+        if marker_lost {
+            let deleted_at = self.db.permanently_deleted_at("page", id).await?;
+            marker_lost = !version::is_edited_after(winner, deleted_at);
+        }
         match held {
             // The person deleted it here. It is not made again: the others
             // get a version that archives it, which a restore undoes.
-            Some(Held {
-                version: Some(_), ..
-            }) if !edited_since => {
+            Some(before) if marker_lost || (before.version.is_some() && !edited_since) => {
                 // Archived first and then deleted for good: that version still
                 // holds the text, so the marker takes its place too.
                 let holds_deleted_text = self.deleted_for_good.contains(id)

@@ -530,7 +530,7 @@ impl MemoryDB {
         let mut rows = conn
             .query(
                 "SELECT src_id FROM edges \
-                 WHERE edge_type = 'cites' AND src_kind = 'page' AND dst_kind = 'memory' \
+                 WHERE edge_type = 'cites' AND src_kind = 'page' \
                    AND json_extract(payload, '$.source_deleted') = 1 \
                  UNION SELECT id FROM pages WHERE stale_reason = 'source_removed'",
                 (),

@@ -202,6 +202,43 @@ it("UX-SKILL-55: a title that counts the shared rules leaves changed plain text 
   expect(screen.getAllByText(/other text changed/u).map((line) => line.textContent)).toEqual(["Shared rules: 1 removed, other text changed"]);
 });
 
+it("UX-CHAT-25: a link to a waiting change opens it on the Rules page and answers nothing", async () => {
+  const item = (id: string, body: string) => ({ id, kind: "personal_plan", answers: [], plan: {
+    id, proposer: "codex", changes: [{ layer: { kind: "shared" }, affected_tools: [], diff: `--- a\n+++ b\n@@ -3,2 +2,0 @@\n${body}\n` }], blocked_tools: [], unmanaged_tools: [] } });
+  mock.mockImplementation(async (command) => {
+    if (command === "rules_setup_status") return status;
+    // The third is the first one proposed again: one row stands for both.
+    if (command === "rules_setup_review_list") return { items: [item("a", "-- One."), item("b0123456789abcdef", "-- Two.\n-- Three."), item("c", "-- One.")], review_tools: {} };
+    return undefined;
+  });
+  const opened = vi.fn();
+  const first = mount(<RulesSetupSettings openChange="b0123456789a" onChangeOpened={opened} />);
+  const card = await screen.findByRole("article");
+  expect(card).toHaveTextContent("Two.");
+  expect(card).toHaveTextContent("Three.");
+  expect(opened).toHaveBeenCalled();
+  first.unmount();
+  const twin = mount(<RulesSetupSettings openChange="c" onChangeOpened={opened} />);
+  expect(await screen.findByRole("article")).toHaveTextContent("One.");
+  twin.unmount();
+  mount(<RulesSetupSettings openChange="answered" onChangeOpened={opened} />);
+  expect(await screen.findByText("The change you opened is no longer waiting.")).toBeInTheDocument();
+  expect(screen.queryByRole("article")).toBeNull();
+  expect(mock.mock.calls.map(([command]) => command).filter((command) => /apply|decline|answer/u.test(command))).toEqual([]);
+});
+
+it("UX-CHAT-25: a link to a rule-file review opens it on the Rules page", async () => {
+  const edit: RulesReviewItem = { id: "e1", kind: "tool_edit", answers: ["all_tools", "tool_only"], card: { ...scope, id: "e1" } };
+  mock.mockImplementation(async (command) => {
+    if (command === "rules_setup_status") return status;
+    if (command === "rules_setup_review_list") return { items: [edit], review_tools: {} };
+    return undefined;
+  });
+  mount(<RulesSetupSettings openChange={edit.id} onChangeOpened={vi.fn()} />);
+  expect(await screen.findByRole("article")).toHaveTextContent("After");
+  expect(screen.queryByText("The change you opened is no longer waiting.")).toBeNull();
+});
+
 it("an AI-proposed rule change says what Apply does and goes away on No", async () => {
   const plan = {
     id: "ai-plan", kind: "personal_plan", answers: [], plan: {
@@ -869,6 +906,18 @@ it("UX-SKILL-55: a yes turned off as outdated stays off while it is checked agai
   expect(within(row).queryByRole("button", { name: "Update in all tools" })).toBeNull();
 });
 
+it("UX-SIGN-13: a held change from the person's other computer says so", async () => {
+  const change = heldChange("runs_command");
+  const proposal = { ...change.proposal, origin: { kind: "agent", agent: "another computer" } };
+  mock.mockImplementation(async (command) => command === "rules_setup_status" ? status
+    : command === "rules_setup_review_list" ? { items: [{ ...change, proposal }], review_tools: {} } : undefined);
+  mount(<RulesSetupSettings onSkills />);
+  const row = await needRow("Muse delegate: change from your other computer");
+  await userEvent.click(within(row).getByRole("button", { name: "See changes" }));
+  expect(within(row).getAllByText(/From your other computer\./u)).toHaveLength(1);
+  expect(row.textContent).not.toMatch(/AI tool on this computer/u);
+});
+
 it("UX-SKILL-50: a held change says why it asks once, reads as an update, and keeps code and the other version in the same view", async () => {
   mock.mockImplementation(async (command) => command === "rules_setup_status" ? status
     : command === "rules_setup_review_list" ? { items: [heldChange("runs_command")], review_tools: {} } : undefined);
@@ -931,7 +980,35 @@ it("UX-SKILL-53: tools that keep their own different copy are one card with two 
   expect(row.textContent).not.toMatch(/Use in all tools|Replaces|can’t write|Off:/u);
   await userEvent.click(within(row).getByRole("button", { name: "Use the newer one everywhere" }));
   await waitFor(() => expect(mock).toHaveBeenCalledWith("rules_setup_skill_review", { request: { id: "twin", action: "accept", scope: { kind: "tool", tool: "claude_code" }, token: "t" } }));
-  expect(await screen.findByText("Now using the newer Eli5 in Claude Code and Codex. Restore brings back the older one.")).toBeInTheDocument();
+  expect(await screen.findByText("Eli5 is now the same in Claude Code and Codex. Restore brings back the older one.")).toBeInTheDocument();
+});
+
+it("UX-SKILL-53: two different wordings each show their own words and button, and either can be picked", async () => {
+  const card = twinCard();
+  Object.assign(card.proposal.twin, { wordings: [
+    { tools: ["claude_code"], says: ["Explain it in four sentences."] },
+    { tools: ["codex"], says: ["Use two drawings."] },
+  ], older: ["cursor", "codex"], all_said: true });
+  mock.mockImplementation(async (command) => command === "rules_setup_status" ? status
+    : command === "rules_setup_review_list" ? { items: [card], review_tools: {} }
+      : command === "rules_setup_skill_review" ? { status: "review_preview", proposal: {}, delivery: { token: "t", files: [], blocked: [], cleared_overrides: [] } } : undefined);
+  mount(<RulesSetupSettings onSkills />);
+  const row = await needRow("Eli5 differs between Claude Code and Codex");
+  expect(within(row).getByRole("group", { name: "Claude Code" })).toHaveTextContent("Claude Code (newer)Explain it in four sentences.");
+  expect(within(row).getByRole("group", { name: "Codex" })).toHaveTextContent("Use two drawings.");
+  expect(within(row).queryByRole("button", { name: /Use the newer one everywhere|See changes/u })).toBeNull();
+  expect(within(row).getByRole("button", { name: "Keep each tool’s own" })).toBeEnabled();
+  await userEvent.click(within(row).getByRole("button", { name: "Use this one: Codex" }));
+  await waitFor(() => expect(mock).toHaveBeenCalledWith("rules_setup_skill_review", { request: { id: "twin", action: "accept", scope: { kind: "tool", tool: "codex" }, token: "t" } }));
+});
+
+it("UX-SKILL-53: See changes stays when the wordings leave a difference out", async () => {
+  const card = twinCard();
+  Object.assign(card.proposal.twin, { wordings: [{ tools: ["claude_code"], says: ["Four sentences."] }, { tools: ["codex"], says: ["Two drawings."] }] });
+  mock.mockImplementation(async (command) => command === "rules_setup_status" ? status
+    : command === "rules_setup_review_list" ? { items: [card], review_tools: {} } : undefined);
+  mount(<RulesSetupSettings onSkills />);
+  expect(within(await needRow("Eli5 differs between Claude Code and Codex")).getByRole("button", { name: "See changes" })).toBeEnabled();
 });
 
 it("UX-SKILL-53: the twin card is worded in Chinese too", async () => {

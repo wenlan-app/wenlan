@@ -3,8 +3,10 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import { openPrimaryDestination } from "./helpers/primaryNavigation";
 import { openSpaceEntity } from "./helpers/spaceEntity";
 import { openTopicContext } from "./helpers/topicTools";
+import { openWikiNote } from "./helpers/wikiWorkspace";
 import { collectBrowserErrors, installTauriMock } from "./tauriMock";
 import { renderedContrast } from "./helpers/renderedContrast";
 
@@ -52,18 +54,17 @@ async function assertRedesignedSurface(page: Page, name: string): Promise<boolea
   expect(overflow.main).toBeLessThanOrEqual(1);
   if (wikiLibrary) {
     const reading=page.locator(".wiki-workspace-reading");
-    await expect(reading.getByRole("heading", { level: 1, name: "Pages", exact: true })).toBeVisible();
+    await expect(reading.getByRole("heading", { level: 1, name: "Fixture architecture", exact: true })).toBeVisible();
     await expect(reading.locator(".asset-card, .wiki-table, .wiki-folder-lenses")).toHaveCount(0);
-    // Docs lists its pages once, in the main area, never as a second list.
-    await expect(reading.locator(".section-list")).toHaveCount(1);
-    await expect(reading.getByTestId("wiki-new-pages")).toHaveCount(0);
+    // The pages are listed once, in the sidebar.
+    await expect(page.locator(".wiki-workspace-directory, .section-list")).toHaveCount(0);
     const control=page.locator(".note-tab-create");
     await expect(control).toBeVisible();
     const box=await control.evaluate(el=>{const r=el.getBoundingClientRect();return {left:r.left,right:r.right,height:r.height,width:r.width};});
     expect(box.left).toBeGreaterThanOrEqual(0);expect(box.right).toBeLessThanOrEqual(viewport.width+1);
     expect(box.height).toBeGreaterThanOrEqual(32);expect(box.width).toBeGreaterThanOrEqual(32);
     const contrast=await renderedContrast(page,[
-      {selector:".section-list h1",label:"Workspace title",foregroundProperty:"color",minimum:4.5},
+      {selector:".wiki-workspace-reading h1",label:"Workspace title",foregroundProperty:"color",minimum:4.5},
       {selector:".note-tab-create",label:"New page icon",foregroundProperty:"color",minimum:4.5},
     ]);
     for(const result of contrast)expect(result.ratio,result.label).toBeGreaterThanOrEqual(result.minimum);
@@ -126,7 +127,7 @@ async function assertRedesignedSurface(page: Page, name: string): Promise<boolea
     await expect(dossier.locator(".space-dossier-rail")).toHaveCount(0);
     await expect(dossier.locator(".space-dossier-disclosure,.space-dossier-archive,.space-dossier-entities,.space-dossier-review")).toHaveCount(0);
     await expect(dossier.getByRole("tab")).toHaveCount(0);
-    await dossier.getByRole("button", { name: "Actions for Wenlan" }).click();
+    await dossier.getByRole("button", { name: "Actions for Wenlan", exact: true }).click();
     await expect(dossier.getByRole("menuitem", { name: "Review page changes" })).toBeVisible();
     await page.keyboard.press("Escape");
     await page.locator("main").evaluate((node) => { node.scrollTop = 0; });
@@ -224,15 +225,14 @@ async function openSidebar(page: Page): Promise<void> {
 
 async function openSpaces(page: Page): Promise<void> {
   await openSidebar(page);
-  await page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: /^(All Spaces|More \(\d+\))$/ }).click();
+  await openPrimaryDestination(page, "Spaces");
   await expect(page.getByRole("heading", { level: 1, name: "Spaces" })).toBeVisible();
   await expect(page.locator(".spaces-overview-header")).toBeVisible();
 }
 
 async function openWiki(page: Page): Promise<void> {
   await openSidebar(page);
-  await page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: "Pages", exact: true }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Pages", exact: true })).toBeVisible();
+  await openWikiNote(page, "Fixture architecture");
 }
 
 async function captureFourSurfaces(page: Page, label: string): Promise<void> {

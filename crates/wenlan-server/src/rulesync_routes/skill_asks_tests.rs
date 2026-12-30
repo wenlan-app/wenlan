@@ -516,3 +516,126 @@ fn ux_skill_50_the_same_skill_under_a_second_name_waits_as_one_card() {
     );
     assert_eq!(pending(&f).len(), 2);
 }
+
+/// A skill Wenlan holds whose description its author wrapped over two lines,
+/// which one tool never got: any real change to it asks.
+fn held_with_a_wrapped_description() -> Fixture {
+    let f = Fixture::new();
+    f.adopt_from_plan();
+    skills::keep_for_test(
+        &f.setup,
+        MUSE,
+        SavedSkillScope::Shared,
+        [(
+            std::path::PathBuf::from("SKILL.md"),
+            b"---\nname: muse-delegate\ndescription: >\n  Hand work\n  to a helper.\n---\n\nHand small jobs to a helper.\n"
+                .to_vec(),
+        )]
+        .into(),
+    )
+    .unwrap();
+    f
+}
+
+fn muse_save(body: &str) -> SaveSkillRequest {
+    SaveSkillRequest {
+        name: MUSE.into(),
+        description: "Hand work to a helper.".into(),
+        body: body.into(),
+        files: Vec::new(),
+        scope: SavedSkillScope::Shared,
+    }
+}
+
+#[test]
+fn ux_skill_50_a_save_with_the_same_words_asks_nothing() {
+    let f = held_with_a_wrapped_description();
+    let save = |body: &str| {
+        skills::save_skill_on(
+            &f.setup,
+            skills::Submitter::Agent("codex".into()),
+            muse_save(body),
+            None,
+        )
+        .unwrap()
+    };
+    let SaveSkillResult::Saved { delivery, .. } = save("Hand small jobs to a helper.\n") else {
+        panic!("the same words became a question");
+    };
+    assert_eq!(
+        delivery.unwrap().message,
+        wenlan_types::rulesync_skill::SKILL_UNCHANGED
+    );
+    assert!(pending(&f).is_empty());
+
+    // One word more is a change, and still asks here.
+    assert!(matches!(
+        save("Hand small jobs to a trusted helper.\n"),
+        SaveSkillResult::Proposed { .. }
+    ));
+    assert_eq!(pending(&f).len(), 1);
+}
+
+#[test]
+fn ux_skill_50_a_waiting_save_with_the_same_words_goes_away() {
+    let f = held_with_a_wrapped_description();
+    skills::propose_for_test(
+        &f.setup,
+        "codex",
+        &muse_save("Hand small jobs to a helper.\n"),
+    )
+    .unwrap();
+    assert_eq!(pending(&f).len(), 1);
+    let sent = skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap();
+    assert!(sent.written.is_empty(), "{sent:?}");
+    assert!(pending(&f).is_empty());
+}
+
+/// Another tool's different version waits as before when a later save says only
+/// what Wenlan already has: nobody left it out.
+#[test]
+fn ux_skill_50_a_different_version_still_waits_after_a_save_with_the_same_words() {
+    let f = held_with_a_wrapped_description();
+    let waiting =
+        skills::propose_for_test(&f.setup, "cursor", &muse_save("An older idea.\n")).unwrap();
+    let hold = |f: &Fixture| pending(f)[0].hold;
+    let before = hold(&f);
+    let saved = skills::save_skill_on(
+        &f.setup,
+        skills::Submitter::Agent("codex".into()),
+        muse_save("Hand small jobs to a helper.\n"),
+        None,
+    )
+    .unwrap();
+    assert!(matches!(saved, SaveSkillResult::Saved { .. }));
+    let [card] = pending(&f).try_into().unwrap();
+    assert_eq!(card.id, waiting.id);
+    assert_eq!(hold(&f), before);
+}
+
+/// A version that came up because the person left a newer one out keeps that
+/// reason to ask after a later save with the same words.
+#[test]
+fn ux_skill_50_a_left_out_version_is_remembered_after_a_save_with_the_same_words() {
+    let f = held_with_a_wrapped_description();
+    let older =
+        skills::propose_for_test(&f.setup, "cursor", &muse_save("An older idea.\n")).unwrap();
+    let newer = skills::propose_for_test(&f.setup, "codex", &muse_save("A newer idea.\n")).unwrap();
+    answer(&f, &newer.id, SkillReviewAction::Dismiss);
+    let left_out = |f: &Fixture| {
+        f.sync_with("");
+        let state: serde_json::Value =
+            serde_json::from_slice(&fs::read(f.setup.data.join("skills.json")).unwrap()).unwrap();
+        assert!(pending(f).iter().any(|card| card.id == older.id));
+        state["state"]["saved"][&older.id]["from_parked"].clone()
+    };
+    assert_eq!(left_out(&f), true);
+    skills::save_skill_on(
+        &f.setup,
+        skills::Submitter::Agent("codex".into()),
+        muse_save("Hand small jobs to a helper.\n"),
+        None,
+    )
+    .unwrap();
+    assert_eq!(left_out(&f), true);
+}

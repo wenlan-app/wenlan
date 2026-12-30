@@ -26,10 +26,14 @@ use wenlan_types::SteepSetAsideReason;
 struct Scripted {
     group: String,
     subject: String,
+    /// Words of a memory that does not belong on the page it would go into.
+    stray: &'static str,
     bodies: Vec<String>,
     calls: AtomicUsize,
     labels: Mutex<Vec<String>>,
     prompts: Mutex<Vec<String>>,
+    /// It may not add to a page that exists.
+    only_new_pages: bool,
 }
 
 impl Scripted {
@@ -41,10 +45,12 @@ impl Scripted {
         Arc::new(Self {
             group: group.to_string(),
             subject: subject.to_string(),
+            stray: "newsletter",
             bodies: bodies.iter().map(|body| body.to_string()).collect(),
             calls: AtomicUsize::new(0),
             labels: Mutex::new(Vec::new()),
             prompts: Mutex::new(Vec::new()),
+            only_new_pages: false,
         })
     }
 
@@ -68,6 +74,11 @@ impl LlmProvider for Scripted {
         Ok(match label.as_str() {
             "steep_new_group" => self.group.clone(),
             "steep_new_subject" => self.subject.clone(),
+            "page_fit" => {
+                let memory = request.user_prompt.split("## Memory").nth(1);
+                let stray = memory.is_none_or(|memory| memory.contains(self.stray));
+                crate::page_fit::answer(&request.user_prompt, !stray)
+            }
             _ => self.bodies[written.min(self.bodies.len() - 1)].clone(),
         })
     }
@@ -79,6 +90,9 @@ impl LlmProvider for Scripted {
     }
     fn backend(&self) -> LlmBackend {
         LlmBackend::OnDevice
+    }
+    fn corrects_sentences(&self) -> bool {
+        !self.only_new_pages
     }
 }
 
@@ -662,6 +676,7 @@ async fn automatic_keeps_only_unfiled_sections_and_ignores_other_space_titles() 
 #[tokio::test]
 async fn automatic_checks_the_source_again_before_attaching_by_title() {
     let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     let now = chrono::Utc::now().timestamp();
     row(&db, "moved_a", BREAD_1, "folder", now).await;
     row(&db, "moved_b", BREAD_2, "folder", now).await;
@@ -679,7 +694,7 @@ async fn automatic_checks_the_source_again_before_attaching_by_title() {
     .unwrap();
     let scope = ReadScope::Space("test".into());
     let ids = ["moved_a".into(), "moved_b".into()];
-    let claim = super::claim_new_on(&db, &scope, &ids, None, Some("Starter"))
+    let claim = crate::steep_new::claim_new_on(&db, &scope, &ids, None, Some("Starter"))
         .await
         .unwrap();
     assert!(claim.existing_page.is_some());
@@ -687,7 +702,7 @@ async fn automatic_checks_the_source_again_before_attaching_by_title() {
     // Only the transaction's snapshot check can catch the new version.
     db.update_memory_space("moved_b", "other").await.unwrap();
     db.update_memory_space("moved_b", "test").await.unwrap();
-    let result = super::attach_new(&db, &claim.token, "steep").await;
+    let result = crate::steep_new::attach_new(&db, &claim.token, "steep").await;
     assert!(
         matches!(
             result,
@@ -698,6 +713,141 @@ async fn automatic_checks_the_source_again_before_attaching_by_title() {
         "{result:?}"
     );
     assert!(db.get_page_evidence("moved_page").await.unwrap().is_empty());
+}
+
+/// Two notes grouped under an existing page's name: which are on the page
+/// after one turn, and how it ended.
+async fn put_on_a_page_by_name(tag: &str, texts: [&str; 2]) -> (Vec<String>, NewPageOutcome) {
+    let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
+    let now = chrono::Utc::now().timestamp();
+    let ids = [1, 2].map(|n| format!("{tag}_{n}"));
+    for (id, text) in ids.iter().zip(texts) {
+        row(&db, id, text, "claude-code", now).await;
+    }
+    let page = format!("{tag}_page");
+    db.insert_page(
+        &page,
+        "Starter",
+        None,
+        "The starter is fed at eight.",
+        None,
+        Some("test"),
+        &[],
+        &chrono::Utc::now().to_rfc3339(),
+    )
+    .await
+    .unwrap();
+    let group = format!("TOPIC: Starter\nITEMS: {}", ids.join(", "));
+    let done = turn(&db, &Scripted::new(&group, BODY)).await.unwrap();
+    let edges = db.get_page_evidence(&page).await.unwrap();
+    let on_page = edges.into_iter().filter_map(|edge| edge.locator).collect();
+    (on_page, done.outcome)
+}
+
+#[tokio::test]
+async fn ux_hand_12_only_what_belongs_on_a_page_of_that_name_is_put_on_it() {
+    let news = "The Starter newsletter goes out on Mondays.";
+    let (on_page, done) = put_on_a_page_by_name("fits_one", [BREAD_1, news]).await;
+    assert_eq!(on_page, ["fits_one_1"]);
+    assert!(matches!(done, NewPageOutcome::Attached { .. }), "{done:?}");
+    let old = "The Starter newsletter had two readers.";
+    let (on_page, done) = put_on_a_page_by_name("fits_none", [old, news]).await;
+    assert!(on_page.is_empty(), "{on_page:?}");
+    assert!(matches!(done, NewPageOutcome::Failed), "{done:?}");
+}
+
+/// What a model that may not change pages finds a page for is left to an AI
+/// tool. That is no fault of the writer, and no second page is written.
+#[tokio::test]
+async fn ux_hand_12_a_model_that_may_not_judge_a_page_puts_nothing_on_it() {
+    let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
+    let now = chrono::Utc::now().timestamp();
+    row(&db, "op_1", BREAD_1, "claude-code", now).await;
+    row(&db, "op_2", BREAD_2, "claude-code", now).await;
+    let at = chrono::Utc::now().to_rfc3339();
+    db.insert_page(
+        "op_page",
+        "Sourdough timing",
+        None,
+        "Original",
+        None,
+        Some("test"),
+        &[],
+        &at,
+    )
+    .await
+    .unwrap();
+    let model = Scripted::new("TOPIC: Sourdough timing\nITEMS: op_1, op_2", BODY);
+    let model = Arc::new(Scripted {
+        only_new_pages: true,
+        ..Arc::into_inner(model).unwrap()
+    });
+
+    let done = turn(&db, &model).await.expect("material waits");
+    assert_eq!(done.outcome, NewPageOutcome::Failed);
+    let page = db.get_page("op_page").await.unwrap().unwrap();
+    assert_eq!(page.content, "Original");
+    assert!(page.source_memory_ids.is_empty());
+    assert_eq!(page.stale_reason, None);
+    assert_eq!(page_count(&db).await, 1);
+    let groups = set_aside_groups(&db, &ReadScope::Global).await.unwrap();
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].reason, SteepSetAsideReason::PageExists);
+    // An AI tool is still offered them.
+    assert_eq!(waiting(&db, "op_").await.len(), 2);
+
+    // The same when only the commit finds the page.
+    let scope = ReadScope::Space("test".into());
+    let ids = ["op_1".into(), "op_2".into()];
+    let claim = crate::steep_new::claim_new_on(&db, &scope, &ids, None, None)
+        .await
+        .unwrap();
+    super::only_a_new_page(&claim.token);
+    let result =
+        super::commit_new(&db, &claim.token, "Sourdough timing", BODY, "steep", None).await;
+    assert!(
+        matches!(result, Err(crate::steep::SteepError::PageExists(_))),
+        "{result:?}"
+    );
+    let page = db.get_page("op_page").await.unwrap().unwrap();
+    assert!(page.source_memory_ids.is_empty());
+    let _ = super::release_new(&claim.token);
+
+    // A model that may add to pages, set up later, takes them.
+    let able = Scripted::new("TOPIC: Sourdough timing\nITEMS: op_1, op_2", BODY);
+    let done = turn(&db, &able).await.expect("they are offered again");
+    assert!(
+        matches!(done.outcome, NewPageOutcome::Attached { .. }),
+        "{done:?}"
+    );
+}
+
+/// While only decisions are added to a page that exists, plain facts about one
+/// are asked about once, not on every turn (UX-ASK-10).
+#[tokio::test]
+async fn ux_hand_15_facts_a_page_may_not_take_are_asked_about_once() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    row(&db, "st_1", BREAD_1, "claude-code", now).await;
+    row(&db, "st_2", BREAD_2, "claude-code", now).await;
+    let at = chrono::Utc::now().to_rfc3339();
+    let (title, space) = ("Sourdough timing", Some("test"));
+    db.insert_page("st_page", title, None, "Original", None, space, &[], &at)
+        .await
+        .unwrap();
+    let model = Scripted::new("TOPIC: Sourdough timing\nITEMS: st_1, st_2", BODY);
+    let done = turn(&db, &model).await.expect("material waits");
+    assert_eq!(done.outcome, NewPageOutcome::Failed);
+    assert!(turn(&db, &model).await.is_none(), "not asked again");
+    let page = db.get_page("st_page").await.unwrap().unwrap();
+    assert!(page.source_memory_ids.is_empty());
+    assert_eq!(page.stale_reason, None);
+    assert_eq!(waiting(&db, "st_").await.len(), 2, "an AI tool sees them");
+    crate::page_waits::open_all(&db).await;
+    let done = turn(&db, &model).await.expect("offered again");
+    assert!(matches!(done.outcome, NewPageOutcome::Attached { .. }));
 }
 
 #[tokio::test]

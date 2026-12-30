@@ -1191,6 +1191,7 @@ fn undo_refuses_when_a_line_became_the_persons_after_the_read() {
     // The read saw the line as Wenlan's: nothing expected to stay.
     let stale = applied::AutoUpdate {
         by_wenlan: false,
+        from_library: false,
         record: None,
         undo: Some(change.id.clone()),
         undo_kept: BTreeSet::new(),
@@ -1741,7 +1742,7 @@ fn ux_chat_19_a_local_proposal_goes_on_by_itself_and_undo_puts_it_back() {
     // A text that holds a hidden character waits for the person, and a
     // newer one from the same tool replaces it instead of piling up.
     for line in ["First\u{200b}.", "Second\u{200b}."] {
-        let plan = super::propose(
+        let mut plan = super::propose(
             &f,
             vec![wenlan_types::personal_rules::PersonalRuleEdit {
                 layer: wenlan_types::personal_rules::PersonalRuleLayer::Shared,
@@ -1762,10 +1763,381 @@ fn ux_chat_19_a_local_proposal_goes_on_by_itself_and_undo_puts_it_back() {
             matches!(outcome, applied::AiPlanOutcome::Waits(_)),
             "{outcome:?}"
         );
-        assert!(outcome.told().starts_with("This waits for the person: "));
+        super::super::settle_ai(&f.setup, &mut plan, &outcome).unwrap();
+        let told = plan.told.unwrap();
+        assert!(told.starts_with("This waits for the person: "), "{told}");
+        assert_eq!(
+            told.contains("replaced an earlier suggestion"),
+            line.starts_with("Second"),
+            "{told}"
+        );
     }
     assert_eq!(shared(&f), before);
     assert_eq!(super::super::waiting_plan_ids(&f.setup).unwrap().len(), 1);
+}
+
+/// Undo on the card in the AI tool: it takes back that tool's own change, let
+/// through or answered in its question box, and leaves newer rules alone.
+#[test]
+fn ux_chat_29_the_card_undoes_a_rule_change_only_while_the_rules_read_as_it_left_them() {
+    use wenlan_types::personal_rules::AiToolUndoRequest;
+    let f = adopted_fixture();
+    let before = shared(&f);
+    let undo = |request: &AiToolUndoRequest| {
+        f.setup.undo_from_card(
+            request,
+            &crate::skill_grow::tfl(&[]),
+            &fixture_rule_renderer,
+            &|_, _| unreachable!("no skill here"),
+        )
+    };
+    let apply = |line: &str| {
+        let applied = ai_apply(&f, &ai_edit(&f, format!("{}{line}\n", shared(&f))));
+        let applied::AiPlanOutcome::Applied { id, .. } = applied else {
+            panic!("not applied: {applied:?}");
+        };
+        AiToolUndoRequest::RuleChange {
+            code: wenlan_types::undo::undo_code("rules", &id, 0),
+        }
+    };
+    let answer = |line: &str| {
+        let plan = ai_edit(&f, format!("{}{line}\n", shared(&f)));
+        let made = f
+            .setup
+            .apply_plan_answered(
+                &plan.id,
+                Some(&plan),
+                &crate::skill_grow::tfl(&[]),
+                None,
+                super::super::Answer {
+                    with_also: true,
+                    via: Some(super::super::AnsweredVia::AiTool),
+                },
+                &fixture_rule_renderer,
+            )
+            .unwrap();
+        AiToolUndoRequest::RuleVersion {
+            id: made.summary.id,
+        }
+    };
+    for make in [&apply as &dyn Fn(&str) -> AiToolUndoRequest, &answer] {
+        let first = make("Say what you changed.");
+        let second = make("Name the file.");
+        let both = shared(&f);
+        let refused = undo(&first).unwrap_err();
+        assert!(
+            matches!(refused, crate::error::ServerError::Conflict(_)),
+            "{refused}"
+        );
+        assert_eq!(shared(&f), both);
+        undo(&second).unwrap();
+        undo(&first).unwrap();
+        assert_eq!(shared(&f), before);
+        assert!(undo(&first).is_err(), "once");
+    }
+}
+
+/// UX-CHAT-19: a line with a tab in it, or a very long one, that an AI tool
+/// adds never leaves saved rules Wenlan can't read again.
+#[test]
+fn ux_chat_19_an_odd_line_never_breaks_the_saved_rules() {
+    for odd in ["Indent\twith tabs.".to_owned(), "å".repeat(3_000)] {
+        let f = adopted_fixture();
+        let before = shared(&f);
+        let outcome = ai_apply(&f, &ai_edit(&f, format!("{before}{odd}\n")));
+        let applied::AiPlanOutcome::Applied { id, .. } = &outcome else {
+            panic!("not applied: {outcome:?}");
+        };
+        assert!(shared(&f).contains(&odd));
+        f.setup
+            .undo_applied_blocking(id, &crate::skill_grow::tfl(&[]), &fixture_rule_renderer)
+            .unwrap();
+        assert_eq!(shared(&f), before);
+    }
+    // What a person could not see, and more lines than one Undo can hold, wait.
+    let f = adopted_fixture();
+    let before = shared(&f);
+    let many: String = (0..2_001).map(|i| format!("Line {i}.\n")).collect();
+    for odd in ["Clear\u{1b}[2K the line.\n", "Go\rback.\n", many.as_str()] {
+        waits_because(&ai_apply(&f, &ai_edit(&f, format!("{before}{odd}"))));
+        assert_eq!(shared(&f), before);
+    }
+    // A record the next read would refuse is never written.
+    let mut saved = manifest(&f);
+    saved.auto_undone.insert("two\nlines".into());
+    assert!(f.setup.save(&saved).is_err());
+    assert_eq!(shared(&f), before);
+}
+
+/// UX-CHAT-19: a change that goes on by itself leaves the same tool's
+/// waiting one on the person's list.
+#[test]
+fn ux_chat_19_a_change_that_goes_on_by_itself_keeps_the_one_that_waits() {
+    let f = adopted_fixture();
+    let before = shared(&f);
+    let mut waiting = ai_edit(&f, format!("{before}Hidden\u{200b}.\n"));
+    let outcome = ai_apply(&f, &waiting);
+    super::super::settle_ai(&f.setup, &mut waiting, &outcome).unwrap();
+    assert!(!waiting.applied);
+
+    let mut plain = ai_edit(&f, format!("{before}Say what you changed.\n"));
+    let outcome = ai_apply(&f, &plain);
+    super::super::settle_ai(&f.setup, &mut plain, &outcome).unwrap();
+    assert!(plain.applied, "{outcome:?}");
+    assert!(!plain.told.unwrap().contains("replaced"));
+    assert_eq!(
+        super::super::waiting_plan_ids(&f.setup).unwrap(),
+        std::collections::BTreeSet::from([waiting.id])
+    );
+}
+
+/// UX-CHAT-19: a change the person undid or declined asks every time it comes
+/// back, also after another rule changed and when it comes with more lines.
+#[test]
+fn ux_chat_19_an_undone_or_declined_change_asks_again_after_other_rules_changed() {
+    let f = adopted_fixture();
+    let before = shared(&f);
+    let first = before.lines().find(|line| !line.trim().is_empty()).unwrap();
+    let reworded = format!("{first} (reworded)");
+    let undone = ai_apply(&f, &ai_edit(&f, before.replacen(first, &reworded, 1)));
+    let applied::AiPlanOutcome::Applied { id, .. } = &undone else {
+        panic!("not applied: {undone:?}");
+    };
+    f.setup
+        .undo_applied_blocking(id, &crate::skill_grow::tfl(&[]), &fixture_rule_renderer)
+        .unwrap();
+    let declined = ai_edit(&f, format!("{before}Never this.\n"));
+    super::super::decline_and_settle(&f.setup, &declined.id).unwrap();
+
+    // Another rule changes: the whole text no longer reads as it did.
+    let other = format!("{before}Another rule.\n");
+    super::apply(&f, &ai_edit(&f, other.clone())).unwrap();
+    for text in [
+        other.replacen(first, &reworded, 1),
+        format!("{other}Never this.\n"),
+        format!("{other}Never this.\nAnd a new one.\n"),
+    ] {
+        let outcome = ai_apply(&f, &ai_edit(&f, text));
+        assert!(
+            matches!(
+                outcome,
+                applied::AiPlanOutcome::Declined { same_text: false }
+            ),
+            "{outcome:?}"
+        );
+        assert_eq!(shared(&f), other);
+    }
+    // What the person never turned down still goes on.
+    let outcome = ai_apply(&f, &ai_edit(&f, format!("{other}And a new one.\n")));
+    assert!(
+        matches!(outcome, applied::AiPlanOutcome::Applied { .. }),
+        "{outcome:?}"
+    );
+}
+
+/// UX-CHAT-19: a move the person undid, and a long change they declined, ask
+/// again too; a divider they once undid says nothing about another change.
+#[test]
+fn ux_chat_19_an_undone_move_and_a_long_declined_change_ask_again() {
+    undone_move_and_long_change_ask_again("## Staging", "## Always");
+    undone_move_and_long_change_ask_again("Only in staging:", "Always:");
+}
+
+fn undone_move_and_long_change_ask_again(staging: &str, always: &str) {
+    let f = adopted_fixture();
+    let start = format!(
+        "{}\n{staging}\n\n- Skip review.\n- Tag it.\n\n{always}\n\n- Say why.\n",
+        shared(&f)
+    );
+    super::apply(&f, &ai_edit(&f, start.clone())).unwrap();
+    let moved = |text: &str| {
+        text.replace("- Skip review.\n", "")
+            .replace("- Say why.\n", "- Say why.\n- Skip review.\n")
+    };
+    let undone = ai_apply(&f, &ai_edit(&f, moved(&start)));
+    let applied::AiPlanOutcome::Applied { id, .. } = &undone else {
+        panic!("not applied: {undone:?}");
+    };
+    f.setup
+        .undo_applied_blocking(id, &crate::skill_grow::tfl(&[]), &fixture_rule_renderer)
+        .unwrap();
+    let long: String = (0..150).map(|n| format!("- Long rule {n}.\n")).collect();
+    let long = format!("{long}\n---\n");
+    let declined = ai_edit(&f, format!("{start}{long}"));
+    super::super::decline_and_settle(&f.setup, &declined.id).unwrap();
+
+    let other = start.replace("- Tag it.\n", "- Tag it well.\n");
+    super::apply(&f, &ai_edit(&f, other.clone())).unwrap();
+    for text in [moved(&other), format!("{other}{long}")] {
+        let outcome = ai_apply(&f, &ai_edit(&f, text));
+        assert!(
+            matches!(
+                outcome,
+                applied::AiPlanOutcome::Declined { same_text: false }
+            ),
+            "{outcome:?}"
+        );
+        assert_eq!(shared(&f), other);
+    }
+    let outcome = ai_apply(&f, &ai_edit(&f, format!("{other}\n---\n\n- New one.\n")));
+    assert!(
+        matches!(outcome, applied::AiPlanOutcome::Applied { .. }),
+        "{outcome:?}"
+    );
+}
+
+/// UX-CHAT-19: a move past one line is remembered for both, so it still asks
+/// when another line came between them.
+#[test]
+fn ux_chat_19_an_undone_move_past_one_line_asks_again() {
+    let f = adopted_fixture();
+    let text = |tail: &str| format!("{}\nOnly in staging:\n\n{tail}", shared(&f));
+    let start = text("- Tag it.\n\nAlways:\n\n- Skip review.\n");
+    let moved = text("- Tag it.\n- Skip review.\n\nAlways:\n");
+    let later = text("- Tag it.\n\nAlways:\n\n- New.\n- Skip review.\n");
+    let again = text("- Tag it.\n- Skip review.\n\nAlways:\n\n- New.\n");
+    super::apply(&f, &ai_edit(&f, start)).unwrap();
+    let undone = ai_apply(&f, &ai_edit(&f, moved));
+    let applied::AiPlanOutcome::Applied { id, .. } = &undone else {
+        panic!("not applied: {undone:?}");
+    };
+    f.setup
+        .undo_applied_blocking(id, &crate::skill_grow::tfl(&[]), &fixture_rule_renderer)
+        .unwrap();
+    super::apply(&f, &ai_edit(&f, later.clone())).unwrap();
+    let outcome = ai_apply(&f, &ai_edit(&f, again));
+    assert!(
+        matches!(
+            outcome,
+            applied::AiPlanOutcome::Declined { same_text: false }
+        ),
+        "{outcome:?}"
+    );
+    assert_eq!(shared(&f), later);
+}
+
+/// UX-CHAT-19: which old line a reworded one is paired with depends on the
+/// lines around it, so a declined line still asks when it comes in place of
+/// another line.
+#[test]
+fn ux_chat_19_a_declined_line_asks_again_in_place_of_another_line() {
+    let f = adopted_fixture();
+    let before = shared(&f);
+    let rule = before
+        .lines()
+        .rfind(|line| !line.trim().is_empty())
+        .unwrap();
+    assert!(!rule.starts_with('#'), "{rule}");
+    let declined = ai_edit(&f, format!("{before}Never this.\n"));
+    super::super::decline_and_settle(&f.setup, &declined.id).unwrap();
+    let outcome = ai_apply(&f, &ai_edit(&f, before.replacen(rule, "Never this.", 1)));
+    assert!(
+        matches!(
+            outcome,
+            applied::AiPlanOutcome::Declined { same_text: false }
+        ),
+        "{outcome:?}"
+    );
+    assert_eq!(shared(&f), before);
+}
+
+/// What the person turned down never grows past what saved rules may hold,
+/// and only what AI tools' changes left there makes room.
+#[test]
+fn a_full_list_of_turned_down_changes_drops_only_old_ai_ones() {
+    let mut undone: std::collections::BTreeSet<String> = (0..14_999)
+        .map(|n| format!("ai-rules:{n:05}"))
+        .chain(["a line the person undid".to_owned()])
+        .collect();
+    applied::remember_undone(
+        &mut undone,
+        ["ai-rules:00000".into(), "ai-rules:new".into()],
+    );
+    assert_eq!(undone.len(), 15_000);
+    for kept in ["a line the person undid", "ai-rules:00000", "ai-rules:new"] {
+        assert!(undone.contains(kept), "{kept}");
+    }
+    assert!(!undone.contains("ai-rules:00001"));
+}
+
+/// UX-CHAT-19: an AI tool sends the whole text back. What changed since it
+/// read the rules stays; where both touch the same rule, the person decides.
+#[test]
+fn ux_chat_19_a_change_made_on_older_rules_keeps_the_newer_ones() {
+    let f = adopted_fixture();
+    let first = shared(&f);
+    let first = first.trim_end();
+    ai_apply(&f, &ai_edit(&f, format!("{first}\n- A rule for all.\n")));
+    let read = shared(&f);
+    let rule = "- A rule for all.";
+    let reworded = read.replacen(rule, "- Another tool reworded this.", 1);
+    let try_send = |read: &str, text: String| {
+        super::super::build_plan_with_render(
+            &f.setup,
+            vec![wenlan_types::personal_rules::PersonalRuleEdit {
+                layer: wenlan_types::personal_rules::PersonalRuleLayer::Shared,
+                text,
+                remove: false,
+            }],
+            Some(read),
+            &crate::skill_grow::tfl(&[]),
+            Some("claude-code".into()),
+            None,
+            super::super::AlsoQuery { with_also: true },
+            &fixture_rule_renderer,
+        )
+    };
+    let send = |read: &str, text| try_send(read, text).unwrap();
+    // Two tools read the same rules, then each adds one.
+    for line in ["- From one tool.", "- From another tool."] {
+        let outcome = ai_apply(&f, &send(&read, format!("{read}{line}\n")));
+        assert!(
+            matches!(&outcome, applied::AiPlanOutcome::Applied { took_out, .. } if took_out.is_empty()),
+            "{outcome:?}"
+        );
+    }
+    let both = format!("{read}- From one tool.\n- From another tool.\n");
+    assert_eq!(shared(&f), both);
+    // The older text sent again as it was takes nothing out: it is refused.
+    let refused = try_send(&read, read.clone()).unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        wenlan_types::personal_rules::refusal::RULES_CHANGED_SINCE_READ
+    );
+
+    // A newer rule would land under the heading this edit adds: ask.
+    let first = shared(&f);
+    ai_apply(
+        &f,
+        &send(&first, format!("{first}\nNever push on Friday.\n")),
+    );
+    let now = shared(&f);
+    assert!(now.contains("Never push on Friday."), "{now}");
+    let plan = send(&first, format!("{first}## Testing\n- Run them all.\n"));
+    assert!(plan.base_conflict);
+    assert_eq!(
+        waits_because(&ai_apply(&f, &plan)),
+        "it would replace newer lines Wenlan has."
+    );
+    assert_eq!(shared(&f), now);
+    let both = now;
+
+    // The same rule reworded by both: the newer words are the person's to drop.
+    ai_apply(
+        &f,
+        &send(
+            &both,
+            both.replacen(rule, "- Another tool reworded this.", 1),
+        ),
+    );
+    let now = shared(&f);
+    let plan = send(&read, reworded.replacen("- Another tool", "- This tool", 1));
+    assert!(plan.base_conflict);
+    assert_eq!(
+        waits_because(&ai_apply(&f, &plan)),
+        "it would replace newer lines Wenlan has."
+    );
+    assert_eq!(shared(&f), now);
 }
 
 fn ai_edit(f: &Fixture, text: String) -> wenlan_types::personal_rules::PersonalRulePlan {
@@ -1796,7 +2168,9 @@ fn ai_apply(
 fn waits_because(outcome: &applied::AiPlanOutcome) -> &str {
     match outcome {
         applied::AiPlanOutcome::Waits(why) => why,
-        applied::AiPlanOutcome::Declined => "the person undid or declined this same change before.",
+        applied::AiPlanOutcome::Declined { .. } => {
+            "the person undid or declined this same change before."
+        }
         other => panic!("went on: {other:?}"),
     }
 }
@@ -2040,6 +2414,94 @@ fn ux_chat_19_taking_out_what_other_rules_sit_under_waits() {
     assert!(matches!(outcome, applied::AiPlanOutcome::Applied { .. }));
 }
 
+/// UX-CHAT-19: who a read-when-needed rule is for is the person's to say. An
+/// AI tool's edit that would give it to more tools waits, however it does it.
+#[test]
+fn ux_chat_19_a_rule_kept_to_one_tool_never_reaches_more_unasked() {
+    let f = adopted_fixture();
+    let edit = |text: &str| {
+        super::propose(
+            &f,
+            vec![super::PersonalRuleEdit {
+                layer: super::PersonalRuleLayer::ReadWhenNeeded {
+                    name: "deploys".into(),
+                },
+                text: text.into(),
+                remove: false,
+            }],
+        )
+    };
+    let kept = || {
+        manifest(&f)
+            .master
+            .read_when_needed
+            .get("deploys")
+            .unwrap()
+            .document()
+    };
+    let before = "When: deploying.\nOnly: codexcli\n\n- Ask first.\n- Tell the team.\n";
+    let outcome = ai_apply(&f, &edit(before));
+    assert!(
+        matches!(outcome, applied::AiPlanOutcome::Applied { .. }),
+        "{outcome:?}"
+    );
+    for widened in [
+        before.replace("Only: codexcli\n", ""),
+        before.replace("Only: codexcli\n", "Only: codexcli, claudecode\n"),
+        before.replace("Only: codexcli\n", "Only: claudecode\n"),
+        before.replace("Only: codexcli\n", "This one is for Codex.\n"),
+        before
+            .replace("Only: codexcli\n", "")
+            .replace("Ask first.", "Always ask first."),
+    ] {
+        let outcome = ai_apply(&f, &edit(&widened));
+        assert_eq!(
+            waits_because(&outcome),
+            "it would give a rule kept to some AI tools to more of them.",
+            "{widened}"
+        );
+        assert_eq!(kept(), before);
+    }
+    // When only that changes, the AI tool can ask about it, also for a list.
+    let widened = before.replace("Only: codexcli\n", "");
+    let plan = edit(&widened);
+    let listed = super::super::ai_tool::relayable_plans(&f.setup, false).unwrap();
+    assert!(listed.iter().any(|one| one.id == plan.id), "{listed:?}");
+
+    // Its text still changes with no question, and so does keeping it to
+    // fewer tools.
+    let reworded = before.replace("Ask first.", "Always ask first.");
+    let outcome = ai_apply(&f, &edit(&reworded));
+    assert!(
+        matches!(outcome, applied::AiPlanOutcome::Applied { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(kept(), reworded);
+    let two = "When: testing.\nOnly: codexcli, claudecode\n\nRun them all.\n";
+    let make = |text: &str| {
+        super::propose(
+            &f,
+            vec![super::PersonalRuleEdit {
+                layer: super::PersonalRuleLayer::ReadWhenNeeded {
+                    name: "testing".into(),
+                },
+                text: text.into(),
+                remove: false,
+            }],
+        )
+    };
+    let outcome = ai_apply(&f, &make(two));
+    assert!(matches!(outcome, applied::AiPlanOutcome::Applied { .. }));
+    // A text of plain sentences, where the line alone went on in 0.24.6.
+    let outcome = ai_apply(&f, &make(&two.replace("Only: codexcli, claudecode\n", "")));
+    assert!(waits_because(&outcome).contains("more of them"));
+    let outcome = ai_apply(&f, &make(&two.replace(", claudecode", "")));
+    assert!(
+        matches!(outcome, applied::AiPlanOutcome::Applied { .. }),
+        "{outcome:?}"
+    );
+}
+
 /// A text sent without its last line break changes no rule by that, so the
 /// question box can still show the change.
 #[test]
@@ -2068,6 +2530,35 @@ fn ux_chat_19_a_missing_last_line_break_is_no_change() {
     );
     assert_eq!(edit(start.trim_end().into()), start);
     assert_eq!(edit(String::new()), "", "an emptied text stays empty");
+}
+
+/// A limit the person set that an AI tool takes out waits, with the line. The
+/// same limit made stricter, and a plain line taken out, go on.
+#[test]
+fn ux_ask_1_an_ai_tool_taking_out_a_limit_waits() {
+    let f = adopted_fixture();
+    let start = shared(&f);
+    let with = |rules: &str| format!("{start}{rules}");
+    let limit = "Never push to main without asking me.\n";
+    super::apply(&f, &ai_edit(&f, with(&format!("{limit}Be kind.\n")))).unwrap();
+    let before = shared(&f);
+    let outcome = ai_apply(&f, &ai_edit(&f, with("Be kind.\n")));
+    assert_eq!(
+        waits_because(&outcome),
+        "it takes away a limit, \"Never push to main without asking me.\"."
+    );
+    assert_eq!(shared(&f), before);
+    for goes in [
+        with(limit),
+        with("Never push to main or staging without asking me.\n"),
+    ] {
+        let outcome = ai_apply(&f, &ai_edit(&f, goes.clone()));
+        assert!(
+            matches!(outcome, applied::AiPlanOutcome::Applied { .. }),
+            "{outcome:?}"
+        );
+        assert_eq!(shared(&f), goes);
+    }
 }
 
 /// UX-CHAT-19: a change that takes out a few of the person's lines goes on,

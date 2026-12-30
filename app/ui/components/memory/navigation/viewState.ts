@@ -31,9 +31,11 @@ export type View =
   | { readonly kind: "skill-tile"; readonly name: string }
   /** A Rules tile that is not a page, opened as a tab (UX-SKILL-19). `title` is what the tab says. */
   | { readonly kind: "rule-tile"; readonly key: string; readonly title: string }
+  /** The person's page about themself (UX-YOU-4), opened as a tab. */
+  | { readonly kind: "about-you"; readonly title: string }
   /** The list page of one section (Docs when none is named); with a folder
    *  scope, that folder inside Docs. */
-  | { readonly kind: "pages"; readonly section?: PageSection; readonly directoryTab?: "plugins" | "connectors"; readonly inventoryScope?: WikiInventoryScope; readonly gone?: true }
+  | { readonly kind: "pages"; readonly section?: PageSection; readonly directoryTab?: "plugins" | "connectors"; readonly inventoryScope?: WikiInventoryScope; readonly gone?: true; /** Rules: the waiting change a link opens, until it has. */ readonly openChange?: string }
   | { readonly kind: "settings"; readonly section?: SettingsSection; readonly gone?: true }
   /** Skills › Find skills: find and install other people's skills (skills.sh). */
   | { readonly kind: "skills" }
@@ -45,6 +47,11 @@ export type View =
 
 /** `pages` is the Docs section; Skills and Rules are its two siblings. */
 export type GlobalNavigation = "home" | "memories" | "pages" | "skills" | "rules" | "entities" | "spaces" | "graph" | "sources";
+
+/** The screen as one comes back to it: a link opens its waiting change once. */
+export function withoutOpenChange(view: View): View {
+  return view.kind === "pages" && view.openChange ? { ...view, openChange: undefined } : view;
+}
 
 export function navigationForSection(section: PageSection | undefined): GlobalNavigation {
   return section === "skills" ? "skills" : section === "rules" ? "rules" : "pages";
@@ -69,6 +76,7 @@ export function activeNavigationForView(view: View): GlobalNavigation | null {
     case "distill-review":
     case "page":
     case "page-draft":
+    case "about-you":
       return "pages";
     case "pages":
       return navigationForSection(view.section);

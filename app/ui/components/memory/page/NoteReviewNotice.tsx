@@ -108,7 +108,19 @@ export interface NoteReviewNoticeProps {
  * normal state of such a note, not a problem to flag.
  */
 export function isBlockingRefreshReason(reason: string | null | undefined): boolean {
-  return Boolean(reason) && reason !== "has_basis";
+  return Boolean(reason) && reason !== "has_basis" && !waitsForAiTool(reason);
+}
+
+/** The page waits for the person's AI tool: nothing failed. The second is a
+ *  page Wenlan may also finish by itself later; the AI tool is the sure way. */
+export function waitsForAiTool(reason: string | null | undefined): boolean {
+  return reason === "waits_for_ai_tool" || reason === "some sentences are not checked yet";
+}
+
+/** Most waiting pages are ones Wenlan leaves as they are, so an AI tool may not
+ *  update them either: only say that they may be out of date (UX-ASK-10). */
+export function waitingMessage(reason: string | null | undefined): "waitsForAiTool" | "mayBeOutOfDate" {
+  return reason === "waits_for_ai_tool" ? "waitsForAiTool" : "mayBeOutOfDate";
 }
 
 export function NoteReviewNotice({ page, onReview, onShowSources, disabled = false, basis, codeBasis }: NoteReviewNoticeProps) {
@@ -154,6 +166,8 @@ export function NoteReviewNotice({ page, onReview, onShowSources, disabled = fal
       ? "sourceSelectionChanged"
     : refreshBlocked
       ? "updateBlocked"
+      : (page.stale_reason === "source_removed" || waitsForAiTool(page.refresh_blocked_reason) && page.stale_reason) && !pageRevisionPending
+        ? waitingMessage(page.refresh_blocked_reason)
       : page.stale_reason === "source_updated" && !pageRevisionPending
         ? "sourceUpdated"
         : null;

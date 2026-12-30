@@ -6,6 +6,9 @@ use wenlan_types::ai_memory_import::AiMemoryAnswer;
 const BODY: &str = "The launch is in March.\n\nPages are Markdown files.  They sync  oddly.\n";
 const NOW: &str = "The launch is in April.\n\nPages are Markdown files.  They sync  oddly.\n";
 
+/// The desk and the settings are one per process.
+static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 struct DataDirGuard(Option<std::ffi::OsString>);
 
 impl DataDirGuard {
@@ -75,10 +78,7 @@ fn switch(change: impl FnOnce(&mut wenlan_core::config::Config)) {
 /// says how to take it back, and asks nobody once it is turned off.
 #[tokio::test]
 async fn ux_hand_9_a_conversation_corrects_only_what_a_decision_contradicts() {
-    let _lock = crate::TEST_DATA_DIR_LOCK
-        .get_or_init(|| tokio::sync::Mutex::new(()))
-        .lock()
-        .await;
+    let _one = ONE_AT_A_TIME.lock().await;
     let dir = tempfile::tempdir().unwrap();
     let _data = DataDirGuard::new(dir.path());
     switch(|config| config.background_ai_enabled = Some(false));
@@ -110,7 +110,10 @@ async fn ux_hand_9_a_conversation_corrects_only_what_a_decision_contradicts() {
         handle_next(
             axum::extract::State(state.clone()),
             headers(tool),
-            axum::Json(AiMemorySessionRequest { answer }),
+            axum::Json(SentenceCheckRequest {
+                answer,
+                decision: None,
+            }),
         )
     };
 
@@ -152,7 +155,7 @@ async fn ux_hand_9_a_conversation_corrects_only_what_a_decision_contradicts() {
     let done = call(
         "codex",
         Some(answer(
-            r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "March", "now": "April", "text": "The launch is in April."}]}"#,
+            r#"{"contradicted": [{"sentence": 0, "point": 0, "now": "April", "changes": [{"was": "March", "becomes": "April"}]}]}"#,
         )),
     )
     .await
@@ -197,7 +200,7 @@ async fn ux_hand_9_a_conversation_corrects_only_what_a_decision_contradicts() {
     let may = |question: wenlan_types::ai_memory_import::AiMemoryQuestion| {
         AiMemoryAnswer {
         id: question.id,
-        text: r#"{"contradicted": [{"sentence": 0, "point": 0, "was": "April", "now": "May", "text": "The launch is in May."}]}"#
+        text: r#"{"contradicted": [{"sentence": 0, "point": 0, "now": "May", "changes": [{"was": "April", "becomes": "May"}]}]}"#
             .into(),
     }
     };
@@ -280,6 +283,94 @@ async fn ux_hand_9_a_conversation_corrects_only_what_a_decision_contradicts() {
     }
 }
 
+/// The conversation that saves the changed decision gets its page with the
+/// save, before anything else that waits, and nothing while it is off.
+#[tokio::test]
+async fn ux_hand_17_a_saved_change_brings_its_page_to_the_same_chat() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let _data = DataDirGuard::new(dir.path());
+    switch(|config| config.background_ai_enabled = Some(false));
+    let db = MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
+        .await
+        .unwrap();
+    db.create_space("wenlan", None, false).await.unwrap();
+    save(&db, "old", "The launch is in March.", None).await;
+    let page_id = write(&db, "Launch plan", BODY, "old").await;
+    let party = write(&db, "Launch party", BODY, "old").await;
+    let state: SharedState = Arc::new(tokio::sync::RwLock::new(crate::state::ServerState {
+        db: Some(Arc::new(db)),
+        ..Default::default()
+    }));
+    let db = state.read().await.db.clone().unwrap();
+    let as_chat = |session: &str, answer: Option<AiMemoryAnswer>, decision: Option<&str>| {
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert("x-agent-name", "codex".parse().unwrap());
+        headers.insert(wenlan_types::SESSION_HEADER, session.parse().unwrap());
+        handle_next(
+            axum::extract::State(state.clone()),
+            headers,
+            axum::Json(SentenceCheckRequest {
+                answer,
+                decision: decision.map(Into::into),
+            }),
+        )
+    };
+    let call = |answer, decision| as_chat("codex:one", answer, decision);
+    save(&db, "new", "The launch is in April.", Some("old")).await;
+    let off = call(None, Some("new")).await.unwrap().0;
+    assert_eq!((off.state, off.question), (AiMemorySessionState::Off, None));
+
+    switch(|config| config.decision_fixes_pages_in_chat = Some(true));
+    // One that replaced nothing asks nothing.
+    let none = call(None, Some("old")).await.unwrap().0;
+    assert_eq!(none.state, AiMemorySessionState::Done);
+    let first = call(None, Some("new")).await.unwrap().0;
+    // It may answer the person now, so it is told what is not checked yet.
+    assert!(first.waits.iter().any(|page| page.page_id == page_id));
+    let question = first.question.unwrap();
+    assert!(question.text.contains("S0: The launch is in March."));
+    // Another chat is not given this one's question; its pages are put first.
+    save(&db, "size", "The launch has a month.", None).await;
+    let budget = write(&db, "Budget", "The launch has a month.\n", "size").await;
+    save(&db, "longer", "The launch has two months.", Some("size")).await;
+    let other = as_chat("codex:two", None, Some("longer")).await.unwrap().0;
+    assert_eq!(
+        (other.state, &other.question),
+        (AiMemorySessionState::Unfinished, &None)
+    );
+    assert!(
+        other
+            .waits
+            .iter()
+            .any(|page| page.page_id == budget && !page.tried),
+        "{other:?}"
+    );
+    // Nor told which pages this one's change left, when it only asks to check.
+    let other = as_chat("codex:two", None, None).await.unwrap().0;
+    assert!(other.waits.is_empty(), "{other:?}");
+    let answer = AiMemoryAnswer {
+        id: question.id,
+        text: r#"{"contradicted": [{"sentence": 0, "point": 0, "now": "April", "changes": [{"was": "March", "becomes": "April"}]}]}"#.into(),
+    };
+    // One page is done and the next is asked: the other one still waits.
+    let next = call(Some(answer.clone()), None).await.unwrap().0;
+    assert_eq!(next.state, AiMemorySessionState::Question);
+    assert_eq!((next.checked.len(), next.waits.len()), (1, 1));
+    assert_ne!(next.checked[0].page_id, next.waits[0].page_id);
+    let answer = AiMemoryAnswer {
+        id: next.question.unwrap().id,
+        ..answer
+    };
+    let done = call(Some(answer), None).await.unwrap().0;
+    assert_eq!(done.state, AiMemorySessionState::Done);
+    assert_eq!((done.checked.len(), done.waits.len()), (2, 0));
+    for id in [&page_id, &party] {
+        let page = db.get_page(id).await.unwrap().unwrap();
+        assert_eq!((page.content.as_str(), page.stale_reason), (NOW, None));
+    }
+}
+
 #[test]
 fn ux_hand_9_a_page_changed_twice_has_one_way_back() {
     let page = |before: i64| CheckedPage {
@@ -287,8 +378,10 @@ fn ux_hand_9_a_page_changed_twice_has_one_way_back() {
         title: "Launch plan".into(),
         changed: 1,
         suggested: 0,
+        left: 0,
         before,
         version: before + 1,
+        own: Vec::new(),
     };
     let mut checked = Checked {
         pages: Vec::new(),
