@@ -1720,6 +1720,34 @@ pub(super) async fn library_pair(folder: &Path) -> (Member, Member) {
     (a, b)
 }
 
+/// The line goes when the page with the picture is archived.
+#[tokio::test]
+async fn ux_sign_14_a_picture_only_an_archived_page_shows_is_not_named() {
+    let folder = tempfile::tempdir().unwrap();
+    let one = Member::new("Lucian").await;
+    let here = one.pages().join(crate::attachments::ATTACHMENTS_DIR);
+    std::fs::create_dir_all(&here).unwrap();
+    // Without the hash Wenlan puts in a name it does not travel.
+    std::fs::write(here.join("boat.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+    let text = "![boat](_attachments/boat.png)";
+    let id = one
+        .write("Trip", text, WriteSpaceTarget::Uncategorized)
+        .await;
+    let named = || {
+        let run = space_run(&one.settings(), LIBRARY_KEY);
+        let said = run.not_synced.lock().unwrap();
+        said["pictures"]
+            .iter()
+            .map(|one| one.name.clone())
+            .collect::<Vec<_>>()
+    };
+    one.lib_sync(folder.path(), None).await.unwrap();
+    assert_eq!(named(), ["boat.png"]);
+    one.archive(&id).await;
+    one.lib_sync(folder.path(), None).await.unwrap();
+    assert_eq!(named(), [""; 0]);
+}
+
 pub(super) async fn lib_settle(a: &Member, b: &Member, folder: &Path) {
     let me = a.library_member_id();
     for _ in 0..5 {

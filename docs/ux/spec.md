@@ -7446,6 +7446,13 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   the same name both stay until one of them is changed, and a skill taken out on
   one computer stays on the others and comes back only when it changes there.
   原文：「Yes, but I mean, pages/skills/rules, if they sync the gdrive, how is it different than wenlan's account」（2026-12-27 16:44Z）；「We'll still need to handle the integration of accounts and metadata and logic beyond pages/memories/and all the data」（2026-12-27 16:59Z）
+- **UX-SIGN-14** `shipped` What does not come along with the library is said once,
+  in one line under the library in Settings and in `wenlan github`: which
+  picture, rules or skill, and why, such as over 20 MB or may hold a
+  key. The same for rules and skills from another computer that could not be
+  saved here yet. It asks nothing, and goes away when it no longer holds. A
+  skill meant for only some tools, or installed from an author, is not listed.
+  原文：（尚無本人原話；2026-12-28 夜間由協調者提出「Nothing stays behind silently」，待本人看過）
 - **UX-SIGN-16** `shipped` The person's own order of the sidebar (UX-FIND-4)
   comes along with the library, once people can sign in (UX-SIGN-17): Spaces,
   folders, what is under More, and the folders inside a folder. The newest move wins, whole, whichever computer
