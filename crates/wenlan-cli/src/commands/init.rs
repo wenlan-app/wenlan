@@ -9,7 +9,7 @@
 use anyhow::{bail, Result};
 use std::collections::HashSet;
 use std::io::{IsTerminal, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use wenlan_core::repo_wiki::{self, PublishTarget};
 use wenlan_types::folder_space::{self, FolderSpaceHint};
 use wenlan_types::repo_wiki::{
@@ -95,14 +95,50 @@ fn installed_tools(on_path: impl Fn(&str) -> bool, home: Option<&Path>) -> Vec<T
 fn has_plugin(tool: Tool, home: Option<&Path>, codex_home: Option<&Path>) -> bool {
     let read = |path: std::path::PathBuf| std::fs::read_to_string(path).unwrap_or_default();
     match tool.client {
-        McpClient::ClaudeCode => home.is_some_and(|home| {
-            claude_plugin_enabled(&read(home.join(".claude").join("settings.json")))
-        }),
+        McpClient::ClaudeCode => claude_config_dir()
+            .or_else(|| home.map(|home| home.join(".claude")))
+            .is_some_and(|dir| claude_plugin_enabled(&read(dir.join("settings.json")))),
         McpClient::Codex => {
             codex_home.is_some_and(|dir| codex_plugin_enabled(&read(dir.join("config.toml"))))
         }
         _ => false,
     }
+}
+
+/// The folder Claude Code keeps its settings in when the person moved it.
+fn claude_config_dir() -> Option<PathBuf> {
+    std::env::var_os("CLAUDE_CONFIG_DIR")
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Whether the tool's own settings hold a `wenlan` entry. The daemon
+/// remembers a tool for good, also after its entry was removed, so what it
+/// remembers does not show that the tool is still connected.
+fn has_entry(
+    tool: Tool,
+    home: Option<&Path>,
+    claude_dir: Option<&Path>,
+    codex_home: Option<&Path>,
+) -> bool {
+    let file = match tool.client {
+        McpClient::ClaudeCode => claude_dir.or(home).map(|dir| dir.join(".claude.json")),
+        McpClient::Codex => codex_home.map(|dir| dir.join("config.toml")),
+        McpClient::Gemini => home.map(|home| home.join(".gemini").join("settings.json")),
+        McpClient::Cursor => home.map(|home| home.join(".cursor").join("mcp.json")),
+        McpClient::ClaudeDesktop | McpClient::Vscode => None,
+    };
+    let Some(text) = file.and_then(|file| std::fs::read_to_string(file).ok()) else {
+        return false;
+    };
+    if matches!(tool.client, McpClient::Codex) {
+        return text.lines().any(|line| {
+            let table = line.split('#').next().unwrap_or("").trim();
+            table == "[mcp_servers.wenlan]" || table == "[mcp_servers.\"wenlan\"]"
+        });
+    }
+    serde_json::from_str::<serde_json::Value>(&text)
+        .is_ok_and(|value| value["mcpServers"]["wenlan"].is_object())
 }
 
 fn claude_plugin_enabled(settings_json: &str) -> bool {
@@ -210,7 +246,8 @@ impl Tools {
 }
 
 /// Find the AI tools installed here and connect them as `how` says. A tool the
-/// daemon already knows, or one that has the Wenlan plugin, is left as it is.
+/// daemon already knows and whose settings still name Wenlan, or one that has
+/// the Wenlan plugin, is left as it is.
 /// A daemon that cannot list them counts as none known.
 pub(super) async fn connect_tools(
     client: &WenlanClient,
@@ -226,6 +263,7 @@ pub(super) async fn connect_tools(
         .unwrap_or_default();
     let home = dirs::home_dir();
     let codex = codex_home(home.as_deref());
+    let claude = claude_config_dir();
     let installed = installed_tools(|binary| which::which(binary).is_ok(), home.as_deref());
     let mut tools = Tools {
         connected: Vec::new(),
@@ -233,7 +271,10 @@ pub(super) async fn connect_tools(
         waiting: Vec::new(),
     };
     for tool in installed {
-        if known.contains(tool.agent) || has_plugin(tool, home.as_deref(), codex.as_deref()) {
+        let entry = || has_entry(tool, home.as_deref(), claude.as_deref(), codex.as_deref());
+        if known.contains(tool.agent) && entry()
+            || has_plugin(tool, home.as_deref(), codex.as_deref())
+        {
             tools.connected.push(tool);
             continue;
         }
@@ -782,6 +823,43 @@ mod tests {
             "[plugins.\"wenlan@x\"]\n[plugins.\"other@x\"]\nenabled = true\n"
         ));
         assert!(!codex_plugin_enabled(""));
+    }
+
+    #[test]
+    fn ux_cli_6_a_tool_is_connected_only_while_its_settings_name_wenlan() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let codex = home.join(".codex");
+        let moved = home.join("moved");
+        let write = |file: &str, text: &str| {
+            let file = home.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        };
+        let entry = |tool, claude: Option<&Path>| has_entry(tool, Some(home), claude, Some(&codex));
+        let json = r#"{"mcpServers":{"wenlan":{"command":"wenlan-mcp"}}}"#;
+        for (tool, file, with, without) in [
+            (CLAUDE_CODE, ".claude.json", json, r#"{"mcpServers":{}}"#),
+            (GEMINI, ".gemini/settings.json", json, "{}"),
+            (CURSOR, ".cursor/mcp.json", json, "not json"),
+            (
+                CODEX,
+                ".codex/config.toml",
+                "[mcp_servers.wenlan]\ncommand = \"wenlan-mcp\"\n",
+                "[mcp_servers.other]\ncommand = \"wenlan\"\n",
+            ),
+        ] {
+            assert!(!entry(tool, None), "{file} is missing");
+            write(file, with);
+            assert!(entry(tool, None), "{file}");
+            write(file, without);
+            assert!(!entry(tool, None), "{file} without Wenlan");
+        }
+        // Claude Code reads only the folder the person moved it to.
+        write(".claude.json", json);
+        assert!(!entry(CLAUDE_CODE, Some(&moved)));
+        write("moved/.claude.json", json);
+        assert!(entry(CLAUDE_CODE, Some(&moved)));
     }
 
     #[test]
