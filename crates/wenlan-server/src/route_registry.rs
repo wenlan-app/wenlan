@@ -483,6 +483,15 @@ const NON_SENSITIVE_PATHS: &[&str] = &[
     // Whether a path the person typed is a folder (the web build has no
     // folder dialog): booleans and the full path, person only. No user data.
     "/api/fs/folder-check",
+    // The person's own GitHub sign-in, person only: its state, the GitHub name
+    // and a waiting code. Never a token, no library text.
+    "/api/github/sign-in", "/api/github/sign-in/start", "/api/github/sign-in/check", "/api/github/sign-out",
+    // The person's library in their own private repository, person only: its
+    // name, where syncing stands and why it stopped. No page text.
+    "/api/library/github", "/api/library/github/sync",
+    // The person's Wenlan account, person only: how they sign in, where the
+    // library is and their computers' names. Never the session, no page text.
+    "/api/account", "/api/account/computers/{id}",
     "/api/steep", "/api/distill", "/api/distill/{page_id}",
     "/api/ingest/text", "/api/ingest/webpage", "/api/ingest/webpage/create", "/api/ingest/memory", "/api/documents/{source}/{source_id}",
     // Fetches external public text, never reads the user's source store.
@@ -563,6 +572,8 @@ const NON_SENSITIVE_PATHS: &[&str] = &[
     // The person's yes or no to AI changes in a linked vault; locks or
     // unlocks its notes' pages and returns vault folders only.
     "/api/linked-vaults/ai-edits",
+    // Connecting one to its GitHub repository: person only, no note text.
+    "/api/linked-vaults/github", "/api/linked-vaults/github/sync",
     // Writes one note the person accepted; returns only its path.
     "/api/notes/proposals/{id}/accept",
     // Copies one named media file into the pages folder; returns its path only.
@@ -708,6 +719,8 @@ const NON_SENSITIVE_MIXED_ROUTES: &[(RegisteredMethod, &str)] = &[
     (RegisteredMethod::Put, "/api/spaces/default"),
     (RegisteredMethod::Delete, "/api/spaces/default"),
     (RegisteredMethod::Put, "/api/sidebar/order"),
+    // The person's own edit of their page; its read is the sensitive GET row.
+    (RegisteredMethod::Put, "/api/about-you"),
     (RegisteredMethod::Post, "/api/pages"),
     (RegisteredMethod::Put, "/api/pages/{id}"),
     (RegisteredMethod::Delete, "/api/pages/{id}"),

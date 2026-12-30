@@ -1,0 +1,230 @@
+// SPDX-License-Identifier: Apache-2.0
+use super::*;
+
+fn folder(state: FolderSyncState, problem: Option<FolderSyncProblem>) -> LinkedVaultEntry {
+    LinkedVaultEntry {
+        path: "/home/alex/journal".into(),
+        folder: "journal".into(),
+        ai_edits: None,
+        linked_at: None,
+        kept_pages: None,
+        kept_notes: None,
+        conflicts: None,
+        github: Some(FolderSyncStatus {
+            repository: "alex/journal".into(),
+            state,
+            problem,
+            synced_at: Some(1_000),
+            kept_both: Vec::new(),
+        }),
+    }
+}
+
+fn signed_in() -> GithubSignInStatus {
+    GithubSignInStatus {
+        state: GithubSignInState::SignedIn,
+        login: Some("alex".into()),
+        name: None,
+        picture: None,
+        code: None,
+        open: None,
+        expires_in: None,
+        check_every: None,
+        problem: None,
+    }
+}
+
+#[test]
+fn ux_sign_6_status_says_who_and_how_each_folder_stands() {
+    let standing = Standing {
+        sign_in: Some(signed_in()),
+        folders: vec![folder(FolderSyncState::Synced, None)],
+        library: None,
+        open: true,
+    };
+    assert_eq!(
+        for_a_person(&standing, 1_000 + 180),
+        "Signed in to GitHub as alex.\n\n/home/alex/journal and github.com/alex/journal\n  \
+         The same on both sides, 3 min ago.\n"
+    );
+    // An AI tool sees the folders and not who is signed in.
+    let for_a_tool = Standing {
+        sign_in: None,
+        folders: vec![folder(
+            FolderSyncState::Stopped,
+            Some(FolderSyncProblem::BothChanged {
+                files: vec!["plan.md".into()],
+            }),
+        )],
+        library: None,
+        open: true,
+    };
+    let text = for_a_person(&for_a_tool, 1_000);
+    assert!(!text.contains("Signed in"), "{text}");
+    assert!(
+        text.contains("Changed here and on GitHub: plan.md."),
+        "{text}"
+    );
+    let mut settled = folder(FolderSyncState::Synced, None);
+    if let Some(github) = &mut settled.github {
+        github.kept_both = vec!["plan (other version, 2026-12-27).md".into()];
+    }
+    let text = for_a_person(
+        &Standing {
+            sign_in: None,
+            folders: vec![settled],
+            library: None,
+            open: true,
+        },
+        1_000,
+    );
+    assert!(
+        text.contains("both versions are there: plan (other version, 2026-12-27).md"),
+        "{text}"
+    );
+    let empty = Standing {
+        sign_in: Some(signed_in()),
+        folders: vec![],
+        library: None,
+        open: true,
+    };
+    assert!(for_a_person(&empty, 0).contains("wenlan github connect <folder>"));
+    let kept = Standing {
+        library: folder(FolderSyncState::Synced, None).github,
+        ..empty
+    };
+    let text = for_a_person(&kept, 1_000);
+    assert!(
+        text.ends_with(
+            "\nYour library and github.com/alex/journal\n  The same on both sides, just now.\n"
+        ),
+        "{text}"
+    );
+}
+
+/// Names come from a repository others may write to.
+#[test]
+fn a_file_name_cannot_write_to_the_terminal() {
+    let said = why(
+        &FolderSyncProblem::BothChanged {
+            files: vec!["a\u{1b}[2Jb.md".into(); 5],
+        },
+        "alex/journal",
+    );
+    assert!(!said.contains('\u{1b}'), "{said:?}");
+    assert!(said.contains("and others"), "{said}");
+}
+
+#[test]
+fn ux_sign_6_the_question_names_both_places_and_what_is_sent() {
+    let new = question("/home/alex/journal", "alex/journal", true);
+    for part in [
+        "/home/alex/journal",
+        "github.com/alex/journal",
+        "notes and attachments",
+        "AI tools",
+        "become pages",
+    ] {
+        assert!(new.contains(part), "{part}: {new}");
+    }
+    assert!(!question("/j", "alex/journal", false).contains("become pages"));
+}
+
+#[test]
+fn a_link_the_settings_spell_another_way_is_found() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("journal")).unwrap();
+    let mut link = folder(FolderSyncState::NotYet, None);
+    link.path = dir
+        .path()
+        .join("journal/../journal")
+        .to_str()
+        .unwrap()
+        .into();
+    let full = full_path(&dir.path().join("journal")).unwrap();
+    let links = [link];
+    assert!(entry(&links, &full).is_some());
+    assert!(entry(&links, "/elsewhere").is_none());
+}
+
+/// Refused before the daemon is asked anything.
+#[tokio::test]
+async fn ux_sign_6_an_ai_tool_cannot_connect_a_folder() {
+    let client = WenlanClient::from_env_with_context(Some("codex"), None).unwrap();
+    for command in [
+        GithubCommand::Connect { folder: ".".into() },
+        GithubCommand::Sync { folder: ".".into() },
+        GithubCommand::Stop { folder: ".".into() },
+        GithubCommand::Library {
+            repository: None,
+            stop: false,
+        },
+        GithubCommand::SignIn,
+        GithubCommand::SignOut,
+    ] {
+        let refusal = run(&client, Some(command), ResolvedFormat::Table, false)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refusal.starts_with("only the person can sign in"),
+            "{refusal}"
+        );
+    }
+}
+
+#[test]
+fn ux_sign_2_status_never_has_the_short_code() {
+    let waiting = GithubSignInStatus {
+        state: GithubSignInState::Waiting,
+        code: Some("ABCD-1234".into()),
+        ..signed_in()
+    };
+    assert_eq!(without_the_code(waiting).code, None);
+}
+
+/// UX-SIGN-6: Codex sets the chat it runs in, and no name.
+#[test]
+fn ux_sign_6_a_command_run_in_an_ai_chat_is_not_the_persons() {
+    let session = wenlan_types::sessions::SessionRef::parse("codex:abc").ok();
+    assert!(session.is_some());
+    let in_a_chat = WenlanClient::for_local_rules_with_identity(None, None)
+        .unwrap()
+        .with_session(session)
+        .unwrap();
+    assert!(!in_a_chat.names_an_agent());
+    assert!(in_a_chat.runs_for_an_ai_tool());
+    let refusal = only_the_person(&in_a_chat, THE_PERSONS, "wenlan github sign-out")
+        .unwrap_err()
+        .to_string();
+    assert!(refusal.contains("running as an AI tool"), "{refusal}");
+}
+
+#[test]
+fn ux_sign_17_nobody_is_told_to_sign_in_before_accounts_work() {
+    let mut standing = Standing {
+        sign_in: Some(GithubSignInStatus {
+            state: GithubSignInState::SignedOut,
+            ..signed_in()
+        }),
+        folders: vec![],
+        library: None,
+        open: false,
+    };
+    assert_eq!(
+        for_a_person(&standing, 0),
+        "Signing in to Wenlan is not open yet. It comes in a later version.\nNothing is kept on GitHub.\n"
+    );
+    standing.sign_in = None;
+    assert_eq!(for_a_person(&standing, 0), "Nothing is kept on GitHub.\n");
+
+    let out = GithubSignInStatus {
+        state: GithubSignInState::SignedOut,
+        ..signed_in()
+    };
+    let refused = may_start(&out, AccountState::Off).unwrap_err().to_string();
+    assert_eq!(refused, NOT_OPEN);
+    may_start(&out, AccountState::SignedOut).unwrap();
+    // Who is signed in already goes on, also when GitHub asks again.
+    may_start(&signed_in(), AccountState::Off).unwrap();
+}

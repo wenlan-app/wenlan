@@ -92,7 +92,7 @@ async function submit(form) {
     const fields = new FormData(form);
     const sample = form.id === 'sample-login';
     const body = sample ? { username: fields.get('username'), password: fields.get('password'), approved: fields.get('approved') === 'on',
-      clientId: form.dataset.clientId, resource: form.dataset.resource, space: form.dataset.space } : {};
+      clientId: form.dataset.clientId, resource: form.dataset.resource, space: form.dataset.space, access: form.dataset.access } : {};
     const response = await fetch(form.getAttribute('action'), { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) });
     const result = await response.json();
     if (result.redirectTo) { navigated = true; stopPolling(); location.assign(result.redirectTo); }

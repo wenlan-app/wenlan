@@ -22,6 +22,8 @@ vi.mock("../../lib/tauri", () => ({
   toggleRemoteAccess: vi.fn(() => Promise.resolve({ status: "off" })),
   getKnowledgePath: vi.fn(() => Promise.resolve("/Users/test/Wenlan/pages")),
   getOpenIn: vi.fn(() => Promise.resolve(null)),
+  githubSignIn: vi.fn().mockResolvedValue({ state: "signed_out" }),
+  wenlanAccount: vi.fn().mockResolvedValue({ state: "off", sign_ins: [], computers: [] }),
   getProfile: vi.fn(() => Promise.resolve({
     id: "p1",
     name: "Lucian",

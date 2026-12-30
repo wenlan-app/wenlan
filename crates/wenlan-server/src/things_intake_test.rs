@@ -2533,6 +2533,70 @@ async fn night_with(
     night
 }
 
+/// [`Keep`] with the person's own page in a folder of the test's.
+struct KeepWithPage<'a>(Keep<'a>, std::path::PathBuf);
+
+impl PointWriter for KeepWithPage<'_> {
+    fn write(&self, request: StoreMemoryRequest, is_open_question: bool) -> Written<'_> {
+        self.0.write(request, is_open_question)
+    }
+
+    fn about_you(&self) -> Option<wenlan_core::about_you::Store> {
+        let day = "2027-01-10".parse().unwrap();
+        Some(wenlan_core::about_you::Store::open_in(&self.1, 1, day).unwrap())
+    }
+}
+
+const ABOUT_NIGHT: &str = r#"{"points": [], "about": [{"fact": "New to code", "line": "L0"}]}"#;
+
+/// A night fills the person's page from a personal conversation.
+#[tokio::test]
+async fn ux_you_3_a_night_puts_a_fact_on_the_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = new_db(&dir).await;
+    let (found, due) = one_thing_two_conversations(&db, "home", "home").await;
+    let keep = KeepWithPage(Keep(&db, Default::default()), dir.path().join("about"));
+    let night = night_with(&db, &due, &found, &[ABOUT_NIGHT], &keep, &no_teams()).await;
+    assert!(night.prompts.lock().unwrap()[0].contains("\"about\""));
+    let page = keep.about_you().unwrap().page();
+    assert_eq!(page.lines, ["New to code"]);
+    // It is a page of its own, not a memory search or sharing could reach.
+    assert!(db.get_memory_detail("mem_0").await.unwrap().is_none());
+}
+
+/// A reading that writes to a Space other people see is not shown the page,
+/// and cannot write to it.
+#[tokio::test]
+async fn ux_you_5_a_teams_reading_never_sees_the_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = new_db(&dir).await;
+    let settings = share_with_team(dir.path(), &["team"]);
+    let repo = dir.path().join("proj");
+    std::fs::create_dir_all(repo.join(".git")).unwrap();
+    bind_repo(&dir.path().join("repos.json"), &repo, "team");
+    let (mut found, due) = one_thing_two_conversations(&db, "team", "team").await;
+    for conversation in found.values_mut() {
+        conversation.cwd = Some(repo.to_string_lossy().into_owned());
+    }
+    let keep = KeepWithPage(Keep(&db, Default::default()), dir.path().join("about"));
+    let secret = wenlan_types::about_you::AboutYouFact {
+        fact: "Lives in Porto".into(),
+        said: "I live in Porto".into(),
+        ..Default::default()
+    };
+    keep.about_you()
+        .unwrap()
+        .change(&[secret], &[], "codex")
+        .unwrap();
+    let facts = facts_in(dir.path(), &settings);
+    let night = night_with(&db, &due, &found, &[ABOUT_NIGHT], &keep, &facts).await;
+    for asked in night.prompts.lock().unwrap().iter() {
+        assert!(!asked.contains("Lives in Porto") && !asked.contains("\"about\""));
+    }
+    let page = keep.about_you().unwrap().page();
+    assert_eq!(page.lines, ["Lives in Porto"]);
+}
+
 /// What the night reads in "my dentist is on Friday" (L0) and "ok" (L1).
 const ONE_OF_EACH: &str = r#"{"points": [
     {"text": "The release ships on Tuesday.", "settled": true, "from": "C0", "line": "L0"}],

@@ -86,6 +86,7 @@ import { WIKI_DIRECTORY_ID, WikiDirectory, type WikiInventoryMode } from "./page
 import { useLibraryInventory } from "./pages/useLibraryInventory";
 import { SecondaryNoteGroup, type ParkedNoteGroup, type SecondaryNoteGroupHandle } from "./pages/SecondaryNoteGroup";
 import { focusGroup, NoteTabs } from "./pages/NoteTabs";
+import { AboutYouView } from "./about/AboutYouView";
 import { isNoteView, isTabView, isTileView, matchesNote, noteId, noteReadingKey, keepNoteTab, noteReadingPositionsFor, openPreviewNoteTab, promoteNoteTab, reorderNoteTab, tileTabKey, upsertNoteTab, type NoteTab, type NoteView, type PageTab, type TabView, type TileView } from "./pages/noteTabState";
 import { EntitiesView } from "./entities/EntitiesView";
 import {
@@ -1894,6 +1895,7 @@ export default function Main({
   }, [web]);
 
   // Cmd/Ctrl+K is delivered by App.tsx and opens the shared search dialog.
+  const focusSearchRef = useRef<() => void>(() => {});
   useEffect(() => {
     const focusSearch = () => {
       if (pageSavePending || isInputCompositionActive()) return;
@@ -1905,6 +1907,7 @@ export default function Main({
       selectSearchOnOpenRef.current = true;
       openSearchRef.current();
     };
+    focusSearchRef.current = focusSearch;
     const unlisten = listen("focus-search", focusSearch);
     const unlistenMemory = web && listen<{ sourceId: string }>("navigate-to-memory", ({ payload }) => {
       navigateToRef.current({ kind: "memory", sourceId: payload.sourceId });
@@ -1967,6 +1970,15 @@ export default function Main({
         afterPrimaryNavigationGuards(() => reloadWindow());
         return;
       }
+      // In the app the system hands Cmd/Ctrl+K over (see focus-search above); a
+      // browser tab has only its own keys. Ctrl+K on a Mac deletes to the end
+      // of the line, so there only Cmd+K searches.
+      if (web && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k"
+        && (/Mac|iPhone|iPad/.test(navigator.platform) ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)) {
+        e.preventDefault();
+        focusSearchRef.current();
+        return;
+      }
       if (e.key === "Escape" && movingNoteRef.current) return;
       const target = e.target;
       const closesOpenSearch = e.key === "Escape" && mobileSearchOpen;
@@ -2002,7 +2014,7 @@ export default function Main({
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [mobileSearchOpen, pageEditDirty, pageSavePending, query, responsiveSidebar.open, responsiveSidebar.presentation, view]);
+  }, [mobileSearchOpen, pageEditDirty, pageSavePending, query, responsiveSidebar.open, responsiveSidebar.presentation, view, web]);
 
   // Close dropdowns on outside click
   const handleEntityClick = (entityId: string) => {
@@ -2121,6 +2133,9 @@ export default function Main({
         ready: !spacesPending && !shellPagesPending,
         activeSpaceId: view.kind === "space" ? view.spaceId ?? spacesOnSide.find((space) => space.name === view.spaceName)?.id : null,
         allSpacesOpen: view.kind === "spaces",
+        // Only the person's own library has it, never a team's or the example.
+        onOpenAboutYou: exampleWiki || teamAccess.member || scope.team ? undefined : () => navigateTo({ kind: "about-you", title: t("aboutYou.title") }),
+        aboutYouOpen: view.kind === "about-you",
         onOpenSpace: (spaceId, spaceName) => navigateTo({ kind: "space", spaceId, spaceName }),
         onOpenAllSpaces: () => navigateSpaces(false),
         onOpenTeamPage: (teamId, pageId) => navigateTo({ kind: "team-page", teamId, pageId }),
@@ -2255,6 +2270,8 @@ export default function Main({
             onNavigateHome={navigateSettingsHome}
             noHome={noHome}
             navigationDisabled={pageSavePending}
+            onOpenAbout={web || !newSidebarOn ? undefined : () => setAboutOpen(true)}
+            onConnectTool={() => navigateTo({ kind: "connect-agent" })}
             onSelect={(section) => {
               navigateTo({ kind: "settings", section });
               if (responsiveSidebar.presentation === "overlay") responsiveSidebar.close();
@@ -2305,7 +2322,7 @@ export default function Main({
                 onJoined={(teamKey) => { scope.setScope(teamKey); if (!newSidebarOn) navigateTo({ kind: "home" }); }}
               />
             )}
-            onNavigateSettings={() => navigateTo({ kind: "settings", section: "general" })}
+            onNavigateSettings={(section) => navigateTo({ kind: "settings", section })}
             onOpenSearch={openSearch}
             onOpenAbout={web ? undefined : () => setAboutOpen(true)}
             searchOpen={mobileSearchOpen}
@@ -2505,6 +2522,7 @@ export default function Main({
               onReviewAll={() => navigateTo({ kind: "distill-review" })}
               onOpenGraph={(space) => navigateTo({ kind: "graph", focusSpace: space })}
               onSelectPage={(id) => navigateTo({ kind: "page", pageId: id })}
+              onOpenMemory={(sourceId) => navigateTo({ kind: "memory", sourceId })}
               onSpaceDeleted={(spaceId) => {
                 handleSpaceDeleted(spaceId);
                 replaceView({ kind: "spaces" });
@@ -2693,7 +2711,8 @@ export default function Main({
               onSaveOpenPages={saveOpenPages}
               onRestorePage={handlePageRestored}
             >
-              {view.kind === "skill-tile"
+              {view.kind === "about-you" ? <AboutYouView onTitle={(title) => handleTileTitle(tileTabKey(view), title)} />
+                : view.kind === "skill-tile"
                 ? <SkillTabView key={`${view.name}:${addressRef.current === tileTabKey(view) ? addressVisit : ""}`} name={view.name} onGone={addressRef.current === tileTabKey(view) ? () => { addressRef.current = null; leaveTile(view, true); } : undefined} onBackToList={() => leaveTile(view)} onTitle={(title) => handleTileTitle(tileTabKey(view), title)} />
                 : <RuleTabView key={`${view.key}:${addressRef.current === tileTabKey(view) ? addressVisit : ""}`} tileKey={view.key} title={view.title} onGone={addressRef.current === tileTabKey(view) ? () => { addressRef.current = null; leaveTile(view, true); } : undefined} onBackToList={() => leaveTile(view)} onTitle={(title) => handleTileTitle(tileTabKey(view), title)} onOpenTile={openRuleTile} />}
             </WikiWorkspace>

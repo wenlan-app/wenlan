@@ -52,7 +52,7 @@ for (const theme of ['light', 'dark']) {
     await capture(page, `settings-drawer-${theme}`);
     await page.keyboard.press('Escape');
     await expect(sidebar).toBeHidden();await expect(toggle).toBeFocused();
-    for (const label of ['General','Intelligence','Diagnostics','Connections','Sources']) {
+    for (const label of ['General','Intelligence','Diagnostics','Connections','Sync','Sources']) {
       await toggle.press('Enter');
       await sidebar.getByRole('button', { name: label, exact: true }).press('Enter');
       await expect(sidebar).toBeHidden();await expect(toggle).toBeFocused();
@@ -68,8 +68,9 @@ for (const theme of ['light', 'dark']) {
     await toggle.press('Enter');
     await sidebar.getByRole('button', { name: 'Back to home', exact: true }).press('Enter');
     await toggle.press('Enter');
-    await page.locator('.memory-sidebar').getByRole('button', { name: 'Account menu' }).click();
-    await page.getByRole('menuitem', { name: 'What your AI can do', exact: true }).click();
+    await page.locator('.memory-sidebar').getByRole('button', { name: 'Settings', exact: true }).click();
+    await toggle.press('Enter');
+    await sidebar.getByRole('button', { name: 'What your AI can do', exact: true }).click();
     const askAi = page.getByRole('dialog', { name: 'What your AI can do', exact: true });
     await expect(askAi).toBeVisible();
     await askAi.getByRole('button', { name: 'Connect a tool', exact: true }).click();

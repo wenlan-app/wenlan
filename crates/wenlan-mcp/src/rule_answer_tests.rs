@@ -929,6 +929,73 @@ async fn ux_chat_23_each_waiting_change_is_asked_and_answered_on_its_own() {
     daemon.verify().await;
 }
 
+/// UX-CHAT-30: on the one card of a message, a change left waiting and then
+/// said yes to is a change made, never one that still waits.
+#[tokio::test]
+async fn ux_chat_30_a_yes_to_what_waited_is_told_as_made_on_the_one_card() {
+    let daemon = daemon_with_each_waiting(1, 0).await;
+    let (mut client, _, _task) = McpTestClient::connect_with(
+        server(daemon.uri()).with_entrypoint(Some("claude-desktop")),
+        client_info(),
+        json!({"elicitation": {}}),
+    )
+    .await;
+    let no = || json!({"action": "accept", "content": {"answer": "Not now"}});
+    client
+        .request_answering("tools/call", propose_args(), |_| Some(no()))
+        .await;
+    let mut answers = vec![no(), yes()];
+    let asked = client
+        .request_answering(
+            "tools/call",
+            json!({"name": ASK_TOOL_NAME, "arguments": {}}),
+            |_| Some(answers.remove(0)),
+        )
+        .await;
+    assert!(
+        text_of(&asked).contains("call show_changes once"),
+        "{asked}"
+    );
+
+    let shown = client.call_tool("show_changes", json!({})).await;
+    let card = &shown["result"]["_meta"]["wenlan/updated"];
+    assert_eq!(card["count"], 1, "{card}");
+    assert_eq!(card["items"][0]["title"], "Shared rules");
+    assert!(card["items"][0].get("waiting").is_none(), "{card}");
+    assert!(!text_of(&shown).contains("waiting"), "{shown}");
+    let undo = &shown["result"]["_meta"]["wenlan/card-undo"];
+    assert!(undo["key"].is_string(), "{undo}");
+}
+
+/// UX-CHAT-30: answered elsewhere, or replaced by a newer proposal, a change
+/// waits no more, so the card doesn't ask for a yes nobody can give.
+#[tokio::test]
+async fn ux_chat_30_the_one_card_names_only_what_still_waits() {
+    use wenlan_types::receipt::{UpdatedItem, UpdatedKind};
+    let waiting = |kind, title: &str, id: Option<&str>| {
+        let mut item = UpdatedItem::new(kind, title, "Claude Code chat");
+        item.waiting = true;
+        item.waits_as = id.map(str::to_owned);
+        item
+    };
+    let items = vec![
+        waiting(UpdatedKind::Rule, "waits", Some(CHANGE_ID)),
+        waiting(UpdatedKind::Rule, "replaced", Some("older")),
+        waiting(UpdatedKind::Skill, "accepted", Some("done")),
+        waiting(UpdatedKind::Skill, "proposed", Some(SKILL_ID)),
+        waiting(UpdatedKind::Page, "locked page", None),
+    ];
+    let daemon = daemon_with_each_waiting(0, 0).await;
+    let left = server(daemon.uri()).still_true(items.clone()).await;
+    let left: Vec<_> = left.iter().map(|item| item.title.as_str()).collect();
+    assert_eq!(left, ["waits", "proposed", "locked page"]);
+
+    // Without an answer from Wenlan nothing is left untold.
+    let silent = MockServer::start().await;
+    let left = server(silent.uri()).still_true(items.clone()).await;
+    assert_eq!(left, items);
+}
+
 /// Enter on the box alone, with no "Yes" picked, approves nothing.
 #[tokio::test]
 async fn ux_chat_23_a_yes_must_be_picked_in_the_box() {
@@ -2336,6 +2403,7 @@ async fn ux_mem_7_only_the_host_sees_and_decides_the_two_versions() {
         .expect(1)
         .mount(&daemon)
         .await;
+    nothing_else_waits(&daemon).await;
     let (mut client, _, _task) = McpTestClient::connect_with(
         server(daemon.uri()),
         client_info(),
@@ -2376,6 +2444,344 @@ async fn ux_mem_7_only_the_host_sees_and_decides_the_two_versions() {
     assert_eq!(text, format!("Decided 1. 2 left for later.\n{refusal}"));
     assert!(!text.contains("Monday") && !text.contains("Friday") && !text.contains("mem_held"));
     daemon.verify().await;
+}
+
+/// Every other list of memories the tool asks for is empty.
+async fn nothing_else_waits(daemon: &MockServer) {
+    Mock::given(method("POST"))
+        .and(path("/api/memory/list"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"memories": []})))
+        .with_priority(9)
+        .mount(daemon)
+        .await;
+}
+
+fn waiting_memory(id: &str, text: &str) -> Value {
+    json!({
+        "source_id": id, "source": "memory", "title": "T", "content": text,
+        "summary": null, "memory_type": "preference", "space": null,
+        "source_agent": null, "confidence": null, "confirmed": false,
+        "stability": "new", "pinned": false, "supersedes": null,
+        "last_modified": 1, "chunk_count": 1, "entity_id": null,
+        "quality": null, "is_archived": false, "is_recap": false,
+        "enrichment_status": "", "supersede_mode": "hide",
+        "structured_fields": null, "retrieval_cue": null, "access_count": 0,
+        "source_text": null, "version": 1, "changelog": null,
+        "pending_revision": false
+    })
+}
+
+/// What the person prefers is in no Space, so one on hold is asked about in a
+/// project too; one of another Space is not.
+#[tokio::test]
+async fn ux_cli_5_a_held_preference_is_offered_inside_a_project() {
+    let _guard = crate::lock_state::ENV_LOCK.lock().await;
+    std::env::remove_var("WENLAN_SPACE");
+    std::env::remove_var("WENLAN_DEFAULT_SPACE");
+    crate::lock_state::init_from_env();
+    crate::lock_state::set_folder_space(Some("acme-api".into()));
+    let held = |id: &str, text: &str, space: Value| {
+        let mut memory = waiting_memory(id, text);
+        memory["space"] = space;
+        memory["on_hold"] = json!("Codex remembers it differently: Use spaces.");
+        memory
+    };
+    let daemon = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/memory/list"))
+        .and(body_partial_json(json!({"held": true, "space": null})))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"memories": [
+                held("mem_none", "Use tabs.", json!(wenlan_types::memory::UNFILED_SPACE_ID)),
+                held("mem_here", "Deploy on Friday.", json!("acme-api")),
+                held("mem_else", "Pay on Monday.", json!("billing")),
+            ]})),
+        )
+        .mount(&daemon)
+        .await;
+    nothing_else_waits(&daemon).await;
+    let (mut client, _, _task) = McpTestClient::connect_with(
+        server(daemon.uri()),
+        client_info(),
+        json!({"elicitation": {}}),
+    )
+    .await;
+    let mut shown = Vec::new();
+    client
+        .request_answering(
+            "tools/call",
+            json!({"name": "decide_held_memory", "arguments": {}}),
+            |request| {
+                shown.push(request["params"]["message"].as_str().unwrap().to_string());
+                Some(answered("decline"))
+            },
+        )
+        .await;
+    crate::lock_state::init_from_env();
+    let shown = shown.join("\n");
+    assert!(shown.contains("Use tabs."), "{shown}");
+    assert!(!shown.contains("Pay on Monday."), "{shown}");
+}
+
+/// A daemon with these memories waiting for the person's yes.
+async fn daemon_with_waiting(texts: &[(&str, &str)]) -> MockServer {
+    let daemon = MockServer::start().await;
+    let listed: Vec<_> = texts
+        .iter()
+        .map(|(id, text)| waiting_memory(id, text))
+        .collect();
+    Mock::given(method("POST"))
+        .and(path("/api/memory/list"))
+        .and(body_partial_json(
+            json!({"memory_type": "preference", "confirmed": false}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"memories": listed})))
+        .mount(&daemon)
+        .await;
+    nothing_else_waits(&daemon).await;
+    for (id, text) in texts {
+        Mock::given(method("GET"))
+            .and(path(format!("/api/memory/{id}/detail")))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"memory": waiting_memory(id, text)})),
+            )
+            .mount(&daemon)
+            .await;
+    }
+    daemon
+}
+
+async fn takes_a_yes(daemon: &MockServer, id: &str, text: &str) {
+    Mock::given(method("POST"))
+        .and(path(format!("/api/memory/confirm/{id}")))
+        .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
+        .and(body_partial_json(
+            json!({"source": "host_prompt", "shown_content": text}),
+        ))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"confirmed":true,"updated":true})),
+        )
+        .expect(1)
+        .mount(daemon)
+        .await;
+}
+
+#[tokio::test]
+async fn ux_chat_33_each_waiting_memory_is_asked_and_answered_on_its_own() {
+    let long = "Write the plan first. ".repeat(20);
+    let daemon = daemon_with_waiting(&[
+        ("mem_yes", "Answer in short lines."),
+        ("mem_no", "Use tabs."),
+        ("mem_long", &long),
+        ("mem_hidden", "Use\u{200b} spaces."),
+    ])
+    .await;
+    takes_a_yes(&daemon, "mem_yes", "Answer in short lines.").await;
+    let (mut client, _, _task) = McpTestClient::connect_with(
+        server(daemon.uri()),
+        client_info(),
+        json!({"elicitation": {}}),
+    )
+    .await;
+    let reply = client
+        .request_answering(
+            "tools/call",
+            json!({"name": "decide_held_memory", "arguments": {}}),
+            |request| {
+                let shown = request["params"]["message"].as_str().unwrap();
+                let short = shown.contains("“Answer in short lines.”");
+                assert!(short || shown.contains("“Use tabs.”"), "{shown}");
+                assert!(shown.starts_with("Make this a rule for all your AI tools?"));
+                Some(answered(if short { "accept" } else { "decline" }))
+            },
+        )
+        .await;
+    let said = text_of(&reply);
+    assert!(said.contains("1 memory is confirmed"), "{said}");
+    assert!(said.contains("1 still waits"), "{said}");
+    assert!(
+        said.contains("2 memories were not asked about here"),
+        "{said}"
+    );
+    daemon.verify().await;
+}
+
+/// More than one call asks about: the next call starts with the others. A
+/// memory in a Space is not asked as a rule, and its reply says the rule waits.
+#[tokio::test]
+async fn ux_chat_33_the_next_call_asks_about_the_ones_not_asked_yet() {
+    let texts: Vec<(String, String)> = (0..6)
+        .map(|n| (format!("mem_turn_{n}"), format!("Turn rule {n}.")))
+        // Too long for the box: it must not keep the others from their turn.
+        .chain([("mem_turn_long".to_string(), "Turn rule. ".repeat(60))])
+        .collect();
+    let listed: Vec<(&str, &str)> = texts.iter().map(|(a, b)| (&**a, &**b)).collect();
+    let daemon = daemon_with_waiting(&listed).await;
+    Mock::given(method("POST"))
+        .and(path("/api/memory/confirm/mem_turn_5"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "confirmed": true, "updated": true, "rule_plan": "plan_1"
+        })))
+        .expect(1)
+        .mount(&daemon)
+        .await;
+    let (mut client, _, _task) = McpTestClient::connect_with(
+        server(daemon.uri()),
+        client_info(),
+        json!({"elicitation": {}}),
+    )
+    .await;
+    let mut shown = Vec::new();
+    let mut said = Vec::new();
+    for _ in 0..4 {
+        let reply = client
+            .request_answering(
+                "tools/call",
+                json!({"name": "decide_held_memory", "arguments": {}}),
+                |request| {
+                    let asked = request["params"]["message"].as_str().unwrap().to_string();
+                    let first = asked.contains("Turn rule 5.")
+                        && !shown.iter().any(|one: &String| one == &asked);
+                    shown.push(asked);
+                    Some(answered(if first { "accept" } else { "decline" }))
+                },
+            )
+            .await;
+        said.push(text_of(&reply));
+    }
+    assert_eq!(shown.len(), 20);
+    for turn in [5, 15] {
+        assert!(shown[turn].contains("Turn rule 5."), "{shown:?}");
+    }
+    assert!(said[1].contains("1 could also be a rule"), "{said:?}");
+    daemon.verify().await;
+}
+
+/// The memory is saved, but the rule it becomes is not: both are said.
+#[tokio::test]
+async fn ux_chat_33_a_yes_whose_rule_failed_says_both_parts() {
+    let daemon = MockServer::start().await;
+    let detail = |confirmed: bool| {
+        let mut memory = waiting_memory("mem_half", "Use tabs.");
+        memory["confirmed"] = json!(confirmed);
+        ResponseTemplate::new(200).set_body_json(json!({"memory": memory}))
+    };
+    let path_now = "/api/memory/mem_half/detail";
+    Mock::given(method("GET"))
+        .and(path(path_now))
+        .respond_with(detail(false))
+        .up_to_n_times(2)
+        .mount(&daemon)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(path_now))
+        .respond_with(detail(true))
+        .mount(&daemon)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/memory/confirm/mem_half"))
+        .respond_with(ResponseTemplate::new(409).set_body_json(json!({
+            "error": "The preference was confirmed, but your rules did not change: busy"
+        })))
+        .expect(1)
+        .mount(&daemon)
+        .await;
+    let (mut client, _, _task) = McpTestClient::connect_with(
+        server(daemon.uri()),
+        client_info(),
+        json!({"elicitation": {}}),
+    )
+    .await;
+    let reply = client
+        .request_answering(
+            "tools/call",
+            json!({"name": "decide_held_memory", "arguments": {"memory_id": "mem_half"}}),
+            |_| Some(answered("accept")),
+        )
+        .await;
+    let said = text_of(&reply);
+    assert!(said.contains("1 memory is confirmed"), "{said}");
+    assert!(
+        said.contains("could not be added to their shared rules"),
+        "{said}"
+    );
+    assert!(!said.contains("still wait"), "{said}");
+    daemon.verify().await;
+}
+
+/// Replaced while the box was open: the reply says so and does not count it as
+/// waiting, or the AI tool would show the same words again.
+#[tokio::test]
+async fn ux_chat_33_a_memory_replaced_meanwhile_is_not_said_to_wait() {
+    let daemon = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/memory/mem_old/detail"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "memory": waiting_memory("mem_old", "Use tabs.")
+        })))
+        .mount(&daemon)
+        .await;
+    let replaced = wenlan_types::requests::WAITING_MEMORY_REPLACED;
+    Mock::given(method("POST"))
+        .and(path("/api/memory/confirm/mem_old"))
+        .respond_with(ResponseTemplate::new(409).set_body_json(json!({ "error": replaced })))
+        .expect(1)
+        .mount(&daemon)
+        .await;
+    let (mut client, _, _task) = McpTestClient::connect_with(
+        server(daemon.uri()),
+        client_info(),
+        json!({"elicitation": {}}),
+    )
+    .await;
+    let reply = client
+        .request_answering(
+            "tools/call",
+            json!({"name": "decide_held_memory", "arguments": {"memory_id": "mem_old"}}),
+            |_| Some(answered("accept")),
+        )
+        .await;
+    let said = text_of(&reply);
+    assert!(said.contains(replaced), "{said}");
+    assert!(!said.contains("1 still waits"), "{said}");
+    daemon.verify().await;
+}
+
+#[tokio::test]
+async fn ux_chat_33_confirming_one_asks_the_person_there_and_then() {
+    for (tool, picks) in [
+        ("confirm_memory", "accept"),
+        ("decide_held_memory", "accept"),
+        ("confirm_memory", "cancel"),
+    ] {
+        let daemon =
+            daemon_with_waiting(&[("mem_one", "Use tabs."), ("mem_two", "No emoji.")]).await;
+        if picks == "accept" {
+            takes_a_yes(&daemon, "mem_one", "Use tabs.").await;
+        }
+        let (mut client, _, _task) = McpTestClient::connect_with(
+            server(daemon.uri()),
+            client_info(),
+            json!({"elicitation": {}}),
+        )
+        .await;
+        let reply = client
+            .request_answering(
+                "tools/call",
+                json!({"name": tool, "arguments": {"memory_id": "mem_one"}}),
+                |request| {
+                    let shown = request["params"]["message"].as_str().unwrap();
+                    assert!(shown.contains("“Use tabs.”"), "{shown}");
+                    Some(answered(picks))
+                },
+            )
+            .await;
+        let said = text_of(&reply);
+        let kept = said.contains("1 memory is confirmed");
+        assert_eq!(kept, picks == "accept", "{said}");
+        daemon.verify().await;
+    }
 }
 
 /// A memory the box would cut is not asked about, and the reply does not say

@@ -142,6 +142,7 @@ pub mod derived_space;
 pub mod memory_topics;
 pub mod night_backlog;
 pub mod night_tidy;
+mod project_space;
 pub mod research_disputes;
 pub mod research_runs;
 pub mod research_write;
@@ -26516,6 +26517,7 @@ impl MemoryDB {
             // S0-162: close the rename over the community substrate too, so no
             // grouping row is left naming a space that does not resolve.
             space_rename::cascade_space_rename(&tx, name, new_name).await?;
+            project_space::remember_rename(&tx, name, new_name).await?;
 
             #[cfg(test)]
             page_drafts_test::transaction_test_hooks::after_space_cascade(&format!(
@@ -27380,6 +27382,27 @@ impl MemoryDB {
         })
         .await
         .map_err(|e| WenlanError::Embedding(format!("embedding task failed: {e}")))?
+    }
+
+    /// Split a document into chunks. A long one takes seconds, so it is split on
+    /// the blocking pool instead of a thread that answers requests.
+    async fn chunk_document(
+        &self,
+        content: &str,
+        title: &str,
+        source_id: &str,
+        metadata: &std::collections::HashMap<String, String>,
+    ) -> Result<Vec<crate::chunker::traits::ChunkInfo>, WenlanError> {
+        const LONG_DOCUMENT_BYTES: usize = 32 * 1024;
+        if content.len() <= LONG_DOCUMENT_BYTES {
+            return Ok(self.chunker.chunk(content, title, source_id, metadata));
+        }
+        let chunker = self.chunker.clone();
+        let (content, title) = (content.to_string(), title.to_string());
+        let (source_id, metadata) = (source_id.to_string(), metadata.clone());
+        tokio::task::spawn_blocking(move || chunker.chunk(&content, &title, &source_id, &metadata))
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("document split: {e}")))
     }
 
     /// Embed `texts` in passes of [`RECOVERY_EMBED_PASS`] texts of similar
@@ -29012,8 +29035,8 @@ impl MemoryDB {
             let (final_content, derived_source_text) = (grounded_content, None::<String>);
 
             let chunks = self
-                .chunker
-                .chunk(&final_content, &doc.title, &doc.source_id, &metadata);
+                .chunk_document(&final_content, &doc.title, &doc.source_id, &metadata)
+                .await?;
 
             source_ids_to_delete.insert((doc.source.clone(), doc.source_id.clone()));
 
@@ -38209,6 +38232,13 @@ impl MemoryDB {
         source_id: &str,
     ) -> Result<Option<MemoryItem>, WenlanError> {
         let conn = self.conn.lock().await;
+        Self::memory_detail_on_connection(&conn, source_id).await
+    }
+
+    async fn memory_detail_on_connection(
+        conn: &libsql::Connection,
+        source_id: &str,
+    ) -> Result<Option<MemoryItem>, WenlanError> {
         // Detail is reached by id from any surface, so it reads unscoped; the
         // flag has to agree with whichever list the click came from.
         let is_archived = superseder_archives(&ReadScope::Global, "memories");
@@ -38715,16 +38745,16 @@ impl MemoryDB {
                 // archived), and a recap is not a capture to review.
                 //
                 // The two readers are NOT the same set, and never were: this
-                // one additionally drops pending revisions, episode rows, and
-                // hide-superseded rows, none of which
-                // `list_unconfirmed_memories_scoped` filters on at all — it
-                // carries no superseder test whatsoever. Do not restore the
-                // "same set" claim that used to sit here.
+                // one additionally drops pending revisions and episode rows,
+                // which `list_unconfirmed_memories_scoped` does not filter on.
+                // Do not restore the "same set" claim that used to sit here.
                 conditions.push("(confirmed = 0 OR confirmed IS NULL)".to_string());
                 conditions.push(not_self_archived("memories"));
                 // Imported chat turns are not captures to review (UX-ADD-4).
                 conditions.push(chat_turns::not_chat_turn(""));
                 conditions.push("(is_recap IS NULL OR is_recap != 1)".to_string());
+                // A newer note already took its place: nothing to confirm.
+                conditions.push(format!("NOT {}", superseder_archives(scope, "memories")));
             }
         }
 
@@ -48607,11 +48637,59 @@ impl MemoryDB {
             )));
         }
         let conn = self.conn.lock().await;
+        Self::set_stability_on_connection(&conn, source_id, stability, person).await
+    }
+
+    /// Confirms the memory only while it still passes `as_shown`: nothing can
+    /// be written between that look and the yes. `false`: nothing changed.
+    pub async fn confirm_memory_if(
+        &self,
+        source_id: &str,
+        as_shown: impl FnOnce(&MemoryItem) -> bool,
+    ) -> Result<bool, WenlanError> {
+        let conn = self.conn.lock().await;
+        let now = Self::memory_detail_on_connection(&conn, source_id).await?;
+        if !now.is_some_and(|memory| as_shown(&memory))
+            || Self::memory_is_replaced_on_connection(&conn, source_id).await?
+        {
+            return Ok(false);
+        }
+        Self::set_stability_on_connection(&conn, source_id, "confirmed", true).await
+    }
+
+    /// Whether a newer memory took this one's place, so that no list shows it.
+    pub async fn memory_is_replaced(&self, source_id: &str) -> Result<bool, WenlanError> {
+        let conn = self.conn.lock().await;
+        Self::memory_is_replaced_on_connection(&conn, source_id).await
+    }
+
+    async fn memory_is_replaced_on_connection(
+        conn: &libsql::Connection,
+        source_id: &str,
+    ) -> Result<bool, WenlanError> {
+        let stands = not_hidden_by_superseder(&ReadScope::Global, "m");
+        let sql = format!(
+            "SELECT 1 FROM memories m WHERE m.source = 'memory' AND m.source_id = ?1 AND NOT ({stands})"
+        );
+        let failed = |e: libsql::Error| WenlanError::VectorDb(format!("memory_is_replaced: {e}"));
+        let mut rows = conn
+            .query(&sql, libsql::params![source_id])
+            .await
+            .map_err(failed)?;
+        Ok(rows.next().await.map_err(failed)?.is_some())
+    }
+
+    async fn set_stability_on_connection(
+        conn: &libsql::Connection,
+        source_id: &str,
+        stability: &str,
+        person: bool,
+    ) -> Result<bool, WenlanError> {
         if stability == "confirmed" {
             // An imported chat turn is conversation text, not a memory the
             // person stated: there is nothing of theirs to confirm (UX-ADD-4).
-            chat_turns::refuse_chat_turn_on_connection(&conn, source_id).await?;
-            settled_decisions::note_confirmation(&conn, source_id).await?;
+            chat_turns::refuse_chat_turn_on_connection(conn, source_id).await?;
+            settled_decisions::note_confirmation(conn, source_id).await?;
         }
         let confirmed_int: i64 = if stability == "confirmed" { 1 } else { 0 };
         let rows_affected = if stability == "confirmed" {
@@ -54836,6 +54914,9 @@ impl MemoryDB {
             ),
         };
         let live = not_self_archived("memories");
+        // A newer note already took a replaced one's place: nothing to confirm.
+        let not_hidden = not_hidden_by_superseder(scope, "memories");
+        let replaced = superseder_archives(scope, "memories");
         // An imported chat turn is the conversation's original, not a memory
         // waiting for the person to confirm as theirs (UX-ADD-4).
         let not_chat_turn = chat_turns::not_chat_turn("");
@@ -54845,6 +54926,7 @@ impl MemoryDB {
                  FROM memories \
                  WHERE source = 'memory' AND chunk_index = 0 \
                    AND {live} \
+                   AND {not_hidden} AND NOT {replaced} \
                    AND {not_chat_turn} \
                    AND (confirmed = 0 OR confirmed IS NULL) \
                    AND (is_recap IS NULL OR is_recap != 1) \

@@ -1,0 +1,391 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Two computers of one person, each with a library of its own, and GitHub as
+//! a bare repository. Only GitHub's answer about the repository comes from a
+//! stand-in.
+
+use super::*;
+use crate::db::MemoryDB;
+use crate::github_sign_in::github_sign_in_test::{signed_in, FakeGithub};
+use crate::shared_space::{self, Scope, SyncTarget};
+use serde_json::json;
+use wenlan_types::requests::{CreateConceptRequest, UpdatePageRequest};
+
+const REPO: &str = "alex/wenlan";
+
+struct World {
+    root: tempfile::TempDir,
+    fake: FakeGithub,
+    sign_in: Arc<GithubSignIn>,
+}
+
+struct Computer<'a> {
+    world: &'a World,
+    data: PathBuf,
+    db: MemoryDB,
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let mut command = plain_git(dir);
+    command
+        .args(["-c", "user.name=Alex", "-c", "user.email=alex@example.com"])
+        .args(args);
+    printed(command, args[0]).unwrap().trim().to_owned()
+}
+
+impl World {
+    /// A new, empty, private repository.
+    async fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        git(
+            root.path(),
+            &["init", "-q", "--bare", "-b", "main", "github.git"],
+        );
+        let fake = FakeGithub::start();
+        let sign_in = signed_in(&fake, root.path(), 28_800).await;
+        let world = Self {
+            root,
+            fake,
+            sign_in,
+        };
+        world.visibility("private");
+        world
+    }
+
+    fn visibility(&self, visibility: &str) {
+        let about = json!({"full_name": REPO, "private": visibility != "public",
+            "visibility": visibility});
+        self.fake
+            .on("GET /api/repos/alex/wenlan", vec![(200, about)]);
+    }
+
+    fn bare(&self) -> PathBuf {
+        self.root.path().join("github.git")
+    }
+
+    fn url(&self) -> String {
+        self.bare().to_str().unwrap().to_owned()
+    }
+
+    /// The person puts these files there by hand.
+    fn holds(&self, files: &[(&str, &str)]) {
+        let seed = tempfile::tempdir().unwrap();
+        git(seed.path(), &["init", "-q", "-b", "main"]);
+        for (name, text) in files {
+            std::fs::write(seed.path().join(name), text).unwrap();
+        }
+        git(seed.path(), &["add", "-A"]);
+        git(seed.path(), &["commit", "-q", "-m", "start"]);
+        git(seed.path(), &["push", "-q", &self.url(), "main"]);
+    }
+
+    fn on_github(&self) -> Vec<String> {
+        let names = git(
+            &self.bare(),
+            &["ls-tree", "-r", "-z", "--name-only", "main"],
+        );
+        let names = names.split('\0').filter(|name| !name.is_empty());
+        names.map(str::to_owned).collect()
+    }
+
+    fn text(&self, name: &str) -> String {
+        git(&self.bare(), &["show", &format!("main:{name}")])
+    }
+
+    async fn computer(&self, name: &str) -> Computer<'_> {
+        let data = self.root.path().join(name);
+        std::fs::create_dir(&data).unwrap();
+        let db = MemoryDB::new(
+            &data.join("wenlan.db"),
+            Arc::new(crate::events::NoopEmitter),
+        )
+        .await
+        .unwrap();
+        db.create_space("Trips", None, false).await.unwrap();
+        Computer {
+            world: self,
+            data,
+            db,
+        }
+    }
+}
+
+impl Computer<'_> {
+    async fn prepare(&self) -> Result<PathBuf, End> {
+        prepare_from(
+            &self.data,
+            REPO,
+            Which::Here,
+            &self.world.sign_in,
+            self.world.url(),
+        )
+        .await
+    }
+
+    fn folder(&self) -> PathBuf {
+        folder_for(&self.data, REPO).unwrap()
+    }
+
+    async fn pass(&self) -> Pass {
+        self.pass_over(Which::Here).await
+    }
+
+    async fn pass_over(&self, which: Which) -> Pass {
+        let none = MayDelete::default();
+        let (sign_in, url) = (&self.world.sign_in, self.world.url());
+        ended(sync_from(&self.data, REPO, none, which, sign_in, url).await)
+    }
+
+    async fn library(&self) {
+        Box::pin(shared_space::sync_space(
+            &self.db,
+            SyncTarget {
+                scope: &Scope::Library,
+                folder: &self.folder(),
+                member_name: "Alex",
+                settings_path: &self.data.join(shared_space::SETTINGS_FILE),
+                knowledge_path: None,
+                member_id: None,
+                host: None,
+                rules_edit_proposals: &[],
+            },
+        ))
+        .await
+        .unwrap();
+    }
+
+    /// What the daemon does by itself: take in, compare, send.
+    async fn sync(&self) {
+        for _ in 0..2 {
+            let pass = self.pass().await;
+            assert!(matches!(pass, Pass::Same { .. }), "{pass:?}");
+            self.library().await;
+        }
+        let pass = self.pass().await;
+        assert!(matches!(pass, Pass::Same { .. }), "{pass:?}");
+    }
+
+    async fn write(&self, title: &str, text: &str) -> String {
+        let page = CreateConceptRequest {
+            title: title.into(),
+            content: text.into(),
+            summary: None,
+            entity_id: None,
+            space: "Trips".to_string().into(),
+            source_memory_ids: Vec::new(),
+            creation_kind: Some("authored".into()),
+            workspace: None,
+        };
+        let page = crate::post_write::create_page(&self.db, page, "unknown", None);
+        page.await.unwrap().id
+    }
+
+    async fn edit(&self, id: &str, text: &str) {
+        let edit = UpdatePageRequest {
+            content: text.into(),
+            source_memory_ids: Vec::new(),
+            expected_version: None,
+            caller_id: None,
+            operation_id: None,
+        };
+        crate::post_write::update_page_preserving_sources(&self.db, id, edit, "manual_edit", None)
+            .await
+            .unwrap();
+    }
+
+    async fn read(&self, id: &str) -> Option<String> {
+        let page = self.db.get_page(id).await.unwrap()?;
+        Some(page.content)
+    }
+
+    fn computers(&self) -> usize {
+        let file = shared_space::read_space_file(&self.folder().join(SYNC_DATA));
+        file.unwrap().unwrap().devices.len()
+    }
+}
+
+#[tokio::test]
+async fn ux_sign_9_the_library_is_there_on_the_second_computer() {
+    let world = World::new().await;
+    let laptop = world.computer("laptop").await;
+    let plan = laptop.write("Japan", "Tokyo first.").await;
+    laptop.prepare().await.unwrap();
+    assert!(
+        git(&world.bare(), &["for-each-ref"]).is_empty(),
+        "preparing sends nothing"
+    );
+    laptop.sync().await;
+
+    // What the person finds on GitHub.
+    assert_eq!(world.text(README), README_TEXT.trim());
+    assert!(world.text("Pages/Trips/Japan.md").contains("Tokyo first."));
+    let tops: BTreeSet<String> = world
+        .on_github()
+        .iter()
+        .map(|name| name.split('/').next().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        tops.into_iter().collect::<Vec<_>>(),
+        [PAGES, README, SYNC_DATA]
+    );
+
+    // The desktop already has a page of its own; both end with both.
+    let desktop = world.computer("desktop").await;
+    let recipe = desktop.write("Bread", "Flour, water, salt.").await;
+    desktop.prepare().await.unwrap();
+    desktop.sync().await;
+    laptop.sync().await;
+    assert_eq!(desktop.read(&plan).await.as_deref(), Some("Tokyo first."));
+    assert_eq!(
+        laptop.read(&recipe).await.as_deref(),
+        Some("Flour, water, salt.")
+    );
+    assert_eq!((laptop.computers(), desktop.computers()), (2, 2));
+
+    // Nothing to do is nothing done.
+    let head = git(&world.bare(), &["rev-parse", "main"]);
+    laptop.sync().await;
+    desktop.sync().await;
+    assert_eq!(git(&world.bare(), &["rev-parse", "main"]), head);
+
+    // Connecting again finds the copy.
+    assert_eq!(laptop.prepare().await.unwrap(), laptop.folder());
+}
+
+#[tokio::test]
+async fn ux_sign_9_edits_on_both_computers_come_together() {
+    let world = World::new().await;
+    let laptop = world.computer("laptop").await;
+    let desktop = world.computer("desktop").await;
+    // Both start before either has sent anything.
+    laptop.prepare().await.unwrap();
+    desktop.prepare().await.unwrap();
+    let plan = laptop.write("Japan", "Tokyo.\n\nBook the hotel.").await;
+    let bread = desktop.write("Bread", "Flour.").await;
+    laptop.library().await;
+    desktop.library().await;
+    laptop.sync().await;
+    desktop.sync().await;
+    laptop.sync().await;
+    assert_eq!(laptop.read(&bread).await.as_deref(), Some("Flour."));
+    assert_eq!((laptop.computers(), desktop.computers()), (2, 2));
+
+    laptop.edit(&plan, "Kyoto.\n\nBook the hotel.").await;
+    desktop.edit(&plan, "Tokyo.\n\nThe hotel is booked.").await;
+    laptop.library().await;
+    desktop.library().await;
+    laptop.sync().await;
+    // The computer whose edit is the older puts the two together.
+    for _ in 0..2 {
+        desktop.sync().await;
+        laptop.sync().await;
+    }
+    for computer in [&laptop, &desktop] {
+        assert_eq!(
+            computer.read(&plan).await.as_deref(),
+            Some("Kyoto.\n\nThe hotel is booked.")
+        );
+    }
+}
+
+#[tokio::test]
+async fn ux_sign_9_only_a_private_repository_of_its_own_is_used() {
+    let world = World::new().await;
+    let laptop = world.computer("laptop").await;
+    let refused = |end| match end {
+        Err(End::Stopped(problem)) => problem,
+        other => panic!("{other:?}"),
+    };
+    world.visibility("public");
+    assert_eq!(
+        refused(laptop.prepare().await),
+        FolderSyncProblem::NotPrivate
+    );
+    world.visibility("private");
+    world.holds(&[("README.md", "my site"), ("index.html", "<html>")]);
+    assert_eq!(
+        refused(laptop.prepare().await),
+        FolderSyncProblem::HoldsOtherFiles
+    );
+    // Nothing is left behind.
+    let beside = laptop.folder().parent().unwrap().to_owned();
+    assert_eq!(std::fs::read_dir(beside).unwrap().count(), 0);
+
+    // What GitHub's own page for a new repository adds is fine, and stays.
+    let world = World::new().await;
+    world.holds(&[("README.md", "wenlan")]);
+    let laptop = world.computer("laptop").await;
+    laptop.prepare().await.unwrap();
+    laptop.sync().await;
+    assert_eq!(world.text(README), "wenlan");
+
+    // Made public later: nothing more is sent.
+    world.visibility("public");
+    laptop.write("Japan", "Tokyo first.").await;
+    laptop.library().await;
+    assert_eq!(
+        laptop.pass().await,
+        Pass::Stopped(FolderSyncProblem::NotPrivate)
+    );
+    assert!(!world.on_github().iter().any(|name| name.contains("Japan")));
+}
+
+#[tokio::test]
+async fn ux_sign_4_a_lost_copy_deletes_nothing_on_github() {
+    let world = World::new().await;
+    let laptop = world.computer("laptop").await;
+    laptop.write("Japan", "Tokyo first.").await;
+    laptop.write("Bread", "Flour.").await;
+    laptop.prepare().await.unwrap();
+    laptop.sync().await;
+    let before = world.on_github();
+    for lost in [SYNC_DATA, ".git", ""] {
+        std::fs::remove_dir_all(laptop.folder().join(lost)).unwrap();
+        laptop.sync().await;
+        assert_eq!(world.on_github(), before, "{lost:?}");
+        assert!(laptop.folder().join(SYNC_DATA).join(SPACE_FILE).exists());
+    }
+    let before = laptop.folder().with_file_name(".before-wenlan");
+    assert!(before.is_dir(), "what was there is kept once");
+}
+
+/// To take something out of the history for good, the person deletes the
+/// repository and makes it again.
+#[tokio::test]
+async fn ux_sign_9_a_repository_made_again_gets_the_library_once_the_person_says_so() {
+    let world = World::new().await;
+    let laptop = world.computer("laptop").await;
+    let plan = laptop.write("Japan", "Tokyo first.").await;
+    laptop.sync().await;
+    std::fs::remove_dir_all(world.bare()).unwrap();
+    git(
+        world.root.path(),
+        &["init", "-q", "--bare", "-b", "main", "github.git"],
+    );
+    assert_eq!(
+        laptop.pass().await,
+        Pass::Stopped(FolderSyncProblem::TakenBackOnGithub)
+    );
+    let pass = laptop.pass_over(Which::New).await;
+    assert!(matches!(pass, Pass::Same { .. }), "{pass:?}");
+    laptop.library().await;
+    laptop.sync().await;
+    assert_eq!(laptop.read(&plan).await.as_deref(), Some("Tokyo first."));
+    assert!(world.text("Pages/Trips/Japan.md").contains("Tokyo first."));
+    let author = git(&world.bare(), &["log", "-1", "--format=%ae", "main"]);
+    assert_eq!(author, "wenlan@localhost");
+}
+
+#[test]
+fn a_folder_the_person_chose_is_not_a_copy() {
+    let root = Path::new("/data");
+    let folder = folder_for(root, REPO).unwrap();
+    assert_eq!(repository_of(&folder).as_deref(), Some(REPO));
+    assert_eq!(
+        repository_of(Path::new("/Users/alex/My Drive/Wenlan")),
+        None
+    );
+    assert_eq!(repository_of(Path::new("/")), None);
+    for wrong in ["alex", "../x", "alex/..", "alex/a/b"] {
+        assert_eq!(folder_for(root, wrong), None, "{wrong}");
+    }
+}

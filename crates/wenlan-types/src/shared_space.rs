@@ -132,6 +132,10 @@ pub struct SharedSyncCounts {
     /// forgetting them would have emptied most of the library's memories.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub memories_held_back: u32,
+    /// The library's new pages left for the next pass: more than a warm or
+    /// full computer takes at once.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub waiting: u32,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -185,6 +189,10 @@ pub struct SharedSyncStatus {
     /// computer only). The sync itself is not affected.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reading_copy_error: Option<String>,
+    /// How the folder stands with the private GitHub repository it is the
+    /// copy of (library only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github: Option<crate::github_folder::FolderSyncStatus>,
     /// How far a pass that is running now has come; `None` between passes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<SharedSyncProgress>,

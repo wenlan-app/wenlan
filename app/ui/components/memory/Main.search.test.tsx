@@ -237,7 +237,7 @@ vi.mock("./Sidebar", () => ({
     onNavigatePages?: () => void;
     onNavigateSkills?: () => void;
     onNavigateHome?: () => void;
-    onNavigateSettings?: () => void;
+    onNavigateSettings?: (section: string) => void;
     onNavigateSpaces?: (create: boolean) => void;
     onCreatePage?: () => void;
     onOpenSearch?: (trigger: HTMLButtonElement) => void;
@@ -276,7 +276,7 @@ vi.mock("./Sidebar", () => ({
       <button type="button" onClick={() => (props.pagesSection ? props.pagesSection.props.onNewPage : props.onCreatePage)?.()}>Sidebar new page</button>
       <button type="button" onClick={props.onNavigatePages}>Open wiki</button>
       <button type="button" onClick={props.onNavigateSkills}>Open skills row</button>
-      <button type="button" onClick={props.onNavigateSettings}>Open settings</button>
+      <button type="button" onClick={() => props.onNavigateSettings?.("general")}>Open settings</button>
       <button type="button" onClick={props.onNavigateGraph}>Open graph</button>
       <button type="button" onClick={() => props.onNavigateSpaces?.(false)}>Open spaces</button>
       <button type="button" onClick={() => props.onNavigateSpaces?.(true)}>Create space</button>
@@ -2623,6 +2623,32 @@ describe("Main search", () => {
 
     expect(searchAction).toHaveAttribute("aria-expanded", "true");
     expect(searchInput).toHaveFocus();
+  });
+
+  it.each([
+    ["Win32", "ctrlKey", "metaKey"],
+    ["MacIntel", "metaKey", "ctrlKey"],
+  ] as const)("opens search on Cmd/Ctrl+K in a browser, from a field too (%s)", async (platform, modifier, other) => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+    addressTest.web = true;
+    try {
+      renderMain();
+      const field = document.body.appendChild(document.createElement("textarea"));
+      field.focus();
+      const press = (key: "ctrlKey" | "metaKey") => {
+        const event = new KeyboardEvent("keydown", { key: "k", [key]: true, bubbles: true, cancelable: true });
+        act(() => { field.dispatchEvent(event); });
+        return event.defaultPrevented;
+      };
+      expect(press(other)).toBe(false);
+      expect(field).toHaveFocus();
+      expect(press(modifier)).toBe(true);
+      expect(getSearchInput()).toHaveFocus();
+      field.remove();
+    } finally {
+      addressTest.web = false;
+      vi.restoreAllMocks();
+    }
   });
 
   it("renders AtlasView as the Graph view — back returns Wiki, node clicks open the entity", async () => {

@@ -441,7 +441,8 @@ jobs:
               # Text-only edition for the Claude plugin directory, generated
               # from the Agent Skills set.
               - 'tooling/plugin-directory/**'
-              - 'app/icons/128x128.png'
+              - 'app/icons/icon.png'
+              - 'docs/assets/readme-demo.png'
               - '.agents/plugins/**'
               # The Claude marketplace is contract-checked too; without this
               # glob a PR touching only the storefront skips the guard.
@@ -570,6 +571,8 @@ jobs:
               - 'crates/*/npm/**'
             relay:
               - 'relay/**'
+              # The relay lets through exactly the tools this file lists.
+              - 'crates/wenlan-mcp/src/tools.rs'
               - 'app/icons/128x128.png'
               - '.github/workflows/ci.yml'
               - 'scripts/ci_test_plan.test.py'
@@ -726,6 +729,11 @@ jobs:
               # Saving the Claude sign-in for GitHub runs `claude setup-token`
               # under a pty, which is `cfg(unix)`.
               - 'crates/wenlan-core/src/repo_wiki_github.rs'
+              # The saved sign-in's file rights are checked on Unix only.
+              - 'crates/wenlan-core/src/github_sign_in_test.rs'
+              # File names, links and Git itself differ on each platform.
+              - 'crates/wenlan-core/src/github_folder.rs'
+              - 'crates/wenlan-core/src/github_folder_test.rs'
               # The repair cases that drive a real repair are gated
               # `cfg_attr(not(unix), ignore)` to match the entry point's own
               # refusal, so they now carry a platform route and must schedule
@@ -967,6 +975,11 @@ jobs:
               # Saving the Claude sign-in for GitHub runs `claude setup-token`
               # under a pty, which is `cfg(unix)`.
               - 'crates/wenlan-core/src/repo_wiki_github.rs'
+              # The saved sign-in's file rights are checked on Unix only.
+              - 'crates/wenlan-core/src/github_sign_in_test.rs'
+              # File names, links and Git itself differ on each platform.
+              - 'crates/wenlan-core/src/github_folder.rs'
+              - 'crates/wenlan-core/src/github_folder_test.rs'
               # `gh.exe` is looked up by name on Windows.
               - 'crates/wenlan-core/src/repo_wiki.rs'
               # The repair cases that drive a real repair are gated
@@ -1971,6 +1984,9 @@ jobs:
           CI_TEST_PARTITION: ${{ matrix.partition }}
           M4_REQUIRED: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release-please--branches--') || needs.detect-changes.outputs.macos-m4 == 'true' }}
         run: |
+          # Cargo makes this folder only when it builds, and this job runs tests
+          # built elsewhere. The CLI's init tests keep their projects in it.
+          mkdir -p target/tmp
           python3 scripts/ci_test_plan.py macos-run \
             --plan-json "$CI_TEST_PLAN" \
             --archive-dir "$RUNNER_TEMP/wenlan-macos-nextest-${GITHUB_RUN_ID}" \

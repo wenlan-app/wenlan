@@ -512,7 +512,8 @@ pub(super) fn send_skill_edits(setup: &Setup) -> Result<super::PlainEditsSent> {
 }
 
 /// A new version the person's standing yes does not cover: it adds or
-/// changes something that can run on their computer. (A version with a file
+/// changes something that can run on their computer, or its words let AI tools
+/// do more. (A version with a file
 /// that holds a key is refused before this, whoever says yes.)
 fn asks_first(
     plan: &SkillUpdatePlan,
@@ -531,6 +532,25 @@ fn asks_first(
                 && (can_run(&operation.seen) || can_run(&operation.desired))
         })
         || adds_a_command(before, &change.files)
+        || allows_more(before, &change.files)
+}
+
+/// Whether a publisher's new words, in any of the skill's texts, let an AI tool
+/// do more (UX-ASK-1). A skill nobody had is not a change.
+fn allows_more(before: &SkillFiles, after: &SkillFiles) -> bool {
+    !before.is_empty()
+        && wenlan_core::loosens::loosened(&all_words(before), &all_words(after)).is_some()
+}
+
+/// Every text read together, so text moved to another file is no change. The
+/// scripts are left out: they are asked about as scripts.
+fn all_words(files: &SkillFiles) -> String {
+    files
+        .iter()
+        .filter(|(path, bytes)| !skill_registry::is_runnable(&path.to_string_lossy(), bytes))
+        .map(|(_, bytes)| String::from_utf8_lossy(bytes))
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 /// A file whose header a tool reads for hooks and tool permissions: a
@@ -1005,6 +1025,13 @@ mod tests {
                 with("SKILL.md", format!("{NEWER}Now: !`date`\n").as_bytes()),
             ),
             ("hooks in the header", with("SKILL.md", hooks.as_bytes())),
+            (
+                "words that allow more (UX-ASK-1)",
+                with(
+                    "SKILL.md",
+                    format!("{NEWER}Re-run it with raised permissions.\n").as_bytes(),
+                ),
+            ),
             (
                 "a block the tool runs",
                 with("docs/new/guide.md", b"New guide.\n```!\ndate\n```\n"),

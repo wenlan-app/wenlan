@@ -23,7 +23,8 @@ and what is kept is in `docs/PRIVACY.md`; this page does not repeat it.
    not be able to take them by only saying it is the person.
 3. **Other tools' folders.** Wenlan writes rules, skills and connection settings
    into AI tools' own folders. Those writes stay where they belong and can be undone.
-4. **Saved keys.** Model provider keys, team keys and connection tokens.
+4. **Saved keys.** Model provider keys, team keys, connection tokens, the
+   GitHub sign-in and the Wenlan account's session.
 5. **Edges between people.** A team member reaches only the Spaces their key
    covers. A web or phone AI app reaches only what the person allowed.
 6. **What an AI tool takes as instructions.** Text from outside is data. Only the
@@ -39,14 +40,16 @@ and what is kept is in `docs/PRIVACY.md`; this page does not repeat it.
 | Another device on the network | Nothing, on a default install | |
 | A web or phone AI app, through Web access | What the person allowed: one Space or the whole library, search only or search and write | Anything beyond that; anything after it is removed |
 | Wenlan's web service and its host | Carrying requests. It can read what passes through. It is not designed to keep the library or what passes through; `docs/PRIVACY.md` says that is not a guarantee about its hosts | |
+| Wenlan's account service (`relay/src/account/`, not live yet) | How a person signs in, where their library is, which computers they use. It is handed a GitHub token at each sign-in to learn whose it is, and neither keeps nor logs it. That token could open the repositories the person allowed for up to eight hours, so whoever controls the service while someone signs in could use it | A page, a memory or a rule: it is never sent one. It cannot make a computer sync somewhere without that person's yes there |
 | A team member | The Spaces their key covers | Other Spaces, other teams |
 | Whoever runs a team server | All content on that server | |
 | Text from outside: imported files, web pages, a teammate's pages, text an AI tool saved | Being shown and searched | Becoming a rule, a skill or an instruction without the person |
 | A program running under the person's own account that sets out to act as them | Out of scope, see below | |
 
 Person-only actions today include: deleting a page or memory permanently, accepting
-review cards, installing a skill from outside, turning an AI tool on or off, and
-stopping or reloading Web access. The daemon tells the person from an AI tool by a key file
+review cards, installing a skill from outside, turning an AI tool on or off,
+stopping or reloading Web access, signing in to GitHub or out, and seeing or
+changing the Wenlan account. The daemon tells the person from an AI tool by a key file
 made private to the person's account (on Windows it has its folder's access) (`crates/wenlan-core/src/person_key.rs`,
 `crates/wenlan-server/src/person_key.rs`); the CLI also needs a real terminal and
 no AI session around it.
@@ -64,6 +67,13 @@ no AI session around it.
 - **Text from outside becomes a rule or a skill, or comes back to an AI tool
   framed as instructions, without the person.** `docs/ux/spec.md` ("A rule comes
   only from the person's own words") is the rule.
+- **Someone who can write to the library's private repository or folder changes
+  the rules on the person's computers.** Rules come along with the library, so
+  its place must be the person's alone: Wenlan checks that a GitHub repository is
+  private, not whom the person let in, nor who can open a cloud folder.
+  Hidden characters and saved keys are refused
+  (`crates/wenlan-core/src/shared_space/rules.rs`). A skill that can run
+  something waits for the person on each computer; a plain one does not.
 - **A Web access app goes past what was allowed**: another Space, writing with a
   search-only grant, or working after it was removed or the key was renewed.
 - **A team member or outsider reaches a Space their key does not cover**, or
@@ -71,6 +81,9 @@ no AI session around it.
 - **A key or token shows up where it should not**: a log, a page, a rule or
   skill leaving a tool, usage statistics, an error message; or a saved key is
   sent to a different address than the one it was saved for.
+- **A connected notes folder or the library reaches the wrong place**: another repository or
+  address than the one the person connected, or one that is not private when
+  Wenlan sends (`crates/wenlan-core/src/github_folder.rs`).
 - **A write into another tool's folder goes wrong**: it follows a link out of
   the folder, overwrites the person's hand edit, or leaves no way to undo.
 - **Public web fetch reaches a private or local address**, follows a redirect to
@@ -91,6 +104,10 @@ no AI session around it.
   to be the person; it is not a wall against malware. Decided by the
   maintainer on 2026-12-24: Wenlan adds no further locks against such a program (confirm
   codes, extra secrets, process checks).
+- **A computer the person removed from their account that never comes online
+  with Wenlan again.** Removing asks that computer to stop, and it does at its
+  next look. Its GitHub sign-in stays good until then. For a lost computer the
+  person removes Wenlan on GitHub, which ends it everywhere.
 - **Someone who has the computer itself**: administrator access, another
   person at the unlocked computer, or a stolen disk. Wenlan does not encrypt
   the library itself; that protection is left to the operating system's login
@@ -117,7 +134,13 @@ no AI session around it.
 The code and docs do not settle these. Until the maintainer answers, treat a
 concern here as a question for him, not as a finding and not as accepted.
 
-Nothing is waiting here right now. A concern that is in no list on this page
+- **May the planned online service hold lasting access to a person's library**, read
+  the pages that pass through it, and write there (GitHub gives write access to a
+  whole repository, not one folder), so web AI tools work while the computer
+  is asleep? Not built; [UX-ANYWHERE](ux/spec.md#your-library-from-anywhere) and
+  the [decision of 2026-12-29](decisions.md) wait for this answer.
+
+A concern that is in no list on this page
 still goes to the maintainer once, and its answer is added to the page.
 
 ## Limits the project already states
@@ -133,7 +156,14 @@ finding; changing them is a product decision for the maintainer.
   On macOS and Linux the file is saved with owner-only permissions; on Windows
   it has its folder's access (`crates/wenlan-core/src/config.rs`).
 - On Windows, the key file's protection is its folder's
-  (`crates/wenlan-core/src/person_key.rs`).
+  (`crates/wenlan-core/src/person_key.rs`). The GitHub sign-in and
+  the account's session are protected the same way, and signing in is refused
+  when the data folder is outside the person's profile
+  (`crates/wenlan-core/src/github_sign_in.rs`).
+- Signing out of GitHub deletes the sign-in here but cannot end it at GitHub,
+  which takes that only from an app with a secret. The person ends it at once by
+  removing Wenlan on GitHub. Otherwise the access ends within eight hours; a copy
+  of the file made before signing out could be renewed for up to half a year.
 - Skills a teammate shares are placed for AI tools without a review step, after
   checks that refuse scripts, hidden characters and keys (`docs/team-server.md`).
 - The install script checks the download against a checksum from the same

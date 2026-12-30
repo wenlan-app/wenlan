@@ -8,6 +8,9 @@
 
 pub use wenlan_types;
 
+pub mod about_you;
+pub mod about_you_night;
+pub mod account;
 pub mod agent_cli_llm;
 pub mod ai_memory_import;
 pub mod attachments;
@@ -39,6 +42,7 @@ pub mod db;
 pub mod decay;
 mod derived_artifact_state;
 pub mod diagrams;
+pub mod disk;
 pub mod document_enrichment;
 #[cfg(test)]
 mod drift_guard;
@@ -54,6 +58,8 @@ pub mod faithfulness;
 pub mod folder_check;
 pub(crate) mod folder_looks;
 pub mod folder_read;
+pub mod github_folder;
+pub mod github_sign_in;
 pub mod home_bin;
 pub mod housekeeping;
 pub mod importer;
@@ -63,6 +69,7 @@ pub mod kg_quality;
 pub mod linked_vault;
 pub mod lint;
 pub mod llm_provider;
+pub mod loosens;
 pub mod maintenance;
 pub mod member_view;
 pub mod memory_projects;

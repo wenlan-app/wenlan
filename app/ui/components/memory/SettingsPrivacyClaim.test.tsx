@@ -45,6 +45,8 @@ vi.mock("../../lib/tauri", () => ({
   getModelChoice: vi.fn(() => Promise.resolve([null, null])),
   getOnDeviceModel: vi.fn(() => Promise.resolve({ models: [], loaded: null, selected: null })),
   getResolvedRouting: vi.fn(() => Promise.resolve(null)),
+  githubSignIn: vi.fn().mockResolvedValue({ state: "signed_out" }),
+  wenlanAccount: vi.fn().mockResolvedValue({ state: "off", sign_ins: [], computers: [] }),
   getProfile: vi.fn(() =>
     Promise.resolve({
       id: "p1",

@@ -456,6 +456,10 @@ main|post|/api/rules/setup/skill-updates|wenlan_server::rulesync_routes::skill_u
 main|get|/api/rules/setup/shared-edits|wenlan_server::rulesync_routes::shared_edits
 main|post|/api/rules/setup/shared-edits/decide|wenlan_server::rulesync_routes::decide_shared_edit
 main|post|/api/rules/setup/sync|wenlan_server::rulesync_routes::sync
+main|get|/api/about-you|wenlan_server::about_you_routes::handle_read
+main|put|/api/about-you|wenlan_server::about_you_routes::handle_save
+main|post|/api/about-you/change|wenlan_server::about_you_routes::handle_change
+main|post|/api/about-you/undo|wenlan_server::about_you_routes::handle_undo
 main|post|/api/rules/personal/show|wenlan_server::rulesync_routes::personal_rules::show
 main|post|/api/rules/personal/propose|wenlan_server::rulesync_routes::personal_rules::propose
 main|post|/api/rules/web/suggest|wenlan_server::rulesync_routes::web_suggestions::suggest
@@ -469,6 +473,7 @@ main|get|/api/rules/personal/plan/{id}|wenlan_server::rulesync_routes::personal_
 main|post|/api/rules/personal/apply|wenlan_server::rulesync_routes::personal_rules::apply
 main|get|/api/rules/personal/ai-tool/waiting|wenlan_server::rulesync_routes::personal_rules::ai_tool::waiting
 main|post|/api/rules/personal/ai-tool/answer|wenlan_server::rulesync_routes::personal_rules::ai_tool::answer
+main|post|/api/rules/personal/ai-tool/undo|wenlan_server::rulesync_routes::personal_rules::ai_tool::undo
 main|get|/api/rules/personal/applied|wenlan_server::rulesync_routes::personal_rules::applied::list
 main|post|/api/rules/personal/applied/{id}/undo|wenlan_server::rulesync_routes::personal_rules::applied::undo
 main|get|/api/rules/personal/history|wenlan_server::rulesync_routes::personal_rules::history
@@ -526,3 +531,16 @@ main|post|/api/remote-link/stop|wenlan_server::remote_link_routes::stop
 main|post|/api/remote-link/test|wenlan_server::remote_link_routes::test_connection
 main|post|/api/remote-link/notice/take|wenlan_server::remote_link_routes::take_notice
 main|get|/api/fs/folder-check|wenlan_server::folder_check_routes::handle_folder_check
+main|get|/api/github/sign-in|wenlan_server::github_sign_in_routes::status
+main|post|/api/github/sign-in/start|wenlan_server::github_sign_in_routes::start
+main|post|/api/github/sign-in/check|wenlan_server::github_sign_in_routes::check
+main|post|/api/github/sign-out|wenlan_server::github_sign_in_routes::sign_out
+main|get|/api/linked-vaults/github|wenlan_server::github_folder_routes::on_github
+main|post|/api/linked-vaults/github|wenlan_server::github_folder_routes::connect
+main|post|/api/linked-vaults/github/sync|wenlan_server::github_folder_routes::sync_now
+main|get|/api/library/github|wenlan_server::github_library_routes::status
+main|post|/api/library/github|wenlan_server::github_library_routes::connect
+main|post|/api/library/github/sync|wenlan_server::github_library_routes::sync_now
+main|get|/api/account|wenlan_server::account_routes::status
+main|delete|/api/account|wenlan_server::account_routes::delete_account
+main|delete|/api/account/computers/{id}|wenlan_server::account_routes::remove_computer

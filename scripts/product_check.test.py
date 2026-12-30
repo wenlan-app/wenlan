@@ -471,6 +471,8 @@ class PageTest(unittest.TestCase):
         pages = [p for p in glob.glob(os.path.join(root, "docs", "product", "*.md")) if not p.endswith("README.md")]
         rust = "".join(open(p, encoding="utf-8").read() for p in
                        glob.glob(os.path.join(root, "crates", "**", "*.rs"), recursive=True))
+        ui = "".join(open(p, encoding="utf-8").read() for p in
+                     glob.glob(os.path.join(root, "app", "ui", "**", "*.test.tsx"), recursive=True))
         for page in pages:
             with open(page, encoding="utf-8") as f:
                 rows = re.findall(r"^\| \d+ \|.*\| ([^|]+) \|$", f.read(), re.M)
@@ -482,7 +484,7 @@ class PageTest(unittest.TestCase):
                     if kind == "nightly":
                         self.assertIn(name, [line["id"] for line in pc.LINES if line["checks"]])
                     else:
-                        self.assertIn("fn %s(" % name, rust)
+                        self.assertTrue("fn %s(" % name in rust or re.search(r'\bit\("[^"]*\b%s\b' % name, ui), name)
 
     def test_a_promise_is_kept_only_when_every_line_was_checked(self):
         with tempfile.TemporaryDirectory() as out:

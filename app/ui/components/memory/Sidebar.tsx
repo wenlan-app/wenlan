@@ -3,7 +3,9 @@ import { forwardRef, useEffect, useMemo, useRef, useState, useSyncExternalStore 
 import { GearSix, SidebarSimple } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { AccountRow } from "./AccountRow";
 import IdentityCard from "./IdentityCard";
+import type { SettingsSection } from "./settings/SettingsSidebar";
 import { PrimaryNavigation, SIDEBAR_RECENT_LISTED, type RecentNavigationPage } from "./navigation/PrimaryNavigation";
 import { useRecentPlaces, useRecentSectionPages, useSectionPages } from "./pages/useSectionPages";
 import { howIWorkPageTitle } from "./skills/howIWorkModel";
@@ -54,7 +56,7 @@ interface SidebarProps {
   /** Recent opens a skill or a rules tile as a tab, as it opens a page. */
   readonly onOpenSkill?: (name: string) => void;
   readonly onOpenRule?: (key: string, title: string) => void;
-  readonly onNavigateSettings?: () => void;
+  readonly onNavigateSettings?: (section: SettingsSection) => void;
   readonly onNavigateSpaces?: (create: boolean) => void;
   /** The Private / team switch, above everything; only for someone on a team. */
   readonly switcher?: (compact: boolean) => React.ReactNode;
@@ -230,6 +232,7 @@ export default function Sidebar({
   const asideRef = useRef<HTMLElement>(null);
   const overlay = presentation === "overlay";
   const compact = !overlay && mode === "icons";
+  const openSettings = onNavigateSettings && (() => onNavigateSettings("general"));
   const closeOverlay = overlay ? onRequestClose : undefined;
   const sidebarVisible = overlay ? open : !hidden;
 
@@ -388,21 +391,22 @@ export default function Sidebar({
             />
           )}
           <ReviewEnvironmentBadge compact />
-          {!web && <IdentityCard
+          {!web && !useNewSidebar && <IdentityCard
             compact={compact}
             onOpenDetail={closeAfterNavigation(onEntityClick, closeOverlay)}
-            onOpenSettings={closeAfterNavigation(onNavigateSettings, closeOverlay)}
-            showSettings={!useNewSidebar}
+            onOpenSettings={closeAfterNavigation(openSettings, closeOverlay)}
             onOpenAbout={closeAfterNavigation(onOpenAbout, closeOverlay)}
             onConnectTool={closeAfterNavigation(onConnectTool, closeOverlay)}
           />}
-          {useNewSidebar && <div className="notes-settings-divider" />}
           {sidebarVisible && !web && useNewSidebar && <ServiceStatus compact={compact} />}
-          {(web || useNewSidebar) && onNavigateSettings && (
+          {useNewSidebar && onNavigateSettings && (
+            <AccountRow compact={compact} onOpenSettings={(section) => { onNavigateSettings(section); closeOverlay?.(); }} />
+          )}
+          {web && !useNewSidebar && openSettings && (
             <button
               aria-label={t("identityCard.settings")}
               className={compact ? "notes-rail-button" : "notes-primary-link"}
-              onClick={closeAfterNavigation(onNavigateSettings, closeOverlay)}
+              onClick={closeAfterNavigation(openSettings, closeOverlay)}
               title={compact ? t("identityCard.settings") : undefined}
               type="button"
             >

@@ -839,7 +839,7 @@ async fn run_daemon(startup_repair_claim: Option<StartupRepairClaim>) -> anyhow:
         reranker_cache_dir,
         deep_bgebase_pending,
     } = startup::prepare_startup_state(
-        wenlan_root,
+        wenlan_root.clone(),
         data_dir.clone(),
         brief_status_root,
         &startup_repair_claim,
@@ -900,6 +900,15 @@ async fn run_daemon(startup_repair_claim: Option<StartupRepairClaim>) -> anyhow:
         }
     }
 
+    match wenlan_core::github_sign_in::GithubSignIn::open(&wenlan_root, Default::default()) {
+        Ok(sign_in) => server_state.github_sign_in = Some(sign_in),
+        Err(error) => tracing::warn!("GitHub sign-in is not available: {error}"),
+    }
+    match wenlan_core::account::Account::open(&wenlan_root) {
+        Ok(account) => server_state.account = Some(account),
+        Err(error) => tracing::warn!("The Wenlan account is not available: {error}"),
+    }
+
     server_state.bound_port = listener.local_addr()?.port();
     let telemetry = server_state.telemetry.clone();
 
@@ -952,6 +961,11 @@ async fn run_daemon(startup_repair_claim: Option<StartupRepairClaim>) -> anyhow:
         things_intake::start(shared.clone(), shutdown.subscribe());
         files_mirror::start(shared.clone(), shutdown.subscribe());
         daily_backup::start(shared.clone(), shutdown.subscribe());
+        wenlan_server::account_routes::keep_signed_in(shared.clone(), shutdown.subscribe());
+        wenlan_server::github_folder_routes::keep_folders_the_same(
+            shared.clone(),
+            shutdown.subscribe(),
+        );
         icon_supervisor::start(
             &resolve_wenlan_root(),
             wenlan_server::remote_link_routes::loopback_origin_for_listener(listener.local_addr()?),
@@ -1099,6 +1113,7 @@ async fn ingest_batch_process(
 }
 
 fn main() -> anyhow::Result<()> {
+    wenlan_types::this_computer::is_reached_without_a_proxy();
     // Debug builds of the daemon need ~0.96 MiB of main-thread stack for a
     // fresh start (measured 2026-11 on macOS: clap's Command builder 214 KB,
     // MemoryDB::run_migrations_up_to 475 KB). The Windows main thread has only

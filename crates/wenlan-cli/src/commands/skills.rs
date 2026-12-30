@@ -1171,6 +1171,13 @@ pub(super) fn skill_proposal_line(proposal: &SkillProposal) -> String {
         );
     }
     let what = match &proposal.origin {
+        SkillProposalOrigin::Agent { .. } if proposal.made_by() == VersionMaker::OtherComputer => {
+            if proposal.changes.is_some() {
+                "change from your other computer".to_owned()
+            } else {
+                "new skill from your other computer".to_owned()
+            }
+        }
         SkillProposalOrigin::Agent { .. } => {
             let (change, by) = (
                 proposal.changes.is_some(),
@@ -1231,6 +1238,7 @@ fn version_maker_words(version: &SkillProposal) -> String {
         VersionMaker::Tool(tool) => format!("Saved by {}", tool.display_name()),
         VersionMaker::AiTool => "Saved by an AI tool on this computer".into(),
         VersionMaker::WebApp => "Saved from a web AI app".into(),
+        VersionMaker::OtherComputer => "From your other computer".into(),
     }
 }
 
@@ -1479,6 +1487,11 @@ fn held_for_a_person(held: &HeldSkillsList, installed: Option<&InstalledSkillsRe
                     .map(|tool| tool_display_name(tool))
                     .collect();
                 format!("added by you in {}", and_list(&names))
+            }
+            SkillSetBy::Saved { by: Some(tool) }
+                if tool == wenlan_types::rulesync_skill::FROM_LIBRARY =>
+            {
+                "from your other computer".to_owned()
             }
             SkillSetBy::Saved { by: Some(tool) } => {
                 let name = wenlan_core::rulesync_personal::PERSONAL_TARGETS
@@ -1889,27 +1902,41 @@ fn import_result_for_a_person(result: &SkillImportResult, base: &str) -> String 
 }
 
 /// Installing, taking in and removing change every AI tool's folder, so only
-/// the person may ask (UX-SKILL-13): the command must be typed by them in a
+/// the person may ask (UX-SKILL-13).
+const THE_PERSONS: &str = "install, take in or remove a skill";
+
+/// Only the person may `what`: the command must be typed by them in a
 /// terminal, where they can read what is shown and answer. A pipe, a script
-/// or an AI tool that named itself is refused before anything is asked of
+/// or an AI tool is refused before anything is asked of
 /// the daemon, and there is no flag that answers for the person. The refusal
 /// names `command`, the exact command to type, so it needs no app.
+pub(super) fn only_the_person(client: &WenlanClient, what: &str, command: &str) -> Result<()> {
+    require_the_person_at_a_terminal(
+        std::io::stdin().is_terminal(),
+        std::io::stdout().is_terminal(),
+        client.runs_for_an_ai_tool(),
+        what,
+        command,
+    )
+}
+
 fn require_the_person_at_a_terminal(
     stdin_is_terminal: bool,
     stdout_is_terminal: bool,
-    names_an_agent: bool,
+    runs_for_an_ai_tool: bool,
+    what: &str,
     command: &str,
 ) -> Result<()> {
-    if names_an_agent {
+    if runs_for_an_ai_tool {
         bail!(
-            "only the person can install, take in or remove a skill, and this command is running \
-             as an AI tool. Ask them to run `{command}` in their own terminal"
+            "only the person can {what}, and this command is running as an AI tool. Ask them to \
+             run `{command}` in their own terminal"
         );
     }
     if !stdin_is_terminal || !stdout_is_terminal {
         bail!(
-            "only the person can install, take in or remove a skill: run `{command}` in your own \
-             terminal and answer the question yourself (there is no flag to skip it)"
+            "only the person can {what}: run `{command}` yourself, in your own terminal (there \
+             is no flag to skip this)"
         );
     }
     Ok(())
@@ -1979,10 +2006,9 @@ async fn install(
     only_in: Option<String>,
 ) -> Result<()> {
     let (source, skill_id) = skill_address(skill)?;
-    require_the_person_at_a_terminal(
-        std::io::stdin().is_terminal(),
-        std::io::stdout().is_terminal(),
-        client.names_an_agent(),
+    only_the_person(
+        client,
+        THE_PERSONS,
         &format!("wenlan skills install {}", one_line(skill.trim())),
     )?;
     let scope = match only_in.map(|name| name.trim().to_string()) {
@@ -2034,12 +2060,7 @@ async fn import(
         .chain(names.iter().map(|name| one_line(name)))
         .collect::<Vec<_>>()
         .join(" ");
-    require_the_person_at_a_terminal(
-        std::io::stdin().is_terminal(),
-        std::io::stdout().is_terminal(),
-        client.names_an_agent(),
-        &command,
-    )?;
+    only_the_person(client, THE_PERSONS, &command)?;
     let mut found = client.scan_local_skills().await?;
     if !names.is_empty() {
         if let Some(missing) = names
@@ -2276,12 +2297,7 @@ async fn remove(
         ),
         None => format!("wenlan skills remove {}", one_line(name)),
     };
-    require_the_person_at_a_terminal(
-        std::io::stdin().is_terminal(),
-        std::io::stdout().is_terminal(),
-        client.names_an_agent(),
-        &command,
-    )?;
+    only_the_person(client, THE_PERSONS, &command)?;
     let tool = tool
         .map(|tool| {
             named_skill_tool(tool)
@@ -4411,16 +4427,17 @@ mod tests {
     #[test]
     fn ux_skill_13_install_and_import_need_the_person_at_a_terminal() {
         let command = "wenlan skills install o/r/notes";
-        assert!(require_the_person_at_a_terminal(true, true, false, command).is_ok());
+        assert!(require_the_person_at_a_terminal(true, true, false, THE_PERSONS, command).is_ok());
         for (stdin, stdout, agent) in [
             (false, true, false),
             (true, false, false),
             (false, false, false),
             (true, true, true),
         ] {
-            let refusal = require_the_person_at_a_terminal(stdin, stdout, agent, command)
-                .unwrap_err()
-                .to_string();
+            let refusal =
+                require_the_person_at_a_terminal(stdin, stdout, agent, THE_PERSONS, command)
+                    .unwrap_err()
+                    .to_string();
             assert!(
                 refusal.starts_with("only the person can install"),
                 "{refusal}"
@@ -4568,6 +4585,7 @@ mod receipt_tests {
     fn ux_cli_18_terminal_receipts_match_the_ai_tool() {
         let base = "http://127.0.0.1:7878";
         let saved = SaveRuleResponse {
+            waiting_plan: None,
             status: wenlan_types::SavedRuleStatus::Saved,
             rule_id: Some("r1".into()),
             space_name: String::new(),
@@ -4587,11 +4605,13 @@ mod receipt_tests {
         assert_eq!(saved_for_a_person(&saved, "Ship on\nTuesdays", base),
             "Wenlan · rule created\n\"Ship on Tuesdays\" · every Space\n  sent to: ! Codex needs review\n  Open http://127.0.0.1:7878/#/page/page_1\nTo remove it: `wenlan rules remove r1`. Skipped Cursor. Review its file.\n");
         let removed = RemoveRuleResponse {
+            waiting_plan: None,
             status: wenlan_types::SavedRuleStatus::Removed,
             id: "r1".into(),
             text: Some("Ship on Tuesdays".into()),
             page_id: "page_1".into(),
             page_title: "Rules".into(),
+            was: None,
             revision_card_id: None,
             message: "Removed from Rules, whose history keeps it. Skipped Cursor. Review its file."
                 .into(),
@@ -4600,6 +4620,7 @@ mod receipt_tests {
         assert_eq!(removed_rule_for_a_person(&removed, base),
             "Wenlan · rule removed\n\"Ship on Tuesdays\" · from Rules\nSkipped Cursor. Review its file.\n");
         let skill = SaveSkillResult::Saved {
+            undo: None,
             outdated: false,
             name: "notes".into(),
             delivery: None,
@@ -4636,6 +4657,7 @@ mod receipt_tests {
     #[test]
     fn ux_chat_18_the_terminal_names_the_tools_a_rule_reached() {
         let saved = SaveRuleResponse {
+            waiting_plan: None,
             status: wenlan_types::SavedRuleStatus::Saved,
             rule_id: Some("r1".into()),
             space_name: String::new(),

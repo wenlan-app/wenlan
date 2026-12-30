@@ -9,7 +9,6 @@ import {
   checkFolder,
   listShares,
   lookInSharedFolder,
-  setLibraryMainDevice,
   shareLibrary,
   stopSharingLibrary,
   suggestLibraryFolder,
@@ -20,12 +19,13 @@ import LibrarySyncSettings from "./LibrarySyncSettings";
 
 vi.mock("../../../../lib/tauri", () => ({
   checkFolder: vi.fn(),
+  githubSignIn: vi.fn(() => Promise.resolve({ state: "signed_out" })),
+  wenlanAccount: vi.fn(() => Promise.resolve({ state: "off", sign_ins: [], computers: [] })),
   listShares: vi.fn(),
   lookInSharedFolder: vi.fn(),
   revealSharedFolder: vi.fn(() => Promise.resolve()),
   shareLibrary: vi.fn(() => Promise.resolve({ exported: 0, applied: 0, conflicts: 0, skipped: 0 })),
   stopSharingLibrary: vi.fn(() => Promise.resolve()),
-  setLibraryMainDevice: vi.fn(() => Promise.resolve({})),
   suggestLibraryFolder: vi.fn(),
 }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
@@ -98,6 +98,13 @@ describe("library sync row", () => {
     expect(screen.queryByTestId("settings-web-command")).not.toBeInTheDocument();
   });
 
+  it("UX-QUIET-1: says Syncing while pages wait for the next turn", async () => {
+    const last = on.last!;
+    vi.mocked(listShares).mockResolvedValue([{ ...on, last: { ...last, counts: { ...last.counts, waiting: 40 } } }]);
+    renderRow();
+    expect(await screen.findByText("Google Drive · Syncing…")).toBeInTheDocument();
+  });
+
   it("is off by default and starts syncing with the chosen folder", async () => {
     vi.mocked(open).mockResolvedValue(FOLDER);
     vi.mocked(lookInSharedFolder).mockResolvedValue(null);
@@ -142,18 +149,13 @@ describe("library sync row", () => {
     expect(screen.getByRole("button", { name: "Start syncing" })).toBeDisabled();
   });
 
-  it("lists the computers on one line and changes the main one", async () => {
+  it("says when it synced last, and shows the folder", async () => {
     vi.mocked(listShares).mockResolvedValue([on]);
     renderRow();
     expect(await screen.findByText("Google Drive · synced 2 min. ago")).toBeInTheDocument();
-    expect(screen.getByText("MacBook (this one, main), Windows PC")).toBeInTheDocument();
-    expect(screen.queryByText("Main computer")).not.toBeInTheDocument();
     expect(screen.getByText("Google Drive › Wenlan")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Change" })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Change main" }));
-    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Choose the main computer" }), "d2");
-    await waitFor(() => expect(setLibraryMainDevice).toHaveBeenCalledWith("d2"));
   });
 
   it("asks before it stops syncing", async () => {

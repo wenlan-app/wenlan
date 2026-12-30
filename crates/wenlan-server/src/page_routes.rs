@@ -820,6 +820,7 @@ fn remover_actor(remover: &wenlan_core::post_write::PageRemover<'_>) -> String {
         }
         wenlan_core::post_write::PageRemover::Member(actor) => (*actor).to_string(),
         wenlan_core::post_write::PageRemover::Ai(agent)
+        | wenlan_core::post_write::PageRemover::AiTakesBack { agent, .. }
         | wenlan_core::post_write::PageRemover::MemberAi(agent) => {
             wenlan_core::db::page_history_actor::ai_actor(agent)
         }
@@ -1246,11 +1247,15 @@ fn set_page_space_error(error: wenlan_core::db::SetPageSpaceError) -> ServerErro
     }
 }
 
-/// `?permanent=true` on `DELETE /api/pages/{id}`.
+/// `?permanent=true` or `?added_version=N` on `DELETE /api/pages/{id}`.
 #[derive(Debug, Default, serde::Deserialize)]
 pub struct DeletePageQuery {
     #[serde(default)]
     pub permanent: bool,
+    /// An AI tool takes back a page it added, still at this version: allowed
+    /// also for a page without sources, as long as AI tools wrote all of it.
+    #[serde(default)]
+    pub added_version: Option<i64>,
 }
 
 /// DELETE /api/pages/{id}
@@ -1289,7 +1294,12 @@ pub async fn handle_delete_page(
         return Err(ServerError::NotFound(format!("page {id} not found")));
     }
     let agent = extract_agent_name(&headers, None);
-    let remover = page_remover(&headers, &agent);
+    let remover = match (page_remover(&headers, &agent), query.added_version) {
+        (wenlan_core::post_write::PageRemover::Ai(agent), Some(version)) => {
+            wenlan_core::post_write::PageRemover::AiTakesBack { agent, version }
+        }
+        (remover, _) => remover,
+    };
     if !query.permanent {
         let session = crate::session_routes::extract_session_ref(&headers);
         let actor = remover_actor(&remover);
@@ -1410,6 +1420,23 @@ pub async fn handle_search_pages(
     } else {
         literal
     };
+    // The page a person names comes first. Search by meaning can miss a title
+    // it has no sense for (a name, a code) and ranks a page that only mentions
+    // the words above the page itself.
+    if req.page_type.is_none() {
+        let mut titled = db
+            .pages_titled(&req.query, limit, &scope)
+            .await
+            .map_err(|e| ServerError::SearchFailed(e.to_string()))?;
+        for page in &mut titled {
+            page.relevance_score = match results.iter().position(|hit| hit.id == page.id) {
+                Some(at) => results.remove(at).relevance_score,
+                None => wenlan_core::pages::PAGE_RELEVANCE_FLOOR,
+            };
+        }
+        titled.append(&mut results);
+        results = titled;
+    }
     results.truncate(limit);
     let results = wenlan_core::truth_adapter::filter_pages(&db, &view.grant, results)
         .await

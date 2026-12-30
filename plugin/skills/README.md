@@ -51,8 +51,9 @@ ordered chain below. Higher layers override lower ones:
 
 The terminal (`wenlan`) and the local MCP server (`wenlan-mcp` over stdio)
 walk the same chain from the folder they were started in, so an AI tool
-connected without this plugin lands in the same Space. `wenlan init`, run
-inside a repository, makes the Space layer 5 looks for.
+connected without this plugin lands in the same Space. The first save from a
+repository of the person's makes the Space layer 5 looks for; `wenlan init`,
+run inside a repository, makes it at once.
 
 To pin a session to a specific bucket regardless of cwd, set
 `WENLAN_SPACE` before invoking Claude Code. To pin by working directory

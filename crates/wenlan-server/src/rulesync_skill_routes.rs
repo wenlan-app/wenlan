@@ -28,8 +28,8 @@ use wenlan_types::rulesync_skill::{
     SaveSkillRequest, SaveSkillResult, SavedSkillScope, SavedSkillTool, SkillDeliveryChange,
     SkillDeliveryFile, SkillDeliveryPreview, SkillPermissionChange, SkillProposal,
     SkillProposalChanges, SkillProposalOrigin, SkillProposalsResponse, SkillReviewAction,
-    SkillReviewRequest, WithdrawSkillsRequest, WithdrawSkillsResponse, PENDING_SKILLS_COMMAND,
-    SKILL_UNCHANGED,
+    SkillReviewRequest, SkillUndo, WithdrawSkillsRequest, WithdrawSkillsResponse,
+    PENDING_SKILLS_COMMAND, SKILL_UNCHANGED,
 };
 use wenlan_types::skill_registry::{InstalledSkill, InstalledSkillRow, Scope, Verdict};
 
@@ -40,6 +40,9 @@ use crate::rulesync_routes::{
     require_local_person, Setup, SkillPackages, SkillReviewDelivery, UnsupportedRulesyncState,
 };
 use crate::state::SharedState;
+#[cfg(test)]
+pub(crate) use renders::all_renderers;
+use renders::CardRenders;
 
 const SKILL_STATE: &str = "skills.json";
 const SKILL_BLOBS: &str = "skills-blobs";
@@ -51,6 +54,8 @@ const MAX_QUIET_DRAFTS: usize = 200;
 
 #[path = "rulesync_skill_ai_tool.rs"]
 pub(crate) mod ai_tool;
+#[path = "rulesync_skill_renders.rs"]
+mod renders;
 #[path = "rulesync_skill_sent.rs"]
 mod sent;
 #[path = "rulesync_skill_twin.rs"]
@@ -124,7 +129,10 @@ fn submitter(headers: &HeaderMap) -> Result<Submitter, ServerError> {
     crate::agent_presence::agent_name_header(headers)
         .map(str::trim)
         .filter(|name| {
-            !name.is_empty() && name.len() <= 128 && skill_registry::printable(name) == *name
+            !name.is_empty()
+                && name.len() <= 128
+                && skill_registry::printable(name) == *name
+                && *name != wenlan_types::rulesync_skill::FROM_LIBRARY
         })
         .map(|name| Submitter::Agent(name.into()))
         .ok_or_else(|| {
@@ -151,11 +159,10 @@ pub(crate) fn save_skill_on(
     request: SaveSkillRequest,
 ) -> Result<SaveSkillResult, ServerError> {
     let files = skills::uploaded_files(&request).map_err(validation)?;
-    let lock = setup.lock().map_err(failed_store)?;
-    let mut store = SkillStore::open(&setup.data).map_err(failed_store)?;
-    let outdated = matches!(&caller, Submitter::Agent(agent) if store.state.tell_outdated(agent, &request.name, false));
-    let result = match caller {
+    match caller {
         Submitter::Person => {
+            let lock = setup.lock().map_err(failed_store)?;
+            let mut store = SkillStore::open(&setup.data).map_err(failed_store)?;
             store.state.flowed.retain(|old| old.name != request.name);
             refuse_installed_name(&request.name).map_err(conflict)?;
             if store.state.review_holds.contains_key(&request.name) {
@@ -171,41 +178,76 @@ pub(crate) fn save_skill_on(
             // The person's own edit through Wenlan: a skill they share
             // with their team takes the team's copy along.
             crate::team_routes::skills::follow_person_edit(&request.name);
-            saved(request.name, unchanged)
+            Ok(saved(request.name, unchanged))
         }
-        Submitter::Agent(agent) => {
-            // The same skill under another name is the one already
-            // there: no second card for it (UX-SKILL-50).
-            if let Some(same) = store.state.same_skill_elsewhere(&request.name, &files) {
-                if outdated {
-                    store.save().map_err(failed_store)?;
-                }
-                return Ok(with_outdated(same, outdated));
-            }
-            let draft = Draft {
-                base: store.state.revision(&request.name).map_err(failed_store)?,
-                name: request.name,
-                scope: request.scope,
-                source: Candidate::Agent { agent, files },
-                web: None,
-                twin: None,
-                same: Vec::new(),
-            };
-            let proposal = store.state.propose_agent(draft).map_err(conflict)?;
+        Submitter::Agent(agent) => agent_saves(setup, agent, request.name, request.scope, files),
+    }
+}
+
+/// A skill another computer of the person has, through the library: a plain
+/// one goes to the tools here with Undo, any other waits for the person, the
+/// same as an AI tool's save.
+pub(crate) fn offer_from_library(
+    setup: &Setup,
+    name: &str,
+    files: SkillFiles,
+) -> Result<SaveSkillResult, ServerError> {
+    wenlan_core::rulesync_skill::preview(name, &files).map_err(validation)?;
+    let (by, scope) = (
+        wenlan_types::rulesync_skill::FROM_LIBRARY.to_owned(),
+        SavedSkillScope::Shared,
+    );
+    agent_saves(setup, by, name.to_owned(), scope, files)
+}
+
+fn agent_saves(
+    setup: &Setup,
+    agent: String,
+    name: String,
+    scope: SavedSkillScope,
+    files: SkillFiles,
+) -> Result<SaveSkillResult, ServerError> {
+    let lock = setup.lock().map_err(failed_store)?;
+    let mut store = SkillStore::open(&setup.data).map_err(failed_store)?;
+    let outdated = store.state.tell_outdated(&agent, &name, false);
+    // The same skill under another name is the one already
+    // there: no second card for it (UX-SKILL-50).
+    if let Some(same) = store.state.same_skill_elsewhere(&name, &files) {
+        if outdated {
             store.save().map_err(failed_store)?;
-            drop(lock);
-            // A plain change to a skill the person holds goes on by
-            // itself and is listed with Undo (UX-SKILL-50).
-            let session = RenderSession::new(&setup.binary);
-            match sent::flow_agent_save(setup, &proposal.id, |target, skills| {
-                setup.render_skills(&session, target, skills)
-            }) {
-                Ok(written) => {
-                    let message = written.as_ref().map_or_else(
-                        || SKILL_UNCHANGED.to_owned(),
-                        |sent| sent.told(&proposal.name),
-                    );
-                    with_outdated(
+        }
+        return Ok(with_outdated(same, outdated));
+    }
+    let draft = Draft {
+        base: store.state.revision(&name).map_err(failed_store)?,
+        name,
+        scope,
+        source: Candidate::Agent { agent, files },
+        web: None,
+        twin: None,
+        same: Vec::new(),
+    };
+    let proposal = store.state.propose_agent(draft).map_err(conflict)?;
+    store.save().map_err(failed_store)?;
+    drop(lock);
+    // A plain change to a skill the person holds goes on by
+    // itself and is listed with Undo (UX-SKILL-50).
+    let session = RenderSession::new(&setup.binary);
+    let renders = CardRenders::new(|renderers: &[&str], skills: &SkillPackages| {
+        setup.render_skills_for(&session, renderers, skills)
+    });
+    Ok(
+        match sent::flow_agent_save(setup, &proposal.id, |target, skills| {
+            renders.render(target, skills)
+        }) {
+            Ok(written) => {
+                let undo = written.as_ref().map(|sent| sent.undo.clone());
+                let message = written.as_ref().map_or_else(
+                    || SKILL_UNCHANGED.to_owned(),
+                    |sent| sent.told(&proposal.name),
+                );
+                with_outdated(
+                    with_undo(
                         saved_with_delivery(
                             proposal.name,
                             RulesSyncReport {
@@ -220,46 +262,46 @@ pub(crate) fn save_skill_on(
                                 message,
                             },
                         ),
-                        outdated,
-                    )
+                        undo,
+                    ),
+                    outdated,
+                )
+            }
+            Err(error) => {
+                tracing::debug!(%error, "An AI tool's skill save stays a question");
+                // The question as the person sees it, with any other
+                // version waiting beside it.
+                let shown = SkillStore::open(&setup.data)
+                    .and_then(|store| {
+                        let enrolled = setup.enrolled_target_ids()?;
+                        let draft = store
+                            .state
+                            .proposals
+                            .get(&proposal.id)
+                            .context("this skill proposal is no longer current")?;
+                        store.state.show(
+                            setup,
+                            &proposal.id,
+                            draft,
+                            &enrolled,
+                            &HeldSkills::default(),
+                        )
+                    })
+                    .unwrap_or(proposal);
+                // Why it asks is for the person's list: the AI tool
+                // that saved is only told a question waits.
+                let mut shown = shown;
+                shown.hold = None;
+                for other in &mut shown.other_versions {
+                    other.hold = None;
                 }
-                Err(error) => {
-                    tracing::debug!(%error, "An AI tool's skill save stays a question");
-                    // The question as the person sees it, with any other
-                    // version waiting beside it.
-                    let shown = SkillStore::open(&setup.data)
-                        .and_then(|store| {
-                            let enrolled = setup.enrolled_target_ids()?;
-                            let draft = store
-                                .state
-                                .proposals
-                                .get(&proposal.id)
-                                .context("this skill proposal is no longer current")?;
-                            store.state.show(
-                                setup,
-                                &proposal.id,
-                                draft,
-                                &enrolled,
-                                &HeldSkills::default(),
-                            )
-                        })
-                        .unwrap_or(proposal);
-                    // Why it asks is for the person's list: the AI tool
-                    // that saved is only told a question waits.
-                    let mut shown = shown;
-                    shown.hold = None;
-                    for other in &mut shown.other_versions {
-                        other.hold = None;
-                    }
-                    SaveSkillResult::Proposed {
-                        outdated,
-                        proposal: shown,
-                    }
+                SaveSkillResult::Proposed {
+                    outdated,
+                    proposal: shown,
                 }
             }
-        }
-    };
-    Ok(result)
+        },
+    )
 }
 
 /// SKILL.md without its frontmatter or trailing blank space, when it has text.
@@ -635,8 +677,11 @@ async fn review_skill(
     work_on_disk(move || {
         let setup = Setup::system().map_err(validation)?;
         let session = RenderSession::new(&setup.binary);
+        let renders = CardRenders::new(|renderers: &[&str], skills: &SkillPackages| {
+            setup.render_skills_for(&session, renderers, skills)
+        });
         review_and_settle(&setup, request, refuse_installed_name, |target, skills| {
-            setup.render_skills(&session, target, skills)
+            renders.render(target, skills)
         })
     })
     .await
@@ -1075,6 +1120,7 @@ pub(crate) fn accept_skill_review(
         outdated: false,
         name,
         delivery: Some(delivery),
+        undo: None,
     })
 }
 
@@ -1132,7 +1178,28 @@ fn saved_with_delivery(name: String, delivery: RulesSyncReport) -> SaveSkillResu
         outdated: false,
         name,
         delivery: Some(delivery),
+        undo: None,
     }
+}
+
+fn with_undo(mut result: SaveSkillResult, by_card: Option<SkillUndo>) -> SaveSkillResult {
+    if let SaveSkillResult::Saved { undo, .. } = &mut result {
+        *undo = by_card;
+    }
+    result
+}
+
+/// Take back the skill save `code` names, as Undo on the Skills page does.
+/// `None` when a later save of the skill joined it or it is gone.
+pub(crate) fn undo_saved_skill(
+    setup: &Setup,
+    code: &str,
+    render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+) -> Result<Option<()>> {
+    let Some(id) = sent::saved_as(&setup.data, code)? else {
+        return Ok(None);
+    };
+    undo_sent_edit(setup, &id, render).map(|_| Some(()))
 }
 
 fn with_outdated(mut result: SaveSkillResult, outdated: bool) -> SaveSkillResult {
@@ -1438,6 +1505,9 @@ struct Variants<Content = Vec<u8>> {
     /// The AI tool whose save this text is; `None` when it is the person's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     saved_by: Option<String>,
+    /// A restore took this copy back out of the tools.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    restored: bool,
     installed_at: i64,
     updated_at: i64,
 }
@@ -1453,6 +1523,7 @@ impl<Content> Default for Variants<Content> {
             reviewed_tools: BTreeSet::new(),
             written_in: None,
             saved_by: None,
+            restored: false,
             installed_at: 0,
             updated_at: 0,
         }
@@ -1748,6 +1819,7 @@ impl SkillState<Vec<u8>> {
                 ..Default::default()
             });
         variants.updated_at = now;
+        variants.restored = false;
         // The text every tool gets is the one the lists show; one tool's own
         // copy says nothing about who wrote that.
         if scope == SavedSkillScope::Shared || variants.shared.is_none() {
@@ -2716,6 +2788,7 @@ impl SkillState<Vec<u8>> {
             .retain(|_, draft| matches!(draft.source, Candidate::Agent { .. }));
         for skill in self.kept.values_mut() {
             skill.written_in = None;
+            skill.restored = true;
             skill.shared_reviewed.clear();
             skill.reviewed_tools.clear();
         }
@@ -2846,6 +2919,7 @@ fn map_variants<From, To>(
         reviewed_tools: variants.reviewed_tools,
         written_in: variants.written_in,
         saved_by: variants.saved_by,
+        restored: variants.restored,
         installed_at: variants.installed_at,
         updated_at: variants.updated_at,
     })
@@ -3479,6 +3553,22 @@ pub(crate) fn kept_for_tools_only(data: &Path) -> Result<BTreeMap<String, Vec<Sa
         .into_iter()
         .filter(|(_, variants)| variants.shared.is_none() && !variants.tools.is_empty())
         .map(|(name, variants)| (name, variants.tools.into_keys().collect()))
+        .collect())
+}
+
+/// Saved skills a restore took out of the tools, and no tool got again since.
+pub(crate) fn restored_skills(data: &Path) -> Result<BTreeSet<String>> {
+    if !data.try_exists()? {
+        return Ok(BTreeSet::new());
+    }
+    Ok(SkillStore::open(data)?
+        .state
+        .kept
+        .into_iter()
+        .filter(|(_, kept)| {
+            kept.restored && kept.shared_reviewed.is_empty() && kept.reviewed_tools.is_empty()
+        })
+        .map(|(name, _)| name)
         .collect())
 }
 
@@ -4552,6 +4642,35 @@ mod tests {
             .state
             .review(&home, pending, SkillReviewAction::Dismiss, None, |_| Ok(()))
             .is_ok());
+    }
+
+    /// Only a restore makes the saved copy the older one: a save the tools
+    /// have not got yet is still the newest text.
+    #[test]
+    fn ux_skill_35_only_a_restore_sets_the_saved_copy_aside() {
+        let scratch = tempfile::tempdir().unwrap();
+        let (data, _home) = make_test_dirs(&scratch);
+        let files = |body: &str| BTreeMap::from([("SKILL.md".into(), body.as_bytes().to_vec())]);
+        let save = |body: &str| {
+            let mut store = SkillStore::open(&data).unwrap();
+            let state = &mut store.state;
+            assert!(!state.keep_person_save("left", SavedSkillScope::Shared, files(body)));
+            store.save().unwrap();
+        };
+        save("Second.\n");
+        assert!(restored_skills(&data).unwrap().is_empty());
+        clear_delivery_state(&data).unwrap();
+        assert!(restored_skills(&data).unwrap().contains("left"));
+        save("Third.\n");
+        assert!(restored_skills(&data).unwrap().is_empty());
+        clear_delivery_state(&data).unwrap();
+        let mut store = SkillStore::open(&data).unwrap();
+        let tools = BTreeSet::from([SavedSkillTool::Codex]);
+        store
+            .state
+            .mark_reviewed("left", SavedSkillScope::Shared, tools);
+        store.save().unwrap();
+        assert!(restored_skills(&data).unwrap().is_empty());
     }
 
     #[test]

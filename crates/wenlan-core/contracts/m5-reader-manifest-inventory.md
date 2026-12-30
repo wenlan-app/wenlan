@@ -541,6 +541,13 @@ load-bearing: the shape gate holds even when this one is bypassed.
 
 | Method | Path | Builder | Page-bearing | Class | Marker-shape | Adapter | Evidence |
 |---|---|---|---|---|---|---|---|
+| `GET` | `/api/about-you` | main | no | not_applicable | `none` | — | the person's own USER.md facts and changes to it; no Page records |
+| `PUT` | `/api/about-you` | main | no | not_applicable | `none` | — | the person's own USER.md facts and changes to it; no Page records |
+| `POST` | `/api/about-you/change` | main | no | not_applicable | `none` | — | the person's own USER.md facts and changes to it; no Page records |
+| `POST` | `/api/about-you/undo` | main | no | not_applicable | `none` | — | the person's own USER.md facts and changes to it; no Page records |
+| `GET` | `/api/account` | main | no | not_applicable | `none` | — | AccountStatus: person only; how the person signs in, where the library is and their computers' names; never the session, no page text |
+| `DELETE` | `/api/account` | main | no | not_applicable | `none` | — | AccountStatus: person only; how the person signs in, where the library is and their computers' names; never the session, no page text |
+| `DELETE` | `/api/account/computers/{id}` | main | no | not_applicable | `none` | — | AccountStatus: person only; how the person signs in, where the library is and their computers' names; never the session, no page text |
 | `GET` | `/api/activity` | main | no | not_applicable | `none` | — | no prose fields |
 | `GET` | `/api/trust/scan` | main | yes | automatic | `none` | `handle_trust_scan` | DamagedPage.excerpt, PageRef.title |
 | `POST` | `/api/pages/{id}/citations/requeue` | main | no | not_applicable | `none` | — | no prose fields |
@@ -612,6 +619,12 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `POST` | `/api/linked-vaults` | main | no | not_applicable | `none` | — | links a vault; returns vault folders and a count only |
 | `DELETE` | `/api/linked-vaults` | main | no | not_applicable | `none` | — | unlinks a vault; returns vault folders only |
 | `POST` | `/api/linked-vaults/ai-edits` | main | no | not_applicable | `none` | — | locks or unlocks a vault's pages; returns vault folders only |
+| `GET` | `/api/linked-vaults/github` | main | no | not_applicable | `none` | — | linked folders that belong to a GitHub repository, and its name; no page text |
+| `POST` | `/api/linked-vaults/github` | main | no | not_applicable | `none` | — | LinkedVaultsResponse: person only; linked folders, their GitHub repository and why syncing stopped, which can name files; no page text |
+| `POST` | `/api/linked-vaults/github/sync` | main | no | not_applicable | `none` | — | LinkedVaultsResponse: person only; linked folders, their GitHub repository and why syncing stopped, which can name files; no page text |
+| `GET` | `/api/library/github` | main | no | not_applicable | `none` | — | LibraryOnGithub: person only; the library's repository on GitHub, a folder name and why syncing stopped, which can name files; never a token, no page text |
+| `POST` | `/api/library/github` | main | no | not_applicable | `none` | — | LibraryOnGithub: person only; the library's repository on GitHub, a folder name and why syncing stopped, which can name files; never a token, no page text |
+| `POST` | `/api/library/github/sync` | main | no | not_applicable | `none` | — | LibraryOnGithub: person only; the library's repository on GitHub, a folder name and why syncing stopped, which can name files; never a token, no page text |
 | `GET` | `/api/lint` | main + repair | yes | automatic | `none` | `handle_lint` | LintAgentRecord.excerpt, LintAgentRecord.source_excerpt, LintCheck |
 | `POST` | `/api/lint` | main + repair | yes | automatic | `none` | `handle_lint_submission` | LintAgentRecord.excerpt, LintAgentRecord.source_excerpt, LintCheck |
 | `POST` | `/api/llm/test` | main | no | not_applicable | `none` | — | no prose fields |
@@ -824,6 +837,10 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `POST` | `/api/person/browser-pass` | main | no | not_applicable | `none` | — | BrowserPassResponse: a one-time pass for wenlan open; never the person key, no page text |
 | `GET` | `/api/person/here` | main | no | not_applicable | `none` | — | PersonHereResponse: whether the asking tab counts as the person; a yes or no, no page text |
 | `GET` | `/api/fs/folder-check` | main | no | not_applicable | `none` | — | FolderCheckResponse: whether a typed path is there and is a folder, and its full path; person only, no page text |
+| `GET` | `/api/github/sign-in` | main | no | not_applicable | `none` | — | GithubSignInStatus: person only; the sign-in's state, the GitHub name and a waiting short code; never a token, no page text |
+| `POST` | `/api/github/sign-in/check` | main | no | not_applicable | `none` | — | GithubSignInStatus: person only; the sign-in's state, the GitHub name and a waiting short code; never a token, no page text |
+| `POST` | `/api/github/sign-in/start` | main | no | not_applicable | `none` | — | GithubSignInStatus: person only; the sign-in's state, the GitHub name and a waiting short code; never a token, no page text |
+| `POST` | `/api/github/sign-out` | main | no | not_applicable | `none` | — | GithubSignInStatus: person only; the sign-in's state, the GitHub name and a waiting short code; never a token, no page text |
 | `GET` | `/api/memories/{source_id}/said` | main | no | not_applicable | `none` | — | MemorySaidResponse: the transcript lines one memory came from with its conversation and thing titles, no page prose |
 | `POST` | `/api/things/{id}/map/ops` | main | no | not_applicable | `none` | — | ThingMapOpsResponse: point labels written for the map and conversation ids, no page prose |
 | `PATCH` | `/api/things/{id}` | main | no | not_applicable | `none` | — | ThingSummary: thing title, Brief status line and Space names, no page prose |
@@ -995,6 +1012,7 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `POST` | `/api/rules/personal/apply` | main | no | not_applicable | `none` | — | person-confirmed local personal rule version; no Page records |
 | `GET` | `/api/rules/personal/ai-tool/waiting` | main | no | not_applicable | `none` | — | waiting page-move offer ids, rule counts, tool names and fingerprints for the local AI tool; no page text |
 | `POST` | `/api/rules/personal/ai-tool/answer` | main | no | not_applicable | `none` | — | person-answered local personal rule version summary relayed by the AI tool; no Page records |
+| `POST` | `/api/rules/personal/ai-tool/undo` | main | no | not_applicable | `none` | — | whether the AI tool's own rule or skill change was taken back; no Page records |
 | `GET` | `/api/rules/review/ai-tool/waiting` | main | no | not_applicable | `none` | — | local rule review cards for the AI tool's question box; no Page records |
 | `POST` | `/api/rules/review/ai-tool/answer` | main | no | not_applicable | `none` | — | receipt for a rule review answered in the AI tool's question box; no Page records |
 | `GET` | `/api/rules/personal/applied` | main | no | not_applicable | `none` | — | local record of rule changes Wenlan made by itself; no Page records |
@@ -1085,6 +1103,7 @@ must be demoted individually with a recorded reason. **Every MCP tool is
 | `list_folders` | yes | automatic | `none` | tool handler |
 | `move_page` | yes | automatic | `none` | tool handler |
 | `read_entity` | no | not_applicable | `none` | — |
+| `about_you` | no | not_applicable | `none` | the person's own USER.md facts; no Page records |
 | `accept_refinement` | yes | automatic | `none` | tool handler |
 | `accept_revision` | yes | automatic | `none` | tool handler |
 | `attach_file` | yes | automatic | `none` | tool handler |
@@ -1148,12 +1167,14 @@ must be demoted individually with a recorded reason. **Every MCP tool is
 | `ask_to_sync_rules` | no | not_applicable | `none` | waiting page-move offer: rule count and tool names; no page text |
 | `answer_rule_plan` | no | not_applicable | `none` | fixed outcome text for the person's answer; no page text |
 | `card_click` | no | not_applicable | `none` | fixed outcome text for a click on the card's link; no page text |
+| `card_undo` | no | not_applicable | `none` | fixed outcome text for a press of the card's Undo, plus the item's own name; no page text |
+| `show_changes` | no | not_applicable | `none` | counts only; the card repeats what this connection's own writes returned |
 | `ai_memory` | no | not_applicable | `none` | status of what the AI tools remember, and fixed outcome text for the person's turn off or take back; no page text |
 | `decide_held_memory` | no | not_applicable | `none` | held memories shown to the person in the host's own prompt, and fixed outcome text for their answer; no page text |
 | `add_rule` | no | not_applicable | `none` | receipt for the rule the tool just sent: status, rule id, the saved-rules page's title and where it was saved from; no other page text |
 | `remove_rule` | no | not_applicable | `none` | receipt: status, the rule id sent and the saved-rules page's title; never the rule's text |
 
-## CLI — all 36 `Commands` variants
+## CLI — all 37 `Commands` variants
 
 From `crates/wenlan-cli/src/main.rs`. `Connect`, `Brief`, and `Handoff` are
 tuple variants, easy to miss when scanning for brace-shaped variants. The CLI
@@ -1162,6 +1183,7 @@ the projection-directory reader.
 
 | Subcommand | Page-bearing | Class | Marker-shape | Adapter |
 |---|---|---|---|---|
+| `wenlan about-you` | no | not_applicable | `none` | the person's own USER.md facts; no Page records |
 | `wenlan status` | yes | automatic | `none` | subcommand renderer |
 | `wenlan open` | yes | automatic | `none` | opens embedded browser UI |
 | `wenlan setup` | yes | automatic | `none` | subcommand renderer |
@@ -1184,6 +1206,8 @@ the projection-directory reader.
 | `wenlan rules` | yes | automatic | `none` | subcommand renderer |
 | `wenlan skills` | yes | automatic | `none` | subcommand renderer |
 | `wenlan pages` | yes | automatic | **`collection` + `named_page`** | enforce_projection_directory_invariant |
+| `wenlan github` | no | not_applicable | `none` | subcommand renderer |
+| `wenlan account` | no | not_applicable | `none` | subcommand renderer |
 | `wenlan sources` | yes | automatic | `none` | subcommand renderer |
 | `wenlan capture` | yes | automatic | `none` | subcommand renderer |
 | `wenlan memories` | yes | automatic | `none` | subcommand renderer |
@@ -1348,7 +1372,7 @@ carrying the authority of agreement.
 | `core/db.rs::legacy_overview_placeholder_candidates` | `private` | no | no | — | — |
 | `core/db.rs::list_active_page_titles_scoped` | `pub` | no | no | — | — |
 | `core/db.rs::list_entities` | `pub` | yes | no | — | — |
-| `core/db.rs::list_pages_by_space` | `pub` | no | **yes** | `server/page_look_routes.rs::handle_get_page_look_data`, `server/skill_grow.rs::accept_space`, `server/skill_grow.rs::pages_for_space` | — |
+| `core/db.rs::list_pages_by_space` | `pub` | no | **yes** | `server/page_look_routes.rs::handle_get_page_look_data`, `server/skill_grow.rs::accept_space`, `server/skill_grow.rs::pages_for_space`, `server/spaces_routes.rs::handle_delete_space` | — |
 | `core/db.rs::list_pages_inner` | `private` | no | no | — | — |
 | `core/db.rs::list_pages_stale` | `pub` | no | no | — | — |
 | `core/db.rs::list_pending_revisions` | `pub` | yes | no | — | — |
@@ -1431,6 +1455,7 @@ carrying the authority of agreement.
 | `core/db/scoped_pages.rs::list_recent_version_changes_scoped` | `pub` | no | **yes** | `server/routes.rs::handle_recent_page_changes` | — |
 | `core/db/scoped_pages.rs::list_shared_page_history` | `pub` | no | **yes** | `server/page_routes.rs::handle_update_page` | — |
 | `core/db/scoped_pages.rs::pages_containing_text_inner` | `private` | no | no | — | — |
+| `core/db/scoped_pages.rs::pages_titled` | `pub` | no | **yes** | `server/page_routes.rs::handle_search_pages` | — |
 | `core/db/scoped_pages.rs::shared_folder_pages` | `pub` | no | **yes** | `server/team_library_routes.rs::migrate`, `server/team_routes.rs::hosted_folder_pages` | — |
 | `core/db/scoped_pages.rs::shared_page_stay_token` | `pub(crate)` | no | no | — | — |
 | `core/db/sentence_history.rs::cited_source_state_on` | `pub(super)` | no | no | — | — |
@@ -1613,7 +1638,7 @@ carrying the authority of agreement.
 | `core/repair_plan/deterministic.rs::target_still_actionable` | `pub(super)` | no | no | — | `core/repair_plan/deterministic.rs::renamed_page_title_still_actionable`, `core/repair_plan/deterministic.rs::resolve_orphan_links`, `core/repair_plan/deterministic.rs::resolve_source_pages` |
 | `core/shared_space/mod.rs::export_page` | `private` | no | no | — | `core/db/scoped_pages.rs::shared_page_stay_token` |
 | `core/shared_space/mod.rs::export_tombstone` | `private` | yes | no | — | `core/db/scoped_pages.rs::shared_folder_pages` |
-| `core/shared_space/mod.rs::pass` | `private` | no | no | `server/conversation_model.rs::start` | `core/db.rs::list_pages_by_space`, `core/db/scoped_pages.rs::shared_folder_pages` |
+| `core/shared_space/mod.rs::pass` | `private` | yes | no | — | `core/db.rs::list_pages_by_space`, `core/db/scoped_pages.rs::shared_folder_pages` |
 | `core/shared_space/mod.rs::rename_holder` | `private` | no | no | — | `core/db.rs::list_pages_by_space` |
 | `core/shared_space/mod.rs::sync_page` | `private` | no | no | — | `core/db/scoped_pages.rs::shared_page_stay_token` |
 | `core/shared_space/mod.rs::taken_titles` | `private` | no | no | — | `core/db.rs::list_pages_by_space` |
@@ -1667,6 +1692,7 @@ carrying the authority of agreement.
 | `server/page_map_routes.rs::resolve_outline_links` | `private` | no | no | `server/page_map_routes.rs::handle_get_page_map` | `core/db/scoped_pages.rs::get_page_outbound_links_scoped` |
 | `server/page_routes.rs::handle_get_page_links` | `pub` | no | no | — | `core/db.rs::page_titles_by_id`, `core/db/scoped_pages.rs::get_page_outbound_links_scoped` |
 | `server/page_routes.rs::handle_get_page_revisions` | `pub` | no | no | — | `core/db/scoped_pages.rs::get_page_history_at_scoped` |
+| `server/page_routes.rs::handle_search_pages` | `pub` | no | no | — | `core/db/scoped_pages.rs::pages_titled` |
 | `server/page_routes.rs::handle_update_page` | `pub` | no | no | — | `core/db/scoped_pages.rs::list_shared_page_history` |
 | `server/page_routes.rs::page_related_notes` | `private` | no | no | `server/page_routes.rs::handle_get_page` | `core/db/page_basis.rs::linked_changed` |
 | `server/page_routes.rs::visible_conflict_identity` | `private` | no | no | `server/page_routes.rs::handle_publish_page_draft` | `core/db/truth_exposure.rs::conflict_identity_snapshot` |
@@ -1677,6 +1703,7 @@ carrying the authority of agreement.
 | `server/session_routes.rs::handle_get_session` | `pub` | no | no | — | `core/db/sessions.rs::get_session_detail` |
 | `server/skill_grow.rs::accept_space` | `private` | no | no | `server/skill_grow.rs::accept_unseen_space`, `server/skill_grow.rs::handle_accept_space_rules` | `core/db.rs::list_pages_by_space` |
 | `server/skill_grow.rs::pages_for_space` | `private` | no | no | `server/skill_grow.rs::refresh_unlocked` | `core/db.rs::list_pages_by_space` |
+| `server/spaces_routes.rs::handle_delete_space` | `pub` | no | no | — | `core/db.rs::list_pages_by_space` |
 | `server/team_library_routes.rs::migrate` | `pub(super)` | yes | no | — | `core/db/scoped_pages.rs::shared_folder_pages` |
 | `server/team_routes.rs::hosted_folder_pages` | `private` | no | no | `server/team_routes.rs::team_file`, `server/team_routes.rs::team_files` | `core/db/scoped_pages.rs::shared_folder_pages` |
 
@@ -1846,7 +1873,6 @@ carrying the authority of agreement.
 | `core/shared_space/mod.rs::apply_sources` | `private` | no | no | — | `core/db.rs::set_page_citations` |
 | `core/shared_space/mod.rs::free_title` | `private` | no | no | — | `core/shared_space/mod.rs::rename_holder`, `core/shared_space/mod.rs::taken_titles` |
 | `core/shared_space/mod.rs::keep_as_second_page` | `private` | no | no | — | `core/shared_space/mod.rs::taken_titles` |
-| `core/shared_space/mod.rs::run_pass` | `private` | no | no | — | `core/shared_space/mod.rs::pass` |
 | `core/shared_space/mod.rs::take_merged_lock` | `private` | no | no | — | `core/db/member_sync.rs::take_lock` |
 | `core/shared_space/mod.rs::write_merged` | `private` | no | no | — | `core/db.rs::set_page_citations` |
 | `core/shared_space/review.rs::decide` | `private` | yes | no | — | `core/db/member_sync.rs::publish_current_review` |
@@ -1881,7 +1907,6 @@ carrying the authority of agreement.
 | `server/activity_routes.rs::handle_activity` | `pub` | no | no | — | `server/activity_routes.rs::add_review_waiting` |
 | `server/ai_memory_import.rs::candidates` | `private` | yes | no | — | `core/db.rs::search_memory` |
 | `server/brief_routes.rs::handle_read_brief` | `pub` | no | **yes** | `server/routes.rs::handle_context` | `core/db.rs::search_memory` |
-| `server/conversation_model.rs::start` | `pub(crate)` | yes | no | — | `core/shared_space/mod.rs::pass` |
 | `server/entity_graph_routes.rs::handle_add_entity_alias` | `pub` | no | no | — | `core/db.rs::add_entity_alias_in_scope` |
 | `server/entity_graph_routes.rs::handle_get_knowledge_graph` | `pub` | no | no | — | `core/db/scoped_entities.rs::get_knowledge_graph_scoped`, `core/db/scoped_entities.rs::get_page_graph_scoped` |
 | `server/main.rs::run_daemon` | `private` | no | no | `server/main.rs::daemon_main` | `server/main/startup.rs::prepare_startup_state` |
@@ -1906,7 +1931,6 @@ carrying the authority of agreement.
 | `server/page_routes.rs::handle_publish_page_draft` | `pub` | no | no | — | `core/db/page_drafts.rs::publish_page_draft_scoped`, `server/page_routes.rs::visible_conflict_identity` |
 | `server/page_routes.rs::handle_refresh_page_inner` | `private` | no | no | `server/page_routes.rs::handle_refresh_page`, `server/page_routes.rs::handle_restore_page_version`, `server/page_routes/fix.rs::fix_with` | `core/db/page_basis.rs::prepare_staged_basis_marks` |
 | `server/page_routes.rs::handle_rename_page` | `pub` | no | no | — | `core/post_write.rs::rename_page_for` |
-| `server/page_routes.rs::handle_search_pages` | `pub` | no | no | — | `core/db/scoped_pages.rs::pages_containing_text` |
 | `server/page_routes.rs::hosted_page_candidates` | `private` | no | no | `server/page_routes.rs::handle_search_pages`, `server/page_routes.rs::search_hosted_page_hits` | `core/db/scoped_pages.rs::shared_pages_containing_text` |
 | `server/page_routes.rs::reject_entity_page_mutation` | `private` | no | no | `server/page_routes.rs::archive_page_for`, `server/page_routes.rs::folder_page_kept`, `server/page_routes.rs::handle_delete_page`, `server/page_routes.rs::handle_set_page_review_required` | `core/db.rs::entity_shadow_page_owner` |
 | `server/repair_routes.rs::handle_prepare` | `private` | no | no | — | `core/repair.rs::prepare_memory_reclassification_with_pages` |
@@ -2000,7 +2024,7 @@ carrying the authority of agreement.
 | `core/db/page_drafts.rs::publish_page_draft` | `pub` | no | no | — | `core/db/page_drafts.rs::publish_page_draft_by` |
 | `core/db/removal.rs::change_hold` | `private` | no | no | — | `core/db.rs::mark_pages_depending_on_memory_source` |
 | `core/db/removal.rs::forget_memory_by_caller` | `pub` | no | **yes** | `server/memory_routes.rs::handle_delete_memory` | `core/db.rs::mark_pages_depending_on_memory_source` |
-| `core/db/removal.rs::restore_forgotten_memory` | `pub` | no | **yes** | `server/memory_routes.rs::handle_restore_memory` | `core/db.rs::mark_pages_depending_on_memory_source` |
+| `core/db/removal.rs::undo_forgetting` | `pub` | no | **yes** | `server/memory_routes.rs::handle_restore_memory` | `core/db.rs::mark_pages_depending_on_memory_source` |
 | `core/db/repair_page_regenerate.rs::regenerate_page_projection_cas` | `pub(crate)` | no | no | — | `core/db.rs::get_page`, `core/repair.rs::projection_page_row_on_connection` |
 | `core/db/repair_verification.rs::record_repair_verification_atomic` | `pub(crate)` | no | no | — | `core/repair.rs::projection_page_row_on_connection` |
 | `core/db/scoped_pages.rs::get_page_scoped_inner` | `private` | no | no | — | `core/db.rs::get_page`, `core/db.rs::get_page_browse` |
@@ -2039,6 +2063,7 @@ carrying the authority of agreement.
 | `core/eval/shared.rs::run_entity_extraction_for_eval_cli` | `pub` | no | no | — | `core/importer.rs::resolve_entity_bulk` |
 | `core/export/knowledge.rs::archive_page_if_still_archived` | `pub` | no | **yes** | `server/page_routes.rs::archive_folder_page`, `server/page_routes.rs::archive_page_for` | `core/db.rs::get_page` |
 | `core/export/knowledge.rs::enforce_projection_directory_invariant#1` | `pub` | yes | no | — | `core/db/truth_exposure.rs::page_visibility` |
+| `core/export/knowledge.rs::rewrite_page_files` | `pub` | no | **yes** | `server/spaces_routes.rs::handle_delete_space` | `core/db.rs::get_page` |
 | `core/export/knowledge.rs::run_truth_cutover` | `pub` | no | **yes** | `server/cmd_cutover.rs::run` | `core/export/knowledge.rs::plan_truth_cutover` |
 | `core/kg/entity_extraction.rs::commit_kg` | `pub` | no | no | — | `core/post_write/entity_graph.rs::add_observation_from` |
 | `core/kg/entity_extraction.rs::extract_entities_for_content` | `pub` | no | no | — | `core/post_write/entity_graph.rs::add_observation_from` |
@@ -2047,7 +2072,7 @@ carrying the authority of agreement.
 | `core/maintenance/page_merge_order.rs::load_candidate` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/page_catch_up.rs::add_next` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/page_catch_up.rs::catch_up_now` | `pub(crate)` | no | no | — | `core/db.rs::get_page`, `core/synthesis/distill.rs::refresh_page` |
-| `core/page_catch_up.rs::turn` | `private` | no | no | — | `core/db.rs::get_page`, `core/steep.rs::says_what_was_cut`, `core/synthesis/distill.rs::refresh_page` |
+| `core/page_catch_up.rs::turn` | `private` | yes | no | — | `core/db.rs::get_page`, `core/steep.rs::says_what_was_cut`, `core/synthesis/distill.rs::refresh_page` |
 | `core/page_waits.rs::lines_gone` | `private` | no | no | — | `core/steep.rs::said_no_more` |
 | `core/post_write.rs::restore_page` | `pub` | yes | no | — | `core/post_write.rs::restore_page_for` |
 | `core/post_write/entity_graph.rs::add_observation` | `pub` | yes | no | — | `core/post_write/entity_graph.rs::add_observation_from` |
@@ -2081,8 +2106,7 @@ carrying the authority of agreement.
 | `core/shared_space/mod.rs::reload` | `private` | yes | no | — | `core/db.rs::get_page` |
 | `core/shared_space/mod.rs::stop_page_shares_in` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/shared_space/mod.rs::sync_missing` | `private` | yes | no | — | `core/db.rs::get_page`, `core/shared_space/member_import.rs::apply_hosted_create` |
-| `core/shared_space/mod.rs::sync_shared_spaces` | `pub` | no | **yes** | `server/scheduler.rs::spawn_scheduler` | `core/shared_space/mod.rs::run_pass` |
-| `core/shared_space/mod.rs::sync_space` | `pub` | no | **yes** | `server/spaces_routes.rs::host_sync`, `server/spaces_routes.rs::shared_sync` | `core/db.rs::get_page`, `core/shared_space/mod.rs::run_pass` |
+| `core/shared_space/mod.rs::sync_space` | `pub` | no | **yes** | `server/spaces_routes.rs::host_sync`, `server/spaces_routes.rs::shared_sync` | `core/db.rs::get_page` |
 | `core/source_check.rs::claim` | `pub(crate)` | yes | no | — | `core/source_check.rs::readable_sources` |
 | `core/sources/page_watcher.rs::archive_deleted_pages` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/sources/page_watcher.rs::bring_back_archived_page` | `private` | no | no | — | `core/db.rs::get_page` |

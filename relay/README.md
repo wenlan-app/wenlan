@@ -999,7 +999,14 @@ It does not create or modify device/route records. Only a dedicated synthetic
 library may be provisioned; the code cannot establish whether arbitrary library
 content is genuinely synthetic. The account is pinned to its device credential
 hash, route generation, Space and exact HTTPS MCP resource, with a maximum
-30-day lifetime no longer than the device management credential. Passwords are
+30-day lifetime no longer than the device management credential. It grants search
+only unless the operator prepares it with `--write`; `access: "write"` in the
+binding is the only thing that turns writing on, the sign-in page says so, and the
+form must send back the access it showed. With Space `*` a write account reaches the
+whole library of that one dedicated synthetic device, its rules and skills
+included, and a rule-sync yes given there writes rules files on the machine that
+runs it. So run that library in a container or VM of its own, with no real AI
+tool's settings on it. All holders of the login share that one library. Passwords are
 generated, not human-chosen; SHA-256 verification here is a high-entropy secret
 scheme, not a password-storage design for user-selected passwords.
 
@@ -1042,6 +1049,29 @@ node relay/scripts/prepare-sample-account.mjs \
   --space atlas-review --resource https://YOUR_APPROVED_RELAY_HOST/mcp \
   --output /private/operator/prepared --synthetic-library
 ```
+
+Add `--write` only when the reviewer must also save.
+
+### Always-on made-up library
+
+`relay/reviewer/host.mjs` runs that dedicated library in a Linux x86_64 container
+of its own (Debian 13 or Ubuntu 24.04, Node 24). It downloads the pinned public
+release and checks its SHA-256, keeps everything under `REVIEWER_ROOT`, enrolls
+once as a new device for the whole made-up library, and opens no network port. It
+fills the library with the Atlas items, one rule and one old memory, and every hour
+puts back what a reviewer removed. It needs `REVIEWER_SYNTHETIC_LIBRARY=1` and
+`REVIEWER_LOGIN_PUBLIC_KEY`, an RSA public key in PEM. The prepared account, its
+password and the device credential are printed only sealed for that key; open them on the operator's own
+computer. `REVIEWER_OFFLINE=1` skips the relay for a local try. Running it does not
+turn the login on: that is still step 4 above.
+
+Memories and the Atlas page come back; edits, extra saves, Brief items and rules
+do not. Nothing renews the login: it ends 30 days after enrollment at the latest.
+To end a review, remove the `SAMPLE_ACCOUNT` secret, then revoke the device
+(`POST /devices/revoke` with the sealed device credential), and only then delete
+the volume. For a new
+login, end the old one and start with an empty volume. An enrollment that failed
+is not tried again on the same volume, because enrollments share a daily limit.
 
 The POSIX file-permission check intentionally fails closed on Windows; run this
 operator utility on the approved macOS/Linux host. This is not a restriction
@@ -1093,7 +1123,9 @@ the approval write. Sample passwords do not authenticate device-management or
 MCP requests. Existing OAuth code/token/grant paths must still be used afterward.
 Account expiry stops new approvals; already issued grants remain subject to
 normal OAuth expiry and device/grant revocation, not a new account-wide session
-mechanism. Disconnect/revoke the sample device to terminate existing access.
+mechanism. Removing or lowering the `SAMPLE_ACCOUNT` binding does not end them
+either. When a review is over, revoke the sample device: that ends all of them.
+A later sign-in with the same client ID replaces the earlier one.
 
 Run the bounded core tests:
 
@@ -1102,7 +1134,8 @@ WENLAN_NO_AUTOSTART=1 node --test relay/tests/sample-account.test.ts
 ```
 
 For a configured account, `/pairing` offers `/pairing/sample`. The form names
-the client, Space and query permission, and requires explicit consent. Its JSON
+the AI app, where access is sent, the Space and what is allowed, warns about an
+app Wenlan does not know, and requires explicit consent. Its JSON
 POST requires the live HttpOnly pairing cookie, exact Origin and same-origin
 Sec-Fetch-Site when supplied. The normal 16-KiB control-body limit and five-second
 read deadline apply. The authority additionally caps sample-login POSTs at 10

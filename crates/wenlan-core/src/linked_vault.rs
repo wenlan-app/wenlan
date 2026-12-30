@@ -93,6 +93,10 @@ pub struct LinkedVault {
     /// changes from the next day on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub linked_at: Option<i64>,
+    /// The GitHub repository (`owner/name`) this folder is kept the same as,
+    /// once the person connected it (`crate::github_folder`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github: Option<String>,
 }
 
 impl LinkedVault {
@@ -175,11 +179,14 @@ fn digest(bytes: &[u8]) -> String {
 }
 
 /// Checks that `vault` can be linked as the Wiki folder `folder` of the
-/// pages folder `pages`. Errors are `Validation` codes the app turns into
+/// pages folder `pages`. `own` holds the folders Wenlan keeps for itself:
+/// the page about the person and their keys are there, so nothing in them
+/// becomes a note. Errors are `Validation` codes the app turns into
 /// words.
 pub fn check_link(
     vault: &Path,
     pages: &Path,
+    own: &[PathBuf],
     folder: &str,
     linked: &[LinkedVault],
 ) -> Result<(), WenlanError> {
@@ -193,7 +200,12 @@ pub fn check_link(
     }
     let real_vault = std::fs::canonicalize(vault)?;
     let real_pages = std::fs::canonicalize(pages).unwrap_or_else(|_| pages.to_path_buf());
-    if real_vault.starts_with(&real_pages) || real_pages.starts_with(&real_vault) {
+    if real_vault.starts_with(&real_pages)
+        || real_pages.starts_with(&real_vault)
+        || own.iter().any(|folder| {
+            real_vault.starts_with(std::fs::canonicalize(folder).unwrap_or_else(|_| folder.clone()))
+        })
+    {
         return Err(invalid("linked_vault_overlaps_pages_folder"));
     }
     for other in linked {

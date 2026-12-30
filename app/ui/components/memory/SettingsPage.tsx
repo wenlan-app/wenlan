@@ -3,14 +3,14 @@ import type { ReactNode } from "react";
 import { WorkspaceBackButton } from "./navigation/WorkspaceNavigation";
 import { useTranslation } from "react-i18next";
 import type { SettingsSection } from "./settings/SettingsSidebar";
-import { SETTINGS_GROUPS } from "./settings/SettingsSidebar";
+import { useSettingsGroups } from "./settings/SettingsSidebar";
 import GeneralSection from "./settings/sections/GeneralSection";
 import AppearanceSection from "./settings/sections/AppearanceSection";
 import SourcesSection from "./settings/sections/SourcesSection";
 import AgentsSection from "./settings/sections/AgentsSection";
 import IntelligenceSection from "./settings/sections/IntelligenceSection";
 import DiagnosticsSection from "./settings/sections/DiagnosticsSection";
-import SyncSection from "./settings/sections/SyncSection";
+import AccountSection from "./settings/sections/AccountSection";
 import TeamSection from "./settings/sections/TeamSection";
 import ExperimentsSection from "./settings/sections/ExperimentsSection";
 import { SettingsView } from "./settings/SettingsView";
@@ -55,7 +55,7 @@ export default function SettingsPage({
     ? "general"
     : section;
 
-  const activeGroup = SETTINGS_GROUPS.find((g) => g.id === effectiveSection);
+  const activeGroup = useSettingsGroups().find((g) => g.id === effectiveSection);
   const content = (
     <>
       {effectiveSection === "general" && <GeneralSection />}
@@ -63,7 +63,7 @@ export default function SettingsPage({
       {effectiveSection === "sources" && <SourcesSection onImport={onImport} onOpenLibrary={onOpenLibrary} />}
       {effectiveSection === "memories" && memories}
       {effectiveSection === "agents" && <AgentsSection onSetupAgent={onSetupAgent} currentSpace={currentSpace} />}
-      {effectiveSection === "sync" && <SyncSection />}
+      {effectiveSection === "account" && <AccountSection />}
       {effectiveSection === "intelligence" && <IntelligenceSection delay={0} />}
       {effectiveSection === "team" && <TeamSection />}
       {effectiveSection === "experiments" && <ExperimentsSection />}

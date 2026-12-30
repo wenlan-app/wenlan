@@ -924,7 +924,9 @@ pub(crate) fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
     if wenlan_types::personal_rules::refusal::is_fixed(&reason)
         || wenlan_types::team::team_choice::is_fixed(&reason)
         || wenlan_types::ai_memory_import::is_fixed_refusal(&reason)
+        || wenlan_types::about_you::refusal::is_fixed(&reason)
         || reason == wenlan_types::steep::SENTENCE_CHECK_OTHER_READER
+        || wenlan_types::responses::says_what_to_fix(&reason)
     {
         return Some(reason);
     }
@@ -933,6 +935,8 @@ pub(crate) fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
     if matches!(
         reason.as_str(),
         "This memory changed. Ask again to see the current versions."
+            | wenlan_types::requests::WAITING_MEMORY_CHANGED
+            | wenlan_types::requests::WAITING_MEMORY_REPLACED
             | TOOL_SYNC_OFF
             | "A tool's rule file needs review first. Review it in Rules, then confirm this preference again."
             | "This link is already saved outside the Space this connection is limited to. Nothing was saved or changed. Tell the person"

@@ -20,6 +20,9 @@ pub use runtime::*;
 #[path = "lint_catalog.rs"]
 mod catalog;
 pub use catalog::*;
+#[path = "lint_subject.rs"]
+mod subject;
+pub use subject::*;
 #[path = "lint_check.rs"]
 mod check;
 pub use check::*;
