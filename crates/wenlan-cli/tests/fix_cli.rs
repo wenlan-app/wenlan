@@ -271,7 +271,7 @@ fn ux_who_2_a_terminal_an_ai_tool_opened_is_not_the_persons() {
             true,
         ),
         // What only the person may undo is not listed as if this could.
-        (vec!["undo"], "1", "only you can undo those", false),
+        (vec!["undo"], "1", "only you can undo those", true),
     ] {
         let data = tempfile::tempdir().unwrap();
         let mut routes = vec![("GET /api/health", health(data.path())); 6];
