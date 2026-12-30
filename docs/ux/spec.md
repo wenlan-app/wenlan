@@ -522,8 +522,8 @@ says otherwise, build to these.
   which the person presses, does what it did. On the page itself, one that
   waits says "This page may be out of date.", after a press that changed nothing too, and
   names the AI tool only where the tool would update it. A chat often saves a correction as a plain
-  fact that does not say what it corrects, so in a chat and in the background such a
-  fact is also checked against the closest pages that say something about the same
+  fact that does not say what it corrects, so in a chat, and not yet in the background, such
+  a fact is also checked against the closest pages that say something about the same
   thing, and an AI tells whether it corrects them. A page that has newer word on the
   same thing is not asked about an older fact. Every fact and decision saved is looked
   at, in order, and what is not yet looked at counts as still to check. A check is shown

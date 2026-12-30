@@ -1149,13 +1149,21 @@ async fn a_memory_put_on_a_held_page_still_reaches_it() {
         checks: Mutex::default(),
         calls: Mutex::default(),
     };
-    while super::check_next(&db, &chat, None).await.unwrap().is_some() {}
+    while super::check_next_in_chat(&db, &chat, None)
+        .await
+        .unwrap()
+        .is_some()
+    {}
     let waiting = db.get_page("page_a").await.unwrap().unwrap();
     assert_eq!(waiting.content, held.content);
     assert_eq!(waiting.stale_reason.as_deref(), Some("source_updated"));
 
     refresh(&db, NOTHING).await;
-    while super::check_next(&db, &chat, None).await.unwrap().is_some() {}
+    while super::check_next_in_chat(&db, &chat, None)
+        .await
+        .unwrap()
+        .is_some()
+    {}
 
     let after = db.get_page("page_a").await.unwrap().unwrap();
     assert_eq!(after.stale_reason, None);
@@ -2266,7 +2274,7 @@ async fn check(
             for _ in 0..4 {
                 let told = told.clone();
                 let tell = move |page| told.lock().unwrap().push(page);
-                super::telling(tell, super::check_next(db, &model, None))
+                super::telling(tell, super::check_next_in_chat(db, &model, None))
                     .await
                     .unwrap();
             }
@@ -2566,9 +2574,16 @@ async fn ux_hand_17_the_chat_that_changes_a_decision_fixes_its_pages_and_names_t
     // The next conversation takes the two that waited before anything else,
     // and nothing twice.
     let next = chat(9);
-    super::check_next(&db, &next, None).await.unwrap().unwrap();
+    super::check_next_in_chat(&db, &next, None)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(super::waiting_for(&db, "new").await.unwrap().len(), 1);
-    while super::check_next(&db, &next, None).await.unwrap().is_some() {}
+    while super::check_next_in_chat(&db, &next, None)
+        .await
+        .unwrap()
+        .is_some()
+    {}
     assert_eq!(next.asked.lock().unwrap().len(), 2);
     assert!(super::waiting_for(&db, "new").await.unwrap().is_empty());
     assert_eq!(super::waiting(&db).await.unwrap().decisions, 0);
@@ -2588,7 +2603,11 @@ async fn ux_hand_17_a_chat_that_ends_early_marks_nothing_done() {
 
     // The next one finishes it, asking about no page twice.
     let next = chat(9);
-    while super::check_next(&db, &next, None).await.unwrap().is_some() {}
+    while super::check_next_in_chat(&db, &next, None)
+        .await
+        .unwrap()
+        .is_some()
+    {}
     assert_eq!(next.asked.lock().unwrap().len(), 4);
     for id in ALL {
         let page = db.get_page(id).await.unwrap().unwrap();
@@ -2618,7 +2637,11 @@ async fn ux_hand_17_a_decision_in_no_space_reaches_the_pages_in_no_space() {
 
     let chat = chat(9);
     assert_eq!(own_pages(&db, "new", &chat).await, Ok(2));
-    while super::check_next(&db, &chat, None).await.unwrap().is_some() {}
+    while super::check_next_in_chat(&db, &chat, None)
+        .await
+        .unwrap()
+        .is_some()
+    {}
 
     for (id, body) in [("page_0", FIXED), ("page_1", FIXED), ("page_2", BODY)] {
         let page = db.get_page(id).await.unwrap().unwrap();
@@ -3195,7 +3218,7 @@ async fn ux_ask_10_a_new_fact_changes_no_sentence_and_adds_none() {
         checks: Mutex::default(),
         calls: Mutex::default(),
     };
-    while super::check_next(&db, &model, None)
+    while super::check_next_in_chat(&db, &model, None)
         .await
         .unwrap()
         .is_some()
@@ -3218,7 +3241,7 @@ async fn ux_ask_10_a_new_fact_changes_no_sentence_and_adds_none() {
         crate::page_catch_up::catch_up(&db, &model, &prompts, "page_a", None)
             .await
             .unwrap();
-        while super::check_next(&db, model.as_ref(), None)
+        while super::check_next_in_chat(&db, model.as_ref(), None)
             .await
             .unwrap()
             .is_some()
@@ -3246,7 +3269,7 @@ async fn a_decision_waits_with_the_page(deleted: bool) {
         checks: Mutex::default(),
         calls: Mutex::default(),
     };
-    while super::check_next(&db, &model, None)
+    while super::check_next_in_chat(&db, &model, None)
         .await
         .unwrap()
         .is_some()
@@ -3260,7 +3283,7 @@ async fn a_decision_waits_with_the_page(deleted: bool) {
     super::settle_page(&db, "page_a", &[new], &model, None)
         .await
         .unwrap();
-    while super::check_next(&db, &model, None)
+    while super::check_next_in_chat(&db, &model, None)
         .await
         .unwrap()
         .is_some()
@@ -3271,7 +3294,7 @@ async fn a_decision_waits_with_the_page(deleted: bool) {
         db.delete_by_source_id("memory", "new").await.unwrap();
     }
     db.release_hold("old").await.unwrap();
-    while super::check_next(&db, &model, None)
+    while super::check_next_in_chat(&db, &model, None)
         .await
         .unwrap()
         .is_some()
@@ -3341,7 +3364,11 @@ async fn ux_ask_10_a_fact_with_another_value_corrects_the_page() {
 }
 
 async fn check_all(db: &MemoryDB, model: &InTurn<'_>) {
-    while super::check_next(db, model, None).await.unwrap().is_some() {}
+    while super::check_next_in_chat(db, model, None)
+        .await
+        .unwrap()
+        .is_some()
+    {}
 }
 
 /// A chat saves the correction as a plain fact that names nothing, and nobody
@@ -3390,6 +3417,29 @@ async fn ux_ask_10_a_plain_fact_reaches_the_page_that_says_otherwise() {
     let links = db.get_page("page_links").await.unwrap().unwrap();
     assert!(links.content.contains("[[Store#Queue on Postgres]]"));
     assert_eq!(super::waiting(&db).await.unwrap(), nothing);
+}
+
+/// Automatic Steep checks no plain fact before its own test passed: it asks
+/// nothing, and the fact still waits for a chat.
+#[tokio::test]
+async fn ux_ask_10_the_background_leaves_a_plain_fact_to_a_chat() {
+    let (db, _dir) = test_db().await;
+    old_store_page(&db, "# Store\n\nWe use Redis for the queue [1].\n").await;
+    check_all(&db, &in_turn(&[])).await;
+    let fix = "The queue is on Postgres, not Redis.";
+    save(&db, "fix", fix, "fact", None).await;
+    let asked_nothing = in_turn(&[]);
+    while super::check_next(&db, &asked_nothing, None)
+        .await
+        .unwrap()
+        .is_some()
+    {}
+    let page = db.get_page("page_store").await.unwrap().unwrap();
+    assert!(page.content.contains("Redis"));
+    let model = in_turn(&[answer(&[wrong(1, "Redis", Some("Postgres"))])]);
+    check_all(&db, &model).await;
+    let page = db.get_page("page_store").await.unwrap().unwrap();
+    assert!(page.content.contains("Postgres"));
 }
 
 /// The title says the old thing too, and stays: so does the mark.

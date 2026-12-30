@@ -13,7 +13,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use wenlan_core::contradiction_fix::{
-    check_next, put_first, settle_first_page, telling, waiting, waiting_for, PAGES_IN_CHAT,
+    check_next_in_chat, put_first, settle_first_page, telling, waiting, waiting_for, PAGES_IN_CHAT,
 };
 use wenlan_core::db::MemoryDB;
 use wenlan_core::llm_provider::LlmProvider;
@@ -385,7 +385,7 @@ async fn check_own(db: &MemoryDB, model: &dyn LlmProvider, page_root: Option<Pat
 /// Everything that waits, one after the other, until the conversation is gone.
 async fn check_all(db: &MemoryDB, model: &dyn LlmProvider, page_root: Option<PathBuf>) {
     while model.is_available() {
-        let next = check_next(db, model, page_root.as_deref());
+        let next = check_next_in_chat(db, model, page_root.as_deref());
         match telling(|page| checked().add(page), next).await {
             Ok(Some(_)) => {}
             Ok(None) => return,

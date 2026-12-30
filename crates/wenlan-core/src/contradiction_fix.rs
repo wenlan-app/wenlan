@@ -361,6 +361,20 @@ pub async fn telling<T>(
     TELL.scope(Box::new(tell), Box::pin(check)).await
 }
 
+/// [`check_next`] for a conversation, which also looks at plain facts that may
+/// correct a page. Automatic Steep does not, until its own test passed.
+pub async fn check_next_in_chat(
+    db: &MemoryDB,
+    model: &dyn LlmProvider,
+    knowledge_path: Option<&std::path::Path>,
+) -> Result<Option<FixReport>, WenlanError> {
+    // First of all, so a check of the page for something else sees them too.
+    if model.corrects_sentences() {
+        look_at_facts(db, None).await;
+    }
+    check_next(db, model, knowledge_path).await
+}
+
 /// Check the next thing that waits: a page a conversation put first, then a
 /// settled decision against the pages
 /// closest to it, then a page whose sources were replaced, then one that is
@@ -370,10 +384,6 @@ pub async fn check_next(
     model: &dyn LlmProvider,
     knowledge_path: Option<&std::path::Path>,
 ) -> Result<Option<FixReport>, WenlanError> {
-    // First of all, so a check of the page for something else sees them too.
-    if model.corrects_sentences() {
-        look_at_facts(db, None).await;
-    }
     if let Some(report) = Box::pin(settle_first_pages(db, model, knowledge_path)).await? {
         return Ok(Some(report));
     }
