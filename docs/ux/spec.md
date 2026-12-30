@@ -7421,6 +7421,7 @@ written by AI.
   `ux_you_2_undo_gives_a_plan_the_last_day_it_had_when_it_went`,
   `ux_you_2_a_fact_undo_brings_back_gets_no_last_day`,
   `ux_you_2_a_fact_that_was_a_plan_once_stays`,
+  `ux_you_2_a_fact_typed_back_loses_the_last_day_it_had`,
   `ux_you_2_a_new_fact_takes_the_old_ones_place_and_undo_puts_it_back` and
   `ux_you_2_a_fact_said_in_a_chat_is_added_with_the_persons_words`.
 - **UX-YOU-3** `shipped` At night Wenlan adds what the person typed about

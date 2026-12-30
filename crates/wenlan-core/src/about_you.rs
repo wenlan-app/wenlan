@@ -79,6 +79,14 @@ struct Step {
 }
 
 impl Step {
+    /// Keep the last day of each plan that is on the page now, by `live`, and
+    /// not after this.
+    fn keep_last_days(&mut self, live: &BTreeMap<String, NaiveDate>) {
+        let on: BTreeSet<String> = facts(&self.after).iter().map(|line| key(line)).collect();
+        self.until.extend(live.clone());
+        self.until.retain(|line, _| !on.contains(line));
+    }
+
     fn change(&self) -> AboutYouChange {
         let (before, after) = (facts(&self.before), facts(&self.after));
         AboutYouChange {
@@ -316,6 +324,7 @@ impl Store {
             step.after = text.clone();
             step.at = self.now;
             if step.after != step.before {
+                step.keep_last_days(&self.record.until);
                 self.record.history.push(step);
             }
             self.write(text)?;
@@ -494,7 +503,7 @@ impl Store {
             return Ok(None);
         }
         fits(&after)?;
-        let step = Step {
+        let mut step = Step {
             id: uuid::Uuid::new_v4().simple().to_string()[..12].to_owned(),
             at: self.now,
             by,
@@ -505,6 +514,7 @@ impl Store {
             until: BTreeMap::new(),
             settled,
         };
+        step.keep_last_days(&self.record.until);
         let change = step.change();
         self.record.history.push(step);
         while self.record.history.len() > KEPT_STEPS {
@@ -569,15 +579,7 @@ impl Store {
         write_private(&self.dir, FILE_NAME, page.as_bytes())?;
         // A plan the person reworded or took off has no last day any more.
         let on: BTreeSet<String> = facts(&text).iter().map(|line| key(line)).collect();
-        let (stays, gone) = std::mem::take(&mut self.record.until)
-            .into_iter()
-            .partition(|(line, _)| on.contains(line));
-        self.record.until = stays;
-        if let Some(step) = self.record.history.last_mut() {
-            if step.after == text {
-                step.until.extend::<BTreeMap<_, _>>(gone);
-            }
-        }
+        self.record.until.retain(|line, _| on.contains(line));
         self.text = text;
         self.write_record()
     }

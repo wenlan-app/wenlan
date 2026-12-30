@@ -450,6 +450,54 @@ fn ux_you_2_a_fact_that_was_a_plan_once_stays() {
 }
 
 #[test]
+fn ux_you_2_a_fact_typed_back_loses_the_last_day_it_had() {
+    let soon = AboutYouFact {
+        until: Some("2027-01-10".into()),
+        ..fact("Works in Berlin")
+    };
+    let both = "## You\n\n- Works in Berlin\n- Likes tea";
+    // Taken off, typed back and taken off again, all as one change.
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open_at(dir.path(), 1);
+    store
+        .change(&[fact("Works in Berlin")], &[], "codex")
+        .unwrap();
+    store.save(both, &store.page().text).unwrap();
+    store
+        .change(std::slice::from_ref(&soon), &[], "codex")
+        .unwrap();
+    for text in ["- Likes tea", both, "- Likes tea"] {
+        store.save(text, &store.page().text).unwrap();
+    }
+    store.undo(None, None).unwrap();
+    drop(store);
+    let store = Store::open_in(dir.path(), 2, day("2027-01-11")).unwrap();
+    assert_eq!(store.page().lines, ["Works in Berlin"]);
+    drop(store);
+
+    // Typing that ends where it began leaves the change before it alone.
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open_at(dir.path(), 1);
+    store
+        .change(&[fact("Works in Berlin")], &[], "codex")
+        .unwrap();
+    let off = store
+        .change(&[], &["Works in Berlin".into()], "codex")
+        .unwrap();
+    store.save("## You\n\n- Works in Berlin", "").unwrap();
+    let again = AboutYouFact {
+        said_again: true,
+        ..soon
+    };
+    store.change(&[again], &[], "codex").unwrap();
+    store.save("", &store.page().text).unwrap();
+    store.undo(Some(&off.change.unwrap().id), None).unwrap();
+    drop(store);
+    let store = Store::open_in(dir.path(), 2, day("2027-01-11")).unwrap();
+    assert_eq!(store.page().lines, ["Works in Berlin"]);
+}
+
+#[test]
 fn ux_you_2_a_plan_already_over_is_refused_and_not_told_as_added() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = open_at(dir.path(), 1);
