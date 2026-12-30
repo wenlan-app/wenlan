@@ -522,9 +522,8 @@ fn files_as_text(files: &[PageFile]) -> String {
         for why in &told {
             out.push_str(&format!("{}: {why}\n", file.card));
         }
-        // One that needs a look has its path above.
-        let fine = file.state == PageFileState::Ok && file.not_checked == 0;
-        if fine && !told.is_empty() {
+        // Two cards can share a title, so the path stands with the reason.
+        if !told.is_empty() {
             out.push_str(&format!("  {}\n", file.path));
         }
     }
@@ -2131,14 +2130,11 @@ pub(crate) mod tests {
         );
         // This page's own words stay beside what the other page says.
         hall.said = Some("Picked: calmer".into());
-        let text = files_as_text(&[hall.clone()]);
+        let text = files_as_text(&[hall]);
         assert!(
             text.starts_with("Hall: Picked: calmer\nHall: dropped on \"Material library\" for"),
             "{text}"
         );
-        hall.state = PageFileState::Changed;
-        let text = files_as_text(&[hall]);
-        assert_eq!(text.matches("/f/hall.png").count(), 1, "{text}");
     }
 
     #[test]
