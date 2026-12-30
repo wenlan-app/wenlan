@@ -296,6 +296,9 @@ struct SettingsStore {
     /// The whole library, shared between this person's own computers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     library: Option<ShareSettings>,
+    /// Where the library was kept on GitHub when the person signed out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    library_before: Option<LibraryBefore>,
     /// Team Spaces this person stopped syncing here ([`left_key`]): they
     /// are not followed again until joined by hand.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -312,6 +315,16 @@ struct SettingsStore {
     /// The last approved Rules version pulled for each Space on each server.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     team_rules: BTreeMap<String, BTreeMap<String, TeamRuleLayer>>,
+}
+
+/// Where the library was kept on GitHub when the person signed out here, so
+/// that it is kept there again once the same person signs in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibraryBefore {
+    /// Who signed out, as GitHub names them.
+    pub login: String,
+    /// `owner/name` on GitHub.
+    pub repository: String,
 }
 
 /// This person on one team server ([`SettingsStore::memberships`]).
@@ -924,6 +937,23 @@ fn read_settings(path: &Path) -> Result<SettingsStore, WenlanError> {
 /// This Wenlan's settings for `scope`, if it shares it.
 pub fn share_settings_at(path: &Path, scope: &Scope) -> Result<Option<ShareSettings>, WenlanError> {
     Ok(read_settings(path)?.remove(scope))
+}
+
+/// Where the library was kept on GitHub before the person signed out here.
+pub fn library_before_at(path: &Path) -> Result<Option<LibraryBefore>, WenlanError> {
+    Ok(read_settings(path)?.library_before)
+}
+
+/// Remembers that, or forgets it with `None`.
+pub fn set_library_before_at(
+    path: &Path,
+    before: Option<LibraryBefore>,
+) -> Result<(), WenlanError> {
+    change_settings(path, |store| {
+        let changed = store.library_before != before;
+        store.library_before = before;
+        (changed, ())
+    })
 }
 
 /// Everything this Wenlan shares, Spaces first.

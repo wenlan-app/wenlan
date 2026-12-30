@@ -150,6 +150,7 @@ pub mod refusal {
     pub const HIDDEN_CHARACTERS: &str = "That line has hidden characters.";
     pub const HOLDS_A_KEY: &str = "That line looks like it holds a key or password.";
     pub const NOT_A_DAY: &str = "`until` is a day such as 2027-03-31.";
+    pub const OVER: &str = "The day in `until` has passed, so that plan is over. Do not add it, unless the right last day is today or later.";
     pub const ONLY_HERE: &str =
         "About you is available only to this computer's person and their own AI tools.";
 
@@ -170,6 +171,7 @@ pub mod refusal {
             HIDDEN_CHARACTERS,
             HOLDS_A_KEY,
             NOT_A_DAY,
+            OVER,
             ONLY_HERE,
         ]
         .contains(&reason)

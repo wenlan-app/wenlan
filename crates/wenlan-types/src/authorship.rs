@@ -227,6 +227,18 @@ pub struct SentenceProposal {
     pub status: SentenceProposalStatus,
 }
 
+/// A change to one sentence the person said no to, for the AI that reads the
+/// page next.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnedDownChange {
+    /// The sentence as the page says it.
+    pub sentence: String,
+    /// What was suggested; empty suggested taking the sentence out.
+    pub suggested: String,
+    /// When the person said no, in Unix seconds.
+    pub ts: i64,
+}
+
 /// `GET /api/pages/{id}/sentences`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PageSentencesResponse {
