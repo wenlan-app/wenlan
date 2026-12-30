@@ -1178,8 +1178,12 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   locked page still waits as a card.
   You can delete a page you wrote from its menu in Wenlan or by typing
   `wenlan pages delete` in your own terminal and answering yes; it goes to
-  Archived pages and can be undone. An AI tool, a pipe or `--yes` cannot. Test
-  `ux_who_2_in_the_persons_terminal_their_own_page_can_be_deleted`.
+  Archived pages and can be undone. An AI tool, a pipe or `--yes` cannot, nor can
+  a command that Claude Code, Codex, Cursor's agent or Gemini CLI runs, also
+  when it opens a terminal of its own. Tests
+  `ux_who_2_in_the_persons_terminal_their_own_page_can_be_deleted`,
+  `ux_who_2_a_terminal_that_is_not_the_persons_own_yes_deletes_nothing_of_theirs`
+  and `ux_who_2_a_terminal_an_ai_tool_opened_is_not_the_persons`.
   A page you set to follow another page is the same standing ask: when that
   page changes, the AI tool brings yours in line, your sentences included,
   and restoring an earlier version undoes it; a locked page waits as a card.
@@ -1550,7 +1554,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   confirm <id>` shows the memory and takes their typed yes as the card's yes,
   before and after their rules live in Wenlan. It shows the whole memory, with
   hidden characters made visible, since the yes covers all of it. Run with an
-  AI tool's name or session, without a terminal to type in, or against a
+  AI tool's name or session, by an AI tool itself (Claude Code, Codex, Cursor's
+  agent, Gemini CLI), without a terminal to type in, or against a
   Wenlan on another computer, the same command is an AI tool's confirm and is
   refused for a preference, tool problem or lesson; with no AI tool named,
   the refusal says no terminal was found and points to a terminal window or
@@ -5698,7 +5703,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   ends by naming the tools whose folder holds the skill now ("eli5 is now in
   Claude Code, Codex."; "eli5 is still only in Claude Code. Run `wenlan rules
   status` to see why." when no copy was made), read back from the folders.
-  One too large for Wenlan has no button; its tag says "Only in Codex · too large"
+  One too large for Wenlan, or with a text over 65,536 characters, which no
+  screen shows in full, has no button; its tag says "Only in Codex · too large"
   or "Too large for Wenlan" when it has no tool. One refused at the press says why
   ("last30days is too large for Wenlan, so it stays only in this tool.") and
   is not offered again. Under the list is one grid of tiles sorted by name,
@@ -7141,8 +7147,10 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   that is empty or already holds a Wenlan library, never one beside another way
   the library syncs, and never syncs a notes folder with that repository. Edits
   on two computers come together, and signing out leaves every page here and on
-  GitHub. AI tools can see where the library is kept and how it stands, in
-  `wenlan github`, and cannot change it.
+  GitHub. When the same person signs in again here, the library comes back to
+  the same repository by itself, unless they had stopped it. AI tools can see
+  where the library is kept and how it stands, in `wenlan github`, and cannot
+  change it.
   原文：「simple one's better」（2026-12-27 06:53Z，對象：儲存庫名字）；選擇卡「In your own Google or GitHub」（2026-12-27 16:56Z）
 - **UX-SIGN-10** `planned` The Wenlan account knows how a person signs in, where
   their library is and which computers they use, and never holds a page. On a
