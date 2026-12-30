@@ -159,6 +159,7 @@ import { NoteReviewNotice, isBlockingRefreshReason, waitsForAiTool } from "./pag
 import { useBasisActions } from "./page/useBasisActions";
 import { cardSection, headingOf } from "../../lib/materialCards";
 import { useSaveBeforeLeaving } from "../../lib/useSaveBeforeLeaving";
+import { forgetUnsavedWords, leaveUnsavedWords, takeUnsavedWords } from "../../lib/unsavedPageWords";
 import { createMaterialGridStore, PageFiles } from "./page/PageFiles";
 import { useCodeBasisActions } from "./page/useCodeBasisActions";
 import { basisCountLabel } from "./page/format";
@@ -1172,6 +1173,8 @@ export default function PageDetail({
   }, [pageLength, choosePageLength, t, foldedProposals.ai, foldedProposals.short]);
   const pageHasTwoLengths = pageLayerOffsets(page?.content ?? "").sectionStart !== null;
 
+  /** Words an earlier window left, waiting for the editor to be ready. */
+  const resumeWordsRef = useRef(false);
   // Before the opening step below, which now runs in the same layout pass.
   useLayoutEffect(() => {
     renameAttemptRef.current += 1;
@@ -1593,6 +1596,25 @@ export default function PageDetail({
     return () => onRegisterFlush?.(null);
   }, [flushEditor, onRegisterFlush, pageId]);
   useSaveBeforeLeaving(useCallback(() => autosave.snapshot().dirty, [autosave]), flushEditor);
+  // The window is really going now: what no save is known to have kept is
+  // left for the next one, and taken back if the browser brings this one back.
+  useEffect(() => {
+    let left: string | null = null;
+    const onGone = () => {
+      const words = autosave.unsaved();
+      left = words && leaveUnsavedWords(words);
+    };
+    const onBack = () => {
+      if (left) forgetUnsavedWords(left);
+      left = null;
+    };
+    window.addEventListener("pagehide", onGone);
+    window.addEventListener("pageshow", onBack);
+    return () => {
+      window.removeEventListener("pagehide", onGone);
+      window.removeEventListener("pageshow", onBack);
+    };
+  }, [autosave]);
 
   const fetchConflictLatest = useCallback(
     async (operationId: string): Promise<Page | null> => {
@@ -1895,9 +1917,13 @@ export default function PageDetail({
       epoch: null,
       focus: !automatic,
     };
+    // Words typed here that the last window could not save open with the page.
+    const left = takeUnsavedWords(sourcePage.id);
+    const words = left && left.source !== sourcePage.content && prepareMarkdownSource(left.source).canEditLosslessly ? left : null;
+    resumeWordsRef.current = false;
     autosave.reset(sourcePage);
     editorPageRef.current = sourcePage;
-    const prepared = prepareMarkdownSource(sourcePage.content);
+    const prepared = prepareMarkdownSource(words?.source ?? sourcePage.content);
     const sessionId = `${sourcePage.id}:${sourcePage.version}`;
     editorSessionEpochRef.current += 1;
     const sessionToken = {
@@ -1951,6 +1977,10 @@ export default function PageDetail({
     setEditInitialDocument(prepared.editorDocument);
     setSourceProfile(prepared.profile);
     setEditGate({ kind: "editor" });
+    if (words) {
+      resumeWordsRef.current = true;
+      autosave.resume(words);
+    }
   };
 
   const beginEditing = async (automatic = false) => {
@@ -2146,7 +2176,14 @@ export default function PageDetail({
         editorPageRef.current = canonicalPage;
         return;
       }
-      if (canonicalPage && autosave.mergeOnto(canonicalPage)) return;
+      // With the caret in the text the change goes in around it: an editor
+      // drawn anew would drop the keys, and what is typed next.
+      // The version Fix now just made is drawn anew all the same: its strip is
+      // already up, and a change in the text would take it down.
+      const focused = document.activeElement;
+      const fixed = canonicalPage && fixNowEntry(canonicalPage.id)?.done?.version === canonicalPage.version;
+      const writing = !fixed && Boolean(focused?.closest(".cm-content") && pageDetailRootRef.current?.contains(focused));
+      if (canonicalPage && autosave.mergeOnto(canonicalPage, writing)) return;
       // Changed in Obsidian or another editor with nothing typed here: show it.
       if (autosave.observeCanonical(canonicalPage) === "adopt" && canonicalPage) {
         openPageSourceForEditing(canonicalPage, true);
@@ -2369,6 +2406,10 @@ export default function PageDetail({
     }
     autosave.setComposing(status.compositionActive);
     setEditorStatus(status);
+    if (status.ready && resumeWordsRef.current) {
+      resumeWordsRef.current = false;
+      void autosave.flush();
+    }
   };
 
   const handleReloadLatest = async () => {

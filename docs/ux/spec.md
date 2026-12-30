@@ -960,7 +960,13 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   elsewhere, "Save mine" keeps your text and the other version stays in the
   page's history. When you and an AI tool changed different paragraphs, both
   changes stay without a question; the same paragraph still asks (proposed by
-  an agent, 2026-12-29, not yet settled by the maintainer). Tests: `pageAutosave.test.ts`, `PageDetail.test.tsx`.
+  an agent, 2026-12-29, not yet settled by the maintainer). Words a closing tab
+  could not save are kept in that browser for 30 days and come back, saved, when the page
+  is opened there again; if the same paragraph changed meanwhile it asks. A
+  change from elsewhere never takes the caret out of the text (both proposed
+  by an agent, 2026-12-30, not yet settled by the maintainer). Tests:
+  `pageAutosave.test.ts`, `PageDetail.test.tsx`,
+  `UX-SAVE-1 a tab closed right after an AI tool changed the page`.
 - **UX-SAVE-2** `shipped` When Wenlan stops and is back, an open screen reads
   again by itself what it could not load; nobody has to reload it. Proposed by
   an agent (2026-12-29), not yet settled by the maintainer. Test
