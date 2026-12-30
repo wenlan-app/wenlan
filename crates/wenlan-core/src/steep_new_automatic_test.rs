@@ -676,6 +676,7 @@ async fn automatic_keeps_only_unfiled_sections_and_ignores_other_space_titles() 
 #[tokio::test]
 async fn automatic_checks_the_source_again_before_attaching_by_title() {
     let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     let now = chrono::Utc::now().timestamp();
     row(&db, "moved_a", BREAD_1, "folder", now).await;
     row(&db, "moved_b", BREAD_2, "folder", now).await;
@@ -718,6 +719,7 @@ async fn automatic_checks_the_source_again_before_attaching_by_title() {
 /// after one turn, and how it ended.
 async fn put_on_a_page_by_name(tag: &str, texts: [&str; 2]) -> (Vec<String>, NewPageOutcome) {
     let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     let now = chrono::Utc::now().timestamp();
     let ids = [1, 2].map(|n| format!("{tag}_{n}"));
     for (id, text) in ids.iter().zip(texts) {
@@ -760,6 +762,7 @@ async fn ux_hand_12_only_what_belongs_on_a_page_of_that_name_is_put_on_it() {
 #[tokio::test]
 async fn ux_hand_12_a_model_that_may_not_judge_a_page_puts_nothing_on_it() {
     let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     let now = chrono::Utc::now().timestamp();
     row(&db, "op_1", BREAD_1, "claude-code", now).await;
     row(&db, "op_2", BREAD_2, "claude-code", now).await;

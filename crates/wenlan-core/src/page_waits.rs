@@ -186,6 +186,23 @@ pub(crate) async fn may_grow(
         && !waits(db, page).await?.is_some_and(Waits::whole_page))
 }
 
+/// Those of `ids` that may be added to this page now ([`may_grow`]).
+pub(crate) async fn that_may_grow(
+    db: &MemoryDB,
+    page_id: &str,
+    ids: &[String],
+) -> Result<Vec<String>, WenlanError> {
+    let mut may = Vec::new();
+    if let Some(page) = db.get_page(page_id).await? {
+        for id in ids {
+            if may_grow(db, &page, id).await? {
+                may.push(id.clone());
+            }
+        }
+    }
+    Ok(may)
+}
+
 /// For the tests of the updates that wait for now.
 #[cfg(test)]
 pub(crate) async fn open_all(db: &MemoryDB) {

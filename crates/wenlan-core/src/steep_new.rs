@@ -834,6 +834,10 @@ async fn claim_items(
         }
         _ => None,
     };
+    if let Some(page) = &joins {
+        let ids: Vec<String> = sources.iter().map(|(id, _)| id.clone()).collect();
+        only_what_may_join(db, &page.page_id, &ids).await?;
+    }
     if too_little && joins.is_none() {
         return Err(SteepError::Invalid(format!(
             "too little to make a note from ({distinct_chars} characters from one source; copies count once). Group it with related items, claim it with the exact title of the page in the same Space it belongs to as the topic, or leave it for later"
@@ -1989,6 +1993,25 @@ async fn attach_some(
     attach_sources(db, token, &ids, page, agent).await
 }
 
+/// Refuse to add what would only mark the page as out of date: nothing would
+/// write it in (UX-ASK-10).
+async fn only_what_may_join(
+    db: &MemoryDB,
+    page_id: &str,
+    ids: &[String],
+) -> Result<(), SteepError> {
+    let may = crate::page_waits::that_may_grow(db, page_id, ids).await?;
+    if may.len() == ids.len() {
+        return Ok(());
+    }
+    Err(SteepError::Invalid(
+        "a page on this exists, and for now Wenlan adds only a saved decision to a page that \
+         exists. Nothing was added. Leave the other items on the list: release the claim if you \
+         hold one, and make no second page about it"
+            .into(),
+    ))
+}
+
 /// Add `ids` to `page`, end the claim, and say so.
 async fn attach_sources(
     db: &MemoryDB,
@@ -1997,6 +2020,7 @@ async fn attach_sources(
     page: SteepExistingPage,
     agent: &str,
 ) -> Result<NewPageCommit, SteepError> {
+    only_what_may_join(db, &page.page_id, ids).await?;
     let claim = renew(token)?;
     let result = page_write_with_citation_snapshot(
         db,

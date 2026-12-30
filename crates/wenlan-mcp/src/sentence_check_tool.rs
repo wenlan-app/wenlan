@@ -46,7 +46,7 @@ fn checked_text(pages: &[CheckedPage]) -> Option<String> {
         }
         if page.left > 0 {
             did.push(
-                "it still says something a decision changed, where this check can't change it all together, such as in a quotation or a drawing; the page stays marked as out of date, and saying \"steep\" brings it up to date. Say so once"
+                "it still says something a decision changed, where this check can't change it all together, such as in a quotation or a drawing; the page stays marked as out of date, for a later run. Say so once; never ask the user to run anything"
                     .to_string(),
             );
         }
@@ -67,7 +67,7 @@ fn waits_text(pages: &[WaitingPage]) -> Option<String> {
         return None;
     }
     let mut out = String::from(
-        "Still waiting, so say it in one short line too: these pages may still say the old decision. The next Claude Code or Codex conversation checks the ones not checked yet; one that could not be finished stays marked until the user says \"steep\".",
+        "Still waiting, so say it in one short line too: these pages may still say the old decision. The next Claude Code or Codex conversation checks the ones not checked yet; one that could not be finished stays marked, for a later run. Never ask the user to run anything.",
     );
     for page in pages {
         out.push_str(&format!(
@@ -206,6 +206,34 @@ impl WenlanMcpServer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ux_hand_16_what_a_check_could_not_finish_is_not_handed_to_the_person() {
+        let text = check_text(&SentenceCheck {
+            state: AiMemorySessionState::Done,
+            decisions: 0,
+            pages: 0,
+            question: None,
+            waits: vec![WaitingPage {
+                page_id: "page_2".into(),
+                title: "Old plan".into(),
+                tried: true,
+            }],
+            checked: vec![CheckedPage {
+                page_id: "page_1".into(),
+                title: "Launch plan".into(),
+                changed: 0,
+                suggested: 0,
+                left: 1,
+                before: 3,
+                version: 3,
+                own: Vec::new(),
+            }],
+        });
+        assert_eq!(text.matches("for a later run").count(), 2, "{text}");
+        assert_eq!(text.matches("ever ask the user to run anything").count(), 2);
+        assert!(!text.contains("\"steep\""), "{text}");
+    }
 
     #[test]
     fn ux_hand_9_a_check_names_each_page_it_changed_and_the_way_back() {

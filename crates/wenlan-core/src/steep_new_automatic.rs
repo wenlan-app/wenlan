@@ -846,6 +846,17 @@ async fn put_on<'a>(
     if !llm.corrects_sentences() {
         return (Err(SteepError::PageExists(page.title)), group);
     }
+    // Ask nothing about what may not be added now.
+    let ids: Vec<String> = group.iter().flat_map(|m| m.source_ids.clone()).collect();
+    let may = match crate::page_waits::that_may_grow(db, &page.page_id, &ids).await {
+        Ok(may) => may,
+        Err(error) => return (Err(error.into()), group),
+    };
+    let joining = |m: &&NewMaterial| m.source_ids.iter().all(|id| may.contains(id));
+    if !group.iter().any(joining) {
+        return (Err(SteepError::PageExists(page.title)), group);
+    }
+    let group: Vec<&NewMaterial> = group.into_iter().filter(joining).collect();
     let (keep, belongs) = match that_belong(db, llm, claim, &page.page_id, &group).await {
         Ok(found) => found,
         Err(error) => return (Err(error), group),

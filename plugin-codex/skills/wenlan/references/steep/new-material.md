@@ -14,9 +14,11 @@ exclusions: leave unrelated groups alone even in the same Space.
    IDs, titles, snippets and existing `page_titles` to group material by a
    real topic. Do not fetch another page of results. Leave items out when
    there is not enough support for a coherent page; one long source can stand
-   alone. A group may use an existing page's title when it belongs there, and
-   one short item may be claimed alone only that way: with the exact title of
-   the page it belongs to as its topic. If no returned title fits it, look its
+   alone. For now only saved decisions are added to a page that exists: leave
+   anything else about such a page's subject on the list, and make no second
+   page of it. Decisions may use an existing page's title when they belong
+   there, and one short decision may be claimed alone only that way: with the
+   exact title of the page it belongs to as its topic. If no returned title fits it, look its
    subject up once with `recall`: the list holds only the newest titles. Read that page, then attach the item or
    release the claim; skip steps 3 and 4 for it.
 2. Claim at most eight useful groups with `claim_new`, each using its exact
