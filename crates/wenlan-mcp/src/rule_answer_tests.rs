@@ -2640,6 +2640,14 @@ async fn ux_chat_33_a_closed_box_says_the_held_memory_still_waits() {
     let said = text_of(&reply);
     assert!(said.contains("1 memory on hold still waits"), "{said}");
     assert!(said.contains("wenlan memories decide"), "{said}");
+    // A no to answering now is a choice: it is not asked again.
+    let call = json!({"name": "decide_held_memory", "arguments": {}});
+    let reply = client
+        .request_answering("tools/call", call, |_| Some(answered("decline")))
+        .await;
+    let said = text_of(&reply);
+    assert!(said.contains("chose not to answer now"), "{said}");
+    assert!(said.contains("stays on hold"), "{said}");
 }
 
 /// Every other list of memories the tool asks for is empty.

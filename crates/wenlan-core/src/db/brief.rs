@@ -960,12 +960,15 @@ impl MemoryDB {
             }
         }
 
+        // Background AI closing a finished item is not a session of the person's.
+        let at_night = request.caller_id == crate::brief_plain::NIGHT_CALLER;
         let final_brief_version = if changed && !created_brief {
             tx.execute(
                 "UPDATE briefs
-                    SET version=version+1, last_handoff_at=?1, updated_at=?1
+                    SET version=version+1, updated_at=?1,
+                        last_handoff_at=CASE WHEN ?3 THEN last_handoff_at ELSE ?1 END
                   WHERE space_id=?2",
-                libsql::params![now, space_id.as_str()],
+                libsql::params![now, space_id.as_str(), i64::from(at_night)],
             )
             .await
             .map_err(|error| WenlanError::VectorDb(format!("brief version bump: {error}")))?;

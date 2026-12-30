@@ -1631,3 +1631,31 @@ async fn handoff_of_the_same_item_from_two_tools_keeps_one() {
     assert_eq!(brief.active.len(), 1);
     assert_eq!(brief.backlog.len(), 1);
 }
+
+/// "The Space worked in last" reads this date, so a night that closes a
+/// finished item must not move it.
+#[tokio::test]
+async fn a_night_closing_an_item_is_not_a_session() {
+    let (db, _temp) = test_db().await;
+    let items = vec![add("Paint the shed", BriefItemState::Active)];
+    db.apply_brief_update(&update_request("garden", "tool-a", items))
+        .await
+        .unwrap();
+    db.execute_batch_for_test("UPDATE briefs SET last_handoff_at = 7")
+        .await;
+    let brief = db.get_brief_by_space_name("garden").await.unwrap().unwrap();
+    let mut night = update_request(
+        "garden",
+        "night",
+        vec![BriefMutation::Complete {
+            item_id: brief.active[0].id.clone(),
+            expected_version: brief.active[0].version,
+        }],
+    );
+    night.caller_id = crate::brief_plain::NIGHT_CALLER.into();
+    db.apply_brief_update(&night).await.unwrap();
+    let after = db.get_brief_by_space_name("garden").await.unwrap().unwrap();
+    assert!(after.active.is_empty());
+    assert_eq!(after.version, brief.version + 1);
+    assert_eq!(after.last_handoff_at, Some(7));
+}

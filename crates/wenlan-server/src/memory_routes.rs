@@ -574,6 +574,44 @@ async fn one_save_of_this_text(text: &str) -> tokio::sync::MutexGuard<'static, (
     SAVES[hasher.finish() as usize % SAVES.len()].lock().await
 }
 
+/// One line of a memory's text, at most 200 characters.
+fn shortened(text: &str) -> String {
+    let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut short: String = words.chars().take(200).collect();
+    if short.len() < words.len() {
+        short.push('…');
+    }
+    short
+}
+
+/// What to say when the memory being replaced is a correction another AI tool
+/// saved: the person may not know of it. Nothing when they threw it away or its
+/// text was edited since, so that no tool is credited with words not its own.
+async fn others_correction(
+    db: &wenlan_core::db::MemoryDB,
+    target: &str,
+    scope: &wenlan_core::read_scope::ReadScope,
+    agent: &str,
+) -> Option<String> {
+    let old = db
+        .get_memory_detail_scoped(target, scope)
+        .await
+        .ok()
+        .flatten()?;
+    if old.supersedes.is_none() || old.supersede_mode == "evicted" || old.version > 1 {
+        return None;
+    }
+    let by = wenlan_types::saved_from::ai_tool_name(old.source_agent.as_deref()?)?;
+    let me = wenlan_types::saved_from::ai_tool_name(agent)?;
+    (by != me).then(|| {
+        format!(
+            "This took the place of a correction {by} had saved (\"{}\"). Tell the person in one \
+             short line what it said, so they notice if that one was right.",
+            shortened(&old.content)
+        )
+    })
+}
+
 async fn handle_store_memory_inner(
     State(state): State<Arc<RwLock<ServerState>>>,
     headers: HeaderMap,
@@ -891,17 +929,12 @@ async fn handle_store_memory_inner(
             }),
         None => Vec::new(),
     };
-    // Another AI tool had corrected this fact since: the person may not know.
     let others_correction = match req.supersedes.as_deref() {
-        Some(target) => db.get_memory_detail(target).await.ok().flatten(),
-        None => None,
-    }
-    .filter(|old| old.supersedes.is_some())
-    .and_then(|old| {
-        let by = wenlan_types::saved_from::ai_tool_name(old.source_agent.as_deref()?)?;
-        let me = wenlan_types::saved_from::ai_tool_name(&resolved_agent)?;
-        (by != me).then_some((by, old.content))
-    });
+        Some(target) if replaced_already.is_empty() => {
+            others_correction(&db, target, &caller_scope, &resolved_agent).await
+        }
+        _ => None,
+    };
     let mut pending_revision = req.supersedes.is_some() && trust_level != "full";
     // What the person confirmed is theirs: an AI tool's (or a night's) newer
     // version of a confirmed preference, tool problem or lesson waits for
@@ -956,6 +989,7 @@ async fn handle_store_memory_inner(
         if replaced_preference {
             crate::skill_grow::rules_may_have_changed(&state).await;
         }
+        warnings.extend(others_correction);
         let space = db
             .get_memory_space(saved)
             .await
@@ -1330,21 +1364,7 @@ async fn handle_store_memory_inner(
 
     warnings.extend(wenlan_core::privacy::cut_out_notice(&doc_content_for_log));
 
-    let shortened = |text: &str| {
-        let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        let mut short: String = words.chars().take(200).collect();
-        if short.len() < words.len() {
-            short.push('…');
-        }
-        short
-    };
-    if let (Some((by, words)), false) = (&others_correction, pending_revision) {
-        warnings.push(format!(
-            "This took the place of a correction {by} had saved (\"{}\"). Tell the person in one \
-             short line what it said, so they notice if that one was right.",
-            shortened(words)
-        ));
-    }
+    warnings.extend(others_correction.filter(|_| !pending_revision));
 
     // Two AI tools read one fact and each corrected it: both answers stand.
     // Only this one may be forgotten: the other one's own replaced fact would
@@ -5809,6 +5829,37 @@ mod gated_store_tests {
         )
         .await;
         assert!(took(&other), "{:?}", other.warnings);
+        // Saved first and linked with a second call, as a save's reply asks.
+        let words = "The choir pays 8 euro for the hall since autumn";
+        send("codex", words, None).await;
+        let linked = send("codex", words, Some(&other.source_id)).await;
+        let said = linked.warnings.join("\n");
+        assert!(
+            said.contains("a correction Claude Code had saved"),
+            "{said}"
+        );
+        // Nothing is credited to a tool once the text was edited, or repeated
+        // once it was thrown away.
+        let db = state.read().await.db.clone().unwrap();
+        let edited = send(
+            "codex",
+            "The choir pays 9 euro for the hall in winter",
+            Some(&linked.source_id),
+        )
+        .await;
+        let text = "The choir pays 9 euro and 50 cent for the hall in winter";
+        db.update_memory(&edited.source_id, text).await.unwrap();
+        let after = send(
+            "claude-code",
+            "The choir gets the hall free from January onwards",
+            Some(&edited.source_id),
+        )
+        .await;
+        assert!(
+            !after.warnings.join("\n").contains("took the place"),
+            "{:?}",
+            after.warnings
+        );
         // A fact nobody had corrected is an ordinary change.
         let plain = send(
             "codex",

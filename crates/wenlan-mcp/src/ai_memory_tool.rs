@@ -530,7 +530,14 @@ impl WenlanMcpServer {
                 .and_then(|v| v.as_str());
             let (Ok(_), Some(choice)) = (source, choice) else {
                 if decided == 0 {
-                    refused.push(still_on_hold(total - too_long));
+                    refused.push(if response.action == ElicitationAction::Decline {
+                        "The person chose not to answer now, so nothing changed and the memory \
+                         stays on hold. Don't ask again unless they bring it up; they can run \
+                         `wenlan memories decide` in their own terminal."
+                            .into()
+                    } else {
+                        still_on_hold(total - too_long)
+                    });
                     refused.extend(not_asked_here(too_long));
                     return Ok(result(refused.join("\n")));
                 }
