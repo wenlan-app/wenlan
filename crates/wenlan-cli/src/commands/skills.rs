@@ -31,6 +31,7 @@ use wenlan_types::{
 use wenlan_core::rulesync_personal::{personal_target, PersonalTarget, PERSONAL_TARGETS};
 use wenlan_core::skill_registry::{printable, without_leading_bom};
 
+use super::page_tools::{in_an_ai_tools_shell, opened_by_an_ai_tool};
 use super::rulesync::{file_label, terminal_error, terminal_json, tool_names};
 use crate::client::WenlanClient;
 use crate::output::{print_json, ResolvedFormat};
@@ -321,7 +322,7 @@ pub async fn run_skills(
             action: None,
             ..
         } => {
-            let pending = personal_skill_client(client)?
+            let pending = personal_skill_reader(client)?
                 .pending_saved_skills()
                 .await
                 .map_err(terminal_error)?;
@@ -352,7 +353,18 @@ pub async fn run_skills(
     }
 }
 
+/// For what changes a skill or answers for the person.
 fn personal_skill_client(client: &WenlanClient) -> Result<WenlanClient> {
+    ensure!(
+        !in_an_ai_tools_shell(),
+        "Use your own terminal to share, save or review personal skills. AI tools can propose them with save_skill.{}",
+        opened_by_an_ai_tool()
+    );
+    personal_skill_reader(client)
+}
+
+/// For the list of what waits, which any terminal may read.
+fn personal_skill_reader(client: &WenlanClient) -> Result<WenlanClient> {
     ensure!(
         !client.names_an_agent() && client.session().is_none(),
         "Use your own terminal to share, save or review personal skills. AI tools can propose them with save_skill."
@@ -773,8 +785,11 @@ pub(super) async fn review_saved_skill(
     scope: Option<SavedSkillScope>,
 ) -> Result<()> {
     ensure!(
-        std::io::stdin().is_terminal() && std::io::stdout().is_terminal(),
-        "{NEEDS_A_TERMINAL}"
+        std::io::stdin().is_terminal()
+            && std::io::stdout().is_terminal()
+            && !in_an_ai_tools_shell(),
+        "{NEEDS_A_TERMINAL}{}",
+        opened_by_an_ai_tool()
     );
     let accept = matches!(action, SkillReviewChoice::Accept);
     ensure!(
@@ -1978,6 +1993,16 @@ fn import_result_for_a_person(result: &SkillImportResult, base: &str) -> String 
 /// the person may ask (UX-SKILL-13).
 const THE_PERSONS: &str = "install, take in or remove a skill";
 
+/// [`only_the_person`] for a skill, and not in a terminal an AI tool opened.
+fn the_persons_own_yes(client: &WenlanClient, command: &str) -> Result<()> {
+    ensure!(
+        !in_an_ai_tools_shell(),
+        "only the person can {THE_PERSONS}. Ask them to run `{command}` in their own terminal.{}",
+        opened_by_an_ai_tool()
+    );
+    only_the_person(client, THE_PERSONS, command)
+}
+
 /// Only the person may `what`: the command must be typed by them in a
 /// terminal, where they can read what is shown and answer. A pipe, a script
 /// or an AI tool is refused before anything is asked of
@@ -2079,9 +2104,8 @@ async fn install(
     only_in: Option<String>,
 ) -> Result<()> {
     let (source, skill_id) = skill_address(skill)?;
-    only_the_person(
+    the_persons_own_yes(
         client,
-        THE_PERSONS,
         &format!("wenlan skills install {}", one_line(skill.trim())),
     )?;
     let scope = match only_in.map(|name| name.trim().to_string()) {
@@ -2149,7 +2173,7 @@ async fn import(
         .chain(names.iter().map(|name| one_line(name)))
         .collect::<Vec<_>>()
         .join(" ");
-    only_the_person(client, THE_PERSONS, &command)?;
+    the_persons_own_yes(client, &command)?;
     let mut found = client.scan_local_skills().await?;
     if !names.is_empty() {
         if let Some(missing) = names
@@ -2391,7 +2415,7 @@ async fn remove(
         ),
         None => format!("wenlan skills remove {}", one_line(name)),
     };
-    only_the_person(client, THE_PERSONS, &command)?;
+    the_persons_own_yes(client, &command)?;
     let tool = tool
         .map(|tool| {
             named_skill_tool(tool)

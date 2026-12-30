@@ -223,6 +223,7 @@ fn add(args: ConnectArgs, quiet: bool) -> Result<bool> {
         with_agent_name(server_command(), agent_name_for_client(args.client)),
         args.all_tools,
     );
+    let server = with_address(server, &crate::client::origin_host_from_env())?;
     match args.client {
         McpClient::ClaudeCode => add_native(
             "claude-code",
@@ -850,6 +851,25 @@ fn with_tool_list(mut server: ServerCommand, all_tools: bool) -> ServerCommand {
     server
 }
 
+/// `server` told which Wenlan to talk to when it is not the usual one:
+/// `wenlan-mcp` reads no `WENLAN_HOST`, so without this a tool set up against
+/// another Wenlan (a second port, a test) would use the usual one's library.
+/// The address lands in the tool's own settings file, so one that may hold a
+/// key is refused, and the refusal does not repeat it.
+fn with_address(mut server: ServerCommand, host: &str) -> Result<ServerCommand> {
+    if host != crate::client::DEFAULT_HOST {
+        anyhow::ensure!(
+            wenlan_core::rulesync_settings::personal::plain_address(host),
+            "WENLAN_HOST must be only an address and a port, such as http://127.0.0.1:17942, \
+             to connect an AI tool: it is written into the tool's settings."
+        );
+        server
+            .args
+            .extend(["--origin-url".to_string(), host.to_string()]);
+    }
+    Ok(server)
+}
+
 /// What `connect` says about the list it asked for.
 fn tool_list_note(client: McpClient, all_tools: bool) -> String {
     if all_tools {
@@ -1072,6 +1092,30 @@ mod tests {
         assert!(
             tool_list_note(McpClient::Vscode, false).contains("wenlan connect vscode --all-tools")
         );
+    }
+
+    #[test]
+    fn a_tool_connected_to_another_wenlan_is_told_its_address() {
+        let usual = with_address(wenlan_server(), crate::client::DEFAULT_HOST).unwrap();
+        assert!(usual.args.is_empty());
+        // `[::1]` is another listener than the usual 127.0.0.1.
+        for host in ["http://127.0.0.1:17942", "http://[::1]:7878"] {
+            let server = with_address(wenlan_server(), host).unwrap();
+            assert_eq!(server.args, ["--origin-url", host]);
+            // Still Wenlan's own entry, so it is never copied to another tool.
+            assert!(wenlan_core::rulesync_settings::personal::wenlan_own_mcp(
+                "cursor",
+                &server_json(&server)
+            ));
+        }
+        for hides_a_key in [
+            "https://user:fixture@host.example",
+            "https://sk-ant-fixture.invalid",
+            "https://host.example/?token=fixture",
+        ] {
+            let error = with_address(wenlan_server(), hides_a_key).unwrap_err();
+            assert!(!error.to_string().contains("fixture"), "{error}");
+        }
     }
 
     #[test]

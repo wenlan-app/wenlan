@@ -1186,6 +1186,33 @@ async fn ux_chat_23_a_change_that_no_longer_fits_says_so() {
     daemon.verify().await;
 }
 
+/// A yes that Wenlan got but whose answer never came back whole may be in
+/// place, so the reply never says that nothing changed.
+#[tokio::test]
+async fn ux_chat_23_a_yes_without_an_answer_is_not_called_unchanged() {
+    let daemon = daemon_with_proposed_change_replying(1, json!("cut off")).await;
+    let (reply, _) = go_through_waiting(&daemon, json!({"id": CHANGE_ID}), vec![yes()]).await;
+    assert!(is_error(&reply), "{reply}");
+    let said = text_of(&reply);
+    assert!(said.contains("may or may not be in place"), "{said}");
+    assert!(!said.contains("nothing changed"), "{said}");
+    daemon.verify().await;
+}
+
+/// The same yes right where the change was proposed: neither the text nor the
+/// card says it was made, or that it still waits.
+#[tokio::test]
+async fn ux_chat_23_a_proposed_change_without_an_answer_is_not_told_as_made() {
+    let daemon = daemon_with_proposed_change_replying(1, json!("cut off")).await;
+    let (reply, _) = propose_answering(&daemon, Some("accept")).await;
+    let said = text_of(&reply);
+    assert!(said.contains("may or may not be in place"), "{said}");
+    assert!(!said.contains("Wenlan · rule"), "{said}");
+    assert!(!card_waits(&reply), "{reply}");
+    let card = reply["result"]["_meta"]["wenlan/updated"].to_string();
+    assert!(card.contains("It may or may not have happened"), "{card}");
+}
+
 /// Wenlan refuses with 409 for a passing reason too: when the same change
 /// still waits, the reply does not call it another one.
 #[tokio::test]
@@ -3413,4 +3440,54 @@ async fn ux_chat_35_what_cannot_be_deleted_as_asked_stays() {
         assert!(text_of(&reply).contains(says), "{}", text_of(&reply));
     }
     daemon.verify().await;
+}
+
+/// An AI tool never sees the box, so after "Leave it waiting" it is told what
+/// was asked and what the person can pick, and not that a yes is awaited.
+#[tokio::test]
+async fn ux_chat_23_a_review_left_waiting_tells_the_tool_what_it_asked() {
+    let said = said_when_left(json!(["tool_only", "all_tools", "revert"]), false).await;
+    assert!(
+        said.starts_with(
+            "Left waiting. Nothing changed. The question: Codex changed a rule. Only the person \
+             can answer, and picks “Use in all tools” or “Keep in Codex only” or “Put Codex's \
+             rules file back”."
+        ),
+        "{said}"
+    );
+    // The box had no way to put it back, and said where there is one.
+    let said = said_when_left(json!(["tool_only", "all_tools"]), true).await;
+    assert!(
+        said.contains(
+            "or “Keep in Codex only”. To put it back instead: `wenlan rules review`, or the Rules screen."
+        ),
+        "{said}"
+    );
+}
+
+async fn said_when_left(answers: serde_json::Value, only_changed_lines: bool) -> String {
+    let daemon = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(WAITING))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&daemon)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/rules/review/ai-tool/waiting"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "count": 1, "first_reason": "Codex changed a rule.", "first_askable": true,
+            "cards": [{
+                "id": "review-id", "token": "review-token",
+                "reason": "Codex changed a rule.", "tool": "Codex",
+                "before": "Old rule.\n", "after": "New rule.\n",
+                "answers": answers, "leaves_shared": false,
+                "only_changed_lines": only_changed_lines
+            }]
+        })))
+        .mount(&daemon)
+        .await;
+    let left = json!({"action": "accept", "content": {"choice": "Leave it waiting"}});
+    let (reply, shown) = go_through_waiting(&daemon, json!({}), vec![left]).await;
+    assert_eq!(shown.len(), 1);
+    text_of(&reply)
 }

@@ -58,6 +58,7 @@ import { aiChangeMarks, setAiChangeMarks } from "./aiChangeMarks";
 import { sentenceAuthorship, setSentenceAuthorship } from "./sentenceAuthorship";
 import { cardSectionOf } from "../../../lib/materialCards";
 import { headingKey } from "../../../lib/pageSection";
+import { changedWords } from "./changedWords";
 
 type ExternalEdits = Parameters<MarkdownEditorHandle["applyExternalEdits"]>[0];
 
@@ -187,7 +188,7 @@ export const CodeMirrorMarkdownEditor = forwardRef<
     const changes = edits(view.state.doc.toString());
     if (changes.length === 0) return;
     view.dispatch({
-      changes: changes.map(({ from, to, insert }) => ({ from, to, insert })),
+      changes: changes.flatMap(({ from, to, insert }) => changedWords(view.state.sliceDoc(from, to), insert, from)),
       annotations: [Transaction.addToHistory.of(false), Transaction.remote.of(true)],
     });
   };
@@ -222,8 +223,9 @@ export const CodeMirrorMarkdownEditor = forwardRef<
     return tr.startState.update(tr as unknown as TransactionSpec, ...specs);
   };
 
+  const composing = (view: EditorView): boolean => compositionActiveRef.current || view.compositionStarted;
   const actionsBlocked = (view: EditorView): boolean =>
-    view.state.readOnly || fixNowBusy(view.state) || compositionActiveRef.current || view.compositionStarted;
+    view.state.readOnly || fixNowBusy(view.state) || composing(view);
 
   const requestSave = (): boolean => {
     const view = viewRef.current;
@@ -260,7 +262,9 @@ export const CodeMirrorMarkdownEditor = forwardRef<
       },
       applyExternalEdits(edits): boolean {
         const view = viewRef.current;
-        if (!view || actionsBlocked(view)) return false;
+        // Goes in while Fix now works too: that fix is of the older text, and is
+        // refused when it answers.
+        if (!view || view.state.readOnly || composing(view)) return false;
         // Undo can bring back text from before this edit (a deleted
         // paragraph that still names the old title); see the filter below.
         externalEditsRef.current = [...externalEditsRef.current.slice(-7), edits];
