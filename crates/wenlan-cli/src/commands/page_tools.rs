@@ -955,7 +955,7 @@ pub fn run_pages(
                 .and_then(|v| v.get("archived_pages").and_then(Value::as_u64));
             match archived {
                 Some(archived) if format == ResolvedFormat::Table => {
-                    show(format, quiet, &folder_deleted(folder, archived))?
+                    show(format, quiet, &folder_deleted(folder, archived, 0))?
                 }
                 _ => show(format, quiet, &text)?,
             }
@@ -1497,32 +1497,46 @@ fn agreed_to_archive(folder: &str, refused: &anyhow::Error, quiet: bool) -> Resu
     else {
         return Ok(None);
     };
-    agreed_to_archive_pages(folder, count, quiet).map(Some)
+    agreed_to_archive_pages(folder, count, 0, quiet).map(Some)
 }
 
-fn agreed_to_archive_pages(folder: &str, count: usize, quiet: bool) -> Result<bool> {
-    let pages = match count {
-        1 => "Its 1 page moves".to_string(),
-        count => format!("Its {count} pages move"),
-    };
-    let agreed = confirm(
-        &format!("Delete the folder \"{folder}\"? {pages} to Archived pages."),
-        false,
-        "delete",
-    )?;
+fn agreed_to_archive_pages(folder: &str, pages: u64, drafts: u64, quiet: bool) -> Result<bool> {
+    let agreed = confirm(&delete_folder_asks(folder, pages, drafts), false, "delete")?;
     if !agreed && !quiet {
         println!("Nothing deleted.");
     }
     Ok(agreed)
 }
 
-fn folder_deleted(folder: &str, archived: u64) -> String {
-    let pages = match archived {
-        0 => "It held no pages.".to_string(),
-        1 => "1 page is in Archived pages.".to_string(),
-        count => format!("{count} pages are in Archived pages."),
+fn delete_folder_asks(folder: &str, pages: u64, drafts: u64) -> String {
+    let pages = match pages {
+        0 => String::new(),
+        1 => " Its 1 page moves to Archived pages.".to_string(),
+        count => format!(" Its {count} pages move to Archived pages."),
     };
-    format!("Deleted the folder {folder}. {pages}")
+    format!(
+        "Delete the folder \"{folder}\"?{pages}{}",
+        drafts_kept(drafts)
+    )
+}
+
+/// What becomes of pages still being written in a deleted folder.
+fn drafts_kept(drafts: u64) -> String {
+    match drafts {
+        0 => String::new(),
+        1 => " 1 page still being written stays, outside the folder.".to_string(),
+        count => format!(" {count} pages still being written stay, outside the folder."),
+    }
+}
+
+fn folder_deleted(folder: &str, archived: u64, drafts: u64) -> String {
+    let pages = match archived {
+        0 if drafts > 0 => String::new(),
+        0 => " It held no pages.".to_string(),
+        1 => " 1 page is in Archived pages.".to_string(),
+        count => format!(" {count} pages are in Archived pages."),
+    };
+    format!("Deleted the folder {folder}.{pages}{}", drafts_kept(drafts))
 }
 
 /// The receipt of a page that went to Archived pages.
@@ -1611,13 +1625,16 @@ async fn delete_folder_as_person(
     let mut deleted = client.delete_folder_as_person(folder, None).await?;
     let pages = std::mem::take(&mut deleted.ask_about);
     if !pages.is_empty() {
-        if !agreed_to_archive_pages(folder, pages.len(), quiet)? {
+        let archived = pages.len().saturating_sub(deleted.drafts) as u64;
+        if !agreed_to_archive_pages(folder, archived, deleted.drafts as u64, quiet)? {
             return Ok(());
         }
         deleted = client.delete_folder_as_person(folder, Some(pages)).await?;
     }
     let text = match format {
-        ResolvedFormat::Table => folder_deleted(folder, deleted.archived_pages as u64),
+        ResolvedFormat::Table => {
+            folder_deleted(folder, deleted.archived_pages as u64, deleted.drafts as u64)
+        }
         ResolvedFormat::Json => serde_json::to_string(&deleted)?,
     };
     show(format, quiet, &text)
@@ -2053,6 +2070,22 @@ fn pending_as_text(answer: &Value) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn ux_find_4_delete_folder_says_a_page_still_being_written_stays() {
+        assert_eq!(
+            delete_folder_asks("Trips", 1, 1),
+            "Delete the folder \"Trips\"? Its 1 page moves to Archived pages. 1 page still being written stays, outside the folder."
+        );
+        assert_eq!(
+            delete_folder_asks("Trips", 0, 2),
+            "Delete the folder \"Trips\"? 2 pages still being written stay, outside the folder."
+        );
+        assert_eq!(
+            folder_deleted("Trips", 0, 1),
+            "Deleted the folder Trips. 1 page still being written stays, outside the folder."
+        );
+    }
 
     #[test]
     fn a_restore_receipt_keeps_the_warnings_of_the_reply() {

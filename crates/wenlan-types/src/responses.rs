@@ -3607,6 +3607,10 @@ pub struct DeleteKnowledgeFolderResponse {
     /// Nothing was deleted: these pages are in it, and the person is asked first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ask_about: Vec<String>,
+    /// How many pages in it are still being written, those in `ask_about`
+    /// included. They are kept as they are, outside the folder.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub drafts: usize,
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub struct MovePageResponse {
