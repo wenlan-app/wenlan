@@ -132,6 +132,15 @@ fn ux_material_10_a_page_says_what_came_of_a_file_in_any_layout() {
         said("`/f/a.mp4` Dropped (`/f/b.mp4` has the same shot)."),
         [words("Dropped"), None]
     );
+    // A new sentence about both is about neither for sure.
+    assert_eq!(
+        said("Kept `/f/a.mp4`. Dropped: the copy, saved as `/f/b.mp4`."),
+        [None, None]
+    );
+    assert_eq!(
+        said("Opens on `/f/a.mp4`. Picked: calm. The backup is `/f/b.mp4`."),
+        [words("Picked: calm"), None]
+    );
     assert_eq!(
         said("Opens on `/f/a.mp4` Picked: calmer, at 1.5x under `/f/b.mp3`."),
         [words("Picked: calmer"), None]

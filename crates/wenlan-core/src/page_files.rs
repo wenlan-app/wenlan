@@ -227,18 +227,26 @@ impl Said {
     fn names(&mut self, at: usize, files: &mut [NamedFile]) {
         let apart = self.ended || self.words.chars().any(char::is_alphanumeric);
         // "Kept `a`, dropped `b`" or "Dropped: `b`": the last part leads to this
-        // file and is not about the last one.
+        // file and is not about the last one. So does the part before a bracket,
+        // "The backup (`b`)", when there is one before it.
         let words = self.words.trim_end();
-        if words.ends_with(char::is_alphanumeric) || words.ends_with(COLONS) {
-            self.words.truncate(last_part(&self.words));
-        } else if let Some(before) = words.strip_suffix(['(', '（']) {
-            // "The backup (`b`)": so does the part before a bracket, when there is
-            // one before it.
-            let end = match last_part(before) {
-                0 => before.len(),
-                at => at,
-            };
-            self.words.truncate(end);
+        let cut = if words.ends_with(char::is_alphanumeric) || words.ends_with(COLONS) {
+            Some(last_part(words))
+        } else {
+            words
+                .strip_suffix(['(', '（'])
+                .map(|before| match last_part(before) {
+                    0 => before.len(),
+                    at => at,
+                })
+        };
+        if let Some(cut) = cut {
+            // "Kept `a`. Dropped: the copy, saved as `b`": a new sentence that
+            // runs on to this file is about neither for sure.
+            let new_sentence = words.trim_start().starts_with(['.', '。']);
+            let runs_on = !words[cut..].starts_with(['.', '。']);
+            let cut = if new_sentence && runs_on { 0 } else { cut };
+            self.words.truncate(cut);
         }
         self.line_ends(files);
         if apart {
