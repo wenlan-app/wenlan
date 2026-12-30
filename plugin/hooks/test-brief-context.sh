@@ -18,6 +18,7 @@ import http.server, json, os, sys, time
 base = sys.argv[1]
 class H(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
+        if os.path.exists(os.path.join(base, "no-brief")): return self.send_error(404)
         if os.path.exists(os.path.join(base, "slow")): time.sleep(1.5)
         n = int(self.headers.get("content-length") or 0)
         open(os.path.join(base, "request"), "wb").write(self.rfile.read(n))
@@ -28,8 +29,9 @@ class H(http.server.BaseHTTPRequestHandler):
         self.send_response(200); self.send_header("content-type", "application/json")
         self.send_header("content-length", str(len(body))); self.end_headers(); self.wfile.write(body)
     def do_GET(self):
+        # Like the daemon, which refuses a tool the person turned off everywhere.
+        if os.path.exists(os.path.join(base, "refuse")): return self.send_error(403)
         if self.path == "/api/import/ai-memory/session":
-            if os.path.exists(os.path.join(base, "refuse")): return self.send_error(403)
             if os.path.exists(os.path.join(base, "slow")): time.sleep(1.5)
         name = {"/api/import/ai-memory/session": "notes", "/api/steep/sentences": "sentences", "/api/about-you?chat=true": "about"}.get(self.path)
         body = open(os.path.join(base, name), "rb").read() if name else b"{}"
@@ -125,6 +127,11 @@ for tool in claude codex; do
     printf '%s' "$known" | grep -Fq -- '- Lives in Lyon'
     printf '%s' "$known" | grep -Fq 'item-1: Ship S2'
 done
+# The Brief can fail, as for a deleted Space, and the page still arrives.
+touch "$tmpbase/no-brief"
+known=$(printf '{"cwd":"%s"}' "$PWD" | WENLAN_HOST="$host" WENLAN_SPACE=work bash "$HOOK")
+printf '%s' "$known" | grep -Fq -- '- Lives in Lyon'
+rm "$tmpbase/no-brief"
 printf '{"text":"","version":"v1"}' >"$tmpbase/about"
 down=$(printf '{"cwd":"%s"}' "$PWD" | WENLAN_HOST=http://127.0.0.1:9 WENLAN_SPACE=work bash "$HOOK")
 [ -z "$down" ]

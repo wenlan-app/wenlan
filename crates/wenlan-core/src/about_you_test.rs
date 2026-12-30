@@ -213,6 +213,20 @@ fn ux_you_5_a_change_made_in_the_night_is_told_once() {
 }
 
 #[test]
+fn ux_you_3_a_line_taken_off_before_a_chat_is_not_told() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open_at(dir.path(), 1);
+    let night = [fact("Lives in Lyon"), fact("New to code")];
+    store.change(&night, &[], WENLAN).unwrap();
+    let page = store.page();
+    let text = page.text.replace("- Lives in Lyon\n", "");
+    store.save(&text, &page.version).unwrap();
+    let page = store.ask_to_tell().unwrap();
+    assert_eq!(page.untold[0].added, ["New to code"]);
+    assert!(!page.start_text.contains("Lyon"), "{}", page.start_text);
+}
+
+#[test]
 fn ux_you_3_a_change_no_chat_passed_on_is_asked_for_in_three_chats() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = open_at(dir.path(), 1);

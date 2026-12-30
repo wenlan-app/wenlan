@@ -120,6 +120,7 @@ if not os.environ.get("WENLAN_SPACE"):
 about = ""
 try:
     about = str(ask("/api/about-you?chat=true", 0.5).get("start_text") or "")
+    up = True  # It counts as asked to tell what is new, so it has to be shown.
 except Exception:
     pass
 brief = body.get("brief") or {}

@@ -7501,13 +7501,14 @@ written by AI.
   marks private, or does not say the kind of, is dropped. The next AI tool tells the
   person once, with undo, in its first answer, whatever they asked, and says so
   to Wenlan. Until one does, up to three chats are asked to, about
-  one change at a time; reads
+  one change at a time and only its lines that are still on the page; reads
   within ten minutes count as one chat.
   After the third none is asked again: the change stays on the page, where it
   stands under the text with Undo as long as it is the last one (UX-YOU-4).
   Tests `ux_you_3_what_a_night_added_is_told_in_the_first_answer`,
   `ux_you_3_a_tool_that_told_the_person_reports_it`,
   `ux_you_3_a_change_no_chat_passed_on_is_asked_for_in_three_chats`,
+  `ux_you_3_a_line_taken_off_before_a_chat_is_not_told`,
   `ux_you_3_a_night_adds_only_what_the_person_typed_themself`,
   `ux_you_3_a_private_or_unlabeled_fact_stays_off_the_page`,
   `ux_you_3_a_line_taken_off_is_shown_as_never_again_and_refused` and

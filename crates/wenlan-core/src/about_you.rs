@@ -201,8 +201,18 @@ impl Store {
     }
 
     pub fn page(&self) -> AboutYou {
+        let lines = facts(&self.text);
+        // Only what is still true of the page: the person may have taken off
+        // one of a night's lines before any chat told them.
+        let still_true = |step: &Step| {
+            let mut change = step.change();
+            let on = |line: &String| lines.iter().any(|now| key(now) == key(line));
+            change.added.retain(on);
+            change.removed.retain(|line| !on(line));
+            change
+        };
         AboutYou {
-            lines: facts(&self.text),
+            lines: lines.clone(),
             version: version(&self.text),
             last_change: self
                 .record
@@ -216,7 +226,7 @@ impl Store {
                 .history
                 .iter()
                 .filter(|step| self.record.untold.contains(&step.id) && self.stands(step))
-                .map(Step::change)
+                .map(still_true)
                 .collect(),
             text: self.text.clone(),
             start_text: String::new(),
