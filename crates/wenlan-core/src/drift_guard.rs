@@ -1065,7 +1065,7 @@ fn release_please_trigger_violations(workflow: &str) -> Vec<String> {
     if trigger_names != BTreeSet::from(["workflow_run"])
         || workflows != ["CI"]
         || types != ["completed"]
-        || branches != ["main"]
+        || branches != ["main", "release"]
     {
         violations.push("release-please trigger is not exact completed main CI".into());
     }
@@ -1084,7 +1084,7 @@ fn release_please_trigger_violations(workflow: &str) -> Vec<String> {
     let route_condition = route["if"].as_str().unwrap_or_default();
     for required in [
         "github.event.workflow_run.event == 'push'",
-        "github.event.workflow_run.head_branch == 'main'",
+        "(github.event.workflow_run.head_branch == 'main' || github.event.workflow_run.head_branch == 'release')",
         "github.event.workflow_run.conclusion == 'success'",
     ] {
         if !route_condition.contains(required) {
@@ -5606,7 +5606,11 @@ fn release_candidate_observer_contract_violations(
         .collect::<Vec<_>>();
     if workflows != ["CI"]
         || types != ["completed"]
-        || branches != ["release-please--branches--main"]
+        || branches
+            != [
+                "release-please--branches--main",
+                "release-please--branches--release",
+            ]
         || observer["on"].as_mapping().is_none_or(|on| on.len() != 1)
     {
         violations.push(
@@ -5772,7 +5776,7 @@ fn release_candidate_observer_contract_violations(
     {
         violations.push("Rust routing omits the release candidate observer teeth".into());
     }
-    let exact_gate = "github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'release-please--branches--main' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false && github.event.pull_request.draft == false && github.event.pull_request.user.login == '7xuanlu'";
+    let exact_gate = "github.event_name == 'pull_request' && github.event.pull_request.head.ref == format('release-please--branches--{0}', github.event.pull_request.base.ref) && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false && github.event.pull_request.draft == false && github.event.pull_request.user.login == '7xuanlu'";
     for step_name in [
         "Package canonical release candidate archives",
         "Smoke exact release candidate archives",
@@ -5940,7 +5944,7 @@ fn release_candidate_observer_contract_rejects_privilege_and_identity_drift() {
         )
         .replace("  workflow_run:", "  workflow_dispatch:\n  workflow_run:")
         .replace(
-            "    branches: [release-please--branches--main]",
+            "    branches: [release-please--branches--main, release-please--branches--release]",
             "    branches: [main]",
         )
         .replace(
@@ -6082,7 +6086,8 @@ fn release_promotion_contract_violations(
     {
         violations.push("release-please hybrid trigger or job inventory drifted".into());
     }
-    if release_please["concurrency"]["group"].as_str() != Some("release-please-main")
+    if release_please["concurrency"]["group"].as_str()
+        != Some("release-please-${{ github.event.workflow_run.head_branch }}")
         || release_please["concurrency"]["cancel-in-progress"].as_bool() != Some(false)
     {
         violations.push("release-please does not serialize receipt and tag operations".into());
@@ -6136,7 +6141,7 @@ fn release_promotion_contract_violations(
     }
     if fast_job["if"].as_str()
         != Some(
-            "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'",
+            "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release')",
         )
         || fast_job["timeout-minutes"].as_u64() != Some(5)
         || fast_maintenance["permissions"]["contents"].as_str() != Some("read")
@@ -6193,7 +6198,7 @@ fn release_promotion_contract_violations(
         let synchronizer = job_step(
             workflow,
             "maintain-release-pr",
-            "Merge main and sync release PR branch",
+            "Merge its base and sync release PR branch",
         );
         if trusted_checkout.and_then(|step| step["uses"].as_str())
             != Some("actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803")
@@ -6262,21 +6267,21 @@ fn release_promotion_contract_violations(
     for required in [
         "\"X-GitHub-Api-Version\": \"2026-03-10\"",
         "\"state\": \"open\"",
-        "\"base\": BASE_BRANCH",
+        "\"base\": line",
         "RELEASE_REPO_OWNER = \"wenlan-app\"",
-        "\"head\": f\"{RELEASE_REPO_OWNER}:{RELEASE_BRANCH}\"",
+        "\"head\": f\"{RELEASE_REPO_OWNER}:{branch}\"",
         "if owner != RELEASE_REPO_OWNER:",
         "if not payload:",
         "if len(payload) != 1:",
         "user.get(\"login\") != RELEASE_AUTHOR",
         "head[\"repo\"].get(\"full_name\") != repository",
         "current != expected_head_sha",
-        "[\"git\", \"fetch\", \"--no-tags\", \"origin\", BASE_BRANCH]",
-        "[\"git\", \"merge\", \"--no-edit\", \"origin/main\"]",
+        "[\"git\", \"fetch\", \"--no-tags\", \"origin\", line]",
+        "[\"git\", \"merge\", \"--no-edit\", f\"origin/{line}\"]",
         "[\"bash\", str(bump_script)]",
-        "[\"git\", \"ls-remote\", \"--exit-code\", \"origin\", f\"refs/heads/{RELEASE_BRANCH}\"]",
+        "[\"git\", \"ls-remote\", \"--exit-code\", \"origin\", f\"refs/heads/{branch}\"]",
         "remote_shas != [expected_head_sha]",
-        "\"HEAD:refs/heads/release-please--branches--main\"",
+        "f\"HEAD:refs/heads/{branch}\"",
         "except subprocess.CalledProcessError as error:",
     ] {
         if !sync_release_pr_script.contains(required) {
@@ -6317,7 +6322,7 @@ fn release_promotion_contract_violations(
         "Require pending release lifecycle and create exact tag",
     );
     if !route_condition.contains("github.event.workflow_run.event == 'push'")
-        || !route_condition.contains("github.event.workflow_run.head_branch == 'main'")
+        || !route_condition.contains("(github.event.workflow_run.head_branch == 'main' || github.event.workflow_run.head_branch == 'release')")
         || !route_condition.contains("github.event.workflow_run.conclusion == 'success'")
         || job_needs(&release_please, "create-validated-tag") != ["route-main"]
         || tag_job["if"].as_str() != Some("needs.route-main.outputs.state == 'validated'")
@@ -6801,13 +6806,13 @@ fn release_promotion_contract_rejects_rebuild_and_unbounded_receipts() {
         ),
         (
             "merge",
-            "[\"git\", \"merge\", \"--no-edit\", \"origin/main\"]",
+            "[\"git\", \"merge\", \"--no-edit\", f\"origin/{line}\"]",
             "[\"git\", \"rebase\", \"origin/main\"]",
         ),
         (
             "non-force push",
-            "\"HEAD:refs/heads/release-please--branches--main\"",
-            "\"+HEAD:refs/heads/release-please--branches--main\"",
+            "f\"HEAD:refs/heads/{branch}\"",
+            "f\"+HEAD:refs/heads/{branch}\"",
         ),
     ] {
         assert!(
