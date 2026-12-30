@@ -2223,6 +2223,7 @@ const en = {
     failed: "Couldn't add {{name}}. Only pictures, videos and sounds can go in a page.",
     adding: "Adding {{name}}…",
     addingImage: "Adding image…",
+    unshown: "{{name}} can't be shown on this computer",
     imageFailed: "Couldn't add the image. Try copying it again, or save it and drag it in.",
   },
   slashEditing: {
@@ -7131,6 +7132,7 @@ const zhHans = {
     failed: "无法加入 {{name}}。页面里只能放图片、视频和声音。",
     adding: "正在加入 {{name}}…",
     addingImage: "正在加入图片…",
+    unshown: "{{name}} 无法在这台电脑上显示",
     imageFailed: "无法加入这张图片。请再复制一次，或先存下来再拖进来。",
   },
   slashEditing: {
@@ -11991,6 +11993,7 @@ const zhHant = {
     failed: "無法加入 {{name}}。頁面裡只能放圖片、影片和聲音。",
     adding: "正在加入 {{name}}…",
     addingImage: "正在加入圖片…",
+    unshown: "{{name}} 無法在這台電腦上顯示",
     imageFailed: "無法加入這張圖片。請再複製一次，或先存下來再拖進來。",
   },
   slashEditing: {
