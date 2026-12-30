@@ -17,6 +17,7 @@ fn cli(base: &str) -> Command {
         .env_remove("WENLAN_AGENT_NAME")
         .env_remove("WENLAN_SPACE")
         .env_remove("WENLAN_DEFAULT_SPACE");
+    common::outside_ai_tools(&mut cmd);
     cmd
 }
 
@@ -2426,7 +2427,10 @@ fn typed_in_a_terminal(cmd: &Command, dir: &Path, typed: &str) -> String {
     use std::io::Write;
     use std::process::Stdio;
     let quote = |text: &std::ffi::OsStr| format!("'{}'", text.to_string_lossy());
-    let mut line = String::new();
+    let mut line = String::from("env ");
+    for (key, _) in cmd.get_envs().filter(|(_, value)| value.is_none()) {
+        line.push_str(&format!("-u {} ", key.to_string_lossy()));
+    }
     for (key, value) in cmd.get_envs() {
         if let Some(value) = value {
             line.push_str(&format!("{}={} ", key.to_string_lossy(), quote(value)));
@@ -2567,7 +2571,12 @@ fn ux_cli_6_setup_in_a_terminal_asks_two_things_and_says_what_you_got() {
 #[cfg(target_os = "linux")]
 #[test]
 fn ux_cli_8_setup_shares_without_asking_unless_there_are_hooks() {
-    for hooks in [vec![], vec!["Stop: say done"]] {
+    // An AI tool that opened this terminal can't answer, so it shares nothing.
+    for (hooks, ai_tool) in [
+        (vec![], ""),
+        (vec!["Stop: say done"], ""),
+        (vec!["Stop: say done"], "1"),
+    ] {
         let state = tempfile::tempdir().unwrap();
         let plan = setup_home(state.path());
         let share = json!({
@@ -2580,13 +2589,15 @@ fn ux_cli_8_setup_shares_without_asking_unless_there_are_hooks() {
             ("POST /api/rules/setup/share/preview", share.to_string()),
             ("POST /api/rules/setup/share", applied.to_string()),
         ];
-        let (cmd, requests) = setup_fixture_routes(state.path(), true, &plan, &[], extra);
-        let text = typed_in_a_terminal(&cmd, state.path(), "\nn\n");
+        let (mut cmd, requests) = setup_fixture_routes(state.path(), true, &plan, &[], extra);
+        cmd.env("CLAUDECODE", ai_tool);
+        let typed = if ai_tool.is_empty() { "\nn\n" } else { "\ny\n" };
+        let text = typed_in_a_terminal(&cmd, state.path(), typed);
         let asked = text.contains("Type y to go on");
         let shared = requested(&requests)
             .iter()
             .any(|route| route == "POST /api/rules/setup/share");
-        assert_eq!(asked, !hooks.is_empty(), "{text}");
+        assert_eq!(asked, !hooks.is_empty() && ai_tool.is_empty(), "{text}");
         assert_eq!(shared, hooks.is_empty(), "{text}");
         assert_eq!(
             text.contains("Codex has 1 of your commands."),

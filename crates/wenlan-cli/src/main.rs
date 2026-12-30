@@ -1423,7 +1423,9 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
                     yes,
                     details,
                     keep_rule,
-                    person: agent_name.is_none() && session.is_none(),
+                    person: agent_name.is_none()
+                        && session.is_none()
+                        && !commands::page_tools::in_an_ai_tools_shell(),
                     config_only,
                     finish,
                     quiet: cli.quiet,

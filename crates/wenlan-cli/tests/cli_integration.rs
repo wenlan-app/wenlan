@@ -16,6 +16,7 @@ fn cli() -> Command {
     // (and queue) writes these tests do not expect.
     command.env_remove("WENLAN_SESSION");
     command.env_remove("CODEX_THREAD_ID");
+    common::outside_ai_tools(&mut command);
     command
 }
 
