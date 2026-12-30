@@ -10,6 +10,7 @@
 //! inside the Claude app. Everywhere else each call keeps its own card, since
 //! two chats on one connection would end up on each other's.
 
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use wenlan_types::receipt::{UpdatedCard, UpdatedItem};
@@ -56,7 +57,11 @@ pub fn is_terminal(entrypoint: Option<&str>) -> bool {
 
 /// What this chat changed since its last card.
 #[derive(Clone, Default)]
-pub(super) struct MessageChanges(Arc<Mutex<Vec<UpdatedItem>>>);
+pub(super) struct MessageChanges(
+    Arc<Mutex<Vec<UpdatedItem>>>,
+    /// The pages this chat added.
+    Arc<Mutex<HashSet<String>>>,
+);
 
 impl MessageChanges {
     pub(super) fn add(&self, items: Vec<UpdatedItem>) {
@@ -66,8 +71,21 @@ impl MessageChanges {
             known.waits_as.is_none() || items.iter().all(|item| item.waits_as != known.waits_as)
         });
         for item in items {
-            fold(&mut noted, item);
+            if !self.added_before(&item) {
+                fold(&mut noted, item);
+            }
         }
+    }
+
+    /// A save sent again gets its first answer again. A page is added once.
+    fn added_before(&self, item: &UpdatedItem) -> bool {
+        let made =
+            item.action.as_deref() == Some("created") && item.not_done.is_none() && !item.waiting;
+        let Some(page) = item.page.as_ref().filter(|_| made) else {
+            return false;
+        };
+        let mut added = self.1.lock().unwrap_or_else(PoisonError::into_inner);
+        !added.insert(page.id.clone())
     }
 
     /// The waiting change `id` was answered: it waits no more, and what a yes
@@ -340,6 +358,31 @@ mod tests {
                 version: 2
             })
         );
+
+        // Renamed right after it was added: still one new page, by its new name.
+        let changes = MessageChanges::default();
+        let mut added = page("created", (0, 1), "", "One.");
+        added.undo = Some(UndoStep::AddedPage {
+            id: "p".into(),
+            version: 1,
+        });
+        let mut renamed = page("renamed", (1, 2), "One.", "One.");
+        renamed.title = "New name".into();
+        renamed.undo = Some(UndoStep::PageTitle {
+            id: "p".into(),
+            version: 2,
+            title: "Old name".into(),
+        });
+        changes.add(vec![added]);
+        changes.add(vec![renamed]);
+        let items = changes.take();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].action.as_deref(), Some("created"));
+        assert_eq!(items[0].title, "New name");
+        assert!(matches!(
+            items[0].undo,
+            Some(UndoStep::AddedPage { version: 2, .. })
+        ));
 
         let mut refused = page("archived", (1, 1), "One.", "One.");
         refused.not_done = Some("You edited it".into());

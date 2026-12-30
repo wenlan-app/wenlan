@@ -120,7 +120,14 @@ fn ux_skill_13_an_ai_tools_pipe_saves_no_skill_as_the_person() {
 #[test]
 fn ux_skill_13_an_ai_tools_terminal_still_reads_what_waits() {
     let home = tempfile::tempdir().unwrap();
-    for args in [&["rules", "review"][..], &["skills", "pending"]] {
+    for args in [
+        &["rules", "review"][..],
+        &["skills", "pending"],
+        &["team", "status"],
+        &["team", "rules", "shared"],
+        &["team", "rules", "proposals"],
+        &["team", "skills", "shared"],
+    ] {
         let (host, requests) =
             common::spawn_stub(vec![("GET /api/health", json!({}).to_string()); 2]);
         let mut command = cli(&host, home.path());
@@ -143,4 +150,72 @@ fn ux_skill_13_the_persons_terminal_is_asked_about_a_backup() {
     );
     assert!(said.contains("Go back? [y/N]"), "{said}");
     assert!(said.contains("Nothing changed."), "{said}");
+}
+
+/// Who is on the team, what it is given, and who is signed in on this
+/// computer: none of them change from a terminal an AI tool opened.
+#[test]
+fn ux_skill_13_a_terminal_an_ai_tool_opened_changes_no_team_or_sign_in() {
+    for args in [
+        &["team", "start", "Fixture"][..],
+        &["team", "stop"],
+        &["team", "rename", "Fixture"],
+        &["team", "invite", "Amy"],
+        &["team", "update", "Amy", "--name", "Ann"],
+        &["team", "remove", "Amy"],
+        &["team", "role", "Amy", "admin"],
+        &["team", "new-key", "Amy"],
+        &["team", "share", "Work", "--everyone"],
+        &["team", "create-space", "Work"],
+        &["team", "revoke-key", "k1"],
+        &["team", "join", "https://team.test/join#wlt_abc"],
+        &["team", "publish", "page", "page_1", "--space-id", "s1"],
+        &["team", "withdraw", "i1"],
+        &[
+            "team",
+            "rules",
+            "propose",
+            "--space",
+            "everyone",
+            "/tmp/rules.md",
+        ],
+        &["team", "rules", "share", "--rule", "Tone"],
+        &["team", "rules", "unshare", "--rule", "Tone"],
+        &["team", "rules", "everywhere", "off"],
+        &[
+            "team", "rules", "lock", "Tone", "--space", "everyone", "--reason", "safety",
+        ],
+        &["team", "rules", "unlock", "Tone", "--space", "everyone"],
+        &["team", "rules", "proposals", "decide", "p1", "--accept"],
+        &["team", "skills", "share", "ship", "--everywhere"],
+        &["team", "skills", "unshare", "ship"],
+        &["team", "skills", "decide", "p1", "--accept"],
+        &["wiki", "rules-team", "Fixture"],
+        &["wiki", "shared-rules-review", "p1", "accept"],
+        &["wiki", "shared-rules-propose", "/tmp/rules.md"],
+        &["github", "connect", "/tmp"],
+        &["github", "library"],
+        &["github", "sync", "/tmp"],
+        &["github", "stop", "/tmp"],
+        &["github", "sign-in"],
+        &["github", "sign-out"],
+        &["account", "remove", "Laptop"],
+        &["account", "delete"],
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let (host, requests) = common::spawn_stub(vec![("GET /api/health", "{}".into()); 6]);
+        let mut command = cli(&host, home.path());
+        command.env("CLAUDECODE", "1");
+        let said = common::in_terminal(&command, args, "yes\nyes\n");
+        // Refused for that alone while nobody can sign in yet (UX-SIGN-17).
+        let not_open = matches!(args, ["github", "connect" | "library" | "sign-in", ..])
+            && said.contains("Signing in to Wenlan is not open yet.");
+        assert!(not_open || said.contains(OPENED), "{args:?}: {said}");
+        // Reading who is on the team first is fine; nothing is sent.
+        let sent: Vec<_> = requests
+            .try_iter()
+            .filter(|(line, _)| !line.starts_with("GET "))
+            .collect();
+        assert!(sent.is_empty(), "{args:?}: {sent:?}");
+    }
 }
