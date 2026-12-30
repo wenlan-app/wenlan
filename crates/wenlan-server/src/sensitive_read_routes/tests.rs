@@ -138,6 +138,7 @@ fn canonical_matrix_freezes_exact_global_and_scoped_keys() {
         (Method::Post, "/api/rules/personal/apply"),
         (Method::Get, "/api/rules/personal/ai-tool/waiting"),
         (Method::Post, "/api/rules/personal/ai-tool/answer"),
+        (Method::Post, "/api/rules/personal/ai-tool/undo"),
         (Method::Get, "/api/rules/review/ai-tool/waiting"),
         (Method::Post, "/api/rules/review/ai-tool/answer"),
         (Method::Get, "/api/rules/personal/applied"),

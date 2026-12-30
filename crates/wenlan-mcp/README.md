@@ -62,7 +62,7 @@ wenlan-mcp --origin-url http://127.0.0.1:7879
 
 ## Tools
 
-The local stdio surface is locked at exactly 81 tools. The table below calls
+The local stdio surface is locked at exactly 83 tools; `show_changes` is listed only in the Claude app, so others see 82. The table below calls
 out the wiki loop, the primary memory loop, and the unique refinement-review
 queue.
 
@@ -87,6 +87,8 @@ queue.
 | `ask_to_sync_rules` | Ask the person, through the host's own prompt or the card, about each rule change and skill waiting for their yes (or only `id`), and whether to keep the rules from their pages in sync with their AI tools. Only the person's answer counts; the model cannot answer it. |
 | `answer_rule_plan` | Called only by the card's "Turn on" button (listed for the app, not the model). A plain call is refused. |
 | `card_click` | Called only by the card when the person clicks its link: opens that page in the browser, also where the AI app opens no link to this computer. It takes the key on the card and no address, so it opens nothing else. Local stdio only. |
+| `card_undo` | Called only by the card when the person presses Undo: puts back what that card says changed. It takes the key on the card and works once; a thing that changed again since stays as it is. Local stdio only. |
+| `show_changes` | Listed only when Claude Code runs inside the Claude app (`CLAUDE_CODE_ENTRYPOINT=claude-desktop`): shows one card with everything the message changed. There the other tools carry no card of their own. Local stdio only. |
 | `ai_memory` | Read what your AI tools have brought in, or ask to turn sharing off or take back one tool's memories. Changes require your answer in the host prompt. |
 | `decide_held_memory` | Show held versions privately in the host prompt. You can keep a version, forget the memory, or leave it for later. |
 | `offer_team_rule_change` | On a teammate's computer: offer the team's owner or an admin a change to one of the team's rules pages (`everyone` or a team project), as the page's whole new text. The team's current text is in the tool's own rules file under "Team rules for <team>". It goes as the person's AI tool, with this computer's member key, and changes nothing until the owner or an admin accepts; that holds for a locked rule too. An out-of-date offer comes back with the current text to redraft on. Local stdio only. |

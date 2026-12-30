@@ -3593,6 +3593,74 @@ async fn ux_chat_33_a_yes_in_the_box_confirms_only_the_memory_it_showed() {
     assert!(confirm(headers, yes(&shown)).await.is_err());
 }
 
+/// A newer memory that took its place while the box was open: the yes was
+/// said to words that no longer stand, so nothing is confirmed.
+#[tokio::test]
+async fn ux_chat_33_a_yes_to_a_memory_replaced_meanwhile_confirms_nothing() {
+    use crate::memory_routes::{handle_confirm_memory, ConfirmBody};
+    use axum::extract::{Path, State};
+    use wenlan_types::requests::{HeldMemoryAnswer, HeldMemoryChoice, WaitingMemoryYes};
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(db_with_a_point(dir.path()).await);
+    let state = State(state_with(&db));
+    let save = |id: &str, content: &str, supersedes: Option<&str>| {
+        db.upsert_documents(vec![wenlan_core::sources::RawDocument {
+            source: "memory".into(),
+            source_id: id.into(),
+            title: "Answers".into(),
+            content: content.into(),
+            last_modified: chrono::Utc::now().timestamp(),
+            memory_type: Some("preference".into()),
+            source_agent: Some("claude-code".into()),
+            supersedes: supersedes.map(Into::into),
+            ..Default::default()
+        }])
+    };
+    save("p_old", "Answer in one line.", None).await.unwrap();
+    save("p_held", "Answer in English.", None).await.unwrap();
+    let why = "Codex remembers it differently: Friday.";
+    db.hold_memory("p_held", why, 100).await.unwrap();
+    let old = db.get_memory_detail("p_old").await.unwrap().unwrap();
+    save("p_new", "Answer in three lines.", Some("p_old"))
+        .await
+        .unwrap();
+    save("p_new_2", "Answer in French.", Some("p_held"))
+        .await
+        .unwrap();
+
+    let (peer, headers) = local_prompt();
+    let yes = ConfirmBody::Waiting(WaitingMemoryYes {
+        source: AiToolAnswerSource::HostPrompt,
+        shown_content: old.content,
+        shown_space: old.space,
+        shown_type: old.memory_type,
+    });
+    let keep = ConfirmBody::Held(HeldMemoryAnswer {
+        source: AiToolAnswerSource::HostPrompt,
+        choice: HeldMemoryChoice::Keep,
+        shown_content: "Answer in English.".into(),
+        shown_reason: why.into(),
+    });
+    // Asked again it would show the same words, so the reply says what happened.
+    let replaced = wenlan_types::requests::WAITING_MEMORY_REPLACED;
+    for (id, body, said) in [("p_old", yes, replaced), ("p_held", keep, "")] {
+        let refused = handle_confirm_memory(
+            state.clone(),
+            headers.clone(),
+            peer,
+            Path(id.to_owned()),
+            Some(axum::Json(body)),
+        )
+        .await;
+        assert!(
+            matches!(&refused, Err(crate::error::ServerError::Conflict(why)) if why.contains(said)),
+            "{id}: {refused:?}"
+        );
+        let now = db.get_memory_detail(id).await.unwrap().unwrap();
+        assert!(!now.confirmed, "{id}");
+    }
+}
+
 async fn following(db: &MemoryDB) -> wenlan_core::db::ai_memory_import::Following {
     db.ai_memory_following().await.unwrap()
 }

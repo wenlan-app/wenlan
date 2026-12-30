@@ -714,6 +714,12 @@ pub async fn global_routes_enforce_scope_contracts() {
             Some(serde_json::json!({"plan_id":"missing","fingerprint":"missing"})),
         ),
         (
+            Method::Post,
+            "/api/rules/personal/ai-tool/undo",
+            "/api/rules/personal/ai-tool/undo",
+            Some(serde_json::json!({"kind":"skill","code":"missing"})),
+        ),
+        (
             Method::Get,
             "/api/skills/registry/ai-tool/waiting",
             "/api/skills/registry/ai-tool/waiting",
