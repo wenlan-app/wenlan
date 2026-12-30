@@ -1,0 +1,39 @@
+name: Same place
+
+# Comments on a PR when another open PR changes the same rule of docs/ux/spec.md
+# or the same lines of a file, so two threads meet before either lands. A warning:
+# not a required check, and nothing waits for it (scripts/pr_open_overlaps.py).
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: same-place-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  same-place:
+    name: same place
+    # A fork's token can't comment; bots' PRs share files with most changes.
+    if: github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'release-please--') && !startsWith(github.head_ref, 'dependabot/')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      # The base branch's copy, because this job may write comments.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.base_ref }}
+          persist-credentials: false
+          sparse-checkout: scripts
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        # A check that only warns never turns a PR red.
+        run: |
+          python3 scripts/pr_open_overlaps.py --pr "$PR" --same-place --comment \
+            || echo "::warning::Could not compare this PR with the other open ones."
