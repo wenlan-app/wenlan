@@ -159,6 +159,7 @@ import { NoteReviewNotice, isBlockingRefreshReason, waitsForAiTool } from "./pag
 import { useBasisActions } from "./page/useBasisActions";
 import { headingOf } from "../../lib/materialCards";
 import { useSaveBeforeLeaving } from "../../lib/useSaveBeforeLeaving";
+import { forgetUnsavedWords, keepUnsavedWords, takeUnsavedWords } from "../../lib/unsavedPageWords";
 import { createMaterialGridStore, PageFiles } from "./page/PageFiles";
 import { useCodeBasisActions } from "./page/useCodeBasisActions";
 import { basisCountLabel } from "./page/format";
@@ -1153,6 +1154,15 @@ export default function PageDetail({
   }, [pageLength, choosePageLength, t, foldedProposals.ai, foldedProposals.short]);
   const pageHasTwoLengths = pageLayerOffsets(page?.content ?? "").sectionStart !== null;
 
+  /** The page whose unsaved words are kept in this browser until a save is confirmed. */
+  const keptWordsRef = useRef<string | null>(null);
+  /** The words are saved, or the person let them go. */
+  const forgetKeptWords = useCallback(() => {
+    if (keptWordsRef.current) forgetUnsavedWords(keptWordsRef.current);
+    keptWordsRef.current = null;
+  }, []);
+  /** Words an earlier window left, waiting for the editor to be ready. */
+  const resumeWordsRef = useRef(false);
   // Before the opening step below, which now runs in the same layout pass.
   useLayoutEffect(() => {
     renameAttemptRef.current += 1;
@@ -1166,6 +1176,7 @@ export default function PageDetail({
     titleLineRefusedRef.current = false;
     storedActionRef.current = null;
     setStoredActionPending(false);
+    forgetKeptWords();
     autosaveRef.current?.reset(null);
     editorPageRef.current = null;
     autoEditIntentRef.current = null;
@@ -1282,6 +1293,7 @@ export default function PageDetail({
       updateSaveState(snapshot.state);
       setEditBaseline(snapshot.baseline);
       updateEditDirty(snapshot.dirty);
+      if (!snapshot.dirty && keptWordsRef.current === snapshot.baseline?.pageId) forgetKeptWords();
       setEditValidation(snapshot.validation ? t("pageDetail.editor.empty") : null);
       if (snapshot.state.phase === "conflict") {
         setConflictLatest(snapshot.latest
@@ -1289,8 +1301,9 @@ export default function PageDetail({
           : { kind: "error", operationId: snapshot.state.pending.operationId });
       }
     });
-  }, [autosave, t, updateEditDirty, updateSaveState]);
-  useEffect(() => () => autosave.dispose(), [autosave]);
+  }, [autosave, forgetKeptWords, t, updateEditDirty, updateSaveState]);
+  // Leaving inside Wenlan saves first, or asks before the words go.
+  useEffect(() => () => { autosave.dispose(); forgetKeptWords(); }, [autosave, forgetKeptWords]);
 
   const flushEditor = useCallback(() => storedActionRef.current
     ? Promise.resolve(false)
@@ -1573,7 +1586,12 @@ export default function PageDetail({
     onRegisterFlush?.(flushEditor);
     return () => onRegisterFlush?.(null);
   }, [flushEditor, onRegisterFlush, pageId]);
-  useSaveBeforeLeaving(useCallback(() => autosave.snapshot().dirty, [autosave]), flushEditor);
+  useSaveBeforeLeaving(useCallback(() => autosave.snapshot().dirty, [autosave]), useCallback(() => {
+    const saving = flushEditor();
+    const words = autosave.unsaved();
+    if (words && keepUnsavedWords(words)) keptWordsRef.current = words.baseline.pageId;
+    return saving;
+  }, [autosave, flushEditor]));
 
   const fetchConflictLatest = useCallback(
     async (operationId: string): Promise<Page | null> => {
@@ -1832,6 +1850,7 @@ export default function PageDetail({
     canvasSwitchAttemptRef.current += 1;
     canvasSwitchPendingRef.current = false;
     setCanvasSwitchPending(false);
+    forgetKeptWords();
     autosave.reset(null);
     editorPageRef.current = null;
     activeEditorSessionRef.current = null;
@@ -1876,9 +1895,14 @@ export default function PageDetail({
       epoch: null,
       focus: !automatic,
     };
+    // Words typed here that the last window could not save open with the page.
+    const left = takeUnsavedWords(sourcePage.id);
+    const words = left && left.source !== sourcePage.content && prepareMarkdownSource(left.source).canEditLosslessly ? left : null;
+    resumeWordsRef.current = false;
+    keptWordsRef.current = left?.source === sourcePage.content ? sourcePage.id : null;
     autosave.reset(sourcePage);
     editorPageRef.current = sourcePage;
-    const prepared = prepareMarkdownSource(sourcePage.content);
+    const prepared = prepareMarkdownSource(words?.source ?? sourcePage.content);
     const sessionId = `${sourcePage.id}:${sourcePage.version}`;
     editorSessionEpochRef.current += 1;
     const sessionToken = {
@@ -1932,6 +1956,11 @@ export default function PageDetail({
     setEditInitialDocument(prepared.editorDocument);
     setSourceProfile(prepared.profile);
     setEditGate({ kind: "editor" });
+    if (words) {
+      resumeWordsRef.current = true;
+      keptWordsRef.current = sourcePage.id;
+      autosave.resume(words);
+    }
   };
 
   const beginEditing = async (automatic = false) => {
@@ -2127,10 +2156,13 @@ export default function PageDetail({
         editorPageRef.current = canonicalPage;
         return;
       }
-      if (canonicalPage && autosave.mergeOnto(canonicalPage)) return;
+      // With the caret in the text the change goes in around it: an editor
+      // drawn anew would drop the keys, and what is typed next.
+      const writing = Boolean(document.activeElement?.closest(".cm-content"));
+      if (canonicalPage && autosave.mergeOnto(canonicalPage, writing)) return;
       // Changed in Obsidian or another editor with nothing typed here: show it.
       if (autosave.observeCanonical(canonicalPage) === "adopt" && canonicalPage) {
-        openPageSourceForEditing(canonicalPage, true);
+        openPageSourceForEditing(canonicalPage, !writing);
       }
     }
     // The opener reads only refs and setters; the canonical page drives this.
@@ -2350,6 +2382,10 @@ export default function PageDetail({
     }
     autosave.setComposing(status.compositionActive);
     setEditorStatus(status);
+    if (status.ready && resumeWordsRef.current) {
+      resumeWordsRef.current = false;
+      void autosave.flush();
+    }
   };
 
   const handleReloadLatest = async () => {
@@ -2390,6 +2426,7 @@ export default function PageDetail({
     if (resolved?.id !== pageId) return;
     // The existing confirmation authorizes discarding the local draft only.
     // Loading an archived canonical page never restores it or opens an editor.
+    forgetKeptWords();
     if (resolved.status === "archived") closeEditor();
     else if (resolved.status === "active") openPageSourceForEditing(resolved);
   };
