@@ -20,7 +20,9 @@ exclusions: leave unrelated groups alone even in the same Space.
    there, and one short decision may be claimed alone only that way: with the
    exact title of the page it belongs to as its topic. If no returned title fits it, look its
    subject up once with `recall`: the list holds only the newest titles. Read that page, then attach the item or
-   release the claim; skip steps 3 and 4 for it.
+   release the claim; skip steps 3 and 4 for it. One source stands alone only from 800
+   characters. When nothing fits, stop: read no pages and report that the
+   material waits for more.
 2. Claim at most eight useful groups with `claim_new`, each using its exact
    source IDs and topic title. Make all claims together. Skip a refused claim.
    Claims reserve their source items; only use tokens returned by your own

@@ -80,7 +80,7 @@ first. If it belongs there, commit with action \"attach\" and the token; otherwi
 action \"release\".";
 
 const NEXT_LIST: &str =
-    "Call steep with action \"claim_new\" for one coherent group of related item_ids.";
+    "Call steep with action \"claim_new\" for one coherent group of related item_ids. One item under 800 characters makes no page by itself. When nothing fits together, stop here and leave the rest on the list.";
 const NEXT_ORGANIZE_TASKS: &str = "Call steep with action \"organize_tasks\" and this token; answer the returned tasks, then call action \"organize\".";
 const NEXT_JOIN: &str =
     "Read existing_page, then call steep with action \"attach\" or \"release\" and this token.";
