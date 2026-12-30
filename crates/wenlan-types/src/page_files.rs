@@ -82,6 +82,29 @@ pub enum PageFileKind {
     Other,
 }
 
+/// A card on another page that names the same original, the folder it is in, or
+/// a file inside it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageFileUse {
+    pub page_id: String,
+    pub title: String,
+    /// That card's title.
+    pub card: String,
+}
+
+/// A card's `Dropped: reason` line, or `Dropped for <other card>: reason`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageFileDropped {
+    /// Empty when the line gives none.
+    pub reason: String,
+    /// The card picked instead, on the page that holds the line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picked: Option<String>,
+    /// The card that holds the line; absent when it is this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<PageFileUse>,
+}
+
 /// One original named by a material card.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PageFile {
@@ -94,6 +117,42 @@ pub struct PageFile {
     /// Files of a changed folder that changed or are gone, by name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changed_files: Vec<String>,
+    /// Other pages with a card for it. Filled in when a page's files are listed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also_in: Vec<PageFileUse>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dropped: Option<PageFileDropped>,
+    /// How many files of a very big folder are not followed.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub not_checked: usize,
+}
+
+impl PageFile {
+    /// Why the material was dropped, and on which page when it is not this one.
+    pub fn dropped_text(&self) -> Option<String> {
+        let dropped = self.dropped.as_ref()?;
+        let mut text = "dropped".to_owned();
+        if let Some(on) = &dropped.on {
+            text.push_str(&format!(" on \"{}\"", on.title));
+        }
+        if let Some(picked) = &dropped.picked {
+            text.push_str(&format!(" for \"{picked}\""));
+        }
+        if !dropped.reason.is_empty() {
+            text.push_str(&format!(": {}", dropped.reason));
+        }
+        Some(text)
+    }
+
+    /// The same, only when another page dropped it: this page still uses it.
+    pub fn dropped_elsewhere(&self) -> Option<String> {
+        self.dropped.as_ref()?.on.as_ref()?;
+        self.dropped_text()
+    }
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 /// Reply of `GET /api/pages/{id}/files`: every original, in page order.

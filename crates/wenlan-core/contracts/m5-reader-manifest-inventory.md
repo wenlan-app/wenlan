@@ -730,7 +730,7 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `POST` | `/api/pages/code-basis/recheck` | main | yes | automatic | `none` | `handle_code_basis_recheck` | CodeBasisRecheckEntry.title: visible_ids filter on the notes |
 | `POST` | `/api/pages/{id}/code-basis/cited` | main | no | not_applicable | `none` | — | git blob id of the cited file, read from the stored row: no note prose; require_page_visible before the read |
 | `POST` | `/api/pages/{id}/code-basis/lines` | main | no | not_applicable | `none` | — | the cited code lines then and now, from files the note already relies on: no note prose; require_page_visible before the read |
-| `GET` | `/api/pages/{id}/files` | main | no | not_applicable | `none` | — | card titles, original file paths and their state on this computer, no page prose; the page is checked visible first |
+| `GET` | `/api/pages/{id}/files` | main | **yes** | automatic | `none` | `handle_page_files` | PageFile.also_in, PageFile.dropped: titles, card names and one line of other pages, after visible_ids; the page itself is checked visible first |
 | `POST` | `/api/pages/{id}/files` | main | no | not_applicable | `none` | — | receipt only: the card title, path and state of one original file |
 | `POST` | `/api/pages/{id}/files/find` | main | no | not_applicable | `none` | — | file paths only: where a missing original is now |
 | `GET` | `/api/pages/{id}/files/show` | main | no | not_applicable | `none` | — | one picture, video or sound a material card names, no prose; the page is checked visible first |
@@ -1136,7 +1136,7 @@ must be demoted individually with a recorded reason. **Every MCP tool is
 | `list_rejections` | yes | automatic | `none` | tool handler |
 | `page_basis` | yes | automatic | `none` | tool handler |
 | `page_code_basis` | yes | automatic | `none` | tool handler |
-| `page_files` | no | not_applicable | `none` | — |
+| `page_files` | **yes** | automatic | `none` | tool handler |
 | `propose_note_change` | no | not_applicable | `none` | — |
 | `read_memory` | yes | automatic | `none` | tool handler |
 | `read_page` | yes | automatic | `none` | tool handler |
@@ -1432,6 +1432,7 @@ carrying the authority of agreement.
 | `core/db/page_chunks.rs::refresh_page_chunks_batch` | `pub` | no | **yes** | `server/main/runtime.rs::refresh_page_chunks_in_background` | — |
 | `core/db/page_drafts.rs::publish_page_draft_in` | `private` | no | no | — | — |
 | `core/db/page_export.rs::state_on` | `private` | no | no | — | — |
+| `core/db/page_files.rs::other_card_pages` | `pub` | no | **yes** | `server/page_files_routes.rs::handle_page_files` | — |
 | `core/db/page_map_independent.rs::migrate_134_page_map_ideas` | `pub(crate)` | no | no | — | — |
 | `core/db/page_rename.rs::commit_page_title_rename` | `pub(crate)` | no | no | — | — |
 | `core/db/page_rename.rs::page_for_title_rename_on_connection` | `private` | no | no | — | — |
@@ -1685,6 +1686,7 @@ carrying the authority of agreement.
 | `server/memory_routes.rs::handle_dismiss_revision` | `pub` | no | no | — | `core/db.rs::list_pending_revisions_scoped` |
 | `server/memory_routes.rs::pages_citing_top_memories` | `private` | no | no | `server/memory_routes.rs::handle_search_memory_inner` | `core/db/citing_pages.rs::pages_citing_memories` |
 | `server/memory_routes.rs::plan_capture_entity` | `private` | no | no | `server/memory_routes.rs::handle_store_memory_inner` | `core/db.rs::entity_name_candidates` |
+| `server/page_files_routes.rs::handle_page_files` | `pub` | no | no | — | `core/db/page_files.rs::other_card_pages` |
 | `server/page_look_routes.rs::handle_get_page_look_data` | `pub` | no | no | — | `core/db.rs::list_pages_by_space`, `core/db/scoped_pages.rs::get_page_outbound_links_scoped` |
 | `server/page_map_routes.rs::compute_ref_state` | `private` | no | no | `server/page_map_routes.rs::wire_node` | `core/db.rs::get_entity_name_type` |
 | `server/page_map_routes.rs::resolve_outline_links` | `private` | no | no | `server/page_map_routes.rs::handle_get_page_map` | `core/db/scoped_pages.rs::get_page_outbound_links_scoped` |

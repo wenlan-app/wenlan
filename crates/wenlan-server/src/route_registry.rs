@@ -611,10 +611,10 @@ const NON_SENSITIVE_PATHS: &[&str] = &[
     // A code basis confirm and remove return a state receipt only; the recheck
     // (it reports note titles) is in the sensitive catalog instead.
     "/api/pages/{id}/code-basis/confirm", "/api/pages/{id}/code-basis",
-    // The originals a page's material cards name: paths, card titles and
-    // states, where a missing one is now, or the picture, video or sound
-    // itself. No page prose; the page is checked visible first.
-    "/api/pages/{id}/files", "/api/pages/{id}/files/find", "/api/pages/{id}/files/show",
+    // Where a missing original of a page is now, or the picture, video or sound
+    // itself. No page prose; the page is checked visible first. The list, which
+    // names other pages, is in the sensitive catalog instead.
+    "/api/pages/{id}/files/find", "/api/pages/{id}/files/show",
     // A steep commit returns a receipt only (outcome, card id, citation
     // counts); the list and the claim are in the sensitive catalog instead.
     "/api/steep/commit",
@@ -694,6 +694,8 @@ const NON_SENSITIVE_MIXED_ROUTES: &[(RegisteredMethod, &str)] = &[
     // Saving or removing a page's look; its read is the catalog's GET row.
     (RegisteredMethod::Put, "/api/pages/{id}/look"),
     (RegisteredMethod::Delete, "/api/pages/{id}/look"),
+    // Settling one original of a page returns that file's state only.
+    (RegisteredMethod::Post, "/api/pages/{id}/files"),
     // The palace layout write; its read is the catalog's global row.
     (RegisteredMethod::Put, "/api/palace/layout"),
     // GET returns the page-title borrowing record; POST only acknowledges an
