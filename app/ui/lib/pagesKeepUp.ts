@@ -28,6 +28,9 @@ export function pagesKeepUp(client: QueryClient, newest: Newest): () => void {
   let looking = false;
   let restUntil = -Infinity;
   let readFor = "";
+  let lastArchived: string | undefined;
+  /** Pages the lists had before they were last read whole. */
+  const had = new Set<string>();
   /** Pages seen leaving, until the Pages list was told. */
   const left = new Set<string>();
 
@@ -51,33 +54,42 @@ export function pagesKeepUp(client: QueryClient, newest: Newest): () => void {
 
   const newestNow = async () => {
     const [active, archived] = await Promise.all([newest("active"), newest("archived")]);
-    const why = [active, archived].map((page) => `${page?.id}:${page?.version}:${page?.last_modified}`).join(" ");
-    return { active, archived, why };
+    const [is, was] = [active, archived].map((page) => `${page?.id}:${page?.version}:${page?.last_modified}`);
+    return { active, archived, was, why: `${is} ${was}` };
   };
 
   const readAgain = async () => {
-    const { active, archived, why } = await newestNow();
+    const { active, archived, was, why } = await newestNow();
     const before = client.getQueryData<Page[]>(SHELL_PAGES_QUERY_KEY) ?? [];
     const missing = active && !before.some((page) => page.id === active.id
       && page.version === active.version && page.last_modified === active.last_modified);
-    const gone = archived && before.some((page) => page.id === archived.id && page.version < archived.version);
+    // Only the newest archived page is seen, so any new one may stand for several.
+    const gone = lastArchived === undefined
+      ? archived && before.some((page) => page.id === archived.id && page.version < archived.version)
+      : was !== lastArchived;
     // The same answer never asks twice, should the two reads ever disagree for good.
     if (why === readFor) return;
     readFor = why;
+    lastArchived = was;
     if (archived) left.add(archived.id);
-    if (!missing && !gone) return;
+    if (!missing && !gone && !had.size) return;
     await readLists(before, why);
   };
 
   const readLists = async (before: readonly Page[], why: string) => {
+    for (const page of before) had.add(page.id);
     const began = Date.now();
     await Promise.all(LISTS.map((queryKey) => client.invalidateQueries({ queryKey })));
     restUntil = Date.now() + Math.max(REST_MS, REST_PER_READ * (Date.now() - began));
     // A read that failed, or during which pages changed and so could skip one, is done again.
     const after = client.getQueryState<Page[]>(SHELL_PAGES_QUERY_KEY);
-    if (after?.status !== "success" || (await newestNow()).why !== why) { readFor = ""; return; }
+    const now = await newestNow();
+    if (after?.status !== "success" || now.why !== why) { readFor = ""; return; }
+    readFor = why;
+    lastArchived = now.was;
     const listed = new Set(after.data?.map((page) => page.id));
-    for (const page of before) if (!listed.has(page.id)) left.add(page.id);
+    for (const id of had) if (!listed.has(id)) left.add(id);
+    had.clear();
   };
 
   const timer = setInterval(() => void look(), LOOK_EVERY_MS);

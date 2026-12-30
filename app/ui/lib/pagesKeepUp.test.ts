@@ -163,3 +163,29 @@ it("UX-SAVE-4 a page put back elsewhere stays in a Pages list read since", async
   expect(wenlan.reads).toBe(reads);
   end();
 });
+
+it("UX-SAVE-4 a deleted page goes too when a page nobody saw was deleted right after it", async () => {
+  const { wenlan, shown, inPages, end } = await open([page("soup"), page("stew")]);
+  await vi.advanceTimersByTimeAsync(5_000);
+  wenlan.pages = [page("soup")];
+  wenlan.archived = [page("brief", 2, "archived"), page("stew", 2, "archived")];
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(shown()).toEqual(["soup"]);
+  expect(inPages()).toEqual(["soup"]);
+  end();
+});
+
+it("UX-SAVE-4 several pages deleted while another arrives during the read all go", async () => {
+  const { wenlan, shown, inPages, end } = await open([page("soup"), page("stew"), page("cake")]);
+  await vi.advanceTimersByTimeAsync(5_000);
+  wenlan.pages = [page("soup")];
+  wenlan.archived = [page("cake", 2, "archived"), page("stew", 2, "archived")];
+  wenlan.during = () => { wenlan.pages = [page("curry"), page("soup")]; wenlan.during = () => {}; };
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(shown()).toEqual(["curry", "soup"]);
+  expect(inPages()).toEqual(["curry", "soup"]);
+  const { reads } = wenlan;
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(wenlan.reads).toBe(reads);
+  end();
+});
