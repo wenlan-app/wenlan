@@ -1444,6 +1444,7 @@ carrying the authority of agreement.
 | `core/db/page_space_move.rs::movable_row` | `private` | no | no | — | — |
 | `core/db/page_space_move.rs::set_page_space_in_transaction` | `private` | no | no | — | — |
 | `core/db/page_summary_backfill.rs::backfill_page_summaries` | `pub` | no | **yes** | `server/main/startup.rs::prepare_startup_state` | — |
+| `core/db/page_summary_backfill.rs::summary_follows_body` | `pub(super)` | no | no | — | — |
 | `core/db/presence_review.rs::page_binding` | `private` | no | no | — | — |
 | `core/db/rebuild_writes.rs::rebuild_page_links` | `pub` | no | no | — | — |
 | `core/db/repair_deterministic.rs::apply_deterministic_repair_cas` | `pub` | no | no | — | — |
@@ -1555,7 +1556,7 @@ carrying the authority of agreement.
 | `core/db.rs::set_page_citations` | `pub` | no | **yes** | `server/rulesync_routes/personal_rules/tests/applied.rs::ai_page` | `core/db/sentence_history.rs::stamp_page_citations` |
 | `core/db.rs::set_page_citations_with_changelog` | `pub` | no | no | — | `core/db/sentence_history.rs::stamp_page_citations` |
 | `core/db.rs::set_page_citations_with_changelog_at_version` | `pub` | no | no | — | `core/db/sentence_history.rs::stamp_page_citations` |
-| `core/db.rs::try_update_page_content` | `private` | no | no | — | `core/db/sentence_history.rs::stamp_page_citations` |
+| `core/db.rs::try_update_page_content` | `private` | no | no | — | `core/db/page_summary_backfill.rs::summary_follows_body`, `core/db/sentence_history.rs::stamp_page_citations` |
 | `core/db/citation_provenance.rs::capture_kind_on` | `private` | no | no | — | `core/db/citation_provenance.rs::page_on` |
 | `core/db/citation_provenance.rs::follow_renamed_source_on` | `pub(super)` | yes | no | — | `core/db/citation_provenance.rs::page_on` |
 | `core/db/citation_provenance.rs::once_said#2` | `pub(crate)` | yes | no | — | `core/db/citation_provenance.rs::page_on` |
@@ -1572,6 +1573,7 @@ carrying the authority of agreement.
 | `core/db/entity_alias_sources.rs::add_auto_alias` | `pub(super)` | no | no | — | `core/db/entity_alias_sources.rs::record_auto_alias_on` |
 | `core/db/linked_pages.rs::linked_pages_for_hits` | `pub` | no | **yes** | `server/memory_routes.rs::handle_search_memory_inner` | `core/db/scoped_pages.rs::get_page_outbound_links_scoped` |
 | `core/db/member_sync.rs::append_history` | `private` | yes | no | — | `core/db.rs::append_page_snapshot_on` |
+| `core/db/member_sync.rs::apply_page` | `private` | no | no | — | `core/db/page_summary_backfill.rs::summary_follows_body` |
 | `core/db/member_sync.rs::publish_current_review` | `pub(crate)` | no | no | — | `core/db.rs::get_page_on` |
 | `core/db/member_sync.rs::read_page` | `private` | yes | no | — | `core/db.rs::get_page_on` |
 | `core/db/member_sync.rs::take_lock` | `pub(crate)` | no | no | — | `core/db.rs::get_page_on` |
@@ -2028,7 +2030,6 @@ carrying the authority of agreement.
 | `core/db.rs::upsert_documents_with_derived_channels` | `private` | no | no | — | `core/db.rs::upsert_documents_at_optional_page_fence` |
 | `core/db.rs::upsert_documents_without_embeddings` | `pub` | no | **yes** | `server/source_routes/obsidian_sync.rs::sync_obsidian_source_locked` | `core/db.rs::upsert_documents_at_optional_page_fence` |
 | `core/db.rs::upsert_memory_in_place` | `pub` | no | no | — | `core/db.rs::mark_pages_depending_on_memory_sources` |
-| `core/db/member_sync.rs::apply_page` | `private` | no | no | — | `core/db.rs::append_page_history` |
 | `core/db/okf_concepts.rs::refresh_okf_concept_linkers` | `pub` | no | **yes** | `server/source_routes/okf_sync.rs::sync_okf_source_in_batches` | `core/db.rs::get_page`, `core/db.rs::refresh_page_wikilinks` |
 | `core/db/page_basis.rs::carry_bases_into_survivor` | `pub(super)` | no | no | — | `core/db/page_basis.rs::refresh_basis_state` |
 | `core/db/page_basis.rs::mark_page_bases` | `pub` | no | no | — | `core/db/page_basis.rs::mark_page_bases_for` |
@@ -2120,7 +2121,7 @@ carrying the authority of agreement.
 | `core/shared_space/mod.rs::reload` | `private` | yes | no | — | `core/db.rs::get_page` |
 | `core/shared_space/mod.rs::stop_page_shares_in` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/shared_space/mod.rs::sync_missing` | `private` | yes | no | — | `core/db.rs::get_page`, `core/shared_space/member_import.rs::apply_hosted_create` |
-| `core/shared_space/mod.rs::sync_space` | `pub` | no | **yes** | `server/spaces_routes.rs::host_sync`, `server/spaces_routes.rs::shared_sync` | `core/db.rs::get_page` |
+| `core/shared_space/mod.rs::sync_space` | `pub` | no | **yes** | `server/rulesync_routes/personal_rules/tests/library.rs::ux_sign_17_the_sidebar_order_stays_here_until_people_can_sign_in`, `server/spaces_routes.rs::host_sync`, `server/spaces_routes.rs::shared_sync` | `core/db.rs::get_page` |
 | `core/source_check.rs::claim` | `pub(crate)` | yes | no | — | `core/source_check.rs::readable_sources` |
 | `core/sources/page_watcher.rs::archive_deleted_pages` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/sources/page_watcher.rs::bring_back_archived_page` | `private` | no | no | — | `core/db.rs::get_page` |

@@ -49,10 +49,11 @@ import subprocess
 import sys
 from datetime import datetime, timedelta
 
+from release_lines import LINES, pr_branch
+
 MAX_RETRIES = 2
 MAX_RELEASE_RETRIES = 5
 RELEASE_WORKFLOW = ".github/workflows/release.yml"
-RELEASE_BRANCH = "release-please--branches--main"
 RETRIED_EVENTS = frozenset({"pull_request", "push", "workflow_dispatch"})
 STARVED_MIN_WAIT = timedelta(minutes=10)
 NOT_ACQUIRED = re.compile(r"not acquired by runner", re.IGNORECASE)
@@ -71,7 +72,9 @@ OK_CONCLUSIONS = frozenset({"success", "skipped", "neutral"})
 def max_retries(run: dict) -> int:
     """How often one run may be retried: more when a release waits for it."""
 
-    release_runs = {("workflow_dispatch", "main"), ("pull_request", RELEASE_BRANCH)}
+    release_runs = {("workflow_dispatch", line) for line in LINES} | {
+        ("pull_request", pr_branch(line)) for line in LINES
+    }
     waits = (run["event"], run.get("head_branch")) in release_runs or run.get("path") == RELEASE_WORKFLOW
     return MAX_RELEASE_RETRIES if waits else MAX_RETRIES
 

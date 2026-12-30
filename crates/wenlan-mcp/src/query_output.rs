@@ -337,6 +337,50 @@ pub struct QueryLinkedPage {
     pub waiting_for_update: bool,
 }
 
+/// What `read_page` leaves out: Wenlan's own bookkeeping, which made a
+/// one-paragraph page ten times its size and grew with every edit. Locally
+/// `get_page_revisions` still lists the versions.
+pub fn trim_page_read(read: &mut serde_json::Value) {
+    fn drop_keys(value: &mut serde_json::Value, keys: &[&str]) {
+        if let Some(object) = value.as_object_mut() {
+            object.retain(|key, value| !value.is_null() && !keys.contains(&key.as_str()));
+        }
+    }
+    let page = &mut read["page"];
+    for citation in page["citations"].as_array_mut().into_iter().flatten() {
+        drop_keys(
+            citation,
+            &["cited_version", "cited_digest", "score", "words"],
+        );
+        // Only the weaker case says so: backed by the paragraph, not the sentence.
+        if citation["scope"] == "sentence" {
+            drop_keys(citation, &["scope"]);
+        }
+    }
+    drop_keys(page, &["changelog"]);
+    for source in read["sources"].as_array_mut().into_iter().flatten() {
+        // A null memory says the source can't be read, so it stays.
+        drop_keys(&mut source["source"], &["page_id", "link_reason"]);
+        if !source["memory"].is_object() {
+            continue;
+        }
+        drop_keys(
+            &mut source["memory"],
+            &[
+                "access_count",
+                "changelog",
+                "chunk_count",
+                "confidence",
+                "enrichment_status",
+                "entity_id",
+                "stability",
+                "supersede_mode",
+                "version",
+            ],
+        );
+    }
+}
+
 pub fn project_recall(
     response: &SearchMemoryResponse,
     query: &str,
@@ -951,5 +995,57 @@ mod hold_tests {
         assert!(line.contains("until you decide"), "{line}");
         assert!(!line.contains("mem_"), "{line}");
         assert!(!line.contains("the person"), "{line}");
+    }
+}
+
+#[cfg(test)]
+mod page_read_tests {
+    #[test]
+    fn ux_find_14_a_page_read_keeps_the_text_and_leaves_out_the_bookkeeping() {
+        let mut read = serde_json::json!({
+            "page": {
+                "id": "page_1", "title": "Plan", "content": "Free entry. [1]", "version": 5,
+                "summary": null, "user_edited": false,
+                "stale_reason": "source_changed", "update_waiting": true, "changelog": "[{\"version\":2}]",
+                "citations": [{
+                    "occurrence": 1, "marker": 1, "locator": "mem_1", "status": "verified",
+                    "score": 1.0, "scope": "sentence", "cited_version": 1, "cited_digest": "ab",
+                    "words": true
+                }]
+            },
+            "sources": [
+                {
+                    "source": { "page_id": "page_1", "memory_source_id": "mem_1", "linked_at": 7 },
+                    "memory": {
+                        "source_id": "mem_1", "content": "Free entry.", "confirmed": false,
+                        "summary": null, "changelog": "[]", "confidence": 0.7, "access_count": 3
+                    }
+                },
+                { "source": { "memory_source_id": "mem_gone" }, "memory": null }
+            ]
+        });
+        super::trim_page_read(&mut read);
+        assert_eq!(
+            read,
+            serde_json::json!({
+                "page": {
+                    "id": "page_1", "title": "Plan", "content": "Free entry. [1]", "version": 5,
+                    "user_edited": false, "stale_reason": "source_changed",
+                    "update_waiting": true,
+                    "citations": [{
+                        "occurrence": 1, "marker": 1, "locator": "mem_1", "status": "verified"
+                    }]
+                },
+                "sources": [
+                    {
+                        "source": { "memory_source_id": "mem_1", "linked_at": 7 },
+                        "memory": {
+                            "source_id": "mem_1", "content": "Free entry.", "confirmed": false
+                        }
+                    },
+                    { "source": { "memory_source_id": "mem_gone" }, "memory": null }
+                ]
+            })
+        );
     }
 }

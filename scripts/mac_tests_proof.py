@@ -6,7 +6,7 @@
 
 The macOS tests run once a night on main (nightly-full-test.yml), not in the Release PR
 (docs/RELEASING.md, "The macOS tests"). This looks at the manual and nightly full runs on
-main of the last MAX_AGE hours, newest first, and exits 0 when the first one with a
+main and `release` of the last MAX_AGE hours, newest first, and exits 0 when the first one with a
 verdict is green:
 
 - every macOS job passed: green;
@@ -31,7 +31,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 MAX_AGE = timedelta(hours=48)
-RUN_IT = "Start one and wait for it: gh workflow run ci.yml --ref main"
+RUN_IT = "Start one and wait for it: gh workflow run ci.yml --ref main (or --ref release, for a release branch)"
 MAC_JOBS = (
     "macos-nextest archive",
     "macos-nextest (slice:1/3)",
@@ -121,12 +121,14 @@ def gh(path, query):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--base", required=True, help="the main commit the release is made from")
+    ap.add_argument("--base", required=True, help="the commit the release is made from")
     ap.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "wenlan-app/wenlan"))
     args = ap.parse_args(argv)
     api = "repos/%s/actions" % args.repo
-    runs = gh(api + "/workflows/ci.yml/runs?event=workflow_dispatch&branch=main&per_page=100",
-              ".workflow_runs[] | {id, head_sha, created_at, html_url}")
+    # The `release` branch has its own runs. in_release() drops one of another release.
+    runs = [run for line in ("main", "release") for run in gh(
+        api + "/workflows/ci.yml/runs?event=workflow_dispatch&branch=%s&per_page=100" % line,
+        ".workflow_runs[] | {id, head_sha, created_at, html_url}")]
 
     def jobs_of(run):
         # GitHub answers 502 for 100 jobs at a time on a run restarted several times.

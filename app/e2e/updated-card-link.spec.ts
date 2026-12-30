@@ -22,6 +22,8 @@ type Host = {
   /** How many of them the card's Undo takes back. */
   undo?: number;
   stay?: string[];
+  /** Said in the place of an Undo the card can't offer. */
+  noUndo?: { why?: string };
   /** What changed outside this chat, with an Undo of its own. */
   earlier?: { line: string; items: Record<string, unknown>[]; undo?: number };
   apart?: Record<string, unknown>[];
@@ -55,6 +57,7 @@ async function show(page: Page, host: Host) {
                 ...(host.earlier?.undo ? { "wenlan/card-undo-earlier": { key: "b".repeat(32), count: host.earlier.undo, stay: [] } } : {}),
                 ...Object.fromEntries((host.apart ?? []).map((_, i) => [`wenlan/card-undo-apart-${i}`, { key: String(i).repeat(32), count: 1, stay: [] }])),
                 ...(host.undo ? { "wenlan/card-undo": { key: host.key, count: host.undo, stay: host.stay } } : {}),
+                ...(host.noUndo ? { "wenlan/card-undo": { stay: [], ...host.noUndo } } : {}),
                 ...(host.key ? { "wenlan/card-keys": { [link]: host.key } } : {}),
               },
             },
@@ -169,6 +172,15 @@ test("ux_chat_29 Undo works only from the person's press, and says when it did n
   await expect(part.getByText("“Use Stripe” stays.")).toBeVisible();
   await part.getByRole("button", { name: "Undo 2 of 3" }).click();
   await expect(part.getByText("2 undone. “Use Stripe” stays.")).toBeVisible();
+});
+
+test("ux_chat_29 a change the card can't take back says so instead of a button", async ({ page }) => {
+  const why = "No Undo here: it would take back your earlier save too.";
+  for (const [noUndo, words] of [[{}, "No Undo here. Change it in Wenlan."], [{ why }, why]] as const) {
+    const card = await show(page, { ...APP, noUndo });
+    await expect(card.getByText(words)).toBeVisible();
+    await expect(card.getByRole("button", { name: /^Undo/ })).toHaveCount(0);
+  }
 });
 
 test("ux_chat_30 many pages make one short card, and the rest come on a press", async ({ page }) => {

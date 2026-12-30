@@ -199,6 +199,11 @@ finding; changing them is a product decision for the maintainer.
   state and the names that changed. A path that itself starts at a server
   (`\\server`, `//server`) is refused; a share that is already mounted is not
   (`crates/wenlan-core/src/page_files.rs`).
+- A page design an AI tool drew can show the pictures the page names, so code the
+  tool wrote gets their content. It runs in a frame with no network. A design that
+  names sites gets no files, and while one shows such a picture its error text is
+  not passed on and it cannot tick checklist items
+  (`app/ui/components/memory/page/look/LookView.tsx`).
 
 ## Which changes wait for the maintainer
 

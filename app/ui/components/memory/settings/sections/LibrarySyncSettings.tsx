@@ -68,8 +68,9 @@ export default function LibrarySyncSettings({ heading, first, orSignIn = false, 
   const queryClient = useQueryClient();
   const shares = useShares();
   // Not read is not the same as off: nothing is offered and nothing is said
-  // to be syncing until it is known.
-  const unknown = unread ?? notRead(shares);
+  // to be syncing until it is known. An older "off" does not count once reads
+  // fail: it may have been turned on in another window since.
+  const unknown = unread ?? notRead(shares) ?? (shares.isError && !libraryShare(shares.data) ? "unavailable" : undefined);
   const share = unknown ? undefined : libraryShare(shares.data);
   const or = !share && !unknown && (Boolean(first) || orSignIn);
   const [dialog, setDialog] = useState(false);

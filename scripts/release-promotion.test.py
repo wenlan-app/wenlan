@@ -108,7 +108,7 @@ class ReleasePromotionTests(unittest.TestCase):
         self.assertEqual(receipt.call_args.args[4:7], (1020, HEAD_SHA, "4" * 40))
         self.assertIsNone(result.main_run_id)  # A queue result is never a main promotion plan.
 
-    def _full_matrix_queue(self, base_run, base_jobs=None, extra_candidate=()):
+    def _full_matrix_queue(self, base_run, base_jobs=None, extra_candidate=(), cut_error=None):
         api, event, pr = self._queue_fixture()
         key = (f"/repos/{REPOSITORY}/actions/runs/100/attempts/1/jobs",
                (("page", 1), ("per_page", 100)))
@@ -120,14 +120,31 @@ class ReleasePromotionTests(unittest.TestCase):
             api.responses[(f"/repos/{REPOSITORY}/actions/runs/200/attempts/1/jobs",
                            (("page", 1), ("per_page", 100)))] = {
                 "total_count": len(base_jobs), "jobs": base_jobs}
-        with mock.patch.object(PROMOTION, "_main_ci_run_for_sha", return_value=base_run):
-            return self._queue_proof(api, event)
+        with (
+            mock.patch.object(PROMOTION, "_main_ci_run_for_sha", return_value=base_run),
+            mock.patch.object(PROMOTION, "_require_green_cut", side_effect=cut_error) as cut,
+        ):
+            result = self._queue_proof(api, event)
+        if base_run["conclusion"] == "success" and LINE != "main":
+            cut.assert_called_once_with(api, REPOSITORY, 2, event["merge_group"]["base_sha"])
+        else:
+            cut.assert_not_called()
+        return result
 
     def test_release_queue_accepts_a_full_matrix_candidate_on_a_green_base(self):
         result, candidate, main, receipt = self._full_matrix_queue(
             {"id": 200, "run_attempt": 1, "status": "completed", "conclusion": "success"})
         self.assertEqual(result.state, "validated", result.reason)
         main.assert_not_called()
+
+    def test_release_queue_full_matrix_never_lands_on_a_red_cut(self):
+        if LINE == "main":
+            return  # main is not cut from anything
+        result, *_ = self._full_matrix_queue(
+            {"id": 200, "run_attempt": 1, "status": "completed", "conclusion": "success"},
+            cut_error=PROMOTION.PromotionError("main was red at the cut"))
+        self.assertEqual(result.state, "blocked")
+        self.assertIn("main was red at the cut", result.reason)
 
     def test_release_queue_full_matrix_waits_for_a_pending_base(self):
         result, *_ = self._full_matrix_queue(
@@ -323,6 +340,7 @@ class ReleasePromotionTests(unittest.TestCase):
                 self.assertEqual(result.state, "blocked")
                 self.assertIn("moved during queue verification", result.reason)
 
+    @mock.patch.object(PROMOTION, "_require_green_cut", new=mock.Mock())
     def test_queue_composes_real_control_plane_and_closed_receipt_validation(self):
         spec = importlib.util.spec_from_file_location(
             "queue_receipt_fixtures", Path(__file__).with_name("validate-release-candidate.test.py")
@@ -1603,6 +1621,7 @@ class ReleasePromotionTests(unittest.TestCase):
                 discovery_api, REPOSITORY, 2, "3" * 40, None, None, LINE
             )
 
+    @mock.patch.object(PROMOTION, "_require_green_cut", new=mock.Mock())
     def test_verify_main_ci_waits_for_the_exact_run_then_succeeds(self) -> None:
         main_sha = "3" * 40
         list_path = (
@@ -1683,6 +1702,7 @@ class ReleasePromotionTests(unittest.TestCase):
         self.assertEqual(resolved["run_attempt"], 2)
         self.assertEqual(sleeps, [15, 15])
 
+    @mock.patch.object(PROMOTION, "_require_green_cut", new=mock.Mock())
     def test_main_ci_proof_accepts_linux_lanes_skipped_after_a_passed_queue_run(self) -> None:
         # On a main push whose commit already passed the merge queue, the
         # Linux lanes are skipped (scripts/ci_queue_tested.py) and
@@ -1760,6 +1780,83 @@ class ReleasePromotionTests(unittest.TestCase):
         detect = PROMOTION._detect_changes_job(api, REPOSITORY, 100, 1, main_sha)
         self.assertEqual(detect["name"], "detect-changes")
         self.assertEqual(detect["conclusion"], "success")
+
+    def test_a_release_branch_needs_a_green_main_run_at_its_cut(self) -> None:
+        sha, cut = "3" * 40, "4" * 40
+        api = mock.Mock()
+        api.get_json.side_effect = lambda path, params=None: (
+            {"id": 2, "full_name": REPOSITORY}
+            if path == f"/repos/{REPOSITORY}"
+            else {f"/repos/{REPOSITORY}/compare/main...{sha}": {"merge_base_commit": {"sha": cut}}}[path]
+        )
+        asked = []
+
+        def once(_api, _repository, _repository_id, asked_sha, line):
+            asked.append((asked_sha, line))
+            if asked_sha == cut:
+                raise PROMOTION.PromotionError("main was red")
+            return {"id": 100}
+
+        with mock.patch.object(PROMOTION, "_verify_main_ci_once", side_effect=once):
+            if LINE == "main":
+                self.assertEqual(PROMOTION.verify_main_ci(api, REPOSITORY, sha, line=LINE)["id"], 100)
+                self.assertEqual(asked, [(sha, "main")])
+                return
+            with self.assertRaisesRegex(PROMOTION.PromotionError, "main was red"):
+                PROMOTION.verify_main_ci(api, REPOSITORY, sha, line=LINE)
+        self.assertEqual(asked, [(sha, LINE), (cut, "main")])
+
+    def test_only_a_commit_from_the_merge_queue_counts_as_queued(self) -> None:
+        sha, parent = "3" * 40, "4" * 40
+        ref = f"gh-readonly-queue/{LINE}/pr-7-{parent}"
+
+        def runs(**gate: object) -> list[dict]:
+            both = [
+                {"path": path, "event": "merge_group", "head_sha": sha, "head_branch": ref,
+                 "status": "completed", "conclusion": "success"}
+                for path in (PROMOTION.CI_WORKFLOW_PATH, PROMOTION.MAINTAINER_GATE_PATH)
+            ]
+            both[1].update(gate)
+            return both
+
+        def check(found: list[dict]) -> None:
+            api = mock.Mock()
+            api.get_json.return_value = {"workflow_runs": found}
+            PROMOTION._require_queue_passed(api, REPOSITORY, sha, 7, LINE)
+
+        check(runs())
+        for refused, reason in [
+            ([], "did not land through the merge queue"),
+            (runs()[:1], "did not land through the merge queue"),
+            (runs(event="push"), "did not land through the merge queue"),
+            (runs(head_sha=parent), "did not land through the merge queue"),
+            (runs(head_branch=f"gh-readonly-queue/{LINE}/pr-8-{parent}"), "did not land through the merge queue"),
+            (runs(head_branch=f"gh-readonly-queue/{other_line()}/pr-7-{parent}"), "did not land through the merge queue"),
+            (runs(conclusion="failure"), "did not pass"),
+        ]:
+            with self.subTest(refused=refused), self.assertRaisesRegex(PROMOTION.PromotionError, reason):
+                check(refused)
+        with self.assertRaises(PROMOTION.PendingEvidence):
+            check(runs(status="in_progress", conclusion=None))
+
+    def test_a_release_outside_main_must_come_from_its_merge_queue(self) -> None:
+        proof = mock.Mock(pr_number=7)
+        with (
+            mock.patch.object(PROMOTION, "_release_context", return_value=(proof, HEAD_SHA)),
+            mock.patch.object(PROMOTION, "_tree_sha", return_value="5" * 40),
+            mock.patch.object(PROMOTION, "_conclusion_check_suite", return_value=11),
+            mock.patch.object(PROMOTION, "_source_run", return_value={"id": 100}),
+            mock.patch.object(PROMOTION, "_find_receipt", return_value=({}, {})),
+            mock.patch.object(
+                PROMOTION, "_require_queue_passed", side_effect=PROMOTION.PromotionError("not queued")
+            ) as queued,
+        ):
+            api = mock.Mock()
+            api.get_json.return_value = {"id": 2, "full_name": REPOSITORY}
+            result = PROMOTION.verify_main(api, REPOSITORY, "3" * 40, Path("/tmp"), line=LINE)
+        self.assertEqual(result.state, "validated" if LINE == "main" else "blocked", result.reason)
+        if LINE != "main":
+            queued.assert_called_once_with(api, REPOSITORY, "3" * 40, 7, LINE)
 
     def test_verify_main_ci_rejects_ambiguity_and_terminal_failure(self) -> None:
         main_sha = "3" * 40

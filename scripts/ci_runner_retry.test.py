@@ -271,6 +271,10 @@ class RetryLimitTests(unittest.TestCase):
         self.assertEqual([max_retries(run) for run in (release_pr, by_hand, publishing)], [5, 5, 5])
         self.assertIn("workflow_dispatch", RETRIED_EVENTS)
 
+    def test_the_release_line_is_waited_for_too(self):
+        for event, branch in (("pull_request", "release-please--branches--release"), ("workflow_dispatch", "release")):
+            self.assertEqual(max_retries({"event": event, "head_branch": branch}), 5)
+
     def test_every_other_run_keeps_two(self):
         for event, branch in (("pull_request", "claude/fix"), ("push", "main"), ("workflow_dispatch", "claude/fix")):
             self.assertEqual(max_retries({"event": event, "head_branch": branch}), 2)

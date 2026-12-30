@@ -22,6 +22,8 @@ struct Computer<'a> {
     world: &'a World,
     data: PathBuf,
     db: MemoryDB,
+    /// Where its pages are files, for the tests that need them.
+    pages: Option<PathBuf>,
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -105,6 +107,7 @@ impl World {
             world: self,
             data,
             db,
+            pages: None,
         }
     }
 }
@@ -143,7 +146,7 @@ impl Computer<'_> {
                 folder: &self.folder(),
                 member_name: "Alex",
                 settings_path: &self.data.join(shared_space::SETTINGS_FILE),
-                knowledge_path: None,
+                knowledge_path: self.pages.as_deref(),
                 member_id: None,
                 host: None,
                 rules_edit_proposals: &[],
@@ -749,4 +752,48 @@ fn a_folder_the_person_chose_is_not_a_copy() {
     for wrong in ["alex", "../x", "alex/..", "alex/a/b"] {
         assert_eq!(folder_for(root, wrong), None, "{wrong}");
     }
+}
+
+/// A page never arrives with a hole where its picture was.
+#[tokio::test]
+async fn ux_sign_9_a_page_brings_its_pictures() {
+    let world = World::new().await;
+    let mut laptop = world.computer("laptop").await;
+    let mut desktop = world.computer("desktop").await;
+    for computer in [&mut laptop, &mut desktop] {
+        let pages = computer.data.join("pages");
+        std::fs::create_dir(&pages).unwrap();
+        computer.pages = Some(pages);
+    }
+    let boat = b"\x89PNG\r\n\x1a\n\0\r\nthe boat";
+    let file = world.root.path().join("boat.png");
+    std::fs::write(&file, boat).unwrap();
+    let root = laptop.pages.clone().unwrap();
+    let stored = crate::attachments::store_attachment(&root, &file).unwrap();
+    // Its page shows it, and nobody's page shows this one.
+    let unused = root.join(crate::attachments::ATTACHMENTS_DIR);
+    std::fs::write(unused.join("unused.png"), boat).unwrap();
+    let text = format!("The boat.\n\n{}", stored.markdown(None));
+    let plan = laptop.write("Naxos", &text).await;
+    laptop.sync().await;
+    desktop.sync().await;
+    assert_eq!(desktop.read(&plan).await.as_deref(), Some(text.as_str()));
+    let there = desktop.pages.clone().unwrap().join(&stored.path);
+    assert_eq!(std::fs::read(&there).unwrap(), boat);
+    assert_eq!(there.parent().unwrap().read_dir().unwrap().count(), 1);
+
+    // One the power cut is neither sent nor taken, and comes back whole.
+    let sent = |computer: &Computer| {
+        let mut found = files(&computer.folder().join(SYNC_DATA).join("pictures"));
+        assert_eq!(found.len(), 1);
+        found.pop_first().unwrap()
+    };
+    std::fs::remove_file(&there).unwrap();
+    cut(&sent(&desktop));
+    desktop.library().await;
+    assert!(!there.exists());
+    desktop.sync().await;
+    assert_eq!(std::fs::read(&there).unwrap(), boat);
+    laptop.sync().await;
+    assert_eq!(std::fs::read(sent(&laptop)).unwrap(), boat);
 }

@@ -140,7 +140,7 @@ def contract_violations(
     if re.search(r"\n\s+(workflow_dispatch|push|pull_request):", release_please):
         violations.append("release-please has a privileged trigger outside completed main CI")
     for marker in [
-        "group: release-please-main",
+        "group: release-please-${{ github.event.workflow_run.head_branch }}\n",
         "cancel-in-progress: false",
     ]:
         if marker not in release_please:
@@ -164,7 +164,9 @@ def contract_violations(
     route = job_body(release_please, "route-main")
     for marker in [
         "github.event.workflow_run.event == 'push'",
-        "github.event.workflow_run.head_branch == 'main'",
+        "(github.event.workflow_run.head_branch == 'main' || "
+        "github.event.workflow_run.head_branch == 'release')",
+        '--line "${{ github.event.workflow_run.head_branch }}"',
         "github.event.workflow_run.conclusion == 'success'",
         "Verify observed main CI identity",
         ".path == \".github/workflows/ci.yml\"",
@@ -184,7 +186,7 @@ def contract_violations(
             maintenance_job, "Checkout exact release PR head"
         )
         synchronizer = named_step_body(
-            maintenance_job, "Merge main and sync release PR branch"
+            maintenance_job, "Merge its base and sync release PR branch"
         )
         for marker in [
             "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
@@ -273,7 +275,7 @@ def contract_violations(
         "cancel-in-progress: false",
         "queue: max",
         "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')"
-        " && github.ref == 'refs/heads/main'",
+        " && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release')",
         "timeout-minutes: 5",
         "contents: read",
         "pull-requests: read",
@@ -284,7 +286,7 @@ def contract_violations(
         "skip-github-release: true",
         "manifest-file: .release-please-manifest.json",
         "config-file: release-please-config.json",
-        "target-branch: main",
+        "target-branch: ${{ github.ref_name }}",
         "scripts/sync-release-pr.py",
     ]:
         if marker not in fast_maintenance:
@@ -315,21 +317,21 @@ def contract_violations(
     for marker in [
         '"X-GitHub-Api-Version": "2026-03-10"',
         '"state": "open"',
-        '"base": BASE_BRANCH',
+        '"base": line',
         'RELEASE_REPO_OWNER = "wenlan-app"',
-        '"head": f"{RELEASE_REPO_OWNER}:{RELEASE_BRANCH}"',
+        '"head": f"{RELEASE_REPO_OWNER}:{branch}"',
         "if owner != RELEASE_REPO_OWNER:",
         "if not payload:",
         "if len(payload) != 1:",
         'user.get("login") != RELEASE_AUTHOR',
         'head["repo"].get("full_name") != repository',
         "current != expected_head_sha",
-        '["git", "fetch", "--no-tags", "origin", BASE_BRANCH]',
-        '["git", "merge", "--no-edit", "origin/main"]',
+        '["git", "fetch", "--no-tags", "origin", line]',
+        '["git", "merge", "--no-edit", f"origin/{line}"]',
         '["bash", str(bump_script)]',
-        '["git", "ls-remote", "--exit-code", "origin", f"refs/heads/{RELEASE_BRANCH}"]',
+        '["git", "ls-remote", "--exit-code", "origin", f"refs/heads/{branch}"]',
         "remote_shas != [expected_head_sha]",
-        '"HEAD:refs/heads/release-please--branches--main"',
+        'f"HEAD:refs/heads/{branch}"',
         "except subprocess.CalledProcessError as error:",
     ]:
         if marker not in sync_release_pr:
@@ -1586,8 +1588,8 @@ def candidate_observer_contract_violations(
     producer = job_body(ci, "release-preflight")
     exact_gate = (
         "github.event_name == 'pull_request' && "
-        "github.event.pull_request.base.ref == 'main' && "
-        "github.event.pull_request.head.ref == 'release-please--branches--main' && "
+        "github.event.pull_request.head.ref == "
+        "format('release-please--branches--{0}', github.event.pull_request.base.ref) && "
         "github.event.pull_request.head.repo.full_name == github.repository && "
         "github.event.pull_request.head.repo.fork == false && "
         "github.event.pull_request.draft == false && "
@@ -1645,7 +1647,7 @@ def candidate_observer_contract_violations(
     if not re.search(
         r"on:\n  workflow_run:\n    workflows: \[CI\]\n"
         r"    types: \[completed\]\n"
-        r"    branches: \[release-please--branches--main\]\n",
+        r"    branches: \[release-please--branches--main, release-please--branches--release\]\n",
         observer,
     ) or re.search(r"\n\s+(workflow_dispatch|pull_request|push):", observer):
         violations.append("candidate observer trigger is not exact release-branch completed CI workflow_run")
@@ -1886,7 +1888,7 @@ def trusted_candidate_gate_violations(
     for marker in [
         "if: github.event_name == 'merge_group'",
         "QUEUE_SHA: ${{ github.event.merge_group.head_sha }}",
-        'if [ "$head_ref" != "release-please--branches--main" ]; then',
+        "release-please--branches--main | release-please--branches--release) ;;",
         'if [ "$pr_tree" != "$queue_tree" ]; then',
     ]:
         if marker not in queue_guard:
@@ -5567,8 +5569,8 @@ def main() -> None:
             "fast_maintenance",
         ),
         (
-            "&& github.ref == 'refs/heads/main'",
-            "&& github.ref != ''",
+            "&& (github.ref == 'refs/heads/main' ||",
+            "&& (github.ref != '' ||",
             "fast release maintenance omits",
             "fast_maintenance",
         ),
@@ -5627,14 +5629,14 @@ def main() -> None:
             "sync_release_pr",
         ),
         (
-            '["git", "merge", "--no-edit", "origin/main"]',
-            '["git", "rebase", "origin/main"]',
+            '["git", "merge", "--no-edit", f"origin/{line}"]',
+            '["git", "rebase", f"origin/{line}"]',
             "synchronizer omits",
             "sync_release_pr",
         ),
         (
-            '"HEAD:refs/heads/release-please--branches--main"',
-            '"+HEAD:refs/heads/release-please--branches--main"',
+            'f"HEAD:refs/heads/{branch}"',
+            'f"+HEAD:refs/heads/{branch}"',
             "synchronizer omits",
             "sync_release_pr",
         ),
@@ -6026,7 +6028,7 @@ def main() -> None:
             "observer",
         ),
         (
-            "    branches: [release-please--branches--main]\n",
+            "    branches: [release-please--branches--main, release-please--branches--release]\n",
             "",
             "trigger is not exact",
             "observer",
