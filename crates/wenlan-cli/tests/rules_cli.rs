@@ -2563,6 +2563,7 @@ fn ux_cli_6_setup_in_a_terminal_asks_two_things_and_says_what_you_got() {
             cmd.env(key, value);
         }
     }
+    common::outside_ai_tools(&mut cmd);
     cmd.arg("setup");
     let tools = state.path().join("no-tools");
     fs::copy(tools.join("claude"), tools.join("codex")).unwrap();

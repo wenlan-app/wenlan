@@ -286,7 +286,7 @@ fn hosted_pass_and_review_database_calls_match_the_guarded_inventory() {
     audit_db_calls(
         "sync_missing",
         &method_calls(pass_impl, "sync_missing"),
-        &["get_page"],
+        &["get_page", "permanently_deleted_at"],
     );
     let review = parsed("crates/wenlan-core/src/shared_space/review.rs");
     let review_impl = impl_for(&review, "Pass");

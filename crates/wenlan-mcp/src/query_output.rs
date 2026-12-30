@@ -1001,7 +1001,7 @@ mod hold_tests {
 #[cfg(test)]
 mod page_read_tests {
     #[test]
-    fn ux_find_13_a_page_read_keeps_the_text_and_leaves_out_the_bookkeeping() {
+    fn ux_find_14_a_page_read_keeps_the_text_and_leaves_out_the_bookkeeping() {
         let mut read = serde_json::json!({
             "page": {
                 "id": "page_1", "title": "Plan", "content": "Free entry. [1]", "version": 5,

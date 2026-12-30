@@ -412,6 +412,9 @@ export function usePageDraftAutosave({
     version: versionRef.current,
   }), []);
 
+  /** What the last save that went through holds. */
+  const getSaved = useCallback(() => persistedRef.current, []);
+
   useEffect(() => {
     if (!enabled || composing || conflictRef.current) return;
     if (
@@ -452,6 +455,7 @@ export function usePageDraftAutosave({
     error,
     flush,
     getIdentity,
+    getSaved,
     hasUnsaved,
     retry,
     status,

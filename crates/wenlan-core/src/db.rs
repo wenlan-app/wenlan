@@ -58463,6 +58463,13 @@ impl MemoryDB {
                 "update_page_content citations: {e}"
             )));
         }
+        let summary_follows = match page_summary_backfill::summary_follows_body(&conn, id).await {
+            Ok(follows) => follows,
+            Err(error) => {
+                let _ = conn.execute("ROLLBACK", ()).await;
+                return Err(error);
+            }
+        };
         let affected = if let Some(cl) = changelog {
             // Changelog-aware variant: write changelog atomically with content.
             let mut sql = if user_forced {
@@ -58854,6 +58861,14 @@ impl MemoryDB {
             return Err(WenlanError::VectorDb(format!(
                 "update_page_content embedding: {error}"
             )));
+        }
+        if summary_follows {
+            if let Err(error) =
+                page_summary_backfill::set_summary_from_body(&conn, id, content).await
+            {
+                let _ = conn.execute("ROLLBACK", ()).await;
+                return Err(error);
+            }
         }
 
         if !basis.preserve_source_links {

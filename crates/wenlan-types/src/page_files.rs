@@ -107,6 +107,10 @@ pub struct PageFileUse {
     pub title: String,
     /// The title of its card, or the file's name when only the text names it.
     pub card: String,
+    /// What that page says came of it, in its own words: `Picked: calmer`,
+    /// `Dropped for Hall: too dark`. A pick for one film says nothing of another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<String>,
 }
 
 /// A card's `Dropped: reason` line, or `Dropped for <other card>: reason`.
@@ -134,11 +138,18 @@ pub struct PageFile {
     /// Files of a changed folder that changed or are gone, by name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changed_files: Vec<String>,
+    /// Files that came into a folder since it was first seen or last said to be
+    /// fine and that the page does not name, by name. Not a change to the page.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub new_files: Vec<String>,
     /// Other pages that name it. Filled in when a page's files are listed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub also_in: Vec<PageFileUse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dropped: Option<PageFileDropped>,
+    /// What this page says came of it, as in [`PageFileUse::said`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<String>,
     /// How many files of a very big folder are not followed.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub not_checked: usize,
@@ -166,6 +177,18 @@ impl PageFile {
         self.dropped.as_ref()?.on.as_ref()?;
         self.dropped_text()
     }
+}
+
+/// Names in a long list that are worth reading.
+const FEW: usize = 100;
+
+/// The first names, then how many more there are.
+pub fn few_names(names: &[String]) -> Vec<String> {
+    let mut few: Vec<String> = names.iter().take(FEW).cloned().collect();
+    if names.len() > FEW {
+        few.push(format!("and {} more", names.len() - FEW));
+    }
+    few
 }
 
 fn is_zero(count: &usize) -> bool {
