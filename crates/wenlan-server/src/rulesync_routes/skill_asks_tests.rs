@@ -555,6 +555,7 @@ fn ux_skill_50_a_save_with_the_same_words_asks_nothing() {
             &f.setup,
             skills::Submitter::Agent("codex".into()),
             muse_save(body),
+            None,
         )
         .unwrap()
     };
@@ -603,6 +604,7 @@ fn ux_skill_50_a_different_version_still_waits_after_a_save_with_the_same_words(
         &f.setup,
         skills::Submitter::Agent("codex".into()),
         muse_save("Hand small jobs to a helper.\n"),
+        None,
     )
     .unwrap();
     assert!(matches!(saved, SaveSkillResult::Saved { .. }));
@@ -632,6 +634,7 @@ fn ux_skill_50_a_left_out_version_is_remembered_after_a_save_with_the_same_words
         &f.setup,
         skills::Submitter::Agent("codex".into()),
         muse_save("Hand small jobs to a helper.\n"),
+        None,
     )
     .unwrap();
     assert_eq!(left_out(&f), true);

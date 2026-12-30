@@ -287,6 +287,10 @@ pub struct PersonalRuleEdit {
 #[serde(deny_unknown_fields)]
 pub struct PersonalRuleProposeRequest {
     pub edits: Vec<PersonalRuleEdit>,
+    /// The shared rules as the AI tool last read or sent them. Lines that
+    /// changed in Wenlan since then stay; only its own edit is made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_read: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1302,6 +1306,10 @@ pub mod refusal {
     pub const SETUP_WRITE_PENDING: &str =
         "A setup write is pending. Finish or undo it before changing rules.";
 
+    /// An AI tool's edit of an older text comes to nothing on today's.
+    pub const RULES_CHANGED_SINCE_READ: &str =
+        "The rules changed since you read them, and this edit changes nothing in them now. Call read_personal_rules and send the edit again.";
+
     /// Another rules step (a delivery, a plan, an apply) still holds the
     /// rules, or the library could not be read, after a short wait.
     /// Nothing was changed.
@@ -1436,6 +1444,7 @@ pub mod refusal {
                 .collect::<Vec<_>>()
         });
         reason == SETUP_WRITE_PENDING
+            || reason == RULES_CHANGED_SINCE_READ
             || reason == RULES_BUSY
             || reason == RENDER_TOO_SLOW
             || reason == RULES_ALREADY_SAY_THIS

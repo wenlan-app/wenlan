@@ -74,6 +74,12 @@ fn not_done(item: &mut UpdatedItem, note: Option<&CardNote>) {
     }
 }
 
+/// The person said yes to `item`, and Wenlan never said whether it went on.
+pub(super) fn may_have_happened(item: &mut UpdatedItem) {
+    item.waiting = false;
+    not_done(item, Some(&CardNote::Unsure));
+}
+
 /// What a page's history says the person asked, where Undo needs their word.
 const UNDO_PRESSED: &str = "Undo, pressed on Wenlan's card";
 const CHANGED_SINCE: &str = "changed again since, so it stayed.";
@@ -181,8 +187,13 @@ impl WenlanMcpServer {
         if items.is_empty() {
             return Ok(());
         }
-        let text = wenlan_types::receipt::format_updated_text(&UpdatedCard::new(items.clone()));
-        result.content.push(rmcp::model::ContentBlock::text(text));
+        // The reply already says what is not known to have happened.
+        let mut told = items.clone();
+        told.retain(|item| item.not_done.is_none());
+        if !told.is_empty() {
+            let text = wenlan_types::receipt::format_updated_text(&UpdatedCard::new(told));
+            result.content.push(rmcp::model::ContentBlock::text(text));
+        }
         self.show_on_card(result, items)
     }
 
@@ -356,7 +367,8 @@ impl WenlanMcpServer {
         };
         if let Some(CardNote::Checked(pages)) = note {
             let mut items = Vec::new();
-            for page in &pages {
+            // One it could only leave as it is has no change to show.
+            for page in pages.iter().filter(|p| p.changed + p.suggested > 0) {
                 if let Some(since) = message.checked_since(page) {
                     items.push(self.checked_item(peer, page, since, session).await);
                 }
@@ -455,7 +467,7 @@ impl WenlanMcpServer {
                 id: id.clone(),
                 version: page.version,
                 back_to: since,
-                persons: false,
+                persons: !page.own.is_empty(),
             });
             if let Some(now) = self.page_for_card(id, session).await {
                 let then = self.page_at_version(now.clone(), since, session).await;

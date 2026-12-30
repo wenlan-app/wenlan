@@ -167,6 +167,38 @@ pub fn was_refused(failure: &str) -> bool {
     codes.iter().any(|code| failure.contains(code))
 }
 
+/// Whether the system refuses this account the library at `root`: a new file
+/// in it or in its database folder, or a write to the database itself, as
+/// when `sudo wenlan` left files that belong to another account.
+pub fn library_refuses(root: &Path) -> bool {
+    let database = root.join("memorydb");
+    refuses_new_files(root)
+        || refuses_new_files(&database)
+        || ["origin_memory.db", "origin_memory.db-wal"]
+            .iter()
+            .any(|name| {
+                std::fs::OpenOptions::new()
+                    .append(true)
+                    .open(database.join(name))
+                    .is_err_and(|error| error.kind() == ErrorKind::PermissionDenied)
+            })
+}
+
+/// The library at `root` takes no file from this account, and what to do.
+pub fn locked_line(root: &Path) -> String {
+    format!(
+        "This terminal may not write in Wenlan's library, {}. If Wenlan cannot either, its \
+         files belong to another account{}: make them your account's again, then run \
+         `wenlan start`.",
+        root.display(),
+        if cfg!(windows) {
+            ""
+        } else {
+            ", as after `sudo wenlan`"
+        }
+    )
+}
+
 /// Whether `path` is the pages folder or inside it. Source scans use this to
 /// leave Wenlan's own pages, source stubs and archive out when the pages
 /// folder sits inside a vault or a watched folder.

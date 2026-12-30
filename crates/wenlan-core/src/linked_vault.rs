@@ -318,19 +318,27 @@ pub(crate) fn bridge_pass_at(
         ));
     }
     let wiki = pages.join(&link.folder);
+    // The whole pages folder went, not the notes: nothing was deleted by name.
+    let wiki_lost = !wiki.exists();
     std::fs::create_dir_all(&wiki)?;
 
     let state_path = state_file(state_dir, vault);
     let mut state = read_state(&state_path)?;
+    let now_secs = now
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    if wiki_lost {
+        // Said for each note, since one that cannot be read now is looked at
+        // in a later pass, when the folder is there again.
+        for note in state.notes.values_mut() {
+            note.held.get_or_insert(now_secs);
+        }
+    }
 
     // There, but not readable now: neither copied nor taken as deleted.
     let mut unreadable: BTreeSet<String> = BTreeSet::new();
     let vault_files = markdown_files(vault, &mut unreadable)?;
     let wiki_files = markdown_files(&wiki, &mut unreadable)?;
-
-    let now_secs = now
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs());
 
     // Read both sides once.
     let mut conflicts: BTreeMap<String, u64> = BTreeMap::new();
@@ -389,7 +397,7 @@ pub(crate) fn bridge_pass_at(
     );
 
     // Deletions are held when too many notes went from one side at about the
-    // same time, or when a side has none of its notes left.
+    // same time, or when a side has none of its notes or no folder left.
     let recorded = state.notes.len();
     let too_many_gone = |seen: &HashMap<String, Seen>| {
         let gone: Vec<&Recorded> = state
@@ -409,7 +417,7 @@ pub(crate) fn bridge_pass_at(
             || (gone.len() == recorded && recorded > 1)
     };
     let hold_deletes =
-        (too_many_gone(&vault_seen) || too_many_gone(&wiki_seen)).then_some(now_secs);
+        (wiki_lost || too_many_gone(&vault_seen) || too_many_gone(&wiki_seen)).then_some(now_secs);
 
     // Names never copied that cannot be read. One that is new may be a note
     // that went at the same time, renamed.

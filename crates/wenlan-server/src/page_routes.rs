@@ -504,6 +504,7 @@ pub async fn handle_get_page(
                 sentences_waiting: wenlan_core::sentences::sentences_waiting_if_read(&db, &id)
                     .await,
                 update_waiting: wenlan_core::sentences::update_waiting_if_read(&db, &id).await,
+                turned_down: wenlan_core::sentences::turned_down_if_read(&db, &id).await,
                 body,
                 // The full list is the top-level `basis`; the entry's own
                 // non-ok list is for inventories.
@@ -2915,6 +2916,7 @@ pub async fn handle_update_page(
                 research_write: None,
                 citation_snapshots: Vec::new(),
                 steep_sources: None,
+                left_out: Vec::new(),
                 minor: minor.unwrap_or(false),
                 actor: "human".to_string(),
                 marks: Vec::new(),
@@ -3664,6 +3666,7 @@ async fn handle_refresh_page_inner(
                 research_write: research_write.clone(),
                 citation_snapshots: Vec::new(),
                 steep_sources: None,
+                left_out: Vec::new(),
                 minor: req.minor.unwrap_or(false),
                 actor: proposer.unwrap_or("unknown").to_string(),
                 marks: req
@@ -4991,6 +4994,9 @@ pub(crate) mod create_page_endpoint_tests {
             s.db.as_ref().cloned().unwrap()
         };
         db.create_space("work", None, false).await.unwrap();
+        // For now only decisions join a page that exists (UX-ASK-10).
+        let more = wenlan_core::page_waits::MORE_PAGES_KEY;
+        db.set_app_metadata(more, "on").await.unwrap();
         let existing_id = seed_distilled_page(
             &db,
             "Rust Workspace Operations",

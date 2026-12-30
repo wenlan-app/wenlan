@@ -21,6 +21,7 @@ use wenlan_types::rulesync::{
 use wenlan_types::rulesync_settings::{SettingsApplyRequest, SettingsPlan, SettingsPreviewRequest};
 use wenlan_types::skills::{RulesDeliveryState, ToolRulesDelivery};
 
+use super::page_tools::{in_an_ai_tools_shell, opened_by_an_ai_tool};
 use super::skills::{
     one_line, person_says_yes, review_saved_skill, skill_proposal_line, SkillReviewChoice,
 };
@@ -134,7 +135,9 @@ pub async fn run_personal_rules(
     explicit_session: Option<&str>,
 ) -> Result<()> {
     let session = wenlan_types::session_context::resolve_session_from_env(explicit_session);
-    let has_ai_identity = agent_name.is_some() || session.session.is_some();
+    // Only the commands that take the person's yes read this.
+    let has_ai_identity =
+        agent_name.is_some() || session.session.is_some() || in_an_ai_tools_shell();
     let client = WenlanClient::for_local_rules_with_identity(agent_name, session.session.as_ref())?;
     match command {
         PersonalRulesCmd::MergePages => {
@@ -214,6 +217,7 @@ async fn run_read_when_needed(
             let plan = client
                 .propose_personal_rules(&wenlan_types::personal_rules::PersonalRuleProposeRequest {
                     edits: vec![edit],
+                    shared_read: None,
                 })
                 .await?;
             show_proposed(&plan, json, client.base_url())?;
@@ -345,6 +349,7 @@ async fn run_personal_layer(
             let plan = client
                 .propose_personal_rules(&wenlan_types::personal_rules::PersonalRuleProposeRequest {
                     edits,
+                    shared_read: None,
                 })
                 .await?;
             show_proposed(&plan, json, client.base_url())?;
@@ -493,7 +498,8 @@ fn require_personal_rule_confirmation(
 ) -> Result<()> {
     ensure!(
         !has_ai_identity,
-        "Only you can confirm personal rule changes. Run this from your own terminal outside an AI session."
+        "Only you can confirm personal rule changes. Run this from your own terminal outside an AI session.{}",
+        opened_by_an_ai_tool()
     );
     ensure!(
         stdin_is_terminal && stdout_is_terminal,
@@ -519,7 +525,8 @@ fn require_shared_edit_confirmation(
 ) -> Result<()> {
     ensure!(
         !has_ai_identity,
-        "Only you can confirm team or project rule edits. Run this from your own terminal outside an AI session."
+        "Only you can confirm team or project rule edits. Run this from your own terminal outside an AI session.{}",
+        opened_by_an_ai_tool()
     );
     ensure!(
         stdin_is_terminal && stdout_is_terminal,
@@ -1170,13 +1177,18 @@ async fn run_inner(
     explicit_session: Option<&str>,
 ) -> Result<()> {
     let session = wenlan_types::session_context::resolve_session_from_env(explicit_session);
+    let named = agent_name.is_some() || session.session.is_some();
+    // An AI tool can open a terminal of its own and type the yes, so a command
+    // it runs is not the person's, also when it gave no name.
+    let the_persons = !named && !in_an_ai_tools_shell();
     if let RulesSetupCmd::Weekly { state } = command {
         let client =
             WenlanClient::for_local_rules_with_identity(agent_name, session.session.as_ref())?;
         if let Some(state) = state {
             ensure!(
-                agent_name.is_none() && session.session.is_none(),
-                "Only you can change this. Run it from your own terminal outside an AI session."
+                the_persons,
+                "Only you can change this. Run it from your own terminal outside an AI session.{}",
+                opened_by_an_ai_tool()
             );
             client
                 .set_weekly_rules(*state == WeeklyState::On)
@@ -1189,8 +1201,9 @@ async fn run_inner(
     }
     if matches!(command, RulesSetupCmd::On | RulesSetupCmd::Off) {
         ensure!(
-            agent_name.is_none() && session.session.is_none(),
-            "Only you can change your personal tool setup. Run this from your own terminal outside an AI session."
+            the_persons,
+            "Only you can change your personal tool setup. Run this from your own terminal outside an AI session.{}",
+            opened_by_an_ai_tool()
         );
         let on = matches!(command, RulesSetupCmd::On);
         rulesync_personal::set_enabled(on)?;
@@ -1199,7 +1212,7 @@ async fn run_inner(
     }
     if matches!(command, RulesSetupCmd::SharedEdits) {
         let client = after_shared_edit_gate(
-            agent_name.is_some() || session.session.is_some(),
+            !the_persons,
             io::stdin().is_terminal(),
             io::stdout().is_terminal(),
             || WenlanClient::for_local_rules_with_identity(agent_name, session.session.as_ref()),
@@ -1208,9 +1221,10 @@ async fn run_inner(
     }
     if let RulesSetupCmd::UseSharedAgain { tool, dry_run } = command {
         ensure!(
-            agent_name.is_none() && session.session.is_none(),
-            "{}",
-            use_shared_again_person_only(tool)
+            the_persons || (*dry_run && !named),
+            "{}{}",
+            use_shared_again_person_only(tool),
+            opened_by_an_ai_tool()
         );
         ensure!(
             *dry_run || (io::stdin().is_terminal() && io::stdout().is_terminal()),
@@ -1270,18 +1284,16 @@ async fn run_inner(
             ..
         }
     );
-    if matches!(command, RulesSetupCmd::Adopt { confirm: None, .. })
-        && (agent_name.is_some() || session.session.is_some())
-    {
+    if matches!(command, RulesSetupCmd::Adopt { confirm: None, .. }) && !the_persons {
         bail!(
-            "Only you can change your personal tool setup. Run this from your own terminal outside an AI session. From an AI tool: show the person `wenlan rules adopt --dry-run`, and after they say yes run `wenlan rules adopt --confirm <plan id>`."
+            "Only you can change your personal tool setup. Run this from your own terminal outside an AI session. From an AI tool: show the person `wenlan rules adopt --dry-run`, and after they say yes run `wenlan rules adopt --confirm <plan id>`.{}",
+            opened_by_an_ai_tool()
         );
     }
-    if matches!(command, RulesSetupCmd::Share { confirm: None, .. })
-        && (agent_name.is_some() || session.session.is_some())
-    {
+    if matches!(command, RulesSetupCmd::Share { confirm: None, .. }) && !the_persons {
         bail!(
-            "Only you can change your personal tool setup. Run this from your own terminal outside an AI session. From an AI tool: show the person `wenlan rules share --dry-run`, and after they say yes run `wenlan rules share --confirm <plan id>`."
+            "Only you can change your personal tool setup. Run this from your own terminal outside an AI session. From an AI tool: show the person `wenlan rules share --dry-run`, and after they say yes run `wenlan rules share --confirm <plan id>`.{}",
+            opened_by_an_ai_tool()
         );
     }
     ensure!(
@@ -1290,7 +1302,7 @@ async fn run_inner(
                 command,
                 RulesSetupCmd::Status { .. } | RulesSetupCmd::Review { id: None, .. }
             )
-            || (agent_name.is_none() && session.session.is_none()),
+            || !named,
         "Only you can change your personal tool setup. Run this from your own terminal outside an AI session."
     );
     ensure!(
@@ -1303,8 +1315,9 @@ async fn run_inner(
                     | RulesSetupCmd::SkillUpdates
                     | RulesSetupCmd::Settings { dry_run: true, .. }
             )
-            || (io::stdin().is_terminal() && io::stdout().is_terminal()),
-        "Run this command from your own terminal and type yes when asked."
+            || (the_persons && io::stdin().is_terminal() && io::stdout().is_terminal()),
+        "Run this command from your own terminal and type yes when asked.{}",
+        opened_by_an_ai_tool()
     );
 
     if let RulesSetupCmd::UndoBringIn { id } = command {
@@ -1439,7 +1452,7 @@ async fn run_inner(
         RulesSetupCmd::Review { id, answer, file } => {
             let review = client.rules_setup_review().await?;
             let Some(id) = id else {
-                let size = review_list_size(agent_name.is_some() || session.session.is_some());
+                let size = review_list_size(!the_persons);
                 // New rules from pages wait as one item, as in the web app.
                 let spaces = client.space_rules_suggestions().await.unwrap_or_default();
                 // The same Spaces item is in the JSON list, as one more item.
@@ -3068,6 +3081,11 @@ pub(super) fn plural(count: usize, word: &str) -> String {
 
 /// The one line setup prints when bringing the tool setup in failed.
 fn setup_adopt_error_text(error: &anyhow::Error, base_url: &str) -> String {
+    if format!("{error:#}").contains(wenlan_core::rulesync_renderer::FETCH_FAILED) {
+        return "Your rules and skills are not shared between your AI tools yet: a helper \
+                could not be downloaded. Check the network, then run `wenlan setup` again.\n"
+            .to_string();
+    }
     let detail = one_line(&printable(&crate::client::recovery::display_error_at(
         error, base_url,
     )));
@@ -4527,8 +4545,15 @@ fn report_for_a_person(
         .collect::<Vec<_>>()
         .join("\n");
     let mut out = format!("{}\n", printable(&message));
+    let home = wenlan_core::rulesync_personal::system_home().ok();
     for path in &report.written {
-        out.push_str(&format!("Wrote {}\n", file_label(path)));
+        // The report lists what changed; a file it took away is not there now.
+        let gone = home
+            .as_deref()
+            .and_then(|home| home.join(path).symlink_metadata().err())
+            .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound);
+        let done = if gone { "Removed" } else { "Wrote" };
+        out.push_str(&format!("{done} {}\n", file_label(path)));
     }
     let pending = report.adopted_sync_pending();
     for path in report

@@ -469,3 +469,111 @@ fn a_memory_s_writer_comes_from_the_tool_that_saved_it() {
     assert_eq!(memory_author(writer("mem_5", None)), Unknown);
     assert_eq!(memory_author(writer("mem_6", Some("  "))), Unknown);
 }
+
+#[test]
+fn ux_ask_8_what_counts_as_left_out() {
+    let page = "# Billing\n\nInvoices go out monthly. The tax rate is 9 percent.\n\n\
+                Refunds are made by hand.\n\n```mermaid\nA --> B\nB --> C\n```\n";
+    let gone = |after: &str| left_out(page, after, &[]);
+    assert!(gone(page).is_empty());
+    // Touched up, moved, or with the diagram and the heading changed.
+    assert!(gone(
+        "Refunds are made by hand.\n\nInvoices now go out monthly. The tax rate is 11 percent.\n"
+    )
+    .is_empty());
+    // Another one at its place does not make up for it, whatever words they
+    // share.
+    for (before, after) in [
+        (
+            "Refunds are made by hand.",
+            "Exports are saved as CSV files.",
+        ),
+        (
+            "Wenlan keeps every page on this computer.",
+            "Wenlan can export a page as PDF.",
+        ),
+        ("CEO: Ana Silva", "CEO: Bo Chen"),
+        ("We moved to Lisbon in 2026.", "The 2026 budget is open."),
+        ("我們可以手動退款。", "我們可以匯出檔案。"),
+    ] {
+        assert_eq!(left_out(before, after, &[]), [before], "{after}");
+    }
+    // One touched up sentence stands for one old one, the closest.
+    let twins = "Refunds in the EU take five days. Refunds in the US take five days.";
+    let (eu, us) = (
+        "Refunds in the EU take five days.",
+        "Refunds in the US take five days.",
+    );
+    assert_eq!(
+        left_out(twins, "Refunds in the US take four days.", &[]),
+        [eu]
+    );
+    // Said twice, now once.
+    let (once, twice) = (
+        "Refunds take a week [1].",
+        "Refunds take a week.\n\nRefunds take a week.",
+    );
+    assert_eq!(left_out(twice, once, &[]), ["Refunds take a week."]);
+    assert!(left_out(once, twice, &[]).is_empty());
+    // A code block that never closes hides nothing.
+    assert_eq!(
+        left_out(
+            "```\nRefunds are made by hand.",
+            "```\nExports go to a file.",
+            &[]
+        ),
+        ["Refunds are made by hand."]
+    );
+    // A reason is for the sentence it names, and not for its twin.
+    let both = [eu.to_string(), us.to_string()];
+    let why = |gone: &[String], said: &[(&str, &'static str)]| reasons_for(gone, said, twins);
+    let (first, second) = (Some("repeated"), Some("source_gone"));
+    assert_eq!(why(&both, &[(us, "source_gone")]), [None, second]);
+    assert_eq!(
+        why(&both, &[(us, "source_gone"), (eu, "repeated")]),
+        [first, second]
+    );
+    assert_eq!(why(&both[..1], &[(us, "repeated")]), [None]);
+    // Copied with its list mark, an old source number or a slip, it is still
+    // the one, and one entry covers both copies.
+    assert_eq!(
+        why(
+            &both[..1],
+            &[("- Refunds in the EU take five days [3].", "repeated")]
+        ),
+        std::slice::from_ref(&first)
+    );
+    assert_eq!(
+        why(
+            &both[..1],
+            &[("Refunds in the EU take five days, always.", "repeated")]
+        ),
+        std::slice::from_ref(&first)
+    );
+    let copies = [eu.to_string(), eu.to_string()];
+    assert_eq!(why(&copies, &[(eu, "repeated")]), [first, first]);
+    // Merged, and one of the two explained: the other one is the one kept.
+    assert_eq!(left_out(twins, "Refunds take five days.", &[eu]), [eu]);
+    // One replaced and explained does not hide the loss of the other.
+    assert_eq!(
+        left_out(twins, "Refunds in the EU take four days.", &[eu]),
+        ["Refunds in the US take five days."]
+    );
+    // The same in a list, whose marks and numbers are no words of a sentence.
+    let list = "- Refunds in the EU take five days.\n- Refunds in the US take five days.";
+    let item = ["- Refunds in the EU take five days.".to_string()];
+    let given = |quote| reasons_for(&item, &[(quote, "repeated")], list);
+    assert_eq!(given("- Refunds in the US take five days."), [None]);
+    assert_eq!(given(eu), [Some("repeated")]);
+    let steps = "1. Pack the box.\n2. Print a label.\n3. Refunds are made by hand.";
+    assert_eq!(
+        left_out(steps, "- Pack the box.\n- Print a label.", &[]),
+        ["Refunds are made by hand."]
+    );
+    assert!(left_out(
+        "> 3. Refunds are made by hand.",
+        "Refunds are made by hand.",
+        &[]
+    )
+    .is_empty());
+}

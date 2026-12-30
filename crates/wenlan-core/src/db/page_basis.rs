@@ -896,6 +896,8 @@ pub struct BasisWrite {
     pub preserve_source_links: bool,
     /// The refresh claim's numbered prefix and active typed links.
     pub steep_sources: Option<crate::steep::SteepSources>,
+    /// What a refresh took off the page and why, kept with the version.
+    pub left_out: Vec<wenlan_types::steep::SteepLeftOut>,
     pub research_write: Option<super::research_write::ResearchWriteFence>,
     pub citation_snapshots: Vec<super::CitationSourceSnapshot>,
     /// The history row is flagged as a minor edit (typo, formatting).

@@ -427,3 +427,17 @@ for (const [tool, name] of [["codex", "Codex"], ["claude-code", "Claude Code"], 
     expect(sent?.args).toMatchObject({ tool });
   });
 }
+
+test("an AI tool's change while Claude Code answers leaves the keys in the text", async ({ page }) => {
+  await openFixturePage(page, [fixture()], {}, { fix_page_range: 6000 });
+  await openBox(page);
+  await page.getByTestId("fix-now-note").fill("Tuesday");
+  await page.getByTestId("fix-now-button").click();
+  await expect(page.getByTestId("fix-now-box")).toContainText("You can type again when it answers.");
+  await page.locator(".cm-line", { hasText: "Bring a laptop" }).click();
+  await page.keyboard.press("End");
+  await changeFromElsewhere(page, SOURCE.replace("We meet once", "They say we meet once"), 3);
+  await expect(page.locator(".cm-content")).toContainText("They say we meet once");
+  await page.keyboard.type(" and a pen");
+  await expect(page.locator(".cm-line", { hasText: "Bring a laptop" })).toHaveText("Bring a laptop and the notes from last time. and a pen");
+});
