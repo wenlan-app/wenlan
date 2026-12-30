@@ -3240,6 +3240,59 @@ pub(crate) const CODEX_KEPT_IN: [&str; 5] = [
     "plugins._default.enabled=false",
 ];
 
+/// The person's Codex settings, or nothing when they cannot be read.
+fn codex_config() -> String {
+    std::env::var_os("CODEX_HOME")
+        .filter(|home| !home.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| dirs::home_dir().map(|home| home.join(".codex")))
+        .and_then(|home| std::fs::read_to_string(home.join("config.toml")).ok())
+        .unwrap_or_default()
+}
+
+/// The arguments that let one run save pages with `write_page`. Codex asks
+/// before each call to it, and with nobody there it cancels the call instead.
+/// Only for Wenlan's own plugin, whose marketplace name varies by install, and
+/// only where the person set nothing for this tool themselves.
+fn codex_may_write_pages(config_toml: &str) -> Vec<String> {
+    let Ok(config) = config_toml.parse::<toml::Table>() else {
+        return Vec::new();
+    };
+    let Some(plugins) = config.get("plugins").and_then(toml::Value::as_table) else {
+        return Vec::new();
+    };
+    plugins
+        .iter()
+        .filter(|(name, plugin)| {
+            let ours = name.strip_prefix("wenlan@").is_some_and(|market| {
+                (market.starts_with("7xuanlu") || market.starts_with("wenlan"))
+                        // Codex splits the key of `-c` at every dot.
+                        && market
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            });
+            let on = plugin.get("enabled").and_then(toml::Value::as_bool) == Some(true);
+            let server = plugin.get("mcp_servers").and_then(|all| all.get("wenlan"));
+            let their_choice = server.is_some_and(|server| {
+                server.get("default_tools_approval_mode").is_some()
+                    || server
+                        .get("tools")
+                        .and_then(|tools| tools.get("write_page"))
+                        .is_some_and(|tool| tool.get("approval_mode").is_some())
+            });
+            ours && on && !their_choice
+        })
+        .flat_map(|(name, _)| {
+            [
+                "-c".to_owned(),
+                format!(
+                    "plugins.{name}.mcp_servers.wenlan.tools.write_page.approval_mode=\"approve\""
+                ),
+            ]
+        })
+        .collect()
+}
+
 /// Program arguments for one daily step (`verb` is `steep` or `wiki`) of
 /// `agent` on `space`. The run is non-interactive and writes only through
 /// Wenlan: Claude Code gets only the read-only tools above, Codex runs in its
@@ -3261,6 +3314,10 @@ pub fn daily_agent_args(agent: RepoWikiAgent, space: &str, verb: &str) -> Vec<St
             let mut args = vec!["exec".to_owned(), "--skip-git-repo-check".to_owned()];
             args.extend(["--sandbox".to_owned(), "read-only".to_owned()]);
             args.extend(CODEX_KEPT_IN.map(str::to_owned));
+            // Steep saves through a tool Codex doesn't ask about.
+            if verb == "wiki" {
+                args.extend(codex_may_write_pages(&codex_config()));
+            }
             args.push(format!("$wenlan {verb} space:{space}"));
             args
         }

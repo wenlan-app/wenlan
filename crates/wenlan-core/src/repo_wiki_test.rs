@@ -754,6 +754,40 @@ fn daily_agent_args_run_one_skill_non_interactively() {
 }
 
 #[test]
+fn ux_cli_5_a_daily_codex_run_may_save_its_wiki_pages() {
+    let allowed = |market: &str| {
+        vec![
+            "-c".to_owned(),
+            format!(
+                "plugins.wenlan@{market}.mcp_servers.wenlan.tools.write_page.approval_mode=\"approve\""
+            ),
+        ]
+    };
+    for market in ["7xuanlu", "7xuanlu-wenlan", "wenlan-local"] {
+        let on = format!("model = \"x\"\n[plugins.\"wenlan@{market}\"]\nenabled = true\n");
+        assert_eq!(codex_may_write_pages(&on), allowed(market));
+        // Their own setting for the tool stays.
+        for own in [
+            "[plugins.\"wenlan@M\".mcp_servers.wenlan.tools.write_page]\napproval_mode = \"prompt\"\n",
+            "[plugins.\"wenlan@M\".mcp_servers.wenlan]\ndefault_tools_approval_mode = \"prompt\"\n",
+        ] {
+            let own = format!("{on}{}", own.replace('M', market));
+            assert!(codex_may_write_pages(&own).is_empty(), "{own}");
+        }
+    }
+    for none in [
+        "",
+        "not toml [",
+        "[plugins.\"wenlan@7xuanlu\"]\nenabled = false\n",
+        "[plugins.\"wenlan@someone\"]\nenabled = true\n",
+        "[plugins.\"wenlan@7xuanlu.x\"]\nenabled = true\n",
+        "[plugins.\"gmail@7xuanlu\"]\nenabled = true\n",
+    ] {
+        assert!(codex_may_write_pages(none).is_empty(), "{none}");
+    }
+}
+
+#[test]
 fn only_tools_that_read_agent_skills_need_wenlans_skill_folder() {
     let home = Path::new("/home/someone");
     assert!(wenlan_skill_paths(RepoWikiAgent::Claude, home).is_empty());

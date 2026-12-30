@@ -6876,7 +6876,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   sit under `wenlan help all`. The first `wenlan repo publish` asks
   once whether to open a pull request every day, and Enter means yes;
   with nobody to ask, the daily run stays off and the command that turns it
-  on is named. Wenlan never ties a repository that is not yours without a yes;
+  on is named. That daily run saves the wiki pages it writes without asking,
+  whichever AI tool does it, unless the person set that tool to ask. Wenlan never ties a repository that is not yours without a yes;
   a repository GitHub lets you push to (your team's) counts as yours.
   Tests `ux_cli_5_the_first_save_in_your_repository_makes_its_space`,
   `ux_cli_5_a_removed_project_space_is_not_made_again`,
@@ -6895,6 +6896,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_cli_5_a_full_recall_still_finds_what_you_prefer`,
   `ux_cli_5_a_repository_github_lets_you_push_to_is_yours`,
   `ux_cli_5_a_mapped_folder_makes_no_space`,
+  `ux_cli_5_a_daily_codex_run_may_save_its_wiki_pages`,
   `ux_cli_5_undo_through_the_daemon_gives_the_saves_back`,
   `ux_cli_5_a_removed_project_space_leaves_its_page_files`,
   `ux_cli_5_recall_fills_up_with_what_is_in_no_space` and
