@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared helpers for origin-server integration tests.
 
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 use tokio::sync::RwLock;
 use wenlan_core::db::MemoryDB;
 use wenlan_core::events::NoopEmitter;
@@ -71,6 +72,75 @@ pub async fn create_page_fixture(
     result.id
 }
 
+/// Open a test database in `dir`, copied from one migrated, never-used
+/// database that is built once per test run.
+///
+/// On an empty directory `MemoryDB::new` replays every migration, commit by
+/// commit: hundreds of disk syncs, which is slow on a hosted Windows runner.
+/// Tests that are about creating or upgrading a database keep calling
+/// `MemoryDB::new` themselves.
+#[allow(dead_code)]
+pub async fn open_test_db(dir: &Path) -> MemoryDB {
+    copy_migrated_db(dir).await;
+    MemoryDB::new(dir, Arc::new(NoopEmitter))
+        .await
+        .expect("open the test database")
+}
+
+const DB_FILE: &str = "origin_memory.db";
+
+/// Nextest runs each test in its own process, so the built database is shared
+/// through `target/tmp`, under a file lock, and tagged with the run it belongs
+/// to so that a later build never sees an older schema.
+async fn copy_migrated_db(dir: &Path) {
+    let cache = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    // A run from a nextest archive starts without this folder.
+    std::fs::create_dir_all(&cache).expect("test database cache folder");
+    let image = cache.join("migrated-test.db");
+    let built_by = cache.join("migrated-test.run");
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(cache.join("migrated-test.lock"))
+        .expect("open the test database lock");
+    lock.lock().expect("lock the test database");
+
+    let run = test_run_id();
+    if std::fs::read_to_string(&built_by).ok().as_deref() != Some(run) {
+        let build = tempfile::tempdir_in(&cache).expect("test database build directory");
+        drop(
+            MemoryDB::new(build.path(), Arc::new(NoopEmitter))
+                .await
+                .expect("build the test database"),
+        );
+        // Closing checkpoints the write-ahead log into the main file.
+        assert!(
+            !build.path().join(format!("{DB_FILE}-wal")).exists(),
+            "the built test database still has a write-ahead log"
+        );
+        std::fs::copy(build.path().join(DB_FILE), &image).expect("keep the test database");
+        std::fs::write(&built_by, run).expect("record the test database run");
+    }
+
+    std::fs::create_dir_all(dir).expect("test database directory");
+    std::fs::copy(&image, dir.join(DB_FILE)).expect("copy the test database");
+}
+
+/// Nextest gives every process of one run the same id. Under `cargo test` the
+/// process is the run.
+fn test_run_id() -> &'static str {
+    static ID: OnceLock<String> = OnceLock::new();
+    ID.get_or_init(|| {
+        std::env::var("NEXTEST_RUN_ID").unwrap_or_else(|_| {
+            let started = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock after 1970");
+            format!("{}-{}", std::process::id(), started.as_nanos())
+        })
+    })
+}
+
 /// Build a test app and return `(router, tmp, db_arc)`.
 ///
 /// The caller binds `_tmp` to keep the `TempDir` alive for the test's
@@ -78,9 +148,7 @@ pub async fn create_page_fixture(
 #[allow(dead_code)]
 pub async fn test_app() -> (AppRouter, tempfile::TempDir, Arc<MemoryDB>) {
     let dir = tempfile::tempdir().unwrap();
-    let db = MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
-        .await
-        .unwrap();
+    let db = open_test_db(dir.path()).await;
     let db_arc = Arc::new(db);
     let state = ServerState {
         db: Some(db_arc.clone()),
@@ -103,9 +171,7 @@ pub async fn test_app() -> (AppRouter, tempfile::TempDir, Arc<MemoryDB>) {
 #[allow(dead_code)]
 pub async fn test_app_no_gate() -> (AppRouter, tempfile::TempDir, Arc<MemoryDB>) {
     let dir = tempfile::tempdir().unwrap();
-    let db = MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
-        .await
-        .unwrap();
+    let db = open_test_db(dir.path()).await;
     let db_arc = Arc::new(db);
     let gate_cfg = wenlan_core::tuning::GateConfig {
         enabled: false,
@@ -127,9 +193,7 @@ pub async fn test_app_no_gate() -> (AppRouter, tempfile::TempDir, Arc<MemoryDB>)
 #[allow(dead_code)]
 pub async fn test_app_no_gate_with_page_root() -> (AppRouter, tempfile::TempDir, Arc<MemoryDB>) {
     let dir = tempfile::tempdir().unwrap();
-    let db = MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
-        .await
-        .unwrap();
+    let db = open_test_db(dir.path()).await;
     let db_arc = Arc::new(db);
     let gate_cfg = wenlan_core::tuning::GateConfig {
         enabled: false,
