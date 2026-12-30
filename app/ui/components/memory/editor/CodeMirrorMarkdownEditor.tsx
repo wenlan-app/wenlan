@@ -31,6 +31,7 @@ import { tags } from "@lezer/highlight";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { toast } from "sonner";
+import { caretStays } from "./caretStays";
 import { createSelectionMenu, type SelectionMenuLabels } from "./selectionMenu";
 import { createSlashEditing, refreshSlashLabels, slashItems, type SlashLabels } from "./slashEditing";
 import { mediaPaste } from "./mediaPaste";
@@ -499,6 +500,7 @@ export const CodeMirrorMarkdownEditor = forwardRef<
             sentenceAuthorship(props.sentenceAuthorship ?? null),
             searchPhrasesCompartmentRef.current.of(EditorState.phrases.of(searchPhrases(t))),
             drawSelection(),
+            caretStays,
             dropCursor(),
             highlightSpecialChars(),
             EditorView.lineWrapping,
