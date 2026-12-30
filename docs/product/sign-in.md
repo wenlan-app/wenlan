@@ -79,6 +79,7 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
 | 38 | Alex drags Recipes above Work on the laptop | The desktop's sidebar shows the same order | test `ux_sign_16_an_order_made_on_one_computer_shows_on_the_other` |
 | 39 | Alex removes a rule, and the power goes out before it is sent | The rule stays removed, on both computers | test `ux_sign_12_a_removed_rule_stays_removed_when_the_removal_was_lost` |
 | 40 | Alex changes the same line of a skill on both computers | The newest is used on both, and the other text is kept until Alex says which one stays | test `ux_sign_13_the_same_line_changed_on_both_computers_keeps_both_versions` |
+| 41 | The account's sign-in on this computer runs out | Settings › Account asks Alex to sign in again; syncing goes on | tests `ux_sign_10_signing_in_to_github_signs_in_to_wenlan_and_removal_ends_both`, `UX-SIGN-10: an account that needs the person again asks for one press, while syncing goes on` |
 
 ## Where it falls short today
 
@@ -140,8 +141,9 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
   computer offers `alex/wenlan` by name, and computers cannot be removed.
 - Removing a computer works at its next look, so one that stays offline keeps its
   GitHub sign-in. For a lost computer, remove Wenlan on GitHub too.
-- A computer signed in to GitHub that never reached the account's service makes a
-  deleted account again when it does. Sign it out first.
+- After the account is deleted, a computer whose sign-in to it had run out goes on
+  syncing. It is not among the computers another one can sign out either. Sign it
+  out there, or remove Wenlan on GitHub.
 - Two computers with the same copied data folder count as one in the account:
   removing it signs out only the one that signed in last.
 - A notes folder on another branch of a library's repository is refused only where
@@ -164,7 +166,8 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
   in GitHub's settings ends it at once.
 - Until a folder is synced nothing uses the sign-in, so Wenlan does not notice
   yet when GitHub ended it.
-- A computer that was off for half a year must sign in again.
+- A computer that was off for half a year must sign in to the account again.
+  Syncing goes on meanwhile.
 
 ## Left out
 

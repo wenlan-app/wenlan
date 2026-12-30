@@ -38,7 +38,10 @@ static LOOK: Notify = Notify::const_new();
 
 pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<SharedState> {
     router
-        .route("/api/account", get(status).delete(delete_account))
+        .route(
+            "/api/account",
+            get(status).post(sign_in).delete(delete_account),
+        )
         .route("/api/account/computers/{id}", delete(remove_computer))
 }
 
@@ -49,7 +52,35 @@ pub async fn status(
 ) -> Result<Json<AccountStatus>, ServerError> {
     let account = for_the_person(&state, &headers).await?;
     look_soon();
-    Ok(Json(account.status()))
+    Ok(Json(stands(&state, &account).await))
+}
+
+/// POST /api/account: sign in again with the GitHub sign-in there is, once the
+/// account's own ran out.
+pub async fn sign_in(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+) -> Result<Json<AccountStatus>, ServerError> {
+    let account = for_the_person(&state, &headers).await?;
+    crate::github_sign_in_routes::only_on_this_computer()?;
+    if stands(&state, &account).await.state == AccountState::SignInAgain {
+        account.sign_in_anew();
+        let (shared, me) = (state.clone(), account.clone());
+        // On its own task: a caller that hangs up does not stop it halfway.
+        tokio::spawn(async move {
+            let _looking = LOOKING.lock().await;
+            let answer = look(&shared, &me, &mut None, Duration::ZERO).await;
+            // What comes after signing in is tried again without the person.
+            if me.status().state == AccountState::SignedIn {
+                return Ok(());
+            }
+            me.no_longer_anew();
+            answer
+        })
+        .await
+        .map_err(|error| ServerError::Internal(error.to_string()))??;
+    }
+    Ok(Json(stands(&state, &account).await))
 }
 
 /// DELETE /api/account/computers/{id}: sign another computer out.
@@ -61,7 +92,7 @@ pub async fn remove_computer(
     let account = for_the_person(&state, &headers).await?;
     let answer = account.remove_computer(&id).await;
     settle(&state, &account, answer).await?;
-    Ok(Json(account.status()))
+    Ok(Json(stands(&state, &account).await))
 }
 
 /// DELETE /api/account: delete what the service knows about the person, and
@@ -79,7 +110,18 @@ pub async fn delete_account(
     sign_out_of_github(&state).await?;
     // The session goes last: with it, a look finishes what stopped halfway.
     account.sign_out().await.map_err(refusal)?;
-    Ok(Json(account.status()))
+    Ok(Json(stands(&state, &account).await))
+}
+
+/// How the account stands, for the person.
+async fn stands(state: &SharedState, account: &Account) -> AccountStatus {
+    let mut status = account.status();
+    let github = state.read().await.github_sign_in.clone();
+    let on_github = github.is_some_and(|it| it.status().state == GithubSignInState::SignedIn);
+    if status.state == AccountState::SignedOut && on_github && account.due_anew().is_none() {
+        status.state = AccountState::SignInAgain;
+    }
+    status
 }
 
 /// Look at the account at the next moment there is.
@@ -188,26 +230,27 @@ async fn look(
     }
     let on_github = here.state == GithubSignInState::SignedIn;
     let anew = account.due_anew().filter(|_| on_github);
-    // A session that ended is worth a new one soon.
-    let every = if state == AccountState::SignedIn {
-        every
-    } else {
-        every.min(AGAIN)
-    };
+    let signed_in = state == AccountState::SignedIn;
+    if !signed_in && anew.is_none() {
+        // Only the person opens a session. Until then there is none to ask with.
+        return Ok(());
+    }
+    // One that is due is worth trying again soon.
+    let every = if signed_in { every } else { every.min(AGAIN) };
     // Also after one that failed: a service that hangs is not asked on and on.
     if last.is_some_and(|at| at.elapsed() < every && anew.is_none_or(|since| since < at)) {
         return Ok(());
     }
     *last = Some(Instant::now());
-    let other = on_github && account.signed_in_as() != here.login;
-    let mut answer = if anew.is_some() || other || state != AccountState::SignedIn {
+    let answer = if anew.is_some() {
         account.sign_in(&github).await
+    } else if on_github && account.signed_in_as() != here.login {
+        // Someone else signed in to GitHub, and that never came to the end
+        // here. This session is not theirs.
+        return account.sign_out().await.map_err(refusal);
     } else {
         account.refresh().await
     };
-    if on_github && answer == Err(AccountError::Ended) {
-        answer = account.sign_in(&github).await;
-    }
     settle(shared, account, answer).await?;
     // One kept on GitHub since before there was an account.
     match crate::github_library_routes::connected() {

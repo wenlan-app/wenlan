@@ -546,6 +546,7 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `POST` | `/api/about-you/change` | main | no | not_applicable | `none` | — | the person's own USER.md facts and changes to it; no Page records |
 | `POST` | `/api/about-you/undo` | main | no | not_applicable | `none` | — | the person's own USER.md facts and changes to it; no Page records |
 | `GET` | `/api/account` | main | no | not_applicable | `none` | — | AccountStatus: person only; how the person signs in, where the library is and their computers' names; never the session, no page text |
+| `POST` | `/api/account` | main | no | not_applicable | `none` | — | AccountStatus: person only; how the person signs in, where the library is and their computers' names; never the session, no page text |
 | `DELETE` | `/api/account` | main | no | not_applicable | `none` | — | AccountStatus: person only; how the person signs in, where the library is and their computers' names; never the session, no page text |
 | `DELETE` | `/api/account/computers/{id}` | main | no | not_applicable | `none` | — | AccountStatus: person only; how the person signs in, where the library is and their computers' names; never the session, no page text |
 | `GET` | `/api/activity` | main | no | not_applicable | `none` | — | no prose fields |
