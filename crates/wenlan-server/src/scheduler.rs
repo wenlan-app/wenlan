@@ -1922,6 +1922,7 @@ pub fn spawn_scheduler(
                         &mut memories_without_vector,
                     ));
                 }
+                crate::rulesync_routes::sidebar_order_tick(&shared, &db).await;
                 if wenlan_core::rulesync_personal::enabled() {
                     crate::rulesync_routes::library_tick(&shared, &db).await;
                     crate::skill_grow::sync_rules_files_quietly(

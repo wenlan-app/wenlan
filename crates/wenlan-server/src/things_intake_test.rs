@@ -2547,7 +2547,8 @@ impl PointWriter for KeepWithPage<'_> {
     }
 }
 
-const ABOUT_NIGHT: &str = r#"{"points": [], "about": [{"fact": "New to code", "line": "L0"}]}"#;
+const ABOUT_NIGHT: &str =
+    r#"{"points": [], "about": [{"fact": "New to code", "kind": "skill", "line": "L0"}]}"#;
 
 /// A night fills the person's page from a personal conversation.
 #[tokio::test]

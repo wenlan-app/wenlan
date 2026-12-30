@@ -1431,6 +1431,7 @@ impl WenlanClient {
             &wenlan_types::requests::DeleteKnowledgeFolderRequest {
                 path: path.to_string(),
                 archive_pages,
+                ask_first: false,
                 yes: None,
             },
             None,

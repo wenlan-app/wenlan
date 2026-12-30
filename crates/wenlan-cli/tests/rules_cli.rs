@@ -2581,6 +2581,10 @@ fn ux_cli_6_setup_in_a_terminal_asks_two_things_and_says_what_you_got() {
         "{text}"
     );
     assert!(
+        asked.contains("Codex: add 3 Wenlan hooks (session start, each prompt, stop)."),
+        "{text}"
+    );
+    assert!(
         asked.contains("Add Wenlan's hooks to Codex? [Y/n]:"),
         "{text}"
     );

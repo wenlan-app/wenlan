@@ -2,7 +2,7 @@
 //! The person's rules from their other computers reach the tools here.
 
 use super::super::super::tests::{fixture_rule_renderer, Fixture, CLAUDE, CODEX};
-use super::super::library::{rules_here, travels, RulesHere};
+use super::super::library::{rules_here, sidebar_order_tick, travels, RulesHere};
 use super::{adopted_fixture, origin_lines};
 use std::collections::BTreeSet;
 use wenlan_core::shared_space::rules::{Part, Texts};
@@ -146,4 +146,72 @@ fn a_tool_with_its_own_version_is_left_out_of_what_travels() {
     let (texts, kept) = rules_here(&f.setup).unwrap().unwrap();
     assert!(!texts.unwrap().contains_key(&part));
     assert_eq!(kept, BTreeSet::from([part]));
+}
+
+#[tokio::test]
+async fn ux_sign_17_the_sidebar_order_stays_here_until_people_can_sign_in() {
+    use wenlan_core::shared_space::{settings_path, sync_space, Scope, SyncTarget};
+    let scratch = tempfile::tempdir().unwrap();
+    if !crate::person_key::person_key_test::in_isolated_child(
+        "rulesync_routes::personal_rules::tests::library::ux_sign_17_the_sidebar_order_stays_here_until_people_can_sign_in",
+        &[("WENLAN_NO_AUTOSTART", "1")],
+        scratch.path(),
+    ) {
+        return;
+    }
+    let root = scratch.path();
+    let state = crate::state::SharedState::default();
+    let db = wenlan_core::db::MemoryDB::new(
+        &root.join("db"),
+        std::sync::Arc::new(wenlan_core::events::NoopEmitter),
+    )
+    .await
+    .unwrap();
+    let work = db.create_space("Work", None, false).await.unwrap();
+    // A library kept in a cloud folder.
+    let drive = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(settings_path().parent().unwrap()).unwrap();
+    let target = SyncTarget {
+        scope: &Scope::Library,
+        folder: drive.path(),
+        member_name: "Alex",
+        settings_path: &settings_path(),
+        knowledge_path: None,
+        member_id: None,
+        host: None,
+        rules_edit_proposals: &[],
+    };
+    sync_space(&db, target).await.unwrap();
+    let order = wenlan_types::sidebar_order::SidebarOrder {
+        shown: Some(vec![format!("space:{}", work.id)]),
+        ..Default::default()
+    };
+    wenlan_core::sidebar_order::save(&db, &order).await.unwrap();
+    let sent = || {
+        let mut folders = vec![drive.path().to_path_buf()];
+        let mut orders = 0;
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(&folder).unwrap().flatten() {
+                match entry.path().is_dir() {
+                    true => folders.push(entry.path()),
+                    false => orders += usize::from(folder.ends_with("order/sidebar")),
+                }
+            }
+        }
+        orders
+    };
+
+    let account = |url: Option<&str>| {
+        match url {
+            Some(url) => std::env::set_var("WENLAN_ACCOUNT_URL", url),
+            None => std::env::remove_var("WENLAN_ACCOUNT_URL"),
+        }
+        wenlan_core::account::Account::open(root).unwrap()
+    };
+    state.write().await.account = Some(account(None));
+    sidebar_order_tick(&state, &db).await;
+    assert_eq!(sent(), 0);
+    state.write().await.account = Some(account(Some("http://127.0.0.1:9")));
+    sidebar_order_tick(&state, &db).await;
+    assert_eq!(sent(), 1);
 }

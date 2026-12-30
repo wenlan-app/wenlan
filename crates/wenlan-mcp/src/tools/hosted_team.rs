@@ -356,7 +356,6 @@ enum MemberOutput {
     WriteConflict {
         page_id: String,
         expected_version: i64,
-        current_version: Option<i64>,
     },
     Rename(MemberRenamePageResponse),
     Archive(MemberRemovalReceipt),
@@ -382,15 +381,11 @@ impl MemberOutput {
             Self::WriteConflict {
                 page_id,
                 expected_version,
-                current_version,
-            } => {
-                let current = current_version
-                    .map(|version| format!(" It is now version {version}."))
-                    .unwrap_or_default();
-                Ok(member_error_owned(format!(
-                    "Page {page_id} changed after version {expected_version}.{current} Read it again and retry."
-                )))
-            }
+            } => Ok(member_error_owned(format!(
+                "Page {page_id} was not saved with version {expected_version}. Read it again: if it \
+                 changed since, make your change in the text it returns; if it did not, tell the \
+                 person it was refused."
+            ))),
             Self::Rename(receipt) => Ok(member_success(render_rename(&receipt))),
             Self::Archive(receipt) => Ok(member_success(render_archive(&receipt))),
             Self::Error(message) => Ok(member_error(message)),
@@ -803,15 +798,9 @@ async fn member_write_page(
             let receipt: MemberWriteReceipt = match client.put_save(&path, &request).await {
                 Ok(receipt) => receipt,
                 Err(WenlanError::Api { status: 409, .. }) => {
-                    let current_version = client
-                        .get::<wenlan_types::member_view::MemberPageRead>(&path)
-                        .await
-                        .ok()
-                        .map(|page| page.page.page.version);
                     return Ok(MemberOutput::WriteConflict {
                         page_id,
                         expected_version,
-                        current_version,
                     });
                 }
                 Err(error) => return Ok(MemberOutput::Error(closed_error(&error, server))),
@@ -920,6 +909,23 @@ async fn member_archive_page(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refused_team_page_write_sends_the_ai_back_to_read() {
+        let refused = MemberOutput::WriteConflict {
+            page_id: "page_1".into(),
+            expected_version: 3,
+        }
+        .into_call_tool_result()
+        .unwrap();
+        let shown = serde_json::to_string(&refused).unwrap();
+        assert_eq!(refused.is_error, Some(true));
+        assert!(
+            shown.contains("make your change in the text it returns"),
+            "{shown}"
+        );
+        assert!(!shown.contains("It is now version"), "{shown}");
+    }
 
     #[test]
     fn only_a_read_only_member_is_told_how_to_get_edit_rights_on_a_403() {

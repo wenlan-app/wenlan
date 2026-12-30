@@ -188,7 +188,7 @@ pub fn library_refuses(root: &Path) -> bool {
 pub fn locked_line(root: &Path) -> String {
     format!(
         "This terminal may not write in Wenlan's library, {}. If Wenlan cannot either, its \
-         files belong to another account{}: make them your account's again, then run \
+         files may belong to another account{}: make them your account's again, then run \
          `wenlan start`.",
         root.display(),
         if cfg!(windows) {

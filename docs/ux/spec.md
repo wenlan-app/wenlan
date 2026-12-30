@@ -714,6 +714,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   change the version again.
   Tests `ux_hand_4_stale_item_conflict_does_not_overwrite_and_unrelated_mutation_applies`
   and `ux_hand_4_replay_is_idempotent_and_digest_mismatch_conflicts`.
+  A refused write to a team page tells the AI tool to read the page again and
+  make its change in that text, so the other tool's lines stay (proposed by the
+  agents, not yet confirmed by Qi-Xuan). Test
+  `a_refused_team_page_write_sends_the_ai_back_to_read`.
 - **UX-HAND-5** `shipped` Starting a Claude Code or Codex session
   automatically brings in each Brief item's one line and id, capped at about
   2,000 tokens. If Wenlan is down, the hook prints nothing and exits
@@ -2296,7 +2300,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   reply gives the Undo. A page changed meanwhile, no answer, or any other answer deletes
   nothing. A name the box would cut, or with hidden letters, is not asked there, and the
   page stays. Deleting a folder with pages in it asks the same way, once, with the
-  number of pages, theirs too; one that got more or fewer pages meanwhile stays. An AI tool without a
+  number of pages, theirs too; the yes covers only the
+  pages that were in it then, and a folder with any other page stays. An AI tool without a
   question box, held to one Space, or on the web cannot delete a page that may be the
   person's: one they wrote, edited or locked, and one an AI tool wrote for them without
   enough sources to tell it from theirs. Any other page it may delete there, when the
@@ -2617,6 +2622,11 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   computer the page reaches. A summary someone wrote separately stays as it is.
   Proposed by the agents, not yet confirmed by Qi-Xuan. Test
   `ux_find_13_a_correction_reaches_the_page_list_without_a_restart`.
+- **UX-FIND-14** `shipped` An AI tool that reads a page gets its text, its
+  version, what is out of date and which source backs which sentence, without
+  Wenlan's own bookkeeping, so a short page stays a short read.
+  Proposed by the agents, not yet confirmed by Qi-Xuan. Test
+  `ux_find_14_a_page_read_keeps_the_text_and_leaves_out_the_bookkeeping`.
 
 ## Activity
 
@@ -6840,8 +6850,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   tool started there or by `wenlan capture`, Wenlan makes a Space named after
   the repository's folder and saves it there. The reply says so in one line
   (the AI tool is asked to pass it on, so the person sees it in the chat),
-  with how many earlier saves came along and the command that takes the Space
-  back. Activity shows the same, with Undo for a week while the Space is there. From then on the terminal and every AI tool started in that folder use
+  with how many earlier saves came along, when any did, and the command that
+  takes the Space back. Activity shows the same, with Undo for a week while the Space is there. From then on the terminal and every AI tool started in that folder use
   that Space without being told, and `wenlan status` shows which Space the
   folder uses.
   A repository counts as yours when it has no `origin`, when one of its latest
@@ -6933,9 +6943,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_cli_6_setup_starts_wenlan_unless_it_was_turned_off`. It works the same
   outside a repository and inside one, where it ties nothing and
   asks for nothing: a project gets its Space at the first save (UX-CLI-5). `--config-only` connects nothing
-  and asks nothing. Codex hooks are summarized by the hooks actually added,
-  or as script updates when already installed; `--details` shows the full
-  JSON. The hook question takes Enter, `y` or `yes` as a yes; a closed input is
+  and asks nothing. Before the hook question, one line names the hooks that will
+  be added, or says their scripts will be updated; `--details` shows the full JSON. The hook question takes Enter, `y` or `yes` as a yes; a closed input is
   a no, and with nobody to ask they are left out and the command that adds them
   is named. The usual setup text uses
   short lines that fit within 80 columns. Test
@@ -7378,6 +7387,14 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   the same name both stay until one of them is changed, and a skill taken out on
   one computer stays on the others and comes back only when it changes there.
   原文：「Yes, but I mean, pages/skills/rules, if they sync the gdrive, how is it different than wenlan's account」（2026-12-27 16:44Z）；「We'll still need to handle the integration of accounts and metadata and logic beyond pages/memories/and all the data」（2026-12-27 16:59Z）
+- **UX-SIGN-16** `shipped` The person's own order of the sidebar (UX-FIND-4)
+  comes along with the library, once people can sign in (UX-SIGN-17): Spaces,
+  folders, what is under More, and the folders inside a folder. The newest move wins, whole, whichever computer
+  synced first; the order inside a folder that only one computer arranged
+  stays too. Only a move counts: renaming or deleting something on one
+  computer never undoes a move made on another. A Space that has not arrived
+  yet takes its place when it does.
+  原文：「I should be able to drag and move around, right? Like my own order, not just A to Z.」（2026-12-27）；「We'll still need to handle the integration of accounts and metadata and logic beyond pages/memories/and all the data」（2026-12-27 16:59Z）
 - **UX-SIGN-15** `shipped` When Wenlan cannot read whether the library syncs, or
   which team this computer is on, Settings says so and keeps trying. It never
   shows that as off or as no team, and offers nothing to start over it.
@@ -7387,8 +7404,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   Sync, with the cloud folder, where Account will be, and the terminal and AI
   tools name no way to sign in. Whoever is signed in on a computer already keeps
   their row and their syncing. A library kept in a cloud folder takes along
-  what it did before, without rules and skills. All of it opens by itself once
-  the service is live.
+  what it did before, without rules, skills or the sidebar's order. All of it
+  opens by itself once the service is live.
   原文：「If things like sign in to cross-device, then that's the bigger release. Later. For now, I think if the sign is ready, then we can publish the next big release. If not, we can have some smaller like fixed improvements on features」（2026-12-29 07:24Z）
 
 ## History
@@ -7480,9 +7497,11 @@ written by AI.
   taken off does not come back from an old chat, and an older chat does not
   replace a newer line. A fact that a newer one replaced comes back only when
   the person said later that it is true again. Health, money and family stay
-  out unless the person asks an AI tool to add them. The next AI tool tells the
+  out unless the person asks an AI tool to add them; what the night's answer
+  marks private, or does not say the kind of, is dropped. The next AI tool tells the
   person once, with undo.
   Tests `ux_you_3_a_night_adds_only_what_the_person_typed_themself`,
+  `ux_you_3_a_private_or_unlabeled_fact_stays_off_the_page`,
   `ux_you_3_a_line_taken_off_is_shown_as_never_again_and_refused` and
   `ux_you_3_what_was_true_before_can_be_true_again`.
 - **UX-YOU-4** `shipped` "About you" is the first row under Pages. It looks and
