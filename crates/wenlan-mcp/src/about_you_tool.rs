@@ -8,7 +8,7 @@ use crate::client::WenlanError;
 use rmcp::{model::CallToolResult, ErrorData as McpError};
 use serde::Deserialize;
 use wenlan_types::about_you::{
-    AboutYou, AboutYouChangeRequest, AboutYouChanged, AboutYouFact, AboutYouUndoRequest,
+    AboutYou, AboutYouChangeRequest, AboutYouChanged, AboutYouFact, AboutYouUndoRequest, NOTE,
 };
 
 #[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
@@ -23,6 +23,9 @@ pub struct AboutYouParams {
     /// The id of a change to take back, or `last`.
     #[serde(default)]
     pub undo: Option<String>,
+    /// The ids of the new changes your answer tells the person about.
+    #[serde(default)]
+    pub told: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -47,6 +50,24 @@ pub struct AboutYouFactParam {
     pub said_again: bool,
 }
 
+/// The page with how to use it, as the start read gives it.
+#[derive(serde::Serialize)]
+struct PageRead {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    note: Option<&'static str>,
+    #[serde(flatten)]
+    page: AboutYou,
+}
+
+impl From<AboutYou> for PageRead {
+    fn from(page: AboutYou) -> Self {
+        Self {
+            note: (!page.lines.is_empty()).then_some(NOTE),
+            page,
+        }
+    }
+}
+
 impl WenlanMcpServer {
     pub async fn about_you_impl(&self, params: AboutYouParams) -> Result<CallToolResult, McpError> {
         if self.transport != TransportMode::Stdio && !self.owner_web_reads_personal_rules() {
@@ -62,6 +83,12 @@ impl WenlanMcpServer {
                 None,
             ));
         }
+        if !params.told.is_empty() {
+            let page = self.client.get::<AboutYou>(&told_path(&params.told)).await;
+            if page.is_err() || (!changing && params.undo.is_none()) {
+                return answer(page.map(PageRead::from));
+            }
+        }
         if let Some(id) = params.undo {
             let request = AboutYouUndoRequest {
                 id: (id != "last").then_some(id),
@@ -73,7 +100,8 @@ impl WenlanMcpServer {
             );
         }
         if !changing {
-            return answer(self.client.get::<AboutYou>("/api/about-you").await);
+            let page = self.client.get::<AboutYou>("/api/about-you").await;
+            return answer(page.map(PageRead::from));
         }
         // An app on the web never sends the person's exact words (UX-CLOUD-8).
         let without_words = self.tool_profile == ToolProfile::WebWrite;
@@ -121,6 +149,16 @@ impl WenlanMcpServer {
         }
         Ok(reply)
     }
+}
+
+/// What is not an id is left out, so it cannot change the address.
+fn told_path(ids: &[String]) -> String {
+    let ids: Vec<&str> = ids
+        .iter()
+        .map(String::as_str)
+        .filter(|id| id.chars().all(|c| c.is_ascii_alphanumeric()))
+        .collect();
+    format!("/api/about-you?told={}", ids.join(","))
 }
 
 fn answer<T: serde::Serialize>(result: Result<T, WenlanError>) -> Result<CallToolResult, McpError> {
