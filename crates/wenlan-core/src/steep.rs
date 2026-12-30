@@ -598,7 +598,14 @@ async fn cut_from_sources(
     // Not every change of a source is recorded (an imported chat that grows),
     // so its text is compared with the one the line was written from, too.
     let may_have_changed = |cite: &wenlan_types::authorship::SentenceCitation| {
-        cite.stale || cite.cited_version.is_none() || changed.contains(&cite.locator)
+        // A check that does not back the line keeps the text it read as the one
+        // the line rests on, so nothing looks changed after it.
+        let read = page
+            .citations
+            .iter()
+            .any(|record| record.occurrence == cite.occurrence && record.checked_by.is_some());
+        let not_backed = cite.status == "unverified" || (read && cite.status != "verified");
+        not_backed || cite.stale || cite.cited_version.is_none() || changed.contains(&cite.locator)
     };
     let ids: Vec<String> = sources.iter().map(|(id, _)| id.clone()).collect();
     let kinds = db.resolve_source_kinds(&ids).await?;

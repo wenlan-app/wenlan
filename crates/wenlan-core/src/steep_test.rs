@@ -2114,6 +2114,22 @@ async fn ux_ask_8_a_short_line_counts_as_gone_only_once_its_note_changed() {
             cut.iter().any(|text| text == line),
             "case {at}, {line}: {cut:?}"
         );
+        // A check that read the grown chat and could not settle the line.
+        if chat {
+            let mut read = page(&db, "page_t").await;
+            for cite in &mut read.citations {
+                let (version, text) = db.cited_source_state(id).await.unwrap().unwrap();
+                cite.cited_version = Some(version);
+                cite.cited_digest = Some(crate::db::sentence_history::cited_text_digest(&text));
+                cite.checked_by = Some("unsettled".into());
+            }
+            let json = serde_json::to_string(&read.citations).unwrap();
+            db.set_page_citations("page_t", Some(&json)).await.unwrap();
+            let read = page(&db, "page_t").await;
+            assert!(read.citations.iter().all(|cite| cite.checked_by.is_some()));
+            let cut = said_no_more(&db, &read).await.unwrap();
+            assert!(cut.iter().any(|text| text == line), "{cut:?}");
+        }
     }
 }
 
