@@ -17,7 +17,7 @@ afterwards. Wenlan refuses these commands from an AI tool.
 |---|---|
 | See the team here, or the teams this computer joined | You run `"$W" team status` |
 | Start a team on this computer | They run `wenlan team start "<team name>"` (add `--as "<their name>"` when the command asks for it) |
-| Help a person share a page with the team | Tell the person to use the app's **Share → With <team>** flow, or, in their own terminal, run `"$W" team create-space "<name>"` and then `"$W" team publish page "<ID>" --space-id "<SPACE ID>"`. The terminal publish shows a review and requires the person to type `yes`; do not run it on their behalf. |
+| Help a person share a page with the team | Tell the person to use the app's **Share → With <team>** flow, or, in their own terminal, run `wenlan team create-space "<name>"` and then `wenlan team publish page "<ID>" --space-id "<SPACE ID>"`. The terminal publish shows a review and requires the person to type `yes`; do not run it on their behalf. |
 | Invite someone | They run `wenlan team invite "<name>"` (add `--access "<Space>"` or `--access "<Space>:read"` only when the user named a Space for them) |
 | A new link for someone who lost theirs | They run `wenlan team new-key "<name>"` |
 | Join a team with an invite link | Only the person can join. Tell them to open the link, or to run `wenlan team join "<link>"` in their own terminal. |
