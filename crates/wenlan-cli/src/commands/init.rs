@@ -141,8 +141,17 @@ fn names_wenlan(tool: Tool, settings: &str) -> bool {
     if matches!(tool.client, McpClient::Codex) {
         return settings.lines().any(|line| {
             let line = line.split('#').next().unwrap_or("");
-            let table = line.replace([' ', '\t', '"', '\''], "");
-            table == "[mcp_servers.wenlan]" || table.starts_with("[mcp_servers.wenlan.")
+            let line = line.replace([' ', '\t', '"', '\''], "");
+            let key = line.trim_start_matches('[');
+            // A table, or the same entry written on one line.
+            [
+                "mcp_servers.wenlan]",
+                "mcp_servers.wenlan.",
+                "mcp_servers.wenlan=",
+                "wenlan={",
+            ]
+            .iter()
+            .any(|entry| key.starts_with(entry))
         });
     }
     match serde_json::from_str::<serde_json::Value>(settings) {
@@ -861,6 +870,14 @@ mod tests {
         }
         assert!(names_wenlan(CODEX, "[mcp_servers.wenlan]\n"));
         assert!(names_wenlan(CODEX, "[ mcp_servers.\"wenlan\" ] # mine\n"));
+        assert!(names_wenlan(
+            CODEX,
+            "mcp_servers.wenlan = { command = \"x\" }\n"
+        ));
+        assert!(names_wenlan(
+            CODEX,
+            "[mcp_servers]\nwenlan = { command = \"x\" }\n"
+        ));
         assert!(!names_wenlan(
             CODEX,
             "# [mcp_servers.wenlan]\n[mcp_servers.wenlan-backup]\ncommand = \"wenlan\"\n"
