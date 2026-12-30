@@ -237,3 +237,69 @@ async fn a_forgotten_memory_leaves_the_memory_list_and_restore_lists_it_again() 
         .unwrap());
     assert!(listed(&db, None).await);
 }
+
+/// A save without a type, which background AI still has to classify.
+async fn unclassified_memory(db: &MemoryDB) {
+    db.upsert_documents(vec![memory_doc()]).await.unwrap();
+    db.upsert_enrichment_origin(
+        SOURCE_ID,
+        crate::db::EnrichmentOrigin {
+            memory_type_explicit: false,
+            structured_fields_explicit: false,
+            space_rejected: true,
+        },
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn ux_who_7_background_ai_leaves_a_forgotten_memory_forgotten() {
+    let (db, _tmp) = test_db().await;
+    unclassified_memory(&db).await;
+    assert!(db.get_classification_candidate(3).await.unwrap().is_some());
+
+    db.forget_memory(SOURCE_ID, "person", "test").await.unwrap();
+    assert!(db.get_classification_candidate(3).await.unwrap().is_none());
+
+    // Restored, it is classified again.
+    db.restore_forgotten_memory(SOURCE_ID, "person")
+        .await
+        .unwrap();
+    assert!(db.get_classification_candidate(3).await.unwrap().is_some());
+}
+
+#[tokio::test]
+async fn ux_who_7_an_answer_that_arrives_after_the_forget_changes_nothing() {
+    let (db, _tmp) = test_db().await;
+    unclassified_memory(&db).await;
+    let mut input = db.get_classification_candidate(3).await.unwrap().unwrap();
+    db.forget_memory(SOURCE_ID, "person", "test").await.unwrap();
+    // One asked before the forget, and one that knows the row's new version.
+    for version in [input.version, input.version + 1] {
+        input.version = version;
+        let committed = crate::ingest::apply_classification_output(
+            &db,
+            &input,
+            Ok(
+                r#"{"memory_type":"fact","domain":null,"quality":"high","importance":5,"tags":[]}"#
+                    .into(),
+            ),
+        )
+        .await
+        .unwrap();
+        assert!(!committed);
+        assert!(modes(&db)
+            .await
+            .iter()
+            .all(|mode| mode.as_deref() == Some("evicted")));
+        assert!(!found_by_search(&db).await);
+    }
+    // The pass that runs right after a save has no version to compare.
+    db.apply_enrichment(
+        SOURCE_ID, "fact", None, None, "hide", None, None, None, None, None,
+    )
+    .await
+    .unwrap();
+    assert!(!found_by_search(&db).await);
+}

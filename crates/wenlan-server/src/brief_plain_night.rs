@@ -19,7 +19,7 @@ const SPACES_PER_LOOK: usize = 3;
 /// How far back newer notes are looked at.
 const EVIDENCE_WINDOW_SECS: i64 = 60 * 24 * 60 * 60;
 /// Who closes an item, in the Brief's history.
-pub const CALLER: &str = "wenlan-night";
+pub use wenlan_core::brief_plain::NIGHT_CALLER as CALLER;
 
 /// The plain lines kept for a Space, if any.
 pub async fn load(db: &MemoryDB, space_id: &str) -> Option<BriefPlain> {

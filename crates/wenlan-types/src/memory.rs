@@ -487,6 +487,10 @@ pub struct Space {
     pub entity_count: u64,
     pub created_at: f64,
     pub updated_at: f64,
+    /// When an AI tool last wrote down where work here stands, in Unix
+    /// seconds. Absent when none did, or where private counts are left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worked_at: Option<i64>,
 }
 
 /// A rejected memory entry for quality gate diagnostics.

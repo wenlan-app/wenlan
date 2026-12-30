@@ -575,6 +575,48 @@ async fn one_save_of_this_text(text: &str) -> tokio::sync::MutexGuard<'static, (
     SAVES[hasher.finish() as usize % SAVES.len()].lock().await
 }
 
+/// One line of a memory's text, at most 200 characters.
+fn shortened(text: &str) -> String {
+    let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut short: String = words.chars().take(200).collect();
+    if short.len() < words.len() {
+        short.push('…');
+    }
+    short
+}
+
+/// What to say when the memory being replaced is a correction made outside this
+/// AI tool: the person may not know of it. It names no tool, since the person or
+/// Wenlan may have changed the words since. Nothing when it was thrown away, or
+/// is a preference or lesson, which waits for the person's yes.
+async fn others_correction(
+    db: &wenlan_core::db::MemoryDB,
+    target: &str,
+    scope: &wenlan_core::read_scope::ReadScope,
+    agent: &str,
+) -> Option<String> {
+    let old = db
+        .get_memory_detail_scoped(target, scope)
+        .await
+        .ok()
+        .flatten()?;
+    let waits_for_a_yes = old.memory_type.as_deref().is_some_and(|kind| {
+        wenlan_core::conversation_intake::WorkingKind::from_memory_type(kind).is_some()
+    });
+    if old.supersedes.is_none() || old.supersede_mode == "evicted" || waits_for_a_yes {
+        return None;
+    }
+    let by = wenlan_types::saved_from::ai_tool_name(old.source_agent.as_deref()?)?;
+    let me = wenlan_types::saved_from::ai_tool_name(agent)?;
+    (by != me).then(|| {
+        format!(
+            "This took the place of a correction made outside this AI tool: \"{}\". Tell the \
+             person in one short line what it said, so they notice if that one was right.",
+            shortened(&old.content)
+        )
+    })
+}
+
 async fn handle_store_memory_inner(
     State(state): State<Arc<RwLock<ServerState>>>,
     headers: HeaderMap,
@@ -892,6 +934,12 @@ async fn handle_store_memory_inner(
             }),
         None => Vec::new(),
     };
+    let others_correction = match req.supersedes.as_deref() {
+        Some(target) if replaced_already.is_empty() => {
+            others_correction(&db, target, &caller_scope, &resolved_agent).await
+        }
+        _ => None,
+    };
     let mut pending_revision = req.supersedes.is_some() && trust_level != "full";
     // What the person confirmed is theirs: an AI tool's (or a night's) newer
     // version of a confirmed preference, tool problem or lesson waits for
@@ -955,6 +1003,7 @@ async fn handle_store_memory_inner(
         if replaced_preference {
             crate::skill_grow::rules_may_have_changed(&state).await;
         }
+        warnings.extend(others_correction);
         let space = db
             .get_memory_space(saved)
             .await
@@ -1340,19 +1389,13 @@ async fn handle_store_memory_inner(
 
     warnings.extend(wenlan_core::privacy::cut_out_notice(&doc_content_for_log));
 
+    warnings.extend(others_correction.filter(|_| !pending_revision));
+
     // Two AI tools read one fact and each corrected it: both answers stand.
     // Only this one may be forgotten: the other one's own replaced fact would
     // come back if that were.
     for newer in &replaced_already {
-        let words = newer
-            .content
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
-        let mut short: String = words.chars().take(200).collect();
-        if short.len() < words.len() {
-            short.push('…');
-        }
+        let short = shortened(&newer.content);
         let newer = &newer.source_id;
         let advice = if pending_revision {
             "Tell the person, whose answer this one waits for.".to_string()
@@ -5863,12 +5906,12 @@ mod gated_store_tests {
     async fn the_second_correction_of_one_fact_hears_of_the_first() {
         let (state, _tmp) = build_state_with_db().await;
         let app = crate::router::build_router(state.clone());
-        let send = |content: &str, supersedes: Option<&str>| {
+        let send = |agent: &'static str, content: &str, supersedes: Option<&str>| {
             let request = Request::builder()
                 .method("POST")
                 .uri("/api/memory/store")
                 .header("content-type", "application/json")
-                .header("x-agent-name", "codex")
+                .header("x-agent-name", agent)
                 .body(Body::from(
                     serde_json::json!({
                         "content": content, "memory_type": "fact", "supersedes": supersedes,
@@ -5883,16 +5926,26 @@ mod gated_store_tests {
                     .await
                     .unwrap();
                 serde_json::from_slice::<wenlan_types::responses::StoreMemoryResponse>(&bytes)
-                    .unwrap()
+                    .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&bytes)))
             }
         };
-        let old = send("The rehearsal room costs 40 euro a week", None).await;
-        let first = send("The room rent went up to 45 euro", Some(&old.source_id)).await;
+        let old = send("codex", "The rehearsal room costs 40 euro a week", None).await;
+        let first = send(
+            "codex",
+            "The room rent went up to 45 euro",
+            Some(&old.source_id),
+        )
+        .await;
         let told = |saved: &wenlan_types::responses::StoreMemoryResponse| {
             saved.warnings.join("\n").contains("already been replaced")
         };
         assert!(!told(&first), "{:?}", first.warnings);
-        let second = send("Femke pays 42 euro for the hall", Some(&old.source_id)).await;
+        let second = send(
+            "codex",
+            "Femke pays 42 euro for the hall",
+            Some(&old.source_id),
+        )
+        .await;
         assert!(told(&second), "{:?}", second.warnings);
         let warnings = second.warnings.join("\n");
         assert!(
@@ -5903,8 +5956,71 @@ mod gated_store_tests {
             "{warnings}"
         );
         // Correcting the newest one is the ordinary case.
-        let next = send("From May the hall is free", Some(&second.source_id)).await;
+        let next = send(
+            "codex",
+            "From May the hall is free",
+            Some(&second.source_id),
+        )
+        .await;
         assert!(!told(&next), "{:?}", next.warnings);
+        // One's own correction is no news, another AI tool's is.
+        let took = |saved: &wenlan_types::responses::StoreMemoryResponse| {
+            saved
+                .warnings
+                .join("\n")
+                .contains("a correction made outside this AI tool: \"From May the hall is free\"")
+        };
+        assert!(!took(&next), "{:?}", next.warnings);
+        let other = send(
+            "claude-code",
+            "The choir pays 5 euro for the hall",
+            Some(&next.source_id),
+        )
+        .await;
+        assert!(took(&other), "{:?}", other.warnings);
+        // Saved first and linked with a second call, as a save's reply asks.
+        let words = "The choir pays 8 euro for the hall since autumn";
+        send("codex", words, None).await;
+        let linked = send("codex", words, Some(&other.source_id)).await;
+        let said = linked.warnings.join("\n");
+        assert!(
+            said.contains("a correction made outside this AI tool"),
+            "{said}"
+        );
+        // Not repeated once it was thrown away.
+        let db = state.read().await.db.clone().unwrap();
+        let gone = send(
+            "codex",
+            "The choir pays 9 euro for the hall in winter",
+            Some(&linked.source_id),
+        )
+        .await;
+        db.forget_memory(&gone.source_id, "person", "test")
+            .await
+            .unwrap();
+        let scope = wenlan_core::read_scope::ReadScope::Global;
+        let told =
+            crate::memory_routes::others_correction(&db, &gone.source_id, &scope, "claude-code")
+                .await;
+        assert_eq!(told, None);
+        // A fact nobody had corrected is an ordinary change.
+        let plain = send(
+            "codex",
+            "The tenors rehearse in the small hall on Tuesday evening",
+            None,
+        )
+        .await;
+        let moved = send(
+            "claude-code",
+            "The tenors rehearse in the small hall on Friday evening",
+            Some(&plain.source_id),
+        )
+        .await;
+        assert!(
+            !moved.warnings.join("\n").contains("took the place"),
+            "{:?}",
+            moved.warnings
+        );
     }
 
     /// Every Space counts as shared here: the sharing settings can't be read.

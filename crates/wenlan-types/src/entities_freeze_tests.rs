@@ -723,6 +723,7 @@ fn memory_item_entity_id_and_space_entity_count_freeze() {
         entity_count: 3,
         created_at: 1_700_000_000.0,
         updated_at: 1_700_000_100.0,
+        worked_at: None,
     };
     let space_json = json!({
         "id": "space_1",
