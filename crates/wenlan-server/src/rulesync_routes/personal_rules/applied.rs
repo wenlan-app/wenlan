@@ -1042,6 +1042,18 @@ impl AiPlanOutcome {
     }
 }
 
+fn layer_text(master: &PersonalMaster, layer: &PersonalRuleLayer) -> String {
+    match layer {
+        PersonalRuleLayer::Shared => master.shared.clone(),
+        PersonalRuleLayer::Tool { tool } => master.overlays.get(tool).cloned().unwrap_or_default(),
+        PersonalRuleLayer::ReadWhenNeeded { name } => master
+            .read_when_needed
+            .get(name)
+            .map(ReadWhenNeeded::document)
+            .unwrap_or_default(),
+    }
+}
+
 /// A hash of the texts a plan would leave, so a change the person undid is
 /// not applied again.
 pub(super) fn ai_change_hash(plan: &PersonalRulePlan) -> String {
@@ -1483,6 +1495,48 @@ impl Setup {
         })
     }
 
+    /// Take back the change a yes in the AI tool's question box made, while
+    /// the rules still read as it left them.
+    pub(super) fn undo_answered_blocking(
+        &self,
+        id: &str,
+        generated: &crate::skill_grow::ToolFileLines,
+        render: &impl Fn(&str, &str) -> Result<SkillFiles>,
+    ) -> Result<()> {
+        let manifest = self.load_if_present()?.unwrap_or_else(empty_manifest);
+        let made = read_version(self, &manifest, id)?;
+        ensure!(
+            made.summary.answered_via == Some(AnsweredVia::AiTool),
+            "Only a change answered in the AI tool is undone from its card."
+        );
+        let master = materialize_confirmed_tool_overrides(&manifest, &self.home);
+        ensure!(
+            restore_edits(&manifest, &made)?
+                .iter()
+                .all(|edit| !edit.remove && layer_text(&master, &edit.layer) == edit.text),
+            "These rules changed again after this, so Undo would also lose those changes."
+        );
+        let previous = manifest
+            .personal_rule_history
+            .iter()
+            .position(|known| known == id)
+            .and_then(|at| manifest.personal_rule_history.get(at.checked_sub(1)?))
+            .context("There is no earlier version of the rules to put back.")?;
+        let version = read_version(self, &manifest, previous)?;
+        let edits = restore_edits(&manifest, &version)?;
+        let plan = build_plan_with_render(
+            self,
+            edits,
+            generated,
+            None,
+            Some(version),
+            AlsoQuery { with_also: true },
+            render,
+        )?;
+        self.apply_plan_answered(&plan.id, None, generated, None, Answer::default(), render)?;
+        Ok(())
+    }
+
     /// Undo an AI tool's change: put back each layer it rewrote, while that
     /// layer still reads as the change left it. A layer the person or another
     /// change rewrote since is not touched, and then nothing is put back.
@@ -1504,20 +1558,9 @@ impl Setup {
             "That change was already undone."
         );
         let master = materialize_confirmed_tool_overrides(&manifest, &self.home);
-        let now_text = |layer: &PersonalRuleLayer| match layer {
-            PersonalRuleLayer::Shared => master.shared.clone(),
-            PersonalRuleLayer::Tool { tool } => {
-                master.overlays.get(tool).cloned().unwrap_or_default()
-            }
-            PersonalRuleLayer::ReadWhenNeeded { name } => master
-                .read_when_needed
-                .get(name)
-                .map(ReadWhenNeeded::document)
-                .unwrap_or_default(),
-        };
         let mut edits = Vec::new();
         for item in layers {
-            let now = now_text(&item.layer);
+            let now = layer_text(&master, &item.layer);
             if now == item.after {
                 edits.push(PersonalRuleEdit {
                     layer: item.layer.clone(),

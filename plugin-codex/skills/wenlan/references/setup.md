@@ -96,7 +96,7 @@ command -v wenlan >/dev/null 2>&1 && echo present || echo absent
 If absent, install and configure local memory:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/wenlan-app/wenlan/v0.24.7/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/wenlan-app/wenlan/v0.24.8/install.sh | bash
 export PATH="$HOME/.wenlan/bin:$PATH"
 wenlan setup --basic
 wenlan background on
@@ -118,7 +118,7 @@ model and Steep choice.
 
 Once the daemon answers, run `wenlan setup --finish`: it also turns tool
 sync on and brings the person's AI-tool setup in, then prints a short report.
-Show the person that report, including its `To undo` line. There is no
+Show the person that report, including its `Undo` line. There is no
 separate adopt step.
 
 ### 4. Re-probe health and version

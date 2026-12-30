@@ -152,6 +152,10 @@ pub struct Store {
     _writer: MutexGuard<'static, ()>,
 }
 
+fn no_words(fact: &AboutYouFact) -> bool {
+    fact.said.trim().is_empty()
+}
+
 impl Store {
     /// The page of this daemon's own library.
     pub fn open() -> Result<Self, WenlanError> {
@@ -324,11 +328,29 @@ impl Store {
         remove: &[String],
         by: &str,
     ) -> Result<AboutYouChanged, WenlanError> {
+        if add.iter().any(no_words) {
+            return Err(invalid(refusal::NO_WORDS));
+        }
+        self.change_without_words(add, remove, by)
+    }
+
+    /// The same from an app on the web, which never sends the person's exact
+    /// words.
+    pub fn change_without_words(
+        &mut self,
+        add: &[AboutYouFact],
+        remove: &[String],
+        by: &str,
+    ) -> Result<AboutYouChanged, WenlanError> {
         if add.is_empty() && remove.is_empty() {
             return Err(invalid(refusal::NOTHING_GIVEN));
         }
         let (text, until) = self.edited(add, remove)?;
-        let said = add.iter().map(|fact| fact.said.trim().to_owned()).collect();
+        let said = add
+            .iter()
+            .filter(|fact| !no_words(fact))
+            .map(|fact| fact.said.trim().to_owned())
+            .collect();
         for (line, day) in until {
             match day {
                 Some(day) => self.record.until.insert(line, day),
@@ -352,6 +374,9 @@ impl Store {
 
     /// Whether the page would take this fact as it stands now.
     pub fn accepts(&self, fact: &AboutYouFact) -> Result<(), WenlanError> {
+        if no_words(fact) {
+            return Err(invalid(refusal::NO_WORDS));
+        }
         self.edited(std::slice::from_ref(fact), &[]).map(|_| ())
     }
 
@@ -369,9 +394,6 @@ impl Store {
         }
         for fact in add {
             let line = checked_fact(&fact.fact)?;
-            if fact.said.trim().is_empty() {
-                return Err(invalid(refusal::NO_WORDS));
-            }
             let last_day = fact.until.as_deref().map(last_day).transpose()?;
             if off.contains(&key(&line)) && !fact.said_again {
                 return Err(invalid(refusal::TAKEN_OFF));

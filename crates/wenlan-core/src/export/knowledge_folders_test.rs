@@ -20,7 +20,13 @@ fn physical_nested_folders_are_idempotent_and_exclude_controls() {
         create_knowledge_folder(dir.path(), "Research", "Rust").unwrap(),
         "Research/Rust"
     );
-    create_knowledge_folder(dir.path(), "Research", "Rust").unwrap();
+    let again = |name| {
+        add_knowledge_folder(dir.path(), "Research", name)
+            .unwrap()
+            .1
+    };
+    assert!(again("Rust"));
+    assert!(!again("Go"));
     std::fs::create_dir(dir.path().join("archive")).unwrap();
     std::fs::create_dir(dir.path().join("_sources")).unwrap();
     assert_eq!(
@@ -29,7 +35,7 @@ fn physical_nested_folders_are_idempotent_and_exclude_controls() {
             .iter()
             .map(|entry| entry.path.as_str())
             .collect::<Vec<_>>(),
-        ["Research", "Research/Rust"]
+        ["Research", "Research/Go", "Research/Rust"]
     );
     assert!(create_knowledge_folder(dir.path(), "", "research").is_err());
 }
