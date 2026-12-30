@@ -25,8 +25,8 @@ impl Waits {
     pub fn why(self) -> &'static str {
         match self {
             Self::SourceGone => {
-                "A source of this page was removed or is on hold, and nothing took its place. \
-                 Wenlan leaves the page as it is, marked."
+                "A source of this page, or a part of one, was removed or is on hold, and nothing \
+                 took its place. Wenlan leaves the page as it is, marked."
             }
             Self::LinesGone => {
                 "Something this page says is gone from its source, and nothing there took its \

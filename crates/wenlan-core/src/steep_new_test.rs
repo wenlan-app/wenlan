@@ -308,18 +308,18 @@ async fn the_same_page_sent_again_is_saved_once() {
 async fn a_new_note_refuses_citations_that_would_be_historical_on_arrival() {
     let (db, _dir) = test_db().await;
     capture(&db, "mixed_a", BREAD_1).await;
-    row(
-        &db, "mixed_b", "mixed_b", 0, "Bread", BREAD_2, "folder", "other",
-    )
-    .await;
+    capture(&db, "mixed_b", BREAD_2).await;
     let ids = ["mixed_a".into(), "mixed_b".into()];
     let held = claim_new(&db, &ReadScope::Global, &ids, None)
         .await
         .unwrap();
+    db.update_memory_space("mixed_b", "other").await.unwrap();
     let result = commit_new(&db, &held.token, "Bread", BODY, "test", None).await;
     let err = result.unwrap_err();
     assert!(err.to_string().contains("source_read_refused"), "{err:?}");
     assert!(db.list_pages("active", 10, 0).await.unwrap().is_empty());
+    // The hold is gone: each can be claimed again.
+    db.update_memory_space("mixed_b", "test").await.unwrap();
     let again = claim_new(&db, &ReadScope::Global, &ids, None)
         .await
         .unwrap();
@@ -593,6 +593,28 @@ async fn a_space_locked_claim_cannot_take_material_from_another_space() {
     )
     .await
     .is_err());
+}
+
+/// A page can't rest on notes of two Spaces: its save was refused, every night.
+#[tokio::test]
+async fn a_claim_leaves_what_is_in_another_space_on_the_list() {
+    let (db, _dir) = test_db().await;
+    let text = BREAD_1.repeat(20);
+    row(&db, "far", "far", 0, "Far", &text, "", "other").await;
+    capture(&db, "near_a", BREAD_1).await;
+    capture(&db, "near_b", BREAD_2).await;
+    let items = ["far".into(), "near_a".into(), "near_b".into()];
+    let claim = claim_new(&db, &ReadScope::Global, &items, None)
+        .await
+        .unwrap();
+    assert_eq!(claim.sources.len(), 2);
+    assert_eq!(claim.skipped, ["far"]);
+    release_new(&claim.token).unwrap();
+    let left = claim_new(&db, &ReadScope::Global, &["far".into()], None)
+        .await
+        .unwrap();
+    assert_eq!(left.sources.len(), 1);
+    release_new(&left.token).unwrap();
 }
 
 #[tokio::test]

@@ -777,6 +777,24 @@ async fn claim_items(
         ));
     }
 
+    // A page reads only what its own Space can, so one claim holds items of one
+    // Space: the one most of them are in. The others stay on the list.
+    let in_space = |space: &Option<String>| taken.iter().filter(|m| &m.item.space == space).count();
+    let mut most = &taken[0].item.space;
+    for item in &taken {
+        if in_space(&item.item.space) > in_space(most) {
+            most = &item.item.space;
+        }
+    }
+    let most = most.clone();
+    taken.retain(|m| {
+        let stays = m.item.space == most;
+        if !stays {
+            skipped.push(m.item.item_id.clone());
+        }
+        stays
+    });
+
     let source_ids: Vec<String> = taken
         .iter()
         .flat_map(|m| m.source_ids.iter().cloned())
@@ -841,17 +859,7 @@ async fn claim_items(
     let too_little = distinct.len() < MIN_SOURCES && distinct_chars < MIN_SINGLE_SOURCE_CHARS;
 
     let snapshots = scoped_source_snapshots(db, &sources, scope).await?;
-    // The note goes to the items' Space when they share one, else unfiled.
-    let mut spaces = taken
-        .iter()
-        .filter(|m| claimed_items.contains(&m.item.item_id))
-        .map(|m| m.item.space.clone());
-    let first = spaces.next().flatten();
-    let space = if spaces.all(|s| s == first) {
-        first
-    } else {
-        None
-    };
+    let space = most;
     // Too little for a page of its own can still belong on one that exists.
     let joins = match topic.as_deref() {
         Some(title) if too_little && attended => {
