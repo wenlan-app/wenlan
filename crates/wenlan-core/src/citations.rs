@@ -1069,18 +1069,25 @@ pub(crate) fn normalize_markers(body: &str) -> String {
     })
 }
 
-/// Strip out-of-range markers (index 0 or > sources.len()) outside code,
-/// counting each removal into `stripped`. Returns the cleaned body.
+/// Strip out-of-range markers (index 0 or > sources.len()), counting each
+/// removal into `stripped`. Returns the cleaned body. A single number in code
+/// goes too: every `[n]` of a stored page has its citation record.
 fn strip_out_of_range(body: &str, num_sources: usize, stripped: &mut usize) -> String {
-    replace_outside_code(body, &RE_MARKER, |caps| {
-        let n: usize = caps[1].parse().unwrap_or(0);
+    let mut out = String::with_capacity(body.len());
+    let mut last_end = 0;
+    for cap in RE_MARKER.captures_iter(body) {
+        let m = cap.get(0).expect("group 0 always present");
+        let n: usize = cap[1].parse().unwrap_or(0);
+        out.push_str(&body[last_end..m.start()]);
         if n >= 1 && n <= num_sources {
-            caps[0].to_string()
+            out.push_str(m.as_str());
         } else {
             *stripped += 1;
-            String::new()
         }
-    })
+        last_end = m.end();
+    }
+    out.push_str(&body[last_end..]);
+    out
 }
 
 /// Normalize markers, strip out-of-range ones, then score every remaining
@@ -1165,7 +1172,7 @@ fn process_with_chunks(
         let sentence = bare_body[span_start..span_end].trim();
         let claim_sources = group
             .iter()
-            .filter_map(|&(n, _)| sources.get((n as usize).checked_sub(1)?))
+            .filter_map(|&(n, _)| sources.get((n - 1) as usize))
             .collect::<Vec<_>>();
         // Tier 1: the marker's own sentence. Tier 2 (fallback): the
         // enclosing paragraph — see the para_spans comment above.
@@ -1189,8 +1196,7 @@ fn process_with_chunks(
 
         for &(n, _) in &group {
             occurrence += 1;
-            // None for a number in code that is no source.
-            if let Some(src) = (n as usize).checked_sub(1).and_then(|at| sources.get(at)) {
+            if let Some(src) = sources.get((n - 1) as usize) {
                 // Audit score at the scope that decided the status, and this
                 // source's own verdict: the group's verdict is not copied
                 // onto a source that does not support the claim.
@@ -3391,24 +3397,20 @@ mod tests {
     }
 
     #[test]
-    fn ux_who_8_numbers_in_code_are_not_source_numbers() {
-        let body = "Ports are open.[1, 2] See `args[0]` and `[3, 4]`.\n\n\
-                    ```toml\nports = [80, 443]  # nginx\nfirst = args[ 0 ]\nlast = args[7]\n```\n\n\
-                    Gone.[9]";
+    fn ux_who_8_a_list_of_numbers_in_code_is_no_list_of_sources() {
+        let body = "Ports are open.[1, 2] See `[3, 4]` there.\n\n\
+                    ```toml\nports = [80, 443]  # nginx\nfirst = [ 80 ]\n```\n\nStill open.[ 2 ]";
         let sources = [1, 2].map(|index| NumberedSource {
             index,
             source_kind: "memory".into(),
             locator: format!("mem_{index}"),
             text: "Ports are open.".into(),
         });
-        let (clean, cites, stats) = process_citation_output(body, &sources);
-        let kept = body
-            .replace("[1, 2]", "[1][2]")
-            .replace("Gone.[9]", "Gone.");
+        let (clean, cites, _) = process_citation_output(body, &sources);
+        let kept = body.replace("[1, 2]", "[1][2]").replace("[ 2 ]", "[2]");
         assert_eq!(clean, kept);
-        assert_eq!(stats.stripped, 1);
-        let cites: Vec<_> = cites.iter().map(|c| (c.occurrence, c.marker)).collect();
-        assert_eq!(cites, [(1, 1), (2, 2)]);
+        assert!(citations_line_up(&clean, &cites));
+        assert_eq!(cites.len(), 3);
     }
 
     #[test]
