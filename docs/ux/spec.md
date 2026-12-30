@@ -1373,7 +1373,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   原文：「可以。3.」（2026-11-06 15:47 PT，回覆：文澜寫出一句「我們決定一次發 0.21」，你點一下，就能看到原對話裡哪幾句這樣說過）；「都可以」（2026-11-09 12:46 PT，回覆：AI 在聊天中途存筆記時，也把那段對話原文存下來，點那句話就看得到）
 - **UX-WHO-7** `shipped` An AI tool's delete never destroys: a page is
   archived with its history and a memory is forgotten; both can be restored,
-  and only the person can delete for good. Every removal is listed in Activity
+  and only the person can delete for good. Wenlan's own background work never
+  brings a forgotten one back. Every removal is listed in Activity
   with who did it. A diagram or file an AI tool kept by itself in a session is
   the AI's own work, so an AI may archive it unless you edited it; what you
   imported stays yours.
