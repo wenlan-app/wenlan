@@ -796,6 +796,15 @@ fn ux_cli_5_a_daily_codex_run_may_save_its_wiki_pages() {
 }
 
 #[test]
+fn a_repositorys_codex_settings_that_cannot_be_read_are_not_taken_for_none() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(codex_project_config(dir.path()).as_deref(), Some(""));
+    // A folder in the file's place cannot be read as text.
+    std::fs::create_dir_all(dir.path().join(".codex/config.toml")).unwrap();
+    assert_eq!(codex_project_config(dir.path()), None);
+}
+
+#[test]
 fn only_tools_that_read_agent_skills_need_wenlans_skill_folder() {
     let home = Path::new("/home/someone");
     assert!(wenlan_skill_paths(RepoWikiAgent::Claude, home).is_empty());

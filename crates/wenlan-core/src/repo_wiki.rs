@@ -3250,9 +3250,14 @@ fn codex_config() -> String {
         .unwrap_or_default()
 }
 
-/// The repository's own Codex settings, which `-c` would win over.
-fn codex_project_config(repo_root: &Path) -> String {
-    std::fs::read_to_string(repo_root.join(".codex/config.toml")).unwrap_or_default()
+/// The repository's own Codex settings, which `-c` would win over. `None` when
+/// the file is there and cannot be read: what it says is then unknown.
+fn codex_project_config(repo_root: &Path) -> Option<String> {
+    match std::fs::read_to_string(repo_root.join(".codex/config.toml")) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(String::new()),
+        Err(_) => None,
+    }
 }
 
 /// The marketplaces Wenlan's own plugin comes from.
@@ -3333,10 +3338,9 @@ pub fn daily_agent_args(
             args.extend(CODEX_KEPT_IN.map(str::to_owned));
             // Steep saves through a tool Codex doesn't ask about.
             if verb == "wiki" {
-                args.extend(codex_may_write_pages(
-                    &codex_config(),
-                    &codex_project_config(repo_root),
-                ));
+                if let Some(project) = codex_project_config(repo_root) {
+                    args.extend(codex_may_write_pages(&codex_config(), &project));
+                }
             }
             args.push(format!("$wenlan {verb} space:{space}"));
             args
