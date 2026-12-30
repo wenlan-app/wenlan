@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import os
 import pwd
+import re
 import shlex
 import shutil
 import socket
@@ -35,6 +36,7 @@ INSIDE = ("HOME", "WENLAN_DATA_DIR", "WENLAN_DEV_STATE_DIR", "CODEX_HOME")
 KEEP = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "USER", "LOGNAME", "SHELL")
 SANDBOX = "/usr/bin/sandbox-exec"
 REAL_PORT = 7878
+REAL_LIBRARY = (".wenlan", ".local/share/wenlan", "Library/Application Support/wenlan")
 # Each asks a system service to act, and that service is not held by the block.
 # /usr/bin/security does too, but an AI tool reads its own login through it.
 OUTSIDE = (
@@ -78,7 +80,7 @@ def answer(host: str, path: str, field: str) -> str:
 
 def real_library(home: Path) -> str:
     """What shows that this person has a real Wenlan here, or nothing."""
-    for folder in (".wenlan", ".local/share/wenlan"):
+    for folder in REAL_LIBRARY:
         if (home / folder).exists():
             return str(home / folder)
     with socket.socket() as probe:
@@ -110,15 +112,23 @@ def main(args: list[str]) -> None:
     home = Path(os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir))
     if copy == home or copy in home.parents:
         refuse(f"{copy} holds the real home folder")
+    for real in REAL_LIBRARY:
+        library = Path(os.path.realpath(home / real))
+        if within(str(copy), library) or within(str(library), copy):
+            refuse(f"{copy} is the real library in {library}")
     given = read_env(copy)
+    for name in given:
+        if name not in INSIDE and not name.startswith("WENLAN_"):
+            refuse(f"scratch.env sets {name}, which no scratch daemon writes")
     folders = {name for name in given if name.endswith(("_DIR", "_HOME"))}
     for name in sorted(folders | set(INSIDE)):
         if not given.get(name) or not within(given[name], copy):
             refuse(f"{name} is not inside {copy}")
     host = given.get("WENLAN_HOST", "")
-    if not host.startswith("http://127.0.0.1:"):
-        refuse("WENLAN_HOST is not a daemon on this computer")
-    if host.rstrip("/").endswith(f":{REAL_PORT}"):
+    port = re.fullmatch(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})", host)
+    if not port:
+        refuse("WENLAN_HOST is not http://127.0.0.1:<port>")
+    if int(port[1]) == REAL_PORT:
         refuse(f"port {REAL_PORT} is the real Wenlan's")
     if not within(answer(host, "/api/health", "data_root") or "/", copy):
         refuse(f"the daemon at {host} does not keep its data inside {copy}")
@@ -127,6 +137,8 @@ def main(args: list[str]) -> None:
 
     env = {name: os.environ[name] for name in KEEP if name in os.environ}
     env.update(given, WENLAN_NO_AUTOSTART="1", TMPDIR=str(copy / "tmp"))
+    if not within(str(copy / "tmp"), copy):
+        refuse(f"{copy / 'tmp'} is a link out of the copy")
     (copy / "tmp").mkdir(exist_ok=True)
     found = shutil.which(command[0], path=env.get("PATH"))
     if not found:
