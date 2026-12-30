@@ -113,6 +113,7 @@ async fn ux_hand_9_a_conversation_corrects_only_what_a_decision_contradicts() {
             axum::Json(SentenceCheckRequest {
                 answer,
                 decision: None,
+                chat: None,
             }),
         )
     };
@@ -311,6 +312,7 @@ async fn ux_hand_17_a_saved_change_brings_its_page_to_the_same_chat() {
             axum::Json(SentenceCheckRequest {
                 answer,
                 decision: decision.map(Into::into),
+                chat: Some(session.to_string()),
             }),
         )
     };
@@ -356,9 +358,9 @@ async fn ux_hand_17_a_saved_change_brings_its_page_to_the_same_chat() {
     assert_eq!(next.state, AiMemorySessionState::Question);
     assert_eq!((next.checked.len(), next.waits.len()), (1, 1));
     assert_ne!(next.checked[0].page_id, next.waits[0].page_id);
-    // Another chat is not told of that page as if it had changed it.
+    // Another chat hears of that page as the first one's.
     let other = as_chat("codex:two", None, None).await.unwrap().0;
-    assert!(other.checked.is_empty(), "{other:?}");
+    assert_eq!(other.checked[0].by.as_deref(), Some("codex:one"));
     let answer = AiMemoryAnswer {
         id: next.question.unwrap().id,
         ..answer
@@ -383,10 +385,12 @@ fn ux_hand_9_a_page_changed_twice_has_one_way_back() {
         before,
         version: before + 1,
         own: Vec::new(),
+        by: None,
     };
     let mut checked = Checked {
         pages: Vec::new(),
         told: true,
+        answered: Some("one".into()),
     };
     checked.add(page(1));
     checked.add(page(2));
@@ -400,4 +404,9 @@ fn ux_hand_9_a_page_changed_twice_has_one_way_back() {
     // The person wrote version 4: taking back all of it would take that too.
     checked.add(page(4));
     assert_eq!(checked.untold().len(), 2);
+    // Another conversation answered: its change is not the first one's.
+    checked.answered = Some("two".into());
+    checked.add(page(5));
+    let by = checked.tell().into_iter().map(|page| page.by.unwrap());
+    assert_eq!(by.collect::<Vec<_>>(), ["one", "one", "two"]);
 }

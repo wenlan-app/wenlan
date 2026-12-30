@@ -34,11 +34,14 @@ struct Checked {
     pages: Vec<CheckedPage>,
     /// A conversation has heard of all of them.
     told: bool,
+    /// The conversation that gave the last answer.
+    answered: Option<String>,
 }
 
 static CHECKED: Mutex<Checked> = Mutex::new(Checked {
     pages: Vec::new(),
     told: true,
+    answered: None,
 });
 
 /// The pages one conversation checks for decisions it just saved (UX-HAND-17).
@@ -63,17 +66,19 @@ fn own() -> MutexGuard<'static, Option<OwnPass>> {
 }
 
 impl Checked {
-    fn add(&mut self, page: CheckedPage) {
+    fn add(&mut self, mut page: CheckedPage) {
         self.told = false;
+        page.by = self.answered.clone();
         // One way back for a page changed twice. Not when someone else wrote
-        // it in between: that would take their change back too.
+        // it in between, or answered for one of the two: that would take their
+        // change back too.
         let before = self
             .pages
             .iter_mut()
             .rev()
             .find(|p| p.page_id == page.page_id);
         match before {
-            Some(known) if known.version == page.before => {
+            Some(known) if known.version == page.before && known.by == page.by => {
                 known.changed += page.changed;
                 known.suggested += page.suggested;
                 known.left = page.left;
@@ -216,7 +221,10 @@ pub async fn handle_next(
     let (db, page_root) = open_db(&state).await?;
     let answered = request.answer.is_some();
     if let Some(answer) = request.answer {
+        // Held, so the change this answer makes is not noted before its name is.
+        let mut checked = checked();
         SENTENCES.give(answer)?;
+        checked.answered = request.chat;
     }
     // The answer to the last question ends the pass; it starts no other.
     let starting = STARTING.lock().await;
@@ -267,15 +275,7 @@ pub async fn handle_next(
         // Say what it left rather than call it done.
         Next::Over => left(&db, AiMemorySessionState::Unfinished).await?,
     };
-    // Nor is what a check changed another conversation's to show or undo,
-    // until that check is over and nobody heard of it.
-    reply.checked = if mine || answered {
-        checked().tell()
-    } else if SENTENCES.running.load(Ordering::SeqCst) {
-        Vec::new()
-    } else {
-        checked().untold()
-    };
+    reply.checked = checked().tell();
     Ok(axum::Json(reply))
 }
 

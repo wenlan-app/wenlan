@@ -2426,6 +2426,7 @@ async fn check_page(
                 before: sentences.version,
                 version,
                 own,
+                by: None,
             })
         });
     }
