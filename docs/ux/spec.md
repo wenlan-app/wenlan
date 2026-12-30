@@ -2696,7 +2696,8 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   says it was dropped and why, with one button to the one picked. Where that page
   names it in its text, it says in which page, right after the name; a page that
   says for itself what came of the file shows only its own words.
-  An AI tool that writes such a page is asked to tell the person in its answer.
+  An AI tool that writes such a page is asked to tell the person in its answer. Test
+  `a_page_read_or_written_here_names_the_originals_that_are_not_as_the_card_says`.
 - **UX-MATERIAL-7** `shipped` A card for several files shows each one's name. A
   press on the name of a picture, video or sound shows or plays that one in the
   card; a file that is gone is crossed out.
@@ -7086,6 +7087,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   that needs a look is about, how many, and what to do next; the check's id
   comes last, for an AI tool or a bug report, and what is fine is only counted.
   A choice still open, such as a model, stands under "Optional", never as something to do.
+  Test `the_model_source_checks_render_with_a_plain_sentence_and_no_findings`.
   Test `ux_cli_13_a_finding_says_what_it_looked_at_and_what_to_do`. On a new library it is clean. With no
   pages folder yet and no page in the library, the pages check is complete
   and empty and the command exits zero. A missing pages folder with pages in
