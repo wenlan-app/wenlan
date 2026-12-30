@@ -202,13 +202,10 @@ async fn record_near_duplicate_flag(
     );
     // A line of the person's own file or of an imported chat stays as it is.
     let from_source = source_id.starts_with("import_")
-        || db
-            .get_memory_detail(&source_id)
-            .await
-            .ok()
-            .flatten()
-            .and_then(|near| near.source_agent)
-            .is_some_and(|agent| ["folder", "obsidian", "logseq"].contains(&agent.as_str()));
+        || db.get_memory_detail(&source_id).await.map_or(true, |near| {
+            let agent = near.and_then(|near| near.source_agent);
+            matches!(agent.as_deref(), Some("folder" | "obsidian" | "logseq"))
+        });
     let advice = if from_source {
         "delete this one".to_string()
     } else {

@@ -244,7 +244,12 @@ pub async fn handle_next(
     let session = session_of(&headers);
     let mine = own()
         .as_ref()
-        .is_some_and(|pass| answered || pass.session == session);
+        .is_some_and(|pass| match (&pass.session, &session) {
+            (Some(its), Some(this)) => its == this,
+            // A call that doesn't say which conversation it is: one that
+            // answers holds the question's token.
+            (its, this) => answered || its == this,
+        });
     let mut reply = match next {
         _ if not_now().is_some() => {
             SENTENCES.end();
