@@ -332,6 +332,10 @@ fn ux_skill_53_the_person_picks_either_wording_and_can_undo() {
         .try_into()
         .unwrap();
     assert_eq!(line.tool, "Codex");
+    // Their own pick is no news to them.
+    let told = wenlan_types::untold::Told::default();
+    let untold = skills::untold_skills(&f.setup.data, &told).unwrap();
+    assert!(untold.is_empty(), "{untold:?}");
     skills::undo_sent_edit(&f.setup, &line.id, fixture_skill_renderer).unwrap();
     let back: Vec<String> = HOLDERS.iter().map(|path| f.text(path)).collect();
     assert_eq!(back, own);
@@ -371,6 +375,30 @@ fn ux_skill_53_a_text_left_out_before_is_not_sent() {
     f.sync_with("");
     assert!(!send(&f));
     assert_eq!(pending(&f).len(), 1, "{:#?}", pending(&f));
+}
+
+/// UX-SKILL-50: after a restore the tools have their old text and `read_skill`
+/// gives that one, so a save made on it is never sent back to read again.
+#[test]
+fn ux_skill_50_a_save_on_the_text_read_after_a_restore_goes_on() {
+    let f = taken_in(&[(CLAUDE, "Newer body.")]);
+    assert!(send(&f));
+    let restored = f.setup.restore().unwrap();
+    assert!(restored.blocked.is_empty(), "{restored:?}");
+    let read = crate::rulesync_routes::shown_version(&f.setup, "eli5").unwrap();
+    let suggestion = SaveSkillRequest {
+        name: "eli5".into(),
+        description: "Explain it simply".into(),
+        body: "Another body.\n".into(),
+        files: Vec::new(),
+        scope: SavedSkillScope::Shared,
+    };
+    let save = |read: &str| {
+        let agent = skills::Submitter::Agent("codex".into());
+        skills::save_skill_on(&f.setup, agent, suggestion.clone(), Some(read))
+    };
+    assert!(save("an older text").is_err());
+    save(&read.unwrap()).unwrap();
 }
 
 /// An answer cut off while it writes is finished with the text the person

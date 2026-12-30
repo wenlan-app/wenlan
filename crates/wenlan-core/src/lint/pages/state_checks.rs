@@ -29,6 +29,9 @@ pub(crate) struct DbPage {
     pub(crate) id: String,
     pub(crate) status: String,
     pub(crate) version: i64,
+    /// Made from a connected file, which stands for it, and not edited since:
+    /// it has no page file of its own.
+    pub(crate) from_a_file: bool,
 }
 
 pub(crate) async fn run(context: &LintContext<'_, '_>) -> Vec<LintCheckResult> {
@@ -116,15 +119,15 @@ async fn load_pages_for_scope(
 ) -> Result<Vec<DbPage>, ()> {
     let (sql, params) = match scope {
         ScopeFilter::Global => (
-            "SELECT id, status, version FROM pages WHERE COALESCE(kind, 'concept') != 'entity' ORDER BY id",
+            "SELECT id, status, version, creation_kind = 'source' AND COALESCE(user_edited, 0) = 0 FROM pages WHERE COALESCE(kind, 'concept') != 'entity' ORDER BY id",
             libsql::params::Params::None,
         ),
         ScopeFilter::Registered(workspace) => (
-            "SELECT id, status, version FROM pages WHERE workspace = ?1 AND COALESCE(kind, 'concept') != 'entity' ORDER BY id",
+            "SELECT id, status, version, creation_kind = 'source' AND COALESCE(user_edited, 0) = 0 FROM pages WHERE workspace = ?1 AND COALESCE(kind, 'concept') != 'entity' ORDER BY id",
             libsql::params::Params::Positional(vec![libsql::Value::Text(workspace.clone())]),
         ),
         ScopeFilter::Uncategorized => (
-            "SELECT id, status, version FROM pages WHERE workspace = '00000000-0000-4000-8000-000000000001' AND COALESCE(kind, 'concept') != 'entity' ORDER BY id",
+            "SELECT id, status, version, creation_kind = 'source' AND COALESCE(user_edited, 0) = 0 FROM pages WHERE workspace = '00000000-0000-4000-8000-000000000001' AND COALESCE(kind, 'concept') != 'entity' ORDER BY id",
             libsql::params::Params::None,
         ),
     };
@@ -135,6 +138,7 @@ async fn load_pages_for_scope(
             id: row.get(0).map_err(|_| ())?,
             status: row.get(1).map_err(|_| ())?,
             version: row.get(2).map_err(|_| ())?,
+            from_a_file: row.get::<Option<bool>>(3).map_err(|_| ())? == Some(true),
         });
     }
     Ok(pages)

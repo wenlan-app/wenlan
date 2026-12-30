@@ -78,7 +78,8 @@ fn lint_says_memories_without_a_vector_wait_for_the_search_model() {
     let said = String::from_utf8_lossy(&output.stdout);
     assert!(
         said.contains("search model could not be downloaded")
-            && said.contains("a lint repair can't help them."),
+            && said.contains("Nothing to fix by hand")
+            && !said.contains("lint repair"),
         "{output:?}"
     );
 }

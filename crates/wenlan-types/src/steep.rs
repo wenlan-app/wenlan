@@ -201,6 +201,29 @@ pub struct SteepCodeAnswer {
     pub answer: String,
 }
 
+/// Why a rewrite takes a sentence off the page: a source says otherwise now,
+/// another sentence of the page says it, the page said it twice, or only a
+/// source that is gone said it.
+pub const STEEP_LEFT_OUT_REASONS: [&str; 4] = [
+    "no_longer_true",
+    "said_elsewhere",
+    "repeated",
+    "source_gone",
+];
+
+/// One sentence a rewrite takes off the page, and why (UX-ASK-8).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SteepLeftOut {
+    /// The sentence as the page has it.
+    pub sentence: String,
+    /// One of [`STEEP_LEFT_OUT_REASONS`].
+    pub why: String,
+    /// What shows it, copied word for word: the words of a source that say
+    /// otherwise, or the sentence of the page that says the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quote: Option<String>,
+}
+
 /// `POST /api/steep/commit`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SteepCommitRequest {
@@ -213,6 +236,9 @@ pub struct SteepCommitRequest {
     /// For `judge`: the answer to each check, by its `n`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub answers: Vec<SteepCodeAnswer>,
+    /// For `rewrite`: each sentence of the page the new body no longer has.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<SteepLeftOut>,
 }
 
 /// What a commit did.
@@ -246,6 +272,10 @@ pub struct SteepCommitResponse {
     pub next_step: String,
 }
 
+fn is_none_left(value: &usize) -> bool {
+    *value == 0
+}
+
 /// A page the sentence check changed, or left a suggestion on (UX-HAND-9).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CheckedPage {
@@ -255,10 +285,27 @@ pub struct CheckedPage {
     pub changed: usize,
     /// Suggestions that wait for the person.
     pub suggested: usize,
+    /// Sentences that no longer hold and could not all change together, so the
+    /// page keeps them and stays marked.
+    #[serde(default, skip_serializing_if = "is_none_left")]
+    pub left: usize,
     /// The page's version before the check, which restoring takes back, and
     /// after it.
     pub before: i64,
     pub version: i64,
+    /// The person's own sentences among them, which changed because they typed
+    /// the decision themselves (UX-ASK-5).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub own: Vec<OwnSentenceChange>,
+}
+
+/// One sentence of the person's own, as it was and as it reads now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnSentenceChange {
+    pub before: String,
+    pub after: String,
+    /// What the person typed that settled it.
+    pub said: String,
 }
 
 /// `GET /api/steep/sentences` and the `next` under it: a conversation checks
@@ -277,6 +324,30 @@ pub struct SentenceCheck {
     /// What this check changed so far.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checked: Vec<CheckedPage>,
+    /// Once a check of one decision is over: the pages it did not finish
+    /// (UX-HAND-17).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waits: Vec<WaitingPage>,
+}
+
+/// `POST /api/steep/sentences/next`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SentenceCheckRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<crate::ai_memory_import::AiMemoryAnswer>,
+    /// The id of a decision this conversation just saved: only its pages are
+    /// checked, now (UX-HAND-17).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<String>,
+}
+
+/// A page that still has to be checked against a decision.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitingPage {
+    pub page_id: String,
+    pub title: String,
+    /// A check was made and could not finish; otherwise none reached it yet.
+    pub tried: bool,
 }
 
 /// Why a conversation gets no sentence to check, in fixed words.
@@ -293,6 +364,7 @@ mod tests {
         assert_eq!(req.action, STEEP_ACTION_RELEASE);
         assert_eq!(req.content, None);
         assert!(req.answers.is_empty());
+        assert!(req.left_out.is_empty());
     }
 
     #[test]

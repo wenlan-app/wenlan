@@ -212,6 +212,9 @@ async fn a_group_named_after_an_existing_page_attaches_to_it() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["page_titles"], json!(["Kiln Renovation"]), "{body}");
 
+    // For now only decisions are added to a page that exists (UX-ASK-10).
+    let more = wenlan_core::page_waits::MORE_PAGES_KEY;
+    db.set_app_metadata(more, "on").await.unwrap();
     let (status, body) = send(
         &app,
         Method::POST,
