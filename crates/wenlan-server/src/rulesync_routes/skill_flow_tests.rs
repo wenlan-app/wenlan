@@ -6,6 +6,7 @@
 use super::tests::{fixture_skill_renderer, Fixture};
 use crate::rulesync_registry as skills;
 use std::fs;
+use wenlan_core::store::backup::SKILLS_GO_BACK;
 use wenlan_types::personal_rules::{WebSuggestRequest, WebSuggestionStatus};
 use wenlan_types::rulesync_skill::{
     SaveSkillRequest, SavedSkillFile, SavedSkillScope, SkillHold, SkillProposal,
@@ -1550,6 +1551,50 @@ fn ux_skill_50_a_brought_in_skill_goes_on_only_while_every_copy_is_unchanged() {
 /// A skill saved in Wenlan and sent to every tool is told like any other when
 /// the person deletes it by hand from one tool, also from the one it came
 /// from, and goes back whole.
+/// `wenlan backup restore` brings back the record that the tools hold the
+/// skill, while its copies went with the removal after the backup.
+#[test]
+fn ux_cli_22_skills_gone_since_the_backup_go_back_to_the_tools() {
+    // One saved in Wenlan, and one brought in with the person's setup.
+    let brought_in = || {
+        let f = Fixture::new();
+        for root in [".agents", ".claude"] {
+            let folder = format!("{root}/skills/{NAME}");
+            fs::create_dir_all(f.setup.home.join(&folder)).unwrap();
+            f.write(&format!("{folder}/SKILL.md"), &skill_md(FIRST));
+        }
+        f.adopt_from_plan();
+        f.sync_with("");
+        f
+    };
+    for (f, saved) in [(held(), true), (brought_in(), false)] {
+        let copies =
+            [".agents", ".claude"].map(|root| f.setup.home.join(root).join("skills").join(NAME));
+        let was = copies
+            .each_ref()
+            .map(|copy| fs::read(copy.join("SKILL.md")).unwrap());
+        for copy in &copies {
+            fs::remove_dir_all(copy).unwrap();
+        }
+        let mark = f.setup.data.join(SKILLS_GO_BACK);
+        fs::write(&mark, "").unwrap();
+        let report = f.sync_with("");
+        assert!(report.blocked.is_empty(), "{report:?}");
+        let now = copies
+            .each_ref()
+            .map(|copy| fs::read(copy.join("SKILL.md")).unwrap());
+        assert_eq!(now, was);
+        assert!(f.setup.removed_by_hand_lines().unwrap().is_empty());
+        // Only that first sync: one deleted later is the person's choice.
+        assert!(!mark.exists());
+        if saved {
+            fs::remove_dir_all(&copies[0]).unwrap();
+            f.sync_with("");
+            assert!(!copies[0].exists());
+        }
+    }
+}
+
 #[test]
 fn ux_skill_46_a_saved_skill_removed_by_hand_from_one_tool_is_told_too() {
     let accept = wenlan_types::rulesync_skill::SkillReviewAction::Accept;

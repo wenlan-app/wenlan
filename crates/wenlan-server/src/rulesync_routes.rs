@@ -38,6 +38,7 @@ use wenlan_core::rulesync_personal_files::{location_of, PersonalFeature};
 use wenlan_core::rulesync_renderer::{self, RenderSession};
 use wenlan_core::rulesync_skill::SkillFiles;
 use wenlan_core::rulesync_team::{self, TeamRuleLayer};
+use wenlan_core::store::backup::SKILLS_GO_BACK;
 use wenlan_types::rulesync::{
     AdoptPreviewRequest, AdoptRequest, AdoptedSkillUpdate, AdoptionPlan, KeptInPlace,
     PullbackAction, PullbackCard, PullbackDecision, PullbackKind, PullbackPreview,
@@ -7025,7 +7026,11 @@ impl Setup {
         // write, so no tool is left without either. The team's skills then
         // see the installed one only where it really is.
         self.sync_registry(root, manifest, blocked, result, &saved, render_skills)?;
-        self.sync_team_skills(root, manifest, blocked, result, &saved)
+        self.sync_team_skills(root, manifest, blocked, result, &saved)?;
+        if self.skills_go_back() {
+            fs::remove_file(self.data.join(SKILLS_GO_BACK))?;
+        }
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -7542,7 +7547,7 @@ impl Setup {
         saved: &SavedSkillDeliveries,
         render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
     ) -> Result<()> {
-        self.leave_out_gone_saved_copies(manifest, blocked, saved)?;
+        self.settle_gone_saved_copies(root, manifest, blocked, result, saved)?;
         let plan = self.plan_registry(
             root,
             manifest,
@@ -8329,6 +8334,7 @@ impl Setup {
     /// - Wenlan's own work there did not finish (a write, a share or its
     ///   Undo, or a skill removal or its Undo): put back;
     /// - Wenlan never delivered its main file there: put back;
+    /// - the library just went back to a backup that has the copy: put back;
     /// - the person deleted it by hand while other tools still hold it:
     ///   left out of that tool, and its tile says so (the maintainer's
     ///   choice on 2026-12-11: "Leave it out of that tool"); Use in all
@@ -8371,11 +8377,16 @@ impl Setup {
             .delivered
             .get(&folder.join("SKILL.md"))
             .is_some_and(|delivery| matches!(delivery.delivered, Snapshot::File { .. }));
-        if !wenlan_working && delivered_here && held_elsewhere {
+        if !wenlan_working && delivered_here && held_elsewhere && !self.skills_go_back() {
             GoneCopy::LeftOut
         } else {
             GoneCopy::PutBack
         }
+    }
+
+    /// Whether this is the first sync since `wenlan backup restore`.
+    fn skills_go_back(&self) -> bool {
+        self.data.join(SKILLS_GO_BACK).is_file()
     }
 
     /// What `gone_copy` weighs; `None` when it can't be read.
@@ -8397,13 +8408,18 @@ impl Setup {
 
     /// Copies of a skill saved in Wenlan are written when it is reviewed, not
     /// by a sync. One the person deleted by hand from a tool is left out
-    /// there and told like any other (see `gone_copy`).
-    fn leave_out_gone_saved_copies(
+    /// there and told like any other (see `gone_copy`), and one gone since
+    /// the backup the library just went back to is written again.
+    fn settle_gone_saved_copies(
         &self,
-        manifest: &Manifest,
+        root: &FileRoot,
+        manifest: &mut Manifest,
         blocked: &BTreeSet<PathBuf>,
+        result: &mut RulesSyncReport,
         saved: &SavedSkillDeliveries,
     ) -> Result<()> {
+        let go_back = self.skills_go_back();
+        let mut back = BTreeSet::new();
         let folders = saved_skill_folders(manifest);
         let mut known = None;
         let mut removed = BTreeSet::new();
@@ -8420,13 +8436,22 @@ impl Setup {
             }
             // The last copy too: what it says is saved in Wenlan.
             let known = known.get_or_insert_with(|| self.gone_known()).as_ref();
-            if self.gone_copy(manifest, true, (target, folder), known, false) == GoneCopy::LeftOut {
-                tracing::info!(folder = %folder.display(), "[skills] a saved skill's copy the person removed by hand is left out of its tool");
-                removed.insert(folder.clone());
+            match self.gone_copy(manifest, true, (target, folder), known, false) {
+                GoneCopy::LeftOut => {
+                    tracing::info!(folder = %folder.display(), "[skills] a saved skill's copy the person removed by hand is left out of its tool");
+                    removed.insert(folder.clone());
+                }
+                GoneCopy::PutBack if go_back => {
+                    back.insert(folder.clone());
+                }
+                _ => {}
             }
         }
         if !removed.is_empty() {
             rulesync_registry::leave_out_removed_copies(&self.data, &removed)?;
+        }
+        if !back.is_empty() {
+            self.put_back_saved_copies(root, manifest, result, saved, &back)?;
         }
         Ok(())
     }
