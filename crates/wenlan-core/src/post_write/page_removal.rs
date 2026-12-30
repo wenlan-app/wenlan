@@ -130,7 +130,7 @@ async fn page_is_all_ai(db: &MemoryDB, page: &Page) -> Result<bool, WenlanError>
         return Ok(false);
     }
     if super::page_is_human_owned(page) {
-        return Ok(!crate::sentences::is_the_persons(db, page).await?);
+        return Ok(!crate::sentences::text_is_the_persons(db, page).await?);
     }
     Ok(!page_holds_persons_work(db, page).await?)
 }
@@ -382,7 +382,17 @@ mod tests {
             if locked {
                 db.set_page_review_required(&id, true).await.unwrap();
             }
+            // A new name and Space, given in the same message, go with it.
+            db.create_space("Birds", None, false).await.ok();
             let version = db.get_page(&id).await.unwrap().unwrap().version;
+            let new_name = format!("{title} at noon");
+            super::super::rename_page(&db, &id, &new_name, version, &ReadScope::Global, None)
+                .await
+                .unwrap();
+            db.set_page_space(&id, Some("Birds"), version + 1, &ReadScope::Global)
+                .await
+                .unwrap();
+            let version = version + 2;
             let done = archive_page_as(&db, &id, undo(version), &ReadScope::Global).await;
             assert_eq!(matches!(done, Ok(Some(_))), !locked, "{done:?}");
         }
