@@ -40,9 +40,7 @@ pub(super) fn left_to_main() -> bool {
 /// One pass with the library's folder. The caller has seen that Wenlan
 /// writes the tools' rules on this computer.
 pub(crate) async fn library_tick(state: &SharedState, db: &wenlan_core::db::MemoryDB) {
-    let account = state.read().await.account.clone();
-    let account = account.map(|account| account.status().state);
-    let travels = travels(account, crate::github_library_routes::on_or_starting());
+    let travels = travels_now(state).await;
     STAYS_HERE.store(!travels, Ordering::Relaxed);
     if !travels {
         return;
@@ -57,6 +55,24 @@ pub(crate) async fn library_tick(state: &SharedState, db: &wenlan_core::db::Memo
     if let Err(error) = skills_pass(db).await {
         tracing::warn!("[skills] the library's skills wait for the next pass: {error:#}");
     }
+}
+
+/// The person's order of the sidebar goes along like their rules, so not
+/// before people can sign in either.
+pub(crate) async fn sidebar_order_tick(state: &SharedState, db: &wenlan_core::db::MemoryDB) {
+    if !travels_now(state).await {
+        return;
+    }
+    let settings = wenlan_core::shared_space::settings_path();
+    if let Err(error) = wenlan_core::shared_space::order::exchange(db, &settings).await {
+        tracing::warn!("[sidebar-order] the library's waits for the next pass: {error}");
+    }
+}
+
+async fn travels_now(state: &SharedState) -> bool {
+    let account = state.read().await.account.clone();
+    let account = account.map(|account| account.status().state);
+    travels(account, crate::github_library_routes::on_or_starting())
 }
 
 /// Whether rules and skills go along with the library. They come with signing
