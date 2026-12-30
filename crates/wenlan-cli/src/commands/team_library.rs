@@ -13,6 +13,7 @@ use wenlan_types::team_library::{
 };
 
 use crate::client::WenlanClient;
+use crate::commands::page_tools::opened_by_an_ai_tool;
 
 #[derive(Clone, Copy, clap::ValueEnum)]
 pub enum OriginalKind {
@@ -85,8 +86,9 @@ fn reviewable(client: &WenlanClient) -> Result<()> {
         "Use the team host's terminal or sign in to the team publication API for a joined team."
     );
     ensure!(
-        !client.names_an_agent() && client.session().is_none(),
-        "A person must review this from their own terminal."
+        client.is_the_persons_command(),
+        "A person must review this from their own terminal.{}",
+        opened_by_an_ai_tool()
     );
     ensure!(
         io::stdin().is_terminal() && io::stdout().is_terminal(),

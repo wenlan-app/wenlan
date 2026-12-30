@@ -2841,7 +2841,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   can decide it from any AI tool or the terminal by saying which is true,
   and wherever the memory is shown or looked up it says it is on hold and
   why. Until then it adds nothing to a page: the page keeps its text and
-  waits. A tool merely dropping
+  waits. When the model names a contradiction but leaves out one of the two
+  sentences, it is asked once more before the memory is saved as news.
+  (Proposed by the agents, not yet confirmed by Qi-Xuan.)
+  A tool merely dropping
   its note changes nothing (2026-11-21 D10: a copy dropping a line is not a
   decision that it no longer holds).
   原文：brief v3「A corrected or deleted fact can live on and keep spreading」；Astra "Prove stale facts stop spreading before proving more facts spread."（2026-12-10）。
@@ -4259,7 +4262,11 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   agent or Gemini CLI opens a terminal of its own. Saving, sharing, accepting
   or no longer sharing a skill, changing or restoring personal rules or the tool setup
   (UX-CLI-11), reviewing a repository's rule change and going back to a
-  backup stop there too. Reading what waits, a preview and `--confirm <plan id>`
+  backup stop there too. So do starting, joining, leaving or changing a team,
+  what it is given and its rules, and signing in to or out of GitHub or a Wenlan
+  account (`ux_skill_13_a_terminal_an_ai_tool_opened_changes_no_team_or_sign_in`).
+  An offer to a team goes out from there as the AI tool's, never as the person's
+  (`ux_skill_share_4_an_offer_from_an_ai_tools_shell_is_the_ai_tools`). Reading what waits, a preview and `--confirm <plan id>`
   after the person's yes stay open to it. `wenlan rules add`
   and `rules remove` follow UX-CLI-1. Tests
   `ux_skill_13_a_terminal_an_ai_tool_opened_answers_no_rule_or_skill` and
@@ -7394,10 +7401,14 @@ written by AI.
 
 - **UX-YOU-1** `shipped` Every connected AI tool of the person's gets the page in
   the one read that starts a chat (UX-HAND-14), marked as facts and not as
-  instructions, to use only when they help. The page is one Markdown file,
+  instructions, to use only when they help. What the person says in the chat
+  comes first, then this page, then a saved memory that says otherwise about
+  them (Qi-Xuan 2026-12-28: "user preference/identity as the higher priority"). A
+  choice saved for one project still stands. The page is one Markdown file,
   `USER.md`, in Wenlan's folder; an edit made to it in any editor stands. It has
   two sections: who the person is, and what is on right now.
-  Tests `ux_you_1_facts_are_kept_in_user_md_with_plans_below` and
+  Tests `ux_you_1_facts_are_kept_in_user_md_with_plans_below`,
+  `ux_you_1_the_page_comes_before_a_saved_memory` and
   `ux_you_1_the_start_read_says_who_the_person_is_as_facts`.
 - **UX-YOU-2** `shipped` When the person says a lasting fact about themself, the
   AI tool puts it on the page with their words behind it (an app on the web sends
