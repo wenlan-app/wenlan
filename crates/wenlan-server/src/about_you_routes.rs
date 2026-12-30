@@ -99,7 +99,14 @@ pub async fn handle_change(
 ) -> Result<Json<AboutYouChanged>, ServerError> {
     require_owner(&headers)?;
     let by = crate::memory_routes::extract_agent_name(&headers, None);
-    with_page(move |store| store.change(&request.add, &request.remove, &by)).await
+    with_page(move |store| {
+        if request.without_words {
+            store.change_without_words(&request.add, &request.remove, &by)
+        } else {
+            store.change(&request.add, &request.remove, &by)
+        }
+    })
+    .await
 }
 
 /// POST /api/about-you/undo
