@@ -68,6 +68,25 @@ fn ids(items: &[NewMaterial]) -> Vec<&str> {
     items.iter().map(|m| m.item.item_id.as_str()).collect()
 }
 
+/// The person said "max 25", then "max 20": only the second is new material.
+#[tokio::test]
+async fn a_decision_another_replaced_is_no_new_material() {
+    let (db, _dir) = test_db().await;
+    capture(&db, "dec_old", "At most 25 people per slot.").await;
+    capture(&db, "dec_new", "At most 20 people per slot.").await;
+    let conn = db.test_primary_session().await;
+    conn.execute(
+        "UPDATE memories SET memory_type = 'decision', supersedes = 'dec_old', supersede_mode = 'archive' \
+         WHERE source_id = 'dec_new'",
+        (),
+    )
+    .await
+    .unwrap();
+    drop(conn);
+    let found = new_material(&db, &ReadScope::Global).await.unwrap();
+    assert_eq!(ids(&found), ["dec_new"]);
+}
+
 #[tokio::test]
 async fn the_list_folds_notes_and_chats_and_leaves_out_cited_material() {
     let (db, _dir) = test_db().await;

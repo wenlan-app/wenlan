@@ -2609,6 +2609,11 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   computer the page reaches. A summary someone wrote separately stays as it is.
   Proposed by the agents, not yet confirmed by Qi-Xuan. Test
   `ux_find_13_a_correction_reaches_the_page_list_without_a_restart`.
+- **UX-FIND-14** `shipped` An AI tool that reads a page gets its text, its
+  version, what is out of date and which source backs which sentence, without
+  Wenlan's own bookkeeping, so a short page stays a short read.
+  Proposed by the agents, not yet confirmed by Qi-Xuan. Test
+  `ux_find_14_a_page_read_keeps_the_text_and_leaves_out_the_bookkeeping`.
 
 ## Activity
 
