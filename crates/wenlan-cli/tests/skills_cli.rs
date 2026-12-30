@@ -15,6 +15,7 @@ fn cli(base: &str) -> Command {
         .env_remove("WENLAN_AGENT_NAME")
         .env_remove("WENLAN_SPACE")
         .env_remove("WENLAN_DEFAULT_SPACE");
+    common::outside_ai_tools(&mut cmd);
     cmd
 }
 

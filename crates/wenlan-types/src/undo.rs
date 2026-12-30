@@ -77,6 +77,8 @@ pub enum UndoStep {
         code: String,
         saves: usize,
         shown: usize,
+        /// The tool that keeps the words, since the change was made there.
+        stays_in: Option<String>,
     },
 }
 
@@ -158,11 +160,13 @@ impl UndoStep {
                     code,
                     saves: all,
                     shown: more,
+                    stays_in,
                 },
             ) if saves + more == *all => Some(Self::Skill {
                 code: code.clone(),
                 saves: *all,
                 shown: shown + more,
+                stays_in: stays_in.clone(),
             }),
             _ => None,
         }
@@ -230,6 +234,7 @@ mod tests {
             code: code.into(),
             saves,
             shown,
+            stays_in: None,
         };
         let both = skill("a", 1, 1).then(&skill("b", 2, 1)).unwrap();
         assert_eq!(both, skill("b", 2, 2));

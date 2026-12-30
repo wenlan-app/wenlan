@@ -33,13 +33,13 @@ pub(super) const TOLD_IN_A_LINE: &str = "Say `told` in one line. This needs no s
 pub(super) const INSTRUCTION: &str = " After your last Wenlan change for a message, call show_changes once: it shows the person what changed.";
 
 /// A line the card does not carry, such as the Space a first save made
-/// (UX-CLI-5). Where one card tells a message's changes, the AI tool is told
-/// to say this one itself.
+/// (UX-CLI-5). The AI tool is always told to say it: without that, Codex saved
+/// and never named the new Space (tried 2026-12-30).
 pub(super) fn beside_the_card(line: String, one_card: bool) -> String {
     if one_card {
         format!("{line} The card does not show this, so say it in one line.")
     } else {
-        line
+        format!("{line}\ntell_user: also say this in one line, with the way to take it back.")
     }
 }
 
@@ -119,6 +119,7 @@ fn fold(noted: &mut Vec<UpdatedItem>, mut next: UpdatedItem) {
     };
     let last = &noted[at];
     next.wrote.splice(0..0, last.wrote.iter().cloned());
+    next.saved_as.splice(0..0, last.saved_as.iter().cloned());
     // What still waits from the earlier change waits no less now.
     let still_out = last.left_out.clone();
     let carry = |item: &mut UpdatedItem| match (&mut item.left_out, still_out) {
@@ -177,7 +178,7 @@ fn fold(noted: &mut Vec<UpdatedItem>, mut next: UpdatedItem) {
 /// What the AI reads: enough to talk about what is left, not the list again.
 pub(super) fn told(card: &UpdatedCard) -> String {
     let mut said = own_told(card);
-    if card.earlier.is_some() {
+    if card.tells_of_others() {
         said.push_str(
             " The card also has a line for changes made outside this chat. Do not repeat it.",
         );
@@ -194,9 +195,9 @@ fn own_told(card: &UpdatedCard) -> String {
         .count();
     let made = card.items.len() - waiting - refused;
     if card.items.is_empty() {
-        let says_so = match card.earlier {
-            Some(_) => "",
-            None => ", and the card says so",
+        let says_so = match card.tells_of_others() {
+            true => "",
+            false => ", and the card says so",
         };
         return format!(
             "There is no change to show since the last card{says_so}. A yes in a question box still counts."
@@ -410,9 +411,12 @@ mod tests {
     }
 
     #[test]
-    fn ux_chat_29_a_space_made_by_a_save_is_said_beside_the_one_card() {
+    fn ux_cli_5_the_ai_tool_is_asked_to_say_the_new_space() {
         let said = "First save from acme-api.".to_owned();
-        assert_eq!(super::beside_the_card(said.clone(), false), said);
+        assert_eq!(
+            super::beside_the_card(said.clone(), false),
+            "First save from acme-api.\ntell_user: also say this in one line, with the way to take it back."
+        );
         assert_eq!(
             super::beside_the_card(said, true),
             "First save from acme-api. The card does not show this, so say it in one line."

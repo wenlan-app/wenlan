@@ -214,6 +214,19 @@ fn ux_chat_29_the_card_undoes_the_skill_save_it_shows() {
     let first = save("Read the notes.\n");
     let second = save("Read all the notes.\n");
     assert_eq!((first.saves, second.saves), (1, 2));
+    // Each chat's card tells its own save, so the other's is still news.
+    let untold = |shown: &[&String]| {
+        let mut told = wenlan_types::untold::Told::default();
+        let codes = shown.iter().map(|code| code.to_string()).collect();
+        let shown = wenlan_types::untold::ToldRequest { until: None, codes };
+        told.tell(shown, i64::MAX);
+        crate::rulesync_registry::untold_skills(&fixture.setup.data, &told).unwrap()
+    };
+    let found = untold(&[&second.code]);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].codes, [first.code.clone(), second.code.clone()]);
+    assert_eq!((found[0].undo.saves, found[0].not_shown), (2, 0));
+    assert!(untold(&[&first.code, &second.code]).is_empty());
     assert_eq!(undo(&first.code), None, "a later save joined it");
     assert_eq!(undo(&second.code), Some(()));
 }
@@ -288,6 +301,7 @@ fn ux_chat_20_ai_tool_answer_is_refused_unless_it_is_the_skill_shown() {
             &fixture.setup,
             Submitter::Agent("codex".into()),
             request(BODY, &[]),
+            None,
         )
         .unwrap()
     };
@@ -299,6 +313,36 @@ fn ux_chat_20_ai_tool_answer_is_refused_unless_it_is_the_skill_shown() {
     };
     assert!(outdated(save()));
     assert!(!outdated(save()));
+}
+
+/// UX-SKILL-50: an AI tool sends a skill's whole text. One that read it
+/// before another tool's change is told to read it again, so that change stays.
+#[test]
+fn ux_skill_50_a_save_on_an_older_copy_never_drops_a_newer_change() {
+    let fixture = skill_fixture();
+    let files =
+        |body: &str| wenlan_core::rulesync_skill::uploaded_files(&request(body, &[])).unwrap();
+    let kept = |body: &str| super::held_skills::files_version(&files(body));
+    keep_for_test(&fixture.setup, NAME, SavedSkillScope::Shared, files(PLAIN)).unwrap();
+    let save = |body: &str, read: &str| {
+        save_skill_on(
+            &fixture.setup,
+            Submitter::Agent("codex".into()),
+            request(body, &[]),
+            Some(read),
+        )
+    };
+    // Another tool changed it after this one read `BODY`.
+    let refused = save("Push at once.\n", &kept(BODY)).unwrap_err();
+    assert!(
+        refused
+            .to_string()
+            .contains(wenlan_types::rulesync_skill::SKILL_CHANGED_SINCE_READ),
+        "{refused}"
+    );
+    // On today's text, or with today's text, it goes on.
+    save(PLAIN, &kept(BODY)).unwrap();
+    save("Push at once.\n", &kept(PLAIN)).unwrap();
 }
 
 /// UX-CHAT-20: a script or other file that is not Markdown, a change too

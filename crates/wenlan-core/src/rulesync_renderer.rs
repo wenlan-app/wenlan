@@ -79,6 +79,9 @@ pub fn ensure_pinned_binary(dir: &Path) -> Result<PathBuf> {
     fetch_pinned(dir, &base, &pin)
 }
 
+/// How the error starts when the pinned renderer cannot be downloaded.
+pub const FETCH_FAILED: &str = "Could not fetch rulesync";
+
 fn fetch_pinned(dir: &Path, base: &str, pin: &Pin) -> Result<PathBuf> {
     let path = dir.join(pin.name);
     if path.exists() {
@@ -87,7 +90,7 @@ fn fetch_pinned(dir: &Path, base: &str, pin: &Pin) -> Result<PathBuf> {
     let url = format!("{base}/{}", pin.name);
     let fail = |error: &dyn std::fmt::Display| {
         anyhow::anyhow!(
-            "Could not fetch rulesync {PINNED_VERSION} ({error}); set WENLAN_RULESYNC_BINARY to a copy of {}.",
+            "{FETCH_FAILED} {PINNED_VERSION} ({error}); set WENLAN_RULESYNC_BINARY to a copy of {}.",
             pin.name
         )
     };
@@ -114,7 +117,7 @@ fn fetch_pinned(dir: &Path, base: &str, pin: &Pin) -> Result<PathBuf> {
     }
     ensure!(
         format!("{:x}", digest.finalize()) == pin.sha256,
-        "Could not fetch rulesync {PINNED_VERSION} (the download did not match its checksum); set WENLAN_RULESYNC_BINARY to a copy of {}.",
+        "{FETCH_FAILED} {PINNED_VERSION} (the download did not match its checksum); set WENLAN_RULESYNC_BINARY to a copy of {}.",
         pin.name
     );
     #[cfg(unix)]
