@@ -4142,15 +4142,10 @@ export function knowledgeFolderCreate(parentPath: string, name: string): Promise
 export function knowledgeFolderRename(path: string, name: string): Promise<{ path: string }> {
   return invoke("knowledge_folder_rename", { path, name });
 }
-/** Deletes a folder. One that holds pages is refused unless `archivePages`; see {@link folderPageCount}. */
-export function knowledgeFolderDelete(path: string, archivePages: boolean): Promise<{ path: string; archived_pages: number }> {
-  return invoke("knowledge_folder_delete", { path, archivePages });
-}
-/** How many pages a refused folder delete says the folder holds, or null for any other failure. */
-export function folderPageCount(error: unknown): number | null {
-  if (daemonErrorCode(error) !== "folder_has_pages") return null;
-  const count = daemonErrorValue(error, "pages");
-  return typeof count === "number" ? count : null;
+/** Deletes a folder. One that holds pages stays, and `ask_about` names them;
+ * `shownPages` is the person's yes to exactly those. */
+export function knowledgeFolderDelete(path: string, shownPages?: string[]): Promise<{ path: string; archived_pages: number; ask_about?: string[] }> {
+  return invoke("knowledge_folder_delete", { path, shownPages });
 }
 export function pageMove(id: string, expectedStoragePath: string, folderPath: string, operationId: string): Promise<{ storage_path: string }> {
   return invoke("page_move", { id, expectedStoragePath, folderPath, operationId });

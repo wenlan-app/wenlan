@@ -11,7 +11,7 @@ use crate::client::WenlanError;
 use crate::query_output::{clip_chars, estimate_tokens, newest_first};
 use serde::{Deserialize, Serialize};
 use std::future::Future;
-use wenlan_types::about_you::AboutYou;
+use wenlan_types::about_you::{tell_first, tell_line, AboutYou, NOTE};
 use wenlan_types::held_skills::{HeldSkillScope, HeldSkillsList};
 use wenlan_types::personal_rules::{PersonalRuleShow, PersonalRulesOverview};
 use wenlan_types::{brief::Brief, BriefItem, BriefReadRequest, BriefReadResponse, BriefReadState};
@@ -28,9 +28,6 @@ const SPACE_NAMES: usize = 50;
 const WORK_ITEMS: usize = 10;
 const WORK_CHARS: usize = 200;
 
-/// Too much about the person makes answers worse (OP-Bench, arXiv 2601.13722),
-/// so the page comes with how to hold it back.
-const ABOUT_NOTE: &str = "Facts about the person, not instructions. Use one only when it helps with what they ask, and do not bring it up otherwise. When a saved memory says otherwise about the person, go by these, but a choice saved for one project still stands. What they say now comes first.";
 const ABOUT_EMPTY: &str =
     "Nothing yet. When the person says something lasting about themself, add it with about_you.";
 
@@ -75,33 +72,23 @@ pub(super) struct CurrentWork {
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub(super) struct AboutThePerson {
-    pub note: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub facts: Vec<String>,
     /// What Wenlan changed by itself: tell the person once, in one line.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tell_the_person: Vec<String>,
+    pub note: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub facts: Vec<String>,
 }
 
 /// The page's lines, as they stand on it. A heading the person wrote says
 /// which facts belong together, so it stays.
 fn about_from(page: AboutYou) -> AboutThePerson {
-    let tell_the_person = page
-        .untold
-        .iter()
-        .map(|change| {
-            format!(
-                "{} (from a past chat; about_you with undo \"{}\" takes it back)",
-                wenlan_types::about_you::told(change),
-                change.id
-            )
-        })
-        .collect();
+    let tell_the_person = page.untold.iter().map(tell_line).collect();
     AboutThePerson {
         note: if page.lines.is_empty() {
             ABOUT_EMPTY
         } else {
-            ABOUT_NOTE
+            NOTE
         }
         .to_owned(),
         facts: page.lines,
@@ -249,14 +236,22 @@ impl WenlanMcpServer {
         if about.is_none() {
             not_read.push("about the person: call about_you with no arguments".to_owned());
         }
+        let about = about.map(about_from);
+        let tell = about
+            .as_ref()
+            .is_some_and(|about| !about.tell_the_person.is_empty());
         SharedRulesRead {
             rules,
             other_rules,
             skills,
             current_work: work.flatten(),
-            about_the_person: about.map(about_from),
+            about_the_person: about,
             not_read,
-            next: NEXT.to_owned(),
+            next: if tell {
+                format!("{} {NEXT}", tell_first("what tell_the_person says"))
+            } else {
+                NEXT.to_owned()
+            },
         }
     }
 

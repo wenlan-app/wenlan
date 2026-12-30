@@ -3410,6 +3410,7 @@ async fn ux_chat_35_archiving_a_folders_pages_is_asked_in_the_box() {
         let daemon = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/api/knowledge/folders/delete"))
+            .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
             .and(body_partial_json(
                 json!({"archive_pages": false, "ask_first": true}),
             ))
@@ -3422,9 +3423,8 @@ async fn ux_chat_35_archiving_a_folders_pages_is_asked_in_the_box() {
             .and(path("/api/knowledge/folders/delete"))
             .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
             .and(body_partial_json(json!({
-                "archive_pages": true, "yes": {
-                    "source": "host_prompt", "shown_pages": ["page_a", "page_b"]
-                }
+                "archive_pages": true, "shown_pages": ["page_a", "page_b"],
+                "yes": {"source": "host_prompt"}
             })))
             .respond_with(
                 ResponseTemplate::new(200)

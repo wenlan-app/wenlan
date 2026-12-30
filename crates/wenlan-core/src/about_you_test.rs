@@ -202,9 +202,82 @@ fn ux_you_5_a_change_made_in_the_night_is_told_once() {
     store.change(&[fact("New to code")], &[], WENLAN).unwrap();
     let untold = store.page().untold;
     assert_eq!(untold[0].added, ["New to code"]);
-    store.mark_told(&[untold[0].id.clone()]).unwrap();
+    assert_eq!(store.ask_to_tell().unwrap().untold, untold);
+    store.change(&[fact("Lives in Lyon")], &[], WENLAN).unwrap();
+    // One a chat, the oldest first; only the one reported is told.
+    assert_eq!(store.ask_to_tell().unwrap().untold, untold);
+    let left = store.mark_told(&[&untold[0].id]).unwrap().untold;
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].added, ["Lives in Lyon"]);
+    assert_eq!(store.ask_to_tell().unwrap().untold, left);
+}
+
+#[test]
+fn ux_you_3_a_line_taken_off_before_a_chat_is_not_told() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open_at(dir.path(), 1);
+    store
+        .change(&[fact("Lives in Porto")], &[], "codex")
+        .unwrap();
+    let night = [fact("Lives in Lyon"), fact("New to code")];
+    let off = ["Lives in Porto".to_owned()];
+    store.change(&night, &off, WENLAN).unwrap();
+    let text = store.page().text;
+    store
+        .save(
+            &text
+                .replace("- Lives in Lyon\n", "")
+                .replace("to code", "to Code!"),
+            &text,
+        )
+        .unwrap();
+    let page = store.ask_to_tell().unwrap();
+    // The other is told in the page's own words, and not as if it stood in
+    // the replaced one's place.
+    for change in page.untold.iter().chain(&page.last_change) {
+        assert_eq!(change.added, ["New to Code!"]);
+        assert!(change.removed.is_empty());
+    }
+    assert!(page.start_text.contains("now says “New to Code!”."));
+}
+
+#[test]
+fn ux_you_3_a_line_much_like_the_new_one_is_not_told_in_its_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open_at(dir.path(), 1);
+    let night = [fact("Writes as alex_smith")];
+    store.change(&night, &[], WENLAN).unwrap();
+    let text = store.page().text;
+    let line = "- Writes as alex_smith";
+    let both = text.replace(line, &format!("- Writes as alex.smith\n{line}"));
+    store.save(&both, &text).unwrap();
+    let page = store.page();
+    assert_eq!(page.lines.len(), 2, "{}", page.text);
+    assert_eq!(page.untold[0].added, ["Writes as alex_smith"]);
+}
+
+#[test]
+fn ux_you_3_a_change_no_chat_passed_on_is_asked_for_in_three_chats() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open_at(dir.path(), 1);
+    store.change(&[fact("New to code")], &[], WENLAN).unwrap();
     drop(store);
-    assert!(open_at(dir.path(), 2).page().untold.is_empty());
+    // Two reads as one chat starts count once, and the next change waits.
+    for (at, asked) in [
+        (100, "New to code"),
+        (200, "New to code"),
+        (900, "New to code"),
+        (1800, "New to code"),
+        (2700, "Lives in Lyon"),
+    ] {
+        let mut store = open_at(dir.path(), at);
+        if at == 900 {
+            store.change(&[fact("Lives in Lyon")], &[], WENLAN).unwrap();
+        }
+        let page = store.ask_to_tell().unwrap();
+        assert_eq!(page.untold[0].added, [asked], "{at}");
+        assert!(page.start_text.contains(&format!("now says “{asked}”")));
+    }
 }
 
 #[test]
