@@ -217,7 +217,7 @@ impl WenlanClient {
     /// A clone whose requests carry the caller's session, or `self` unchanged
     /// when none resolves. `explicit` is the tool's `session` argument; it
     /// wins over `WENLAN_SESSION`, the conversation Codex names in the call, and
-    /// `CODEX_THREAD_ID`. The environment is read only when `use_env` (a local
+    /// `CODEX_THREAD_ID`. The last three count only when `use_env` (a local
     /// server, not a remote-facing one). The first
     /// time a session is seen the daemon is told where it ran. Best effort:
     /// a bad session or an unreachable daemon never fails the write.
@@ -225,6 +225,7 @@ impl WenlanClient {
         let env = |name| std::env::var(name).ok().filter(|_| use_env);
         let named = env(session_context::SESSION_ENV);
         let thread = crate::lock_state::calling_codex_thread()
+            .filter(|_| use_env)
             .or_else(|| env(session_context::CODEX_THREAD_ENV));
         let resolved =
             session_context::resolve_session(explicit, named.as_deref(), thread.as_deref());
