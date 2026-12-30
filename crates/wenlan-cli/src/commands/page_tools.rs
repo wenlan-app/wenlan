@@ -511,10 +511,20 @@ fn files_as_text(files: &[PageFile]) -> String {
                 file.new_files.join(", ")
             ));
         }
-        // The page's own words, unless a card already said the same.
-        let said = file.said.clone().filter(|_| file.dropped.is_none());
-        if let Some(why) = file.dropped_text().or(said) {
-            out.push_str(&format!("{}: {why}\n  {}\n", file.card, file.path));
+        // This page's own words, and another page's reason. Its own card's
+        // `Dropped` line is both, so it is said once.
+        let elsewhere = file.dropped_elsewhere();
+        let here = match elsewhere {
+            Some(_) => file.said.clone(),
+            None => file.dropped_text().or_else(|| file.said.clone()),
+        };
+        let told: Vec<String> = here.into_iter().chain(elsewhere).collect();
+        for why in &told {
+            out.push_str(&format!("{}: {why}\n", file.card));
+        }
+        // Two cards can share a title, so the path stands with the reason.
+        if !told.is_empty() {
+            out.push_str(&format!("  {}\n", file.path));
         }
     }
     out.push_str(&match (fine, out.is_empty()) {
@@ -2133,9 +2143,16 @@ pub(crate) mod tests {
             "First try: dropped\n  /f/old.png\n"
         );
         assert_eq!(
-            files_as_text(&[hall]),
+            files_as_text(&[hall.clone()]),
             "Hall: dropped on \"Material library\" for \"Hall\": the tail is cut off\n  /f/hall.png\n\
              Hall is also in: Material library (Hall, first try: Dropped for Hall: the tail is cut off)\n"
+        );
+        // This page's own words stay beside what the other page says.
+        hall.said = Some("Picked: calmer".into());
+        let text = files_as_text(&[hall]);
+        assert!(
+            text.starts_with("Hall: Picked: calmer\nHall: dropped on \"Material library\" for"),
+            "{text}"
         );
     }
 
