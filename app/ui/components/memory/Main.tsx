@@ -2132,7 +2132,9 @@ export default function Main({
   // The example has nothing to start: it opens on its pages, in the main area.
   const pagesInSidebar = newSidebarOn && sidebarLayout === "labels" && !exampleWiki;
   // Only the person's own library has "About you", never a team's or the example.
-  const ownLibrary = !exampleWiki && !teamAccess.member && !scope.team && !scope.teamPending;
+  // After a refresh, a window that was on a team counts as the team's until it is back there.
+  const backToTeam = workspaceSide.current === null && (startSides.shown ?? SCOPE_PRIVATE) !== SCOPE_PRIVATE;
+  const ownLibrary = !exampleWiki && !teamAccess.member && !scope.team && !scope.teamPending && !backToTeam;
   const wikiDirectory = (
     <WikiDirectory
       sidebar={newSidebarOn ? {
