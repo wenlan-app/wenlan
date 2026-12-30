@@ -73,7 +73,7 @@ function show() {
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
 
 /** What the daemon says from now on. */
-function now({ signIn = SIGNED_IN, library = NOT_KEPT, account = NO_ACCOUNT, shares = [] }: {
+function now({ signIn = SIGNED_IN, library = NOT_KEPT, account = signIn.state === "signed_out" ? { ...NO_ACCOUNT, state: "signed_out" } : NO_ACCOUNT, shares = [] }: {
   signIn?: GithubSignIn; library?: LibraryOnGithub; account?: WenlanAccount; shares?: SharedStatus[];
 }) {
   vi.mocked(githubSignIn).mockResolvedValue(signIn);
@@ -92,6 +92,18 @@ beforeEach(async () => {
 afterEach(() => { vi.clearAllMocks(); });
 
 describe("Settings › Account", () => {
+  it("UX-SIGN-17: waits to hear who is signed in before it shows Sync alone", async () => {
+    now({});
+    let answer = (_: GithubSignIn) => {};
+    vi.mocked(githubSignIn).mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    const { container } = show();
+    await waitFor(() => expect(wenlanAccount).toHaveBeenCalled());
+    await act(async () => {});
+    expect(container).toBeEmptyDOMElement();
+    answer(SIGNED_IN);
+    expect(await screen.findByRole("heading", { name: "Alex Kim" })).toBeVisible();
+  });
+
   it("UX-SIGN-1 ux_sign_1_signing_in_leads_to_the_library: one step at a time, and makes its place on GitHub", async () => {
     now({ signIn: { state: "signed_out" }, library: PAGES });
     show();
@@ -106,6 +118,7 @@ describe("Settings › Account", () => {
     expect(await screen.findByRole("heading", { name: "Your library in GitHub" }, { timeout: 4000 })).toBeVisible();
     expect(keepLibraryOnGithub).not.toHaveBeenCalled();
     vi.mocked(keepLibraryOnGithub).mockResolvedValue({ ...NOT_KEPT, problem: { why: "not_allowed" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled(), { timeout: 4000 });
     press("Continue");
     expect(await screen.findByRole("heading", { name: "Make a place on GitHub" })).toBeVisible();
     expect(keepLibraryOnGithub).toHaveBeenCalledWith("alex/wenlan");

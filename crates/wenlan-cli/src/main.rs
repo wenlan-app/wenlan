@@ -334,12 +334,15 @@ enum Commands {
     },
     /// See your Wenlan account: how you sign in, your library and your
     /// computers.
+    // Hidden with `github` until people can sign in (UX-SIGN-17).
+    #[command(hide = true)]
     Account {
         #[command(subcommand)]
         command: Option<commands::account::AccountCommand>,
     },
     /// Keep your library or a notes folder in your own private GitHub
     /// repository.
+    #[command(hide = true)]
     Github {
         #[command(subcommand)]
         command: Option<commands::github::GithubCommand>,
@@ -363,7 +366,8 @@ enum Commands {
 
 /// Help groups for `wenlan --help`, in display order. Only names live here;
 /// each description stays on its `Commands` doc comment. Hidden subcommands
-/// (`sweep`, `agents`) are deliberately absent. The first `FIRST_PAGE_GROUPS`
+/// (`sweep`, `agents`, and `account` and `github` until people can sign in) are
+/// deliberately absent. The first `FIRST_PAGE_GROUPS`
 /// groups are the short help; `wenlan help all` writes out every group.
 const HELP_GROUPS: &[(&str, &[&str])] = &[
     (
@@ -380,9 +384,9 @@ const HELP_GROUPS: &[(&str, &[&str])] = &[
     (
         "More",
         &[
-            "skills", "memories", "sources", "account", "github", "follow", "unfollow", "follows",
-            "spaces", "repo", "undo", "backup", "fix", "activity", "curate", "lint", "models",
-            "keys", "steep", "outbox", "export", "entities", "tool",
+            "skills", "memories", "sources", "follow", "unfollow", "follows", "spaces", "repo",
+            "undo", "backup", "fix", "activity", "curate", "lint", "models", "keys", "steep",
+            "outbox", "export", "entities", "tool",
         ],
     ),
 ];
@@ -2055,6 +2059,18 @@ mod catalog_tests {
 
     /// `wenlan pages lock|unlock <id>` parse as the review-lock actions, and
     /// a plain query (or no argument) still browses pages as before.
+    #[test]
+    fn ux_sign_17_no_help_names_signing_in_before_accounts_work() {
+        let cmd = Cli::command();
+        for name in ["account", "github"] {
+            assert!(cmd.find_subcommand(name).unwrap().is_hide_set(), "{name}");
+        }
+        let help = super::grouped_help_template(&cmd, true).to_lowercase();
+        for word in ["github", "your account"] {
+            assert!(!help.contains(word), "{word}: {help}");
+        }
+    }
+
     #[test]
     fn a_typo_tip_never_names_a_hidden_command() {
         let hidden: Vec<String> = Cli::command()

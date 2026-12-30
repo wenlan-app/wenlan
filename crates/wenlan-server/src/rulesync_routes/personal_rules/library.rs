@@ -12,11 +12,13 @@
 //! A skill can run something, so it comes in the way an AI tool's save does:
 //! a plain one goes to the tools with Undo, any other waits for the person.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 
 use wenlan_core::shared_space::rules::{self as shared, Part, Texts};
 use wenlan_core::shared_space::skills as shared_skills;
+use wenlan_types::account::AccountState;
 
 use super::applied::AutoUpdate;
 use super::*;
@@ -25,9 +27,26 @@ use super::*;
 const TRY_AGAIN: Duration = Duration::from_secs(10 * 60);
 static COULD_NOT: Mutex<Option<(Texts, Instant)>> = Mutex::new(None);
 
+/// What the last pass found: rules and skills do not travel yet.
+static STAYS_HERE: AtomicBool = AtomicBool::new(false);
+
+/// Whether the library's main computer makes Wenlan's own changes to the
+/// rules, and they come here.
+pub(super) fn left_to_main() -> bool {
+    !STAYS_HERE.load(Ordering::Relaxed)
+        && shared::left_to_main_at(&wenlan_core::shared_space::settings_path())
+}
+
 /// One pass with the library's folder. The caller has seen that Wenlan
 /// writes the tools' rules on this computer.
 pub(crate) async fn library_tick(state: &SharedState, db: &wenlan_core::db::MemoryDB) {
+    let account = state.read().await.account.clone();
+    let account = account.map(|account| account.status().state);
+    let travels = travels(account, crate::github_library_routes::on_or_starting());
+    STAYS_HERE.store(!travels, Ordering::Relaxed);
+    if !travels {
+        return;
+    }
     // A step already changing the rules goes first.
     let Ok(_serial) = crate::skill_grow::SKILLS_MUTATION_LOCK.try_lock() else {
         return;
@@ -38,6 +57,13 @@ pub(crate) async fn library_tick(state: &SharedState, db: &wenlan_core::db::Memo
     if let Err(error) = skills_pass(db).await {
         tracing::warn!("[skills] the library's skills wait for the next pass: {error:#}");
     }
+}
+
+/// Whether rules and skills go along with the library. They come with signing
+/// in, so not before people can (UX-SIGN-17): a library in a cloud folder
+/// takes along what it always did, until then.
+pub(super) fn travels(account: Option<AccountState>, on_github: bool) -> bool {
+    on_github || account.is_some_and(|state| state != AccountState::Off)
 }
 
 async fn pass(state: &SharedState, db: &wenlan_core::db::MemoryDB) -> Result<()> {

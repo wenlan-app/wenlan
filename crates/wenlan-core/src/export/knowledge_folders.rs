@@ -1310,6 +1310,15 @@ pub fn create_knowledge_folder(
     parent_path: &str,
     name: &str,
 ) -> Result<String, WenlanError> {
+    add_knowledge_folder(path, parent_path, name).map(|(created, _)| created)
+}
+
+/// [`create_knowledge_folder`], also saying whether the folder was there already.
+pub fn add_knowledge_folder(
+    path: &Path,
+    parent_path: &str,
+    name: &str,
+) -> Result<(String, bool), WenlanError> {
     validate_knowledge_folder_path(parent_path)?;
     validate_component(name)?;
     if reserved_directory(name) {
@@ -1325,8 +1334,9 @@ pub fn create_knowledge_folder(
     KnowledgeProjectionWrite::with_projection_capabilities(path, |capabilities| {
         read_state_strict(&capabilities.wenlan)?;
         let parent = open_folder(&capabilities.root, parent_path)?;
+        let existed = parent.symlink_metadata(name).is_ok();
         ensure_child_folder(&parent, name)?;
-        Ok(created_path)
+        Ok((created_path, existed))
     })
 }
 

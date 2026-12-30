@@ -28,8 +28,8 @@ use wenlan_types::rulesync_skill::{
     SaveSkillRequest, SaveSkillResult, SavedSkillScope, SavedSkillTool, SkillDeliveryChange,
     SkillDeliveryFile, SkillDeliveryPreview, SkillPermissionChange, SkillProposal,
     SkillProposalChanges, SkillProposalOrigin, SkillProposalsResponse, SkillReviewAction,
-    SkillReviewRequest, WithdrawSkillsRequest, WithdrawSkillsResponse, PENDING_SKILLS_COMMAND,
-    SKILL_UNCHANGED,
+    SkillReviewRequest, SkillUndo, WithdrawSkillsRequest, WithdrawSkillsResponse,
+    PENDING_SKILLS_COMMAND, SKILL_UNCHANGED,
 };
 use wenlan_types::skill_registry::{InstalledSkill, InstalledSkillRow, Scope, Verdict};
 
@@ -241,24 +241,28 @@ fn agent_saves(
             renders.render(target, skills)
         }) {
             Ok(written) => {
+                let undo = written.as_ref().map(|sent| sent.undo.clone());
                 let message = written.as_ref().map_or_else(
                     || SKILL_UNCHANGED.to_owned(),
                     |sent| sent.told(&proposal.name),
                 );
                 with_outdated(
-                    saved_with_delivery(
-                        proposal.name,
-                        RulesSyncReport {
-                            written: written.map_or_else(Vec::new, |sent| sent.written),
-                            blocked: Vec::new(),
-                            blocked_codes: Vec::new(),
-                            notice_codes: Vec::new(),
-                            kept_in_place: Vec::new(),
-                            proposals: Vec::new(),
-                            bring_in_undo_id: None,
-                            left_as_edited: Vec::new(),
-                            message,
-                        },
+                    with_undo(
+                        saved_with_delivery(
+                            proposal.name,
+                            RulesSyncReport {
+                                written: written.map_or_else(Vec::new, |sent| sent.written),
+                                blocked: Vec::new(),
+                                blocked_codes: Vec::new(),
+                                notice_codes: Vec::new(),
+                                kept_in_place: Vec::new(),
+                                proposals: Vec::new(),
+                                bring_in_undo_id: None,
+                                left_as_edited: Vec::new(),
+                                message,
+                            },
+                        ),
+                        undo,
                     ),
                     outdated,
                 )
@@ -1116,6 +1120,7 @@ pub(crate) fn accept_skill_review(
         outdated: false,
         name,
         delivery: Some(delivery),
+        undo: None,
     })
 }
 
@@ -1173,7 +1178,28 @@ fn saved_with_delivery(name: String, delivery: RulesSyncReport) -> SaveSkillResu
         outdated: false,
         name,
         delivery: Some(delivery),
+        undo: None,
     }
+}
+
+fn with_undo(mut result: SaveSkillResult, by_card: Option<SkillUndo>) -> SaveSkillResult {
+    if let SaveSkillResult::Saved { undo, .. } = &mut result {
+        *undo = by_card;
+    }
+    result
+}
+
+/// Take back the skill save `code` names, as Undo on the Skills page does.
+/// `None` when a later save of the skill joined it or it is gone.
+pub(crate) fn undo_saved_skill(
+    setup: &Setup,
+    code: &str,
+    render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+) -> Result<Option<()>> {
+    let Some(id) = sent::saved_as(&setup.data, code)? else {
+        return Ok(None);
+    };
+    undo_sent_edit(setup, &id, render).map(|_| Some(()))
 }
 
 fn with_outdated(mut result: SaveSkillResult, outdated: bool) -> SaveSkillResult {
