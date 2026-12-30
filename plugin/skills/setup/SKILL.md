@@ -84,7 +84,7 @@ comparing numerically per component with build metadata (`+g<sha>`) stripped.
   runtime (`result=older`):
 
 ```bash
-npx -y wenlan@0.24.7 setup
+npx -y wenlan@0.24.8 setup
 export PATH="$HOME/.wenlan/bin:$PATH"
 ```
 
@@ -107,7 +107,7 @@ pinned to this plugin's exact version. It installs the runtime into
 prints the status:
 
 ```bash
-npx -y wenlan@0.24.7 setup
+npx -y wenlan@0.24.8 setup
 export PATH="$HOME/.wenlan/bin:$PATH"
 ```
 
