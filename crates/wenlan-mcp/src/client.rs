@@ -418,9 +418,7 @@ impl WenlanClient {
             && answer
                 .content_length()
                 .is_some_and(|length| length <= MAX_ERROR_RESPONSE_BYTES as u64);
-        let local = reqwest::Url::parse(&self.base_url)
-            .is_ok_and(|url| matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")));
-        if !local || !(foreign || refused_in_json) {
+        if !self.is_local() || !(foreign || refused_in_json) {
             return Ok(answer);
         }
         let mut whole = http::Response::new(());
@@ -467,6 +465,11 @@ impl WenlanClient {
         health.bytes().await.is_ok_and(|body| {
             !body.is_empty() && !wenlan_types::responses::health_is_wenlans(&body)
         })
+    }
+
+    pub(crate) fn is_local(&self) -> bool {
+        reqwest::Url::parse(&self.base_url)
+            .is_ok_and(|url| matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")))
     }
 
     /// Parse a successful response body as JSON.

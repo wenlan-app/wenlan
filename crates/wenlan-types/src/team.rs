@@ -227,6 +227,50 @@ pub struct TeamAdminRequest {
     pub admin: bool,
 }
 
+/// A proposed change, never an answer. The complete list replaces the
+/// person's grants, including access inherited from the team.
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum TeamChange {
+    Invite {
+        person: String,
+        spaces: Vec<TeamSpaceAccess>,
+    },
+    ChangeSpaces {
+        person: String,
+        spaces: Vec<TeamSpaceAccess>,
+    },
+    Remove {
+        person: String,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TeamQuestion {
+    Ask {
+        id: String,
+        version: String,
+        lines: Vec<String>,
+    },
+    Refused(String),
+}
+
+/// The host's yes names only what the daemon already holds.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TeamAnswer {
+    pub id: String,
+    pub version: String,
+    pub source: crate::personal_rules::AiToolAnswerSource,
+}
+
+/// May contain the one copy of a new invite link. Never log this.
+#[derive(Serialize, Deserialize)]
+pub struct TeamChangeReply {
+    pub message: String,
+}
+
 /// Body of `POST /api/team/members`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TeamAddMemberRequest {
@@ -746,6 +790,17 @@ pub fn is_invite_token(token: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ux_team_1_the_answer_cannot_supply_a_new_change() {
+        let answer = serde_json::json!({"id":"one","version":"v","source":"host_prompt"});
+        assert!(serde_json::from_value::<TeamAnswer>(answer.clone()).is_ok());
+        let mut changed = answer;
+        changed["action"] = serde_json::json!("remove");
+        assert!(serde_json::from_value::<TeamAnswer>(changed).is_err());
+        let plain = serde_json::json!({"action":"invite","person":"Amy","spaces":[],"yes":true});
+        assert!(serde_json::from_value::<TeamChange>(plain).is_err());
+    }
 
     #[test]
     fn an_invite_token_has_its_own_shape() {

@@ -405,9 +405,10 @@ fn manifest_counts_match_the_spec() {
     // taking back their own waiting skill suggestions bring it to 491. AI-tool
     // rule review waiting and answer bring it to 493. A conversation reading the
     // tools' notes adds two (UX-MEM-14), one checking pages two more (UX-HAND-9).
+    // UX-TEAM-1 adds the question and its answer.
     assert_eq!(
         HTTP_READERS.len(),
-        535, // +2: what the person was not told yet; +1: Undo of an AI tool's own rule or skill change; +4: the person's About you page; +4: a material card's original files; +2: the person's own order of the sidebar; +3: the Wenlan account; +3: the library on GitHub; +3: connecting a folder to GitHub; +4: the person's GitHub sign-in (state only); +2: a conversation checking pages; +2: a conversation reading the tools' notes; +1: the pages that need a look, by title; +1 Fix now; +2: renaming and deleting a folder; memory source readers; sorting a project into topics; +3 the web app's files as bytes
+        537, // +2: what the person was not told yet; +1: Undo of an AI tool's own rule or skill change; +4: the person's About you page; +4: a material card's original files; +2: the person's own order of the sidebar; +3: the Wenlan account; +3: the library on GitHub; +3: connecting a folder to GitHub; +4: the person's GitHub sign-in (state only); +2: a conversation checking pages; +2: a conversation reading the tools' notes; +1: the pages that need a look, by title; +1 Fix now; +2: renaming and deleting a folder; memory source readers; sorting a project into topics; +3 the web app's files as bytes
         "registered (method, path, handler) triples"
     );
     // 61 tools with the read-only `list_skills` and `search_skills`; 63
@@ -419,7 +420,8 @@ fn manifest_counts_match_the_spec() {
     // 78 with `rename_folder` and `delete_folder`; 79 with `page_files`;
     // 80 with the card's `card_click`; 81 with `about_you`; 82 with its `card_undo`;
     // 83 with `show_changes`, listed only in the Claude app.
-    assert_eq!(MCP_READERS.len(), 83, "#[tool( declarations");
+    // 84 with `ask_to_change_team`.
+    assert_eq!(MCP_READERS.len(), 84, "#[tool( declarations");
     // No hand-bumped CLI count here: `wenlan-cli`'s
     // `catalog_tests::truth_manifest_cli_rows_match_clap_subcommands` derives
     // the expected set from clap's `Commands` enum, which this crate cannot see.

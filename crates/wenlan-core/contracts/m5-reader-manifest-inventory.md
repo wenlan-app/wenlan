@@ -757,6 +757,8 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `POST` | `/api/team/members/{id}/approve` | main | no | not_applicable | `none` | — | receipt only: the member as the owner's list shows them; no page text |
 | `POST` | `/api/team/members/{id}/compromised` | main | no | not_applicable | `none` | — | receipt only: the member and their new key, shown once; no page text |
 | `PUT` | `/api/team/members/{id}/admin` | main | no | not_applicable | `none` | — | receipt only: the member's name, Spaces and whether they are an admin; no page text |
+| `POST` | `/api/team/ai-tool/question` | main | no | not_applicable | `none` | — | team member and Space grants for the owner's question box; no Page records |
+| `POST` | `/api/team/ai-tool/answer` | main | no | not_applicable | `none` | — | one team change and a one-time invite reply; no Page records |
 | `GET` | `/api/team/members/{id}/keys` | main | no | not_applicable | `none` | — | status only: the names and dates of a member's AI tools, for the owner; never a key, no page text |
 | `DELETE` | `/api/team/members/{id}/keys/{key}` | main | no | not_applicable | `none` | — | receipt only: the member's AI tools left, names and dates; never a key, no page text |
 | `GET` | `/api/team/my-tools` | main | no | not_applicable | `none` | — | status only: this person's AI tools on each team they joined, names and dates; never a key, no page text |
@@ -1167,6 +1169,7 @@ must be demoted individually with a recorded reason. **Every MCP tool is
 | `list_skills` | no | not_applicable | `none` | held SKILL.md folders: names, scope, source and safety verdict; no Page prose |
 | `search_skills` | no | not_applicable | `none` | skills.sh results and safety verdicts; no library text |
 | `ask_to_sync_rules` | no | not_applicable | `none` | waiting page-move offer: rule count and tool names; no page text |
+| `ask_to_change_team` | no | not_applicable | `none` | the owner's team question and answer, including an invite link once; no Page records |
 | `answer_rule_plan` | no | not_applicable | `none` | fixed outcome text for the person's answer; no page text |
 | `card_click` | no | not_applicable | `none` | fixed outcome text for a click on the card's link; no page text |
 | `card_undo` | no | not_applicable | `none` | fixed outcome text for a press of the card's Undo, plus the item's own name; no page text |

@@ -960,13 +960,7 @@ pub fn shares_at(path: &Path) -> Result<Vec<(Scope, ShareSettings)>, WenlanError
     Ok(read_settings(path)?.all())
 }
 
-/// Takes the settings file, changes it under its lock with `change`, and
-/// writes it back when `change` returns true.
-fn change_settings<T>(
-    path: &Path,
-    change: impl FnOnce(&mut SettingsStore) -> (bool, T),
-) -> Result<T, WenlanError> {
-    use std::io::Write;
+pub(crate) fn lock_settings(path: &Path) -> Result<std::fs::File, WenlanError> {
     let parent = path
         .parent()
         .ok_or_else(|| WenlanError::Validation(format!("no folder for {}", path.display())))?;
@@ -978,6 +972,18 @@ fn change_settings<T>(
         .write(true)
         .open(path.with_extension("lock"))?;
     fs2::FileExt::lock_exclusive(&lock)?;
+    Ok(lock)
+}
+
+/// Takes the settings file, changes it under its lock with `change`, and
+/// writes it back when `change` returns true.
+fn change_settings<T>(
+    path: &Path,
+    change: impl FnOnce(&mut SettingsStore) -> (bool, T),
+) -> Result<T, WenlanError> {
+    use std::io::Write;
+    let _lock = lock_settings(path)?;
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
     let mut store = read_settings(path)?;
     let (changed, out) = change(&mut store);
     if changed {

@@ -702,6 +702,18 @@ pub async fn global_routes_enforce_scope_contracts() {
             Some(serde_json::json!({"name":"missing"})),
         ),
         (
+            Method::Post,
+            "/api/team/ai-tool/question",
+            "/api/team/ai-tool/question",
+            Some(serde_json::json!({"action":"remove","person":"Amy"})),
+        ),
+        (
+            Method::Post,
+            "/api/team/ai-tool/answer",
+            "/api/team/ai-tool/answer",
+            Some(serde_json::json!({"id":"missing","version":"missing","source":"host_prompt"})),
+        ),
+        (
             Method::Get,
             "/api/rules/personal/ai-tool/waiting",
             "/api/rules/personal/ai-tool/waiting",

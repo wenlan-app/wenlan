@@ -1,0 +1,318 @@
+// SPDX-License-Identifier: Apache-2.0
+//! UX-TEAM-1. Only a host prompt can answer. No tool takes a yes, a
+//! question id or the person's key from the model.
+
+use super::{TransportMode, WenlanMcpServer};
+use crate::client::WenlanError;
+use crate::plan_answer::{plan_answer_source, AnswerSource, HostAnswer, AI_TOOL_MARKER};
+use rmcp::{
+    model::{CallToolResult, ContentBlock},
+    service::{Peer, RoleServer},
+};
+use schemars::JsonSchema;
+use serde::Deserialize;
+use wenlan_types::personal_rules::AiToolAnswerSource;
+use wenlan_types::team::{
+    TeamAccess, TeamAnswer, TeamChange, TeamChangeReply, TeamQuestion, TeamSpaceAccess,
+};
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AskToChangeTeamParams {
+    action: Action,
+    /// The person's name as given in the chat.
+    person: String,
+    /// For invite or change_spaces, the complete list of Spaces. Use [] only
+    /// for an explicit whole-team invitation or to take away all Spaces.
+    /// Leave this out for remove.
+    spaces: Option<Vec<Grant>>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum Action {
+    Invite,
+    ChangeSpaces,
+    Remove,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Grant {
+    space: String,
+    /// Read unless the person asked for editing.
+    #[serde(default)]
+    access: Access,
+}
+
+#[derive(Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum Access {
+    #[default]
+    Read,
+    Edit,
+}
+
+fn refusal(message: &str) -> CallToolResult {
+    CallToolResult::error(vec![ContentBlock::text(message)])
+}
+
+pub(super) fn people() -> CallToolResult {
+    refusal("Use Wenlan's People screen or your own terminal.")
+}
+
+fn relay(id: String, version: String, answer: Option<HostAnswer>) -> Option<TeamAnswer> {
+    // Never pass call metadata. There's no card button for team changes.
+    let AnswerSource::HostPrompt = plan_answer_source("ask_to_change_team", None, answer).ok()?
+    else {
+        return None;
+    };
+    Some(TeamAnswer {
+        id,
+        version,
+        source: AiToolAnswerSource::HostPrompt,
+    })
+}
+
+impl WenlanMcpServer {
+    pub(super) fn can_ask_about_team(&self, peer: &Peer<RoleServer>) -> bool {
+        self.transport == TransportMode::Stdio
+            && self.agent_identity.team_member().is_none()
+            && self.team_library.is_none()
+            && self.space_pin.is_none()
+            && !crate::lock_state::is_locked()
+            && self.client.is_local()
+            && self.host_prompt_reaches_the_person(peer)
+    }
+
+    pub(super) async fn ask_to_change_team_impl(
+        &self,
+        peer: &Peer<RoleServer>,
+        params: AskToChangeTeamParams,
+    ) -> CallToolResult {
+        if !self.can_ask_about_team(peer) {
+            return people();
+        }
+        let person = params.person;
+        let spaces = params.spaces.map(|list| {
+            list.into_iter()
+                .map(|grant| TeamSpaceAccess {
+                    space: grant.space,
+                    access: match grant.access {
+                        Access::Read => TeamAccess::Read,
+                        Access::Edit => TeamAccess::Write,
+                    },
+                    id: None,
+                })
+                .collect()
+        });
+        let change = match (params.action, spaces) {
+            (Action::Invite, Some(spaces)) => TeamChange::Invite { person, spaces },
+            (Action::ChangeSpaces, Some(spaces)) => TeamChange::ChangeSpaces { person, spaces },
+            (Action::Remove, None) => TeamChange::Remove { person },
+            _ => return refusal("Give the full list of Spaces for an invite or access change. For removal, give only the name."),
+        };
+        let question = self
+            .client
+            .post_with_header::<_, TeamQuestion>(
+                "/api/team/ai-tool/question",
+                &change,
+                AI_TOOL_MARKER.0,
+                AI_TOOL_MARKER.1,
+            )
+            .await;
+        let (id, version, lines) = match question {
+            Ok(TeamQuestion::Ask { id, version, lines }) => (id, version, lines),
+            Ok(TeamQuestion::Refused(message)) => return refusal(&message),
+            Err(_) => return people(),
+        };
+        let form = self.box_form(peer);
+        let lines: Vec<_> = lines.iter().map(String::as_str).collect();
+        let Some(message) = form.lay_out(&lines, "makes this change") else {
+            return refusal("The full question won't fit here. Use Wenlan's People screen.");
+        };
+        let answer = form.ask(peer, message).await;
+        let Some(answer) = relay(id, version, answer) else {
+            return CallToolResult::success(vec![ContentBlock::text(
+                "Nothing changed. Use Wenlan's People screen to try again.",
+            )]);
+        };
+        match self
+            .client
+            .post_with_header::<_, TeamChangeReply>(
+                "/api/team/ai-tool/answer",
+                &answer,
+                AI_TOOL_MARKER.0,
+                AI_TOOL_MARKER.1,
+            )
+            .await
+        {
+            Ok(reply) => CallToolResult::success(vec![ContentBlock::text(reply.message)]),
+            Err(WenlanError::Api { status: 409, .. }) => {
+                refusal("The team changed or the question expired. Ask again.")
+            }
+            Err(_) => refusal("Wenlan couldn't confirm the change. Check Wenlan's People screen."),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::client::{AgentIdentity, WenlanClient};
+    use crate::updated_tool_tests::{server, McpTestClient};
+    use serde_json::json;
+    use tracing_subscriber::prelude::*;
+    use wiremock::{
+        matchers::{body_json, header, method, path},
+        Mock, MockServer, ResponseTemplate,
+    };
+
+    const TOOL: &str = "ask_to_change_team";
+    const LINK: &str = "https://team.example.com/join#wlt_private";
+
+    #[tokio::test]
+    async fn ux_team_1_only_a_host_yes_relays_the_question_and_the_link_never_reaches_logs() {
+        let _lock = crate::lock_state::ENV_LOCK.lock().await;
+        // ask_form returns None on timeout, including a host that never answers.
+        assert!(relay("id".into(), "version".into(), None).is_none());
+        let log = tempfile::NamedTempFile::new().unwrap();
+        let subscriber = tracing_subscriber::registry().with(
+            tracing_subscriber::fmt::layer()
+                .with_writer(log.reopen().unwrap())
+                .with_filter(tracing_subscriber::filter::filter_fn(
+                    crate::stdio::safe_to_log,
+                )),
+        );
+        let _guard = tracing::subscriber::set_default(subscriber);
+        let daemon = MockServer::start().await;
+        let lines = [
+            "Invite “Amy” to “Acme”?",
+            "In “Design” they can read.",
+            "Anyone with the link can join until you replace it or remove them.",
+        ];
+        Mock::given(method("POST")).and(path("/api/team/ai-tool/question"))
+            .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
+            .and(body_json(json!({"action":"invite","person":"Amy","spaces":[{"space":"Design","access":"read"}]})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"ask":{"id":"id","version":"v","lines":lines}})))
+            .expect(4).mount(&daemon).await;
+        Mock::given(method("POST"))
+            .and(path("/api/team/ai-tool/answer"))
+            .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
+            .and(body_json(
+                json!({"id":"id","version":"v","source":"host_prompt"}),
+            ))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"message":format!("Invited Amy to Acme. {LINK}")})),
+            )
+            .expect(1)
+            .mount(&daemon)
+            .await;
+        let (mut client, _, task) = McpTestClient::connect_with(
+            server(daemon.uri()),
+            json!({"name":"codex-mcp-client","version":"1.0"}),
+            json!({"elicitation":{"form":{}}}),
+        )
+        .await;
+        let args = json!({"action":"invite","person":"Amy","spaces":[{"space":"Design"}]});
+        Mock::given(method("POST"))
+            .and(path("/api/team/ai-tool/question"))
+            .and(body_json(json!({"action":"remove","person":"Amy"})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "ask":{"id":"long","version":"v","lines":["Remove Amy from Acme?", "Design".repeat(60)]}
+            })))
+            .expect(1)
+            .mount(&daemon)
+            .await;
+        let too_long = client
+            .request_answering(
+                "tools/call",
+                json!({"name":TOOL,"arguments":{"action":"remove","person":"Amy"}}),
+                |_| panic!("the question would be cut"),
+            )
+            .await;
+        assert!(too_long.to_string().contains("People screen"));
+        let forged = client
+            .call_tool(TOOL, json!({"action":"remove","person":"Amy","yes":true}))
+            .await;
+        assert!(forged["error"].is_object() || forged["result"]["isError"] == true);
+        for answer in [
+            json!({"action":"decline"}),
+            json!({"action":"cancel"}),
+            json!({"action":"accept","content":{"answer":"Not now"}}),
+            json!({"action":"accept","content":{"answer":"Yes"}}),
+        ] {
+            let reply = client
+                .request_answering(
+                    "tools/call",
+                    json!({"name":TOOL,"arguments":args,"_meta":{"openai/action_name":TOOL}}),
+                    |prompt| {
+                        assert_eq!(prompt["method"], "elicitation/create");
+                        assert_eq!(
+                            prompt["params"]["message"],
+                            format!("{}\nOnly you can answer this.", lines.join("\n"))
+                        );
+                        assert_eq!(
+                            prompt["params"]["requestedSchema"]["properties"]["answer"]["default"],
+                            "Not now"
+                        );
+                        Some(answer.clone())
+                    },
+                )
+                .await;
+            assert_eq!(
+                reply.to_string().matches(LINK).count(),
+                usize::from(answer["content"]["answer"] == "Yes")
+            );
+        }
+        drop(client);
+        task.await.unwrap();
+        daemon.verify().await;
+        let logged = std::fs::read_to_string(log.path()).unwrap();
+        assert!(logged.contains("Service initialized"));
+        assert!(!logged.contains(LINK));
+    }
+
+    #[tokio::test]
+    async fn ux_team_1_no_box_member_and_web_connections_never_offer_or_call_the_tool() {
+        let _lock = crate::lock_state::ENV_LOCK.lock().await;
+        let uri = "http://127.0.0.1:9";
+        let host = json!({"name":"claude-code","version":"1.0"});
+        for (transport, identity, capabilities) in [
+            (
+                TransportMode::Stdio,
+                AgentIdentity::from("agent".into()),
+                json!({}),
+            ),
+            (
+                TransportMode::Stdio,
+                AgentIdentity::from("agent".into()).for_team_member("member".into()),
+                json!({"elicitation":{}}),
+            ),
+            (
+                TransportMode::Http,
+                AgentIdentity::from("agent".into()),
+                json!({"elicitation":{}}),
+            ),
+        ] {
+            let server = WenlanMcpServer::new_with_identity(
+                WenlanClient::new(uri.into()),
+                transport,
+                identity,
+                None,
+            );
+            let (mut client, _, _task) =
+                McpTestClient::connect_with(server, host.clone(), capabilities).await;
+            assert!(!client
+                .request("tools/list", json!({}))
+                .await
+                .to_string()
+                .contains(TOOL));
+            let reply = client
+                .call_tool(TOOL, json!({"action":"remove","person":"Amy"}))
+                .await;
+            assert!(reply.to_string().contains("People screen"));
+        }
+    }
+}
