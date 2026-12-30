@@ -3833,8 +3833,8 @@ async fn a_deleted_or_renamed_space_never_reaches_another_spaces_people() {
 async fn a_stopped_team_starts_again_where_it_was() {
     let scratch = tempfile::tempdir().unwrap();
     if !crate::person_key::person_key_test::in_isolated_child(
-        "team_routes::team_routes_test::a_stopped_team_starts_again_where_it_was",
-        &[],
+        "team_routes::tests::a_stopped_team_starts_again_where_it_was",
+        &[(TEAM_URL_ENV, ""), ("WENLAN_NO_AUTOSTART", "1")],
         scratch.path(),
     ) {
         return;
@@ -3869,6 +3869,42 @@ async fn a_stopped_team_starts_again_where_it_was() {
     let _ = start(Some(here), Some(18055)).await.unwrap();
     let first = kept();
     assert_eq!(first, ("127.0.0.1:18055".into(), here.into()));
+    // A running team without a saved address can use start again with its
+    // current name and port. Exercise the same question before and after.
+    team::set_url(&team::team_path(), None).unwrap();
+    let ask = || {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            wenlan_types::requests::CALLER_HEADER,
+            wenlan_types::requests::MCP_CALLER_VALUE.parse().unwrap(),
+        );
+        let peer = Some(Extension(
+            axum::extract::ConnectInfo::<std::net::SocketAddr>("127.0.0.1:50000".parse().unwrap()),
+        ));
+        ai_tool::question(
+            State(state.clone()),
+            peer,
+            headers,
+            Json(wenlan_types::team::TeamChange::Invite {
+                person: "Dee".into(),
+                spaces: vec![],
+            }),
+        )
+    };
+    let Json(wenlan_types::team::TeamQuestion::Refused(reason)) = ask().await.unwrap() else {
+        panic!("the team has no address");
+    };
+    assert!(
+        reason.contains("wenlan team start")
+            && reason.contains("--url")
+            && reason.contains("--port")
+    );
+    let _ = start(Some(here), Some(18055)).await.unwrap();
+    let Json(wenlan_types::team::TeamQuestion::Ask { lines, .. }) = ask().await.unwrap() else {
+        panic!("the saved address should allow the question");
+    };
+    assert!(lines.contains(&format!("Link for {here}.")));
+    assert_eq!(kept(), first);
     let _ = handle_stop_team(person.clone()).await.unwrap();
     let _ = start(None, None).await.unwrap();
     assert_eq!(kept(), first);

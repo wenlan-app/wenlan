@@ -90,10 +90,6 @@ impl TeamChangePlan {
             ));
         }
         let (snapshot, available) = snapshot(path, &file)?;
-        let mut names = HashSet::new();
-        if available.keys().any(|name| !names.insert(name_key(name))) {
-            return Err(refuse("Two Spaces have names that look alike."));
-        }
         let (person, spaces) = match &change {
             TeamChange::Invite { person, spaces } | TeamChange::ChangeSpaces { person, spaces } => {
                 (person, spaces.as_slice())
@@ -145,6 +141,13 @@ impl TeamChangePlan {
                 return Err(refuse("Use each Space's exact name once."));
             }
         }
+        let address = address
+            .map(|url| {
+                reqwest::Url::parse(&url)
+                    .map(|parsed| parsed.as_str().trim_end_matches('/').to_owned())
+                    .map_err(|_| refuse("Check the team's invite address."))
+            })
+            .transpose()?;
         if invite {
             let base = address
                 .as_deref()
@@ -185,8 +188,8 @@ impl TeamChangePlan {
                 ));
             }
         }
+        let mut old = member.map(Member::space_grants).unwrap_or_default();
         if let Some(member) = member {
-            let mut old = member.space_grants();
             if member.is_admin() {
                 lines.push("Loses admin rights.".into());
             }
@@ -200,11 +203,11 @@ impl TeamChangePlan {
             }
             let mut lost = Vec::new();
             let mut editing = Vec::new();
-            for (name, grant) in old {
+            for (name, &grant) in &old {
                 match grants.get(name.as_str()) {
-                    None => lost.push(format!("“{}” ({})", visible(&name)?, access(grant))),
+                    None => lost.push(format!("“{}” ({})", visible(name)?, access(grant))),
                     Some(TeamAccess::Read) if grant == TeamAccess::Write => {
-                        editing.push(format!("“{}”", visible(&name)?));
+                        editing.push(format!("“{}”", visible(name)?));
                     }
                     _ => {}
                 }
@@ -229,6 +232,21 @@ impl TeamChangePlan {
             lines.push(
                 "Copies link to clipboard. Anyone with it can join until you remove them.".into(),
             );
+        }
+        // Check each distinct name in the question against the other names
+        // shown and against the catalog. A grant can outlive its shared Space.
+        let shown: HashSet<_> = grants
+            .keys()
+            .copied()
+            .chain(old.keys().map(String::as_str))
+            .collect();
+        let mut names = HashSet::new();
+        if shown.iter().any(|name| !names.insert(name_key(name)))
+            || available
+                .keys()
+                .any(|name| !shown.contains(name.as_str()) && names.contains(&name_key(name)))
+        {
+            return Err(refuse("Two Spaces have names that look alike."));
         }
         let version = version::sha256_hex(&serde_json::to_vec(&(
             &snapshot, &change, &lines, &address,

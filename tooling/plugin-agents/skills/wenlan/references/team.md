@@ -39,8 +39,8 @@ afterwards. Wenlan refuses these commands from an AI tool.
 
 ## Rules
 
-- Ask for what is missing (the team's name, the person's name, the link)
-  instead of making one up.
+- Ask for a missing team or person's name. To join, the person needs the
+  link they were sent. They open it themselves.
 - **An invite link is that person's key.** Wenlan copies it to the owner's
   clipboard after their yes. Tell them to send it privately. If copying fails,
   point to **New invite link** under **People** in Wenlan. Never ask for the

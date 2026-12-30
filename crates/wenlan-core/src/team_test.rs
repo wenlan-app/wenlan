@@ -68,6 +68,46 @@ fn ux_team_1_questions_use_visible_names_and_show_the_end_of_inherited_access() 
     assert!(
         matches!(result, Err(WenlanError::Validation(message)) if message.contains("Two Spaces"))
     );
+    let remove = |person: &str| {
+        TeamChangePlan::prepare(
+            &path,
+            TeamChange::Remove {
+                person: person.into(),
+            },
+            None,
+        )
+    };
+    let read = TeamAccess::Read;
+    invite_with_key(&path, "Bo", &[access("Design", read)]).unwrap();
+    invite_with_key(&path, "Cy", &[access("Café", read)]).unwrap();
+    invite_with_key(&path, "Dee", &[access("Old", read), access("OLD", read)]).unwrap();
+    assert!(remove("Bo").is_ok());
+    for person in ["Cy", "Dee"] {
+        assert!(
+            matches!(remove(person), Err(WenlanError::Validation(message)) if message.contains("Two Spaces"))
+        );
+    }
+}
+
+#[test]
+fn ux_team_1_the_shown_address_and_join_link_use_the_same_ascii_url() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(TEAM_FILE);
+    ensure_owner(&path, "Owner").unwrap();
+    rename_team(&path, "Acme").unwrap();
+    let change = wenlan_types::team::TeamChange::Invite {
+        person: "Amy".into(),
+        spaces: vec![],
+    };
+    let plan = TeamChangePlan::prepare(&path, change, Some("https://münchen.example/設計".into()))
+        .unwrap();
+    let address = "https://xn--mnchen-3ya.example/%E8%A8%AD%E8%A8%88";
+    assert!(plan.lines.contains(&format!("Link for {address}.")));
+    let link = plan.apply(&path).unwrap().0.link.unwrap();
+    assert!(link.is_ascii());
+    let (url, key) = wenlan_types::team::split_join_code(&link).unwrap();
+    assert_eq!(url, address);
+    assert_eq!(authenticate(&path, &key).unwrap().unwrap().name, "Amy");
 }
 
 #[test]

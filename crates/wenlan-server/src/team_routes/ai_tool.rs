@@ -51,7 +51,7 @@ pub(super) async fn question(
         match invite_address().await {
             Ok(address) => Some(address),
             Err(ServerError::Conflict(_)) => return Ok(Json(TeamQuestion::Refused(
-                "No usable invite address is set. In Wenlan, open Settings, then Team, and set Address in invite links.".into(),
+                "No usable invite address is set. Restart the team in your own terminal with wenlan team start \"<current team name>\" --as \"<your name>\" --url \"<address members use>\" --port <current port>".into(),
             ))),
             Err(error) => return Err(error),
         }

@@ -11124,7 +11124,7 @@ impl WenlanMcpServer {
         self.offer_team_skill_change_impl(params).await
     }
     #[tool(
-        description = "Only if owner asks here. Invite, set Spaces or remove. Keep links private.",
+        description = "Only if owner asks here. Invite, set Spaces or remove. Asks them first.",
         annotations(
             title = "Ask about changing the team",
             read_only_hint = false,
