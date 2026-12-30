@@ -9,6 +9,57 @@ use std::collections::HashMap;
 /// region is taken from the side that changed it. `None` when both changed
 /// the same region differently.
 pub fn merge3(base: &str, ours: &str, theirs: &str) -> Option<String> {
+    merge3_by(base, ours, theirs, region)
+}
+
+/// [`merge3`] for a list of rules, where two edits that each only added lines
+/// in one place are both kept. `None` also where putting one after the other
+/// could change what a line belongs to (a heading or a sub-item).
+pub fn merge3_rules(base: &str, ours: &str, theirs: &str) -> Option<String> {
+    merge3_by(base, ours, theirs, |base, ours, theirs| {
+        region(base, ours, theirs).or_else(|| both_new_rules(base, ours, theirs))
+    })
+}
+
+fn both_new_rules<'a>(
+    base: &[&'a str],
+    ours: &[&'a str],
+    theirs: &[&'a str],
+) -> Option<Vec<&'a str>> {
+    let indented = |lines: &[&str]| {
+        let first = lines.iter().find(|line| !line.trim().is_empty());
+        first.is_some_and(|line| line.starts_with([' ', '\t']))
+    };
+    // A heading, or a line like "When coding:", that what follows belongs to.
+    let opens = |lines: &[&str]| {
+        lines.iter().any(|line| {
+            line.trim_start().starts_with('#') || line.trim_end().ends_with([':', '：'])
+        })
+    };
+    if !base.is_empty() || indented(ours) || indented(theirs) {
+        return None;
+    }
+    // `theirs` was sent on top of a text that already held `ours`.
+    if theirs.starts_with(ours) {
+        return Some(theirs.to_vec());
+    }
+    if theirs
+        .iter()
+        .any(|line| !line.trim().is_empty() && ours.contains(line))
+    {
+        return None;
+    }
+    // Lines under a new heading come last, so nothing else lands under it.
+    match (opens(ours), opens(theirs)) {
+        (false, _) => Some([ours, theirs].concat()),
+        (true, false) => Some([theirs, ours].concat()),
+        (true, true) => None,
+    }
+}
+
+type Region = for<'a> fn(&[&'a str], &[&'a str], &[&'a str]) -> Option<Vec<&'a str>>;
+
+fn merge3_by(base: &str, ours: &str, theirs: &str, region: Region) -> Option<String> {
     if ours == theirs || theirs == base {
         return Some(ours.to_string());
     }
@@ -429,7 +480,7 @@ fn joined<'a>(first: &[&'a str], second: &[&'a str]) -> Vec<&'a str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_nearer, merge3, merge3_or_theirs};
+    use super::{is_nearer, merge3, merge3_or_theirs, merge3_rules};
 
     #[test]
     fn edits_of_different_lines_come_together() {
@@ -456,6 +507,50 @@ mod tests {
     #[test]
     fn the_same_line_changed_differently_does_not_merge() {
         assert_eq!(merge3("A\nB\nC", "A\nB1\nC", "A\nB2\nC"), None);
+    }
+
+    #[test]
+    fn rules_both_added_in_one_place_are_both_kept() {
+        let base = "# R\n- a\n";
+        for (ours, theirs, merged) in [
+            // Two tools each added a rule at the end.
+            (
+                "# R\n- a\n- b\n",
+                "# R\n- a\n- c\n",
+                Some("# R\n- a\n- b\n- c\n"),
+            ),
+            // Sent on top of a text that already held `ours`.
+            (
+                "# R\n- a\n- b\n",
+                "# R\n- a\n- b\n- c\n",
+                Some("# R\n- a\n- b\n- c\n"),
+            ),
+            // Nothing lands under a heading it was not written for.
+            (
+                "# R\n- a\n## X\n- b\n",
+                "# R\n- a\n- c\n",
+                Some("# R\n- a\n- c\n## X\n- b\n"),
+            ),
+            ("# R\n- a\n## X\n- b\n", "# R\n- a\n## Y\n- c\n", None),
+            ("# R\n- a\n  - b\n", "# R\n- a\n- c\n", None),
+            (
+                "# R\n- a\nWhen coding:\n- b\n",
+                "# R\n- a\n- c\n",
+                Some("# R\n- a\n- c\nWhen coding:\n- b\n"),
+            ),
+            // A line both hold may belong to two places: neither copy is dropped.
+            ("# R\n- a\n- b\n", "# R\n- a\n## Y\n- b\n", None),
+            ("# R\n- a\n- b\n  - eg\n", "# R\n- a\n- c\n  - eg\n", None),
+            // The same rule changed two ways, or changed and taken out.
+            ("# R\n- a1\n", "# R\n- a2\n", None),
+            ("# R\n- a1\n", "# R\n", None),
+        ] {
+            assert_eq!(
+                merge3_rules(base, ours, theirs).as_deref(),
+                merged,
+                "{ours:?} {theirs:?}"
+            );
+        }
     }
 
     #[test]

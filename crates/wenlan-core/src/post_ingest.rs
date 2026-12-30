@@ -283,6 +283,10 @@ pub async fn run_page_growth_slice(
         return terminal_no_match(db, &input.source_id, input.version).await;
     }
 
+    if !crate::page_waits::may_grow(db, &page, &input.source_id).await? {
+        return terminal_no_match(db, &input.source_id, input.version).await;
+    }
+
     // A page that still says what a decision replaced is corrected first.
     if crate::contradiction_fix::waits_for_this_memory(db, &page, &input.source_id).await? {
         return terminal_no_match(db, &input.source_id, input.version).await;
@@ -1093,6 +1097,10 @@ pub(crate) async fn grow_page(
         return Ok(false);
     }
 
+    if !crate::page_waits::may_grow(db, &page, source_id).await? {
+        return Ok(false);
+    }
+
     // Already cited, or the memory could not be read.
     let Some(Some(source)) = growth_source(db, &page, source_id, content, None).await? else {
         return Ok(false);
@@ -1203,6 +1211,7 @@ mod tests {
         )
         .await
         .unwrap();
+        crate::page_waits::open_all(&db).await;
         (db, dir)
     }
 

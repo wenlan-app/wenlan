@@ -204,7 +204,7 @@ pub(crate) async fn answer(
 
 /// Undo on Wenlan's card in the AI tool. `wenlan-mcp` calls this only with a
 /// key it put on the card, spent by the person's press. It takes back only
-/// what an AI tool changed, and only while nothing changed it since. As for a
+/// what an AI tool changed or Wenlan sent on by itself, and only while nothing changed it since. As for a
 /// relayed yes, a program that writes the AI-tool marker itself could call it.
 pub(crate) async fn undo(
     State(state): State<SharedState>,

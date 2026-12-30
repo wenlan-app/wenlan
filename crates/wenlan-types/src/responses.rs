@@ -114,7 +114,7 @@ pub struct StoreMemoryResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub write_outcome: Option<WriteOutcome>,
     /// For a decision saved without `supersedes`: the standing decisions
-    /// closest to it. The AI tool that saved it knows whether it takes the
+    /// closest to it; for a fact, the one saved before that is much like it. The AI tool that saved it knows whether it takes the
     /// place of one, and says so by saving the same text with `supersedes`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub earlier_decisions: Vec<EarlierDecision>,
@@ -2000,6 +2000,14 @@ pub struct PageChangelogEntry {
     /// The earlier version this one put back ("restored version N").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restored_from: Option<i64>,
+    /// The sentences an AI tool took off the page in this version, each with
+    /// its reason (UX-ASK-8).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<crate::steep::SteepLeftOut>,
+    /// The saved decision this version was changed for (UX-HAND-17): the same
+    /// id on every page that changed for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<String>,
 }
 
 impl PageChangelogEntry {
@@ -2121,11 +2129,29 @@ pub struct PageHistoryItem {
     /// For an edit that put an earlier version back: that version.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restored_from: Option<i64>,
+    /// The sentences an AI tool took off the page in this version, each with
+    /// its reason (UX-ASK-8).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<crate::steep::SteepLeftOut>,
+    /// The decision this version was changed for (UX-HAND-17).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<PageChangeDecision>,
     /// For the person's saves listed as one change (UX-HIST-3): the first
     /// version of the run. `version` is its last; every version in between is
     /// still stored. None for an entry that is a single version.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_version: Option<i64>,
+}
+
+/// The decision a page changed for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageChangeDecision {
+    /// The saved item's id, the same on every page that changed for it.
+    pub id: String,
+    /// The line the person typed when there is one, or else the saved text.
+    pub text: String,
+    /// `text` is the person's own line, not the AI's wording.
+    pub typed: bool,
 }
 
 // ===== Sources =====

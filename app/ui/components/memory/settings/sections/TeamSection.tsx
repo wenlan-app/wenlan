@@ -5,7 +5,7 @@
 // links. Spaces and people live in the switch at the top left, with people
 // also reachable here on the web.
 // This is the only screen that says "server" or shows an address.
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { teamFirewallAllow, teamStop, type SharedStatus } from "../../../../lib/tauri";
@@ -13,8 +13,8 @@ import { confirmAction } from "../../../../lib/confirmAction";
 import { Button, SettingRow, Input, Field } from "../primitives";
 import { isWebBuild } from "../../../../web/runtime";
 import { SettingsGroup } from "../SettingsView";
-import { TEAM_FIREWALL_KEY, TEAM_KEY, prefillTeamUrl, rememberTeamUrl, useTeamFirewall, useTeamMemberships, useTeamStatus } from "../../sharing/team";
-import { SHARES_KEY, teamLabel, teamPausedText, useShares } from "../../sharing/sharing";
+import { TEAM_FIREWALL_KEY, TEAM_KEY, TEAM_MEMBERSHIPS_KEY, prefillTeamUrl, rememberTeamUrl, useTeamFirewall, useTeamMemberships, useTeamStatus } from "../../sharing/team";
+import { notRead, SHARES_KEY, teamLabel, teamPausedText, useShares } from "../../sharing/sharing";
 import { teamGroups, TeamPeopleDialog, useLeaveTeam, type TeamGroup } from "../../team/TeamPage";
 import { JoinSharedDialog } from "../../sharing/JoinSharedDialog";
 import { StartTeamDialog } from "../../team/StartTeamDialog";
@@ -71,7 +71,20 @@ export default function TeamSection() {
   const queryClient = useQueryClient();
   const firewall = useTeamFirewall(Boolean(!status.data?.remote && status.data?.listening));
 
-  if (status.isPending || shares.isPending || memberships.isPending) return <p className="team-off" role="status">{t("team.loading")}</p>;
+  // Nothing read is not the same as no team: a team this computer is on must
+  // not look left, and starting one is not offered over it. Only the list of
+  // shares is read again by itself, so the other two are asked for here.
+  const reads = [status, shares, memberships].map(notRead);
+  const unread = reads.includes("unavailable");
+  useEffect(() => {
+    if (!unread) return;
+    const again = setInterval(() => {
+      for (const queryKey of [TEAM_KEY, TEAM_MEMBERSHIPS_KEY]) void queryClient.invalidateQueries({ queryKey });
+    }, 10_000);
+    return () => clearInterval(again);
+  }, [unread, queryClient]);
+
+  if (reads.includes("loading")) return <p className="team-off" role="status">{t("team.loading")}</p>;
   // A team whose server is elsewhere and that this person owns: its status
   // is read from that server, and this computer hosts nothing.
   const here = status.data?.remote ? undefined : status.data;
@@ -156,6 +169,7 @@ export default function TeamSection() {
   // mentions them. Three ways, one row each: join, start one here, or run
   // one on a box nobody sits at.
   if (!hosting && joined.length === 0) {
+    if (unread) return <p className="team-off" role="status">{t("team.settings.unread")}</p>;
     return (
       <>
         <SettingsGroup className="mem-fade-up">
@@ -188,6 +202,7 @@ export default function TeamSection() {
   return (
     <>
       {error && <p className="team-error" role="alert">{error}</p>}
+      {unread && <p className="team-off" role="status">{t("team.settings.unread")}</p>}
       {joined.map((group) => (
         <JoinedTeam
           key={group.key}

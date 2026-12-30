@@ -7339,8 +7339,11 @@ async fn refresh_source_reader_returns_all_canonical_chunks_in_order() {
         .unwrap();
     assert_eq!(
         ordinary,
-        vec![("ordinary_source".to_string(), "Ordinary head".to_string())],
-        "only canonical folder documents expand past chunk zero"
+        vec![(
+            "ordinary_source".to_string(),
+            "Ordinary head\nOrdinary tail".to_string()
+        )],
+        "a memory too long for one part is read whole too"
     );
 }
 

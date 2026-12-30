@@ -16,6 +16,7 @@ fn cli() -> Command {
     // (and queue) writes these tests do not expect.
     command.env_remove("WENLAN_SESSION");
     command.env_remove("CODEX_THREAD_ID");
+    common::outside_ai_tools(&mut command);
     command
 }
 
@@ -1604,7 +1605,7 @@ fn connect_claude_code_dry_run_explains_tools_only() {
         .assert()
         .success()
         .stdout(predicate::str::contains(format!(
-            "claude mcp add -s user wenlan -- {} --agent-name claude-code --tool-profile daily",
+            "claude mcp add -s user wenlan -- {} --agent-name claude-code --tool-profile daily --origin-url http://127.0.0.1:9",
             origin_mcp_sibling_arg()
         )))
         .stdout(predicate::str::contains("claude mcp remove -s user origin"))
@@ -1629,7 +1630,7 @@ fn connect_native_clients_add_named_entry_then_retire_legacy_origin() {
             "claude-code",
             "claude",
             format!(
-                "claude\tmcp\tadd\t-s\tuser\twenlan\t--\t{wenlan_mcp}\t--agent-name\tclaude-code\t--tool-profile\tdaily\n\
+                "claude\tmcp\tadd\t-s\tuser\twenlan\t--\t{wenlan_mcp}\t--agent-name\tclaude-code\t--tool-profile\tdaily\t--origin-url\thttp://127.0.0.1:9\n\
                  claude\tmcp\tremove\t-s\tuser\torigin\n"
             ),
         ),
@@ -1637,7 +1638,7 @@ fn connect_native_clients_add_named_entry_then_retire_legacy_origin() {
             "codex",
             "codex",
             format!(
-                "codex\tmcp\tadd\twenlan\t--\t{wenlan_mcp}\t--agent-name\tcodex\t--tool-profile\tdaily\n\
+                "codex\tmcp\tadd\twenlan\t--\t{wenlan_mcp}\t--agent-name\tcodex\t--tool-profile\tdaily\t--origin-url\thttp://127.0.0.1:9\n\
                  codex\tmcp\tremove\torigin\n"
             ),
         ),
@@ -1645,7 +1646,7 @@ fn connect_native_clients_add_named_entry_then_retire_legacy_origin() {
             "gemini",
             "gemini",
             format!(
-                "gemini\tmcp\tadd\t-s\tuser\twenlan\t{wenlan_mcp}\t--agent-name\tgemini-cli\t--tool-profile\tdaily\n\
+                "gemini\tmcp\tadd\t-s\tuser\twenlan\t{wenlan_mcp}\t--agent-name\tgemini-cli\t--tool-profile\tdaily\t--origin-url\thttp://127.0.0.1:9\n\
                  gemini\tmcp\tremove\t-s\tuser\torigin\n"
             ),
         ),
@@ -2052,6 +2053,7 @@ fn wenlan_entry_args(path: &Path, section: &str) -> Vec<String> {
         .collect()
 }
 
+/// The test address is not the usual one, so each entry names it too.
 /// Every JSON client's entry names that client, so the daemon does not
 /// record its searches under the stdio default (`claude-code`).
 #[test]
@@ -2091,7 +2093,14 @@ fn connect_json_clients_name_the_client() {
     ] {
         assert_eq!(
             wenlan_entry_args(&path, section),
-            ["--agent-name", name, "--tool-profile", "daily"],
+            [
+                "--agent-name",
+                name,
+                "--tool-profile",
+                "daily",
+                "--origin-url",
+                "http://127.0.0.1:9"
+            ],
             "{}",
             path.display()
         );
@@ -2136,7 +2145,14 @@ fn connect_json_client_replaces_the_legacy_origin_entry() {
     assert_eq!(config["mcpServers"]["other"]["command"], "other-cmd");
     assert_eq!(
         wenlan_entry_args(&config_path, "mcpServers"),
-        ["--agent-name", "cursor", "--tool-profile", "daily"]
+        [
+            "--agent-name",
+            "cursor",
+            "--tool-profile",
+            "daily",
+            "--origin-url",
+            "http://127.0.0.1:9"
+        ]
     );
 
     // Once replaced, a second connect has nothing to do.

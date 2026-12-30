@@ -10,7 +10,8 @@ import { initializeI18n } from "./i18n";
 import { applyTheme } from "./lib/theme";
 import { refuseStrayFileDrops } from "./lib/fileDropGuard";
 import { recoverFromRestart } from "./lib/recoverFromRestart";
-import { getDaemonVersion } from "./lib/tauri";
+import { getDaemonVersion, listPages } from "./lib/tauri";
+import { pagesKeepUp } from "./lib/pagesKeepUp";
 import "./devTools";
 import "./index.css";
 import { isWebBuild } from "./web/runtime";
@@ -63,7 +64,10 @@ async function bootstrap() {
       },
     });
     // A team member's page is served by the team, not by this computer's Wenlan.
-    if (!isTeamMemberMode()) recoverFromRestart(queryClient, getDaemonVersion);
+    if (!isTeamMemberMode()) {
+      recoverFromRestart(queryClient, getDaemonVersion);
+      pagesKeepUp(queryClient, async (status) => (await listPages(status, undefined, 1, 0))[0]);
+    }
 
     ReactDOM.createRoot(document.getElementById("root")!).render(
       <React.StrictMode>
