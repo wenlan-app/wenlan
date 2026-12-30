@@ -107,7 +107,7 @@ never send it:
 
 | code | say |
 |---|---|
-| `choose_model_source` | To have a model build this in the background, run `wenlan steep configure --help`. |
+| `choose_model_source` | To have a model build this in the background, start with `wenlan models install` or `wenlan keys set anthropic`. Each then shows the command that turns it on. |
 
 A passing check that carries an `action_code` is waiting on the owner, not
 broken. Report it separately from findings: it does not count toward actionable

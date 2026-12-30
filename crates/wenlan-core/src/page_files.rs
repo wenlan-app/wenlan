@@ -983,23 +983,33 @@ pub async fn find_page_file(
     let (Some(seen), Some(disk)) = (seen, on_disk(path)) else {
         return Ok(Vec::new());
     };
-    let folder = path.ends_with(['/', '\\']);
+    let named = disk.clone();
     let found = off_thread(FIND_TIME * 2, move || {
+        if std::fs::metadata(&disk).is_ok_and(|now| is_same(&disk, &now, &seen)) {
+            return vec![disk];
+        }
         let home = dirs::home_dir();
         find_near(&disk, &seen, home.as_deref(), Instant::now() + FIND_TIME)
     })
     .await
     .unwrap_or_default();
     Ok(found
-        .into_iter()
-        .map(|here| {
-            let mut text = here.to_string_lossy().into_owned();
-            if folder {
-                text.push(std::path::MAIN_SEPARATOR);
-            }
-            text
-        })
+        .iter()
+        .map(|here| as_written(path, &named, here))
         .collect())
+}
+
+/// How a page would write a found place: the words it has, `~` included, when
+/// the file never moved. `named` is where `path` leads on this computer.
+fn as_written(path: &str, named: &Path, here: &Path) -> String {
+    if here == named {
+        return path.to_owned();
+    }
+    let mut text = here.to_string_lossy().into_owned();
+    if path.ends_with(['/', '\\']) {
+        text.push(std::path::MAIN_SEPARATOR);
+    }
+    text
 }
 
 /// The file on disk behind an original `content` names, with its MIME type,

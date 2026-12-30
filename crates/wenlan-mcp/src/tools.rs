@@ -3159,7 +3159,24 @@ fn daemon_setup_hint(address: &str) -> String {
 }
 
 /// The reply for a daemon that did not answer, for the AI tool to pass on.
+/// Only a Wenlan on this computer is said to be stopped: of another one, all
+/// that is known is that it did not answer (UX-CLI-4).
 fn daemon_not_running_message(address: &str, verb: &str) -> String {
+    let here = reqwest::Url::parse(address).is_ok_and(|url| {
+        matches!(
+            url.host_str(),
+            Some("127.0.0.1" | "localhost" | "::1" | "[::1]")
+        )
+    });
+    if !here {
+        return format!(
+            "Wenlan at {address} did not answer (retried 3x over ~6s). The {verb} was NOT done, \
+             so nothing was saved. Your answer also tells the person, in one short line of its \
+             own, that Wenlan at that address cannot be reached. This connection is set to \
+             another computer: check the address (WENLAN_HOST, or `wenlan connect <client>` \
+             again), the network, and that Wenlan runs there."
+        );
+    }
     format!(
         "Wenlan is not running at {address} (retried 3x over ~6s). The {verb} was NOT done, so \
          nothing was saved. Your answer also tells the person, in one short line of its own, \
@@ -7297,12 +7314,17 @@ impl WenlanMcpServer {
                 .client
                 .post::<_, FindPageFileResponse>(
                     &format!("{route}/find"),
-                    &FindPageFileRequest { path, at: None },
+                    &FindPageFileRequest {
+                        path: path.clone(),
+                        at: None,
+                    },
                 )
                 .await
                 .map(|found| {
                     let next = if found.found.is_empty() {
                         "Not found near where it was. Ask the user where it is now."
+                    } else if found.found.contains(&path) {
+                        "The file is where the page says. Nothing to change."
                     } else {
                         "Replace the old path on the page with write_page."
                     };
@@ -16494,6 +16516,23 @@ mod tests {
         ] {
             assert!(!text.contains(gone), "{gone} should be gone: {text}");
         }
+        assert!(
+            text.contains(
+                "tells the person, in one short line of its own, that Wenlan is not running"
+            ),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn ux_cli_4_a_wenlan_on_another_computer_is_not_said_to_be_stopped() {
+        let text = daemon_not_running_message("http://192.168.1.9:7878", "save");
+        assert!(!text.contains("not running"), "{text}");
+        assert!(!text.contains("wenlan start"), "{text}");
+        assert!(
+            text.contains("cannot be reached") && text.contains("nothing was saved"),
+            "{text}"
+        );
     }
 
     /// An unmatched reason code still gets the step its status calls for,
@@ -20005,6 +20044,40 @@ mod tests {
             let refused = server.page_files_impl(fine(asked)).await.unwrap();
             assert_eq!(refused.is_error, Some(true));
             assert!(text_of(&refused).contains(says), "{refused:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn page_files_find_asks_for_a_new_path_only_when_the_file_moved() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, ResponseTemplate};
+
+        for (found, says) in [
+            (
+                serde_json::json!(["~/a.mp4", "/copy/a.mp4"]),
+                "Nothing to change",
+            ),
+            (serde_json::json!(["/new/a.mp4"]), "Replace the old path"),
+            (serde_json::json!([]), "Ask the user"),
+        ] {
+            let mock = mock_material_page().await;
+            Mock::given(method("POST"))
+                .and(path("/api/pages/page_m/files/find"))
+                .respond_with(
+                    ResponseTemplate::new(200).set_body_json(serde_json::json!({ "found": found })),
+                )
+                .mount(&mock)
+                .await;
+            let answer = stdio_server(mock.uri())
+                .page_files_impl(PageFilesParams {
+                    page_id: "page_m".into(),
+                    action: PageFilesAction::Find,
+                    path: Some("~/a.mp4".into()),
+                })
+                .await
+                .unwrap();
+            let next = answer.structured_content.unwrap()["next"].to_string();
+            assert!(next.contains(says), "{next}");
         }
     }
 

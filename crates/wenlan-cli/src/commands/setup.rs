@@ -182,9 +182,11 @@ pub async fn run_setup(client: &WenlanClient, args: SetupArgs) -> anyhow::Result
     // said once, at the end of whichever run the person sees.
     let settings_only = args.config_only && !args.quiet;
     if let Some(model_id) = args.model.as_deref() {
-        install_model(model_id, args.yes).await?;
+        let installed = install_model(model_id, args.yes).await?;
         mark_setup_completed()?;
-        print_enrichment_opt_in("on-device");
+        if installed {
+            print_enrichment_opt_in("on-device");
+        }
     } else if let Some(env_name) = args.anthropic_api_key_env.as_deref() {
         let key = std::env::var(env_name)
             .map_err(|_| anyhow::anyhow!("environment variable {} is not set", env_name))?;
@@ -483,8 +485,9 @@ pub async fn run_model(command: ModelCommand) -> anyhow::Result<()> {
         }
         ModelCommand::Install { model_id, yes } => {
             let id = model_id.unwrap_or_else(|| on_device_models::get_default_model().id.into());
-            install_model(&id, yes).await?;
-            print_enrichment_opt_in("on-device");
+            if install_model(&id, yes).await? {
+                print_enrichment_opt_in("on-device");
+            }
             Ok(())
         }
         ModelCommand::Clear => clear_model().await,
@@ -791,7 +794,8 @@ fn print_model_provider_hint() {
     }
 }
 
-async fn install_model(model_id: &str, yes: bool) -> anyhow::Result<()> {
+/// Whether the model is on this computer now: false when the person said no.
+async fn install_model(model_id: &str, yes: bool) -> anyhow::Result<bool> {
     let model = on_device_models::get_model(model_id)
         .ok_or_else(|| anyhow::anyhow!("unknown model id: {}", model_id))?;
 
@@ -802,8 +806,8 @@ async fn install_model(model_id: &str, yes: bool) -> anyhow::Result<()> {
         );
         let answer = prompt_line("Download now? [y/N]: ")?;
         if !matches!(answer.trim(), "y" | "Y" | "yes" | "YES") {
-            println!("Cancelled.");
-            return Ok(());
+            println!("Cancelled. No model was downloaded.");
+            return Ok(false);
         }
     }
 
@@ -811,7 +815,7 @@ async fn install_model(model_id: &str, yes: bool) -> anyhow::Result<()> {
     match post_json("/api/on-device-model/download", &body).await {
         Ok(_) => {
             println!("Local model downloaded and loaded: {}", model.id);
-            Ok(())
+            Ok(true)
         }
         Err(err) if !daemon_unreachable(&err) => Err(err),
         Err(http_err) => {
@@ -826,7 +830,7 @@ async fn install_model(model_id: &str, yes: bool) -> anyhow::Result<()> {
             cfg.on_device_model = Some(model.id.to_string());
             config::save_config(&cfg)?;
             println!("Local model ready: {}", model.id);
-            Ok(())
+            Ok(true)
         }
     }
 }
@@ -998,8 +1002,16 @@ fn print_enrichment_opt_in(source: &str) {
         println!("{source} is set up. Your Steep choices were kept.");
         return;
     }
-    println!("{source} is set up. Until you turn Steep on, pages are written only when you ask.");
-    println!("To turn it on, run `wenlan steep configure --help`.");
+    println!("{}", steep_next_step(source));
+}
+
+/// The command that turns Steep on with the source just set up, ready to run.
+fn steep_next_step(source: &str) -> String {
+    let id = source.to_lowercase();
+    format!(
+        "{source} is set up. To let Wenlan use it in the background, run:\n  \
+         wenlan steep configure --everyday {id} --synthesis {id}"
+    )
 }
 
 async fn configure_enrichment(
@@ -2035,6 +2047,22 @@ mod in_chat_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ux_cli_6_a_new_source_comes_with_a_command_that_runs() {
+        #[derive(clap::Parser)]
+        struct Steep {
+            #[command(subcommand)]
+            _command: EnrichmentCommand,
+        }
+        for source in ["on-device", "Anthropic"] {
+            let text = steep_next_step(source);
+            assert!(text.lines().all(|line| line.len() < 80), "{text}");
+            let command = text.lines().last().unwrap().trim();
+            let words = command.strip_prefix("wenlan ").unwrap().split(' ');
+            assert!(<Steep as clap::Parser>::try_parse_from(words).is_ok());
+        }
+    }
 
     #[tokio::test]
     async fn ux_cli_6_a_key_anthropic_refuses_is_not_saved() {
