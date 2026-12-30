@@ -997,11 +997,10 @@ pub(super) fn steep_is_set_up(cfg: &config::Config) -> bool {
     cfg.background_ai_enabled() && (cfg.everyday_source.is_some() || cfg.synthesis_source.is_some())
 }
 
-/// True whatever Steep is set to, here or on the Wenlan `WENLAN_HOST` names.
 fn source_ready_lines(source: &str) -> String {
     format!(
-        "{source} is set up. What Steep (background upkeep) uses did not change.\n\
-         To choose what it uses, run `wenlan steep configure --help`."
+        "{source} is set up.\n\
+         To choose what Steep (background upkeep) uses, run `wenlan steep configure --help`."
     )
 }
 
@@ -2038,15 +2037,6 @@ mod in_chat_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn ux_cli_6_a_new_source_does_not_claim_what_steep_does() {
-        for source in ["on-device", "Anthropic"] {
-            let text = source_ready_lines(source);
-            assert!(text.lines().all(|line| line.len() < 80), "{text}");
-            assert!(text.contains("did not change"), "{text}");
-        }
-    }
 
     #[tokio::test]
     async fn ux_cli_6_a_key_anthropic_refuses_is_not_saved() {

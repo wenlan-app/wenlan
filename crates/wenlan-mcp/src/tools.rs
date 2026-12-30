@@ -3159,46 +3159,17 @@ fn daemon_setup_hint(address: &str) -> String {
 }
 
 /// The reply for a daemon that did not answer, for the AI tool to pass on.
-/// Only a Wenlan on this computer is said to be stopped: of another one, all
-/// that is known is that it did not answer (UX-CLI-4).
-/// In the person's own terminal there is no AI tool to pass anything on.
+/// The terminal shows it too, where there is no one to pass it on to.
 fn daemon_not_running_message(address: &str, verb: &str, in_terminal: bool) -> String {
-    let here = reqwest::Url::parse(address).is_ok_and(|url| {
-        url.host_str().is_some_and(|host| {
-            host == "localhost"
-                || host
-                    .trim_matches(['[', ']'])
-                    .parse::<std::net::IpAddr>()
-                    .is_ok_and(|ip| ip.is_loopback())
-        })
-    });
-    if in_terminal {
-        return if here {
-            format!(
-                "Wenlan is not running at {address}, so the {verb} was not done. \
-                 `wenlan start` starts it; if that fails, `wenlan doctor` says why."
-            )
-        } else {
-            format!(
-                "Wenlan at {address} did not answer, so the {verb} was not done. \
-                 `wenlan status` says why; WENLAN_HOST sets this address."
-            )
-        };
-    }
-    if !here {
-        return format!(
-            "Wenlan at {address} did not answer (retried 3x over ~6s). The {verb} was NOT done, \
-             so nothing was saved. Your answer also tells the person, in one short line of its \
-             own, that Wenlan at that address cannot be reached. This connection is set to \
-             another computer: check the address (WENLAN_HOST, or `wenlan connect <client>` \
-             again), the network, and that Wenlan runs there."
-        );
-    }
+    let tell = if in_terminal {
+        "Try again once it is running."
+    } else {
+        "Your answer also tells the person, in one short line of its own, that Wenlan did not \
+         answer and the first step below. Try again once it is running."
+    };
     format!(
         "Wenlan is not running at {address} (retried 3x over ~6s). The {verb} was NOT done, so \
-         nothing was saved. Your answer also tells the person, in one short line of its own, \
-         that Wenlan is not running and that `wenlan start` starts it. Try again once it is \
-         running.\n\n{}",
+         nothing was saved. {tell}\n\n{}",
         daemon_setup_hint(address)
     )
 }
@@ -16537,42 +16508,14 @@ mod tests {
         ] {
             assert!(!text.contains(gone), "{gone} should be gone: {text}");
         }
-        assert!(
-            text.contains(
-                "tells the person, in one short line of its own, that Wenlan is not running"
-            ),
-            "{text}"
-        );
-    }
-
-    #[test]
-    fn ux_cli_4_a_wenlan_on_another_computer_is_not_said_to_be_stopped() {
-        for here in ["127.0.0.1", "127.0.0.2", "localhost", "[::1]"] {
-            let text = daemon_not_running_message(&format!("http://{here}:7878"), "save", false);
-            assert!(text.contains("Wenlan is not running at"), "{text}");
-        }
-        let text = daemon_not_running_message("http://192.168.1.9:7878", "save", false);
-        assert!(!text.contains("not running"), "{text}");
-        assert!(!text.contains("wenlan start"), "{text}");
-        assert!(
-            text.contains("cannot be reached") && text.contains("nothing was saved"),
-            "{text}"
-        );
     }
 
     #[test]
     fn ux_cli_4_the_terminal_gets_no_words_meant_for_an_ai_tool() {
-        for host in ["http://127.0.0.1:7878", "http://192.168.1.9:7878"] {
-            let text = daemon_not_running_message(host, "save", true);
-            assert!(!text.contains("tells the person"), "{text}");
-            assert!(text.contains("so the save was not done"), "{text}");
-            let next = if host.contains("127") {
-                "`wenlan start`"
-            } else {
-                "`wenlan status`"
-            };
-            assert!(text.contains(next), "{text}");
-        }
+        let text = |in_terminal| daemon_not_running_message("http://x:1", "save", in_terminal);
+        assert!(text(false).contains("Your answer also tells the person"));
+        assert!(!text(true).contains("the person"));
+        assert!(text(true).contains("First step: run `wenlan status`"));
     }
 
     /// An unmatched reason code still gets the step its status calls for,

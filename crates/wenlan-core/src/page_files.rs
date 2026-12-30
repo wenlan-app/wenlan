@@ -936,7 +936,8 @@ fn find_near(path: &Path, seen: &Seen, home: Option<&Path>, until: Instant) -> V
                 let Ok(metadata) = entry.metadata() else {
                     continue;
                 };
-                if is_same(&here, &metadata, seen) {
+                // What stands in the old place now is not the original.
+                if here != path && is_same(&here, &metadata, seen) {
                     found.push(here.clone());
                 }
                 if metadata.is_dir()
@@ -984,8 +985,9 @@ pub async fn find_page_file(
         return Ok(Vec::new());
     };
     let named = disk.clone();
+    let written = path.to_owned();
     let found = off_thread(FIND_TIME * 2, move || {
-        if std::fs::metadata(&disk).is_ok_and(|now| is_same(&disk, &now, &seen)) {
+        if look(&written, Some(&seen)).state == PageFileState::Ok {
             return vec![disk];
         }
         let home = dirs::home_dir();
