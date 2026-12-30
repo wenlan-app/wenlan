@@ -41,6 +41,7 @@ fn ux_sign_6_status_says_who_and_how_each_folder_stands() {
         folders: vec![folder(FolderSyncState::Synced, None)],
         library: None,
         open: true,
+        not_synced: vec![],
         library_coming: None,
     };
     assert_eq!(
@@ -59,6 +60,7 @@ fn ux_sign_6_status_says_who_and_how_each_folder_stands() {
         )],
         library: None,
         open: true,
+        not_synced: vec![],
         library_coming: None,
     };
     let text = for_a_person(&for_a_tool, 1_000);
@@ -77,6 +79,7 @@ fn ux_sign_6_status_says_who_and_how_each_folder_stands() {
             folders: vec![settled],
             library: None,
             open: true,
+            not_synced: vec![],
             library_coming: None,
         },
         1_000,
@@ -90,6 +93,7 @@ fn ux_sign_6_status_says_who_and_how_each_folder_stands() {
         folders: vec![],
         library: None,
         open: true,
+        not_synced: vec![],
         library_coming: None,
     };
     assert!(for_a_person(&empty, 0).contains("wenlan github connect <folder>"));
@@ -122,6 +126,27 @@ fn ux_sign_6_status_says_who_and_how_each_folder_stands() {
         ),
         "{text}"
     );
+}
+
+#[test]
+fn ux_sign_14_the_terminal_says_what_stays_and_what_is_to_come() {
+    let one = |kind, name: &str, why| NotSynced {
+        kind,
+        name: name.into(),
+        why,
+    };
+    let said = left(&[
+        one(NotSyncedKind::Picture, "trip.mp4", NotSyncedWhy::TooLarge),
+        one(NotSyncedKind::Rules, "shared", NotSyncedWhy::LooksLikeKey),
+        one(NotSyncedKind::Rules, "", NotSyncedWhy::NeedsAnswer),
+    ]);
+    assert_eq!(
+        said,
+        "  Only on this computer: trip.mp4 (over 20 MB), your shared rules (may hold a \
+         password or key).\n  Not here yet: rules from your other computer (an edit in an AI \
+         tool's rules waits for you: `wenlan rules review`).\n"
+    );
+    assert_eq!(left(&[]), "");
 }
 
 /// Names come from a repository others may write to.
@@ -232,6 +257,7 @@ fn ux_sign_17_nobody_is_told_to_sign_in_before_accounts_work() {
         folders: vec![],
         library: None,
         library_coming: None,
+        not_synced: vec![],
         open: false,
     };
     assert_eq!(

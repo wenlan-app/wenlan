@@ -841,3 +841,20 @@ fn a_yes_to_an_older_offer_is_no_change_made_here() {
     assert_eq!(pc.skills.travel, mac.skills.travel);
     assert_eq!(pc.skills.travel["run"].len(), 1);
 }
+
+#[test]
+fn ux_sign_14_a_skill_that_stays_says_why() {
+    let why = |bytes: &[u8]| {
+        let files = SkillFiles::from([("SKILL.md".into(), bytes.to_vec())]);
+        why_not(&files, true)
+    };
+    assert_eq!(why(b"\xff"), Some(NotSyncedWhy::NotText));
+    assert_eq!(why(&[b'a'; 70_000]), Some(NotSyncedWhy::TooLarge));
+    assert_eq!(
+        why("a\u{200B}b".as_bytes()),
+        Some(NotSyncedWhy::HiddenCharacters)
+    );
+    assert_eq!(why(b"plain"), Some(NotSyncedWhy::Unsupported));
+    let plain = SkillFiles::from([("SKILL.md".into(), b"plain".to_vec())]);
+    assert_eq!(why_not(&plain, false), None);
+}

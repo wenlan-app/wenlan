@@ -128,7 +128,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 
 use serde::{Deserialize, Serialize};
-use wenlan_types::shared_space::{SharedSyncCounts, SharedSyncRun, SharedSyncStatus};
+use wenlan_types::shared_space::{NotSynced, SharedSyncCounts, SharedSyncRun, SharedSyncStatus};
 
 use crate::db::{MemoryDB, UNFILED_SPACE_ID};
 use crate::error::WenlanError;
@@ -1604,6 +1604,18 @@ struct SpaceRun {
     last: std::sync::Mutex<Option<SharedSyncRun>>,
     /// The pass running now: pages done of all it goes through.
     progress: std::sync::Mutex<Option<wenlan_types::shared_space::SharedSyncProgress>>,
+    /// What does not come along, by who says so.
+    not_synced: std::sync::Mutex<BTreeMap<&'static str, Vec<NotSynced>>>,
+}
+
+/// Keep what one part of the library's sync found not to come along, in place
+/// of what it said before.
+pub fn say_not_synced(settings_path: &Path, by: &'static str, found: Vec<NotSynced>) {
+    space_run(settings_path, LIBRARY_KEY)
+        .not_synced
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(by, found);
 }
 
 /// How long a computer that is warm or short of memory takes the library's
@@ -1885,6 +1897,15 @@ fn status_of(
         },
         progress,
         folder_not_reachable,
+        not_synced: if library {
+            let said = run
+                .not_synced
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            said.values().flatten().cloned().collect()
+        } else {
+            Vec::new()
+        },
     }
 }
 
@@ -3079,9 +3100,10 @@ async fn pass(
             .flat_map(crate::attachments::referenced_attachments)
             .collect();
         let (folder, root) = (ctx.folder.clone(), root.to_path_buf());
-        tokio::task::spawn_blocking(move || pictures::exchange(&folder, &root, &names))
+        let stay = tokio::task::spawn_blocking(move || pictures::exchange(&folder, &root, &names))
             .await
             .map_err(|error| WenlanError::Generic(format!("shared folder task: {error}")))?;
+        say_not_synced(settings_path, "pictures", stay);
     }
     let heads: HashMap<String, String> = held
         .iter()
