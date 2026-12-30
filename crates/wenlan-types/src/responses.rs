@@ -114,7 +114,7 @@ pub struct StoreMemoryResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub write_outcome: Option<WriteOutcome>,
     /// For a decision saved without `supersedes`: the standing decisions
-    /// closest to it. The AI tool that saved it knows whether it takes the
+    /// closest to it; for a fact, the one saved before that is much like it. The AI tool that saved it knows whether it takes the
     /// place of one, and says so by saving the same text with `supersedes`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub earlier_decisions: Vec<EarlierDecision>,

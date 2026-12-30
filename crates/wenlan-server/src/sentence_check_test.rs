@@ -322,7 +322,10 @@ async fn ux_hand_17_a_saved_change_brings_its_page_to_the_same_chat() {
     // One that replaced nothing asks nothing.
     let none = call(None, Some("old")).await.unwrap().0;
     assert_eq!(none.state, AiMemorySessionState::Done);
-    let question = call(None, Some("new")).await.unwrap().0.question.unwrap();
+    let first = call(None, Some("new")).await.unwrap().0;
+    // It may answer the person now, so it is told what is not checked yet.
+    assert!(first.waits.iter().any(|page| page.page_id == page_id));
+    let question = first.question.unwrap();
     assert!(question.text.contains("S0: The launch is in March."));
     // Another chat is not given this one's question; its pages are put first.
     save(&db, "size", "The launch has a month.", None).await;

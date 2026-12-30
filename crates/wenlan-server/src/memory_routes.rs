@@ -1322,15 +1322,26 @@ async fn handle_store_memory_inner(
     let _ = classified_tags; // intentionally unused
 
     // A decision seldom shares its words with the one it changes, and only the
-    // tool that was in the conversation knows that it does. Best effort: the
-    // memory is already stored.
-    let earlier_decisions = if memory_type_str == "decision"
+    // tool that was in the conversation knows that it does. A chat often saves
+    // the change as a plain fact, so one that is much like it is shown too. Best
+    // effort: the memory is already stored.
+    let flagged = near_duplicate_response
+        .as_ref()
+        .map(|(near, _)| near.source_id.as_str());
+    let earlier_decisions = if (memory_type_str == "decision"
+        || memory_type_str == "fact" && flagged.is_some())
         && supersedes_for_activity.is_none()
         && trust_level == "full"
         && !caller_is_person(&headers)
     {
         origin_db
-            .earlier_decisions(&source_id, &req.content, &caller_scope, EARLIER_DECISIONS)
+            .earlier_decisions(
+                &source_id,
+                &req.content,
+                &caller_scope,
+                EARLIER_DECISIONS,
+                flagged,
+            )
             .await
             .unwrap_or_else(|error| {
                 tracing::warn!("[memory] earlier decisions not read: {error}");
@@ -4895,6 +4906,57 @@ mod novelty_store_tests {
         );
         // A fact is not the person's alone to confirm.
         assert!(confirm(as_agent("codex"), "mem_existing").await.is_ok());
+    }
+
+    /// A chat often saves a change as a plain fact: the like one saved before
+    /// is shown with it, and the same words naming it take its place.
+    #[tokio::test]
+    async fn ux_who_15_a_changed_fact_is_shown_the_one_it_is_like() {
+        let old = "The lamp shop runs its job queue on Redis";
+        let (state, db, _tmp) = state_with_seed(old).await;
+        db.upsert_documents(vec![wenlan_core::sources::RawDocument {
+            content: old.into(),
+            source_id: "mem_existing".into(),
+            source: "memory".into(),
+            memory_type: Some("fact".into()),
+            last_modified: chrono::Utc::now().timestamp(),
+            ..Default::default()
+        }])
+        .await
+        .unwrap();
+        let save = |content: &str, supersedes: Option<&str>| {
+            let request = StoreMemoryRequest {
+                memory_type: Some("fact".into()),
+                supersedes: supersedes.map(Into::into),
+                ..store_request(content, None)
+            };
+            let state = state.clone();
+            async move {
+                handle_store_memory(
+                    State(state),
+                    HeaderMap::new(),
+                    crate::space_header::SpaceHeader(None),
+                    Json(request),
+                )
+                .await
+                .unwrap()
+                .0
+            }
+        };
+        let words = "The lamp shop runs its job queue on Postgres";
+        let new = save(words, None).await;
+        let shown: Vec<_> = new.earlier_decisions.iter().map(|d| &d.source_id).collect();
+        assert_eq!(shown, ["mem_existing"]);
+        assert_eq!(new.earlier_decisions[0].content, old);
+
+        let again = save(words, Some("mem_existing")).await;
+        assert_eq!(again.source_id, new.source_id, "nothing is stored twice");
+        let saved = db.get_memory_detail(&new.source_id).await.unwrap().unwrap();
+        assert_eq!(saved.supersedes.as_deref(), Some("mem_existing"));
+
+        // One that is like no other brings nothing along.
+        let other = save("Mira waters the ferns on Sunday mornings", None).await;
+        assert!(other.earlier_decisions.is_empty());
     }
 
     #[tokio::test]

@@ -328,9 +328,11 @@ async fn own_pages(
             SENTENCES.end();
             nothing(not_now().unwrap_or(AiMemorySessionState::Off))
         }
+        // The chat may answer the person here: it knows then what still waits.
         Next::Question(question) => SentenceCheck {
             question: Some(question),
-            ..nothing(AiMemorySessionState::Question)
+            state: AiMemorySessionState::Question,
+            ..own_over(&db).await?
         },
         Next::NotReady => nothing(AiMemorySessionState::Waiting),
         Next::Over => own_over(&db).await?,

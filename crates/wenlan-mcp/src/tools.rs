@@ -3086,14 +3086,26 @@ fn format_capture_success(resp: &StoreMemoryResponse) -> String {
             msg.push_str(&format!("\n  - {} ({day}): {text}", earlier.source_id));
         }
         msg.push_str(
-            "\nIf the new decision takes the place of one of these, call capture again with \
-             exactly the same arguments plus supersedes set to that id: the copy just saved then replaces it and \
-             nothing is stored twice. If it replaces none, do nothing.",
+            "\nIf the user just changed one of these, call capture again now with exactly the \
+             same arguments plus supersedes set to that id: the copy just saved then replaces it and \
+             nothing is stored twice. Settling on a change counts even while the work for it is \
+             still under way, so don't ask the user whether to replace it. If both stay true, or the \
+             user is only considering it, do nothing.",
         );
     }
-    if !resp.warnings.is_empty() {
+    // The like memory shown above already says what to do about it.
+    let shown_above = resp.near_duplicate.as_ref().is_some_and(|near| {
+        let mut earlier = resp.earlier_decisions.iter();
+        earlier.any(|earlier| earlier.source_id == near.source_id)
+    });
+    let warnings: Vec<_> = resp
+        .warnings
+        .iter()
+        .filter(|warning| !(shown_above && warning.starts_with("near_duplicate:")))
+        .collect();
+    if !warnings.is_empty() {
         msg.push_str("\nWarnings:");
-        for warning in &resp.warnings {
+        for warning in warnings {
             msg.push_str(&format!("\n  - {}", warning));
         }
     }
@@ -9461,7 +9473,7 @@ impl WenlanMcpServer {
     // --- Primary Tools ---
 
     #[tool(
-        description = "Capture one durable insight Wenlan should keep for the user.\n\nSTORE PROACTIVELY when the user states a preference or decision, makes a correction, or shares a durable fact about people, projects, or tools they care about.\n\nDO NOT STORE: conversation filler; easily re-derived facts; duplicates (recall first); Tool output or command results; transient task state; general world facts; Your own inferences; or agent operating rules. Store the person's preference, not an 'always' or 'never' command.\n\nQUALITY: Be specific and include why. Name the people, projects, and tools. Atomic: one idea per memory. Declarative, not narrative. Write in the language the user used.\n\nTYPE AND ENTITY: set both on every capture whether Steep runs automatically or on demand. memory_type is identity, preference, decision, lesson, gotcha, or fact. Set memory_type=\"decision\" ONLY when the user gave the alternatives and reasoning; this powers the Decision Log. entity is the main person, project, or tool by its exact full name, with entity_type. A known name links; a new name is created. If a name matches several entities, retry with entity_id or without entity.\n\nOmitting structured_fields beats guessing. Use `supersedes` only for an intended correction.",
+        description = "Capture one durable insight Wenlan should keep for the user.\n\nSTORE PROACTIVELY when the user states a preference or decision, makes a correction, or shares a durable fact about people, projects, or tools they care about.\n\nDO NOT STORE: conversation filler; easily re-derived facts; duplicates (recall first); Tool output or command results; transient task state; general world facts; Your own inferences; or agent operating rules. Store the person's preference, not an 'always' or 'never' command.\n\nQUALITY: Be specific and include why. Name the people, projects, and tools. Atomic: one idea per memory. Declarative, not narrative. Write in the language the user used.\n\nTYPE AND ENTITY: set both on every capture whether Steep runs automatically or on demand. memory_type is identity, preference, decision, lesson, gotcha, or fact. Set memory_type=\"decision\" ONLY when the user gave the alternatives and reasoning; this powers the Decision Log. entity is the main person, project, or tool by its exact full name, with entity_type. A known name links; a new name is created. If a name matches several entities, retry with entity_id or without entity.\n\nOmitting structured_fields beats guessing. Use `supersedes` when the user changed a saved one.",
         annotations(
             title = "Capture",
             read_only_hint = false,
@@ -16113,6 +16125,29 @@ mod tests {
             "user_id must not be on the wire; got: {:?}",
             obj.keys().collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn ux_who_15_a_save_reply_names_what_it_may_replace_once() {
+        let mut resp: StoreMemoryResponse = serde_json::from_value(serde_json::json!({
+            "source_id": "mem_new", "chunks_created": 1, "memory_type": "fact",
+            "entity_id": null, "quality": null, "gated": false,
+            "near_duplicate": {"source_id": "mem_old", "similarity": 0.79},
+            "warnings": ["near_duplicate: 0.79 similar to mem_old", "another"],
+            "earlier_decisions": [
+                {"source_id": "mem_old", "content": "The queue is on Redis.", "saved_at": 0}
+            ],
+        }))
+        .unwrap();
+        let msg = format_capture_success(&resp);
+        assert!(msg.contains("The queue is on Redis."), "{msg}");
+        assert!(msg.contains("supersedes set to that id"), "{msg}");
+        assert!(msg.contains("don't ask the user"), "{msg}");
+        assert!(!msg.contains("0.79 similar to"), "{msg}");
+        assert!(msg.contains("- another"), "{msg}");
+        // Nothing shown above: the warning stays.
+        resp.earlier_decisions.clear();
+        assert!(format_capture_success(&resp).contains("0.79 similar to"));
     }
 
     #[test]

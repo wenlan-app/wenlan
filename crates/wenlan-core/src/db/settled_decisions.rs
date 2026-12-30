@@ -117,20 +117,26 @@ pub(super) async fn unconfirm_replaced(
 
 impl MemoryDB {
     /// The standing decisions closest in meaning to a decision just saved,
-    /// closest first: the ones it may take the place of. Empty while no
-    /// embedding model is loaded.
+    /// closest first: the ones it may take the place of. With `flagged`, also
+    /// that like memory when it is a fact, and for a plain fact only that one.
+    /// Empty while no embedding model is loaded.
     pub async fn earlier_decisions(
         &self,
         saved: &str,
         content: &str,
         scope: &ReadScope,
         limit: usize,
+        flagged: Option<&str>,
     ) -> Result<Vec<wenlan_types::responses::EarlierDecision>, WenlanError> {
         let Some(vector) = self.search_vector_sql(content)? else {
             return Ok(Vec::new());
         };
         let mut conditions = vec![format!(
-            "m.source = 'memory' AND m.chunk_index = 0 AND m.memory_type = 'decision'
+            "m.source = 'memory' AND m.chunk_index = 0
+             AND ((m.memory_type = 'decision'
+                   AND EXISTS (SELECT 1 FROM memories new WHERE new.source_id = ?
+                                  AND new.source = 'memory' AND new.memory_type = 'decision'))
+                  OR (m.memory_type IN ('decision', 'fact') AND m.source_id = ?))
              AND m.pending_revision = 0 AND m.embedding IS NOT NULL
              AND COALESCE(m.is_recap, 0) = 0
              AND {} AND {} AND {} AND NOT {} AND m.source_id <> ?",
@@ -139,7 +145,11 @@ impl MemoryDB {
             super::not_hidden_by_superseder(&ReadScope::Global, "m"),
             super::superseder_archives(&ReadScope::Global, "m"),
         )];
-        let mut values = vec![libsql::Value::Text(saved.to_string())];
+        let mut values = vec![
+            libsql::Value::Text(saved.to_string()),
+            libsql::Value::Text(flagged.unwrap_or_default().to_string()),
+            libsql::Value::Text(saved.to_string()),
+        ];
         super::push_read_scope_filter_folded(scope, "m.space", &mut conditions, &mut values);
         values.push(libsql::Value::Text(vector));
         values.push(libsql::Value::Integer(limit as i64));
