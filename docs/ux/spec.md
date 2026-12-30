@@ -2736,7 +2736,8 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   原文：樣子只存在這台電腦，不隨共享 Space 分享。不寫 frontmatter，vault 和頁面檔案一個位元組都不變。
 - **UX-LOOK-7** `shipped` Ticking or unticking a checklist item in a look
   changes that line of the page's text, saved as your own edit with Undo. Never
-  over text you are still typing; if it cannot be saved, it says so.
+  over text you are still typing; if it cannot be saved, it says so. Not in a
+  look that shows an original picture (UX-LOOK-11).
   原文：「123 都要」：在樣子裡直接勾清單，寫回頁面文字，算你自己的修改、可以復原（2026-11-12）。
 - **UX-LOOK-8** `shipped` A look shows the page's pictures that are kept in
   the pages folder, in their places. The app hands them in; the look still
@@ -2748,6 +2749,13 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   sent there. Allow lets only those sites in, for that page, and is
   remembered; Not now keeps it offline.
   原文：「123 都要」：1 連網＝每個樣子自己列要連的網站，你允許一次，不會全開（2026-11-12）。放進 0.22：「一起放進 0.22」。
+- **UX-LOOK-11** `shipped` A look can show the original pictures, videos and
+  sounds the page names, laid out however the person asked: each one's name,
+  whether it changed or is gone, and what the page says was picked or dropped.
+  A picture can be shown; a video or sound is named, not played. A look that
+  names sites (UX-LOOK-9) is told nothing about these files. While it shows
+  such a picture, its error message is left out and it cannot tick a checklist
+  item (it says to tick it in the text), so no picture gets out that way.
 - **UX-LOOK-10** `shipped` Home can have an HTML view too: the AI draws it
   from your Spaces and pages (newest first, never their text), and Private
   home opens on it. The night line stays above it. The view is part of the
