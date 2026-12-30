@@ -76,15 +76,13 @@ export default function TeamSection() {
   // shares is read again by itself, so the other two are asked for here.
   const reads = [status, shares, memberships].map(notRead);
   const unread = reads.includes("unavailable");
-  // An older "no team" does not count either once reads fail.
-  const failing = unread || [status, shares, memberships].some((read) => read.isError);
   useEffect(() => {
-    if (!failing) return;
+    if (!unread) return;
     const again = setInterval(() => {
       for (const queryKey of [TEAM_KEY, TEAM_MEMBERSHIPS_KEY]) void queryClient.invalidateQueries({ queryKey });
     }, 10_000);
     return () => clearInterval(again);
-  }, [failing, queryClient]);
+  }, [unread, queryClient]);
 
   if (reads.includes("loading")) return <p className="team-off" role="status">{t("team.loading")}</p>;
   // A team whose server is elsewhere and that this person owns: its status
@@ -171,7 +169,7 @@ export default function TeamSection() {
   // mentions them. Three ways, one row each: join, start one here, or run
   // one on a box nobody sits at.
   if (!hosting && joined.length === 0) {
-    if (failing) return <p className="team-off" role="status">{t("team.settings.unread")}</p>;
+    if (unread) return <p className="team-off" role="status">{t("team.settings.unread")}</p>;
     return (
       <>
         <SettingsGroup className="mem-fade-up">
@@ -204,7 +202,7 @@ export default function TeamSection() {
   return (
     <>
       {error && <p className="team-error" role="alert">{error}</p>}
-      {failing && <p className="team-off" role="status">{t("team.settings.unread")}</p>}
+      {unread && <p className="team-off" role="status">{t("team.settings.unread")}</p>}
       {joined.map((group) => (
         <JoinedTeam
           key={group.key}
