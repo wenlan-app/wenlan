@@ -203,12 +203,17 @@ impl Store {
     pub fn page(&self) -> AboutYou {
         let lines = facts(&self.text);
         // Only what is still true of the page: the person may have taken off
-        // one of a night's lines before any chat told them.
+        // one of a change's lines since. What that one replaced is not known,
+        // so the replaced lines are then left out too.
         let still_true = |step: &Step| {
             let mut change = step.change();
             let on = |line: &String| lines.iter().any(|now| key(now) == key(line));
-            change.added.retain(on);
-            change.removed.retain(|line| !on(line));
+            if change.added.iter().all(on) {
+                change.removed.retain(|line| !on(line));
+            } else {
+                change.added.retain(on);
+                change.removed.clear();
+            }
             change
         };
         AboutYou {
@@ -220,7 +225,7 @@ impl Store {
                 .iter()
                 .rev()
                 .find(|step| step.by.is_some() && self.stands(step))
-                .map(Step::change),
+                .map(still_true),
             untold: self
                 .record
                 .history

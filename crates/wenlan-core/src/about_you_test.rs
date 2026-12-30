@@ -216,14 +216,23 @@ fn ux_you_5_a_change_made_in_the_night_is_told_once() {
 fn ux_you_3_a_line_taken_off_before_a_chat_is_not_told() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = open_at(dir.path(), 1);
+    store
+        .change(&[fact("Lives in Porto")], &[], "codex")
+        .unwrap();
     let night = [fact("Lives in Lyon"), fact("New to code")];
-    store.change(&night, &[], WENLAN).unwrap();
-    let page = store.page();
-    let text = page.text.replace("- Lives in Lyon\n", "");
-    store.save(&text, &page.version).unwrap();
+    let off = ["Lives in Porto".to_owned()];
+    store.change(&night, &off, WENLAN).unwrap();
+    let text = store.page().text;
+    store
+        .save(&text.replace("- Lives in Lyon\n", ""), &text)
+        .unwrap();
     let page = store.ask_to_tell().unwrap();
-    assert_eq!(page.untold[0].added, ["New to code"]);
-    assert!(!page.start_text.contains("Lyon"), "{}", page.start_text);
+    // Nor is the other line said to stand in the replaced one's place.
+    for change in page.untold.iter().chain(&page.last_change) {
+        assert_eq!(change.added, ["New to code"]);
+        assert!(change.removed.is_empty());
+    }
+    assert!(page.start_text.contains("now says “New to code”."));
 }
 
 #[test]
