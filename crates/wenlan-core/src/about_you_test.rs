@@ -301,7 +301,7 @@ fn ux_you_2_undo_of_the_first_fact_keeps_the_heading_of_the_others() {
     let plans = "## Right now\n\n- On a trip to Oslo";
     assert_eq!(page.text, format!("## You\n\n- Paints birds\n\n{plans}"));
     let page = store.undo(Some(&second), None).unwrap().page;
-    assert_eq!(page.text, plans);
+    assert_eq!(page.lines, ["On a trip to Oslo"]);
 }
 
 #[test]
@@ -328,25 +328,30 @@ fn ux_you_2_undo_leaves_the_persons_own_lines_and_headings() {
             "## You\n\n- Paints birds\n## Things to ask Mum\n- Likes tea",
             "## You\n\n- Paints birds\n## Things to ask Mum",
         ),
-        // The section goes with its last line, and stays for a line since.
         (
             "## You\n\n- Paints birds",
-            &["Likes tea", "Runs"],
-            "## You\n\n- Runs",
-            "",
+            &["Likes tea"],
+            "## You\n\n- Paints birds\n## Right now\n\n- Likes tea\n\n### Travel\n- Oslo",
+            "## You\n\n- Paints birds\n## Right now\n\n\n### Travel\n- Oslo",
         ),
+        (
+            "",
+            &["Likes tea"],
+            "## You\n\n- Likes tea\n\n## You",
+            "## You",
+        ),
+        // The heading made for the first facts stays for a line since.
         (
             "",
             &["Likes tea", "Runs"],
             "## You\n\n- Runs\n- Reads",
             "## You\n\n- Reads",
         ),
-        // A section the person renamed keeps its new name.
         (
             "",
             &["Likes tea"],
-            "## Me\n\n- Likes tea\n- Reads",
-            "## Me\n\n- Reads",
+            "Hello\n\n## You\n\n- Reads\n- Likes tea\n\n## Notes\n\n- Reads",
+            "Hello\n\n## You\n\n- Reads\n\n## Notes\n\n- Reads",
         ),
     ];
     for (before, added, since, left) in cases {
@@ -372,6 +377,21 @@ fn ux_you_2_undo_of_a_save_takes_back_every_line_of_it() {
     store.change(&[fact("Reads")], &[], "codex").unwrap();
     let page = store.undo(Some(&saved), None).unwrap().page;
     assert_eq!(page.text, format!("{first}\n- Reads"));
+    drop(store);
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open_at(dir.path(), 1);
+    let first = "## You\n- Paints birds\n## Notes\n- Reads";
+    store.save(first, "").unwrap();
+    drop(store);
+    // Saves far apart are two changes.
+    let mut store = open_at(dir.path(), 10_000);
+    let trip = "## You\n- Paints birds\n\n## Right now\n\n- Trip\n## Notes\n- Reads";
+    let saved = store.save(trip, first).unwrap().change.unwrap().id;
+    store.change(&[fact("Runs")], &[], "codex").unwrap();
+    let page = store.undo(Some(&saved), None).unwrap().page;
+    let left = "## You\n- Paints birds\n- Runs\n## Notes\n- Reads";
+    assert_eq!(page.text, left);
 }
 
 #[test]

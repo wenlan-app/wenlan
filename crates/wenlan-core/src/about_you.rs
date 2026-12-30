@@ -441,10 +441,11 @@ impl Store {
             return Err(invalid(refusal::NOTHING_TO_UNDO));
         };
         let step = self.record.history[at].clone();
-        let (text, clash) = undone(&self.text, &step);
+        let (text, clash) = merge(&step.after, &self.text, &step.before);
         if clash || !self.stands(&step) {
             return Err(WenlanError::Conflict(refusal::CHANGED_AGAIN.into()));
         }
+        let text = with_heading(&self.text, &step, text);
         self.record.history[at].settled = true;
         self.record.untold.remove(&step.id);
         let change = self.step(tidy(&text), by.map(str::to_owned), Vec::new(), true)?;
@@ -612,7 +613,7 @@ fn fits(text: &str) -> Result<(), WenlanError> {
 }
 
 /// One line of the base changed, taken off, or lines put in before it.
-#[derive(Clone, PartialEq)]
+#[derive(PartialEq)]
 struct Edit {
     at: usize,
     takes_line: bool,
@@ -657,10 +658,6 @@ fn merge(base: &str, now: &str, mine: &str) -> (String, bool) {
     let (Some(theirs), Some(mine)) = (edits(base, now), edits(base, mine)) else {
         return (mine.to_owned(), true);
     };
-    put_together(base, theirs, mine)
-}
-
-fn put_together(base: &str, theirs: Vec<Edit>, mine: Vec<Edit>) -> (String, bool) {
     let mut clash = false;
     let mut all = Vec::new();
     for mut edit in theirs {
@@ -770,65 +767,66 @@ fn replace_line(text: &str, old: &str, new: Option<&str>) -> Option<String> {
     Some(lines.join("\n"))
 }
 
-/// `text` with `step` taken back. A section Wenlan made for it stays while
-/// lines written since stand in it, and goes once nothing is left under it.
-fn undone(text: &str, step: &Step) -> (String, bool) {
-    let whole = merge(&step.after, text, &step.before);
-    let ours = |line: &str| is_heading(line, YOU) || is_heading(line, RIGHT_NOW);
-    if text == step.after || text == step.before || !step.after.lines().any(ours) {
-        return whole;
-    }
-    let (Some(since), Some(back)) = (edits(&step.after, text), edits(&step.after, &step.before))
-    else {
-        return whole;
+/// `undone` with the heading `step` made put back, when lines written since
+/// still stand under it. Only ever adds that one line: when the page does not
+/// match line for line around the section, nothing is changed.
+fn with_heading(text: &str, step: &Step, undone: String) -> String {
+    let made = |line: &&str| {
+        let name = line.trim_start_matches('#').trim();
+        line.starts_with('#') && (YOU.contains(&name) || RIGHT_NOW.contains(&name))
     };
-    let after: Vec<&str> = step.after.lines().collect();
-    let off = |edit: &Edit| edit.takes_line && edit.lines.is_empty();
-    let mut kept = Vec::new();
-    for run in back.chunk_by(|a, b| off(a) && off(b) && a.at + 1 == b.at) {
-        let made = run.iter().any(|edit| off(edit) && ours(after[edit.at]));
-        let stays =
-            |edit: &&Edit| made && (ours(after[edit.at]) || after[edit.at].trim().is_empty());
-        kept.extend(run.iter().filter(|edit| !stays(edit)).cloned());
+    let filled = |text: &str| -> Vec<String> {
+        let lines = text.lines().filter(|line| !line.trim().is_empty());
+        lines.map(str::to_owned).collect()
+    };
+    let (before, page, left) = (filled(&step.before), filled(text), filled(&undone));
+    let count = |lines: &[String], heading: &str| lines.iter().filter(|l| *l == heading).count();
+    let Some(heading) = step.after.lines().filter(made).find(|heading| {
+        count(&before, heading) == 0 && count(&page, heading) == 1 && count(&left, heading) == 0
+    }) else {
+        return undone;
+    };
+    let at = page.iter().take_while(|line| *line != heading).count();
+    let section = page[at + 1..]
+        .iter()
+        .take_while(|line| !line.starts_with('#'));
+    let (above, below) = (&page[..at], &page[at + 1 + section.count()..]);
+    if left.len() <= above.len() + below.len() || !left.starts_with(above) || !left.ends_with(below)
+    {
+        return undone;
     }
-    let (merged, clash) = put_together(&step.after, since, kept);
-    let mut lines: Vec<&str> = merged.lines().collect();
-    let was_empty = [empty_sections(text), empty_sections(&step.before)].concat();
-    for (heading, under) in empty_sections(&merged).into_iter().rev() {
-        if !was_empty.iter().any(|(was, _)| *was == heading) {
-            lines.drain(under);
-        }
-    }
-    (tidy(&lines.join("\n")), clash)
+    // Where the section starts and ends among the lines, blank ones counted.
+    let lines: Vec<&str> = undone.lines().collect();
+    let filled_at: Vec<usize> = (0..lines.len())
+        .filter(|at| !lines[*at].trim().is_empty())
+        .collect();
+    let start = filled_at[above.len()];
+    let end = filled_at.get(left.len() - below.len());
+    let end = end.copied().unwrap_or(lines.len());
+    let part = |lines: &[&str]| lines.join("\n").trim_matches('\n').to_owned();
+    let mut parts = vec![
+        part(&lines[..start]),
+        heading.to_owned(),
+        part(&lines[start..end]),
+        part(&lines[end..]),
+    ];
+    parts.retain(|part| !part.is_empty());
+    parts.join("\n\n")
 }
 
 const YOU: [&str; 2] = ["You", "你"];
 const RIGHT_NOW: [&str; 2] = ["Right now", "目前"];
 
-fn is_heading(line: &str, names: [&str; 2]) -> bool {
-    line.strip_prefix('#')
-        .is_some_and(|rest| names.contains(&rest.trim_start_matches('#').trim()))
-}
-
-/// Wenlan's own headings with nothing under them, and the lines each takes up.
-fn empty_sections(text: &str) -> Vec<(&str, std::ops::Range<usize>)> {
-    let lines: Vec<&str> = text.lines().collect();
-    let ours = |at: &usize| is_heading(lines[*at], YOU) || is_heading(lines[*at], RIGHT_NOW);
-    let section = |at: usize| {
-        let below = lines[at + 1..].iter().position(|l| !l.trim().is_empty());
-        let next = below.map_or(lines.len(), |below| at + 1 + below);
-        let empty = lines.get(next).is_none_or(|line| line.starts_with('#'));
-        empty.then_some((lines[at], at..next))
-    };
-    (0..lines.len()).filter(ours).filter_map(section).collect()
-}
-
 /// `text` with one more line, in the section it belongs to. The person may
 /// have renamed or removed the sections; then it goes at the end.
 fn add_line(text: &str, line: &str, plan: bool) -> String {
     let names = if plan { RIGHT_NOW } else { YOU };
+    let heading = |line: &str, names: [&str; 2]| {
+        line.strip_prefix('#')
+            .is_some_and(|rest| names.contains(&rest.trim_start_matches('#').trim()))
+    };
     let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
-    let section = lines.iter().position(|line| is_heading(line, names));
+    let section = lines.iter().position(|line| heading(line, names));
     let end = |from: usize, lines: &[String]| {
         lines[from..]
             .iter()
@@ -854,7 +852,7 @@ fn add_line(text: &str, line: &str, plan: bool) -> String {
     if plan || text.is_empty() {
         return format!("{text}\n\n{block}");
     }
-    match lines.iter().position(|line| is_heading(line, RIGHT_NOW)) {
+    match lines.iter().position(|line| heading(line, RIGHT_NOW)) {
         // Only plans so far: who the person is comes above them.
         Some(0) => format!("{block}\n\n{text}"),
         Some(at) => format!(
