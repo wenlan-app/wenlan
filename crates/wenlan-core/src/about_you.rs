@@ -202,18 +202,20 @@ impl Store {
 
     pub fn page(&self) -> AboutYou {
         let lines = facts(&self.text);
-        // Only what is still true of the page: the person may have taken off
-        // one of a change's lines since. What that one replaced is not known,
-        // so the replaced lines are then left out too.
+        // Only what is still true of the page, in the words it has now: the
+        // person may have changed or taken off one of a change's lines since.
+        // What a line now gone replaced is not known, so the replaced lines
+        // are then left out too.
         let still_true = |step: &Step| {
             let mut change = step.change();
-            let on = |line: &String| lines.iter().any(|now| key(now) == key(line));
-            if change.added.iter().all(on) {
-                change.removed.retain(|line| !on(line));
+            let now = |line: &String| lines.iter().find(|now| key(now) == key(line)).cloned();
+            let added: Vec<String> = change.added.iter().filter_map(now).collect();
+            if added.len() == change.added.len() {
+                change.removed.retain(|line| now(line).is_none());
             } else {
-                change.added.retain(on);
                 change.removed.clear();
             }
+            change.added = added;
             change
         };
         AboutYou {

@@ -224,15 +224,21 @@ fn ux_you_3_a_line_taken_off_before_a_chat_is_not_told() {
     store.change(&night, &off, WENLAN).unwrap();
     let text = store.page().text;
     store
-        .save(&text.replace("- Lives in Lyon\n", ""), &text)
+        .save(
+            &text
+                .replace("- Lives in Lyon\n", "")
+                .replace("to code", "to Code!"),
+            &text,
+        )
         .unwrap();
     let page = store.ask_to_tell().unwrap();
-    // Nor is the other line said to stand in the replaced one's place.
+    // The other is told in the page's own words, and not as if it stood in
+    // the replaced one's place.
     for change in page.untold.iter().chain(&page.last_change) {
-        assert_eq!(change.added, ["New to code"]);
+        assert_eq!(change.added, ["New to Code!"]);
         assert!(change.removed.is_empty());
     }
-    assert!(page.start_text.contains("now says “New to code”."));
+    assert!(page.start_text.contains("now says “New to Code!”."));
 }
 
 #[test]
