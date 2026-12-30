@@ -10,12 +10,12 @@ import re
 import sys
 from pathlib import Path
 
+from release_lines import LINES, is_release_pr, pr_branch
 from release_targets import TargetError, release_assets, require_target
 
 
 SCHEMA_VERSION = 1
 MANIFEST_NAME = "release-candidate-manifest.json"
-RELEASE_BRANCH = "release-please--branches--main"
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
 VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$")
@@ -63,6 +63,7 @@ def build_manifest(
     run_attempt: int,
     pr_number: int,
     pr_author: str,
+    base_ref: str = "main",
     head_sha: str,
     tree_sha: str,
     version: str,
@@ -105,8 +106,8 @@ def build_manifest(
         },
         "pull_request": {
             "author": pr_author,
-            "base_ref": "main",
-            "head_ref": RELEASE_BRANCH,
+            "base_ref": base_ref,
+            "head_ref": pr_branch(base_ref),
             "head_sha": head_sha,
             "number": pr_number,
         },
@@ -159,7 +160,7 @@ def validate_manifest(value: object) -> dict:
     )
     _positive_int(pull_request["number"], "pull_request.number")
     _string(pull_request["author"], "pull_request.author")
-    if pull_request["base_ref"] != "main" or pull_request["head_ref"] != RELEASE_BRANCH:
+    if not is_release_pr(pull_request["base_ref"], pull_request["head_ref"]):
         raise ManifestError("pull request refs are not the release-please contract")
     head_sha = _string(pull_request["head_sha"], "pull_request.head_sha", SHA_RE)
     source = _exact_keys(manifest["source"], {"commit_sha", "tree_sha"}, "source")
@@ -218,6 +219,7 @@ def _main(argv: list[str]) -> int:
     parser.add_argument("--run-attempt", required=True, type=int)
     parser.add_argument("--pr-number", required=True, type=int)
     parser.add_argument("--pr-author", required=True)
+    parser.add_argument("--base-ref", choices=LINES, default="main")
     parser.add_argument("--head-sha", required=True)
     parser.add_argument("--tree-sha", required=True)
     parser.add_argument("--version", required=True)
@@ -231,6 +233,7 @@ def _main(argv: list[str]) -> int:
         run_attempt=args.run_attempt,
         pr_number=args.pr_number,
         pr_author=args.pr_author,
+        base_ref=args.base_ref,
         head_sha=args.head_sha,
         tree_sha=args.tree_sha,
         version=args.version,

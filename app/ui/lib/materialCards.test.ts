@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from "vitest";
-import { coverOf, headingOf, isFullPath, typedPath, withNewPath } from "./materialCards";
+import { cardSection, cardSectionOf, coverOf, fileNames, headingOf, isFullPath, materialCard, typedPath, withNewPath } from "./materialCards";
 
 describe("materialCards", () => {
   it("reads the same full paths the daemon does", () => {
@@ -16,6 +16,12 @@ describe("materialCards", () => {
     expect(headingOf(text, "/f/b")).toBe("[!material] B");
   });
 
+  it("leaves out a place for a path that is not filled in", () => {
+    const drawn = materialCard([{ type: "text", value: "A" }], [{ type: "paragraph", children: [{ type: "text", value: "Low sun\n``" }] }]);
+    expect(JSON.stringify(drawn)).toContain("Low sun");
+    expect(JSON.stringify(drawn)).not.toContain("``");
+  });
+
   it("changes only the named path, and only to a full one", () => {
     const text = "> [!material] A\n> `/f/a`\n> `/f/a2`";
     expect(withNewPath(text, "/f/a", "/g/a")).toBe("> [!material] A\n> `/g/a`\n> `/f/a2`");
@@ -23,6 +29,49 @@ describe("materialCards", () => {
     expect(withNewPath(text, "/f/none", "/g/a")).toBeNull();
     const around = "See `/f/a`.\r\n\r\n> [!material] A\r\n> `/f/a`\r\n\r\n> [!note] N\r\n> `/f/a`";
     expect(withNewPath(around, "/f/a", "/g/a")).toBe(around.replace("A\r\n> `/f/a`", "A\r\n> `/g/a`"));
+  });
+
+  it("reads the same dropped lines the daemon does", () => {
+    const card = (line: string) => {
+      const drawn = materialCard([{ type: "text", value: "First try" }], [{ type: "paragraph", children: [{ type: "text", value: `Picture\n${line}` }] }]);
+      return { dropped: JSON.parse(drawn.data!.hProperties!.dataMaterial as string).dropped, bold: JSON.stringify(drawn).match(/"strong".*?"value":"([^"]*)"/)?.[1] };
+    };
+    expect(card("Dropped for Hall: the tail is cut off")).toEqual({ dropped: true, bold: "Dropped for Hall:" });
+    for (const line of ["Dropped", "dropped: old", "Dropped For Hall: x", "Dropped for Act 1: Lake: x", "弃用，改用Hall：尾巴被切掉", "棄用：尾巴被切掉"]) expect(card(line).dropped).toBe(true);
+    for (const line of ["Dropped frames: none", "Not dropped: yes", "droppedout"]) expect(card(line).dropped).toBe(false);
+  });
+
+  it("calls a file by its name, and by its folder too when two share one", () => {
+    expect(fileNames(["/f/a.mp4", "/f/clips/", "C:\\f\\b.mp4"])).toEqual(["a.mp4", "clips", "b.mp4"]);
+    expect(fileNames(["/f/one/Mix.flac", "/f/two/Mix.flac", "/f/c.png"])).toEqual(["one/Mix.flac", "two/Mix.flac", "c.png"]);
+    expect(fileNames(["/a/one/Mix.flac", "/b/one/Mix.flac"])).toEqual(["a/one/Mix.flac", "b/one/Mix.flac"]);
+  });
+
+  it("finds a path wherever a card holds one", () => {
+    const text = (value: string) => ({ type: "text", value });
+    const path = (value: string) => ({ type: "inlineCode", value });
+    const cell = (value: string) => ({ type: "tableCell", children: [path(value)] });
+    const drawn = materialCard(
+      [text("Songs "), { type: "strong", children: [path("/f/a.m4a")] }],
+      [
+        { type: "table", children: [{ type: "tableRow", children: [cell("/f/b.m4a"), cell("/f/c.m4a")] }] },
+        { type: "paragraph", children: [{ type: "linkReference", children: [text("Take "), path("/f/d.m4a")] }] },
+        { type: "paragraph", children: [text("Dropped "), { type: "strong", children: [path("/f/e.m4a")] }] },
+      ],
+    );
+    const card = JSON.parse(drawn.data!.hProperties!.dataMaterial as string);
+    expect(card.paths).toEqual(["/f/a.m4a", "/f/b.m4a", "/f/c.m4a", "/f/d.m4a", "/f/e.m4a"]);
+    expect(card.dropped).toBe(true);
+    const shown = JSON.stringify(drawn.children);
+    for (const name of "abcde") expect(shown).toContain(`"value":"${name}.m4a"`);
+    expect(shown).not.toContain('"value":"/f/');
+    expect(JSON.stringify(drawn).match(/"linkReference".*?d\.m4a"/)![0]).not.toContain("dataMaterialFile");
+  });
+
+  it("knows a card by its title however the line is marked up", () => {
+    for (const line of ["> [!material] Hall", "  >[!Material]- **Hall** "]) expect(cardSectionOf(line)?.toLowerCase()).toBe(cardSection("hall"));
+    expect(cardSectionOf("> [!material] shot_01")).toBe(cardSection("shot_01"));
+    for (const line of ["> Hall", "> [!note] Hall", "# Hall"]) expect(cardSectionOf(line)).toBeNull();
   });
 
   it("takes a path as Windows copies it, in quotes", () => {

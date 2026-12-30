@@ -80,6 +80,7 @@ pub mod things;
 pub mod this_computer;
 pub mod trust_scan;
 pub mod undo;
+pub mod untold;
 pub mod zotero;
 
 pub use undo::undo_code;

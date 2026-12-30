@@ -463,6 +463,29 @@ describe("writingPresentation", () => {
     expect(view.state.doc.toString()).toBe(source);
   });
 
+  it("says so where a file of the pages folder is not on this computer", () => {
+    resetAttachmentsDirForTest("/pages/_attachments");
+    const source = "![Home](_attachments/home-1.png)\n\n![](_attachments/lake-side-3f2a9c1b0d.mp3)\n\n![Web](https://wenlan.app/a.png)\naway";
+    const view = makeView(source, { selection: EditorSelection.single(source.length) });
+    for (const media of view.contentDOM.querySelectorAll("img, audio")) media.dispatchEvent(new Event("error"));
+
+    const notes = [...view.contentDOM.querySelectorAll(".page-attachment-unshown")].map((note) => note.textContent);
+    expect(notes).toEqual(["Home can't be shown on this computer", "lake side can't be shown on this computer"]);
+    expect(view.contentDOM.querySelector("img.cm-writing-image")).toHaveAttribute("alt", "Web");
+    expect(view.state.doc.toString()).toBe(source);
+
+    // A click opens its Markdown and tries once more; it may have arrived.
+    view.contentDOM.querySelector(".page-attachment-unshown")!
+      .dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, detail: 1 }));
+    expect(view.contentDOM.textContent).toContain("![Home](_attachments/home-1.png)");
+    const again = view.contentDOM.querySelector("img.cm-writing-image-open")!;
+    expect(again).toHaveAttribute("alt", "Home");
+    again.dispatchEvent(new Event("error"));
+    expect(view.contentDOM.querySelector("img.cm-writing-image-open")).toBeNull();
+    expect(view.contentDOM.textContent).toContain("![Home](_attachments/home-1.png)");
+    resetAttachmentsDirForTest(null);
+  });
+
   it("shows page images and videos from the pages folder once it is known", () => {
     resetAttachmentsDirForTest(null);
     const source = "![Home](_attachments/home-3f2a9c1b0d.png)\n\n![Film](_attachments/film-0a1b2c3d4e.mp4)\naway";

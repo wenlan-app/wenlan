@@ -2311,7 +2311,13 @@ pub async fn check_write_citations_keeping(
             .await?;
         if *citations_json != original {
             let current: Vec<PageCitation> = serde_json::from_str(citations_json)?;
-            *summary = summarize_citations(&current, SOURCE_CHANGED_NOTE);
+            // Every citation whose words match is put back to "not checked"
+            // here, which says nothing about its source.
+            if current.iter().any(|citation| citation.historical) {
+                *summary = summarize_citations(&current, SOURCE_CHANGED_NOTE);
+            } else if carried.is_none() {
+                *summary = summarize_citations(&current, "");
+            }
         }
     }
     Ok(checked)
@@ -2454,6 +2460,8 @@ pub(crate) fn plain_citation_summary(
     format!(
         "{verified} share words with their source, {unverified} not confirmed by it, {unchecked} not checked yet. {note}"
     )
+    .trim_end()
+    .to_string()
 }
 
 /// [`plain_citation_summary`] of a page's records.
