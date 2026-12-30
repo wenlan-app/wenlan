@@ -7120,8 +7120,9 @@ written by AI.
 - **UX-YOU-1** `shipped` Every connected AI tool of the person's gets the page in
   the one read that starts a chat (UX-HAND-14), marked as facts and not as
   instructions, to use only when they help. What the person says in the chat
-  comes first, then this page, then a saved memory that says otherwise (Qi-Xuan
-  2026-12-28: "user preference/identity as the higher priority"). The page is one Markdown file,
+  comes first, then this page, then a saved memory that says otherwise about
+  them (Qi-Xuan 2026-12-28: "user preference/identity as the higher priority"). A
+  choice saved for one project still stands. The page is one Markdown file,
   `USER.md`, in Wenlan's folder; an edit made to it in any editor stands. It has
   two sections: who the person is, and what is on right now.
   Tests `ux_you_1_facts_are_kept_in_user_md_with_plans_below`,

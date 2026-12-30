@@ -249,8 +249,9 @@ async fn ux_you_1_the_page_comes_before_a_saved_memory() {
     let mock = daemon().await;
     about_you(&mock, &["Lives in Lisbon"], serde_json::json!([])).await;
     let note = read(&mock).await.about_the_person.unwrap().note;
-    assert!(note.contains("When a saved memory says otherwise, go by these"));
-    assert!(note.ends_with("what the person says now comes before both."));
+    assert!(note.contains("When a saved memory says otherwise about the person, go by these"));
+    assert!(note.contains("a choice saved for one project still stands"));
+    assert!(note.ends_with("What they say now comes first."));
 }
 
 #[tokio::test]
