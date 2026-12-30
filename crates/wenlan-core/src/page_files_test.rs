@@ -121,6 +121,18 @@ fn ux_material_10_a_page_says_what_came_of_a_file_in_any_layout() {
         [words("選用：較安靜"), None]
     );
     assert_eq!(
+        said("用 `/f/a.mp4` 選用：較安靜，BGM 用 `/f/b.mp3`。"),
+        [words("選用：較安靜"), None]
+    );
+    assert_eq!(
+        said("`/f/a.mp4` Picked: calmer. The backup (`/f/b.mp4`) was too loud."),
+        [words("Picked: calmer"), None]
+    );
+    assert_eq!(
+        said("`/f/a.mp4` Dropped (`/f/b.mp4` has the same shot)."),
+        [words("Dropped"), None]
+    );
+    assert_eq!(
         said("Opens on `/f/a.mp4` Picked: calmer, at 1.5x under `/f/b.mp3`."),
         [words("Picked: calmer"), None]
     );

@@ -182,7 +182,8 @@ fn last_part(words: &str) -> usize {
     words
         .rmatch_indices(STOPS)
         .find(|(at, stop)| {
-            !words[at + stop.len()..].starts_with(|next: char| next.is_ascii_alphanumeric())
+            !stop.is_ascii()
+                || !words[at + stop.len()..].starts_with(|next: char| next.is_ascii_alphanumeric())
         })
         .map_or(0, |(at, _)| at)
 }
@@ -230,6 +231,14 @@ impl Said {
         let words = self.words.trim_end();
         if words.ends_with(char::is_alphanumeric) || words.ends_with(COLONS) {
             self.words.truncate(last_part(&self.words));
+        } else if let Some(before) = words.strip_suffix(['(', '（']) {
+            // "The backup (`b`)": so does the part before a bracket, when there is
+            // one before it.
+            let end = match last_part(before) {
+                0 => before.len(),
+                at => at,
+            };
+            self.words.truncate(end);
         }
         self.line_ends(files);
         if apart {
