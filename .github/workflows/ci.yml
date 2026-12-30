@@ -496,6 +496,8 @@ jobs:
               - 'scripts/person_agent_check.test.py'
               - 'scripts/pr_open_overlaps.py'
               - 'scripts/pr_open_overlaps.test.py'
+              - 'scripts/scratch-run.py'
+              - 'scripts/scratch-run.test.py'
               - 'scripts/release_files_check.py'
               - 'scripts/release_files_check.test.py'
               - 'scripts/root_files_check.py'
@@ -3437,6 +3439,8 @@ jobs:
           python3 scripts/real_use.test.py
           python3 scripts/person_agent_check.test.py
           python3 scripts/pr_open_overlaps.test.py
+      - name: Scratch command guard
+        run: python3 scripts/scratch-run.test.py
       - name: Release-please files check
         run: python3 scripts/release_files_check.test.py
       - name: Root files check
