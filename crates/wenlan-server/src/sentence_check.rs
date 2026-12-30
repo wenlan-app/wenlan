@@ -240,15 +240,25 @@ pub async fn handle_next(
     let next = SENTENCES.next(NEXT_WITHIN).await;
     // Asked again: the wait is long enough for the person to turn it off.
     refuse_other_tools(&state, &headers, SENTENCE_CHECK_OTHER_READER).await?;
+    // Another conversation is not told which pages this one's decisions left.
+    let session = session_of(&headers);
+    let mine = own()
+        .as_ref()
+        .is_some_and(|pass| answered || pass.session == session);
     let mut reply = match next {
         _ if not_now().is_some() => {
             SENTENCES.end();
             nothing(not_now().unwrap_or(AiMemorySessionState::Off))
         }
-        Next::Question(question) => still_asking(&db, Some(question)).await?,
-        Next::NotReady => still_asking(&db, None).await?,
+        Next::Question(question) if mine => still_asking(&db, Some(question)).await?,
+        Next::Question(question) => SentenceCheck {
+            question: Some(question),
+            ..nothing(AiMemorySessionState::Question)
+        },
+        Next::NotReady if mine => still_asking(&db, None).await?,
+        Next::NotReady => nothing(AiMemorySessionState::Waiting),
         // What this conversation was asked for: its own decisions.
-        Next::Over if own().is_some() => own_over(&db).await?,
+        Next::Over if mine => own_over(&db).await?,
         // Say what it left rather than call it done.
         Next::Over => left(&db, AiMemorySessionState::Unfinished).await?,
     };
@@ -275,10 +285,7 @@ async fn own_pages(
         return Ok(axum::Json(nothing(AiMemorySessionState::Done)));
     }
     pages.truncate(PAGES_IN_CHAT);
-    let session = headers
-        .get(wenlan_types::SESSION_HEADER)
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_string);
+    let session = session_of(headers);
     let starting = STARTING.lock().await;
     let running = SENTENCES.running.load(Ordering::SeqCst);
     let mine = {
@@ -331,6 +338,14 @@ async fn own_pages(
     };
     reply.checked = checked().tell();
     Ok(axum::Json(reply))
+}
+
+/// The conversation that calls, when its tool says which one it is.
+fn session_of(headers: &axum::http::HeaderMap) -> Option<String> {
+    headers
+        .get(wenlan_types::SESSION_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string)
 }
 
 /// The conversation may answer the person here, before the check is over, so it

@@ -344,6 +344,9 @@ async fn ux_hand_17_a_saved_change_brings_its_page_to_the_same_chat() {
             .any(|page| page.page_id == budget && !page.tried),
         "{other:?}"
     );
+    // Nor told which pages this one's change left, when it only asks to check.
+    let other = as_chat("codex:two", None, None).await.unwrap().0;
+    assert!(other.waits.is_empty(), "{other:?}");
     let answer = AiMemoryAnswer {
         id: question.id,
         text: r#"{"contradicted": [{"sentence": 0, "point": 0, "now": "April", "changes": [{"was": "March", "becomes": "April"}]}]}"#.into(),

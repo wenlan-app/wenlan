@@ -200,8 +200,22 @@ async fn record_near_duplicate_flag(
         source_agent.unwrap_or("unknown"),
         detail
     );
+    // A line of the person's own file or of an imported chat stays as it is.
+    let from_source = source_id.starts_with("import_")
+        || db
+            .get_memory_detail(&source_id)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|near| near.source_agent)
+            .is_some_and(|agent| ["folder", "obsidian", "logseq"].contains(&agent.as_str()));
+    let advice = if from_source {
+        "delete this one".to_string()
+    } else {
+        format!("store again with supersedes={source_id}, or delete one")
+    };
     let warning = format!(
-        "near_duplicate: {similarity:.2} similar to {source_id}; stored anyway. If it repeats that memory, store again with supersedes={source_id}, or delete one."
+        "near_duplicate: {similarity:.2} similar to {source_id}; stored anyway. If it repeats that memory, {advice}."
     );
     Some((
         NearDuplicate {
@@ -892,10 +906,16 @@ async fn handle_store_memory_inner(
             let to = resolved_write_space.space_name.as_deref();
             db.update_memory_space_opt(saved, to).await?;
         }
-        if pending_revision || !db.replace_with_saved(saved, target).await? {
+        let linked = if pending_revision {
+            Ok(false)
+        } else {
+            db.replace_with_saved(saved, target).await
+        };
+        if !matches!(linked, Ok(true)) {
             if let Some(space) = moved_from.filter(|_| !pending_revision) {
                 db.update_memory_space_opt(saved, space.as_deref()).await?;
             }
+            linked?;
             return Err(ServerError::ValidationError(
                 wenlan_types::save_refusal::CANNOT_REPLACE.into(),
             ));
@@ -5009,6 +5029,12 @@ mod novelty_store_tests {
                 .await
                 .unwrap();
             assert!(shown.is_empty(), "{id}");
+            let near = Some((id.to_string(), 0.9));
+            let (_, warning) =
+                record_near_duplicate_flag(&db, false, line, None, ("mem_new", None), near)
+                    .await
+                    .unwrap();
+            assert!(!warning.contains("supersedes"), "{warning}");
         }
         // A fact that is like no other one brings nothing along.
         let global = wenlan_core::read_scope::ReadScope::Global;

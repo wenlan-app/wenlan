@@ -119,7 +119,7 @@ impl MemoryDB {
     /// The standing decisions closest in meaning to a decision just saved,
     /// closest first: the ones it may take the place of. With `flagged`, also
     /// that like memory when it is a fact, and for a plain fact only that one.
-    /// Never the person's own files or imported chats: this replaces none of them.
+    /// Never a fact of the person's own files or imported chats.
     /// Empty while no embedding model is loaded.
     pub async fn earlier_decisions(
         &self,
