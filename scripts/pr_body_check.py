@@ -7,6 +7,9 @@ check could not tell which line a change was meant to hold. CI's `conclusion`
 job runs this on pull requests and reads the description fresh from the API,
 so editing the description and re-running that one job is enough.
 
+In the merge queue, `--reviewed <head sha>` asks for one thing instead: a review
+by someone who did not write the change, of the commit that is about to land.
+
 Usage: pr_body_check.py <body-file>   (exit 1 with what to fix)
 """
 import argparse
@@ -44,12 +47,33 @@ def problems(body, ids, must_name=()):
     return out
 
 
+def review_problem(body, head):
+    """None when `Reviewed by: <who>, at <commit>: nothing open` names the commit about to land."""
+    text = section(body, "Independent review") or ""
+    how = ('Independent review needs "- Reviewed by: <who, not the builder>, at '
+           f'{head[:9]}: nothing open" (docs/how-we-check.md).')
+    lines = re.findall(r"^\W*Reviewed by\W*:\W*([^\n]*?),\s*at\W*([0-9a-f]{7,40})\b[^\n:]*:\s*([^\n]*)$", text, re.M | re.I)
+    if not lines:
+        return how
+    here = [(who, said) for who, sha, said in lines if head.startswith(sha.lower())]
+    if not here:
+        return f"The review was of {lines[-1][1][:9]}, and {head[:9]} is about to land: have the newer commits looked at. " + how
+    if not any(re.search(r"\w", who) and re.match(r"nothing open\b", said, re.I) for who, said in here):
+        return "The review of this commit does not end in nothing open. " + how
+    return None
+
+
 def main(argv):
     parser = argparse.ArgumentParser()
     parser.add_argument("body_file", nargs="?")
     parser.add_argument("--must-name", default="")
+    parser.add_argument("--reviewed", metavar="HEAD_SHA")
     args = parser.parse_args(argv[1:])
     body = Path(args.body_file).read_text() if args.body_file else sys.stdin.read()
+    if args.reviewed:
+        problem = review_problem(body, args.reviewed)
+        print(problem or "An independent review of this commit found nothing open.")
+        return 1 if problem else 0
     found = problems(body, intent_ids(), filter(None, args.must_name.split(",")))
     for p in found:
         print(p)

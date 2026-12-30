@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Say which findings of our own checks are stuck, so an old one never goes quiet.
+
+Every check (nightly, daily, weekly, an outside review, the maintainer) puts what
+it finds in one list, kept outside this public repository
+(docs/how-we-check.md, "From a finding to a closed one"). This reads that list
+and names each finding with no owner, past its time, or closed without the test
+that holds it. It cannot tell whether a line is true.
+
+  python3 scripts/findings.py findings.json             exit 1 while anything is stuck
+  python3 scripts/findings.py findings.json --nightly   also: each line the last night
+                                                        called broken has a finding
+"""
+import argparse
+import json
+import re
+import subprocess
+import sys
+from datetime import date, timedelta
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+REPO = "wenlan-app/wenlan"
+STAGES = ("open", "fixed", "closed", "accepted")
+FOUND_BY = ("maintainer", "nightly", "daily", "weekly", "review", "thread")
+# Chosen, not measured: most fixes so far were merged within two days.
+DAYS = {("open", "serious"): 3, ("open", "small"): 14, ("fixed", "serious"): 7, ("fixed", "small"): 14}
+NOBODY = re.compile(r"^\W*$|^(via|unowned|nobody|none|tbd)\b", re.I)
+
+
+def words(text):
+    return len(re.findall(r"\w+", text or ""))
+
+
+def day(row, key):
+    try:
+        return date.fromisoformat(row.get(key) or "")
+    except (TypeError, ValueError):
+        return None
+
+
+def stuck(row, today, holds):
+    """What keeps this finding from moving. `holds(name)` says whether a test or check of that name exists."""
+    stage, weight = row.get("stage"), row.get("weight")
+    if stage not in STAGES or weight not in ("serious", "small") or row.get("by") not in FOUND_BY or not day(row, "found") or not words(row.get("title")):
+        return ["needs id, title, found (YYYY-MM-DD), by, weight (serious or small) and stage"]
+    out = []
+    if stage in ("open", "fixed"):
+        if NOBODY.search(row.get("owner") or ""):
+            out.append("no thread owns it")
+        since = day(row, "found" if stage == "open" else "fixed_on")
+        if stage == "fixed" and not (row.get("fix") and since):
+            return out + ["fixed needs fix (the PR) and fixed_on"]
+        # Waiting is fine when it says for what, and until when someone looks again.
+        until = day(row, "wait_until")
+        if until and words(row.get("waits_for")) >= 2:
+            if today > until:
+                out.append(f"waited for {row['waits_for']} until {until}; look again")
+        elif today > since + timedelta(days=DAYS[stage, weight]):
+            late = (today - since).days
+            out.append(f"open for {late} days with no fix" if stage == "open" else f"fixed {late} days ago and never closed")
+    elif stage == "closed":
+        held = row.get("held_by") or ""
+        if held.lower().startswith("none:"):
+            if words(held) < 5:
+                out.append("closed with no test, and not why")
+        elif not held:
+            out.append("closed, but no test or check is named that would catch it coming back")
+        elif not holds(held):
+            out.append(f"closed, but nothing called {held} exists")
+        if weight == "serious" and words(row.get("tried")) < 5:
+            out.append("serious, closed without a real try (tried: where, which build, what came back)")
+    else:
+        again = day(row, "look_again")
+        if words(row.get("why")) < 5 or not again:
+            out.append("accepted needs why and look_again")
+        elif today > again:
+            out.append(f"accepted until {again}; look again")
+    return out
+
+
+def in_repo(name):
+    """A test name, a test title or a nightly check id, anywhere in the tracked sources."""
+    found = subprocess.run(["git", "-C", str(ROOT), "grep", "-qF", "-e", name, "--", "*.rs", "*.ts", "*.tsx", "*.cjs", "*.mjs", "*.py", "*.sh", "*.yml"])
+    if found.returncode > 1:
+        raise RuntimeError("git grep failed")
+    return found.returncode == 0
+
+
+def last_night():
+    """The lines the newest nightly run called broken."""
+    def api(path):
+        return json.loads(subprocess.run(["gh", "api", path], check=True, capture_output=True, text=True).stdout)
+    for commit in api(f"repos/{REPO}/commits?sha=main&per_page=100"):
+        for s in api(f"repos/{REPO}/commits/{commit['sha']}/statuses?per_page=100"):
+            if s["context"] == "product-check/found":
+                return broken(s["description"] or "")
+    raise RuntimeError("no nightly result on main's last 100 commits")
+
+
+def broken(description):
+    m = re.search(r"\bbroken:\s*([a-z][a-z, -]*)", description)
+    return [x.strip() for x in m[1].split(",") if x.strip()] if m else []
+
+
+def report(rows, today, holds, red=()):
+    """(lines to print, how many are stuck)"""
+    lines, seen, count = [], set(), 0
+    for row in rows:
+        problems = stuck(row, today, holds)
+        if row.get("id") in seen or not row.get("id"):
+            problems.append("its id is missing or used twice")
+        seen.add(row.get("id"))
+        if problems:
+            count += 1
+            lines.append(f"{row.get('id')} ({row.get('weight')}, {row.get('owner') or 'no owner'}): {row.get('title')}")
+            lines += [f"  - {p}" for p in problems]
+    alive = {line for r in rows if r.get("stage") != "closed" for line in r.get("lines", [])}
+    for line in red:
+        if line not in alive:
+            count += 1
+            lines.append(f"Nightly line {line} is broken and no finding that is still open names it")
+    week = today - timedelta(days=7)
+    of = lambda stage: sum(r.get("stage") == stage for r in rows)
+    lines.append(f"{of('open')} open, {of('fixed')} fixed but not closed, {count} stuck, "
+                 f"{sum((day(r, 'closed_on') or date.min) > week for r in rows)} closed and "
+                 f"{sum((day(r, 'found') or date.min) > week for r in rows)} found in seven days")
+    return lines, count
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("file", type=Path)
+    parser.add_argument("--nightly", action="store_true")
+    args = parser.parse_args(argv[1:])
+    try:
+        rows = json.loads(args.file.read_text())
+        if not isinstance(rows, list) or not rows or not all(isinstance(r, dict) for r in rows):
+            raise ValueError("the list is empty or is not a list of findings")
+        lines, count = report(rows, date.today(), in_repo, last_night() if args.nightly else ())
+    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
+        print(f"Not checked: {error}")
+        return 2
+    print("\n".join(lines))
+    return 1 if count else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

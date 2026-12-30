@@ -6,14 +6,14 @@ Everything below exists to find a broken promise before a person does.
 | When | What runs | What it proves | Where the result is |
 |---|---|---|---|
 | Before the work | Name the story and what done looks like, as one to four lines of what the person will be able to do, in their own words where there are any ("Intent served" in the PR). A big feature gets a one-page [requirement](product/README.md) whose examples are written first | We agree on the target | The PR, `docs/product/` |
-| Every PR | Tests, and an AI reviewer that did not write the change ([layers](test-layers.md)) | The change does what it says | The PR |
+| Every PR | Tests, and an AI reviewer that did not write the change ([layers](test-layers.md)). The merge queue turns away a PR whose "Independent review" does not say `Reviewed by: <who>, at <commit>: nothing open` for the commit that is landing | The change does what it says | The PR |
 | Every PR | A step it leaves to a person has a reason only a person can fill ([person and agent](DESIGN.md#person-and-agent)): CI finds new questions, fields and buttons, the reviewer judges the reasons | Wenlan does the work, and asks only what is the person's | The PR |
 | Every PR | A change to a screen, the CLI, an AI tool or a skill names its rule in the [spec](ux/spec.md) and the check that proves it, or changes the rule in the same PR (`scripts/person_agent_check.py`); the reviewer judges whether they fit, and asks the same of a change in the daemon, the core or the native app, which CI can't tell | What the maintainer settled is in the spec before it is built | The PR |
 | After the merge, before its thread closes | The change is tried in the real AI tools and screens, and someone who did not build it compares the result with the spec rule and the goal ([below](#after-the-merge)) | It works where a person meets it | The PR, "Real use" |
 | Every night | `scripts/product-check.sh` uses Wenlan as a person would, on a new setup and on a private copy of the maintainer's | Each promise and story: kept, partly, not yet, or not checked | The Wenlan page "Nightly product check" |
-| Every morning | A review of what merged against the promises, and of decisions nobody saved | Nothing drifted, nothing settled was lost | The project's notes |
+| Every morning | A review of what merged against the promises, and of decisions nobody saved. It also moves the findings that are stuck ([below](#from-a-finding-to-a-closed-one)) | Nothing drifted, nothing settled was lost, nothing found is forgotten | The project's notes |
 | Before a release | The same work on the last release and the new one ([below](#before-a-release)) | No large drop in saving, finding or answering | The release thread |
-| Every week | A review of the checks themselves | They still catch things | The project's notes |
+| Every week | A review of the checks themselves, this list included | They still catch things, and last week's fixes worked | The project's notes |
 
 ## After the merge
 
@@ -50,6 +50,24 @@ morning review keeps it current and adds new asks.
 The morning review runs it with `--since` for every merged feature, so one closed
 too early is found the next day. Fixes are not in that list: their own thread
 runs it, and the nightly check repeats the main journeys.
+
+## From a finding to a closed one
+
+Everything a check finds goes in one list: the nightly run, the morning and weekly
+reviews, an outside review, the maintainer. The list is `findings.json` in the
+project's own files, because it holds what the maintainer found.
+`python3 scripts/findings.py <list> --nightly` names each finding that is stuck.
+
+- A finding has an owner, the thread that will fix it. "The coordinator will pass
+  it on" is not an owner.
+- It closes when the fix is merged and a test or a nightly line that would catch it
+  is named. A serious one also needs a real try on a build that has the fix. It does
+  not wait for the same thing to happen again on the maintainer's computer.
+- Too old means a serious one open for 3 days or a small one for 14, and a fixed one
+  not closed after 7 or 14. These are guesses, to be looked at again on 2027-01-31.
+- One nobody will fix is `accepted`, with why and the day to look again.
+- A nightly line that stays broken is told every morning until a finding names it,
+  not only on the night it broke.
 
 ## A miss becomes a check the same day
 
@@ -117,6 +135,13 @@ the release could have changed:
 
 ## Every week
 
-For each check: what did it catch, and what did a person find that it missed? A
-check that caught nothing is tried on a release that had its problem. If it
-still fails there, it stays. If not, it is fixed or removed.
+1. For each check: what did it catch, and what did a person find that it missed? A
+   check that caught nothing is tried on a release that had its problem. If it
+   still fails there, it stays. If not, it is fixed or removed.
+2. Plant one mistake, in a different check each week, the reviews and this list
+   included, and see whether anyone notices. Put it in a scratch copy or a draft
+   that cannot merge, never on main or in the maintainer's library.
+3. Take last week's fixes to how we work. Each is a finding with a number that
+   should have moved. If it did not move, the fix did not work: reopen it.
+4. Read the misses whose line in `scripts/product_check_catches.json` gives a
+   reason and no check. Pick the reason used most and make a check for it.

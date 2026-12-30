@@ -193,6 +193,27 @@ jobs:
             exit 1
           fi
           echo "release PR #$number queue entry matches its proven head tree $pr_tree"
+      # AGENTS.md, "Who merges": an agent's own PR needs a clean independent review of
+      # its final head. Asked only here, so a new PR is not red before anyone looked, and
+      # first, so the queue lets go of it at once. Runs the base's copy of the check.
+      - name: The commit that lands was reviewed by someone who did not write it
+        if: github.event_name == 'merge_group'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          QUEUE_REF: ${{ github.event.merge_group.head_ref }}
+        run: |
+          set -euo pipefail
+          number="$(sed -nE 's#^(refs/heads/)?gh-readonly-queue/.+/pr-([0-9]+)-[0-9a-f]{40}$#\2#p' <<<"$QUEUE_REF")"
+          [ -n "$number" ] || { echo "::error::Cannot read the PR number from $QUEUE_REF"; exit 1; }
+          # PRs opened before this check keep their descriptions.
+          [ "$number" -ge 2330 ] || { echo "#$number is older than this check."; exit 0; }
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$number" > "$RUNNER_TEMP/pr.json"
+          case "$(jq -r .head.ref "$RUNNER_TEMP/pr.json")" in
+            release-please--* | dependabot/*) echo "Made by a tool."; exit 0 ;;
+          esac
+          jq -r '.body // ""' "$RUNNER_TEMP/pr.json" > "$RUNNER_TEMP/pr-body.md"
+          python3 -I trusted-release-gate/scripts/pr_body_check.py "$RUNNER_TEMP/pr-body.md" \
+            --reviewed "$(jq -r .head.sha "$RUNNER_TEMP/pr.json")"
       - name: Verify reusable release queue
         id: queue-proof
         if: github.event_name == 'merge_group'
@@ -494,6 +515,8 @@ jobs:
               - 'scripts/pr_body_check.test.py'
               - 'scripts/real_use.py'
               - 'scripts/real_use.test.py'
+              - 'scripts/findings.py'
+              - 'scripts/findings.test.py'
               - '.github/pull_request_template.md'
               - 'scripts/person_agent_check.py'
               - 'scripts/person_agent_check.test.py'
@@ -3447,6 +3470,7 @@ jobs:
         run: |
           python3 scripts/pr_body_check.test.py
           python3 scripts/real_use.test.py
+          python3 scripts/findings.test.py
           python3 scripts/person_agent_check.test.py
           python3 scripts/pr_open_overlaps.test.py
       - name: Scratch command guard
