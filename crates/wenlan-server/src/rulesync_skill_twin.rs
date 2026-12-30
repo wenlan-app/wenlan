@@ -516,7 +516,8 @@ type SkillText = BTreeMap<PathBuf, Vec<u8>>;
 const WORDS_IN_A_QUESTION: usize = 5;
 
 /// What stands before a list item's words: "- ", "* ", "+ ", "1. " or "1) ",
-/// with up to three spaces before it. `None` on any other line.
+/// with up to three spaces before it. `None` on any other line, and where so
+/// many spaces follow that the words are code.
 fn list_mark(line: &str) -> Option<&str> {
     let item = line.trim_start_matches(' ');
     let numbered = item.trim_start_matches(|c: char| c.is_ascii_digit());
@@ -526,17 +527,23 @@ fn list_mark(line: &str) -> Option<&str> {
         _ => return None,
     };
     let words = after.trim_start_matches(' ');
-    let is_item = line.len() - item.len() < 4 && !words.is_empty() && words.len() < after.len();
+    let spaces = after.len() - words.len();
+    let is_item = line.len() - item.len() < 4 && !words.is_empty() && (1..5).contains(&spaces);
     is_item.then(|| &line[..line.len() - words.len()])
 }
 
-/// [`says_it_all`] for two bodies that differ only in the words of list items:
-/// line for line the same but for items with the same mark in both, outside
-/// code, whose sentences stand in the same places.
+/// [`says_it_all`] for two texts that differ only in the words of list items:
+/// character for character the same but for items with the same mark on the
+/// same line, whose sentences stand in the same places. Never for a text with
+/// a code block, whose words are no sentences, or a change in the header.
 fn items_say_it_all(texts: [(&str, &[String]); 2]) -> bool {
-    let lines = |at: usize| -> Vec<&str> { texts[at].0.lines().map(str::trim_end).collect() };
-    let [first, second] = [lines(0), lines(1)];
-    if first.len() != second.len() {
+    let bodies = [header_and_body(texts[0].0), header_and_body(texts[1].0)];
+    let [Some((above, first)), Some((other_above, second))] = bodies else {
+        return false;
+    };
+    let fenced = |body: &str| body.contains("```") || body.contains("~~~");
+    let [one, two] = [first, second].map(|body| body.split('\n').collect::<Vec<_>>());
+    if above != other_above || fenced(first) || fenced(second) || one.len() != two.len() {
         return false;
     }
     // The sentences of an item, or `None` when they leave something out.
@@ -548,25 +555,9 @@ fn items_say_it_all(texts: [(&str, &[String]); 2]) -> bool {
             .collect();
         (said.join(" ") == words).then_some(said)
     };
-    let (mut code, mut own) = (None, [Vec::new(), Vec::new()]);
-    for (one, two) in first.iter().zip(&second) {
-        if one == two {
-            // A fence ends only at one as long, of the same marks.
-            let line = one.trim_start();
-            let marks = |c: char| line.len() - line.trim_start_matches(c).len();
-            code = match code {
-                Some((c, long)) if marks(c) >= long && line.len() == marks(c) => None,
-                None => ['`', '~']
-                    .into_iter()
-                    .map(|c| (c, marks(c)))
-                    .find(|(_, n)| *n > 2),
-                open => open,
-            };
-            continue;
-        }
-        let Some(mark) =
-            list_mark(one).filter(|mark| code.is_none() && list_mark(two) == Some(*mark))
-        else {
+    let mut own = [Vec::new(), Vec::new()];
+    for (one, two) in one.into_iter().zip(two).filter(|(one, two)| one != two) {
+        let Some(mark) = list_mark(one).filter(|mark| list_mark(two) == Some(*mark)) else {
             return false;
         };
         let (Some(one), Some(two)) = (sentences(one, mark), sentences(two, mark)) else {
@@ -583,13 +574,13 @@ fn items_say_it_all(texts: [(&str, &[String]); 2]) -> bool {
     own[0] == texts[0].1 && own[1] == texts[1].1
 }
 
-/// A `SKILL.md`'s header and the text under it.
-fn header_and_body(skill_md: &str) -> (&str, &str) {
-    let front = skill_registry::front_matter_text(skill_md).unwrap_or_default();
-    match skill_md.split_once(front) {
-        Some((_, body)) if !front.is_empty() => (front, body),
-        _ => ("", skill_md),
-    }
+/// Everything down to the line that ends a `SKILL.md`'s header, and the text
+/// under it. `None` without a plain header.
+fn header_and_body(skill_md: &str) -> Option<(&str, &str)> {
+    let front = skill_md.strip_prefix("---\n")?;
+    let ends = "\n---\n";
+    let body = 4 + front.find(ends)? + ends.len();
+    Some(skill_md.split_at(body))
 }
 
 /// Whether `says`, the words listed for each of two texts, are the whole
@@ -721,13 +712,10 @@ fn wordings(home: &Path, draft: &Draft, twin: &TwinInfo) -> Result<(Vec<SkillWor
             let bare = |one: &SkillWording| one.more == 0 && one.other_files.is_empty();
             let raw = (whole(one), whole(two));
             let (one, two) = (words(one), words(two));
-            let (above, below) = header_and_body(&raw.0);
-            let (other_above, other_below) = header_and_body(&raw.1);
-            let items = [(below, &first.says[..]), (other_below, &second.says[..])];
             bare(first)
                 && bare(second)
                 && (says_it_all([(&one, &first.says), (&two, &second.says)])
-                    || above == other_above && items_say_it_all(items))
+                    || items_say_it_all([(&raw.0, &first.says), (&raw.1, &second.says)]))
         }
         _ => false,
     };
@@ -883,14 +871,11 @@ mod tests {
                 lines.map(str::to_owned).collect()
             };
             let (one, two) = (lines(one), lines(two));
-            super::items_say_it_all([(first, &one), (second, &two)])
+            let [first, second] = [first, second].map(|body| format!("---\nname: a\n---\n{body}"));
+            super::items_say_it_all([(&first, &one), (&second, &two)])
         };
         let now = |first: &str, second: &str| all(first, "Send now.", second, "Send later.");
         assert!(now("1. Send now.\n2. End.", "1. Send later.\n2. End."));
-        assert!(now(
-            "```\nls\n```\n- Send now.",
-            "```\nls\n```\n- Send later."
-        ));
         assert!(now("- Read. Send now.", "- Read. Send later."));
         assert!(all("- A.\n  - B.\n", "A.|B.", "- C.\n  - D.\n", "C.|D."));
         for (first, second) in [
@@ -920,6 +905,13 @@ mod tests {
                 "````\n```\n- Send now.\n````",
                 "````\n```\n- Send later.\n````",
             ),
+            (
+                "- ~~~diff\n  - Send now.\n  ~~~",
+                "- ~~~diff\n  - Send later.\n  ~~~",
+            ),
+            ("-     Send now.", "-     Send later."),
+            // The end of a line can break it.
+            ("- Send now.\nRead.  \nEnd.", "- Send later.\nRead.\nEnd."),
             ("A.\n\n    - Send now.", "A.\n\n    - Send later."),
             ("- Send now.\n\n\tLog.", "- Send later.\n\tLog."),
         ] {
@@ -937,13 +929,28 @@ mod tests {
     }
 
     #[test]
-    fn ux_skill_53_a_header_is_read_apart_from_the_body() {
-        let (header, body) =
-            super::header_and_body("---\nname: a\nallowed-tools:\n- Read\n---\n- B.");
-        assert!(
-            header.contains("- Read") && !body.contains("- Read"),
-            "{header} {body}"
-        );
-        assert_eq!(super::header_and_body("- B."), ("", "- B."));
+    fn ux_skill_53_a_list_in_the_header_is_never_said_as_words() {
+        let said = |text: &str| vec![text.to_owned()];
+        let (one, two) = (said("Read."), said("Bash."));
+        let all =
+            |first: &str, second: &str| super::items_say_it_all([(first, &one), (second, &two)]);
+        assert!(all(
+            "---\nname: a\n---\n- Read.",
+            "---\nname: a\n---\n- Bash."
+        ));
+        for (first, second) in [
+            (
+                "---\ntools:\n- Read.\n---\nB.",
+                "---\ntools:\n- Bash.\n---\nB.",
+            ),
+            (
+                "--- # a\ntools:\n- Read.\n---\nB.",
+                "--- # a\ntools:\n- Bash.\n---\nB.",
+            ),
+            ("---\na: b\n---\n- Read.", "\n---\na: b\n---\n- Bash."),
+            ("- Read.", "- Bash."),
+        ] {
+            assert!(!all(first, second), "{first} {second}");
+        }
     }
 }
