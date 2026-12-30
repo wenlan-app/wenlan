@@ -88,7 +88,7 @@ These apply in every session, cloud included.
   pages path, and checks the daemon it reaches reports those, so it never reaches the
   real library.
 - On a computer with a real library, a scratch command that writes AI-tool settings or
-  starts a service (`wenlan setup`, `connect`, `init`, an AI tool's own CLI) runs only as
+  starts a service (`wenlan setup`, `connect`, an AI tool's own CLI) runs only as
   `scripts/scratch-run.py <copy> -- <command>`. Never `source scratch.env` and go on:
   zsh does not stop when that file is missing, and the command then runs on the real home.
 - Every test harness and CI job must set `WENLAN_NO_AUTOSTART=1`: without it, a CLI that

@@ -5,6 +5,7 @@ unless the guard is broken on a Mac, and then one empty file, removed again."""
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import pwd
@@ -19,6 +20,10 @@ from pathlib import Path
 
 SCRIPT = Path(__file__).with_name("scratch-run.py")
 REAL_HOME = Path(pwd.getpwuid(os.getuid()).pw_dir)
+spec = importlib.util.spec_from_file_location("scratch_run", SCRIPT)
+guard = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(guard)
+MAY_RUN = sys.platform == "darwin" or not guard.real_library(REAL_HOME)
 
 
 class ScratchRun(unittest.TestCase):
@@ -60,11 +65,12 @@ class ScratchRun(unittest.TestCase):
         lines = [f"export {name}='{value}'" for name, value in env.items()]
         (self.copy / "scratch.env").write_text("# made up\n" + "\n".join(lines) + "\n")
 
-    def run_it(self, code: str) -> subprocess.CompletedProcess[str]:
+    def run_it(self, code: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, SCRIPT, self.copy, "--", sys.executable, "-c", code],
             capture_output=True,
             text=True,
+            cwd=cwd,
             env={**os.environ, "WENLAN_SPACE": "real", "CLAUDE_CONFIG_DIR": "/real"},
         )
 
@@ -75,6 +81,7 @@ class ScratchRun(unittest.TestCase):
         self.assertIn(why, ran.stderr)
         self.assertNotIn("it ran", ran.stdout)
 
+    @unittest.skipUnless(MAY_RUN, "a real library is on this computer")
     def test_the_command_gets_the_scratch_home_and_nothing_of_the_callers(self) -> None:
         self.write_env()
         ran = self.run_it("import json, os; print(json.dumps([dict(os.environ), os.getcwd()]))")
@@ -85,12 +92,16 @@ class ScratchRun(unittest.TestCase):
         self.assertEqual(env["WENLAN_NO_AUTOSTART"], "1")
         self.assertNotIn("WENLAN_SPACE", env)
         self.assertNotIn("CLAUDE_CONFIG_DIR", env)
+        project = self.copy / "project"
+        project.mkdir()
+        ran = self.run_it("import os; print(os.getcwd())", cwd=project)
+        self.assertEqual(ran.stdout.strip(), str(project))
 
     def test_no_env_file_runs_nothing(self) -> None:
         self.refused("scratch.env is missing")
 
     def test_a_folder_outside_the_copy_runs_nothing(self) -> None:
-        for name in ("HOME", "CODEX_HOME", "WENLAN_DATA_DIR", "WENLAN_DEV_STATE_DIR"):
+        for name in ("HOME", "CODEX_HOME", "WENLAN_DATA_DIR", "CLAUDE_CONFIG_DIR"):
             with self.subTest(name):
                 self.write_env(**{name: str(REAL_HOME)})
                 self.refused(f"{name} is not inside")
@@ -114,6 +125,16 @@ class ScratchRun(unittest.TestCase):
         self.write_env(WENLAN_HOST="http://127.0.0.1:1")
         self.refused("did not answer")
 
+    def test_the_real_port_runs_nothing(self) -> None:
+        self.write_env(WENLAN_HOST="http://127.0.0.1:7878")
+        self.refused("the real Wenlan's")
+
+    def test_a_real_library_is_seen(self) -> None:
+        for folder in (".wenlan", ".local/share/wenlan"):
+            (self.home / folder).mkdir(parents=True)
+            self.assertEqual(guard.real_library(self.home), str(self.home / folder))
+            (self.home / folder).rmdir()
+
     def test_the_real_home_is_never_a_copy(self) -> None:
         ran = subprocess.run(
             [sys.executable, SCRIPT, REAL_HOME, "--", "true"], capture_output=True, text=True
@@ -121,7 +142,7 @@ class ScratchRun(unittest.TestCase):
         self.assertIn("holds the real home folder", ran.stderr)
 
     @unittest.skipUnless(sys.platform == "darwin", "the write block is macOS only")
-    def test_a_mac_blocks_the_real_home_and_launchctl(self) -> None:
+    def test_a_mac_blocks_the_real_home_port_and_services(self) -> None:
         self.write_env()
         real = REAL_HOME / f".scratch-run-test-{uuid.uuid4().hex}"
         self.addCleanup(lambda: real.unlink(missing_ok=True))
@@ -129,8 +150,18 @@ class ScratchRun(unittest.TestCase):
         self.assertNotEqual(ran.returncode, 0)
         self.assertIn("Operation not permitted", ran.stderr)
         self.assertFalse(real.exists())
-        ran = self.run_it("import subprocess; subprocess.run(['/bin/launchctl', 'version'])")
-        self.assertNotEqual(ran.returncode, 0)
+        (self.home / "link").symlink_to(REAL_HOME)
+        ran = self.run_it(f"open({str(self.home / 'link' / real.name)!r}, 'w')")
+        self.assertIn("Operation not permitted", ran.stderr)
+        self.assertFalse(real.exists())
+        for program in guard.OUTSIDE:
+            ran = self.run_it(f"import subprocess; subprocess.run([{program!r}])")
+            self.assertIn("Operation not permitted", ran.stderr, program)
+        reach = "import socket; socket.create_connection(('127.0.0.1', {}), 2); print('reached')"
+        ran = self.run_it(reach.format(7878))
+        self.assertIn("Operation not permitted", ran.stderr)
+        ran = self.run_it(reach.format(self.host.rsplit(":", 1)[1]))
+        self.assertIn("reached", ran.stdout, ran.stderr)
         ran = self.run_it("open('mine', 'w').write('x'); print('kept')")
         self.assertIn("kept", ran.stdout, ran.stderr)
         self.assertTrue((self.home / "mine").exists())

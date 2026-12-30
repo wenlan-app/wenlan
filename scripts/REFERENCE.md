@@ -59,7 +59,8 @@ For a worker or agent job (Codex included), linked from the root `AGENTS.md`.
   out as `product-check.sh --fresh` builds it (the script stays running, so run it in the
   background; ending it stops the daemon), run each command as
   `scripts/scratch-run.py <copy> -- <command>` (it checks the folders and the daemon
-  first, and on a Mac blocks writes to the real home and `launchctl`), and
+  first; on a Mac it also blocks writes to the real home and the real Wenlan's port, and
+  elsewhere it refuses where a real library exists), and
   start `wenlan-mcp --origin-url "$WENLAN_HOST"` the same way. These never write the maintainer's
   real home or data folders.
 - The worker's own Wenlan tools stay on the real library, so it uses them only for what
