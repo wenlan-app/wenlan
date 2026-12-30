@@ -566,25 +566,33 @@ fn labels(tools: &[Tool]) -> String {
 /// no Space" line was already said (one path a line).
 const SAID_FILE: &str = "init-hints";
 
-/// After `wenlan capture` saved to no Space from a repository that does not
-/// look like the person's: say once that `wenlan init` makes one. Only to a
+/// After `wenlan capture` saved to no Space from a repository that gets none by
+/// itself: say once why, and that `wenlan init` makes one. Only to a
 /// person at a terminal, and never again for the same repository. Best effort:
 /// nothing here can fail the command.
 pub fn say_once_no_space() {
     if !(std::io::stderr().is_terminal() && std::io::stdout().is_terminal()) {
         return;
     }
-    let top = std::env::current_dir()
-        .ok()
-        .and_then(|cwd| repo_wiki::repository_top_level(&cwd).ok());
-    let Some(top) = top else {
+    let Ok(cwd) = std::env::current_dir() else {
+        return;
+    };
+    let Ok(top) = repo_wiki::repository_top_level(&cwd) else {
         return;
     };
     let said = wenlan_core::config::data_root().join(SAID_FILE);
     if first_time(&said, &top.to_string_lossy()) {
-        eprintln!(
-            "Saved in no Space: this repository does not look like yours. `wenlan init` gives it a Space. (Said once.)"
-        );
+        let why = why_no_space(&cwd, dirs::home_dir().as_deref());
+        eprintln!("Saved in no Space: {why}. `wenlan init` gives it a Space. (Said once.)");
+    }
+}
+
+/// Why the repository at `cwd` got no Space by itself. Whose it is only counts
+/// where a project can live.
+fn why_no_space(cwd: &Path, home: Option<&Path>) -> &'static str {
+    match wenlan_types::folder_space::project(cwd, home) {
+        Some(_) => "this repository does not look like yours",
+        None => "a repository in a temporary folder, or one that holds your home folder, gets none by itself",
     }
 }
 
@@ -705,6 +713,18 @@ pub async fn print_folder(client: &WenlanClient) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ux_cli_5_no_space_in_a_temporary_folder_is_said_as_that() {
+        let dir = tempfile::tempdir().unwrap();
+        let made = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(dir.path())
+            .status()
+            .unwrap();
+        assert!(made.success());
+        assert!(why_no_space(dir.path(), None).contains("temporary folder"));
+    }
 
     #[test]
     fn the_not_set_up_line_is_said_once_for_each_repository() {

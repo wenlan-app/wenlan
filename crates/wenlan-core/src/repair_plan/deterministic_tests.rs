@@ -3744,10 +3744,11 @@ async fn source_page_archive_cas_changes_only_status_and_clears_lint_findings() 
     )
     .await;
     assert_eq!(manifest.expected_state().version(), Some(1));
-    assert_eq!(
-        manifest.post_assertions().allowed_non_target_check_deltas(),
-        ["pages.projection.identity"]
-    );
+    // Made from a connected file, it had no page file of its own to miss.
+    assert!(manifest
+        .post_assertions()
+        .allowed_non_target_check_deltas()
+        .is_empty());
     let rollback: crate::repair::StoredRollbackArtifact = serde_json::from_slice(
         &std::fs::read(
             repair_root
