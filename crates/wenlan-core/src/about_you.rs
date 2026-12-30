@@ -42,7 +42,8 @@ static WRITER: Mutex<()> = Mutex::new(());
 struct Record {
     #[serde(default)]
     history: Vec<Step>,
-    /// The last day a line is true, by [`key`].
+    /// The last day a line is true, by [`key`]. Kept while an Undo could
+    /// bring the line back.
     #[serde(default)]
     until: BTreeMap<String, NaiveDate>,
     /// Changes made in the night that no AI tool has passed on yet.
@@ -70,9 +71,6 @@ struct Step {
     /// Lines a newer fact took the place of, by [`key`].
     #[serde(default)]
     replaced: Vec<String>,
-    /// The last days of the plans it took off, so Undo gives them back too.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    until: BTreeMap<String, NaiveDate>,
     /// Undo took it back, or it is itself an Undo.
     #[serde(default)]
     settled: bool,
@@ -139,6 +137,10 @@ fn facts(text: &str) -> Vec<String> {
         .filter(|line| !key(line).is_empty())
         .map(str::to_owned)
         .collect()
+}
+
+fn keys(text: &str) -> BTreeSet<String> {
+    facts(text).iter().map(|line| key(line)).collect()
 }
 
 fn version(text: &str) -> String {
@@ -265,7 +267,7 @@ impl Store {
     /// Whether what a change did is still so on the page, so telling of it
     /// and offering Undo makes sense.
     fn stands(&self, step: &Step) -> bool {
-        let now: BTreeSet<String> = facts(&self.text).iter().map(|line| key(line)).collect();
+        let now = keys(&self.text);
         let on = |line: &String| now.contains(&key(line));
         let change = step.change();
         !step.settled
@@ -417,6 +419,9 @@ impl Store {
             };
             until.push((key(&line), last_day));
         }
+        // One taken off again in the same change keeps the day it had.
+        let on = keys(&text);
+        until.retain(|(line, _)| on.contains(line));
         Ok((text, until))
     }
 
@@ -450,13 +455,7 @@ impl Store {
         }
         self.record.history[at].settled = true;
         self.record.untold.remove(&step.id);
-        let on_before = facts(&self.text);
         let change = self.step(tidy(&text), by.map(str::to_owned), Vec::new(), true)?;
-        for line in not_in(&facts(&self.text), &on_before) {
-            if let Some((line, day)) = step.until.get_key_value(&key(&line)) {
-                self.record.until.insert(line.clone(), *day);
-            }
-        }
         self.write_record()?;
         Ok(self.changed(change))
     }
@@ -493,9 +492,6 @@ impl Store {
             return Ok(None);
         }
         fits(&after)?;
-        let on: BTreeSet<String> = facts(&after).iter().map(|line| key(line)).collect();
-        let mut until = self.record.until.clone();
-        until.retain(|line, _| !on.contains(line));
         let step = Step {
             id: uuid::Uuid::new_v4().simple().to_string()[..12].to_owned(),
             at: self.now,
@@ -504,7 +500,6 @@ impl Store {
             after: after.clone(),
             said,
             replaced: Vec::new(),
-            until,
             settled,
         };
         let change = step.change();
@@ -534,11 +529,12 @@ impl Store {
     }
 
     fn drop_past_plans(&mut self) -> Result<(), WenlanError> {
+        let on = keys(&self.text);
         let past: BTreeSet<String> = self
             .record
             .until
             .iter()
-            .filter(|(_, day)| **day < self.today)
+            .filter(|(line, day)| **day < self.today && on.contains(*line))
             .map(|(line, _)| line.clone())
             .collect();
         if past.is_empty() {
@@ -569,9 +565,14 @@ impl Store {
             format!("{TITLE}\n\n{text}\n")
         };
         write_private(&self.dir, FILE_NAME, page.as_bytes())?;
-        // A plan the person reworded or took off has no last day any more.
-        let on: BTreeSet<String> = facts(&text).iter().map(|line| key(line)).collect();
-        self.record.until.retain(|line, _| on.contains(line));
+        if !self.record.until.is_empty() {
+            let mut known = keys(&text);
+            for step in &self.record.history {
+                known.extend(keys(&step.before));
+                known.extend(keys(&step.after));
+            }
+            self.record.until.retain(|line, _| known.contains(line));
+        }
         self.text = text;
         self.write_record()
     }
