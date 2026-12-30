@@ -1090,6 +1090,13 @@ fn strip_out_of_range(body: &str, num_sources: usize, stripped: &mut usize) -> S
     out
 }
 
+/// [`normalize_markers`] and [`strip_out_of_range`]. A marker that goes can end
+/// a code block (`~~~[9]`), so the ones that go are taken out first.
+fn clean_markers(body: &str, num_sources: usize, stripped: &mut usize) -> String {
+    let body = strip_out_of_range(body, num_sources, stripped);
+    strip_out_of_range(&normalize_markers(&body), num_sources, stripped)
+}
+
 /// Normalize markers, strip out-of-range ones, then score every remaining
 /// marker occurrence per sentence against the union of its claim's cited
 /// sources. Returns the (possibly marker-stripped) body, the per-occurrence
@@ -1114,9 +1121,8 @@ fn process_with_chunks(
     sources: &[NumberedSource],
     chunks: &MemoryChunks,
 ) -> (String, Vec<PageCitation>, CitationStats) {
-    let normalized = normalize_markers(body);
     let mut stripped = 0usize;
-    let clean_body = strip_out_of_range(&normalized, sources.len(), &mut stripped);
+    let clean_body = clean_markers(body, sources.len(), &mut stripped);
 
     let mut bare_body = String::with_capacity(clean_body.len());
     let mut marker_positions: Vec<(u32, usize)> = Vec::new();
@@ -2238,7 +2244,7 @@ pub async fn check_write_citations_keeping(
         let Some(current) = &current else {
             return Err(WenlanError::Validation(refusal));
         };
-        let clean = strip_out_of_range(&normalize_markers(content), source_ids.len(), &mut 0);
+        let clean = clean_markers(content, source_ids.len(), &mut 0);
         let carry = carry_unchanged_citations(&clean, current, source_ids);
         let mut blocked = Vec::new();
         for position in unread {
@@ -3411,6 +3417,11 @@ mod tests {
         assert_eq!(clean, kept);
         assert!(citations_line_up(&clean, &cites));
         assert_eq!(cites.len(), 3);
+        // Without its mark the fence closes, and the list is one of sources.
+        let (clean, cites, _) =
+            process_citation_output("~~~\ncode\n~~~[9]\n\nPorts are open.[1, 2]", &sources);
+        assert_eq!(clean, "~~~\ncode\n~~~\n\nPorts are open.[1][2]");
+        assert!(citations_line_up(&clean, &cites));
     }
 
     #[test]
