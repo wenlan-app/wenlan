@@ -52023,6 +52023,7 @@ impl MemoryDB {
             "SELECT source_id, content, space, COALESCE(created_at, last_modified) FROM memories
              WHERE source = 'memory'
                AND is_recap = 0
+               AND COALESCE(supersede_mode, '') <> 'evicted'
                AND source_id NOT LIKE 'merged_%'
                AND chunk_index = 0
                AND COALESCE(created_at, last_modified) > ?1
@@ -52612,6 +52613,7 @@ impl MemoryDB {
              WHERE source = 'memory'
                AND memory_type = 'decision'
                AND is_recap = 0
+               AND COALESCE(supersede_mode, '') <> 'evicted'
                AND source_id NOT LIKE 'merged_%'
                AND chunk_index = 0
                AND {not_chat_turn}
@@ -53293,6 +53295,7 @@ impl MemoryDB {
                        SELECT 1 FROM memories superseder
                        WHERE superseder.supersedes=m.source_id
                          AND superseder.pending_revision=0
+                         AND COALESCE(superseder.supersede_mode, '') <> 'evicted'
                          AND superseder.source='memory'
                    )
                    AND COALESCE(m.is_recap, 0)=0
@@ -53516,6 +53519,7 @@ impl MemoryDB {
                            SELECT 1 FROM memories superseder
                            WHERE superseder.supersedes = memories.source_id
                              AND superseder.pending_revision = 0
+                             AND COALESCE(superseder.supersede_mode, '') <> 'evicted'
                              AND superseder.source = 'memory'
                        )
                      LIMIT 1",

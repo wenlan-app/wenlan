@@ -303,3 +303,65 @@ async fn ux_who_7_an_answer_that_arrives_after_the_forget_changes_nothing() {
     .unwrap();
     assert!(!found_by_search(&db).await);
 }
+
+#[tokio::test]
+async fn ux_who_7_a_recap_or_decision_log_leaves_a_forgotten_memory_out() {
+    let (db, _tmp) = test_db().await;
+    let mut decision = memory_doc();
+    decision.memory_type = Some("decision".into());
+    decision.last_modified = chrono::Utc::now().timestamp();
+    db.upsert_documents(vec![decision]).await.unwrap();
+    assert_eq!(
+        db.get_recent_memories_for_recap(0, 9).await.unwrap().len(),
+        1
+    );
+    assert_eq!(
+        db.get_recent_decisions_for_recap(0, 9).await.unwrap().len(),
+        1
+    );
+
+    db.forget_memory(SOURCE_ID, "person", "test").await.unwrap();
+    assert!(db
+        .get_recent_memories_for_recap(0, 9)
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(db
+        .get_recent_decisions_for_recap(0, 9)
+        .await
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn ux_who_7_a_forgotten_replacement_does_not_keep_the_restored_one_unsorted() {
+    let (db, _tmp) = test_db().await;
+    unclassified_memory(&db).await;
+    let mut newer = memory_doc();
+    newer.source_id = "mem-newer".into();
+    newer.content = "The Cedar project uses the green heron marker for client reviews.".into();
+    newer.supersedes = Some(SOURCE_ID.into());
+    db.upsert_documents(vec![newer]).await.unwrap();
+    let waits = || db.get_classification_candidate_for(SOURCE_ID, 3);
+    assert!(waits().await.unwrap().is_none(), "replaced, so left alone");
+
+    db.forget_memory("mem-newer", "person", "test")
+        .await
+        .unwrap();
+    db.forget_memory(SOURCE_ID, "person", "test").await.unwrap();
+    db.restore_forgotten_memory(SOURCE_ID, "person")
+        .await
+        .unwrap();
+    let input = waits().await.unwrap().expect("restored, so sorted again");
+    let committed = crate::ingest::apply_classification_output(
+        &db,
+        &input,
+        Ok(
+            r#"{"memory_type":"fact","domain":null,"quality":"high","importance":5,"tags":[]}"#
+                .into(),
+        ),
+    )
+    .await
+    .unwrap();
+    assert!(committed);
+}
