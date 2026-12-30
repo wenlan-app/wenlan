@@ -223,3 +223,36 @@ button.material-card__file[data-plays]::before { content: "▶" / ""; margin-rig
 
 /* The browser draws the player itself; without this it is a white bar on a dark page. */
 html[data-theme="dark"] :is(.material-card, .page-files-dialog__sides) audio { color-scheme: dark; }
+
+.text-file-state {
+  margin-left: 8px;
+  color: var(--mem-text-tertiary);
+  font: 13px/1.4 var(--mem-font-body);
+  white-space: nowrap;
+}
+
+.text-file-state:is([data-state="changed"], [data-state="missing"]) { color: var(--mem-text); }
+
+.text-file-state:is([data-state="changed"], [data-state="missing"])::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--mem-accent-amber);
+  vertical-align: 1px;
+}
+
+.text-file-state[data-state="missing"]::before { background: var(--mem-signal-red); }
+
+.text-file-state > button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}

@@ -11,6 +11,7 @@ import {
 import type { ComponentType, RefAttributes } from "react";
 import { NativeMarkdownEditor } from "./NativeMarkdownEditor";
 import type { MaterialGrids } from "./materialCardsEditing";
+import type { TextFileStates } from "./writingPresentation";
 import type { PageLayersSettings } from "./pageLayersEditing";
 import type { SentenceProposalSettings } from "./sentenceProposals";
 import type { FixNowSettings } from "./fixNow";
@@ -164,6 +165,8 @@ export interface MarkdownEditorProps {
   /** Draws a page's material cards. The plain-text fallback editor shows
    *  their Markdown. */
   materialGrids?: MaterialGrids | null;
+  /** Says what is up with a file the text names, after its name. */
+  textFiles?: TextFileStates | null;
 }
 
 export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(

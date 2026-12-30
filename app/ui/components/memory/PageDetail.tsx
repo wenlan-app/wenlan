@@ -160,6 +160,7 @@ import { NoteReviewNotice, isBlockingRefreshReason, waitsForAiTool } from "./pag
 import { useBasisActions } from "./page/useBasisActions";
 import { cardSection, headingOf } from "../../lib/materialCards";
 import { useSaveBeforeLeaving } from "../../lib/useSaveBeforeLeaving";
+import { forgetUnsavedWords, leaveUnsavedWords, takeUnsavedWords } from "../../lib/unsavedPageWords";
 import { createMaterialGridStore, PageFiles } from "./page/PageFiles";
 import { useCodeBasisActions } from "./page/useCodeBasisActions";
 import { basisCountLabel } from "./page/format";
@@ -556,6 +557,7 @@ export default function PageDetail({
   const basisActions = useBasisActions();
   const codeBasisActions = useCodeBasisActions();
   const [materialGrids] = useState(createMaterialGridStore);
+  const [textFiles] = useState(createMaterialGridStore);
   // "Edit it yourself" on a changed basis: the next save also confirms it. The
   // ref is what the (once-built) autosave writer reads; the state drives the UI.
   const confirmIntentRef = useRef<{ pageId: string; basis: BasisRef } | null>(null);
@@ -1171,6 +1173,8 @@ export default function PageDetail({
   }, [pageLength, choosePageLength, t, foldedProposals.ai, foldedProposals.short]);
   const pageHasTwoLengths = pageLayerOffsets(page?.content ?? "").sectionStart !== null;
 
+  /** Words an earlier window left, waiting for the editor to be ready. */
+  const resumeWordsRef = useRef(false);
   // Before the opening step below, which now runs in the same layout pass.
   useLayoutEffect(() => {
     renameAttemptRef.current += 1;
@@ -1592,6 +1596,25 @@ export default function PageDetail({
     return () => onRegisterFlush?.(null);
   }, [flushEditor, onRegisterFlush, pageId]);
   useSaveBeforeLeaving(useCallback(() => autosave.snapshot().dirty, [autosave]), flushEditor);
+  // The window is really going now: what no save is known to have kept is
+  // left for the next one, and taken back if the browser brings this one back.
+  useEffect(() => {
+    let left: string | null = null;
+    const onGone = () => {
+      const words = autosave.unsaved();
+      left = words && leaveUnsavedWords(words);
+    };
+    const onBack = () => {
+      if (left) forgetUnsavedWords(left);
+      left = null;
+    };
+    window.addEventListener("pagehide", onGone);
+    window.addEventListener("pageshow", onBack);
+    return () => {
+      window.removeEventListener("pagehide", onGone);
+      window.removeEventListener("pageshow", onBack);
+    };
+  }, [autosave]);
 
   const fetchConflictLatest = useCallback(
     async (operationId: string): Promise<Page | null> => {
@@ -1894,18 +1917,23 @@ export default function PageDetail({
       epoch: null,
       focus: !automatic,
     };
-    const prepared = prepareMarkdownSource(sourcePage.content);
     // The new-page screen hands over what it had open; the rest of this
     // function then opens that text instead of the saved one.
-    const carried = automatic ? takePageHandover(sourcePage.id) : null;
-    const goesOn = carried !== null && prepared.canEditLosslessly;
-    const startDocument = goesOn ? carried.document : prepared.editorDocument;
+    const handed = automatic ? takePageHandover(sourcePage.id) : null;
+    const goesOn = handed !== null && prepareMarkdownSource(sourcePage.content).canEditLosslessly;
+    // Words typed here that the last window could not save open with the page.
+    const left = goesOn ? null : takeUnsavedWords(sourcePage.id);
+    const words = left && left.source !== sourcePage.content && prepareMarkdownSource(left.source).canEditLosslessly ? left : null;
+    resumeWordsRef.current = false;
+    const prepared = prepareMarkdownSource(words?.source ?? sourcePage.content);
+    const carried = goesOn ? handed : null;
+    const startDocument = carried ? carried.document : prepared.editorDocument;
     // Text begun before the page changed is saved against what it began from,
     // so the change is joined or asked about like any other edit elsewhere.
-    autosave.reset(goesOn ? { ...sourcePage, ...carried.base } : sourcePage);
+    autosave.reset(carried ? { ...sourcePage, ...carried.base } : sourcePage);
     editorPageRef.current = sourcePage;
-    setEditInitialHistory(goesOn ? carried.editor?.history : undefined);
-    if (goesOn && carried.editor) lastSelectionRef.current = { pageId: sourcePage.id, selection: carried.editor.selection };
+    setEditInitialHistory(carried?.editor?.history);
+    if (carried?.editor) lastSelectionRef.current = { pageId: sourcePage.id, selection: carried.editor.selection };
     const sessionId = `${sourcePage.id}:${sourcePage.version}`;
     editorSessionEpochRef.current += 1;
     const sessionToken = {
@@ -1916,7 +1944,7 @@ export default function PageDetail({
       pageId: sourcePage.id,
       beginEditAttempt: beginEditAttemptRef.current,
       epoch: sessionToken.epoch,
-      focus: goesOn ? carried.focused : !automatic,
+      focus: carried ? carried.focused : !automatic,
     };
     activeEditorSessionRef.current = sessionToken;
     setEditorSessionToken(sessionToken);
@@ -1959,7 +1987,11 @@ export default function PageDetail({
     setEditInitialDocument(startDocument);
     setSourceProfile(prepared.profile);
     setEditGate({ kind: "editor" });
-    if (goesOn) autosave.setSource(serializeMarkdownSource(startDocument, prepared.profile));
+    if (carried) autosave.setSource(serializeMarkdownSource(startDocument, prepared.profile));
+    else if (words) {
+      resumeWordsRef.current = true;
+      autosave.resume(words);
+    }
   };
 
   const beginEditing = async (automatic = false) => {
@@ -2155,7 +2187,14 @@ export default function PageDetail({
         editorPageRef.current = canonicalPage;
         return;
       }
-      if (canonicalPage && autosave.mergeOnto(canonicalPage)) return;
+      // With the caret in the text the change goes in around it: an editor
+      // drawn anew would drop the keys, and what is typed next.
+      // The version Fix now just made is drawn anew all the same: its strip is
+      // already up, and a change in the text would take it down.
+      const focused = document.activeElement;
+      const fixed = canonicalPage && fixNowEntry(canonicalPage.id)?.done?.version === canonicalPage.version;
+      const writing = !fixed && Boolean(focused?.closest(".cm-content") && pageDetailRootRef.current?.contains(focused));
+      if (canonicalPage && autosave.mergeOnto(canonicalPage, writing)) return;
       // Changed in Obsidian or another editor with nothing typed here: show it.
       if (autosave.observeCanonical(canonicalPage) === "adopt" && canonicalPage) {
         openPageSourceForEditing(canonicalPage, true);
@@ -2378,6 +2417,10 @@ export default function PageDetail({
     }
     autosave.setComposing(status.compositionActive);
     setEditorStatus(status);
+    if (status.ready && resumeWordsRef.current) {
+      resumeWordsRef.current = false;
+      void autosave.flush();
+    }
   };
 
   const handleReloadLatest = async () => {
@@ -3315,8 +3358,8 @@ export default function PageDetail({
   const cardsEditable = !howIWorkPage && page.status === "active" && !exampleWiki && !readModeEditDisabled &&
     (!teamAccess.member || teamAccess.canEdit(page.space));
   const editMaterialCard = (path: string) => {
-    const heading = headingOf(page.content, path);
-    if (editing && heading && editorRef.current?.selectText(heading)) return;
+    const heading = headingOf(page.content, path) ?? `\`${path}\``;
+    if (editing && editorRef.current?.selectText(heading)) return;
     void beginEditing();
   };
   const editFromReading = (event: React.MouseEvent) => {
@@ -3643,6 +3686,7 @@ export default function PageDetail({
           beforeChange={editing ? flushEditor : undefined}
           onOpenCard={openMaterialCard}
           grids={materialGrids}
+          textFiles={textFiles}
           renderCards={(markdown) => <ContentRenderer
             content={markdown}
             variant="detail"
@@ -3883,6 +3927,7 @@ export default function PageDetail({
                   ref={editorRef}
                   pageLayers={editorPageLayers}
                   materialGrids={materialGrids}
+                  textFiles={textFiles}
                   sentenceProposals={editorSentenceProposals}
                   fixNow={!personHere || exampleWiki || page.status !== "active" || autosave.snapshot().readOnly ? null : editorFixNow}
                   pageId={page.id}
