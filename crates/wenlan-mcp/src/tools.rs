@@ -3170,7 +3170,7 @@ fn daemon_not_running_message(address: &str, verb: &str, in_terminal: bool) -> S
     let tell = if in_terminal {
         "Try again once it is running."
     } else {
-        "Unless the person asked for an exact format, your answer also tells them, in one short \
+        "Unless the person asked otherwise, your answer also tells them, in one short \
          line of its own, that Wenlan did not answer and the first step below. Try again once it \
          is running."
     };
@@ -7371,7 +7371,7 @@ impl WenlanMcpServer {
                 .map(|found| {
                     let next = if found.found.is_empty() {
                         "Not found near where it was. Ask the user where it is now."
-                    } else if found.found == [path.as_str()] {
+                    } else if found.only_where_named(&path, dirs::home_dir().as_deref()) {
                         "Found where the page says."
                     } else {
                         "Replace the old path on the page with write_page."
@@ -7447,7 +7447,7 @@ impl WenlanMcpServer {
         }
         if !files.is_empty() && !shown_in_terminal() {
             text.push_str(
-                "\ntell_user: unless the person asked for an exact format, your answer also tells \
+                "\ntell_user: unless the person asked otherwise, your answer also tells \
                  them, in one short line of its own, what the file warnings above say.",
             );
         }
@@ -20132,10 +20132,10 @@ mod tests {
         use wiremock::{Mock, ResponseTemplate};
 
         for (found, says) in [
-            (serde_json::json!(["~/a.mp4"]), "Found where the page says"),
+            (serde_json::json!(["/f/a.mp4"]), "Found where the page says"),
             (serde_json::json!(["/new/a.mp4"]), "Replace the old path"),
             (
-                serde_json::json!(["~/a.mp4", "/new/a.mp4"]),
+                serde_json::json!(["/f/a.mp4", "/new/a.mp4"]),
                 "Replace the old path",
             ),
             (serde_json::json!([]), "Ask the user"),
@@ -20152,7 +20152,7 @@ mod tests {
                 .page_files_impl(PageFilesParams {
                     page_id: "page_m".into(),
                     action: PageFilesAction::Find,
-                    path: Some("~/a.mp4".into()),
+                    path: Some("/f/a.mp4".into()),
                 })
                 .await
                 .unwrap();

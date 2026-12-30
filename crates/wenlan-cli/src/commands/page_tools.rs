@@ -7,7 +7,7 @@
 //! them, and a question before anything is deleted.
 
 use std::io::{IsTerminal, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail, Context, Result};
 use clap::Subcommand;
@@ -467,18 +467,18 @@ fn pick_file(files: &[PageFile], wanted: &str) -> Result<String> {
 }
 
 /// Where a file that a page names is now.
-fn found_as_text(path: &str, found: &[String]) -> String {
-    if found.is_empty() {
+fn found_as_text(path: &str, found: &FindPageFileResponse, home: Option<&Path>) -> String {
+    if found.found.is_empty() {
         return "Not found near where it was. If you know where it is, replace the old path on the page."
             .into();
     }
     // With another place beside it, the person sees both and decides.
-    if found == [path] {
+    if found.only_where_named(path, home) {
         return format!("Found where the page says:\n  {path}");
     }
     format!(
         "Found here. Replace the old path on the page with:\n  {}",
-        found.join("\n  ")
+        found.found.join("\n  ")
     )
 }
 
@@ -835,7 +835,7 @@ pub fn run_pages(
                 _ => {
                     let found: FindPageFileResponse =
                         serde_json::from_value(super::tool::json_in(&text)?)?;
-                    found_as_text(&path, &found.found)
+                    found_as_text(&path, &found, dirs::home_dir().as_deref())
                 }
             };
             show(format, quiet, &line)?;
@@ -2115,13 +2115,22 @@ pub(crate) mod tests {
 
     #[test]
     fn a_file_still_in_its_place_needs_no_new_path() {
+        let home = Path::new("/home/ann");
+        let text = |path: &str, found: &[&str]| {
+            let found = found.iter().map(|at| at.to_string()).collect();
+            found_as_text(path, &FindPageFileResponse { found }, Some(home))
+        };
         let at = "/f/hall.png";
-        assert!(found_as_text(at, &[]).starts_with("Not found near"));
-        assert!(found_as_text(at, &["/f/b/hall.png".into()]).ends_with("with:\n  /f/b/hall.png"));
-        assert_eq!(
-            found_as_text(at, &[at.into()]),
-            "Found where the page says:\n  /f/hall.png"
-        );
+        assert!(text(at, &[]).starts_with("Not found near"));
+        assert!(text(at, &["/f/b/hall.png"]).ends_with("with:\n  /f/b/hall.png"));
+        assert!(text(at, &[at, "/f/b/hall.png"]).starts_with("Found here."));
+        for (path, found) in [(at, at), ("~/f/a.mp4", "/home/ann/f/a.mp4"), ("/f/", "/f/")] {
+            assert_eq!(
+                text(path, &[found]),
+                format!("Found where the page says:\n  {path}")
+            );
+        }
+        assert!(text("~/f/a.mp4", &["/old/f/a.mp4"]).starts_with("Found here."));
     }
 
     #[test]

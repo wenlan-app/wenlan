@@ -370,30 +370,6 @@ async fn a_moved_or_renamed_file_is_found_nearby_by_its_content() {
     assert_eq!(found, [new.join("final.mp4").to_str().unwrap()]);
 }
 
-#[tokio::test]
-async fn a_file_still_in_its_place_is_named_as_the_page_writes_it() {
-    let (db, _dir) = test_db().await;
-    let root = tempfile::tempdir().unwrap();
-    let film = root.path().join("a.mp4");
-    std::fs::write(&film, b"the film").unwrap();
-    let page = card("Film", &[&film]);
-    states(&db, &page).await;
-    let path = film.to_str().unwrap();
-    assert_eq!(
-        find_page_file(&db, "page_1", &page, path, None)
-            .await
-            .unwrap(),
-        [path]
-    );
-    let home = on_disk("~/Movies/a.mp4").unwrap();
-    assert_eq!(as_written("~/Movies/a.mp4", &home, &home), "~/Movies/a.mp4");
-    let moved = home.with_file_name("b.mp4");
-    assert_eq!(
-        as_written("~/Movies/a.mp4", &home, &moved),
-        moved.to_str().unwrap()
-    );
-}
-
 #[test]
 fn a_search_never_covers_the_whole_home_folder() {
     let home = tempfile::tempdir().unwrap();
