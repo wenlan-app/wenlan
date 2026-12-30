@@ -13,10 +13,11 @@ import { CITATION_ANCHOR_PREFIX } from "../../lib/pageCitations";
 import { ReferenceLink } from "./links/ReferenceLink";
 import { referenceTargetFromHref } from "./links/referenceTypes";
 import { displayUrl, isBareUrlLink } from "../../lib/displayUrl";
+import { isFollowedAnywhere } from "../../lib/materialCards";
 import MermaidDiagram from "./MermaidDiagram";
 import { remarkReadingWikilinks, type ResolvedReadingWikilink } from "../../lib/readingWikilinks";
 import { attachmentKind, attachmentName, attachmentUrl, lookAgainForMissingEmbeds, mediaEmbedIsMissing, mediaEmbedUrl, parseMediaEmbed, soundName, useAttachmentsDir, useEmbedAnswers, videoSource } from "../../lib/pageAttachments";
-import { MaterialCard, MaterialFile } from "./page/MaterialCard";
+import { MaterialCard, MaterialFile, TextFileState } from "./page/MaterialCard";
 import { remarkCallouts, remarkObsidianEmbeds } from "../../lib/readingObsidian";
 
 interface ContentRendererProps {
@@ -266,7 +267,9 @@ export const markdownComponents = {
     const file = node?.properties?.dataMaterialFile;
     if (typeof file === "string") return <MaterialFile path={file}>{children}</MaterialFile>;
     if (!className) {
-      return (
+      // A code block ends its text with a new line, and names no file.
+      const path = typeof children === "string" && !children.endsWith("\n") ? children.trim() : "";
+      return <>
         <code
           style={{
             fontFamily: "var(--mem-font-mono)",
@@ -278,7 +281,8 @@ export const markdownComponents = {
         >
           {children}
         </code>
-      );
+        {isFollowedAnywhere(path) && <TextFileState path={path} />}
+      </>;
     }
     return (
       <code

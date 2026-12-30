@@ -33,6 +33,8 @@ pub const CARD_KEYS_META_KEY: &str = "wenlan/card-keys";
 pub const CARD_UNDO_KEY_META_KEY: &str = "wenlan/card-undo";
 /// The same for what changed outside this chat: a press takes back only that.
 pub const EARLIER_UNDO_KEY_META_KEY: &str = "wenlan/card-undo-earlier";
+/// The same for each change of the card's `apart`, followed by its place.
+pub const APART_UNDO_KEY_META_KEY: &str = "wenlan/card-undo-apart-";
 
 /// The card reads these words: nobody refused anything, so it may still ask
 /// the app to open the link.
@@ -100,7 +102,7 @@ impl CardLinks {
             .0
             .get(UPDATED_RESULT_META_KEY)
             .into_iter()
-            .flat_map(|card| [&card["items"], &card["earlier"]["items"]])
+            .flat_map(|card| [&card["items"], &card["earlier"]["items"], &card["apart"]])
             .filter_map(|items| items.as_array())
             .flatten()
             .filter_map(|item| item["open_url"].as_str())
