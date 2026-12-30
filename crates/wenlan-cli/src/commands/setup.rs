@@ -352,7 +352,7 @@ fn last_step(new: &[&str], hooks: CodexHooks) -> Option<String> {
     let hooks = match hooks {
         CodexHooks::Added => Some("In Codex, type /hooks once and trust Wenlan."),
         CodexHooks::Declined => {
-            Some("Codex has no Wenlan hooks. `wenlan setup --finish --yes` adds them.")
+            Some("Codex is missing Wenlan's hooks. `wenlan setup --finish --yes` adds them.")
         }
         CodexHooks::Outdated => Some(
             "Wenlan's hooks in Codex are outdated. `wenlan setup --finish --yes` updates them.",
@@ -392,7 +392,7 @@ fn offer_codex_hooks(yes: bool, details: bool, terminal: bool) -> anyhow::Result
     if !plan.needs_install {
         return Ok(CodexHooks::Unchanged);
     }
-    if yes || terminal || details {
+    if details || (terminal && !yes) {
         println!("{}", codex_hooks_summary(&plan));
     }
     if details {

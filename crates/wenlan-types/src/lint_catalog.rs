@@ -251,7 +251,7 @@ impl LintActionCode {
     pub const fn action(self) -> &'static str {
         match self {
             Self::ChooseModelSource => {
-                "Choose who builds this in the background: `wenlan models install` for a local model, or `wenlan keys set anthropic`."
+                "To have a model build this in the background, run `wenlan steep configure --help`."
             }
         }
     }

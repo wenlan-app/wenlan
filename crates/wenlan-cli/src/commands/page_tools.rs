@@ -787,7 +787,7 @@ pub fn run_pages(
                         "Not found near where it was. If you know where it is, put the new path in the card.".to_owned()
                     } else {
                         format!(
-                            "Found here. Put the new path in the card:\n  {}",
+                            "Found here. Put the new path on the page:\n  {}",
                             found.found.join("\n  ")
                         )
                     }
