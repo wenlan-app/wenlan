@@ -44,7 +44,11 @@ class ReleaseFilesCheck(unittest.TestCase):
         reformatted = self.commit_config(json.dumps({"packages": {".": {}}, "last-release-sha": self.source}, indent=2))
         self.assertFalse(check.returned(base, nested))
         self.assertTrue(check.returned(base, head))
-        self.assertFalse(check.returned(missing, head))
+        self.assertTrue(check.returned(missing, head))
+        self.assertFalse(check.returned(missing, missing))
+        upper = self.commit_config(json.dumps({"last-release-sha": self.source.upper()}))
+        self.assertFalse(check.returned(base, upper))
+        self.assertFalse(check.returned(upper, head))
         self.assertFalse(check.returned(head, reformatted))
         self.assertFalse(check.returned("missing", head))
 

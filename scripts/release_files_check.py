@@ -22,16 +22,20 @@ MARKER = "x-release-please-version"
 
 
 def returned(base, head):
+    """Whether head brings a version back from its release branch: it moves `last-release-sha`,
+    which the first return adds, to an older commit of base. A changed config waits for the
+    maintainer's yes (.github/maintainer-gate.txt)."""
+    def git(*args):
+        return subprocess.check_output(["git", *args], stderr=subprocess.DEVNULL, text=True).strip()
+
     try:
-        old, new = (json.loads(subprocess.check_output(
-            ["git", "show", f"{ref}:release-please-config.json"], stderr=subprocess.DEVNULL))["last-release-sha"]
+        old, new = (json.loads(git("show", f"{ref}:release-please-config.json")).get("last-release-sha")
                     for ref in (base, head))
-        return isinstance(old, str) and isinstance(new, str) and old != new and bool(
-            re.fullmatch(r"[0-9a-fA-F]{40}", new)) and subprocess.check_output(
-                ["git", "cat-file", "-t", new], stderr=subprocess.DEVNULL).strip() == b"commit" and subprocess.run(
-                ["git", "merge-base", "--is-ancestor", new, base],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
-    except (OSError, subprocess.CalledProcessError, ValueError, TypeError, KeyError):
+        if not re.fullmatch(r"[0-9a-f]{40}", new or "") or new == (old or "").lower():
+            return False
+        git("merge-base", "--is-ancestor", new, base)
+        return git("cat-file", "-t", new) == "commit"
+    except (OSError, subprocess.CalledProcessError, ValueError, TypeError, AttributeError):
         return False
 
 

@@ -78,7 +78,7 @@ jobs:
           # A release made on its own branch brings its version to main afterwards.
           if published="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$version" --jq '(.draft == false and .prerelease == false)' 2>/dev/null)" &&
              [ "$published" = true ] &&
-             python3 -c 'import json, subprocess, sys; a, b = [json.loads(subprocess.check_output(["git", "show", x + ":release-please-config.json"])).get("last-release-sha") for x in sys.argv[1:]]; sys.exit(0 if (a is None or isinstance(a, str)) and isinstance(b, str) and a != b else 1)' "$BASE" "$HEAD" 2>/dev/null; then
+             python3 -c 'import json, re, subprocess, sys; a, b = [json.loads(subprocess.check_output(["git", "show", x + ":release-please-config.json"])).get("last-release-sha") for x in sys.argv[1:]]; sys.exit(0 if (a is None or isinstance(a, str)) and isinstance(b, str) and re.fullmatch("[0-9a-f]{40}", b) and (a or "").lower() != b else 1)' "$BASE" "$HEAD" 2>/dev/null; then
             echo "$version is published already."; exit 0
           fi
           git show "$BASE:scripts/release_stop.py" >"$RUNNER_TEMP/release_stop.py"
@@ -103,7 +103,7 @@ jobs:
           # A release made on its own branch brings its version to main afterwards.
           if published="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$version" --jq '(.draft == false and .prerelease == false)' 2>/dev/null)" &&
              [ "$published" = true ] &&
-             python3 -c 'import json, subprocess, sys; a, b = [json.loads(subprocess.check_output(["git", "show", x + ":release-please-config.json"])).get("last-release-sha") for x in sys.argv[1:]]; sys.exit(0 if (a is None or isinstance(a, str)) and isinstance(b, str) and a != b else 1)' "$BASE" "$HEAD" 2>/dev/null; then
+             python3 -c 'import json, re, subprocess, sys; a, b = [json.loads(subprocess.check_output(["git", "show", x + ":release-please-config.json"])).get("last-release-sha") for x in sys.argv[1:]]; sys.exit(0 if (a is None or isinstance(a, str)) and isinstance(b, str) and re.fullmatch("[0-9a-f]{40}", b) and (a or "").lower() != b else 1)' "$BASE" "$HEAD" 2>/dev/null; then
             echo "$version is published already."; exit 0
           fi
           git show "$BASE:scripts/mac_tests_proof.py" >"$RUNNER_TEMP/mac_tests_proof.py"
