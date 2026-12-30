@@ -323,6 +323,41 @@ fn ux_you_2_undo_is_not_spent_on_a_plan_that_ended() {
 }
 
 #[test]
+fn ux_you_2_a_plan_undo_brings_back_still_ends() {
+    let plan = AboutYouFact {
+        until: Some("2027-01-10".into()),
+        ..fact("At a fair in Berlin")
+    };
+    let instead = AboutYouFact {
+        replaces: Some("At a fair in Berlin".into()),
+        ..fact("Likes tea")
+    };
+    // Taken off, replaced by a fact, and reworded by the person.
+    for how in 0..3 {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = open_at(dir.path(), 1);
+        store
+            .change(std::slice::from_ref(&plan), &[], "codex")
+            .unwrap();
+        let page = store.page().text;
+        match how {
+            0 => store.change(&[], &["At a fair in Berlin".into()], "codex"),
+            1 => store.change(std::slice::from_ref(&instead), &[], "codex"),
+            _ => store.save(&page.replace("a fair", "two fairs"), &page),
+        }
+        .unwrap();
+        let back = store.undo(None, None).unwrap().page;
+        assert_eq!(back.lines, ["At a fair in Berlin"], "{how}");
+        drop(store);
+        let store = Store::open_in(dir.path(), 2, day("2027-01-10")).unwrap();
+        assert_eq!(store.page().lines, ["At a fair in Berlin"], "{how}");
+        drop(store);
+        let store = Store::open_in(dir.path(), 3, day("2027-01-11")).unwrap();
+        assert!(store.page().lines.is_empty(), "{how}");
+    }
+}
+
+#[test]
 fn ux_you_2_a_plan_already_over_is_refused_and_not_told_as_added() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = open_at(dir.path(), 1);

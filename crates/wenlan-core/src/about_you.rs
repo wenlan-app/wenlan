@@ -70,6 +70,9 @@ struct Step {
     /// Lines a newer fact took the place of, by [`key`].
     #[serde(default)]
     replaced: Vec<String>,
+    /// The last days of the plans it took off, so Undo gives them back too.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    until: BTreeMap<String, NaiveDate>,
     /// Undo took it back, or it is itself an Undo.
     #[serde(default)]
     settled: bool,
@@ -447,7 +450,13 @@ impl Store {
         }
         self.record.history[at].settled = true;
         self.record.untold.remove(&step.id);
+        let on_before = facts(&self.text);
         let change = self.step(tidy(&text), by.map(str::to_owned), Vec::new(), true)?;
+        for line in not_in(&facts(&self.text), &on_before) {
+            if let Some((line, day)) = step.until.get_key_value(&key(&line)) {
+                self.record.until.insert(line.clone(), *day);
+            }
+        }
         self.write_record()?;
         Ok(self.changed(change))
     }
@@ -484,6 +493,9 @@ impl Store {
             return Ok(None);
         }
         fits(&after)?;
+        let on: BTreeSet<String> = facts(&after).iter().map(|line| key(line)).collect();
+        let mut until = self.record.until.clone();
+        until.retain(|line, _| !on.contains(line));
         let step = Step {
             id: uuid::Uuid::new_v4().simple().to_string()[..12].to_owned(),
             at: self.now,
@@ -492,6 +504,7 @@ impl Store {
             after: after.clone(),
             said,
             replaced: Vec::new(),
+            until,
             settled,
         };
         let change = step.change();
