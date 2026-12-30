@@ -10,13 +10,11 @@ use wenlan_types::pages::Page;
 use wenlan_types::personal_rules::{AiToolUndoRequest, PersonalRuleLayer, PersonalRulePlanChange};
 use wenlan_types::receipt::{page_saved, OpenItem, UpdatedItem, UpdatedKind};
 use wenlan_types::rulesync_skill::{AiToolWaitingSkill, SkillUndo};
-use wenlan_types::steep::CheckedPage;
 use wenlan_types::text_change::text_changes;
 use wenlan_types::undo::{undo_code, ChangedPage, UndoStep};
 use wenlan_types::untold::ToldRequest;
 use wenlan_types::SavedPageChange;
 
-use super::sentence_check_tool::this_chat;
 use super::{held_changes, message_card, url_encode_simple, TransportMode, WenlanMcpServer};
 use crate::card_click::{
     APART_UNDO_KEY_META_KEY, CARD_UNDO_KEY_META_KEY, EARLIER_UNDO_KEY_META_KEY,
@@ -361,23 +359,8 @@ impl WenlanMcpServer {
         note: Option<CardNote>,
         session: Option<&str>,
     ) -> Result<(), McpError> {
-        let Some(message) = &self.message_changes else {
+        if self.message_changes.is_none() {
             return Ok(());
-        };
-        if let Some(CardNote::Checked(pages)) = note {
-            let mut items = Vec::new();
-            // One it could only leave as it is has no change to show, and what
-            // another chat's answer changed is not this one's: the line for
-            // changes from elsewhere tells it.
-            let ours = |page: &&CheckedPage| {
-                page.changed + page.suggested > 0 && page.by.as_deref() == Some(this_chat())
-            };
-            for page in pages.iter().filter(ours) {
-                if let Some(since) = message.checked_since(page) {
-                    items.push(self.checked_item(peer, page, since, session).await);
-                }
-            }
-            return self.show_on_card(result, items);
         }
         let Some(CardNote::Page {
             page_id,
@@ -439,54 +422,6 @@ impl WenlanMcpServer {
             texts: None,
         });
         self.show_on_card(result, vec![item])
-    }
-
-    /// A page whose sentences Steep's check corrected after version `since`, or
-    /// left a suggestion on.
-    async fn checked_item(
-        &self,
-        peer: &Peer<RoleServer>,
-        page: &CheckedPage,
-        since: i64,
-        session: Option<&str>,
-    ) -> UpdatedItem {
-        let id = &page.page_id;
-        let made = page.version > since;
-        let mut item = page_saved(
-            id,
-            &page.title,
-            made.then_some("updated"),
-            None,
-            !made,
-            self.updated_from(peer),
-            &self.client.opener(),
-        );
-        let mut texts = None;
-        if made {
-            item.left_out = left_out(page.suggested, 0);
-            item.wrote = (since + 1..=page.version)
-                .map(|version| (id.clone(), version))
-                .collect();
-            item.undo = Some(UndoStep::PageText {
-                id: id.clone(),
-                version: page.version,
-                back_to: since,
-                persons: !page.own.is_empty(),
-            });
-            if let Some(now) = self.page_for_card(id, session).await {
-                let then = self.page_at_version(now.clone(), since, session).await;
-                let left = self.page_at_version(now, page.version, session).await;
-                texts = then
-                    .zip(left)
-                    .map(|(then, left)| (then.content, left.content));
-            }
-        }
-        item.text = texts.as_ref().and_then(|(old, new)| text_changes(old, new));
-        item.page = Some(ChangedPage {
-            id: id.clone(),
-            texts,
-        });
-        item
     }
 
     /// `page` as it stood at `version`, while its history has that text.

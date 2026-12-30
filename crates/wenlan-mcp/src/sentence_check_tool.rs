@@ -135,19 +135,6 @@ fn check_text(check: &SentenceCheck) -> String {
     .join("\n\n")
 }
 
-/// A name for this conversation: its AI tool runs one of us for each.
-pub(crate) fn this_chat() -> &'static str {
-    static CHAT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    CHAT.get_or_init(|| {
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-        format!(
-            "{}-{}",
-            std::process::id(),
-            now.map_or(0, |at| at.as_nanos())
-        )
-    })
-}
-
 impl WenlanMcpServer {
     /// The ask to check pages, for a conversation no hook asked: Claude Code
     /// or Codex connected without the plugin.
@@ -176,7 +163,6 @@ impl WenlanMcpServer {
         let request = SentenceCheckRequest {
             answer: None,
             decision: Some(decision.to_string()),
-            chat: Some(this_chat().into()),
         };
         let check: SentenceCheck = client
             .post("/api/steep/sentences/next", &request)
@@ -220,7 +206,6 @@ impl WenlanMcpServer {
                 .zip(content)
                 .map(|(id, text)| AiMemoryAnswer { id, text }),
             decision: None,
-            chat: Some(this_chat().into()),
         };
         match self
             .session_client(session)
@@ -228,11 +213,7 @@ impl WenlanMcpServer {
             .post::<_, SentenceCheck>("/api/steep/sentences/next", &request)
             .await
         {
-            Ok(check) => {
-                let text = check_text(&check);
-                crate::updated::note_change(crate::updated::CardNote::Checked(check.checked));
-                CallToolResult::success(vec![ContentBlock::text(text)])
-            }
+            Ok(check) => CallToolResult::success(vec![ContentBlock::text(check_text(&check))]),
             Err(WenlanError::Api {
                 reason: Some(reason),
                 ..
@@ -267,7 +248,6 @@ mod tests {
                 before: 3,
                 version: 3,
                 own: Vec::new(),
-                by: None,
             }],
         });
         assert_eq!(text.matches("for a later run").count(), 2, "{text}");
@@ -293,7 +273,6 @@ mod tests {
                     before: 3,
                     version: 5,
                     own: Vec::new(),
-                    by: None,
                 },
                 CheckedPage {
                     page_id: "page_2".into(),
@@ -308,7 +287,6 @@ mod tests {
                         after: "We ship on Friday.".into(),
                         said: "let's ship on Friday".into(),
                     }],
-                    by: None,
                 },
             ],
         };

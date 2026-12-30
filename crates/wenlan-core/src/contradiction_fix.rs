@@ -2426,7 +2426,6 @@ async fn check_page(
                 before: sentences.version,
                 version,
                 own,
-                by: None,
             })
         });
     }
@@ -2795,13 +2794,19 @@ async fn change_in_place(
     }
     .map_err(|e| e.to_string())?;
     if result.wrote {
-        // Not read again: another writer's change right after is not this one's.
-        let version = result.version.unwrap_or(expected_version + 1);
+        let now = db
+            .get_page(page_id)
+            .await
+            .map_err(|e| e.to_string())?
+            .map_or(expected_version + 1, |page| page.version);
         // The change stands either way; only its history says less.
-        if let Err(error) = db.note_page_decision(page_id, version, memory_id).await {
+        if let Err(error) = db
+            .note_page_decision(page_id, expected_version + 1, memory_id)
+            .await
+        {
             log::warn!("[contradiction-fix] page {page_id}: {error}");
         }
-        return Ok(InPlace::Wrote(version));
+        return Ok(InPlace::Wrote(now));
     }
     if let Some(card) = result.revision_card_id {
         return Ok(InPlace::Staged {
