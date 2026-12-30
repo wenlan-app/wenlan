@@ -173,19 +173,17 @@ fn decision(text: &str) -> Option<String> {
         .then(|| line.chars().take(SAID_CHARS).collect())
 }
 
-/// Where one part of a sentence ends.
-const STOPS: &[char] = &['.', '。', ',', '，', ';', '；'];
-
-/// Where the last part of a sentence starts, at the mark before it. The one in
-/// "1.5x" ends nothing.
-fn last_part(words: &str) -> usize {
-    words
-        .rmatch_indices(STOPS)
-        .find(|(at, stop)| {
-            !stop.is_ascii()
-                || !words[at + stop.len()..].starts_with(|next: char| next.is_ascii_alphanumeric())
-        })
-        .map_or(0, |(at, _)| at)
+/// The words right after a file up to where they lead on to the next one: to the
+/// end of the first sentence, else to the last comma.
+fn before_the_next(words: &str) -> &str {
+    // The mark in "1.5x" ends nothing.
+    let ends = |(at, mark): &(usize, &str)| {
+        !mark.is_ascii()
+            || !words[at + mark.len()..].starts_with(|next: char| next.is_ascii_alphanumeric())
+    };
+    let sentence = words.match_indices(['.', '。', ';', '；']).find(ends);
+    let comma = || words.rmatch_indices([',', '，']).find(ends);
+    sentence.or_else(comma).map_or("", |(at, _)| &words[..at])
 }
 
 /// Reads what the text says about the files it names: the words after a path, up
@@ -226,17 +224,15 @@ impl Said {
     fn names(&mut self, at: usize, files: &mut [NamedFile]) {
         let apart = self.ended || self.words.chars().any(char::is_alphanumeric);
         // "Kept `a`, dropped `b`": these words lead to this file, not from the last.
-        // What stands right after the last, "`a` Picked: calmer, over `b`", is about
-        // it up to the last part.
+        // What stands right after the last on its line, "`a` Picked: calmer, over
+        // `b`", is about it up to there.
         let words = self.words.trim();
         if words.ends_with(char::is_alphanumeric) {
-            let right_after = words.starts_with(char::is_alphanumeric);
-            let cut = if right_after {
-                last_part(&self.words)
-            } else {
-                0
+            let right_after = !self.ended && words.starts_with(char::is_alphanumeric);
+            self.words = match right_after {
+                true => before_the_next(words).to_owned(),
+                false => String::new(),
             };
-            self.words.truncate(cut);
         }
         self.line_ends(files);
         if apart {
