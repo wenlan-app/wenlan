@@ -262,6 +262,8 @@ mod tests {
             person_asked: None,
             restored_from: None,
             first_version: None,
+            decision: None,
+            left_out: Vec::new(),
         }
     }
 
