@@ -925,6 +925,43 @@ impl MemoryDB {
         self.list_recent_page_changes(limit, scope, true).await
     }
 
+    /// The pages last written after `since` (Unix seconds), newest first, each
+    /// with whether it is archived: of those, only the ones an AI tool archived.
+    /// Not the entity pages: nobody reads those as pages.
+    pub async fn pages_changed_since(
+        &self,
+        since: i64,
+        limit: usize,
+        scope: &ReadScope,
+    ) -> Result<Vec<(String, bool)>, WenlanError> {
+        let (scope_sql, scope_value) = page_scope_clause(scope, "c.workspace", 3);
+        let sql = format!(
+            "SELECT c.id, c.status = 'archived' FROM pages c \
+             WHERE (c.status = 'active' OR (c.status = 'archived' AND EXISTS ( \
+                SELECT 1 FROM page_history h WHERE h.page_id = c.id AND h.version = c.version \
+                AND h.edited_by = 'archive' AND h.actor LIKE 'ai:%'))) \
+             AND COALESCE(c.kind, '') <> 'entity' \
+             AND CAST(strftime('%s', c.last_modified) AS INTEGER) > ?1{scope_sql} \
+             ORDER BY c.last_modified DESC LIMIT ?2"
+        );
+        let mut params = vec![
+            libsql::Value::Integer(since),
+            libsql::Value::Integer(limit as i64),
+        ];
+        params.extend(scope_value);
+        let failed = |error| WenlanError::VectorDb(format!("pages_changed_since: {error}"));
+        let conn = self.conn.lock().await;
+        let mut rows = conn.query(&sql, params).await.map_err(failed)?;
+        let mut ids = Vec::new();
+        while let Some(row) = rows.next().await.map_err(failed)? {
+            ids.push((
+                row.get(0).map_err(failed)?,
+                row.get::<i64>(1).map_err(failed)? != 0,
+            ));
+        }
+        Ok(ids)
+    }
+
     pub async fn list_recent_shared_page_changes(
         &self,
         limit: i64,

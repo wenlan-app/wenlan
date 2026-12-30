@@ -301,11 +301,14 @@ pub(crate) fn starts_with_preamble(body: &str) -> bool {
 const REPEAT_MIN_CHARS: usize = 80;
 
 /// True when `new` holds a long paragraph more times than `old` does and
-/// at least twice.
+/// at least twice. Its source numbers may have changed.
 fn repeats_a_block(old: &str, new: &str) -> bool {
-    fn counts(body: &str) -> std::collections::HashMap<&str, usize> {
+    fn counts(body: &str) -> std::collections::HashMap<String, usize> {
         let mut map = std::collections::HashMap::new();
-        for para in body.split("\n\n").map(str::trim) {
+        for para in body
+            .split("\n\n")
+            .map(crate::authorship::normalize_sentence)
+        {
             if para.chars().count() >= REPEAT_MIN_CHARS {
                 *map.entry(para).or_insert(0) += 1;
             }
@@ -315,7 +318,7 @@ fn repeats_a_block(old: &str, new: &str) -> bool {
     let before = counts(old);
     counts(new)
         .into_iter()
-        .any(|(para, n)| n > 1 && n > before.get(para).copied().unwrap_or(0))
+        .any(|(para, n)| n > 1 && n > before.get(&para).copied().unwrap_or(0))
 }
 
 #[cfg(test)]
@@ -343,6 +346,8 @@ mod tests {
             rewrite_damage(para, &format!("{para}\n\n{para}"), true),
             Some("it repeats a whole paragraph")
         );
+        let twice = |n: u8| format!("{para} [{n}]\n\n{para} [{n}]");
+        assert_eq!(rewrite_damage(&twice(1), &twice(3), true), None);
         assert_eq!(
             rewrite_damage(page, "## Notes\n\nHybrid search fuses keyword and", true),
             Some("it stops mid-sentence")

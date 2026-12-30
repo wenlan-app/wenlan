@@ -115,6 +115,7 @@ context = body["hookSpecificOutput"]["additionalContext"]
 assert "item-1: Ship S2" in context
 assert "call recall for it" in context and "settles or changes a decision" in context and "forget that" in context'
 printf '%s' "$out" | grep -Fq 'fact that will still matter in a later chat, even in passing while they ask for something else, keep each such point' # Claude Code too
+printf '%s' "$out" | grep -Fq 'goes in about_you and not in capture' # UX-YOU-2: one fact, one home
 down=$(printf '{"cwd":"%s"}' "$PWD" | WENLAN_HOST=http://127.0.0.1:9 WENLAN_SPACE=work bash "$HOOK")
 [ -z "$down" ]
 down=$(printf '{"cwd":"%s"}' "$PWD" | WENLAN_HOOK_HOST=codex WENLAN_HOST=http://127.0.0.1:9 WENLAN_SPACE=work bash "$HOOK")

@@ -8,6 +8,9 @@
 const assert = require("node:assert/strict");
 const childProcess = require("node:child_process");
 const fs = require("node:fs");
+const http = require("node:http");
+const https = require("node:https");
+const net = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
 const { afterEach, beforeEach, describe, test } = require("node:test");
@@ -23,7 +26,9 @@ const {
   pathHint,
   startForThisSession,
   place,
+  proxyFor,
   readStamp,
+  TunnelAgent,
   tarCommand,
   targetFor,
   verifyChecksum,
@@ -471,22 +476,18 @@ describe("a Linux system with no systemd user session", () => {
   test("the daemon is started once and the person is told it will not come back by itself", async () => {
     fs.mkdirSync(dir);
     const spawned = [];
-    const said = [];
     let checks = 0;
-    await startForThisSession(dir, {
+    const startAgain = await startForThisSession(dir, {
       spawn: (program, args, options) => {
         spawned.push({ program, detached: options.detached });
         return { unref() {} };
       },
       healthy: () => (checks += 1) > 1,
       waitMs: 5000,
-      log: (message) => said.push(message),
     });
     assert.deepEqual(spawned, [{ program: path.join(dir, "wenlan-server"), detached: true }]);
-    assert.match(said.join(""), /After this computer restarts, start it again/);
     // The folder is not on PATH here, so the command names it in full.
-    assert.ok(said.join("").includes(`${path.join(dir, "wenlan")} start\n`));
-    assert.doesNotMatch(said.join(""), /wenlan-server/);
+    assert.equal(startAgain, `${path.join(dir, "wenlan")} start`);
   });
 
   test("a daemon that is already running is not started twice", async () => {
@@ -498,7 +499,6 @@ describe("a Linux system with no systemd user session", () => {
         return { unref() {} };
       },
       healthy: () => true,
-      log: () => {},
     });
     assert.equal(spawned, 0);
   });
@@ -510,7 +510,6 @@ describe("a Linux system with no systemd user session", () => {
         spawn: () => ({ unref() {} }),
         healthy: () => false,
         waitMs: 600,
-        log: () => {},
       }),
       /did not start\. Its output is in .*wenlan-server\.log\. Try again with: .*wenlan start$/
     );
@@ -713,7 +712,6 @@ describe("extractBinaries", () => {
 // Real loopback sockets exercise timeout and stream-error propagation without
 // reaching GitHub or touching installed binaries. HTTPS policy remains in the
 // production request helper; only its transport is injected for this fixture.
-const http = require('node:http');
 const { Writable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const { request, latestTag } = require('./run.js');
@@ -783,14 +781,137 @@ test('relative redirects succeed, loops and insecure redirects fail', async () =
   });
 });
 
+describe("a download through a proxy", () => {
+  const host = "github.com";
+  const chosen = (env) => proxyFor(host, env)?.href ?? null;
+
+  test("the proxy npm would use is used, and the hosts it skips are skipped", () => {
+    assert.equal(chosen({}), null);
+    assert.equal(chosen({ HTTPS_PROXY: "http://corp:3128" }), "http://corp:3128/");
+    assert.equal(chosen({ npm_config_https_proxy: "corp:3128" }), "http://corp:3128/");
+    // An old HTTPS_PROXY does not hide what npm is set to use.
+    const old = { HTTPS_PROXY: "http://old:1" };
+    assert.equal(chosen({ ...old, npm_config_proxy: "http://corp:3128" }), "http://corp:3128/");
+    for (const skipped of ["*", "github.com", ".github.com", "other.test, *.github.com"]) {
+      assert.equal(chosen({ HTTPS_PROXY: "http://corp:3128", NO_PROXY: skipped }), null, skipped);
+    }
+    assert.notEqual(chosen({ HTTPS_PROXY: "http://corp:3128", NO_PROXY: "hub.com,localhost" }), null);
+    // A SOCKS proxy is not spoken here: the download goes straight, as before.
+    assert.equal(chosen({ ALL_PROXY: "socks5://127.0.0.1:1080" }), null);
+  });
+
+  test("an unusable proxy setting is named without repeating it", () => {
+    for (const bad of ["http://", "http://me:100%@corp:3128"]) {
+      assert.throws(() => chosen({ HTTPS_PROXY: bad }), (error) => {
+        assert.match(error.message, /not a valid address/);
+        return !error.message.includes(bad);
+      });
+    }
+    assert.equal(chosen({ npm_config_proxy: "http://corp:3128" }), "http://corp:3128/");
+  });
+
+  // A certificate for `name`, made here so that no key is kept in the repository.
+  function certificate(folder, name) {
+    const [key, cert] = ["key", "cert"].map((kind) => path.join(folder, `${name}.${kind}`));
+    childProcess.execFileSync("openssl", [
+      "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", `/CN=${name}`,
+      "-addext", `subjectAltName=DNS:${name}`, "-keyout", key, "-out", cert,
+    ], { stdio: "ignore" });
+    return { key: fs.readFileSync(key), cert: fs.readFileSync(cert) };
+  }
+
+  async function listening(server) {
+    await new Promise((ready) => server.listen(0, "127.0.0.1", ready));
+    return server.address().port;
+  }
+
+  const fetched = (agent) =>
+    new Promise((resolve, reject) => {
+      https
+        .get("https://github.com/x", { agent }, (res) => {
+          res.setEncoding("utf8");
+          let body = "";
+          res.on("data", (part) => (body += part)).once("end", () => resolve(body));
+        })
+        .once("error", reject);
+    });
+
+  test("the proxy gets the login and opens the tunnel, over http and https", async () => {
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), "wenlan-proxy-"));
+    const servers = [];
+    try {
+      const github = certificate(folder, "github.com");
+      const localhost = certificate(folder, "localhost");
+      const site = https.createServer(github, (req, res) => res.end("the archive"));
+      servers.push(site);
+      const sitePort = await listening(site);
+      for (const [scheme, proxy] of [
+        ["http", http.createServer()],
+        ["https", https.createServer(localhost)],
+      ]) {
+        servers.push(proxy);
+        let refuse = false;
+        const asked = [];
+        proxy.on("connect", (req, socket) => {
+          asked.push(req.url, req.headers["proxy-authorization"]);
+          if (refuse) return socket.end("HTTP/1.1 407 Login\r\n\r\n");
+          const site = net.connect(sitePort, "127.0.0.1", () => {
+            socket.write("HTTP/1.1 200 OK\r\n\r\n");
+            site.pipe(socket).pipe(site);
+          });
+          site.on("error", () => socket.destroy());
+          socket.on("error", () => site.destroy());
+        });
+        const at = `localhost:${await listening(proxy)}`;
+        const run = (ca) => {
+          const agent = new TunnelAgent(new URL(`${scheme}://me:p%40ss@${at}`));
+          agent.options.ca = ca;
+          return fetched(agent);
+        };
+        const both = [github.cert, localhost.cert];
+        assert.equal(await run(both), "the archive", scheme);
+        assert.deepEqual(asked, ["github.com:443", `Basic ${btoa("me:p@ss")}`]);
+        // A tunnel to somebody else is refused.
+        await assert.rejects(run([localhost.cert]), /certificate/);
+        refuse = true;
+        await assert.rejects(run(both), {
+          message: `The proxy ${at} refused the download (HTTP 407).`,
+        });
+      }
+    } finally {
+      for (const server of servers) server.close();
+      fs.rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
+  test("a silent proxy is let go of when the time is up", async () => {
+    let gone;
+    const closed = new Promise((resolve) => (gone = resolve));
+    const proxy = net.createServer((socket) => socket.on("error", () => {}).once("close", gone).resume());
+    const before = process.env.HTTPS_PROXY;
+    const skipped = ["npm_config_https_proxy", "npm_config_proxy", "https_proxy", "no_proxy", "NO_PROXY", "npm_config_noproxy"];
+    const kept = skipped.map((name) => process.env[name]);
+    try {
+      for (const name of skipped) delete process.env[name];
+      process.env.HTTPS_PROXY = `http://127.0.0.1:${await listening(proxy)}`;
+      await assert.rejects(request("https://github.com/x", {}, { totalMs: 200 }), /timed out/);
+      await closed;
+    } finally {
+      skipped.forEach((name, i) => kept[i] !== undefined && (process.env[name] = kept[i]));
+      if (before === undefined) delete process.env.HTTPS_PROXY;
+      else process.env.HTTPS_PROXY = before;
+      proxy.close();
+    }
+  });
+});
+
 describe("setup steps", () => {
   const { setupSteps, START_FOR_THIS_SESSION } = require("./run.js");
 
   test("settings first, then start, then the finish step that needs Wenlan running", () => {
     assert.deepEqual(setupSteps([], true), [
-      ["setup", "--basic", "--config-only"],
-      ["background", "on"],
-      ["status", "--format", "table"],
+      ["--quiet", "setup", "--basic", "--config-only"],
+      ["--quiet", "background", "on"],
       ["setup", "--finish"],
     ]);
   });
@@ -801,6 +922,7 @@ describe("setup steps", () => {
 
   test("the person's own setup choice is kept", () => {
     assert.deepEqual(setupSteps(["--model", "qwen3.5-4b"], true)[0], [
+      "--quiet",
       "setup",
       "--model",
       "qwen3.5-4b",
@@ -812,7 +934,6 @@ describe("setup steps", () => {
     assert.deepEqual(setupSteps(["--basic", "--config-only"], true), [
       ["setup", "--basic", "--config-only"],
       ["background", "on"],
-      ["status", "--format", "table"],
     ]);
   });
 });

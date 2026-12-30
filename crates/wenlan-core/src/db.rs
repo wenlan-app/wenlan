@@ -142,6 +142,7 @@ pub mod derived_space;
 pub mod memory_topics;
 pub mod night_backlog;
 pub mod night_tidy;
+mod project_space;
 pub mod research_disputes;
 pub mod research_runs;
 pub mod research_write;
@@ -149,6 +150,7 @@ pub mod sessions;
 pub mod settled_decisions;
 pub mod skill_grow;
 pub mod source_annotations;
+pub(crate) mod source_lines;
 mod source_sync;
 mod space_context;
 mod space_rename;
@@ -160,6 +162,7 @@ pub mod thing_merge;
 pub mod things;
 pub mod topic_filing;
 mod weekly_retro;
+mod whole_texts;
 use topic_filing::ACTIVE_LINK_SQL;
 pub mod trust_scan;
 mod truth_exposure;
@@ -26514,6 +26517,7 @@ impl MemoryDB {
             // S0-162: close the rename over the community substrate too, so no
             // grouping row is left naming a space that does not resolve.
             space_rename::cascade_space_rename(&tx, name, new_name).await?;
+            project_space::remember_rename(&tx, name, new_name).await?;
 
             #[cfg(test)]
             page_drafts_test::transaction_test_hooks::after_space_cascade(&format!(
@@ -34554,7 +34558,8 @@ impl MemoryDB {
                 pages
             };
 
-        if !affected_pages.is_empty() {
+        // Also for a page that no longer lists the source but still links it.
+        if !physical_row_ids.is_empty() {
             // G6 Stage 2 PR 2b: the page_sources/page_evidence prune-on-delete
             // stops here — `edges` is the sole live producer of `cites` edges,
             // retired by the `UPDATE edges` below same as before. The rows
@@ -34573,13 +34578,17 @@ impl MemoryDB {
                 "UPDATE edges
                  SET valid_until = ?3, superseded_by = NULL,
                      payload = json_set(COALESCE(payload, '{}'), '$.source_deleted', 1)
-                 WHERE edge_type = 'cites' AND src_kind = 'page' AND dst_kind = 'memory'
+                 -- `+` and the IN lists keep SQLite on idx_edges_dst.
+                 WHERE edge_type = 'cites' AND +src_kind = 'page'
+                   AND dst_kind IN ('memory', 'external')
+                   -- A folder file's link is an external one.
+                   AND (dst_kind = 'memory'
+                        OR json_extract(payload, '$.source_kind') = 'external_file')
                    AND valid_until IS NULL
-                   AND (
-                       dst_id = ?2
-                       OR dst_id IN (
-                           SELECT id FROM memories WHERE source = ?1 AND source_id = ?2
-                       )
+                   AND dst_id IN (
+                       SELECT ?2
+                       UNION ALL
+                       SELECT id FROM memories WHERE source = ?1 AND source_id = ?2
                    )",
                 libsql::params![source, source_id, now],
             )
@@ -34916,6 +34925,7 @@ impl MemoryDB {
                 "source content changed",
             )
             .await?;
+            source_lines::note_lines_on(conn, &page_id, &unique_sources).await?;
             conn.execute(
                 "UPDATE pages
                  SET stale_reason = CASE stale_reason WHEN 'source_removed' THEN stale_reason ELSE 'source_updated' END,
@@ -35051,6 +35061,13 @@ impl MemoryDB {
                 )
                 .await?;
                 for page_id in &citing_pages {
+                    source_lines::follow_renamed_source_on(
+                        &conn,
+                        page_id,
+                        old_source_id,
+                        new_source_id,
+                    )
+                    .await?;
                     citation_provenance::follow_renamed_source_on(
                         &conn,
                         page_id,
@@ -35132,12 +35149,18 @@ impl MemoryDB {
                 // needed: every pre-cutover citation already carries a
                 // canonical edge (drift-0 receipts + migration 111's repair
                 // make `edges` a superset of the legacy stores).
-                let mut edge_affected_pages: Vec<String> = Vec::new();
+                // A folder file's link is an external one, so each page keeps
+                // the kind its own link has.
+                let mut edge_affected_pages: Vec<(String, &'static str)> = Vec::new();
                 {
                     let mut rows = conn
                         .query(
-                            "SELECT DISTINCT src_id FROM edges
-                             WHERE edge_type = 'cites' AND src_kind = 'page' AND dst_kind = 'memory'
+                            "SELECT DISTINCT src_id, dst_kind FROM edges
+                             -- `+` and the IN keep SQLite on idx_edges_dst.
+                             WHERE edge_type = 'cites' AND +src_kind = 'page'
+                               AND dst_kind IN ('memory', 'external')
+                               AND (dst_kind = 'memory'
+                                    OR json_extract(payload, '$.source_kind') = 'external_file')
                                AND dst_id = ?1 AND valid_until IS NULL",
                             libsql::params![old_source_id],
                         )
@@ -35148,9 +35171,15 @@ impl MemoryDB {
                     while let Some(row) = rows.next().await.map_err(|e| {
                         WenlanError::VectorDb(format!("rebind_source_id edge scan row: {e}"))
                     })? {
-                        edge_affected_pages.push(row.get::<String>(0).map_err(|e| {
+                        let scan_err = |e: libsql::Error| {
                             WenlanError::VectorDb(format!("rebind_source_id edge scan id: {e}"))
-                        })?);
+                        };
+                        let page_id = row.get::<String>(0).map_err(scan_err)?;
+                        let dst_kind = match row.get::<String>(1).map_err(scan_err)?.as_str() {
+                            "memory" => "memory",
+                            _ => "external",
+                        };
+                        edge_affected_pages.push((page_id, dst_kind));
                     }
                 }
 
@@ -35180,12 +35209,16 @@ impl MemoryDB {
                     .map_err(|e| {
                         WenlanError::VectorDb(format!("rebind_source_id new memory space: {e}"))
                     })?;
-                for page_id in &edge_affected_pages {
+                for (page_id, dst_kind) in &edge_affected_pages {
+                    let source_kind = match *dst_kind {
+                        "memory" => "memory",
+                        _ => "external_file",
+                    };
                     let old_edge_id = crate::provenance::compute_edge_id(
                         "cites",
                         "page",
                         page_id,
-                        "memory",
+                        dst_kind,
                         old_source_id,
                         old_source_id,
                     );
@@ -35212,10 +35245,11 @@ impl MemoryDB {
                     };
                     drop(space_rows);
                     if let Some(page_space) = page_space {
-                        let cross_space_downgrade = Self::resolved_space_downgrades(
-                            new_memory_space.as_deref(),
-                            &page_space,
-                        );
+                        let cross_space_downgrade = *dst_kind == "memory"
+                            && Self::resolved_space_downgrades(
+                                new_memory_space.as_deref(),
+                                &page_space,
+                            );
                         let lineage = if cross_space_downgrade {
                             "legacy"
                         } else {
@@ -35248,12 +35282,12 @@ impl MemoryDB {
                             ))
                         })? {
                             Some(row) => Self::cites_semantic_patch(
-                                "memory",
+                                source_kind,
                                 row.get::<Option<i64>>(1).unwrap_or(None),
                                 row.get::<Option<String>>(2).unwrap_or(None).as_deref(),
                                 row.get::<Option<String>>(0).unwrap_or(None).as_deref(),
                             ),
-                            None => Self::cites_semantic_patch("memory", None, None, None),
+                            None => Self::cites_semantic_patch(source_kind, None, None, None),
                         };
                         drop(ev_rows);
                         Self::dual_write_edge_with_payload(
@@ -35261,7 +35295,7 @@ impl MemoryDB {
                             "cites",
                             "page",
                             page_id,
-                            "memory",
+                            dst_kind,
                             new_source_id,
                             new_source_id,
                             lineage,
@@ -35678,6 +35712,7 @@ impl MemoryDB {
         page_files::delete_for_page(conn, old_page_id)
             .await
             .map_err(|e| WenlanError::VectorDb(format!("rebind SOURCE Page files: {e}")))?;
+        source_lines::carry_on(conn, old_page_id, new_page_id).await?;
         // The renamed page is a new generation; the old one's stored copies go.
         page_export::purge_on(conn, old_page_id).await?;
         conn.execute(
@@ -37443,6 +37478,8 @@ impl MemoryDB {
                     })?;
             }
             if let (Some(content), Some(embedding)) = (new_content, content_embedding.as_deref()) {
+                // While the old text is still there to say which lines came from it.
+                Self::mark_pages_depending_on_memory_source(&conn, &head.source, source_id).await?;
                 // The edit becomes the one chunk, so a body kept as typed is
                 // the edit too: keep `authored_content` in step for captures
                 // (including legacy ones moved by migration 144, which have none).
@@ -37470,8 +37507,6 @@ impl MemoryDB {
                         "memory {source_id} changed before update"
                     )));
                 }
-
-                Self::mark_pages_depending_on_memory_source(&conn, &head.source, source_id).await?;
 
                 conn.execute(
                     "DELETE FROM memories
@@ -48614,10 +48649,34 @@ impl MemoryDB {
     ) -> Result<bool, WenlanError> {
         let conn = self.conn.lock().await;
         let now = Self::memory_detail_on_connection(&conn, source_id).await?;
-        if !now.is_some_and(|memory| as_shown(&memory)) {
+        if !now.is_some_and(|memory| as_shown(&memory))
+            || Self::memory_is_replaced_on_connection(&conn, source_id).await?
+        {
             return Ok(false);
         }
         Self::set_stability_on_connection(&conn, source_id, "confirmed", true).await
+    }
+
+    /// Whether a newer memory took this one's place, so that no list shows it.
+    pub async fn memory_is_replaced(&self, source_id: &str) -> Result<bool, WenlanError> {
+        let conn = self.conn.lock().await;
+        Self::memory_is_replaced_on_connection(&conn, source_id).await
+    }
+
+    async fn memory_is_replaced_on_connection(
+        conn: &libsql::Connection,
+        source_id: &str,
+    ) -> Result<bool, WenlanError> {
+        let stands = not_hidden_by_superseder(&ReadScope::Global, "m");
+        let sql = format!(
+            "SELECT 1 FROM memories m WHERE m.source = 'memory' AND m.source_id = ?1 AND NOT ({stands})"
+        );
+        let failed = |e: libsql::Error| WenlanError::VectorDb(format!("memory_is_replaced: {e}"));
+        let mut rows = conn
+            .query(&sql, libsql::params![source_id])
+            .await
+            .map_err(failed)?;
+        Ok(rows.next().await.map_err(failed)?.is_some())
     }
 
     async fn set_stability_on_connection(
@@ -58068,15 +58127,17 @@ impl MemoryDB {
             .await
             .map_err(|e| WenlanError::VectorDb(format!("update_page_content begin: {e}")))?;
 
-        // A person's own edit, a renamed link, a Fix now and a new memory added
-        // to the page read none of its older sources, so a page that waits for
-        // one still does, as it did before.
+        // A person's own edit, a team member's write, a version that came by
+        // sync, a renamed link, a Fix now
+        // and a new memory added to the page read none of its older sources, so
+        // a page that waits for one still does, as it did before.
         let keeps_waiting = basis.person_fix
+            || basis.member_write
             || matches!(
                 link_reason,
                 "manual_edit" | "fs_edit" | "link_rename" | "page_growth"
             )
-            || link_reason.starts_with("shared_person:");
+            || crate::shared_space::came_by_sync(link_reason);
         // Selection loss can arrive after the Page ownership gate without
         // changing its version. Recheck the durable review fact in this
         // transaction before any body, citation, or history mutation.
@@ -58206,7 +58267,7 @@ impl MemoryDB {
                 let active = Self::get_page_evidence_on(&conn, id).await?;
                 let links = crate::steep::typed_links(active);
                 if links != steep.attached
-                    || (!links.is_empty() && links.len() != source_memory_ids.len())
+                    || (!links.is_empty() && links.len() + steep.beside != source_memory_ids.len())
                 {
                     return Err(WenlanError::Conflict(
                         "The page's sources changed. Refresh it again.".into(),
@@ -59440,11 +59501,11 @@ impl MemoryDB {
             .await
     }
 
-    /// Read complete source documents for Wiki candidate refreshes. The
-    /// ordinary reader intentionally keeps its chunk-zero contract for other
+    /// Read complete sources for Wiki candidate refreshes and Steep: every part
+    /// of a folder document and of a memory too long for one. The ordinary reader intentionally keeps its chunk-zero contract for other
     /// recompilation consumers; refresh needs every live chunk so a later
     /// amendment cannot be missed merely because it falls outside chunk zero.
-    pub(crate) async fn get_refresh_source_contents_by_ids(
+    pub async fn get_refresh_source_contents_by_ids(
         &self,
         source_ids: &[String],
     ) -> Result<Vec<(String, String)>, WenlanError> {
@@ -59645,6 +59706,9 @@ impl MemoryDB {
             }
         }
 
+        if include_all_chunks {
+            whole_texts::fill(&conn, &mut results).await?;
+        }
         Ok(results)
     }
 
@@ -63304,9 +63368,18 @@ impl MemoryDB {
             // itself (item 4) -- the column is a pure render cache now, so
             // it no longer grants an edge cross-store immunity from retraction.
             for (page_id, removed_locators) in &affected_pages {
+                let mut links = Vec::new();
                 for locator in removed_locators {
+                    links.push(("memory", locator));
+                    // A folder file's link is an external one; a web page's
+                    // needs no stored row.
+                    if !locator.starts_with("http://") && !locator.starts_with("https://") {
+                        links.push(("external", locator));
+                    }
+                }
+                for (kind, locator) in links {
                     let edge_id = crate::provenance::compute_edge_id(
-                        "cites", "page", page_id, "memory", locator, locator,
+                        "cites", "page", page_id, kind, locator, locator,
                     );
                     Self::dual_write_invalidate_edge(&conn, &edge_id, None)
                         .await

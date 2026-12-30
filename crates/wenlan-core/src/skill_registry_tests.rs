@@ -1702,3 +1702,36 @@ fn ux_skill_50_front_matter_hooks_are_found_however_the_yaml_spells_them() {
         assert!(!front_matter_may_run(md), "{md:?}");
     }
 }
+
+/// The list and the take-in agree on what is too large, so no list offers
+/// such a skill. The limit counts characters, not bytes.
+#[test]
+fn ux_skill_42_a_long_skill_is_listed_as_too_large() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (root, tools) = (tmp.path().join("held"), tmp.path().join("skills"));
+    let head = "---\nname: x\ndescription: Long.\n---\n";
+    let fits = PREVIEW_CHARS - head.len();
+    for (name, body, large) in [
+        ("over", "a".repeat(fits + 1), true),
+        ("accents", "\u{e9}".repeat(fits), false),
+        ("within", "a".repeat(fits), false),
+    ] {
+        let dir = tools.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("SKILL.md"), format!("{head}{body}")).unwrap();
+        let listed = scan_local(&root, std::slice::from_ref(&tools));
+        let found = listed.iter().find(|skill| skill.name == name).unwrap();
+        assert_eq!(found.too_large, large, "{name}");
+        let taken = import_local_fully_shown(&root, &dir, 1);
+        let refused = taken
+            .err()
+            .map(|error| error.to_string())
+            .unwrap_or_default();
+        assert_eq!(
+            refused.contains("too long to show in full"),
+            large,
+            "{name}: {refused}"
+        );
+        assert_eq!(refused.is_empty(), !large, "{name}: {refused}");
+    }
+}

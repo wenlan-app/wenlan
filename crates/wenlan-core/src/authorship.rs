@@ -516,9 +516,37 @@ fn is_cjk(c: char) -> bool {
 }
 
 fn similar(a: &str, b: &str) -> bool {
+    overlap(a, b) >= EDIT_SIMILARITY
+}
+
+/// The share of their words two sentences have in common.
+fn overlap(a: &str, b: &str) -> f64 {
     let (a, b) = (words(a), words(b));
     let all = a.union(&b).count();
-    all > 0 && a.intersection(&b).count() as f64 / all as f64 >= EDIT_SIMILARITY
+    if all == 0 {
+        return 0.0;
+    }
+    a.intersection(&b).count() as f64 / all as f64
+}
+
+/// Pairs each of `a` with the one of `b` closest to it, the closest pair
+/// first, so a near twin does not take another one's place.
+pub(crate) fn closest_pairs(a: &[&str], b: &[&str]) -> Vec<(usize, usize)> {
+    let mut close: Vec<(f64, usize, usize)> = Vec::new();
+    for (i, one) in a.iter().enumerate() {
+        for (j, other) in b.iter().enumerate() {
+            let share = overlap(one, other);
+            if share >= EDIT_SIMILARITY {
+                close.push((share, i, j));
+            }
+        }
+    }
+    close.sort_by(|x, y| y.0.total_cmp(&x.0));
+    let (mut used_a, mut used_b) = (HashSet::new(), HashSet::new());
+    close.retain(|(_, i, j)| {
+        !used_a.contains(i) && !used_b.contains(j) && used_a.insert(*i) && used_b.insert(*j)
+    });
+    close.into_iter().map(|(_, i, j)| (i, j)).collect()
 }
 
 /// How many sentence units `after` added, changed or removed against
@@ -576,6 +604,129 @@ pub fn sentence_changes(before: &str, after: &str) -> Vec<SentenceChange> {
     }
     flush(&mut out, &mut removed, &mut added);
     out
+}
+
+/// `body` without its headings and its code blocks, diagrams among them. A
+/// block that never closes is text.
+pub(crate) fn prose_of(body: &str) -> String {
+    let lines: Vec<&str> = body.lines().collect();
+    let fence = |line: &str| {
+        let line = line.trim_start();
+        ["```", "~~~"]
+            .into_iter()
+            .find(|mark| line.starts_with(mark))
+    };
+    let mut prose = String::new();
+    let mut at = 0;
+    while at < lines.len() {
+        if let Some(mark) = fence(lines[at]) {
+            let close = lines[at + 1..]
+                .iter()
+                .position(|line| fence(line) == Some(mark));
+            at += close.map_or(1, |lines| lines + 2);
+            continue;
+        }
+        if !lines[at].trim_start().starts_with('#') {
+            prose.push_str(lines[at]);
+            prose.push('\n');
+        }
+        at += 1;
+    }
+    prose
+}
+
+/// A sentence without its source numbers and the list mark before it. A number
+/// before the full stop leaves no gap, so a copy without numbers is the same.
+pub(crate) fn bare(text: &str) -> String {
+    static MARK: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"^(?:(?:[-*+>]|\d+[.)])\s+|\[[ xX]\]\s+)+").expect("static regex")
+    });
+    let norm = normalize_sentence(text);
+    let mut bare = MARK.replace(&norm, "").into_owned();
+    for stop in [".", ",", ";", ":", "!", "?"] {
+        bare = bare.replace(&format!(" {stop}"), stop);
+    }
+    bare
+}
+
+/// The sentences of `body`, each bare and as it stands. The number of a list
+/// item is not one.
+fn bare_sentences(body: &str) -> Vec<(String, String)> {
+    let number = |text: &str| {
+        text.strip_suffix(['.', ')'])
+            .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+    };
+    sentence_units(&prose_of(body))
+        .into_iter()
+        .map(|unit| (bare(&unit.norm), unit.text))
+        .filter(|(norm, _)| !number(norm))
+        .collect()
+}
+
+/// The sentences of `before` that are nowhere in `after`, as they were or
+/// touched up. One touched up sentence stands for one old sentence, so a near
+/// twin does not hide another one's loss. Between two equally close, the one
+/// not `explained` counts as kept.
+pub(crate) fn left_out(before: &str, after: &str, explained: &[&str]) -> Vec<String> {
+    let (mut gone, mut added) = (bare_sentences(before), bare_sentences(after));
+    // One that stands on the page three times still does.
+    let mut kept: HashMap<String, usize> = HashMap::new();
+    for (norm, _) in &added {
+        *kept.entry(norm.clone()).or_default() += 1;
+    }
+    added.retain(|(norm, _)| !gone.iter().any(|(old, _)| old == norm));
+    gone.retain(|(norm, _)| match kept.get_mut(norm) {
+        Some(copies) if *copies > 0 => {
+            *copies -= 1;
+            false
+        }
+        _ => true,
+    });
+    let explained: HashSet<String> = explained.iter().map(|text| bare(text)).collect();
+    let mut order: Vec<usize> = (0..gone.len()).collect();
+    order.sort_by_key(|&at| explained.contains(&gone[at].0));
+    let old: Vec<&str> = order.iter().map(|&at| gone[at].0.as_str()).collect();
+    let new: Vec<&str> = added.iter().map(|(norm, _)| norm.as_str()).collect();
+    let touched_up: HashSet<usize> = closest_pairs(&old, &new)
+        .into_iter()
+        .map(|(at, _)| order[at])
+        .collect();
+    gone.into_iter()
+        .enumerate()
+        .filter(|(at, _)| !touched_up.contains(at))
+        .map(|(_, (_, text))| text)
+        .collect()
+}
+
+/// The reason given for each of the `gone` sentences of `page`. One quoted
+/// exactly covers every copy of it; one quoted loosely covers the closest one,
+/// unless the quote is another sentence of the page.
+pub(crate) fn reasons_for<T: Copy>(
+    gone: &[String],
+    said: &[(&str, T)],
+    page: &str,
+) -> Vec<Option<T>> {
+    let gone: Vec<String> = gone.iter().map(|text| bare(text)).collect();
+    let quoted: Vec<(String, T)> = said.iter().map(|(text, why)| (bare(text), *why)).collect();
+    let on_page: HashSet<String> = bare_sentences(page).into_iter().map(|(b, _)| b).collect();
+    let mut reasons: Vec<Option<T>> = gone
+        .iter()
+        .map(|text| {
+            let (_, why) = quoted.iter().find(|(quote, _)| quote == text)?;
+            Some(*why)
+        })
+        .collect();
+    let open: Vec<usize> = (0..gone.len()).filter(|&i| reasons[i].is_none()).collect();
+    let loose: Vec<&(String, T)> = quoted
+        .iter()
+        .filter(|(q, _)| !on_page.contains(q))
+        .collect();
+    let open_text: Vec<&str> = open.iter().map(|&i| gone[i].as_str()).collect();
+    let loose_text: Vec<&str> = loose.iter().map(|(quote, _)| quote.as_str()).collect();
+    for (at, quote) in closest_pairs(&open_text, &loose_text) {
+        reasons[open[at]] = Some(loose[quote].1);
+    }
+    reasons
 }
 
 /// Replay `versions` (oldest first) into the authorship of the last one.

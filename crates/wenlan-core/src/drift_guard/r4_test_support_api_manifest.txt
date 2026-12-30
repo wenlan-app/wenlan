@@ -1200,6 +1200,8 @@ crates/wenlan-core/src/repair_plan/relation_tests.rs|crate::repair_plan::relatio
 crates/wenlan-core/src/repair_plan/relation_tests.rs|crate::repair_plan::relation::tests::set_entity_space|test_primary_session|1
 crates/wenlan-core/src/steep_test.rs|crate::steep::steep_test::a_note_the_user_edited_gets_a_code_card_and_leaves_the_list_until_they_decide|TestDbSession::execute|1
 crates/wenlan-core/src/steep_test.rs|crate::steep::steep_test::a_note_the_user_edited_gets_a_code_card_and_leaves_the_list_until_they_decide|test_primary_session|1
+crates/wenlan-core/src/steep_test.rs|crate::steep::steep_test::a_page_that_lost_a_whole_file_can_be_rewritten|TestDbSession::execute_batch|1
+crates/wenlan-core/src/steep_test.rs|crate::steep::steep_test::a_page_that_lost_a_whole_file_can_be_rewritten|test_primary_session|1
 crates/wenlan-core/src/steep_test.rs|crate::steep::steep_test::a_page_with_a_source_in_another_space_is_rewritten_unless_others_read_it|TestDbSession::execute|1
 crates/wenlan-core/src/steep_test.rs|crate::steep::steep_test::a_page_with_a_source_in_another_space_is_rewritten_unless_others_read_it|test_primary_session|1
 crates/wenlan-core/src/steep_test.rs|crate::steep::steep_test::a_source_edited_after_the_claim_refuses_the_commit|TestDbSession::execute|1
@@ -1212,12 +1214,16 @@ crates/wenlan-core/src/steep_test.rs|crate::steep::steep_test::orphaned_external
 crates/wenlan-core/src/steep_test.rs|crate::steep::steep_test::orphaned_external_link_cannot_be_retyped_by_rewrite|TestDbSession::execute|2
 crates/wenlan-core/src/steep_test.rs|crate::steep::steep_test::orphaned_external_link_cannot_be_retyped_by_rewrite|test_primary_session|1
 crates/wenlan-core/src/steep_test.rs|crate::steep::steep_test::orphaned_external_link_cannot_be_retyped_by_rewrite|test_primary_session|2
+crates/wenlan-core/src/steep_test.rs|crate::steep::steep_test::page_with_a_folder_file|TestDbSession::execute|1
+crates/wenlan-core/src/steep_test.rs|crate::steep::steep_test::page_with_a_folder_file|test_primary_session|1
 crates/wenlan-core/src/steep_test.rs|crate::steep::steep_test::page_with_unreadable_middle_source|TestDbSession::execute|1
 crates/wenlan-core/src/steep_test.rs|crate::steep::steep_test::page_with_unreadable_middle_source|test_primary_session|1
 crates/wenlan-core/src/steep_test.rs|crate::steep::steep_test::memory|TestDbSession::execute|1
 crates/wenlan-core/src/steep_test.rs|crate::steep::steep_test::memory|test_primary_session|1
 crates/wenlan-core/src/steep_test.rs|crate::steep::steep_test::set_page_space|TestDbSession::execute|1
 crates/wenlan-core/src/steep_test.rs|crate::steep::steep_test::set_page_space|test_primary_session|1
+crates/wenlan-core/src/steep_test.rs|crate::steep::steep_test::ux_ask_8_a_long_source_is_read_to_its_end|TestDbSession::execute|1
+crates/wenlan-core/src/steep_test.rs|crate::steep::steep_test::ux_ask_8_a_long_source_is_read_to_its_end|test_primary_session|1
 crates/wenlan-core/src/steep_new_automatic_test.rs|crate::steep_new::automatic::steep_new_automatic_test::page_changed_at|TestDbSession::execute|1
 crates/wenlan-core/src/steep_new_automatic_test.rs|crate::steep_new::automatic::steep_new_automatic_test::page_changed_at|test_primary_session|1
 crates/wenlan-core/src/steep_new_automatic_test.rs|crate::steep_new::automatic::steep_new_automatic_test::page_count|TestDbRow::get|1
@@ -1290,6 +1296,12 @@ crates/wenlan-core/src/repair_plan_tests.rs|crate::repair_plan::tests::reworded_
 crates/wenlan-core/src/repair_plan_tests.rs|crate::repair_plan::tests::reworded_review_issue_updates_waiting_rows_and_keeps_settled_ones|test_primary_session|1
 crates/wenlan-core/src/steep_new_test.rs|crate::steep_new::steep_new_test::a_source_marked_open_after_the_claim_refuses_the_commit|TestDbSession::execute|1
 crates/wenlan-core/src/steep_new_test.rs|crate::steep_new::steep_new_test::a_source_marked_open_after_the_claim_refuses_the_commit|test_primary_session|1
+crates/wenlan-core/src/steep_new_test.rs|crate::steep_new::steep_new_test::ux_hand_15_one_short_item_joins_its_page_but_makes_none|TestDbSession::execute|1
+crates/wenlan-core/src/steep_new_test.rs|crate::steep_new::steep_new_test::ux_hand_15_one_short_item_joins_its_page_but_makes_none|test_primary_session|1
+crates/wenlan-core/src/steep_new_test.rs|crate::steep_new::steep_new_test::is_decision|TestDbSession::execute|1
+crates/wenlan-core/src/steep_new_test.rs|crate::steep_new::steep_new_test::is_decision|test_primary_session|1
+crates/wenlan-core/src/steep_new_test.rs|crate::steep_new::steep_new_test::ux_hand_15_what_no_update_would_write_in_marks_no_page|TestDbSession::execute|1
+crates/wenlan-core/src/steep_new_test.rs|crate::steep_new::steep_new_test::ux_hand_15_what_no_update_would_write_in_marks_no_page|test_primary_session|1
 crates/wenlan-core/src/contradiction_fix_test.rs|crate::contradiction_fix::contradiction_fix_test::a_page_whose_change_cannot_be_found_is_not_called_up_to_date|TestDbSession::execute|1
 crates/wenlan-core/src/contradiction_fix_test.rs|crate::contradiction_fix::contradiction_fix_test::a_page_whose_change_cannot_be_found_is_not_called_up_to_date|test_primary_session|1
 crates/wenlan-core/src/contradiction_fix_test.rs|crate::contradiction_fix::contradiction_fix_test::a_page_with_a_forgotten_source_stays_as_it_is_and_marked|TestDbSession::execute|1
@@ -1300,5 +1312,7 @@ crates/wenlan-core/src/contradiction_fix_test.rs|crate::contradiction_fix::contr
 crates/wenlan-core/src/contradiction_fix_test.rs|crate::contradiction_fix::contradiction_fix_test::ux_hand_12_a_page_the_person_edited_gets_what_its_source_adds|test_primary_session|1
 crates/wenlan-core/src/contradiction_fix_test.rs|crate::contradiction_fix::contradiction_fix_test::ux_mem_7_a_page_is_current_again_once_a_hold_is_released|TestDbSession::execute|1
 crates/wenlan-core/src/contradiction_fix_test.rs|crate::contradiction_fix::contradiction_fix_test::ux_mem_7_a_page_is_current_again_once_a_hold_is_released|test_primary_session|1
+crates/wenlan-core/src/contradiction_fix_test.rs|crate::contradiction_fix::contradiction_fix_test::ux_hand_17_a_place_called_wrong_once_stays_open|TestDbSession::execute|1
+crates/wenlan-core/src/contradiction_fix_test.rs|crate::contradiction_fix::contradiction_fix_test::ux_hand_17_a_place_called_wrong_once_stays_open|test_primary_session|1
 crates/wenlan-core/src/maintenance.rs|crate::maintenance::tests::store_test_file|TestDbSession::execute|1
 crates/wenlan-core/src/maintenance.rs|crate::maintenance::tests::store_test_file|test_primary_session|1

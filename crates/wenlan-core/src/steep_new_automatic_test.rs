@@ -676,6 +676,7 @@ async fn automatic_keeps_only_unfiled_sections_and_ignores_other_space_titles() 
 #[tokio::test]
 async fn automatic_checks_the_source_again_before_attaching_by_title() {
     let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     let now = chrono::Utc::now().timestamp();
     row(&db, "moved_a", BREAD_1, "folder", now).await;
     row(&db, "moved_b", BREAD_2, "folder", now).await;
@@ -693,7 +694,7 @@ async fn automatic_checks_the_source_again_before_attaching_by_title() {
     .unwrap();
     let scope = ReadScope::Space("test".into());
     let ids = ["moved_a".into(), "moved_b".into()];
-    let claim = super::claim_new_on(&db, &scope, &ids, None, Some("Starter"))
+    let claim = crate::steep_new::claim_new_on(&db, &scope, &ids, None, Some("Starter"))
         .await
         .unwrap();
     assert!(claim.existing_page.is_some());
@@ -718,6 +719,7 @@ async fn automatic_checks_the_source_again_before_attaching_by_title() {
 /// after one turn, and how it ended.
 async fn put_on_a_page_by_name(tag: &str, texts: [&str; 2]) -> (Vec<String>, NewPageOutcome) {
     let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     let now = chrono::Utc::now().timestamp();
     let ids = [1, 2].map(|n| format!("{tag}_{n}"));
     for (id, text) in ids.iter().zip(texts) {
@@ -760,6 +762,7 @@ async fn ux_hand_12_only_what_belongs_on_a_page_of_that_name_is_put_on_it() {
 #[tokio::test]
 async fn ux_hand_12_a_model_that_may_not_judge_a_page_puts_nothing_on_it() {
     let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     let now = chrono::Utc::now().timestamp();
     row(&db, "op_1", BREAD_1, "claude-code", now).await;
     row(&db, "op_2", BREAD_2, "claude-code", now).await;
@@ -798,7 +801,7 @@ async fn ux_hand_12_a_model_that_may_not_judge_a_page_puts_nothing_on_it() {
     // The same when only the commit finds the page.
     let scope = ReadScope::Space("test".into());
     let ids = ["op_1".into(), "op_2".into()];
-    let claim = super::claim_new_on(&db, &scope, &ids, None, None)
+    let claim = crate::steep_new::claim_new_on(&db, &scope, &ids, None, None)
         .await
         .unwrap();
     super::only_a_new_page(&claim.token);
@@ -819,6 +822,32 @@ async fn ux_hand_12_a_model_that_may_not_judge_a_page_puts_nothing_on_it() {
         matches!(done.outcome, NewPageOutcome::Attached { .. }),
         "{done:?}"
     );
+}
+
+/// While only decisions are added to a page that exists, plain facts about one
+/// are asked about once, not on every turn (UX-ASK-10).
+#[tokio::test]
+async fn ux_hand_15_facts_a_page_may_not_take_are_asked_about_once() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    row(&db, "st_1", BREAD_1, "claude-code", now).await;
+    row(&db, "st_2", BREAD_2, "claude-code", now).await;
+    let at = chrono::Utc::now().to_rfc3339();
+    let (title, space) = ("Sourdough timing", Some("test"));
+    db.insert_page("st_page", title, None, "Original", None, space, &[], &at)
+        .await
+        .unwrap();
+    let model = Scripted::new("TOPIC: Sourdough timing\nITEMS: st_1, st_2", BODY);
+    let done = turn(&db, &model).await.expect("material waits");
+    assert_eq!(done.outcome, NewPageOutcome::Failed);
+    assert!(turn(&db, &model).await.is_none(), "not asked again");
+    let page = db.get_page("st_page").await.unwrap().unwrap();
+    assert!(page.source_memory_ids.is_empty());
+    assert_eq!(page.stale_reason, None);
+    assert_eq!(waiting(&db, "st_").await.len(), 2, "an AI tool sees them");
+    crate::page_waits::open_all(&db).await;
+    let done = turn(&db, &model).await.expect("offered again");
+    assert!(matches!(done.outcome, NewPageOutcome::Attached { .. }));
 }
 
 #[tokio::test]

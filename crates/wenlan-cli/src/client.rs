@@ -263,6 +263,30 @@ impl WenlanClient {
         })
     }
 
+    /// The same client writing to and reading from `space`.
+    pub fn in_space(&self, space: Option<&str>) -> Result<Self> {
+        let mut headers = self.headers.clone();
+        headers.remove("x-wenlan-space");
+        if let Some(space) = space {
+            headers.insert(
+                "x-wenlan-space",
+                HeaderValue::from_str(space).context("invalid Space header value")?,
+            );
+        }
+        Ok(Self {
+            base_url: self.base_url.clone(),
+            http: reqwest::Client::builder()
+                .default_headers(headers.clone())
+                .build()
+                .context("building Wenlan HTTP client")?,
+            headers,
+            recovery_enabled: self.recovery_enabled,
+            session: self.session.clone(),
+            session_announced: tokio::sync::OnceCell::new(),
+            person_key_root: self.person_key_root.clone(),
+        })
+    }
+
     /// A client for `base_url` with no identity headers, for tests in other
     /// modules that must never reach the real daemon.
     #[cfg(test)]
@@ -1152,6 +1176,27 @@ impl WenlanClient {
             .await
     }
 
+    /// `GET /api/about-you`
+    pub async fn about_you(&self) -> Result<wenlan_types::about_you::AboutYou> {
+        self.get_json("/api/about-you", false).await
+    }
+
+    /// `POST /api/about-you/change`
+    pub async fn change_about_you(
+        &self,
+        request: &wenlan_types::about_you::AboutYouChangeRequest,
+    ) -> Result<wenlan_types::about_you::AboutYouChanged> {
+        self.post_json("/api/about-you/change", request).await
+    }
+
+    /// `POST /api/about-you/undo`
+    pub async fn undo_about_you(
+        &self,
+        request: &wenlan_types::about_you::AboutYouUndoRequest,
+    ) -> Result<wenlan_types::about_you::AboutYouChanged> {
+        self.post_json("/api/about-you/undo", request).await
+    }
+
     /// GET /api/agents — list registered agents.
     pub async fn list_agents(&self) -> Result<Vec<AgentResponse>> {
         self.get_json("/api/agents", false).await
@@ -1166,6 +1211,15 @@ impl WenlanClient {
     pub async fn create_space(&self, name: &str) -> Result<()> {
         self.post_ok("/api/spaces", &serde_json::json!({"name": name}))
             .await
+    }
+
+    /// The Space the person's repository uses, made now when it has none.
+    pub async fn project_space(
+        &self,
+        project: wenlan_types::folder_space::Project,
+    ) -> Result<wenlan_types::responses::CreatedSpace> {
+        let request = wenlan_types::requests::CreateSpaceRequest::for_project(project);
+        self.post_json("/api/spaces", &request).await
     }
 
     /// DELETE /api/spaces/{name} — remove the Space. Its pages and memories stay, unfiled.
@@ -1375,11 +1429,32 @@ impl WenlanClient {
             &wenlan_types::requests::DeleteKnowledgeFolderRequest {
                 path: path.to_string(),
                 archive_pages,
+                yes: None,
             },
             None,
             true,
         )
         .await
+    }
+
+    /// Archive a page as the person, who may archive pages they wrote.
+    pub(crate) async fn delete_page_as_person(
+        &self,
+        id: &str,
+    ) -> Result<wenlan_types::responses::PageRemovalResponse> {
+        let path = format!("/api/pages/{}", page_id_in_path(id)?);
+        let request = self
+            .person_request_here(reqwest::Method::DELETE, &path)
+            .await?;
+        let url = format!("{}{path}", self.base_url);
+        ensure_ok(
+            self.send(request, &format!("DELETE {url} failed")).await?,
+            &url,
+        )
+        .await?
+        .json()
+        .await
+        .context("parsing page removal response")
     }
 
     /// A request the person makes from their own terminal, such as
@@ -1718,6 +1793,14 @@ impl WenlanClient {
             }
             offset += count;
         }
+    }
+
+    /// Whether the library has any written page the caller can see.
+    pub async fn has_pages(&self) -> Result<bool> {
+        let inventory: wenlan_types::responses::PageInventoryResponse = self
+            .get_json("/api/pages?limit=1&knowledge_only=true", true)
+            .await?;
+        Ok(!inventory.pages.is_empty())
     }
 
     /// GET /api/pages/{id} — one page with its live-file metadata.

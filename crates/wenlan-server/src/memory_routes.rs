@@ -10,6 +10,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::str::FromStr;
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -199,8 +200,19 @@ async fn record_near_duplicate_flag(
         source_agent.unwrap_or("unknown"),
         detail
     );
+    // A line of the person's own file or of an imported chat stays as it is.
+    let from_source = source_id.starts_with("import_")
+        || db.get_memory_detail(&source_id).await.map_or(true, |near| {
+            let agent = near.and_then(|near| near.source_agent);
+            matches!(agent.as_deref(), Some("folder" | "obsidian" | "logseq"))
+        });
+    let advice = if from_source {
+        "delete this one".to_string()
+    } else {
+        format!("store again with supersedes={source_id}, or delete one")
+    };
     let warning = format!(
-        "near_duplicate: {similarity:.2} similar to {source_id}; stored anyway. If it repeats that memory, store again with supersedes={source_id}, or delete one."
+        "near_duplicate: {similarity:.2} similar to {source_id}; stored anyway. If it repeats that memory, {advice}."
     );
     Some((
         NearDuplicate {
@@ -530,14 +542,8 @@ pub(crate) async fn handle_store_memory_with_marker(
 /// Why a save the person did not ask for is refused (UX-WHO-12). `private` is
 /// whether nobody else reads the Space it goes to.
 fn unasked_save_refusal(req: &StoreMemoryRequest, private: bool) -> Option<&'static str> {
-    use wenlan_types::conversations::ConversationSpeaker;
-    let settled =
-        req.memory_type.as_deref() == Some("decision")
-            && req.said.iter().flatten().any(|line| {
-                line.speaker == ConversationSpeaker::You && !line.text.trim().is_empty()
-            });
-    if !settled {
-        Some(wenlan_types::save_refusal::UNASKED_NEEDS_THEIR_WORDS)
+    if req.memory_type.as_deref() != Some("decision") {
+        Some(wenlan_types::save_refusal::UNASKED_NEEDS_A_DECISION)
     } else if !private {
         Some(wenlan_types::save_refusal::UNASKED_IN_SHARED_SPACE)
     } else {
@@ -556,6 +562,16 @@ async fn space_is_private(space: Option<&str>) -> bool {
     })
     .await
     .unwrap_or(false)
+}
+
+/// Held from the duplicate check until the memory is stored, so the same text
+/// sent twice at once (an AI tool that got no answer tries again) is stored
+/// once. The Space decides nothing here: texts that share a lock only wait.
+async fn one_save_of_this_text(text: &str) -> tokio::sync::MutexGuard<'static, ()> {
+    static SAVES: [tokio::sync::Mutex<()>; 64] = [const { tokio::sync::Mutex::const_new(()) }; 64];
+    let mut hasher = std::hash::DefaultHasher::new();
+    text.trim().hash(&mut hasher);
+    SAVES[hasher.finish() as usize % SAVES.len()].lock().await
 }
 
 async fn handle_store_memory_inner(
@@ -581,6 +597,24 @@ async fn handle_store_memory_inner(
     let mut resolved_write_space = db
         .resolve_write_space(&req.space, header_space.as_deref())
         .await?;
+    // A memory that replaces one, saved without naming a Space, goes where that
+    // one is: pages there follow only what their own Space holds. A Space other
+    // people read is only ever used when named.
+    let mut unnamed_space = None;
+    if let Some(old) = req.supersedes.as_deref() {
+        if req.space.is_inherit() && header_space.is_none() {
+            if let Some(old) = db.get_memory_detail(old).await? {
+                if space_is_private(old.space.as_deref()).await {
+                    unnamed_space = Some(resolved_write_space.space_name.clone());
+                    req.space = match old.space {
+                        Some(space) => wenlan_types::WriteSpaceTarget::Named(space),
+                        None => wenlan_types::WriteSpaceTarget::Uncategorized,
+                    };
+                    resolved_write_space = db.resolve_write_space(&req.space, None).await?;
+                }
+            }
+        }
+    }
     let trimmed_content = req.content.trim();
     if trimmed_content.chars().count() < 10 {
         return Err(ServerError::ValidationError(
@@ -588,8 +622,8 @@ async fn handle_store_memory_inner(
         ));
     }
 
-    // A save the person did not ask for (UX-WHO-12): only a decision, with
-    // the line where they settled it, and never where other people read.
+    // A save the person did not ask for (UX-WHO-12): only a decision, and
+    // never where other people read.
     if headers.contains_key(wenlan_types::requests::UNASKED_SAVE_HEADER) {
         let mut private = space_is_private(resolved_write_space.space_name.as_deref()).await;
         if !private && resolved_write_space.source == wenlan_types::WriteSpaceSource::Default {
@@ -628,14 +662,30 @@ async fn handle_store_memory_inner(
     // Dedup check
     #[cfg(test)]
     wait_at_store_lock_test_hook(StoreLockTestStage::Dedup).await;
-    let write_scope = match resolved_write_space.space_name.clone() {
+    let scope_of = |space: Option<String>| match space {
         Some(space) => wenlan_core::read_scope::ReadScope::Space(space),
         None => wenlan_core::read_scope::ReadScope::Uncategorized,
     };
+    let write_scope = scope_of(resolved_write_space.space_name.clone());
+    let _one_save = one_save_of_this_text(&req.content).await;
     let already_saved = db
         .standing_memory_with_content(&req.content, &write_scope)
         .await
         .unwrap_or(None);
+    // The same words saved a moment ago, before they named what they replace,
+    // are where a save without a Space goes: that copy moves along.
+    let mut moved_from = None;
+    let already_saved = match (already_saved, unnamed_space) {
+        (None, Some(space)) if space_is_private(space.as_deref()).await => {
+            let found = db
+                .standing_memory_with_content(&req.content, &scope_of(space.clone()))
+                .await
+                .unwrap_or(None);
+            moved_from = found.is_some().then_some(space);
+            found
+        }
+        (saved, _) => saved,
+    };
     if already_saved.is_some() && req.supersedes.is_none() {
         return Err(ServerError::ValidationError(
             wenlan_types::save_refusal::DUPLICATE.into(),
@@ -849,7 +899,20 @@ async fn handle_store_memory_inner(
     // The same text again, now naming what it replaces: the saved copy takes
     // that one's place instead of being stored twice.
     if let (Some(saved), Some(target)) = (&already_saved, req.supersedes.as_deref()) {
-        if pending_revision || !db.replace_with_saved(saved, target).await? {
+        if moved_from.is_some() && !pending_revision {
+            let to = resolved_write_space.space_name.as_deref();
+            db.update_memory_space_opt(saved, to).await?;
+        }
+        let linked = if pending_revision {
+            Ok(false)
+        } else {
+            db.replace_with_saved(saved, target).await
+        };
+        if !matches!(linked, Ok(true)) {
+            if let Some(space) = moved_from.filter(|_| !pending_revision) {
+                db.update_memory_space_opt(saved, space.as_deref()).await?;
+            }
+            linked?;
             return Err(ServerError::ValidationError(
                 wenlan_types::save_refusal::CANNOT_REPLACE.into(),
             ));
@@ -874,10 +937,15 @@ async fn handle_store_memory_inner(
             .get_memory_space(saved)
             .await
             .map_err(|error| ServerError::Internal(error.to_string()))?;
+        let saved_type = db
+            .get_memory_detail(saved)
+            .await?
+            .and_then(|memory| memory.memory_type)
+            .unwrap_or(memory_type_str);
         return Ok(Json(StoreMemoryResponse {
             source_id: saved.clone(),
             chunks_created: 0,
-            memory_type: "decision".into(),
+            memory_type: saved_type,
             entity_id: None,
             quality: None,
             warnings,
@@ -1300,15 +1368,26 @@ async fn handle_store_memory_inner(
     let _ = classified_tags; // intentionally unused
 
     // A decision seldom shares its words with the one it changes, and only the
-    // tool that was in the conversation knows that it does. Best effort: the
-    // memory is already stored.
-    let earlier_decisions = if memory_type_str == "decision"
+    // tool that was in the conversation knows that it does. A chat often saves
+    // the change as a plain fact, so one that is much like it is shown too. Best
+    // effort: the memory is already stored.
+    let flagged = near_duplicate_response
+        .as_ref()
+        .map(|(near, _)| near.source_id.as_str());
+    let earlier_decisions = if (memory_type_str == "decision"
+        || memory_type_str == "fact" && flagged.is_some())
         && supersedes_for_activity.is_none()
         && trust_level == "full"
         && !caller_is_person(&headers)
     {
         origin_db
-            .earlier_decisions(&source_id, &req.content, &caller_scope, EARLIER_DECISIONS)
+            .earlier_decisions(
+                &source_id,
+                &req.content,
+                &caller_scope,
+                EARLIER_DECISIONS,
+                flagged,
+            )
             .await
             .unwrap_or_else(|error| {
                 tracing::warn!("[memory] earlier decisions not read: {error}");
@@ -2067,6 +2146,7 @@ pub async fn handle_confirm_memory(
         || memory.content != answer.shown_content
         || memory.is_archived
         || memory.supersede_mode == "evicted"
+        || db.memory_is_replaced(&id).await?
     {
         return Err(changed());
     }
@@ -2225,6 +2305,9 @@ async fn confirm_memory_as(
     .map_err(ServerError::from)?;
     if !updated {
         return Err(match boxed {
+            Some(_) if db.memory_is_replaced(&source_id).await? => {
+                ServerError::Conflict(wenlan_types::requests::WAITING_MEMORY_REPLACED.into())
+            }
             Some(_) => ServerError::Conflict(wenlan_types::requests::WAITING_MEMORY_CHANGED.into()),
             None => ServerError::NotFound(format!("memory {}", source_id)),
         });
@@ -2440,12 +2523,20 @@ pub async fn handle_delete_memory(
                 other => ServerError::from(other),
             })?;
         let found = outcome != wenlan_core::db::ForgetOutcome::NotFound;
+        let forgotten_version = if outcome == wenlan_core::db::ForgetOutcome::Forgotten {
+            db.forgotten_version(&source_id)
+                .await
+                .map_err(ServerError::from)?
+        } else {
+            None
+        };
         if preference {
             crate::skill_grow::rules_may_have_changed(&state).await;
         }
         return Ok(Json(ForgetMemoryResponse {
             deleted: found,
             restorable: found,
+            forgotten_version,
         }));
     }
 
@@ -2468,10 +2559,21 @@ pub async fn handle_delete_memory(
     Ok(Json(ForgetMemoryResponse {
         deleted: true,
         restorable: false,
+        forgotten_version: None,
     }))
 }
 
+/// `?forgotten_version=N` on `POST /api/memory/restore/{source_id}`.
+#[derive(Debug, Default, Deserialize)]
+pub struct RestoreMemoryQuery {
+    #[serde(default)]
+    pub forgotten_version: Option<i64>,
+}
+
 /// POST /api/memory/restore/{source_id}
+///
+/// `?forgotten_version=N` takes back only that forgetting: 409 when the
+/// memory was forgotten again since.
 ///
 /// Brings back a memory a delete forgot. A memory destroyed with
 /// `?permanent=true` is gone and answers `restored: false`.
@@ -2479,6 +2581,7 @@ pub async fn handle_restore_memory(
     State(state): State<Arc<RwLock<ServerState>>>,
     headers: HeaderMap,
     Path(source_id): Path<String>,
+    axum::extract::Query(query): axum::extract::Query<RestoreMemoryQuery>,
 ) -> Result<Json<RestoreMemoryResponse>, ServerError> {
     refuse_memory_outside_space(&state, &headers, &source_id).await?;
     let (db, agent) = {
@@ -2492,9 +2595,12 @@ pub async fn handle_restore_memory(
         (db, agent)
     };
     let restored = db
-        .restore_forgotten_memory(&source_id, &agent)
+        .undo_forgetting(&source_id, &agent, query.forgotten_version)
         .await
-        .map_err(|e| ServerError::Internal(e.to_string()))?;
+        .map_err(|e| match e {
+            wenlan_core::error::WenlanError::Conflict(message) => ServerError::Conflict(message),
+            other => ServerError::Internal(other.to_string()),
+        })?;
     if restored && crate::skill_grow::is_person_preference(&db, &source_id).await {
         crate::skill_grow::rules_may_have_changed(&state).await;
     }
@@ -4609,6 +4715,33 @@ mod novelty_store_tests {
         assert!(duplicate(store(with_email, "one", Some("  ")).await));
     }
 
+    /// An AI tool that got no answer sends the same memory again while the
+    /// first save still runs.
+    #[tokio::test]
+    async fn the_same_memory_sent_twice_at_once_is_stored_once() {
+        let (state, _db, _tmp) = state_with_seed("User prefers dark mode for all IDEs").await;
+        let text = "The bakery closes on Mondays from next month";
+        let store = || {
+            handle_store_memory(
+                State(state.clone()),
+                HeaderMap::new(),
+                crate::space_header::SpaceHeader(None),
+                Json(store_request(text, None)),
+            )
+        };
+        let (a, b, c) = tokio::join!(store(), store(), store());
+        let (saved, refused): (Vec<_>, Vec<_>) =
+            [a, b, c].into_iter().partition(|result| result.is_ok());
+        assert_eq!(saved.len(), 1);
+        for result in refused {
+            assert!(
+                matches!(&result, Err(ServerError::ValidationError(m)) if m == wenlan_types::save_refusal::DUPLICATE),
+                "got {:?}",
+                result.err()
+            );
+        }
+    }
+
     #[tokio::test]
     async fn correcting_a_memory_that_does_not_exist_is_refused() {
         let (state, db, _tmp) = state_with_seed("User prefers dark mode for all IDEs").await;
@@ -4819,6 +4952,94 @@ mod novelty_store_tests {
         );
         // A fact is not the person's alone to confirm.
         assert!(confirm(as_agent("codex"), "mem_existing").await.is_ok());
+    }
+
+    /// A chat often saves a change as a plain fact: the like one saved before
+    /// is shown with it, and the same words naming it take its place.
+    #[tokio::test]
+    async fn ux_who_15_a_changed_fact_is_shown_the_one_it_is_like() {
+        let old = "The lamp shop runs its job queue on Redis";
+        let (state, db, _tmp) = state_with_seed(old).await;
+        db.upsert_documents(vec![wenlan_core::sources::RawDocument {
+            content: old.into(),
+            source_id: "mem_existing".into(),
+            source: "memory".into(),
+            memory_type: Some("fact".into()),
+            last_modified: chrono::Utc::now().timestamp(),
+            ..Default::default()
+        }])
+        .await
+        .unwrap();
+        let save = |content: &str, supersedes: Option<&str>| {
+            let request = StoreMemoryRequest {
+                memory_type: Some("fact".into()),
+                supersedes: supersedes.map(Into::into),
+                ..store_request(content, None)
+            };
+            let state = state.clone();
+            async move {
+                handle_store_memory(
+                    State(state),
+                    HeaderMap::new(),
+                    crate::space_header::SpaceHeader(None),
+                    Json(request),
+                )
+                .await
+                .unwrap()
+                .0
+            }
+        };
+        let words = "The lamp shop runs its job queue on Postgres";
+        let new = save(words, None).await;
+        let shown: Vec<_> = new.earlier_decisions.iter().map(|d| &d.source_id).collect();
+        assert_eq!(shown, ["mem_existing"]);
+        assert_eq!(new.earlier_decisions[0].content, old);
+
+        let again = save(words, Some("mem_existing")).await;
+        assert_eq!(again.source_id, new.source_id, "nothing is stored twice");
+        let saved = db.get_memory_detail(&new.source_id).await.unwrap().unwrap();
+        assert_eq!(saved.supersedes.as_deref(), Some("mem_existing"));
+
+        // A line of their own file is never offered.
+        for (id, agent, line) in [
+            (
+                "mem_file",
+                Some("folder"),
+                "Deliveries leave the warehouse at noon",
+            ),
+            ("import_chat", None, "The choir rehearses in the old chapel"),
+        ] {
+            db.upsert_documents(vec![wenlan_core::sources::RawDocument {
+                content: line.into(),
+                source_id: id.into(),
+                source: "memory".into(),
+                source_agent: agent.map(Into::into),
+                memory_type: Some("fact".into()),
+                last_modified: chrono::Utc::now().timestamp(),
+                ..Default::default()
+            }])
+            .await
+            .unwrap();
+            let global = wenlan_core::read_scope::ReadScope::Global;
+            let shown = db
+                .earlier_decisions(&new.source_id, line, &global, 3, Some(id))
+                .await
+                .unwrap();
+            assert!(shown.is_empty(), "{id}");
+            let near = Some((id.to_string(), 0.9));
+            let (_, warning) =
+                record_near_duplicate_flag(&db, false, line, None, ("mem_new", None), near)
+                    .await
+                    .unwrap();
+            assert!(!warning.contains("supersedes"), "{warning}");
+        }
+        // A fact that is like no other one brings nothing along.
+        let global = wenlan_core::read_scope::ReadScope::Global;
+        let shown = db
+            .earlier_decisions(&new.source_id, words, &global, 3, None)
+            .await
+            .unwrap();
+        assert!(shown.is_empty());
     }
 
     #[tokio::test]
@@ -5299,8 +5520,7 @@ mod gated_store_tests {
         assert_eq!(card.source_agent.as_deref(), Some("cursor"));
     }
 
-    /// A decision saved without being asked carries the person's own line and
-    /// stays private, and forgetting it brings the earlier decision back.
+    /// Only a decision is saved without being asked. It stays private, and forgetting it brings the earlier decision back.
     #[tokio::test]
     async fn ux_who_12_an_unasked_save_is_a_settled_decision_and_can_be_taken_back() {
         let (state, _tmp) = build_state_with_db().await;
@@ -5324,20 +5544,17 @@ mod gated_store_tests {
                 (status, String::from_utf8(bytes.to_vec()).unwrap())
             }
         };
-        let body = |kind: &str, speaker: &str| {
+        let body = |kind: &str| {
             serde_json::json!({
                 "content": "The banner says One brain for you and your team",
                 "memory_type": kind,
                 "supersedes": "mem_a1b2c3",
-                "said": [{"speaker": speaker, "text": "yes, with the team in it"}],
             })
         };
-        for (kind, speaker) in [("fact", "you"), ("decision", "ai")] {
-            let (status, text) = send(body(kind, speaker)).await;
-            assert!(status.is_client_error(), "{kind}/{speaker}: {text}");
-            assert!(text.contains("Only a decision the user settled"), "{text}");
-        }
-        let (status, text) = send(body("decision", "you")).await;
+        let (status, text) = send(body("fact")).await;
+        assert!(status.is_client_error(), "{text}");
+        assert!(text.contains("Only a decision the user settled"), "{text}");
+        let (status, text) = send(body("decision")).await;
         assert_eq!(status, StatusCode::OK, "{text}");
         let saved: wenlan_types::responses::StoreMemoryResponse =
             serde_json::from_str(&text).unwrap();
@@ -5360,8 +5577,7 @@ mod gated_store_tests {
         let found = search_source_ids(app.clone(), "what does the banner say").await;
         assert_eq!(found, ["mem_a1b2c3"]);
 
-        let settled: super::StoreMemoryRequest =
-            serde_json::from_value(body("decision", "you")).unwrap();
+        let settled: super::StoreMemoryRequest = serde_json::from_value(body("decision")).unwrap();
         assert_eq!(super::unasked_save_refusal(&settled, true), None);
         assert_eq!(
             super::unasked_save_refusal(&settled, false),
@@ -5465,7 +5681,6 @@ mod gated_store_tests {
             let mut body = serde_json::json!({
                 "content": content,
                 "memory_type": "decision",
-                "said": [{"speaker": "you", "text": "yes, that one"}],
             });
             body.as_object_mut()
                 .unwrap()
@@ -5496,6 +5711,70 @@ mod gated_store_tests {
             serde_json::from_slice(&bytes).unwrap();
         let memory = db.get_memory_detail(&saved.source_id).await.unwrap();
         assert_ne!(memory.unwrap().space.as_deref(), Some("team"));
+    }
+
+    /// A decision that replaces one is saved beside it when nobody named a
+    /// Space, so the pages there follow it; named, it goes where they said.
+    #[tokio::test]
+    async fn ux_hand_17_a_replacement_lands_in_the_space_of_the_old_one() {
+        let (state, _tmp) = build_state_with_db().await;
+        let db = state.read().await.db.clone().unwrap();
+        for name in ["work", "home"] {
+            db.create_space(name, None, false).await.unwrap();
+        }
+        let app = crate::router::build_router(state);
+        let save = |content: &str, more: serde_json::Value| {
+            let mut body = serde_json::json!({"content": content, "memory_type": "decision"});
+            body.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            let request = Request::builder()
+                .method("POST")
+                .uri("/api/memory/store")
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap();
+            let (app, db) = (app.clone(), db.clone());
+            async move {
+                let resp = app.oneshot(request).await.unwrap();
+                assert_eq!(resp.status(), StatusCode::OK);
+                let bytes = axum::body::to_bytes(resp.into_body(), 1_048_576).await;
+                let saved: wenlan_types::responses::StoreMemoryResponse =
+                    serde_json::from_slice(&bytes.unwrap()).unwrap();
+                let memory = db.get_memory_detail(&saved.source_id).await.unwrap();
+                (saved.source_id, memory.unwrap().space)
+            }
+        };
+        let (old, _) = save(
+            "Orders are backed up to Oslo",
+            serde_json::json!({"space": "work"}),
+        )
+        .await;
+        let (new, space) = save(
+            "Orders are backed up to Bergen from now on",
+            serde_json::json!({"supersedes": old}),
+        )
+        .await;
+        assert_eq!(space.as_deref(), Some("work"));
+        let (_, space) = save(
+            "Orders are backed up to Tromso, says the family",
+            serde_json::json!({"supersedes": new, "space": "home"}),
+        )
+        .await;
+        assert_eq!(space.as_deref(), Some("home"));
+
+        // Saved first without naming what it replaces, that copy moves along.
+        let (old, _) = save(
+            "Invoices are printed on Mondays",
+            serde_json::json!({"space": "work"}),
+        )
+        .await;
+        let words = "From now on nobody prints a bill at all";
+        let (first, space) = save(words, serde_json::json!({})).await;
+        assert_eq!(space, None);
+        let (again, space) = save(words, serde_json::json!({"supersedes": old})).await;
+        assert_eq!(again, first, "nothing is stored twice");
+        assert_eq!(space.as_deref(), Some("work"));
     }
 
     /// A write that names its tool only by its AI session gets the trust the

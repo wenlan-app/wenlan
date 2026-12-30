@@ -10,6 +10,7 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::client::{AgentIdentity, WenlanClient};
+use crate::plan_answer::AI_TOOL_MARKER;
 use crate::tools::{ToolProfile, TransportMode, WenlanMcpServer};
 use crate::updated::{
     UpdatedCard, UpdatedKind, UpdatedToolState, MCP_APP_EXTENSION_KEY, MCP_APP_MIME_TYPE,
@@ -154,6 +155,14 @@ pub(crate) fn server(uri: String) -> WenlanMcpServer {
         "agent".into(),
         None,
     )
+}
+
+/// The app keeps a place for the card whatever the call did, so a call that
+/// changed nothing says so there.
+fn assert_nothing_to_show(reply: &Value) {
+    let card = &reply["result"]["_meta"]["wenlan/updated"];
+    assert_eq!(card["headline"], "No change to show", "{reply}");
+    assert_eq!(card["items"], json!([]), "{reply}");
 }
 
 fn setup_status_body() -> Value {
@@ -322,7 +331,7 @@ async fn ux_chat_13_serves_updated_card_resource_with_no_network() {
 }
 
 #[tokio::test]
-async fn ux_chat_14_six_tools_carry_card_link_in_meta() {
+async fn ux_chat_14_changing_tools_carry_card_link_in_meta() {
     let _env = crate::lock_state::ENV_LOCK.lock().await;
     let (mut client, _, task) = McpTestClient::connect(
         server("http://127.0.0.1:1".into()),
@@ -692,7 +701,7 @@ async fn ux_chat_15_successful_save_returns_the_card_and_keeps_the_tools_own_out
         .await;
     assert_eq!(err_res["result"]["isError"], true);
     assert!(err_res["result"].get("structuredContent").is_none());
-    assert!(err_res["result"].get("_meta").is_none());
+    assert_nothing_to_show(&err_res);
     let err_blocks = err_res["result"]["content"].as_array().unwrap();
     assert_eq!(err_blocks.len(), 1);
     assert!(!err_blocks[0]["text"].as_str().unwrap().contains("Wenlan ·"));
@@ -862,7 +871,7 @@ async fn ux_chat_15_a_change_that_waits_or_changed_nothing_is_not_called_updated
         serde_json::from_value(captured["result"]["_meta"]["wenlan/updated"].clone()).unwrap();
     assert!(card.items[0].waiting);
 
-    // A page that already existed and was left alone gets no card at all.
+    // A page that already existed and was left alone is not called a change.
     let page = client
         .call_tool(
             "write_page",
@@ -871,8 +880,60 @@ async fn ux_chat_15_a_change_that_waits_or_changed_nothing_is_not_called_updated
         .await;
     assert_eq!(page["result"]["isError"], false);
     assert!(page["result"].get("structuredContent").is_none());
-    assert!(page["result"].get("_meta").is_none());
+    assert_nothing_to_show(&page);
     assert_eq!(page["result"]["content"].as_array().unwrap().len(), 1);
+
+    task.abort();
+}
+
+/// A write that found the page and changed nothing is not told as a change, and
+/// the update after it still is (UX-CHAT-7).
+#[tokio::test]
+async fn ux_chat_7_a_page_left_alone_is_not_told_as_updated() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let mock = MockServer::start().await;
+    for (outcome, attached_to) in [
+        ("resolved_existing", None),
+        ("attached_existing", Some("p")),
+    ] {
+        Mock::given(method("POST"))
+            .and(path("/api/pages"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": "page_old",
+                "write_outcome": outcome,
+                "attached_to": attached_to,
+                "warnings": [],
+                "basis": [],
+                "code_basis": [],
+                "link_targets": []
+            })))
+            .up_to_n_times(1)
+            .mount(&mock)
+            .await;
+    }
+    let (mut client, _, task) = McpTestClient::connect(
+        server(mock.uri()),
+        json!({"name": "claude-code", "version": "1.0"}),
+    )
+    .await;
+    let page = json!({
+        "title": "Shop",
+        "content": "Gift cards never expire.",
+        "session": "claude-code:abc-123"
+    });
+    for _ in 0..2 {
+        client.call_tool("write_page", page.clone()).await;
+    }
+    let asked: Vec<serde_json::Value> = mock
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|request| request.url.path().ends_with("/saved-in"))
+        .map(|request| serde_json::from_slice(&request.body).unwrap())
+        .collect();
+    let told: Vec<_> = asked.iter().map(|body| body["change"].as_str()).collect();
+    assert_eq!(told, [None, Some("updated")]);
 
     task.abort();
 }
@@ -1004,7 +1065,7 @@ async fn ux_chat_15_a_rule_kept_from_ai_tools_or_a_pending_change_is_never_claim
         .await;
     assert_eq!(attached["result"]["isError"], false);
     assert!(attached["result"].get("structuredContent").is_none());
-    assert!(attached["result"].get("_meta").is_none());
+    assert_nothing_to_show(&attached);
 
     // A proposal for a sentence the person wrote waits, even with nothing else moved.
     let proposed = client
@@ -1039,7 +1100,7 @@ async fn ux_chat_15_a_rule_kept_from_ai_tools_or_a_pending_change_is_never_claim
                 }),
             )
             .await;
-        assert!(same["result"]["_meta"].is_null(), "{page_id}: {same}");
+        assert_nothing_to_show(&same);
         assert!(!last_text(&same).contains("Wenlan · "), "{page_id}: {same}");
     }
 
@@ -1191,5 +1252,1052 @@ async fn ux_chat_22_only_the_key_on_a_card_opens_that_cards_page() {
     let clicked = client.call_tool("card_click", json!({"key": key})).await;
     assert_ne!(clicked["result"]["isError"], true, "{clicked}");
     assert_eq!(*opened.lock().unwrap(), [url]);
+    task.abort();
+}
+
+fn page_body(version: i64, changed: Value) -> Value {
+    let mut page = json!({
+        "id": "page_1", "title": "Budget", "summary": null, "entity_id": null,
+        "space": "Clinic", "content": "We launch on March 3.\n\nAnna writes it.",
+        "source_memory_ids": [], "version": version, "status": "active",
+        "created_at": "2026-12-01T00:00:00Z", "last_compiled": "2026-12-01T00:00:00Z",
+        "last_modified": "2026-12-01T00:00:00Z", "sources_updated_count": 0,
+        "stale_reason": null, "user_edited": false,
+    });
+    for (key, value) in changed.as_object().unwrap() {
+        page[key] = value.clone();
+    }
+    json!({ "page": page })
+}
+
+/// The page as it stands before the call, then after it.
+async fn page_before_and_after(mock: &MockServer, before: Value, after: Value) {
+    Mock::given(method("GET"))
+        .and(path("/api/pages/page_1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(before))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(mock)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/pages/page_1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(after))
+        .mount(mock)
+        .await;
+}
+
+async fn claude_code(mock: &MockServer) -> (McpTestClient, tokio::task::JoinHandle<()>) {
+    let (client, _, task) = McpTestClient::connect(
+        server(mock.uri()),
+        json!({"name": "claude-code", "version": "1.0"}),
+    )
+    .await;
+    (client, task)
+}
+
+fn card_of(reply: &Value) -> UpdatedCard {
+    serde_json::from_value(reply["result"]["_meta"]["wenlan/updated"].clone())
+        .unwrap_or_else(|error| panic!("{error}: {reply}"))
+}
+
+fn undo_key(reply: &Value) -> String {
+    let key = reply["result"]["_meta"]["wenlan/card-undo"]["key"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no undo: {reply}"))
+        .to_owned();
+    // What the model reads never has the key.
+    assert!(!reply["result"]["content"].to_string().contains(&key));
+    key
+}
+
+fn said(reply: &Value) -> &str {
+    reply["result"]["content"][0]["text"].as_str().unwrap()
+}
+
+#[tokio::test]
+async fn ux_chat_29_an_updated_page_shows_its_old_and_new_sentences_and_undoes_that_version() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let mock = MockServer::start().await;
+    page_before_and_after(
+        &mock,
+        page_body(4, json!({})),
+        page_body(
+            5,
+            json!({"content": "We launch on April 14.\n\nAnna writes it."}),
+        ),
+    )
+    .await;
+    Mock::given(method("PUT"))
+        .and(path("/api/pages/page_1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "ok": true, "write_outcome": "wrote", "version": 5,
+            "sentence_proposals": ["sp_1"],
+            "edits_not_applied": [
+                {"sentence_hash": "a", "before": "Mine.", "after": "Ours.", "proposal_id": "sp_1"},
+                {"sentence_hash": "b", "before": "Hi.", "after": "Hello."}
+            ]
+        })))
+        .mount(&mock)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/pages/page_1/restore-version"))
+        .and(wiremock::matchers::body_json(
+            json!({"version": 4, "expected_version": 5}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"restored_from": 4, "write": {"ok": true, "write_outcome": "wrote"}}),
+        ))
+        .expect(1)
+        .mount(&mock)
+        .await;
+    let (mut client, task) = claude_code(&mock).await;
+    let saved = client
+        .call_tool(
+            "write_page",
+            json!({"page_id": "page_1", "content": "We launch on April 14.", "expected_version": 4}),
+        )
+        .await;
+    let item = card_of(&saved).items.remove(0);
+    assert_eq!(item.said.as_deref(), Some("Page updated"));
+    let text = item.text.unwrap();
+    assert_eq!(text.count, 1);
+    assert_eq!(text.shown[0].old.as_deref(), Some("We launch on March 3."));
+    assert_eq!(text.shown[0].new.as_deref(), Some("We launch on April 14."));
+    // Half done is told as half done.
+    assert_eq!(
+        item.left_out.as_deref(),
+        Some("1 change waits for your OK, 1 change to your own words not made")
+    );
+
+    // Another chat has other keys, and a guess undoes nothing.
+    let key = undo_key(&saved);
+    let (mut other, other_task) = claude_code(&mock).await;
+    for (chat, guess) in [(&mut other, key.as_str()), (&mut client, "page_1")] {
+        let refused = chat.call_tool("card_undo", json!({"key": guess})).await;
+        assert_eq!(refused["result"]["isError"], true, "{refused}");
+    }
+    let undone = client.call_tool("card_undo", json!({"key": key})).await;
+    assert_eq!(said(&undone), "Undone.", "{undone}");
+    let again = client.call_tool("card_undo", json!({"key": key})).await;
+    assert_eq!(again["result"]["isError"], true, "{again}");
+    task.abort();
+    other_task.abort();
+}
+
+#[tokio::test]
+async fn ux_chat_29_an_undo_after_a_later_change_touches_nothing_and_says_so() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let mock = MockServer::start().await;
+    page_before_and_after(
+        &mock,
+        page_body(4, json!({})),
+        page_body(5, json!({"title": "Budget 2027"})),
+    )
+    .await;
+    Mock::given(method("POST"))
+        .and(path("/api/pages/page_1/rename"))
+        .and(wiremock::matchers::body_json(
+            json!({"title": "Budget 2027", "expected_version": 4}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"id": "page_1", "title": "Budget 2027", "version": 5, "links_pending_review": 2}),
+        ))
+        .mount(&mock)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/pages/page_1/rename"))
+        .and(wiremock::matchers::body_json(
+            json!({"title": "Budget", "expected_version": 5}),
+        ))
+        .respond_with(ResponseTemplate::new(409).set_body_json(json!({"error": "moved on"})))
+        .expect(1)
+        .mount(&mock)
+        .await;
+    let (mut client, task) = claude_code(&mock).await;
+    let renamed = client
+        .call_tool(
+            "rename_page",
+            json!({"page_id": "page_1", "title": "Budget 2027", "expected_version": 4}),
+        )
+        .await;
+    let card = card_of(&renamed);
+    assert_eq!(card.items[0].title, "Budget 2027");
+    assert_eq!(card.items[0].said.as_deref(), Some("Renamed from Budget"));
+    assert_eq!(
+        card.items[0].left_out.as_deref(),
+        Some("2 pages that link here wait for your OK")
+    );
+    let key = undo_key(&renamed);
+    let refused = client.call_tool("card_undo", json!({"key": key})).await;
+    assert_eq!(refused["result"]["isError"], true);
+    assert_eq!(
+        said(&refused),
+        "“Budget 2027” changed again since, so it stayed."
+    );
+    task.abort();
+}
+
+#[tokio::test]
+async fn ux_chat_29_archive_and_forget_are_told_and_undone() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let mock = MockServer::start().await;
+    page_before_and_after(&mock, page_body(4, json!({})), page_body(4, json!({}))).await;
+    Mock::given(method("DELETE"))
+        .and(path("/api/pages/page_1"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"status": "archived", "restorable": true, "version": 5})),
+        )
+        .mount(&mock)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/pages/page_1/restore"))
+        .and(wiremock::matchers::body_json(
+            json!({"expected_version": 5}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "page_1", "title": "Budget", "version": 6, "status": "active",
+            "projection_status": "synced"
+        })))
+        .expect(1)
+        .mount(&mock)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path("/api/memory/delete/mem_1"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(
+                json!({"deleted": true, "restorable": true, "forgotten_version": 3}),
+            ),
+        )
+        .up_to_n_times(1)
+        .mount(&mock)
+        .await;
+    // Forgotten before this call: nothing of this call's to undo.
+    Mock::given(method("DELETE"))
+        .and(path("/api/memory/delete/mem_1"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"deleted": true, "restorable": true})),
+        )
+        .mount(&mock)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/memory/restore/mem_1"))
+        .and(wiremock::matchers::query_param("forgotten_version", "3"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"restored": true})))
+        .expect(1)
+        .mount(&mock)
+        .await;
+    let (mut client, task) = claude_code(&mock).await;
+
+    let archived = client
+        .call_tool("delete_page", json!({"page_id": "page_1"}))
+        .await;
+    let card = card_of(&archived);
+    assert_eq!(card.items[0].said.as_deref(), Some("Page archived"));
+    assert_eq!(card.items[0].open_url, None, "an archived page is no link");
+    let undone = client
+        .call_tool("card_undo", json!({"key": undo_key(&archived)}))
+        .await;
+    assert_eq!(said(&undone), "Undone.", "{undone}");
+
+    let forgotten = client
+        .call_tool("forget", json!({"memory_id": "mem_1"}))
+        .await;
+    let card = card_of(&forgotten);
+    assert_eq!(card.items[0].said.as_deref(), Some("Memory forgotten"));
+    let undone = client
+        .call_tool("card_undo", json!({"key": undo_key(&forgotten)}))
+        .await;
+    assert_eq!(said(&undone), "Undone.", "{undone}");
+
+    let again = client
+        .call_tool("forget", json!({"memory_id": "mem_1"}))
+        .await;
+    assert!(again["result"]["_meta"].get("wenlan/card-undo").is_none());
+    task.abort();
+}
+
+#[tokio::test]
+async fn ux_chat_31_a_refused_archive_says_the_true_reason() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    for (page, why) in [
+        (json!({"user_edited": true}), "You edited it"),
+        (
+            json!({"review_required": true, "user_edited": true}),
+            "It is locked",
+        ),
+        (json!({"creation_kind": "original"}), "You brought it in"),
+        (json!({"creation_kind": "authored"}), "Only you can"),
+    ] {
+        let mock = MockServer::start().await;
+        page_before_and_after(&mock, page_body(4, page.clone()), page_body(4, page)).await;
+        Mock::given(method("DELETE"))
+            .and(path("/api/pages/page_1"))
+            .respond_with(ResponseTemplate::new(403).set_body_json(
+                json!({"code": "page_is_the_persons", "error": "page_is_the_persons: no"}),
+            ))
+            .mount(&mock)
+            .await;
+        let (mut client, task) = claude_code(&mock).await;
+        let refused = client
+            .call_tool("delete_page", json!({"page_id": "page_1"}))
+            .await;
+        assert_eq!(refused["result"]["isError"], true);
+        let card = card_of(&refused);
+        assert_eq!(card.items[0].said.as_deref(), Some("Not archived"));
+        assert_eq!(card.items[0].not_done.as_deref(), Some(why));
+        assert!(refused["result"]["_meta"].get("wenlan/card-undo").is_none());
+        task.abort();
+    }
+}
+
+/// Two chats at once in the Claude app, each with its own server.
+#[tokio::test]
+async fn ux_chat_30_one_card_tells_all_of_a_message_and_no_other_chat() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let mock = MockServer::start().await;
+    // The page as each of the two writes and the archive left it.
+    for (times, version, content) in [
+        (1, 4, "We launch on March 3."),
+        (1, 5, "We launch on April 14."),
+        (9, 5, "We launch on April 14."),
+    ] {
+        Mock::given(method("GET"))
+            .and(path("/api/pages/page_1"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(page_body(version, json!({"content": content}))),
+            )
+            .up_to_n_times(times)
+            .mount(&mock)
+            .await;
+    }
+    Mock::given(method("PUT"))
+        .and(path("/api/pages/page_1"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"ok": true, "write_outcome": "wrote", "version": 5})),
+        )
+        .mount(&mock)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path("/api/pages/page_1"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"status": "archived", "restorable": true, "version": 6})),
+        )
+        .mount(&mock)
+        .await;
+    // Undo starts with the last change; the first then starts from what that left.
+    Mock::given(method("POST"))
+        .and(path("/api/pages/page_1/restore"))
+        .and(wiremock::matchers::body_json(
+            json!({"expected_version": 6}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "page_1", "title": "Budget", "version": 7, "status": "active",
+            "projection_status": "synced"
+        })))
+        .expect(1)
+        .mount(&mock)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/pages/page_1/restore-version"))
+        .and(wiremock::matchers::body_json(
+            json!({"version": 4, "expected_version": 7}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "restored_from": 4,
+            "write": {"ok": true, "write_outcome": "wrote", "version": 8}
+        })))
+        .expect(1)
+        .mount(&mock)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path("/api/memory/delete/mem_1"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(
+                json!({"deleted": true, "restorable": true, "forgotten_version": 3}),
+            ),
+        )
+        .mount(&mock)
+        .await;
+
+    let chat = || async {
+        McpTestClient::connect(
+            server(mock.uri()).with_entrypoint(Some("claude-desktop")),
+            json!({"name": "claude-code", "version": "1.0"}),
+        )
+        .await
+    };
+    let (mut client, hello, task) = chat().await;
+    let (mut other, _, other_task) = chat().await;
+    let instructions = hello["result"]["instructions"].as_str().unwrap();
+    assert!(instructions.contains("call show_changes once"));
+
+    let list = client.request("tools/list", json!({})).await;
+    let tools = list["result"]["tools"].as_array().unwrap();
+    let with_a_card: Vec<_> = tools
+        .iter()
+        .filter(|tool| tool["_meta"]["ui"]["resourceUri"].is_string())
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(with_a_card, ["show_changes"]);
+
+    let write =
+        json!({"page_id": "page_1", "content": "We launch on April 14.", "expected_version": 4});
+    let wrote = client.call_tool("write_page", write).await;
+    let archived = client
+        .call_tool("delete_page", json!({"page_id": "page_1"}))
+        .await;
+    for reply in [&wrote, &archived] {
+        assert!(reply["result"].get("_meta").is_none(), "{reply}");
+        assert!(reply["result"]["content"]
+            .to_string()
+            .contains("call show_changes once"));
+    }
+    other
+        .call_tool("forget", json!({"memory_id": "mem_1"}))
+        .await;
+
+    let shown = client.call_tool("show_changes", json!({})).await;
+    let card = card_of(&shown);
+    assert_eq!(card.headline.as_deref(), Some("2 changes"));
+    let said_of: Vec<_> = card
+        .items
+        .iter()
+        .map(|item| item.said.as_deref().unwrap())
+        .collect();
+    assert_eq!(said_of, ["Page updated", "Page archived"]);
+    let key = undo_key(&shown);
+    let undone = client.call_tool("card_undo", json!({"key": key})).await;
+    assert_eq!(said(&undone), "Undone.", "{undone}");
+
+    // The next message starts empty; the other chat still has its own.
+    let nothing = client.call_tool("show_changes", json!({})).await;
+    assert_nothing_to_show(&nothing);
+    let theirs = card_of(&other.call_tool("show_changes", json!({})).await);
+    assert_eq!(theirs.items.len(), 1);
+    assert_eq!(theirs.items[0].said.as_deref(), Some("Memory forgotten"));
+    task.abort();
+    other_task.abort();
+}
+
+/// What no card showed yet is one line, with an Undo of its own, and is told
+/// only once the card is made.
+#[tokio::test]
+async fn ux_ask_9_changes_from_outside_the_chat_are_one_line_on_the_next_card() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let mock = MockServer::start().await;
+    page_before_and_after(
+        &mock,
+        page_body(4, json!({})),
+        page_body(5, json!({"content": "We launch on April 14."})),
+    )
+    .await;
+    Mock::given(method("PUT"))
+        .and(path("/api/pages/page_1"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"ok": true, "write_outcome": "wrote", "version": 5})),
+        )
+        .mount(&mock)
+        .await;
+    let own = wenlan_types::undo::undo_code("page", "page_1", 5);
+    // No clear answer to the second: the line still shows, rather than never.
+    for (told, status) in [
+        (json!({"codes": [own]}), 200),
+        (
+            json!({"until": 90, "codes": ["aaaaaa", "bbbbbb", "cccccc"]}),
+            500,
+        ),
+    ] {
+        Mock::given(method("POST"))
+            .and(path("/api/changes/told"))
+            .and(wiremock::matchers::header(
+                AI_TOOL_MARKER.0,
+                AI_TOOL_MARKER.1,
+            ))
+            .and(wiremock::matchers::body_json(told))
+            .respond_with(ResponseTemplate::new(status).set_body_json(json!({"until": 90})))
+            .expect(1)
+            .mount(&mock)
+            .await;
+    }
+    Mock::given(method("GET"))
+        .and(path("/api/changes/untold"))
+        .and(wiremock::matchers::header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"until": 90, "pages": [
+            {"id": "page_2", "title": "Hiring", "by": "codex", "at": 80, "version": 9, "back_to": 7, "codes": ["aaaaaa"]},
+            {"id": "page_3", "title": "Pricing", "at": 70, "version": 3, "codes": ["bbbbbb"]},
+            {"id": "page_4", "title": "Old plan", "by": "codex", "at": 60, "archived": true, "version": 6, "back_to": 5, "codes": ["cccccc"]}
+        ]})))
+        .mount(&mock)
+        .await;
+    // Pressed on that line: only the page it can take back, and not this chat's.
+    Mock::given(method("POST"))
+        .and(path("/api/pages/page_2/restore-version"))
+        .and(wiremock::matchers::body_json(
+            json!({"version": 7, "expected_version": 9}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "restored_from": 7,
+            "write": {"ok": true, "write_outcome": "wrote", "version": 10}
+        })))
+        .expect(1)
+        .mount(&mock)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/pages/page_4/restore"))
+        .and(wiremock::matchers::body_partial_json(
+            json!({"expected_version": 6}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "page_4", "title": "Old plan", "status": "active", "version": 7, "projection_status": "synced"
+        })))
+        .expect(1)
+        .mount(&mock)
+        .await;
+
+    let (mut client, _, task) = McpTestClient::connect(
+        server(mock.uri()).with_entrypoint(Some("claude-desktop")),
+        json!({"name": "claude-code", "version": "1.0"}),
+    )
+    .await;
+    let write =
+        json!({"page_id": "page_1", "content": "We launch on April 14.", "expected_version": 4});
+    client.call_tool("write_page", write).await;
+    let shown = client.call_tool("show_changes", json!({})).await;
+    let card = card_of(&shown);
+    assert_eq!(card.items.len(), 1, "{shown}");
+    let earlier = card.earlier.unwrap();
+    assert_eq!(earlier.line, "Meanwhile: 2 pages updated, 1 archived");
+    assert_eq!(earlier.items[0].title, "Hiring");
+    let offer = &shown["result"]["_meta"]["wenlan/card-undo-earlier"];
+    assert_eq!(
+        (&offer["count"], &offer["stay"]),
+        (&json!(2), &json!(["Pricing"]))
+    );
+    let undone = client
+        .call_tool("card_undo", json!({"key": offer["key"]}))
+        .await;
+    assert_eq!(said(&undone), "Undone.", "{undone}");
+    task.abort();
+}
+
+/// This chat tried the same page and was refused: what another tool did to it
+/// is still told, and not as this chat's.
+#[tokio::test]
+async fn ux_ask_9_a_refused_write_does_not_hide_what_another_tool_changed() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let mock = MockServer::start().await;
+    page_before_and_after(&mock, page_body(5, json!({})), page_body(5, json!({}))).await;
+    Mock::given(method("PUT"))
+        .and(path("/api/pages/page_1"))
+        .respond_with(ResponseTemplate::new(409).set_body_json(json!({"error": "moved on"})))
+        .mount(&mock)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/changes/untold"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"until": 90, "more": true,
+            "pages": [{"id": "page_1", "title": "Plan", "by": "codex", "at": 80, "version": 5, "back_to": 4, "codes": ["aaaaaa"]}]
+        })))
+        .mount(&mock)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/changes/told"))
+        .and(wiremock::matchers::body_json(
+            json!({"until": 90, "codes": ["aaaaaa"]}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"until": 90})))
+        .expect(1)
+        .mount(&mock)
+        .await;
+    let (mut client, _, task) = McpTestClient::connect(
+        server(mock.uri()).with_entrypoint(Some("claude-desktop")),
+        json!({"name": "claude-code", "version": "1.0"}),
+    )
+    .await;
+    let write =
+        json!({"page_id": "page_1", "content": "We launch on April 14.", "expected_version": 4});
+    client.call_tool("write_page", write).await;
+    let shown = client.call_tool("show_changes", json!({})).await;
+    let card = card_of(&shown);
+    assert!(card.items[0].not_done.is_some(), "{shown}");
+    let earlier = card.earlier.unwrap();
+    assert_eq!(earlier.line, "Meanwhile: 1 page updated, and more");
+    assert_eq!(earlier.items[0].from, "codex");
+    task.abort();
+}
+
+/// An edit by somebody else between Wenlan's reads is neither shown nor undone
+/// as this change, and an answer that never came is not called "nothing changed".
+#[tokio::test]
+async fn ux_chat_29_somebody_elses_edit_is_never_shown_or_undone_as_this_change() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    for (before, wrote, after, text, undo) in [
+        (4, 5, 5, true, true),
+        // Theirs landed after the write: undo still names this write alone,
+        // and Wenlan refuses it because the page has moved on.
+        (4, 5, 6, false, true),
+        // Theirs landed before it: going back to 4 would take theirs too.
+        (4, 6, 6, false, false),
+    ] {
+        let mock = MockServer::start().await;
+        page_before_and_after(
+            &mock,
+            page_body(before, json!({})),
+            page_body(after, json!({"content": "We launch on April 14."})),
+        )
+        .await;
+        Mock::given(method("PUT"))
+            .and(path("/api/pages/page_1"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"ok": true, "write_outcome": "wrote", "version": wrote})),
+            )
+            .mount(&mock)
+            .await;
+        let (mut client, task) = claude_code(&mock).await;
+        let write = json!({"page_id": "page_1", "content": "We launch on April 14."});
+        let saved = client.call_tool("write_page", write).await;
+        assert_eq!(card_of(&saved).items[0].text.is_some(), text, "{saved}");
+        let offered = saved["result"]["_meta"]["wenlan/card-undo"]["key"].is_string();
+        assert_eq!(offered, undo, "{before} {wrote} {after}");
+        task.abort();
+    }
+
+    let mock = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/pages/page_1/rename"))
+        .respond_with(ResponseTemplate::new(500).set_body_json(json!({"error": "disk"})))
+        .mount(&mock)
+        .await;
+    let (mut client, task) = claude_code(&mock).await;
+    let renamed = client
+        .call_tool(
+            "rename_page",
+            json!({"page_id": "page_1", "title": "Plan", "expected_version": 4}),
+        )
+        .await;
+    let card = card_of(&renamed);
+    assert_eq!(card.items[0].said.as_deref(), Some("No clear answer"));
+    task.abort();
+}
+
+/// Text written on the person's own words goes back as their ask, which their
+/// press is; a rule goes back through the route for this AI tool's own changes.
+#[tokio::test]
+async fn ux_chat_29_undo_of_own_words_and_rules_is_asked_the_way_wenlan_takes_it() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let mock = MockServer::start().await;
+    page_before_and_after(
+        &mock,
+        page_body(4, json!({})),
+        page_body(5, json!({"content": "We launch on April 14."})),
+    )
+    .await;
+    Mock::given(method("PUT"))
+        .and(path("/api/pages/page_1"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"ok": true, "write_outcome": "wrote", "version": 5})),
+        )
+        .mount(&mock)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/pages/page_1/restore-version"))
+        .and(wiremock::matchers::body_json(json!({
+            "version": 4, "expected_version": 5,
+            "person_asked": "Undo, pressed on Wenlan's card"
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "restored_from": 4, "write": {"ok": true, "write_outcome": "wrote", "version": 6}
+        })))
+        .expect(1)
+        .mount(&mock)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/rules/personal/propose"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "plan", "expires_at": 1, "applied": true, "undo_code": "he3sjn",
+            "changes": [
+                {"layer": {"kind": "shared"}, "before": "- A.\n", "after": "- B.\n",
+                 "diff": "", "affected_tools": []},
+                {"layer": {"kind": "tool", "tool": "claudecode"}, "before": "- C.\n",
+                 "after": "- D.\n", "diff": "", "affected_tools": []}
+            ],
+            "blocked_tools": [], "unmanaged_tools": [], "base_changed": false
+        })))
+        .mount(&mock)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/rules/personal/ai-tool/undo"))
+        .and(wiremock::matchers::body_json(
+            json!({"kind": "rule_change", "code": "he3sjn"}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"undone": true})))
+        .expect(1)
+        .mount(&mock)
+        .await;
+    let (mut client, task) = claude_code(&mock).await;
+    let write = json!({
+        "page_id": "page_1", "content": "We launch on April 14.", "expected_version": 4,
+        "person_asked": "make it April 14"
+    });
+    let edits = json!({"edits": [{"layer": "shared", "text": "- B.\n"}]});
+    for (tool, call) in [("write_page", write), ("propose_personal_rules", edits)] {
+        let reply = client.call_tool(tool, call).await;
+        let key = undo_key(&reply);
+        // One rule change that reached two places is undone once.
+        let undone = client.call_tool("card_undo", json!({"key": key})).await;
+        assert_eq!(said(&undone), "Undone.", "{undone}");
+    }
+    task.abort();
+}
+
+/// A skill the person already has under another name was not updated: nothing
+/// is told as a change (UX-SKILL-50).
+#[tokio::test]
+async fn ux_chat_29_a_skill_they_already_have_is_not_told_as_updated() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    for (held, told) in [("notes", true), ("meeting-notes", false)] {
+        let mock = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/skills/registry/save"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "status": "saved", "name": held, "delivery": null
+            })))
+            .mount(&mock)
+            .await;
+        let (mut client, task) = claude_code(&mock).await;
+        let saved = client
+            .call_tool(
+                "save_skill",
+                json!({
+                    "name": "notes", "description": "Take notes.",
+                    "body": "Record decisions.", "scope": {"kind": "shared"}
+                }),
+            )
+            .await;
+        let card = &saved["result"]["_meta"]["wenlan/updated"];
+        assert_eq!(card["count"], u64::from(told), "{saved}");
+        task.abort();
+    }
+}
+
+/// Undo of a saved memory forgets it only while it reads as saved and the
+/// person has not confirmed it since, and is not
+/// offered where an older memory took the replaced one's place. A folder that
+/// was already there is no change, so nothing can take it away.
+#[tokio::test]
+async fn ux_chat_29_undo_never_takes_what_was_there_before() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    for (now, confirmed, outcome, forgets) in [
+        ("Launch Friday.", false, "created", 1),
+        ("Launch Sunday.", false, "created", 0),
+        ("Launch Friday.", true, "created", 0),
+        ("Launch Friday.", false, "resolved_existing", 0),
+    ] {
+        let mock = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/memory/store"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "source_id": "mem_1", "chunks_created": 1, "memory_type": "fact",
+                "entity_id": null, "quality": null, "warnings": [], "write_outcome": outcome
+            })))
+            .mount(&mock)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/memory/mem_1/whole"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "memory": {
+                    "source_id": "mem_1", "title": "Launch", "content": now, "summary": null,
+                    "memory_type": "fact", "source_agent": null, "confidence": null,
+                    "confirmed": confirmed, "pinned": false, "supersedes": null, "last_modified": 1,
+                    "chunk_count": 1, "enrichment_status": "enriched",
+                    "supersede_mode": "archive", "access_count": 0
+                },
+                "note": null
+            })))
+            .mount(&mock)
+            .await;
+        Mock::given(method("DELETE"))
+            .and(path("/api/memory/delete/mem_1"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"deleted": true, "restorable": true})),
+            )
+            .expect(forgets)
+            .mount(&mock)
+            .await;
+        let (mut client, task) = claude_code(&mock).await;
+        let saved = client
+            .call_tool("capture", json!({"content": "Launch Friday."}))
+            .await;
+        if outcome == "created" {
+            let key = undo_key(&saved);
+            let undone = client.call_tool("card_undo", json!({"key": key})).await;
+            assert_eq!(said(&undone) == "Undone.", forgets == 1, "{undone}");
+        } else {
+            assert!(saved["result"]["_meta"]["wenlan/card-undo"]["key"].is_null());
+        }
+        task.abort();
+    }
+
+    for existed in [false, true] {
+        let mock = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/knowledge/folders"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"path": "Clients", "existed": existed})),
+            )
+            .mount(&mock)
+            .await;
+        let (mut client, task) = claude_code(&mock).await;
+        let made = client
+            .call_tool(
+                "create_folder",
+                json!({"parent_path": "", "name": "Clients"}),
+            )
+            .await;
+        let undo = &made["result"]["_meta"]["wenlan/card-undo"]["key"];
+        assert_eq!(undo.is_string(), !existed, "{made}");
+        task.abort();
+    }
+}
+
+/// A folder renamed there, back and there again in one message goes all the
+/// way back, though its first and last renames are the same step.
+#[tokio::test]
+async fn ux_chat_30_the_same_change_made_twice_is_undone_twice() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let mock = MockServer::start().await;
+    for (was, now) in [("Crew", "Team"), ("Team", "Crew")] {
+        Mock::given(method("POST"))
+            .and(path("/api/knowledge/folders/rename"))
+            .and(wiremock::matchers::body_json(
+                json!({"path": was, "name": now}),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"path": now})))
+            .expect(3)
+            .mount(&mock)
+            .await;
+    }
+    let (mut client, _, task) = McpTestClient::connect(
+        server(mock.uri()).with_entrypoint(Some("claude-desktop")),
+        json!({"name": "claude-code", "version": "1.0"}),
+    )
+    .await;
+    for (was, now) in [("Team", "Crew"), ("Crew", "Team"), ("Team", "Crew")] {
+        client
+            .call_tool("rename_folder", json!({"path": was, "name": now}))
+            .await;
+    }
+    let shown = client.call_tool("show_changes", json!({})).await;
+    let key = undo_key(&shown);
+    let undone = client.call_tool("card_undo", json!({"key": key})).await;
+    assert_eq!(said(&undone), "Undone.", "{undone}");
+    task.abort();
+}
+
+/// An id is one name: it can't carry the query that only the card's Undo sends.
+#[tokio::test]
+async fn ux_chat_29_a_page_id_never_reaches_the_undo_of_an_added_page() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let mock = MockServer::start().await;
+    let (mut client, task) = claude_code(&mock).await;
+    client
+        .call_tool("delete_page", json!({"page_id": "page_1?added_version=1"}))
+        .await;
+    let elsewhere = "../../pages/page_1?added_version=1";
+    client
+        .call_tool("forget", json!({"memory_id": elsewhere}))
+        .await;
+    let asked = mock.received_requests().await.unwrap();
+    let removals: Vec<_> = asked
+        .iter()
+        .filter(|request| request.method.as_str() == "DELETE")
+        .collect();
+    assert_eq!(removals.len(), 2);
+    for removal in &removals {
+        assert_eq!(removal.url.query(), None, "{}", removal.url);
+    }
+    assert!(removals[1].url.path().starts_with("/api/memory/delete/"));
+    task.abort();
+}
+
+/// Three changes to one page go back in turn, each from where the last left it.
+#[tokio::test]
+async fn ux_chat_29_a_card_undoes_three_changes_to_one_page() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let mock = MockServer::start().await;
+    // The page as it stands, whoever reads it and however often.
+    let now = std::sync::Arc::new(std::sync::atomic::AtomicI64::new(1));
+    let standing = now.clone();
+    Mock::given(method("GET"))
+        .and(path("/api/pages/page_1"))
+        .respond_with(move |_: &wiremock::Request| {
+            let version = standing.load(std::sync::atomic::Ordering::SeqCst);
+            let changed = match version {
+                1 => json!({}),
+                2 => json!({"content": "We launch on April 14."}),
+                _ => json!({"content": "We launch on April 14.", "title": "Plan"}),
+            };
+            ResponseTemplate::new(200).set_body_json(page_body(version, changed))
+        })
+        .mount(&mock)
+        .await;
+    let renamed = |title: &str, version: i64| {
+        ResponseTemplate::new(200)
+            .set_body_json(json!({"id": "page_1", "title": title, "version": version}))
+    };
+    let moved = |space: &str, version: i64| {
+        ResponseTemplate::new(200).set_body_json(json!({
+            "page_id": "page_1", "space": space, "version": version,
+            "projection_status": "synced"
+        }))
+    };
+    let wrote = json!({"ok": true, "write_outcome": "wrote", "version": 2});
+    for (verb, at, body, reply) in [
+        (
+            "PUT",
+            "",
+            None,
+            ResponseTemplate::new(200).set_body_json(wrote),
+        ),
+        (
+            "POST",
+            "/rename",
+            Some(json!({"title": "Plan", "expected_version": 2})),
+            renamed("Plan", 3),
+        ),
+        (
+            "POST",
+            "/space",
+            Some(json!({"space": "Work", "expected_version": 3})),
+            moved("Work", 4),
+        ),
+        (
+            "POST",
+            "/space",
+            Some(json!({"space": "Clinic", "expected_version": 4})),
+            moved("Clinic", 5),
+        ),
+        (
+            "POST",
+            "/rename",
+            Some(json!({"title": "Budget", "expected_version": 5})),
+            renamed("Budget", 6),
+        ),
+        (
+            "POST",
+            "/restore-version",
+            Some(json!({"version": 1, "expected_version": 6})),
+            ResponseTemplate::new(200).set_body_json(json!({
+                "restored_from": 1, "write": {"ok": true, "write_outcome": "wrote", "version": 7}
+            })),
+        ),
+    ] {
+        let mut mounted = Mock::given(method(verb)).and(path(format!("/api/pages/page_1{at}")));
+        if let Some(body) = body {
+            mounted = mounted.and(wiremock::matchers::body_json(body));
+        }
+        let now = now.clone();
+        mounted
+            .respond_with(move |_: &wiremock::Request| {
+                now.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                reply.clone()
+            })
+            .expect(1)
+            .mount(&mock)
+            .await;
+    }
+    let (mut client, _, task) = McpTestClient::connect(
+        server(mock.uri()).with_entrypoint(Some("claude-desktop")),
+        json!({"name": "claude-code", "version": "1.0"}),
+    )
+    .await;
+    for (tool, arguments) in [
+        (
+            "write_page",
+            json!({"page_id": "page_1", "content": "We launch on April 14."}),
+        ),
+        (
+            "rename_page",
+            json!({"page_id": "page_1", "title": "Plan", "expected_version": 2}),
+        ),
+        (
+            "set_page_space",
+            json!({"page_id": "page_1", "space": "Work", "expected_version": 3}),
+        ),
+    ] {
+        let reply = client.call_tool(tool, arguments).await;
+        assert_ne!(reply["result"]["isError"], true, "{reply}");
+    }
+    let shown = client.call_tool("show_changes", json!({})).await;
+    assert_eq!(
+        shown["result"]["_meta"]["wenlan/card-undo"]["count"], 3,
+        "{shown}"
+    );
+    let key = undo_key(&shown);
+    let undone = client.call_tool("card_undo", json!({"key": key})).await;
+    assert_eq!(said(&undone), "Undone.", "{undone}");
+    task.abort();
+}
+
+/// Nothing that did not happen is told as done, even when Wenlan's words about
+/// the page never came.
+#[tokio::test]
+async fn ux_chat_31_what_did_not_happen_is_never_told_as_done() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let mock = MockServer::start().await;
+    let refused = json!({"error": "page_is_the_persons: this page is theirs",
+        "code": "page_is_the_persons"});
+    let half = json!({"error": "“Old” is still there. Pages already archived stay in Archived pages.",
+        "code": "folder_busy"});
+    let same = json!({"restored_from": 2, "write": {"ok": true, "write_outcome": "unchanged"}});
+    for (verb, at, status, body) in [
+        ("DELETE", "/api/pages/page_1", 403, refused),
+        ("POST", "/api/knowledge/folders/delete", 409, half),
+        ("POST", "/api/pages/page_1/restore-version", 200, same),
+        ("POST", "/api/pages", 500, json!({"error": "disk"})),
+    ] {
+        Mock::given(method(verb))
+            .and(path(at))
+            .respond_with(ResponseTemplate::new(status).set_body_json(body))
+            .mount(&mock)
+            .await;
+    }
+    let (mut client, task) = claude_code(&mock).await;
+    for (tool, arguments, why) in [
+        (
+            "delete_page",
+            json!({"page_id": "page_1"}),
+            Some("Only you can"),
+        ),
+        (
+            "delete_folder",
+            json!({"path": "Old", "archive_pages": true}),
+            Some("The folder is still there, some of its pages may be archived"),
+        ),
+        (
+            "write_page",
+            json!({"title": "Plan", "content": "We launch."}),
+            Some("It may or may not have happened"),
+        ),
+        (
+            "restore_page_version",
+            json!({"page_id": "page_1", "version": 2, "expected_version": 3}),
+            None,
+        ),
+    ] {
+        let reply = client.call_tool(tool, arguments).await;
+        let card = card_of(&reply);
+        let told = card.items.first().and_then(|item| item.not_done.as_deref());
+        assert_eq!(told, why, "{tool}: {reply}");
+        assert_eq!(card.items.len(), usize::from(why.is_some()), "{tool}");
+    }
     task.abort();
 }

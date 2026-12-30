@@ -213,7 +213,7 @@ Your AI tool writes an overview and a page for each part, and links key sentence
 - **Your AI tools' own notes.** Wenlan reads the notes Claude Code and Codex keep on this computer, never changes them, and saves what is worth keeping as private memories. With automatic Steep on and one of those set up, its provider receives them as described above. Otherwise your next Claude Code or Codex conversation reads them, so that tool's provider receives them, including notes the other tool wrote. `wenlan sources ai-memory stop` turns it off.
 - When you hand off work, Wenlan can add later messages from that conversation to it, even with automatic Steep off.
 - Usage statistics are off by default.
-- **Web access (experimental)** lets web AI apps such as Claude or ChatGPT use your library through a relay. It is off until you turn it on. An app you allow to write also saves a decision you settle in its chat, with your words, tells you in one line, and takes it back if you say so.
+- **Web access (experimental)** lets web AI apps such as Claude or ChatGPT use your library through a relay. It is off until you turn it on. An app you allow to write also saves a decision you settle in its chat, tells you in one line, and takes it back if you say so.
 
 [Privacy details](docs/PRIVACY.md) · [Backup and removal](docs/setup-and-data.md#backup-and-removal)
 

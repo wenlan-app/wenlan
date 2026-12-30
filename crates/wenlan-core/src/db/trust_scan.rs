@@ -62,7 +62,7 @@ pub struct OrphanInventory {
 }
 
 /// The sources the daily `cleanup_orphaned_page_sources` removes: live
-/// `cites` links to a memory that no longer exists, and ids in any page's
+/// `cites` links to a memory or folder file that no longer exists, and ids in any page's
 /// own source list with no memory. Shared by that cleanup and the scan, so
 /// the scan reports exactly what the cleanup will remove.
 pub(super) async fn orphan_source_inventory(
@@ -73,7 +73,10 @@ pub(super) async fn orphan_source_inventory(
         .query(
             "SELECT src_id, dst_id
              FROM edges
-             WHERE edge_type = 'cites' AND src_kind = 'page' AND dst_kind = 'memory'
+             WHERE edge_type = 'cites' AND src_kind = 'page'
+               AND (dst_kind = 'memory'
+                    OR (json_extract(payload, '$.source_kind') = 'external_file'
+                        AND instr(dst_id, '::') > 0))
                AND valid_until IS NULL
                AND NOT EXISTS (
                    SELECT 1 FROM memories m

@@ -19,13 +19,20 @@ use std::sync::{Arc, Mutex, PoisonError};
 use rmcp::model::{CallToolResult, ContentBlock};
 use serde::Deserialize;
 use serde_json::Value;
+use wenlan_types::undo::UndoStep;
 
 use crate::updated::UPDATED_RESULT_META_KEY;
 
 /// The tool only the card calls.
 pub const CARD_CLICK_TOOL_NAME: &str = "card_click";
+/// The tool only the card's Undo calls.
+pub const CARD_UNDO_TOOL_NAME: &str = "card_undo";
 /// `{address: key}` for the links of the card in the same result.
 pub const CARD_KEYS_META_KEY: &str = "wenlan/card-keys";
+/// `{key, count, stay, why}` for the Undo on the card in the same result.
+pub const CARD_UNDO_KEY_META_KEY: &str = "wenlan/card-undo";
+/// The same for what changed outside this chat: a press takes back only that.
+pub const EARLIER_UNDO_KEY_META_KEY: &str = "wenlan/card-undo-earlier";
 
 /// The card reads these words: nobody refused anything, so it may still ask
 /// the app to open the link.
@@ -33,6 +40,9 @@ pub(crate) const KEY_NOT_KNOWN: &str =
     "This card is from an earlier connection. Nothing was opened.";
 
 const KEPT_LINKS: usize = 200;
+
+/// Each change of one card that can be undone, with the name it goes by.
+pub(crate) type UndoSteps = Vec<(String, UndoStep)>;
 
 pub(crate) type OpenInBrowser = Arc<dyn Fn(&str) -> std::io::Result<()> + Send + Sync>;
 
@@ -42,10 +52,17 @@ pub struct CardClickParams {
     pub key: String,
 }
 
-/// The links this connection's cards carry, newest last.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CardUndoParams {
+    #[schemars(description = "The key on the card. Only the card has it.")]
+    pub key: String,
+}
+
+/// The links and undos this connection's cards carry, newest last.
 #[derive(Clone)]
 pub(crate) struct CardLinks {
     links: Arc<Mutex<VecDeque<(String, String)>>>,
+    undos: Arc<Mutex<VecDeque<(String, UndoSteps)>>>,
     open: OpenInBrowser,
 }
 
@@ -59,6 +76,7 @@ impl CardLinks {
     pub(crate) fn opening_with(open: OpenInBrowser) -> Self {
         Self {
             links: Arc::default(),
+            undos: Arc::default(),
             open,
         }
     }
@@ -81,8 +99,9 @@ impl CardLinks {
         let keys: HashMap<String, String> = meta
             .0
             .get(UPDATED_RESULT_META_KEY)
-            .and_then(|card| card["items"].as_array())
             .into_iter()
+            .flat_map(|card| [&card["items"], &card["earlier"]["items"]])
+            .filter_map(|items| items.as_array())
             .flatten()
             .filter_map(|item| item["open_url"].as_str())
             .map(|url| (url.to_owned(), self.key_for(url)))
@@ -91,6 +110,49 @@ impl CardLinks {
             meta.0
                 .insert(CARD_KEYS_META_KEY.into(), Value::from_iter(keys));
         }
+    }
+
+    /// Give the result's card a key that undoes `steps`, and the names of the
+    /// changes on it that `stay` whatever the person presses, with `why`.
+    pub(crate) fn add_undo(
+        &self,
+        result: &mut CallToolResult,
+        meta_key: &str,
+        steps: UndoSteps,
+        stay: Vec<String>,
+        why: Option<&str>,
+    ) {
+        if steps.is_empty() && stay.is_empty() {
+            return;
+        }
+        let mut offer = serde_json::json!({ "count": steps.len(), "stay": stay });
+        if let Some(why) = why {
+            offer["why"] = why.into();
+        }
+        if !steps.is_empty() {
+            let key = format!("{:032x}", rand::random::<u128>());
+            offer["key"] = key.as_str().into();
+            self.keep_undo(&key, steps);
+        }
+        result
+            .meta
+            .get_or_insert_with(Default::default)
+            .insert(meta_key.into(), offer);
+    }
+
+    pub(crate) fn keep_undo(&self, key: &str, steps: UndoSteps) {
+        let mut undos = self.undos.lock().unwrap_or_else(PoisonError::into_inner);
+        if undos.len() >= KEPT_LINKS {
+            undos.pop_front();
+        }
+        undos.push_back((key.to_owned(), steps));
+    }
+
+    /// What `key` undoes. Taken, so two presses never undo twice.
+    pub(crate) fn take_undo(&self, key: &str) -> Option<UndoSteps> {
+        let mut undos = self.undos.lock().unwrap_or_else(PoisonError::into_inner);
+        let at = undos.iter().position(|(known, _)| known == key)?;
+        undos.remove(at).map(|(_, steps)| steps)
     }
 
     /// Open the address behind `key`. A key from another connection, or one

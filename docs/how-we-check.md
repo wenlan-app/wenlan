@@ -9,10 +9,36 @@ Everything below exists to find a broken promise before a person does.
 | Every PR | Tests, and an AI reviewer that did not write the change ([layers](test-layers.md)) | The change does what it says | The PR |
 | Every PR | A step it leaves to a person has a reason only a person can fill ([person and agent](DESIGN.md#person-and-agent)): CI finds new questions, fields and buttons, the reviewer judges the reasons | Wenlan does the work, and asks only what is the person's | The PR |
 | Every PR | A change to a screen, the CLI, an AI tool or a skill names its rule in the [spec](ux/spec.md) and the check that proves it, or changes the rule in the same PR (`scripts/person_agent_check.py`); the reviewer judges whether they fit, and asks the same of a change in the daemon, the core or the native app, which CI can't tell | What the maintainer settled is in the spec before it is built | The PR |
+| After the merge, before its thread closes | The change is tried in the real AI tools and screens, and someone who did not build it compares the result with the spec rule and the goal ([below](#after-the-merge)) | It works where a person meets it | The PR, "Real use" |
 | Every night | `scripts/product-check.sh` uses Wenlan as a person would, on a new setup and on a private copy of the maintainer's | Each promise and story: kept, partly, not yet, or not checked | The Wenlan page "Nightly product check" |
 | Every morning | A review of what merged against the promises, and of decisions nobody saved | Nothing drifted, nothing settled was lost | The project's notes |
 | Before a release | The same work on the last release and the new one ([below](#before-a-release)) | No large drop in saving, finding or answering | The release thread |
 | Every week | A review of the checks themselves | They still catch things | The project's notes |
+
+## After the merge
+
+Merged is not done. Until this is finished, the work's status is "merged, not
+yet checked in real use", in the thread, the project's notes and every report.
+
+1. Try it as a person would, in each place the change reaches: the signed-in
+   AI tools (command line and desktop app), the CLI, the screens. Use the
+   release that has it, or a build of main, with a test library
+   (`scripts/REFERENCE.md`, "Scratch runs"). A test, a script that calls the MCP
+   server, or a chat that is not signed in is not the real tool.
+2. Have an agent that did not build it compare what came back with the rule in
+   the spec and with the goal in the person's own words. Give it the results, not
+   your verdict.
+3. Write both under "Real use" in the PR description. The template shows the
+   lines. PRs tried together name the one that holds the results, and each keeps
+   its own "Checked by".
+4. Run `python3 scripts/real_use.py <PR> ...` for every PR of the work. While it
+   fails, keep the thread open, or fix what failed. When it passes, report the
+   status it prints, with what could not be tried and why.
+
+"Could not try" needs a real attempt and a reason, and never counts as passed.
+The morning review runs it with `--since` for every merged feature, so one closed
+too early is found the next day. Fixes are not in that list: their own thread
+runs it, and the nightly check repeats the main journeys.
 
 ## A miss becomes a check the same day
 

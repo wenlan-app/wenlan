@@ -1313,6 +1313,7 @@ async fn create_page_borns_authored_without_keep_card() {
 #[tokio::test]
 async fn create_page_attaches_same_workspace_near_duplicate_without_new_page() {
     let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     let existing_sources = [
         (
             "mem-pagewrite-existing-a",
@@ -1431,6 +1432,7 @@ async fn create_page_attaches_same_workspace_near_duplicate_without_new_page() {
 #[tokio::test]
 async fn create_page_does_not_attach_no_space_candidate_to_workspace_page() {
     let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     for (source_id, content) in [
         (
             "mem-pagewrite-cross-existing-a",
@@ -1688,6 +1690,7 @@ async fn create_page_does_not_attach_different_space_candidate() {
 #[tokio::test]
 async fn create_page_strict_same_title_in_another_visible_space_attaches() {
     let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     seed_memory(
         &db,
         "same-title-visible-source",
