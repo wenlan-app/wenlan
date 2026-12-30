@@ -2696,7 +2696,6 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   says it was dropped and why, with one button to the one picked. Where that page
   names it in its text, it says in which page, right after the name; a page that
   says for itself what came of the file shows only its own words.
-  says it was dropped and why, with one button to the one picked.
   An AI tool that writes such a page is asked to tell the person in its answer.
 - **UX-MATERIAL-7** `shipped` A card for several files shows each one's name. A
   press on the name of a picture, video or sound shows or plays that one in the
