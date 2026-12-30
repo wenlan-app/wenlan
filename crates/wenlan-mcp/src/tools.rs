@@ -7665,14 +7665,19 @@ impl WenlanMcpServer {
                 held,
             });
         }
+        // On a locked page the version waits for the person as a card.
+        let waits = resp.write.gated;
         let text = format_update_page_response(&page_id, resp.write);
         let text = match text.strip_prefix("Refreshed page ") {
             Some(rest) => format!("Restored version {restored_from} of page {rest}"),
             None => text,
         };
-        Ok(CallToolResult::success(vec![ContentBlock::text(format!(
-            "{text}\nrestored_from: {restored_from} (put back as a new version; history lists it as restored)"
-        ))]))
+        let text = if waits {
+            format!("{text}\nNot put back yet: version {restored_from} waits for the user's yes on the page. Say so.")
+        } else {
+            format!("{text}\nrestored_from: {restored_from} (put back as a new version; history lists it as restored)")
+        };
+        Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
     }
 
     pub async fn theme_impl(&self, params: ThemeParams) -> Result<CallToolResult, McpError> {
@@ -20887,6 +20892,35 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("restored_from: 2"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn restore_page_version_says_a_locked_page_waits() {
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let mock = MockServer::start().await;
+        Mock::given(wiremock::matchers::path(
+            "/api/pages/page_x/restore-version",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "restored_from": 2,
+            "write": {"ok": true, "gated": true}
+        })))
+        .mount(&mock)
+        .await;
+        let result = stdio_server(mock.uri())
+            .restore_page_version_impl(RestorePageVersionParams {
+                page_id: "page_x".into(),
+                version: 2,
+                expected_version: 5,
+                person_asked: None,
+                session: None,
+            })
+            .await
+            .unwrap();
+        let text = text_of(&result);
+        assert!(text.contains("Not put back yet"), "{text}");
+        assert!(!text.contains("put back as a new version"), "{text}");
     }
 
     /// Each typed refusal reaches the agent as a fixed sentence it can act

@@ -30,7 +30,7 @@ fn checked_text(pages: &[CheckedPage]) -> Option<String> {
         }
     }
     out.push_str(
-        "Changed so far. Under the full answer to the user's own request, tell them in one short line per page: how many sentences, on which page, because of which decision, and once that they can say undo, which takes all of it back.",
+        "Changed so far. Under the full answer to the user's own request, tell them in one short line per page: how many sentences, on which page, because of which decision, and once that undo puts these pages back. If they say undo, put every page back, then tell them the decision itself stays saved and \"forget that\" takes it back too.",
     );
     for (at, page) in pages.iter().enumerate() {
         let mut did = Vec::new();
@@ -304,6 +304,12 @@ mod tests {
             ],
         };
         let text = check_text(&check);
+        // Undo is for the pages; the decision they rest on stays.
+        assert!(
+            text.contains("undo puts these pages back")
+                && text.contains("the decision itself stays saved"),
+            "{text}"
+        );
         assert!(text.contains("\"Launch plan\": 2 sentences changed; undo with restore_page_version(page_id=\"page_1\", version=3, expected_version=5)"), "{text}");
         assert!(
             text.contains("\"My notes\": 1 suggestion waits for the user"),
