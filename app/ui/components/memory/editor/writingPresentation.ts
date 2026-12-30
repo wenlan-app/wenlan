@@ -34,6 +34,7 @@ import {
   attachmentName,
   attachmentUrl,
   MEDIA_EMBED,
+  embedDidNotLoad,
   lookAgainForMissingEmbeds,
   mediaEmbedIsMissing,
   mediaEmbedUrl,
@@ -226,6 +227,7 @@ class ImageWidget extends WidgetType {
   private didNotLoad(view: EditorView): void {
     const sources = unshownSources.get(view) ?? new Set<string>();
     if (!view.dom.isConnected || sources.has(this.source)) return;
+    embedDidNotLoad(this.source);
     unshownSources.set(view, sources.add(this.source));
     view.dispatch({ effects: refreshWritingPresentation.of(null) });
   }

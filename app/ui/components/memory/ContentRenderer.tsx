@@ -16,7 +16,7 @@ import { displayUrl, isBareUrlLink } from "../../lib/displayUrl";
 import { isFollowedAnywhere } from "../../lib/materialCards";
 import MermaidDiagram from "./MermaidDiagram";
 import { remarkReadingWikilinks, type ResolvedReadingWikilink } from "../../lib/readingWikilinks";
-import { attachmentKind, attachmentName, attachmentUrl, lookAgainForMissingEmbeds, mediaEmbedIsMissing, mediaEmbedUrl, parseMediaEmbed, soundName, useAttachmentsDir, useEmbedAnswers, videoSource } from "../../lib/pageAttachments";
+import { attachmentKind, attachmentName, attachmentUrl, embedDidNotLoad, lookAgainForMissingEmbeds, mediaEmbedIsMissing, mediaEmbedUrl, parseMediaEmbed, soundName, useAttachmentsDir, useEmbedAnswers, videoSource } from "../../lib/pageAttachments";
 import { MaterialCard, MaterialFile, TextFileState } from "./page/MaterialCard";
 import { remarkCallouts, remarkObsidianEmbeds } from "../../lib/readingObsidian";
 
@@ -113,14 +113,15 @@ function EmbedMedia({ inner, alt, width }: { inner: string; alt: string; width?:
     return <span className="page-attachment-unshown">{t("pageAttachments.unshown", { name: soundName(embed.alt, embed.name) })}</span>;
   }
   if (!embed || !url) return <span className="page-attachment-pending">{`![[${inner}]]`}</span>;
+  const didNotLoad = () => { embedDidNotLoad(url); setFailed(url); };
   const style = width ? { width: `${width}px` } : undefined;
   if (embed.kind === "audio") {
-    return <PageSound url={url} name={soundName(embed.alt, embed.name)} onError={() => setFailed(url)} />;
+    return <PageSound url={url} name={soundName(embed.alt, embed.name)} onError={didNotLoad} />;
   }
   return embed.kind === "video" ? (
-    <video className="page-attachment page-attachment-video" src={videoSource(url)} controls preload="metadata" aria-label={alt} style={style} onError={() => setFailed(url)} />
+    <video className="page-attachment page-attachment-video" src={videoSource(url)} controls preload="metadata" aria-label={alt} style={style} onError={didNotLoad} />
   ) : (
-    <img className="page-attachment" src={url} alt={alt} loading="lazy" decoding="async" style={style} onError={() => setFailed(url)} />
+    <img className="page-attachment" src={url} alt={alt} loading="lazy" decoding="async" style={style} onError={didNotLoad} />
   );
 }
 

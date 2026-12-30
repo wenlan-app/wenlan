@@ -190,6 +190,8 @@ export const MEDIA_EMBED = /!\[\[([^\]\n]+)\]\]/g;
 const embedPaths = new Map<string, string | null>();
 const embedLookups = new Set<string>();
 let embedAnswers = 0;
+/** Embeds whose file was found but did not load: moved since, perhaps. */
+const embedsNotLoaded = new Set<string>();
 const embedKey = (embed: MediaEmbed, pageId?: string | null) => `${pageId ?? ""}\u0000${embed.name}`;
 
 /**
@@ -223,12 +225,18 @@ export function mediaEmbedIsMissing(embed: MediaEmbed, pageId?: string | null): 
   return embedPaths.get(embedKey(embed, pageId)) === null;
 }
 
-/** Embeds of this page that were not found, or only `embed`, are looked for
- *  again: call it where the page opens. Other open pages keep their answers. */
+export function embedDidNotLoad(url: string): void {
+  embedsNotLoaded.add(url);
+}
+
+/** Embeds of this page that were not found or did not load, or only `embed`,
+ *  are looked for again: call it where the page opens. Other open pages keep
+ *  their answers. */
 export function lookAgainForMissingEmbeds(pageId?: string | null, embed?: MediaEmbed | null): void {
   const page = `${pageId ?? ""}\u0000`;
   for (const [key, path] of embedPaths) {
-    if (path === null && (embed ? key === embedKey(embed, pageId) : key.startsWith(page))) embedPaths.delete(key);
+    if (!(embed ? key === embedKey(embed, pageId) : key.startsWith(page))) continue;
+    if (path === null || embedsNotLoaded.delete(convertFileSrc(path))) embedPaths.delete(key);
   }
 }
 
@@ -241,4 +249,5 @@ export function useEmbedAnswers(): void {
 export function resetMediaEmbedsForTest(): void {
   embedPaths.clear();
   embedLookups.clear();
+  embedsNotLoaded.clear();
 }

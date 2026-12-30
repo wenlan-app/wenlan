@@ -174,7 +174,7 @@ export default function AccountSection() {
         <LibrarySyncSettings
           heading={t("account.library")}
           orSignIn={paused}
-          unread={notRead(library)}
+          unread={notRead(library) ?? (library.isError && !shares.data?.some((one) => one.kind === "library") ? "unavailable" : undefined)}
           first={signedIn && library.data && !library.data.other_folder && (
             <SettingRow
               title={t("account.keepInGithub")}

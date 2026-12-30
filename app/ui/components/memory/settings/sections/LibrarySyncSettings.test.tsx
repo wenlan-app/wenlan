@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -69,6 +69,24 @@ afterEach(() => {
 });
 
 describe("library sync row", () => {
+  it("UX-SIGN-15: an earlier \"off\" is not shown once reads fail, an earlier \"on\" stays", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.mocked(listShares).mockResolvedValue([]);
+    renderRow();
+    expect(await screen.findByRole("button", { name: "Sync to other computers and phone" })).toHaveAttribute("aria-pressed", "false");
+    vi.mocked(listShares).mockRejectedValue(new Error("not now"));
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(await screen.findByText("Couldn't read this just now. Wenlan keeps trying.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Sync to other computers and phone" })).toBeNull();
+    vi.mocked(listShares).mockResolvedValue([on]);
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(await screen.findByRole("button", { name: "Sync to other computers and phone" })).toHaveAttribute("aria-pressed", "true");
+    vi.mocked(listShares).mockRejectedValue(new Error("not now"));
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
+    expect(screen.getByRole("button", { name: "Sync to other computers and phone" })).toHaveAttribute("aria-pressed", "true");
+    vi.useRealTimers();
+  });
+
   it("starts syncing on the owner's web build with a typed folder path", async () => {
     vi.stubGlobal("__WENLAN_WEB__", true);
     vi.mocked(checkFolder).mockResolvedValue({ exists: true, is_dir: true, path: FOLDER, readable: true });
