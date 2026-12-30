@@ -502,6 +502,16 @@ says otherwise, build to these.
   says "all your tools" only when that is so, and names a tool that keeps its own version.
   After Undo the line says what came back, or why it could not. Later the skill's tile says it,
   with Undo while it is kept. Tests in `SkillUpdatedLine.test.tsx`.
+  On the one card of UX-CHAT-30 a skill whose newest text reached the person's tools
+  outside this chat stands under the chat's own changes, "Skill updated meanwhile", with the old and
+  the new words, where the text is now ("Now the same in all your tools."), and an Undo of its
+  own that takes back only that skill. Two stand there; more are counted on the line of UX-ASK-6,
+  where Show has their words. It is told once (UX-ASK-9), and the Skills page still lists it.
+  An answer the person gave on a skill's question is not told. Not yet on the card: a rule, a
+  command or a subagent changed outside the chat, and a skill updated by its author. Checked by
+  `ux_ask_5_a_skill_changed_elsewhere_stands_on_the_card_with_its_own_undo`,
+  `ux_ask_5_a_sent_skill_edit_is_told_until_a_card_showed_it_with_its_undo` and
+  `ux_ask_5 a skill changed outside the chat shows its old and new words and has its own Undo`.
 - **UX-ASK-6** `planned` Everything else that is settled just updates, told in one line
   with a count and Undo. Built for pages on the one card of UX-CHAT-30: what
   another chat, another AI tool or Wenlan itself changed is one line under the chat's own
@@ -513,7 +523,8 @@ says otherwise, build to these.
   listed later. A page an AI tool archived is on it too, without
   what it changed there just before; one Wenlan archived by itself, or with no
   name recorded, is not.
-  Not yet on it: memories, rules, skills, About you (told in its own line, UX-YOU-2).
+  Skills stand on their own (UX-ASK-5). Not yet on it: memories, rules, About you (told in
+  its own line, UX-YOU-2).
   Checked by `ux_ask_6_several_updates_of_a_page_are_one_change_with_one_undo`,
   `ux_ask_6_a_page_an_ai_tool_archived_is_told_with_its_undo` and
   `ux_ask_6 what changed outside the chat is one line, with a list and an Undo of its own`.
