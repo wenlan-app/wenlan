@@ -439,5 +439,5 @@ test("an AI tool's change while Claude Code answers leaves the keys in the text"
   await changeFromElsewhere(page, SOURCE.replace("We meet once", "They say we meet once"), 3);
   await expect(page.locator(".cm-content")).toContainText("They say we meet once");
   await page.keyboard.type(" and a pen");
-  await expect(page.locator(".cm-line", { hasText: "Bring a laptop" })).toContainText("and a pen");
+  await expect(page.locator(".cm-line", { hasText: "Bring a laptop" })).toHaveText("Bring a laptop and the notes from last time. and a pen");
 });

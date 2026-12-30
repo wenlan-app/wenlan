@@ -2159,16 +2159,15 @@ export default function PageDetail({
       }
       // With the caret in the text the change goes in around it: an editor
       // drawn anew would drop the keys, and what is typed next.
-      // While Fix now works and for the version it made, the editor is drawn
-      // anew all the same, for the strip, and the caret goes back in.
+      // The version Fix now just made is drawn anew all the same: its strip is
+      // already up, and a change in the text would take it down.
       const focused = document.activeElement;
-      const fix = canonicalPage && fixNowEntry(canonicalPage.id);
-      const fixed = Boolean(fix && (fix.phase !== "idle" || fix.done?.version === canonicalPage.version));
-      const writing = Boolean(focused?.closest(".cm-content") && pageDetailRootRef.current?.contains(focused));
-      if (canonicalPage && autosave.mergeOnto(canonicalPage, writing && !fixed)) return;
+      const fixed = canonicalPage && fixNowEntry(canonicalPage.id)?.done?.version === canonicalPage.version;
+      const writing = !fixed && Boolean(focused?.closest(".cm-content") && pageDetailRootRef.current?.contains(focused));
+      if (canonicalPage && autosave.mergeOnto(canonicalPage, writing)) return;
       // Changed in Obsidian or another editor with nothing typed here: show it.
       if (autosave.observeCanonical(canonicalPage) === "adopt" && canonicalPage) {
-        openPageSourceForEditing(canonicalPage, !writing);
+        openPageSourceForEditing(canonicalPage, true);
       }
     }
     // The opener reads only refs and setters; the canonical page drives this.
