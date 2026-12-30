@@ -408,11 +408,9 @@ impl WenlanMcpServer {
                 };
                 self.describe_page_change(&mut item, before, session, Some(version), false)
                     .await;
-            } else if now
-                .as_ref()
-                .is_none_or(|page| page.creation_kind != "original")
-            {
-                // The daemon's undo of an added page takes no kept one.
+            } else if now.is_some_and(|page| page.creation_kind != "original") {
+                // The daemon's undo of an added page takes no kept one, and a
+                // page that couldn't be read may be one.
                 item.undo = Some(UndoStep::AddedPage {
                     id: page_id.clone(),
                     version,
