@@ -38,6 +38,7 @@ MERGE_PROOF = _load("verify_release_merge", "verify-release-merge.py")
 
 API_VERSION = "2026-03-10"
 CI_WORKFLOW_PATH = ".github/workflows/ci.yml"
+MAINTAINER_GATE_PATH = ".github/workflows/maintainer-gate.yml"
 OBSERVER_WORKFLOW_PATH = ".github/workflows/release-candidate-observer.yml"
 CI_WORKFLOW_FILE = "ci.yml"
 OBSERVER_WORKFLOW_FILE = "release-candidate-observer.yml"
@@ -396,6 +397,8 @@ def _require_green_base(
             f"base main CI run {run['id']} concluded {run.get('conclusion')!r}; "
             f"fix {line} before releasing"
         )
+    if line != "main":
+        _require_green_cut(api, repository, repository_id, base_sha)
 
 
 def _artifact_pages(api: PromotionApi, repository: str, name: str) -> list[dict]:
@@ -675,6 +678,36 @@ def _find_receipt(
     return latest_valid[0]
 
 
+def _require_queue_passed(
+    api: PromotionApi, repository: str, sha: str, number: int, line: str
+) -> None:
+    """The release stops run only in the merge queue. Outside main nothing else requires it."""
+    payload = _mapping(
+        api.get_json(
+            f"/repos/{repository}/actions/runs",
+            params={"event": "merge_group", "head_sha": sha, "per_page": 100},
+        ),
+        "merge queue runs",
+    )
+    runs = [_mapping(raw, "merge queue run") for raw in _array(payload.get("workflow_runs"), "merge queue runs")]
+    queue_ref = re.compile(rf"gh-readonly-queue/{line}/pr-{number}-[0-9a-f]{{40}}")
+    for path in (CI_WORKFLOW_PATH, MAINTAINER_GATE_PATH):
+        found = [
+            run
+            for run in runs
+            if run.get("path") == path
+            and run.get("event") == "merge_group"
+            and run.get("head_sha") == sha
+            and queue_ref.fullmatch(str(run.get("head_branch", "")))
+        ]
+        if len(found) != 1:
+            raise PromotionError(f"the release did not land through the merge queue of {line}: no one run of {path}")
+        if found[0].get("status") != "completed":
+            raise PendingEvidence(f"merge queue run of {path} is still finishing")
+        if found[0].get("conclusion") != "success":
+            raise PromotionError(f"merge queue run of {path} did not pass")
+
+
 def verify_main(
     api: PromotionApi,
     repository: str,
@@ -713,6 +746,8 @@ def verify_main(
         deadline = time.monotonic() + max(wait_seconds, 0)
         while True:
             try:
+                if line != "main":
+                    _require_queue_passed(api, repository, main_sha, proof.pr_number, line)
                 receipt, receipt_artifact = _find_receipt(
                     api,
                     repository,
@@ -1049,6 +1084,18 @@ def _main_ci_run_for_sha(
     return run
 
 
+def _require_green_cut(
+    api: PromotionApi, repository: str, repository_id: int, sha: str
+) -> None:
+    """CI on a release branch tests what changed since the cut, so main proves the rest."""
+    compared = _mapping(
+        api.get_json(f"/repos/{repository}/compare/main...{sha}", params={"per_page": 1}),
+        "comparison with main",
+    )
+    cut = _sha(_mapping(compared.get("merge_base_commit"), "cut commit").get("sha"), "cut commit SHA")
+    _verify_main_ci_once(api, repository, repository_id, cut, "main")
+
+
 def verify_main_ci(
     api: PromotionApi,
     repository: str,
@@ -1073,13 +1120,16 @@ def verify_main_ci(
     deadline = monotonic() + max(wait_seconds, 0)
     while True:
         try:
-            return _verify_main_ci_once(
+            run = _verify_main_ci_once(
                 api,
                 repository,
                 repository_id,
                 main_sha,
                 line,
             )
+            if line != "main":
+                _require_green_cut(api, repository, repository_id, main_sha)
+            return run
         except PendingEvidence as error:
             remaining = deadline - monotonic()
             if remaining <= 0:
