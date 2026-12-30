@@ -21,6 +21,7 @@ use wenlan_types::rulesync::{
 
 use wenlan_types::rulesync_skill::{SaveSkillResult, SkillHold};
 use wenlan_types::text_change::{changes_from_each, TextChange, TextChanges};
+use wenlan_types::untold::{Told, UntoldSkill};
 
 use super::*;
 
@@ -123,7 +124,7 @@ pub(super) struct AnsweredCard<Content = Vec<u8>> {
     pub after_revision: String,
 }
 
-impl FlowedSave {
+impl<Content> FlowedSave<Content> {
     /// How the card in the AI tool names this record as it stands now.
     fn undo(&self) -> SkillUndo {
         let last = self.texts.last().map_or("", String::as_str);
@@ -139,15 +140,58 @@ impl FlowedSave {
     }
 }
 
-/// The save [`SkillUndo::code`] names, while no later save joined it.
+/// How the card names an edit Wenlan sent on from one tool to the others.
+fn undo_sent(id: &str) -> SkillUndo {
+    SkillUndo {
+        code: wenlan_types::undo::undo_code("skill", id, 0),
+        saves: 1,
+    }
+}
+
+/// The skills Wenlan gave to the person's tools that no card showed yet. What
+/// the person answered on a card is no news to them, and neither is a header
+/// that is only wrapped another way.
+pub(crate) fn untold_skills(data: &Path, told: &Told) -> Result<Vec<UntoldSkill>> {
+    let lines = sent_edit_lines(data)?;
+    if lines.is_empty() {
+        return Ok(Vec::new());
+    }
+    let root = FileRoot::open(data)?.with_private_directories();
+    let Snapshot::File { bytes, .. } = root.read(Path::new(SKILL_STATE), false)? else {
+        return Ok(Vec::new());
+    };
+    let state = decode_skill_state(&bytes)?.state;
+    Ok(lines
+        .into_iter()
+        .filter(|line| line.answer.is_none())
+        .filter(|line| line.added || line.changes.is_some() || !line.other_files.is_empty())
+        .filter_map(|line| {
+            let (undo, by) = if line.from_ai_tool {
+                let flowed = state.flowed.iter().find(|flowed| flowed.id == line.id)?;
+                let by = (!line.from_library).then(|| flowed.agent.clone());
+                (flowed.undo(), by)
+            } else {
+                (undo_sent(&line.id), None)
+            };
+            let at = i64::try_from(line.at).unwrap_or(i64::MAX);
+            (!told.covers(at, &undo.code)).then_some(UntoldSkill { undo, by, line })
+        })
+        .collect())
+}
+
+/// The change [`SkillUndo::code`] names, while no later save joined it.
 pub(super) fn saved_as(data: &Path, code: &str) -> Result<Option<String>> {
-    Ok(SkillStore::open(data)?
-        .state
+    let state = SkillStore::open(data)?.state;
+    let saved = state
         .flowed
         .iter()
         .filter(|flowed| flowed.answer.as_ref().is_none_or(|by| !by.dismissed))
         .find(|flowed| flowed.undo().code == code)
-        .map(|flowed| flowed.id.clone()))
+        .map(|flowed| &flowed.id);
+    let sent = || state.sent.iter().map(|sent| &sent.id);
+    Ok(saved
+        .or_else(|| sent().find(|id| undo_sent(id).code == code))
+        .cloned())
 }
 
 const ID: &str = "sent:skill:";

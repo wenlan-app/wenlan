@@ -7,6 +7,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::responses::{PageHistoryItem, PageHistoryKind};
+use crate::rulesync::ToolChangeSentLine;
+use crate::rulesync_skill::SkillUndo;
 use crate::text_change::{text_changes, TextChanges};
 use crate::undo::undo_code;
 
@@ -30,6 +32,9 @@ pub struct Told {
 pub struct UntoldChanges {
     /// Newest first.
     pub pages: Vec<UntoldPage>,
+    /// Skills whose newest text Wenlan gave to the person's tools, newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<UntoldSkill>,
     /// Unix seconds: a card that shows this list tells everything up to here.
     /// Absent for a chat held to one Space, which tells only what it lists.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -48,6 +53,17 @@ pub struct ToldRequest {
     /// The changes it showed: of its own chat, and from the list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub codes: Vec<String>,
+}
+
+/// One skill, however many saves its newest text took.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UntoldSkill {
+    /// Its code also names the change for [`Told::codes`].
+    pub undo: SkillUndo,
+    /// The AI tool that saved it, when one did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    pub line: ToolChangeSentLine,
 }
 
 /// One page, however often it changed since.
@@ -82,7 +98,8 @@ pub struct UntoldPage {
 }
 
 impl Told {
-    fn covers(&self, at: i64, code: &str) -> bool {
+    /// Whether a change made at `at`, named `code`, was told.
+    pub fn covers(&self, at: i64, code: &str) -> bool {
         at <= self.until || self.codes.contains_key(code)
     }
 

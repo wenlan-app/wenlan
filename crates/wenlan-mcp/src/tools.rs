@@ -10798,16 +10798,17 @@ impl WenlanMcpServer {
             )]));
         };
         let items = self.still_true(changes.take()).await;
-        let earlier = self.earlier_changes(&items).await;
+        let (earlier, apart) = self.earlier_changes(&items).await;
         let mut card = if items.is_empty() {
             crate::updated::UpdatedCard::nothing()
         } else {
             crate::updated::UpdatedCard::of_message(items)
         };
-        if card.items.is_empty() && earlier.is_some() {
+        card.earlier = earlier;
+        card.apart = apart;
+        if card.items.is_empty() && card.tells_of_others() {
             card.headline = None;
         }
-        card.earlier = earlier;
         let mut result =
             CallToolResult::success(vec![ContentBlock::text(message_card::told(&card))]);
         self.attach_changes(&mut result, card)?;

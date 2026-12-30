@@ -378,6 +378,7 @@ pub fn attach_waiting_plan(
         items: Vec::new(),
         waiting_plan: Some(question),
         earlier: None,
+        apart: Vec::new(),
     };
     let value = serde_json::to_value(&card)
         .map_err(|err| McpError::internal_error(err.to_string(), None))?;

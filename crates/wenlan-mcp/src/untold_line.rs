@@ -2,13 +2,63 @@
 //! What another chat, another AI tool or Wenlan itself changed since the
 //! person last saw a card: one line under this chat's own changes (UX-ASK-6).
 
-use wenlan_types::receipt::{EarlierChanges, OpenItem, UpdatedItem, UpdatedKind};
+use wenlan_types::receipt::{skill_saved, EarlierChanges, OpenItem, UpdatedItem, UpdatedKind};
 use wenlan_types::requests::{CALLER_HEADER, MCP_CALLER_VALUE};
+use wenlan_types::rulesync::{LeftOutReason, ToolChangeSentLine};
 use wenlan_types::undo::{undo_code, UndoStep};
-use wenlan_types::untold::{Told, ToldRequest, UntoldChanges, UntoldPage};
+use wenlan_types::untold::{Told, ToldRequest, UntoldChanges, UntoldPage, UntoldSkill};
 
 use super::change_card::CARD_READ_DEADLINE;
 use super::WenlanMcpServer;
+
+/// Skills shown with their words; more of them are counted on the line, where
+/// Show has the words.
+const APART: usize = 2;
+
+/// `Codex`, `Codex and Cursor`, `Codex, Cursor and Gemini CLI`.
+fn joined(names: &[&str]) -> String {
+    match names {
+        [rest @ .., last] if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => names.concat(),
+    }
+}
+
+/// Where the skill's text is now, as the Skills page says it.
+fn where_now(line: &ToolChangeSentLine) -> String {
+    let tools: Vec<_> = line.tools.iter().map(String::as_str).collect();
+    let own: Vec<_> = line
+        .left_out
+        .iter()
+        .flatten()
+        .filter(|left| left.why == LeftOutReason::OwnVersion)
+        .map(|left| left.tool.as_str())
+        .collect();
+    let mut said = if line.added {
+        match tools.is_empty() {
+            true => String::new(),
+            false => format!("Now in {}.", joined(&tools)),
+        }
+    } else if line.earlier {
+        format!("An earlier change to it is still in {}.", joined(&tools))
+    } else if !own.is_empty() {
+        format!(
+            "Now the same everywhere else you have it. {} {}.",
+            joined(&own),
+            match own.len() {
+                1 => "keeps its own version",
+                _ => "keep their own versions",
+            }
+        )
+    } else if line.left_out.as_ref().is_some_and(Vec::is_empty) {
+        "Now the same in all your tools.".into()
+    } else {
+        "Now the same in every tool that has it.".into()
+    };
+    if !line.other_files.is_empty() {
+        said = format!("{said} Also changed: {}.", line.other_files.join(", "));
+    }
+    said.trim_start().to_owned()
+}
 
 /// The page versions `item` is the card for, as the daemon names them.
 fn codes(item: &UpdatedItem) -> Vec<String> {
@@ -28,6 +78,10 @@ fn codes(item: &UpdatedItem) -> Vec<String> {
         .flat_map(|(id, versions)| versions.map(move |version| (id, version)))
         .chain(item.wrote.iter().map(|(id, version)| (id, *version)))
         .map(|(id, version)| undo_code("page", id, version))
+        .chain(match &item.undo {
+            Some(UndoStep::Skill { code, .. }) => Some(code.clone()),
+            _ => None,
+        })
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
         .collect()
@@ -36,24 +90,63 @@ fn codes(item: &UpdatedItem) -> Vec<String> {
 impl WenlanMcpServer {
     /// Tell the daemon what this card shows, and get what no card showed yet.
     /// A daemon that is slow, or older than this, leaves the line out: it is
-    /// told next time.
-    pub(super) async fn earlier_changes(&self, own: &[UpdatedItem]) -> Option<EarlierChanges> {
-        let untold = tokio::time::timeout(CARD_READ_DEADLINE, self.untold(own))
-            .await
-            .ok()??;
+    /// told next time. What is not only counted comes second.
+    pub(super) async fn earlier_changes(
+        &self,
+        own: &[UpdatedItem],
+    ) -> (Option<EarlierChanges>, Vec<UpdatedItem>) {
+        let untold = tokio::time::timeout(CARD_READ_DEADLINE, self.untold(own)).await;
+        let Ok(Some(untold)) = untold else {
+            return (None, Vec::new());
+        };
         let shown = ToldRequest {
             until: untold.until,
             codes: untold
                 .pages
                 .iter()
                 .flat_map(|page| page.codes.clone())
+                .chain(untold.skills.iter().map(|skill| skill.undo.code.clone()))
                 .collect(),
         };
         // Without a clear answer the line stays on the card: told twice is
         // better than never.
         let _ = tokio::time::timeout(CARD_READ_DEADLINE, self.tell(shown)).await;
-        let items = untold.pages.into_iter().map(|page| self.earlier_page(page));
-        EarlierChanges::new(items.collect(), untold.more)
+        let mut skills = untold
+            .skills
+            .into_iter()
+            .map(|skill| self.earlier_skill(skill));
+        let mut apart: Vec<_> = skills.by_ref().take(APART).collect();
+        for item in &mut apart {
+            let what = if item.action.as_deref() == Some("created") {
+                "added"
+            } else {
+                "updated"
+            };
+            item.said = Some(format!("Skill {what} meanwhile"));
+        }
+        let items = untold
+            .pages
+            .into_iter()
+            .map(|page| self.earlier_page(page))
+            .chain(skills);
+        (EarlierChanges::new(items.collect(), untold.more), apart)
+    }
+
+    fn earlier_skill(&self, skill: UntoldSkill) -> UpdatedItem {
+        let UntoldSkill { undo, by, line } = skill;
+        let action = if line.added { "created" } else { "updated" };
+        let from = by.unwrap_or_else(|| line.tool.clone());
+        let opener = self.client.opener();
+        let mut item = skill_saved(line.name.clone(), Some(action), false, from, &opener);
+        item.note = Some(where_now(&line)).filter(|note| !note.is_empty());
+        item.text = line.changes;
+        // The words cover every save this takes back.
+        item.undo = Some(UndoStep::Skill {
+            code: undo.code,
+            saves: undo.saves,
+            shown: undo.saves,
+        });
+        item
     }
 
     pub(super) async fn tell(&self, shown: ToldRequest) -> Option<Told> {
@@ -107,6 +200,45 @@ impl WenlanMcpServer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ux_ask_5_a_skill_says_where_its_text_is_now() {
+        let said = |line: serde_json::Value| {
+            let mut whole = serde_json::json!({"id": "s", "name": "eli5", "tool": "Claude Code", "tools": ["Codex", "Cursor"], "at": 1});
+            whole
+                .as_object_mut()
+                .unwrap()
+                .extend(line.as_object().unwrap().clone());
+            where_now(&serde_json::from_value(whole).unwrap())
+        };
+        let own = |tools: &[&str]| -> Vec<_> {
+            tools
+                .iter()
+                .map(|tool| serde_json::json!({"tool": tool, "why": "own_version"}))
+                .collect()
+        };
+        for (line, want) in [
+            (serde_json::json!({"left_out": []}), "Now the same in all your tools."),
+            // Not known is not "all".
+            (serde_json::json!({}), "Now the same in every tool that has it."),
+            (
+                serde_json::json!({"left_out": own(&["Gemini CLI"])}),
+                "Now the same everywhere else you have it. Gemini CLI keeps its own version.",
+            ),
+            (
+                serde_json::json!({"left_out": own(&["Gemini CLI", "OpenCode"])}),
+                "Now the same everywhere else you have it. Gemini CLI and OpenCode keep their own versions.",
+            ),
+            (serde_json::json!({"earlier": true}), "An earlier change to it is still in Codex and Cursor."),
+            (serde_json::json!({"added": true}), "Now in Codex and Cursor."),
+            (
+                serde_json::json!({"left_out": [], "other_files": ["a.md", "b.md"]}),
+                "Now the same in all your tools. Also changed: a.md, b.md.",
+            ),
+        ] {
+            assert_eq!(said(line), want);
+        }
+    }
 
     #[test]
     fn ux_ask_9_every_page_version_of_this_chat_is_named_once() {

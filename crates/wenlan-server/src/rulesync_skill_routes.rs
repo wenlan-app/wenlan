@@ -64,7 +64,7 @@ mod twin;
 pub(crate) use sent::flow_agent_save_where;
 pub(crate) use sent::{
     flow_agent_save, is_sent_edit, may_send_edit, send_tool_edits, send_tool_edits_left_for,
-    sent_edit_lines, undo_sent_edit,
+    sent_edit_lines, undo_sent_edit, untold_skills,
 };
 pub(crate) use twin::TakenIn;
 

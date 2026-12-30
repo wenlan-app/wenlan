@@ -14,7 +14,9 @@ use wenlan_types::undo::{undo_code, ChangedPage, UndoStep};
 use wenlan_types::untold::ToldRequest;
 
 use super::{held_changes, message_card, url_encode_simple, TransportMode, WenlanMcpServer};
-use crate::card_click::{CARD_UNDO_KEY_META_KEY, EARLIER_UNDO_KEY_META_KEY};
+use crate::card_click::{
+    APART_UNDO_KEY_META_KEY, CARD_UNDO_KEY_META_KEY, EARLIER_UNDO_KEY_META_KEY,
+};
 use crate::client::WenlanError;
 use crate::updated::{attach_card, CardNote, UpdatedCard};
 
@@ -263,6 +265,10 @@ impl WenlanMcpServer {
         self.offer_undo(result, CARD_UNDO_KEY_META_KEY, &card.items);
         if let Some(earlier) = &card.earlier {
             self.offer_undo(result, EARLIER_UNDO_KEY_META_KEY, &earlier.items);
+        }
+        for (place, item) in card.apart.iter().enumerate() {
+            let key = format!("{APART_UNDO_KEY_META_KEY}{place}");
+            self.offer_undo(result, &key, std::slice::from_ref(item));
         }
         Ok(())
     }

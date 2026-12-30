@@ -8,7 +8,7 @@
 use axum::{extract::State, http::HeaderMap, response::Json};
 use tokio::sync::Mutex;
 use wenlan_core::db::MemoryDB;
-use wenlan_types::untold::{Told, ToldRequest, UntoldChanges};
+use wenlan_types::untold::{Told, ToldRequest, UntoldChanges, UntoldSkill};
 
 use crate::error::ServerError;
 use crate::route_registry::{get, post, TrackedRouter};
@@ -42,6 +42,24 @@ async fn told(db: &MemoryDB) -> Result<Option<Told>, ServerError> {
 async fn save(db: &MemoryDB, told: &Told) -> Result<(), ServerError> {
     let told = serde_json::to_string(told).map_err(|e| ServerError::Internal(e.to_string()))?;
     Ok(db.set_app_metadata(TOLD_KEY, &told).await?)
+}
+
+/// `None` when Wenlan could not read them, so nothing counts as told.
+async fn skills(told: &Told) -> Option<Vec<UntoldSkill>> {
+    let told = told.clone();
+    let data = wenlan_core::config::data_root().join("rulesync");
+    let read = move || crate::rulesync_registry::untold_skills(&data, &told);
+    match tokio::task::spawn_blocking(read).await {
+        Ok(Ok(skills)) => Some(skills),
+        Ok(Err(error)) => {
+            tracing::warn!(%error, "Could not read which skills changed");
+            None
+        }
+        Err(error) => {
+            tracing::warn!(%error, "Could not read which skills changed");
+            None
+        }
+    }
 }
 
 /// GET /api/changes/untold
@@ -124,10 +142,17 @@ pub async fn handle_untold(
     }
     pages.sort_by_key(|page| std::cmp::Reverse(page.at));
     // Nothing is told by a card with no line on it.
-    let until = (matches!(scope, wenlan_core::read_scope::ReadScope::Global)
+    let skills = skills(&told).await;
+    let until = (skills.is_some()
+        && matches!(scope, wenlan_core::read_scope::ReadScope::Global)
         && !(pages.is_empty() && more))
         .then_some(now - SETTLE_SECS);
-    Ok(Json(UntoldChanges { pages, until, more }))
+    Ok(Json(UntoldChanges {
+        pages,
+        skills: skills.unwrap_or_default(),
+        until,
+        more,
+    }))
 }
 
 /// POST /api/changes/told

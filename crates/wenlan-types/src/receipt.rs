@@ -98,6 +98,9 @@ pub struct UpdatedItem {
     /// The rest of the change, which waits for the person or stayed out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub left_out: Option<String>,
+    /// What the change means for the person, in a sentence or two.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     /// Why it did not happen. `action` then names what was asked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_done: Option<String>,
@@ -127,6 +130,10 @@ pub struct UpdatedCard {
     /// What changed outside this chat and was on no card yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub earlier: Option<EarlierChanges>,
+    /// Of what changed outside this chat, what is never only counted: each
+    /// with its old and new words and an Undo of its own (UX-ASK-5).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub apart: Vec<UpdatedItem>,
 }
 
 /// One line for all of it, and each change for a person who asks (UX-ASK-6).
@@ -211,6 +218,7 @@ impl UpdatedItem {
             said: None,
             text: None,
             left_out: None,
+            note: None,
             not_done: None,
             undo: None,
             page: None,
@@ -253,6 +261,11 @@ impl UpdatedItem {
 }
 
 impl UpdatedCard {
+    /// It also shows what changed outside this chat.
+    pub fn tells_of_others(&self) -> bool {
+        self.earlier.is_some() || !self.apart.is_empty()
+    }
+
     /// The card for one call. A call whose changes wait is drawn whole, with
     /// every line the person decides on, and so has no headline.
     pub fn new(items: Vec<UpdatedItem>) -> Self {
@@ -284,6 +297,7 @@ impl UpdatedCard {
             items,
             waiting_plan: None,
             earlier: None,
+            apart: Vec::new(),
         }
     }
 
@@ -296,6 +310,7 @@ impl UpdatedCard {
             items: Vec::new(),
             waiting_plan: None,
             earlier: None,
+            apart: Vec::new(),
         }
     }
 }
