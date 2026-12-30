@@ -378,8 +378,12 @@ async fn ux_who_7_no_background_step_takes_up_a_forgotten_memory() {
     let mut long_title = memory_doc();
     long_title.title = long_title.content.clone();
     db.upsert_documents(vec![long_title]).await.unwrap();
-    async fn taken_up(db: &MemoryDB) -> [bool; 4] {
+    async fn taken_up(db: &MemoryDB) -> [bool; 5] {
         [
+            !db.reconcile_capture_frontier(0, "", -1, 9)
+                .await
+                .unwrap()
+                .is_empty(),
             !db.find_memories_without_entities(9)
                 .await
                 .unwrap()
@@ -398,11 +402,11 @@ async fn ux_who_7_no_background_step_takes_up_a_forgotten_memory() {
                 > 0,
         ]
     }
-    assert_eq!(taken_up(&db).await, [true; 4]);
+    assert_eq!(taken_up(&db).await, [true; 5]);
     db.forget_memory(SOURCE_ID, "person", "test").await.unwrap();
-    assert_eq!(taken_up(&db).await, [false; 4]);
+    assert_eq!(taken_up(&db).await, [false; 5]);
     db.restore_forgotten_memory(SOURCE_ID, "person")
         .await
         .unwrap();
-    assert_eq!(taken_up(&db).await, [true; 4]);
+    assert_eq!(taken_up(&db).await, [true; 5]);
 }
