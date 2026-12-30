@@ -8037,6 +8037,31 @@ impl WenlanMcpServer {
                         .into(),
                 );
             }
+            if !page.turned_down.is_empty() {
+                let changes: Vec<serde_json::Value> = page
+                    .turned_down
+                    .iter()
+                    .map(|no| {
+                        let mut value = serde_json::json!({
+                            "sentence": no.sentence,
+                            "suggested": no.suggested,
+                        });
+                        if let Some(day) = crate::query_output::updated_day(no.ts) {
+                            value["day"] = day.into();
+                        }
+                        value
+                    })
+                    .collect();
+                object.insert(
+                    "turned_down".into(),
+                    serde_json::json!({
+                        "changes": changes,
+                        "note": "The user said no to these suggestions (an empty one was to take \
+                                 the sentence out). Do not suggest or write the same again \
+                                 unless the user asks or something newer than that day speaks for it.",
+                    }),
+                );
+            }
             if !page.linked_changed.is_empty() {
                 object.insert(
                     "linked_changed".into(),
@@ -19723,7 +19748,12 @@ mod tests {
                 ],
                 "linked_changed": [{"page_id": "page_d", "title": "Roadmap", "version": 5}],
                 "sentences_waiting": ["The launch is in March."],
-                "update_waiting": true
+                "update_waiting": true,
+                "turned_down": [{
+                    "sentence": "The launch is in March.",
+                    "suggested": "The launch is in May.",
+                    "ts": 1_798_000_000
+                }]
             })))
             .mount(&mock)
             .await;
@@ -19751,6 +19781,14 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("out of date"));
+        // UX-WHO-16
+        let no = &value["turned_down"]["changes"][0];
+        assert_eq!(no["suggested"], "The launch is in May.");
+        assert!(no["day"].is_string(), "{no}");
+        assert!(value["turned_down"]["note"]
+            .as_str()
+            .unwrap()
+            .contains("Do not suggest or write the same again"));
     }
 
     /// A page with nothing to report keeps the old shape: no `basis`, no
