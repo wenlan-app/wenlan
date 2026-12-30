@@ -609,12 +609,21 @@ async fn a_claim_leaves_what_is_in_another_space_on_the_list() {
         .unwrap();
     assert_eq!(claim.sources.len(), 2);
     assert_eq!(claim.skipped, ["far"]);
+    assert!(claim.other_space);
     release_new(&claim.token).unwrap();
     let left = claim_new(&db, &ReadScope::Global, &["far".into()], None)
         .await
         .unwrap();
     assert_eq!(left.sources.len(), 1);
     release_new(&left.token).unwrap();
+
+    // Too little is left of a pair from two Spaces: it says why.
+    let pair = ["near_a".into(), "far".into()];
+    let Err(SteepError::Invalid(why)) = claim_new(&db, &ReadScope::Global, &pair, None).await
+    else {
+        panic!("one short note makes no page")
+    };
+    assert!(why.contains(OTHER_SPACE_NOTE), "{why}");
 }
 
 #[tokio::test]

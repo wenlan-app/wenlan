@@ -112,7 +112,8 @@ pub struct SteepNewClaimResponse {
     pub held_until: i64,
     /// The items' text, numbered. The page cites them as `[n]`.
     pub sources: Vec<crate::steep::SteepSource>,
-    /// Items left out: already in a page, held by another run, or gone.
+    /// Items left out: already in a page, held by another run, gone, or in
+    /// another Space than the rest (then `warnings` says so).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped: Vec<String>,
     /// Plain words on what to write.

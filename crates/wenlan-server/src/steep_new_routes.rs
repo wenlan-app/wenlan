@@ -250,12 +250,16 @@ pub async fn handle_steep_new_claim(
     if claim.joins_only {
         note = JOINS_ONLY_NOTE.to_string();
     }
-    let warnings = claim.thin_group.then(|| {
+    let thin = claim.thin_group.then(|| {
         format!(
             "Thin group: only {} sources were claimed while plenty of material is still waiting. Continue if they form a real topic; otherwise release and regroup.",
             claim.sources.len()
         )
     });
+    let elsewhere = claim
+        .other_space
+        .then(|| wenlan_core::steep_new::OTHER_SPACE_NOTE.to_string());
+    let warnings = thin.into_iter().chain(elsewhere).collect();
     let next_step = if claim.joins_only {
         NEXT_JOIN
     } else if claim.organize.is_some() {
@@ -272,7 +276,7 @@ pub async fn handle_steep_new_claim(
         organize: claim.organize,
         link_targets: claim.link_targets,
         existing_page: claim.existing_page,
-        warnings: warnings.into_iter().collect(),
+        warnings,
         next_step: next_step.to_string(),
     }))
 }

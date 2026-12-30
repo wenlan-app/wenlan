@@ -630,7 +630,13 @@ pub struct NewPageClaim {
     pub joins_only: bool,
     /// Not all of them may be added to `existing_page` now (UX-ASK-10).
     pub page_stays: bool,
+    /// Some were left out because they are in another Space.
+    pub other_space: bool,
 }
+
+/// Why items stayed on the list, for the caller.
+pub const OTHER_SPACE_NOTE: &str = "Some items are in another Space and stay on the list. A page \
+     takes sources of one Space, so claim those as a group of their own.";
 
 // Both manual and automatic scoped claims must still refer to the same
 // sources when the create or attachment transaction actually runs.
@@ -787,6 +793,7 @@ async fn claim_items(
         }
     }
     let most = most.clone();
+    let asked = taken.len();
     taken.retain(|m| {
         let stays = m.item.space == most;
         if !stays {
@@ -794,6 +801,7 @@ async fn claim_items(
         }
         stays
     });
+    let other_space = taken.len() < asked;
 
     let source_ids: Vec<String> = taken
         .iter()
@@ -872,8 +880,13 @@ async fn claim_items(
         only_what_may_join(db, &page.page_id, &ids).await?;
     }
     if too_little && joins.is_none() {
+        let why = if other_space {
+            format!(". {OTHER_SPACE_NOTE}")
+        } else {
+            String::new()
+        };
         return Err(SteepError::Invalid(format!(
-            "too little to make a note from ({distinct_chars} characters from one source; copies count once). Group it with related items, claim it with the exact title of the page in the same Space it belongs to as the topic, or leave it for later"
+            "too little to make a note from ({distinct_chars} characters from one source; copies count once). Group it with related items, claim it with the exact title of the page in the same Space it belongs to as the topic, or leave it for later{why}"
         )));
     }
     let waiting_after_claim = new_material_count(db, scope)
@@ -1007,6 +1020,7 @@ async fn claim_items(
         thin_group,
         joins_only: too_little,
         page_stays,
+        other_space,
     })
 }
 
