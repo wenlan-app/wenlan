@@ -305,6 +305,76 @@ fn ux_you_2_undo_of_the_first_fact_keeps_the_heading_of_the_others() {
 }
 
 #[test]
+fn ux_you_2_undo_leaves_the_persons_own_lines_and_headings() {
+    // The page before, what a tool adds, what the page says then, and after Undo.
+    let cases = [
+        // The person wrote the same line, or nearly the same, higher up.
+        (
+            "## You\n\n- Paints birds",
+            &["Likes tea"][..],
+            "## You\n\n- Likes tea\n- Paints birds\n- Likes tea",
+            "## You\n\n- Likes tea\n- Paints birds",
+        ),
+        (
+            "## You\n\n- Paints birds",
+            &["Likes tea"],
+            "## You\n\n- Likes tea?\n- Paints birds\n- Likes tea",
+            "## You\n\n- Likes tea?\n- Paints birds",
+        ),
+        // A heading the person wrote stays, also with nothing under it.
+        (
+            "## You\n\n- Paints birds",
+            &["Likes tea"],
+            "## You\n\n- Paints birds\n## Things to ask Mum\n- Likes tea",
+            "## You\n\n- Paints birds\n## Things to ask Mum",
+        ),
+        // The section goes with its last line, and stays for a line since.
+        (
+            "## You\n\n- Paints birds",
+            &["Likes tea", "Runs"],
+            "## You\n\n- Runs",
+            "",
+        ),
+        (
+            "",
+            &["Likes tea", "Runs"],
+            "## You\n\n- Runs\n- Reads",
+            "## You\n\n- Reads",
+        ),
+        // A section the person renamed keeps its new name.
+        (
+            "",
+            &["Likes tea"],
+            "## Me\n\n- Likes tea\n- Reads",
+            "## Me\n\n- Reads",
+        ),
+    ];
+    for (before, added, since, left) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = open_at(dir.path(), 1);
+        store.save(before, "").unwrap();
+        let facts: Vec<_> = added.iter().map(|line| fact(line)).collect();
+        let step = store.change(&facts, &[], "codex").unwrap();
+        store.save(since, &step.page.text).unwrap();
+        let page = store.undo(Some(&step.change.unwrap().id), None);
+        assert_eq!(page.unwrap().page.text, left, "after {since:?}");
+    }
+}
+
+#[test]
+fn ux_you_2_undo_of_a_save_takes_back_every_line_of_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open_at(dir.path(), 1);
+    let first = "## You\n\n- Likes tea";
+    store.change(&[fact("Likes tea")], &[], "codex").unwrap();
+    let saved = store.save("## You\n\n- Likes tea!\n- Runs", first);
+    let saved = saved.unwrap().change.unwrap().id;
+    store.change(&[fact("Reads")], &[], "codex").unwrap();
+    let page = store.undo(Some(&saved), None).unwrap().page;
+    assert_eq!(page.text, format!("{first}\n- Reads"));
+}
+
+#[test]
 fn ux_you_2_undo_takes_back_only_what_still_stands() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = open_at(dir.path(), 1);
