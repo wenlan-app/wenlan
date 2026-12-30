@@ -356,7 +356,6 @@ enum MemberOutput {
     WriteConflict {
         page_id: String,
         expected_version: i64,
-        current_version: Option<i64>,
     },
     Rename(MemberRenamePageResponse),
     Archive(MemberRemovalReceipt),
@@ -382,15 +381,11 @@ impl MemberOutput {
             Self::WriteConflict {
                 page_id,
                 expected_version,
-                current_version,
-            } => {
-                let current = current_version
-                    .map(|version| format!(" It is now version {version}."))
-                    .unwrap_or_default();
-                Ok(member_error_owned(format!(
-                    "Page {page_id} changed after version {expected_version}.{current} Read it again and retry."
-                )))
-            }
+            } => Ok(member_error_owned(format!(
+                "Page {page_id} was not saved with version {expected_version}. Read it again: if it \
+                 changed since, make your change in the text it returns; if it did not, tell the \
+                 person it was refused."
+            ))),
             Self::Rename(receipt) => Ok(member_success(render_rename(&receipt))),
             Self::Archive(receipt) => Ok(member_success(render_archive(&receipt))),
             Self::Error(message) => Ok(member_error(message)),
@@ -803,15 +798,9 @@ async fn member_write_page(
             let receipt: MemberWriteReceipt = match client.put_save(&path, &request).await {
                 Ok(receipt) => receipt,
                 Err(WenlanError::Api { status: 409, .. }) => {
-                    let current_version = client
-                        .get::<wenlan_types::member_view::MemberPageRead>(&path)
-                        .await
-                        .ok()
-                        .map(|page| page.page.page.version);
                     return Ok(MemberOutput::WriteConflict {
                         page_id,
                         expected_version,
-                        current_version,
                     });
                 }
                 Err(error) => return Ok(MemberOutput::Error(closed_error(&error, server))),
