@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Protocol
 
 from release_archive import MAX_ARCHIVE_BYTES, safe_extract_archive, safe_extract_zip
+from release_lines import LINES, line_of, pr_branch
 from release_targets import release_assets
 
 
@@ -40,10 +41,9 @@ CI_WORKFLOW_PATH = ".github/workflows/ci.yml"
 OBSERVER_WORKFLOW_PATH = ".github/workflows/release-candidate-observer.yml"
 CI_WORKFLOW_FILE = "ci.yml"
 OBSERVER_WORKFLOW_FILE = "release-candidate-observer.yml"
-RELEASE_BRANCH = "release-please--branches--main"
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 RELEASE_MERGE_TITLE_RE = re.compile(
-    r"^chore\(main\): release [0-9]+\.[0-9]+\.[0-9]+"
+    r"^chore\((main|release)\): release [0-9]+\.[0-9]+\.[0-9]+"
     r"(?:[-.][0-9A-Za-z.-]+)? \(#([1-9][0-9]*)\)$"
 )
 DIGEST_RE = re.compile(r"^sha256:([0-9a-f]{64})$")
@@ -133,6 +133,7 @@ def _release_context(
     api: PromotionApi,
     repository: str,
     main_sha: str,
+    line: str,
     *,
     pr_api: MERGE_PROOF.JsonApi | None = None,
 ) -> tuple[object | None, str | None]:
@@ -154,8 +155,8 @@ def _release_context(
         pr = _mapping(raw, "associated pull request")
         head = _mapping(pr.get("head"), "associated pull request head")
         base = _mapping(pr.get("base"), "associated pull request base")
-        if head.get("ref") == RELEASE_BRANCH:
-            if base.get("ref") != "main":
+        if head.get("ref") == pr_branch(line):
+            if base.get("ref") != line:
                 malformed_release_like = True
             else:
                 release_like.append(pr)
@@ -176,9 +177,11 @@ def _release_context(
             raise PromotionError(f"Git commit {main_sha} has no message")
         title = message.splitlines()[0] if message.splitlines() else ""
         match = RELEASE_MERGE_TITLE_RE.fullmatch(title)
-        if match is None:
+        # A title of the other line is no release here: a release branch may start on
+        # main's last release commit.
+        if match is None or match.group(1) != line:
             return None, None
-        pr_number = int(match.group(1))
+        pr_number = int(match.group(2))
         fallback = _mapping(
             proof_pr_api.get_json(f"/repos/{repository}/pulls/{pr_number}"),
             f"pull request {pr_number}",
@@ -187,8 +190,8 @@ def _release_context(
         fallback_base = _mapping(fallback.get("base"), "release title pull request base")
         if (
             fallback.get("number") != pr_number
-            or fallback_head.get("ref") != RELEASE_BRANCH
-            or fallback_base.get("ref") != "main"
+            or fallback_head.get("ref") != pr_branch(line)
+            or fallback_base.get("ref") != line
         ):
             raise PromotionError(
                 "release-like commit title does not resolve to the release-please PR"
@@ -204,7 +207,7 @@ def _release_context(
         api,
         repository,
         event_name="push",
-        ref="refs/heads/main",
+        ref=f"refs/heads/{line}",
         sha=main_sha,
         # GitHub's commit-to-PR association can be briefly inconsistent just
         # after a squash merge. Reuse the compatibility snapshot that already
@@ -254,6 +257,7 @@ def _source_run(
     repository_id: int,
     head_sha: str,
     check_suite_id: int,
+    line: str,
 ) -> dict:
     payload = _mapping(
         api.get_json(
@@ -281,7 +285,7 @@ def _source_run(
             or run.get("event") != "pull_request"
             or run.get("status") != "completed"
             or run.get("conclusion") != "success"
-            or run.get("head_branch") != RELEASE_BRANCH
+            or run.get("head_branch") != pr_branch(line)
             or run.get("head_sha") != head_sha
             or run_repo.get("id") != repository_id
             or run_repo.get("full_name") != repository
@@ -338,7 +342,7 @@ def _source_run_jobs(api: PromotionApi, repository: str, source_run: dict) -> li
 
 
 def _require_base_proof_or_full_matrix(
-    api: PromotionApi, repository: str, source_run: dict, base_sha: str
+    api: PromotionApi, repository: str, source_run: dict, base_sha: str, line: str
 ) -> str:
     """Return which evidence covers the omitted lanes, or raise.
 
@@ -354,7 +358,7 @@ def _require_base_proof_or_full_matrix(
         raise PromotionError(f"candidate CI has {len(proofs)} base proof jobs")
     conclusion = proofs[0].get("conclusion")
     if conclusion == "success":
-        verify_main_ci(api, repository, base_sha)
+        verify_main_ci(api, repository, base_sha, line=line)
         return "main-ci"
     if conclusion != "skipped":
         raise PromotionError(f"candidate base proof concluded {conclusion!r}")
@@ -363,11 +367,13 @@ def _require_base_proof_or_full_matrix(
         raise PromotionError(
             "candidate skipped the base proof but did not run the complete matrix"
         )
-    _require_green_base(api, repository, base_sha)
+    _require_green_base(api, repository, base_sha, line)
     return "full-matrix"
 
 
-def _require_green_base(api: PromotionApi, repository: str, base_sha: str) -> None:
+def _require_green_base(
+    api: PromotionApi, repository: str, base_sha: str, line: str
+) -> None:
     """A full-matrix candidate still lands only on a green base.
 
     It ran its own lanes so its PR CI did not have to wait for main, but main
@@ -377,7 +383,7 @@ def _require_green_base(api: PromotionApi, repository: str, base_sha: str) -> No
     """
     repository_info = _mapping(api.get_json(f"/repos/{repository}"), "repository metadata")
     repository_id = _positive_int(repository_info.get("id"), "repository id")
-    run = _main_ci_run_for_sha(api, repository, repository_id, base_sha)
+    run = _main_ci_run_for_sha(api, repository, repository_id, base_sha, line)
     status = run.get("status")
     if status in MAIN_CI_PENDING_STATUSES:
         raise PromotionError(
@@ -388,7 +394,7 @@ def _require_green_base(api: PromotionApi, repository: str, base_sha: str) -> No
     if run.get("conclusion") != "success":
         raise PromotionError(
             f"base main CI run {run['id']} concluded {run.get('conclusion')!r}; "
-            "fix main before releasing"
+            f"fix {line} before releasing"
         )
 
 
@@ -675,6 +681,7 @@ def verify_main(
     main_sha: str,
     temp_root: Path,
     *,
+    line: str = "main",
     wait_seconds: int = 0,
     sleep=time.sleep,
     pr_api: MERGE_PROOF.JsonApi | None = None,
@@ -689,7 +696,9 @@ def verify_main(
         repository_id = _positive_int(repository_info.get("id"), "repository id")
         if repository_info.get("full_name") != repository:
             raise PromotionError("repository metadata differs from workflow scope")
-        proof, head_sha = _release_context(api, repository, main_sha, pr_api=pr_api)
+        proof, head_sha = _release_context(
+            api, repository, main_sha, line, pr_api=pr_api
+        )
         if proof is None or head_sha is None:
             return GateResult(
                 "ordinary",
@@ -699,7 +708,7 @@ def verify_main(
         tree_sha = _tree_sha(api, repository, main_sha)
         check_suite_id = _conclusion_check_suite(api, repository, head_sha)
         source_run = _source_run(
-            api, repository, repository_id, head_sha, check_suite_id
+            api, repository, repository_id, head_sha, check_suite_id, line
         )
         deadline = time.monotonic() + max(wait_seconds, 0)
         while True:
@@ -761,10 +770,11 @@ def verify_queue(
         group = _mapping(payload.get("merge_group"), "merge group")
         queue_sha = _sha(group.get("head_sha"), "queue head SHA")
         base_sha = _sha(group.get("base_sha"), "queue base SHA")
-        if group.get("base_ref") != "refs/heads/main":
-            raise PromotionError("queue base ref is not main")
+        line = str(group.get("base_ref", "")).removeprefix("refs/heads/")
+        if line not in LINES or group.get("base_ref") != f"refs/heads/{line}":
+            raise PromotionError("queue base ref is not a release line")
         match = re.fullmatch(
-            r"(?:refs/heads/)?gh-readonly-queue/main/pr-([1-9][0-9]*)-[0-9a-f]{40}",
+            rf"(?:refs/heads/)?gh-readonly-queue/{line}/pr-([1-9][0-9]*)-[0-9a-f]{{40}}",
             str(group.get("head_ref", "")),
         )
         if match is None:
@@ -774,8 +784,10 @@ def verify_queue(
             api.get_json(f"/repos/{repository}/pulls/{number}"), "queued pull request"
         )
         head = _mapping(pr.get("head"), "queued pull request head")
-        if head.get("ref") != RELEASE_BRANCH:
+        if line_of(head.get("ref")) is None:
             return GateResult("ordinary", "queue entry is not the release PR")
+        if head.get("ref") != pr_branch(line):
+            raise PromotionError("queued release PR belongs to the other line")
         if pr.get("number") != number:
             raise PromotionError("queue PR number differs from its ref")
         version, head_sha = VALIDATOR.validate_trusted_release_candidate(
@@ -792,11 +804,11 @@ def verify_queue(
         repository_id = _positive_int(repository_info.get("id"), "repository id")
         check_suite_id = _conclusion_check_suite(api, repository, head_sha)
         source_run = _source_run(
-            api, repository, repository_id, head_sha, check_suite_id
+            api, repository, repository_id, head_sha, check_suite_id, line
         )
         # Either path lands only on a base whose main CI succeeded; a candidate
         # that ran the complete matrix just did not have to wait for it.
-        _require_base_proof_or_full_matrix(api, repository, source_run, base_sha)
+        _require_base_proof_or_full_matrix(api, repository, source_run, base_sha, line)
         receipt, artifact = _find_receipt(
             api, repository, repository_id, source_run, number,
             head_sha, tree_sha, temp_root,
@@ -808,7 +820,7 @@ def verify_queue(
             api.get_json(f"/repos/{repository}/pulls/{number}"), "latest queued PR"
         )
         latest_main = _mapping(
-            api.get_json(f"/repos/{repository}/git/ref/heads/main"), "latest main ref"
+            api.get_json(f"/repos/{repository}/git/ref/heads/{line}"), "latest line ref"
         )
         main_object = _mapping(latest_main.get("object"), "latest main object")
         if (
@@ -821,7 +833,7 @@ def verify_queue(
             or main_object.get("type") != "commit"
             or main_object.get("sha") != base_sha
         ):
-            raise PromotionError("release candidate or main moved during queue verification")
+            raise PromotionError(f"release candidate or {line} moved during queue verification")
         return GateResult(
             "validated", "queue tree, current base CI and closed candidate receipt verified",
             receipt=receipt, receipt_artifact=artifact,
@@ -889,6 +901,7 @@ def _main_ci_run(
     main_sha: str,
     run_id: int | None,
     run_attempt: int | None,
+    line: str,
 ) -> dict:
     if run_id is None:
         payload = _mapping(
@@ -904,7 +917,7 @@ def _main_ci_run(
             if isinstance(raw, dict)
             and raw.get("event") == "push"
             and raw.get("head_sha") == main_sha
-            and raw.get("head_branch") == "main"
+            and raw.get("head_branch") == line
         ]
         run_ids = {candidate.get("id") for candidate in candidates}
         if len(run_ids) != 1:
@@ -939,7 +952,7 @@ def _main_ci_run(
         or run.get("event") != "push"
         or run.get("status") != "completed"
         or run.get("conclusion") != "success"
-        or run.get("head_branch") != "main"
+        or run.get("head_branch") != line
         or run.get("head_sha") != main_sha
         or workflow.get("id") != workflow_id
         or workflow.get("path") != CI_WORKFLOW_PATH
@@ -954,8 +967,9 @@ def _verify_main_ci_once(
     repository: str,
     repository_id: int,
     main_sha: str,
+    line: str,
 ) -> dict:
-    run = _main_ci_run_for_sha(api, repository, repository_id, main_sha)
+    run = _main_ci_run_for_sha(api, repository, repository_id, main_sha, line)
     run_id = run["id"]
     status = run.get("status")
     conclusion = run.get("conclusion")
@@ -977,10 +991,12 @@ def _main_ci_run_for_sha(
     repository: str,
     repository_id: int,
     main_sha: str,
+    line: str,
 ) -> dict:
-    """The one identity-checked main push CI run for a SHA, in any state."""
+    """The one identity-checked push CI run on `line` for a SHA, in any state."""
     path = f"/repos/{repository}/actions/workflows/{CI_WORKFLOW_FILE}/runs"
-    params = {"event": "push", "head_sha": main_sha, "per_page": 100}
+    # A release branch starts on a main commit, so one commit can have a run on each line.
+    params = {"branch": line, "event": "push", "head_sha": main_sha, "per_page": 100}
     payload = _mapping(
         api.get_json(path, params=params),
         "main CI workflow runs",
@@ -1021,7 +1037,7 @@ def _main_ci_run_for_sha(
         run.get("id") != run_id
         or run.get("path") != CI_WORKFLOW_PATH
         or run.get("event") != "push"
-        or run.get("head_branch") != "main"
+        or run.get("head_branch") != line
         or run.get("head_sha") != main_sha
         or head_repository.get("fork") is not False
         or workflow.get("id") != workflow_id
@@ -1038,6 +1054,7 @@ def verify_main_ci(
     repository: str,
     main_sha: str,
     *,
+    line: str = "main",
     wait_seconds: int = 0,
     sleep=time.sleep,
     monotonic=time.monotonic,
@@ -1061,6 +1078,7 @@ def verify_main_ci(
                 repository,
                 repository_id,
                 main_sha,
+                line,
             )
         except PendingEvidence as error:
             remaining = deadline - monotonic()
@@ -1292,11 +1310,14 @@ def consume_main_receipt(
     main_sha: str,
     temp_root: Path,
     *,
+    line: str = "main",
     main_run_id: int | None = None,
     main_run_attempt: int | None = None,
     pr_api: MERGE_PROOF.JsonApi | None = None,
 ) -> tuple[GateResult, dict | None]:
-    result = verify_main(api, repository, main_sha, temp_root, pr_api=pr_api)
+    result = verify_main(
+        api, repository, main_sha, temp_root, line=line, pr_api=pr_api
+    )
     if result.state != "validated":
         return result, None
     try:
@@ -1311,6 +1332,7 @@ def consume_main_receipt(
             main_sha,
             main_run_id,
             main_run_attempt,
+            line,
         )
         plan = _download_main_plan(
             api, repository, repository_id, main_run, temp_root
@@ -1435,6 +1457,7 @@ def _main(argv: list[str]) -> int:
     gate = subparsers.add_parser("gate-main")
     gate.add_argument("--repository", required=True)
     gate.add_argument("--sha", required=True)
+    gate.add_argument("--line", choices=LINES, default="main")
     gate.add_argument("--temp-root", required=True, type=Path)
     gate.add_argument("--wait-seconds", type=int, default=0)
     gate.add_argument("--github-output", required=True, type=Path)
@@ -1451,11 +1474,13 @@ def _main(argv: list[str]) -> int:
     verify_ci = subparsers.add_parser("verify-main-ci")
     verify_ci.add_argument("--repository", required=True)
     verify_ci.add_argument("--sha", required=True)
+    verify_ci.add_argument("--line", choices=LINES, default="main")
     verify_ci.add_argument("--wait-seconds", type=int, default=0)
 
     consume = subparsers.add_parser("consume-main-receipt")
     consume.add_argument("--repository", required=True)
     consume.add_argument("--sha", required=True)
+    consume.add_argument("--line", choices=LINES, default="main")
     consume.add_argument("--temp-root", required=True, type=Path)
     consume.add_argument("--github-output", required=True, type=Path)
     consume.add_argument("--plan-output", type=Path)
@@ -1489,6 +1514,7 @@ def _main(argv: list[str]) -> int:
                 api,
                 args.repository,
                 args.sha,
+                line=args.line,
                 wait_seconds=max(args.wait_seconds, 0),
             )
         except Exception as error:
@@ -1528,6 +1554,7 @@ def _main(argv: list[str]) -> int:
             args.repository,
             args.sha,
             args.temp_root,
+            line=args.line,
             wait_seconds=max(args.wait_seconds, 0),
             pr_api=pr_api,
         )
@@ -1549,6 +1576,7 @@ def _main(argv: list[str]) -> int:
             args.repository,
             args.sha,
             args.temp_root,
+            line=args.line,
             main_run_id=args.main_run_id,
             main_run_attempt=args.main_run_attempt,
             pr_api=pr_api,
