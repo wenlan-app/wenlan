@@ -66,7 +66,7 @@ describe("TeamSection", () => {
     vi.useRealTimers();
   });
 
-  it("UX-SIGN-15: an earlier \"no team\" is not shown once reads fail", async () => {
+  it("UX-SIGN-15: an earlier answer of no team is not shown once reads fail", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.mocked(teamStatus).mockResolvedValue({ members: [], spaces: [], listening: null });
     renderSection();

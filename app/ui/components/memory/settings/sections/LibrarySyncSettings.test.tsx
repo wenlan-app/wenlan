@@ -69,7 +69,7 @@ afterEach(() => {
 });
 
 describe("library sync row", () => {
-  it("UX-SIGN-15: an earlier \"off\" is not shown once reads fail, an earlier \"on\" stays", async () => {
+  it("UX-SIGN-15: an earlier answer of off is not shown once reads fail, and one of on stays", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.mocked(listShares).mockResolvedValue([]);
     renderRow();
