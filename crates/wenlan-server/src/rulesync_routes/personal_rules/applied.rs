@@ -384,6 +384,7 @@ impl Setup {
             target: AutoTarget::Shared,
             lines: going.clone(),
             state: AutoState::Applied,
+            said_yes: false,
             skipped_tools: Vec::new(),
         };
         let keep_waiting = |setup: &Setup, change: &AutoChange| -> Result<AutoOutcome> {
@@ -541,6 +542,7 @@ impl Setup {
             target: target.clone(),
             lines: going.clone(),
             state: AutoState::Applied,
+            said_yes: false,
             skipped_tools: Vec::new(),
         };
         if must_wait(&manifest, false) {
@@ -884,6 +886,7 @@ impl Setup {
                 target: AutoTarget::SpaceLines,
                 lines: Vec::new(),
                 state: AutoState::Applied,
+                said_yes: false,
                 skipped_tools: Vec::new(),
             });
         for line in lines {
@@ -1042,7 +1045,9 @@ impl AiPlanOutcome {
     }
 }
 
-fn layer_text(master: &PersonalMaster, layer: &PersonalRuleLayer) -> String {
+pub(super) const NEW_ORDER: &str = "Your rules were put in a new order.";
+
+pub(super) fn layer_text(master: &PersonalMaster, layer: &PersonalRuleLayer) -> String {
     match layer {
         PersonalRuleLayer::Shared => master.shared.clone(),
         PersonalRuleLayer::Tool { tool } => master.overlays.get(tool).cloned().unwrap_or_default(),
@@ -1279,7 +1284,7 @@ fn changed_lines(plan: &PersonalRulePlan) -> Vec<String> {
         let what = if plan.lines_taken_out() > 0 {
             TOOK_OUT_ONLY
         } else {
-            "Your rules were put in a new order."
+            NEW_ORDER
         };
         put_in.push(what.into());
     }
@@ -1340,6 +1345,7 @@ fn ai_change(plan: &PersonalRulePlan, app: Option<&str>, memories: Vec<String>) 
         },
         lines,
         state: AutoState::Applied,
+        said_yes: false,
         skipped_tools: Vec::new(),
     }
 }
@@ -1366,7 +1372,10 @@ pub(super) fn approved_change(
         .then(|| AutoUpdate {
             by_wenlan: false,
             from_library: false,
-            record: Some(ai_change(plan, plan.proposer.as_deref(), ai_memories(plan))),
+            record: Some(AutoChange {
+                said_yes: true,
+                ..ai_change(plan, plan.proposer.as_deref(), ai_memories(plan))
+            }),
             undo: None,
             undo_kept: BTreeSet::new(),
         })
@@ -1700,7 +1709,7 @@ fn kind_of(change: &AutoChange) -> AppliedChangeKind {
     }
 }
 
-fn from_of(change: &AutoChange) -> AppliedChangeFrom {
+pub(super) fn from_of(change: &AutoChange) -> AppliedChangeFrom {
     match (change.caller, &change.target) {
         (AutoCaller::WeeklyRetro, AutoTarget::ReadWhenNeeded { .. }) => {
             AppliedChangeFrom::WeeklyLessons
@@ -1783,7 +1792,8 @@ pub(in crate::rulesync_routes) async fn list(
 }
 
 /// Undo is the person's alone: an AI tool cannot take back what Wenlan did
-/// for the person, nor put it back.
+/// for the person, nor put it back. Their press on the card in a chat comes
+/// through `ai_tool::undo`.
 pub(in crate::rulesync_routes) async fn undo(
     State(state): State<SharedState>,
     headers: HeaderMap,
@@ -1997,6 +2007,7 @@ impl Setup {
             target: AutoTarget::Shared,
             lines: failing,
             state: AutoState::Applied,
+            said_yes: false,
             skipped_tools: Vec::new(),
         });
         let moved = passing.rules.len();
