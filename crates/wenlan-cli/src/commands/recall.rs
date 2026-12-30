@@ -39,7 +39,7 @@ pub async fn run(
             print_json(&response)?
         }
         ResolvedFormat::Table => {
-            if response.results.is_empty() && !unfiled.is_empty() {
+            if nothing_here(&response) && !unfiled.is_empty() {
                 println!("Nothing in this Space.");
             } else {
                 print!("{}", format_table(&response, client.base_url()));
@@ -78,6 +78,18 @@ pub async fn run(
         }
     }
     Ok(())
+}
+
+/// No memory and no page of this Space matched.
+fn nothing_here(response: &SearchMemoryResponse) -> bool {
+    response.results.is_empty()
+        && response
+            .supplemental_pages
+            .iter()
+            .flatten()
+            .next()
+            .is_none()
+        && response.linked_pages.iter().flatten().next().is_none()
 }
 
 /// How many matches outside the Space the zero-result hint asks for.
@@ -173,7 +185,7 @@ fn format_table(response: &SearchMemoryResponse, base_url: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{format_table, other_spaces_hint};
+    use super::{format_table, nothing_here, other_spaces_hint};
 
     #[test]
     fn zero_results_hint_does_not_claim_the_memory_exists() {
@@ -201,6 +213,7 @@ mod tests {
                 "page-source-1",
             )]),
         };
+        assert!(!nothing_here(&response), "a page is something");
         assert_eq!(
             format_table(&response, "http://127.0.0.1:7878"),
             "Trip plan\n  Open http://127.0.0.1:7878/#/page/page-source-1\n"
