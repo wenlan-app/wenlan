@@ -4906,7 +4906,7 @@ const en = {
     reason: {
       tooShort: "Too little to write a page from",
       sourcesDidNotMatch: "The page did not match its sources",
-      pageExists: "A page on this already exists. Ask your AI tool to add it",
+      pageExists: "A page on this already exists. It waits here for now",
       other: "Writing stopped before the page was done",
     },
   },
@@ -9760,7 +9760,7 @@ const zhHans = {
     reason: {
       tooShort: "材料太少，写不成一页",
       sourcesDidNotMatch: "写出来的内容和来源对不上",
-      pageExists: "已有这个主题的页面。请让你的 AI 工具加进去",
+      pageExists: "已有这个主题的页面。目前先放在这里",
       other: "还没写完就停了",
     },
   },
@@ -14614,7 +14614,7 @@ const zhHant = {
     reason: {
       tooShort: "材料太少，寫不成一頁",
       sourcesDidNotMatch: "寫出來的內容和來源對不上",
-      pageExists: "已有這個主題的頁面。請讓你的 AI 工具加進去",
+      pageExists: "已有這個主題的頁面。目前先放在這裡",
       other: "還沒寫完就停了",
     },
   },

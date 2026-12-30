@@ -332,6 +332,13 @@ pub(super) struct CreatePageInput<'a> {
     pub(super) new_page_only: bool,
 }
 
+/// Whether each source may be added to this page now. Nothing would write in
+/// the others, so they would only mark it as out of date (UX-ASK-10).
+async fn all_may_join(db: &MemoryDB, page: &str, ids: &[String]) -> Result<bool, WenlanError> {
+    let may = crate::page_waits::that_may_grow(db, page, ids).await?;
+    Ok(may.len() == ids.len())
+}
+
 /// The result of a create that found the page and changed nothing.
 fn already_exists(id: String, title: &str) -> WriteResult {
     WriteResult {
@@ -487,7 +494,11 @@ pub(super) async fn create_page_impl(
             // predicate. Keep that reuse read-only: source attachment has a
             // separate transaction path and must not race a page becoming
             // private after this lookup.
-            if !member_write && !new_page_only && !req.source_memory_ids.is_empty() {
+            if !member_write
+                && !new_page_only
+                && !req.source_memory_ids.is_empty()
+                && all_may_join(db, &existing.page_id, &req.source_memory_ids).await?
+            {
                 return attach_page_sources_checked(
                     db,
                     &existing.page_id,
@@ -553,7 +564,7 @@ pub(super) async fn create_page_impl(
                         matched.id
                     )));
                 }
-                if new_page_only {
+                if new_page_only || !all_may_join(db, &matched.id, &req.source_memory_ids).await? {
                     return Ok(already_exists(matched.id, &matched.title));
                 }
                 let matched_id = matched.id;

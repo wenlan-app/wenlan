@@ -683,11 +683,16 @@ async fn distill_one_cluster_with_tuning(
             // queueing refresh. PageWrite::Attach is idempotent for already
             // linked ids and atomically marks the page source_updated for each
             // new link, so the stale sweep reads the evidence that caused it.
+            let ids = &cluster.source_ids;
+            let may = crate::page_waits::that_may_grow(db, &m.page_id, ids).await?;
+            if may.is_empty() {
+                return Ok(None);
+            }
             page_write(
                 db,
                 PageWrite::Attach {
                     page_id: &m.page_id,
-                    source_memory_ids: &cluster.source_ids,
+                    source_memory_ids: &may,
                     link_reason: "distill_partial_overlap",
                     agent: "distill",
                 },
@@ -697,7 +702,7 @@ async fn distill_one_cluster_with_tuning(
                 "[emergence] cluster '{}' partially overlaps page '{}' ({} new memories) — attached evidence and queued refresh, skipping new-page synth",
                 topic,
                 m.page_title,
-                cluster_size - m.intersection
+                may.len()
             );
             return Ok(None);
         }
@@ -725,17 +730,22 @@ async fn distill_one_cluster_with_tuning(
             if !llm.corrects_sentences() {
                 return Ok(None);
             }
+            // What may not be added now stays unplaced.
+            let ids = &cluster.source_ids;
+            let attached = crate::page_waits::that_may_grow(db, &matched.id, ids).await?;
+            if attached.is_empty() {
+                return Ok(None);
+            }
             page_write(
                 db,
                 PageWrite::Attach {
                     page_id: &matched.id,
-                    source_memory_ids: &cluster.source_ids,
+                    source_memory_ids: &attached,
                     link_reason: "distill_attach",
                     agent: "distill",
                 },
             )
             .await?;
-            let attached = cluster.source_ids.clone();
             // P3: the scoped-match attach consumes these memories into an existing
             // page, so demote them too. Stamp ONLY the ids that actually attached —
             // never-attached memories must keep ranking normally. (Resolves P2 TODO.)
@@ -750,7 +760,7 @@ async fn distill_one_cluster_with_tuning(
             log::info!(
                 "[distill] cluster '{}' attached {} sources to existing page '{}' (scoped match), skipping new-page synth",
                 topic,
-                cluster.source_ids.len(),
+                attached.len(),
                 matched.title
             );
             return Ok(None);
@@ -4877,6 +4887,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
     #[tokio::test]
     async fn overlapping_cluster_attaches_to_source_less_seed_no_duplicate() {
         let (db, _dir) = crate::db::tests::test_db().await;
+        crate::page_waits::open_all(&db).await;
         let now = chrono::Utc::now().to_rfc3339();
         // 1. Source-less CONFIRMED distilled seed on topic "Tokio", in space "work".
         //    insert_page_with_kind embeds title+summary; make summary ~= the cluster
@@ -5079,6 +5090,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
     #[tokio::test]
     async fn distill_cluster_attaches_to_same_title_even_without_vector_match() {
         let (db, _dir) = crate::db::tests::test_db().await;
+        crate::page_waits::open_all(&db).await;
         let now = chrono::Utc::now().to_rfc3339();
         db.insert_page_with_kind(
             "seed_tokio_title",
@@ -5185,10 +5197,15 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
             centroid_embedding: None,
         };
 
-        for (llm, sources) in [
-            (MockProvider::new("unused"), 1),
-            (MockProvider::new("unused").that_corrects(), 2),
+        for (llm, more, sources) in [
+            (MockProvider::new("unused"), false, 1),
+            // No decision, so for now it would only mark the page (UX-ASK-10).
+            (MockProvider::new("unused").that_corrects(), false, 1),
+            (MockProvider::new("unused").that_corrects(), true, 2),
         ] {
+            if more {
+                crate::page_waits::open_all(&db).await;
+            }
             let llm: Arc<dyn LlmProvider> = Arc::new(llm);
             let written =
                 distill_one_cluster(&db, &llm, &PromptRegistry::default(), &cluster, None)

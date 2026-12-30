@@ -545,6 +545,10 @@ async fn ux_hand_15_what_no_update_would_write_in_marks_no_page() {
     assert_eq!(after.stale_reason, before.stale_reason);
     assert_eq!(after.source_memory_ids, before.source_memory_ids);
     assert_eq!(new_material_count(&db, &scope).await.unwrap(), 2);
+    // Long enough to stand alone, and still no reason to pay for another run.
+    let list = list_new(&db, &scope, 50, None).await.unwrap();
+    read_by_a_run(&db, &list.items).await.unwrap();
+    assert_eq!(worth_a_run(&db, &scope).await.unwrap(), 0);
 }
 
 #[tokio::test]

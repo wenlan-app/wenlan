@@ -70,11 +70,16 @@ pub async fn detect_page_candidates(
             declined_memberships_changed |= declined_memberships.insert(signature);
             continue;
         };
+        let may = crate::page_waits::that_may_grow(db, &page.id, &cluster.source_ids).await?;
+        if may.is_empty() {
+            declined_memberships_changed |= declined_memberships.insert(signature);
+            continue;
+        }
         if let Err(e) = page_write(
             db,
             PageWrite::Attach {
                 page_id: &page.id,
-                source_memory_ids: &cluster.source_ids,
+                source_memory_ids: &may,
                 link_reason: "detect_attach",
                 agent: "detect",
             },
@@ -268,9 +273,29 @@ mod tests {
         row.get::<i64>(0).unwrap()
     }
 
+    /// Nothing would write plain facts in, so they would only mark the page.
+    #[tokio::test]
+    async fn ux_ask_10_plain_facts_are_put_on_no_page_and_looked_at_once() {
+        let (db, _db_dir) = crate::db::tests::test_db().await;
+        let (space, topic, near) = ("detect_plain", "Detect plain topic", unit_vec(3));
+        insert_page(&db, "detect_plain_page", topic, space, &near).await;
+        let now = chrono::Utc::now().timestamp();
+        insert_candidate_cluster(&db, "detect_plain_mem", space, topic, &near, 3, now).await;
+        let tuning = tuning_with_bound(2);
+        for looked_at in [1, 0] {
+            let report = super::detect_page_candidates(&db, &tuning).await.unwrap();
+            assert_eq!(
+                (report.candidates_processed, report.attached),
+                (looked_at, 0)
+            );
+        }
+        assert_eq!(detect_link_count(&db).await, 0);
+    }
+
     #[tokio::test]
     async fn detect_phase_processes_at_most_configured_bound_per_tick() {
         let (db, _db_dir) = crate::db::tests::test_db().await;
+        crate::page_waits::open_all(&db).await;
         let now = chrono::Utc::now().timestamp();
 
         for cluster in 0..5 {
@@ -312,6 +337,7 @@ mod tests {
             .lock()
             .await;
         let (db, _db_dir) = crate::db::tests::test_db().await;
+        crate::page_waits::open_all(&db).await;
         let dir = tempfile::tempdir().unwrap();
         let data_dir = dir.path().to_string_lossy().to_string();
         let embedding = unit_vec(7);

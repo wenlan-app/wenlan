@@ -332,6 +332,9 @@ async fn normal_distill_stamps_last_distilled_at() {
 #[tokio::test]
 async fn scoped_match_attach_stamps_only_attached_ids() {
     let (db, _dir) = make_db().await;
+    // For now only decisions are added to a page that exists (UX-ASK-10).
+    let more = wenlan_core::page_waits::MORE_PAGES_KEY;
+    db.set_app_metadata(more, "on").await.unwrap();
 
     // Seed two memories into the memories table so stamp_last_distilled_at has
     // rows to UPDATE.  Content length and topic are arbitrary — the cluster is

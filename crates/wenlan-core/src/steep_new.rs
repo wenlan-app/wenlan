@@ -408,6 +408,9 @@ struct ReadByRuns {
     pages: String,
     /// `(item id, last change)`.
     items: HashSet<(String, i64)>,
+    /// Those a page that exists may not take now, however long they are.
+    #[serde(default)]
+    refused: HashSet<(String, i64)>,
 }
 
 const READ_BY_RUNS_KEY: &str = "steep_new_read_by_runs_v1";
@@ -432,6 +435,7 @@ async fn read_by_runs(db: &MemoryDB) -> Result<ReadByRuns, WenlanError> {
         ReadByRuns {
             pages,
             items: HashSet::new(),
+            refused: HashSet::new(),
         }
     })
 }
@@ -451,21 +455,31 @@ pub async fn read_by_a_run(db: &MemoryDB, items: &[SteepNewItem]) -> Result<(), 
         .await
 }
 
-/// Whether runs have read all that waits and left it: only short items, none
-/// new or changed. Another run would pay to find the same, so none starts for
+/// Remember that a page that exists may not take these now.
+async fn refused_to_a_run(db: &MemoryDB, item_ids: &[String]) -> Result<(), WenlanError> {
+    let waiting = new_material(db, &ReadScope::Global).await?.into_iter();
+    let refused = waiting.filter(|m| item_ids.contains(&m.item.item_id));
+    let refused: Vec<_> = refused
+        .map(|m| (m.item.item_id, m.item.last_modified))
+        .collect();
+    let _guard = READ_BY_RUNS_LOCK.lock().await;
+    let mut read = read_by_runs(db).await?;
+    read.refused.extend(refused);
+    db.set_app_metadata(READ_BY_RUNS_KEY, &serde_json::to_string(&read)?)
+        .await
+}
+
+/// Whether runs have read all that waits and left it: only short items, or
+/// ones a page that exists may not take now, none new or changed. Another run would pay to find the same, so none starts for
 /// them until something new comes. The list still shows them.
 async fn all_left(db: &MemoryDB, waiting: &[NewMaterial]) -> Result<bool, WenlanError> {
-    if waiting.is_empty()
-        || waiting
-            .iter()
-            .any(|m| m.item.chars as usize >= MIN_SINGLE_SOURCE_CHARS)
-    {
-        return Ok(false);
-    }
-    let read = read_by_runs(db).await?.items;
-    Ok(waiting
-        .iter()
-        .all(|m| read.contains(&(m.item.item_id.clone(), m.item.last_modified))))
+    let read = read_by_runs(db).await?;
+    Ok(!waiting.is_empty()
+        && waiting.iter().all(|m| {
+            let key = (m.item.item_id.clone(), m.item.last_modified);
+            let short = (m.item.chars as usize) < MIN_SINGLE_SOURCE_CHARS;
+            read.refused.contains(&key) || (short && read.items.contains(&key))
+        }))
 }
 
 /// How many items are worth starting a run for ([`all_left`]).
@@ -605,6 +619,8 @@ pub struct NewPageClaim {
     /// Too little for a page of its own, handed out because `existing_page`
     /// is there: it can only go into that page.
     pub joins_only: bool,
+    /// Not all of them may be added to `existing_page` now (UX-ASK-10).
+    pub page_stays: bool,
 }
 
 // Both manual and automatic scoped claims must still refer to the same
@@ -905,6 +921,17 @@ async fn claim_items(
         Some(page) => Some(page),
         None => existing_page(db, scope, space.as_deref(), &source_ids, topic.as_deref()).await,
     };
+    let page_stays = match &existing_page {
+        Some(page) => only_what_may_join(db, &page.page_id, &source_ids)
+            .await
+            .is_err(),
+        None => false,
+    };
+    if page_stays {
+        // Left there, they start no run of their own.
+        let items = holds().by_token.get(&token).map(|c| c.item_ids.clone());
+        refused_to_a_run(db, &items.unwrap_or_default()).await?;
+    }
     let link_targets = link_targets(
         db,
         scope,
@@ -962,6 +989,7 @@ async fn claim_items(
         existing_page,
         thin_group,
         joins_only: too_little,
+        page_stays,
     })
 }
 
@@ -2006,7 +2034,7 @@ async fn only_what_may_join(
     }
     Err(SteepError::Invalid(
         "a page on this exists, and for now Wenlan adds only a saved decision to a page that \
-         exists. Nothing was added. Leave the other items on the list: release the claim if you \
+         exists, and not to one that waits because a source is gone. Nothing was added. Leave the other items on the list: release the claim if you \
          hold one, and make no second page about it"
             .into(),
     ))
@@ -2296,7 +2324,8 @@ async fn write_claimed(
     };
     holds().drop_token(token);
     let result = result?;
-    if claim.new_page_only && !result.wrote {
+    if !result.wrote {
+        refused_to_a_run(db, &claim.item_ids).await?;
         let page = db.get_page(&result.id).await?;
         return Err(SteepError::PageExists(
             page.map_or(result.id, |page| page.title),

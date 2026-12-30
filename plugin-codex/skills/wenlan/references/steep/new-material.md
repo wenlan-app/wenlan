@@ -36,9 +36,9 @@ exclusions: leave unrelated groups alone even in the same Space.
 4. For each completed claim, call `steep(action="links", token=...)` just
    before deciding whether to write. If `existing_page` is set, it was found
    by its name alone: read it with `read_page`. Call `steep(action="attach",
-   token=...)` only if every source is about that page's subject, not just
-   the same project or product, and the page is within the goal's allowed
-   scope; the added sources make it eligible for refresh. If only some
+   token=...)` only if every source is a saved decision about that page's
+   subject, not just the same project or product, and the page is within the
+   goal's allowed scope; anything else about its subject you release; the added sources make it eligible for refresh. If only some
    sources are about it, release the claim and claim the two groups apart.
    Otherwise write one page with the main model using only the claimed
    sources. Cite every factual sentence with its numbered source (`[1]`),
