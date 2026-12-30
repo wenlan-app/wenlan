@@ -735,7 +735,9 @@ export function skillConsequences(t: TFunction, language: string | undefined, na
 export function skillProposalTitle(t: TFunction, proposal: RulesSkillProposal, toolName: (id: string) => string = savedToolName): string {
   const name = humanName(proposal.name);
   if (proposal.twin) {
-    const { newer, older } = proposal.twin;
+    const { newer, wordings = [] } = proposal.twin;
+    // The tools whose words differ; a copy nobody touched is not named.
+    const older = wordings.length > 1 ? wordings.slice(1).map((one) => one.tools[0]) : proposal.twin.older;
     const other = older.length === 1 ? toolName(older[0]) : t("rulesSetup.need.skillTwinOthers", { count: older.length });
     return t("rulesSetup.need.skillTwinTitle", { name, newer: toolName(newer), other });
   }
