@@ -956,11 +956,14 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   updated: it would only mark a page that is right. It stays under "Not written yet".
   When an AI tool has seen the short facts that wait and left them, they start no
   other run until a new or changed fact or page comes, so nobody pays each night
-  for the same answer; asked for, the list still shows them. Automatic Steep
+  for the same answer; asked for, the list still shows them. It has seen them once it says it
+  is done with the list and no page came since it read it, so one that broke off leaves them to the next; one that never
+  says so counts when a second run has read the same. Automatic Steep
   leaves such a fact to the AI tool. Proposed by the agents, not yet confirmed
   by Qi-Xuan. Tests
   `ux_hand_15_one_short_item_joins_its_page_but_makes_none`,
-  `ux_hand_15_what_no_update_would_write_in_marks_no_page` and
+  `ux_hand_15_what_no_update_would_write_in_marks_no_page`,
+  `ux_hand_15_only_a_run_that_finished_marks_what_it_left` and
   `ux_hand_15_short_items_a_run_left_start_no_run_until_something_is_new`.
 - **UX-HAND-16** `shipped` Pages and facts that wait for Steep are the AI tool's
   work: it brings them up to date and names the pages in one line, or leaves
