@@ -167,6 +167,8 @@ fn whole_thoughts(line: &str) -> Vec<String> {
 
 /// Whether `words` stand in `line` as whole words, and one of them is new in
 /// `after` compared with `before`: a "yes" or a word both have decides nothing.
+/// Nor does a line that leaves out anything new in `after`: "in April" is not
+/// "in April in Berlin".
 pub(crate) fn decides(line: &str, words: &str, before: &str, after: &str) -> bool {
     let (line, words) = (plain(line), plain(words));
     let whole = !words.is_empty()
@@ -179,12 +181,39 @@ pub(crate) fn decides(line: &str, words: &str, before: &str, after: &str) -> boo
             !joined(line[..at].chars().next_back(), found.chars().next())
                 && !joined(found.chars().next_back(), line[end..].chars().next())
         });
+    let all_typed = all_theirs(&line, before, after);
     let (before, after) = (terms(before), terms(after));
     whole
+        && all_typed
         && terms(&words).iter().any(|word| {
             after.contains(word) && !before.contains(word) && !COMMON.contains(&word.as_str())
         })
 }
+
+/// Whether everything new in `after` stands in `line`: each word, and in a
+/// script written without spaces each character. `line` is [`plain`].
+fn all_theirs(line: &str, before: &str, after: &str) -> bool {
+    let units = |text: &str| -> std::collections::HashSet<String> {
+        let mut spaced = String::new();
+        for c in plain(text).chars() {
+            if crate::retrieval::integrity::is_cjk(c) {
+                spaced.extend([' ', c, ' ']);
+            } else {
+                spaced.push(c);
+            }
+        }
+        spaced.split_whitespace().map(str::to_string).collect()
+    };
+    let (line, before) = (units(line), units(before));
+    units(after)
+        .iter()
+        .all(|unit| line.contains(unit) || before.contains(unit) || LINKING.contains(&&**unit))
+}
+
+/// Words a sentence may need to read well that change nothing it says.
+const LINKING: &[&str] = &[
+    "a", "an", "the", "this", "that", "is", "are", "be", "it", "its", "we", "our",
+];
 
 /// Words that stand in any sentence and decide nothing.
 const COMMON: &[&str] = &[

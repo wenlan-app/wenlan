@@ -834,7 +834,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   none does: where a reason for the old choice, a quotation or a drawing would still
   argue for it, the page stays as it was and marked, and an AI tool brings it up to
   date with Steep. Wenlan puts the new words where the wrong ones stand and changes
-  nothing else of a sentence; a line of code with the old value changes too. When a page
+  nothing else of a sentence; a line of code with the old value changes too, with every
+  number and bracket of it left, or not at all where one reads as a citation. When a page
   stays as it was, the answer says so once, as one that waits for a later run, and the same
   question about the same text is not asked again. Where one of the sentences is the
   person's own, they are asked about that one as before, and one they said no to keeps
@@ -847,6 +848,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   date, and 68 stayed as they were, marked.
   Tests
   `ux_hand_17_code_with_the_old_value_changes_too`,
+  `ux_hand_17_a_correction_in_code_leaves_every_other_character`,
+  `ux_hand_17_what_the_first_answer_found_is_not_lost_when_asked_again`,
   `ux_hand_17_the_same_question_is_not_asked_twice`,
   `ux_hand_17_a_decision_in_no_space_reaches_the_pages_in_no_space`,
   `ux_hand_17_a_replacement_lands_in_the_space_of_the_old_one`,
@@ -1207,7 +1210,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   with undo. It counts only when Wenlan finds your line in the transcript your
   AI tool keeps on this computer, outside quoted lines, code, mails, attachments
   and long pastes, when you typed it after that sentence was written, and when
-  the answer quotes the words of it that decide (UX-ASK-7). A short paste with
+  the answer quotes the words of it that decide (UX-ASK-7). Every new word of the
+  changed sentence stands in that line too, apart from small ones such as "the" or "is",
+  or it is only a suggestion (`ux_ask_7_everything_new_in_a_change_is_what_they_typed`;
+  proposed by the agents, not yet confirmed by Qi-Xuan). A short paste with
   no mark looks typed; the AI that answers is told to leave out what only passes
   on someone else's words. A line that names a password or
   key, or seems to hold personal details, is not used. Otherwise, and
