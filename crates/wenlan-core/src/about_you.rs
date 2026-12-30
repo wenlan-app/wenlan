@@ -462,29 +462,30 @@ impl Store {
         Ok(self.changed(change))
     }
 
-    /// A chat starts and is asked to pass on what is in `untold`.
+    /// A chat starts and is asked to pass on the oldest change in `untold`:
+    /// one a chat, so "forget that" is always about one.
     pub fn ask_to_tell(&mut self) -> Result<AboutYou, WenlanError> {
+        let now = self.now;
+        let same_start = |at: i64| now - at < ONE_START_SECS;
+        let asked = &self.record.asked;
+        self.record.untold.retain(|id| {
+            asked
+                .get(id)
+                .is_none_or(|(chats, at)| *chats < TELLING_CHATS || same_start(*at))
+        });
         let mut page = self.page();
-        page.untold
-            .truncate(wenlan_types::about_you::tell_at_once(&page.untold));
-        // The third chat's reads are over before the change is dropped.
-        for change in &page.untold {
-            let (asked, at) = self.record.asked.entry(change.id.clone()).or_default();
-            if *asked == 0 || self.now - *at >= ONE_START_SECS {
-                *asked += 1;
-                *at = self.now;
-            }
-            if *asked > TELLING_CHATS {
-                self.record.untold.remove(&change.id);
+        page.untold.truncate(1);
+        if let Some(change) = page.untold.first() {
+            let (chats, at) = self.record.asked.entry(change.id.clone()).or_default();
+            if *chats == 0 || !same_start(*at) {
+                *chats += 1;
+                *at = now;
             }
         }
-        let asked = page.untold.len();
-        page.untold
-            .retain(|change| self.record.untold.contains(&change.id));
-        page.start_text = wenlan_types::about_you::start_text(&page);
-        if asked > 0 {
+        if !self.record.asked.is_empty() {
             self.drop_told()?;
         }
+        page.start_text = wenlan_types::about_you::start_text(&page);
         Ok(page)
     }
 

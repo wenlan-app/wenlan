@@ -7500,7 +7500,8 @@ written by AI.
   out unless the person asks an AI tool to add them; what the night's answer
   marks private, or does not say the kind of, is dropped. The next AI tool tells the
   person once, with undo, in its first answer, whatever they asked, and says so
-  to Wenlan. Until one does, up to three chats are asked to; reads
+  to Wenlan. Until one does, up to three chats are asked to, about
+  one change at a time; reads
   within ten minutes count as one chat.
   After the third none is asked again: the change stays on the page, where it
   stands under the text with Undo as long as it is the last one (UX-YOU-4).

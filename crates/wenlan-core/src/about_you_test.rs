@@ -203,12 +203,13 @@ fn ux_you_5_a_change_made_in_the_night_is_told_once() {
     let untold = store.page().untold;
     assert_eq!(untold[0].added, ["New to code"]);
     assert_eq!(store.ask_to_tell().unwrap().untold, untold);
-    // Another chat is asked to tell this one too: it still waits.
     store.change(&[fact("Lives in Lyon")], &[], WENLAN).unwrap();
-    assert_eq!(store.ask_to_tell().unwrap().untold.len(), 2);
+    // One a chat, the oldest first; only the one reported is told.
+    assert_eq!(store.ask_to_tell().unwrap().untold, untold);
     let left = store.mark_told(&[&untold[0].id]).unwrap().untold;
-    assert_eq!(left[0].added, ["Lives in Lyon"]);
     assert_eq!(left.len(), 1);
+    assert_eq!(left[0].added, ["Lives in Lyon"]);
+    assert_eq!(store.ask_to_tell().unwrap().untold, left);
 }
 
 #[test]
@@ -217,18 +218,21 @@ fn ux_you_3_a_change_no_chat_passed_on_is_asked_for_in_three_chats() {
     let mut store = open_at(dir.path(), 1);
     store.change(&[fact("New to code")], &[], WENLAN).unwrap();
     drop(store);
-    // Two reads as one chat starts count once.
+    // Two reads as one chat starts count once, and the next change waits.
     for (at, asked) in [
-        (100, 1),
-        (200, 1),
-        (900, 1),
-        (1800, 1),
-        (2700, 0),
-        (3600, 0),
+        (100, "New to code"),
+        (200, "New to code"),
+        (900, "New to code"),
+        (1800, "New to code"),
+        (2700, "Lives in Lyon"),
     ] {
-        let page = open_at(dir.path(), at).ask_to_tell().unwrap();
-        assert_eq!(page.untold.len(), asked, "{at}");
-        assert_eq!(page.start_text.contains("has not heard"), asked == 1);
+        let mut store = open_at(dir.path(), at);
+        if at == 900 {
+            store.change(&[fact("Lives in Lyon")], &[], WENLAN).unwrap();
+        }
+        let page = store.ask_to_tell().unwrap();
+        assert_eq!(page.untold[0].added, [asked], "{at}");
+        assert!(page.start_text.contains(&format!("now says “{asked}”")));
     }
 }
 
