@@ -1676,6 +1676,8 @@ async fn handle_search_memory_inner(
         let reranker = s.reranker.clone();
         (db, reranker, s.agent_presence.clone())
     };
+    // Read before the search: a model that loads halfway did not help it.
+    let words_only = !db.embedder_ready();
     let scope =
         crate::read_scope::effective_read_scope(&db, req.space.as_deref(), header_space.as_deref())
             .await?;
@@ -1947,6 +1949,7 @@ async fn handle_search_memory_inner(
         results,
         took_ms,
         supplemental_pages,
+        words_only,
     }))
 }
 
