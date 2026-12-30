@@ -1175,6 +1175,33 @@ async fn automatic_and_on_demand_never_hold_the_same_note() {
     assert!(hold_for_automatic(&db, "page_t").is_some());
 }
 
+/// A chat can end without answering: what a person asks for does not wait.
+#[tokio::test]
+async fn ux_hand_17_a_check_nobody_answers_blocks_no_rewrite() {
+    let (db, _dir) = test_db().await;
+    two_source_page(&db).await;
+    let check = hold_for_check(&db, "page_t").expect("free note");
+    assert!(hold_for_check(&db, "page_t").is_none());
+    let claimed = claim(&db, "page_t", &ReadScope::Global, None)
+        .await
+        .unwrap();
+    // The check ends later and gives nothing back that is not its own.
+    drop(check);
+    assert!(hold_for_check(&db, "page_t").is_none());
+    let done = commit(
+        &db,
+        &claimed.token.unwrap(),
+        STEEP_ACTION_REWRITE,
+        Some(BODY_AB),
+        &[],
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(done.outcome, "written");
+}
+
 #[tokio::test]
 async fn a_token_taken_over_after_expiry_is_refused() {
     let (db, _dir) = test_db().await;

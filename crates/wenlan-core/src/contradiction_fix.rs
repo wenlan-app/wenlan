@@ -409,7 +409,7 @@ pub async fn check_next(
 ///
 /// Once all of it is checked the page counts as up to date, fenced on the
 /// sources it was checked against: one that changes meanwhile keeps the page
-/// waiting. The caller holds the page (`steep::hold_for_automatic`).
+/// waiting. The caller holds the page (`steep::hold_for_check`).
 pub async fn settle_page(
     db: &MemoryDB,
     page_id: &str,
@@ -1458,7 +1458,7 @@ pub async fn settle_next_replaced_page(
         if !only_replaced(db, &page).await? {
             continue;
         }
-        let Some(_hold) = crate::steep::hold_for_automatic(db, &page.id) else {
+        let Some(_hold) = crate::steep::hold_for_check(db, &page.id) else {
             continue;
         };
         if let Some(report) =
@@ -1485,7 +1485,7 @@ pub async fn settle_next_unfinished_page(
     let waiting = unfinished_pages(db).await?;
     let all = all_unfinished(db).await?;
     for id in &waiting {
-        let Some(_hold) = crate::steep::hold_for_automatic(db, id) else {
+        let Some(_hold) = crate::steep::hold_for_check(db, id) else {
             continue;
         };
         match Box::pin(settle_page(db, id, &[], model, knowledge_path)).await? {
@@ -1724,7 +1724,7 @@ async fn fix_closest_pages(
     let pages = closest_pages(db, &space_facts().await?, &memory).await?;
     let points = [point(db, memory).await?];
     for page in pages {
-        let Some(_hold) = crate::steep::hold_for_automatic(db, &page.id) else {
+        let Some(_hold) = crate::steep::hold_for_check(db, &page.id) else {
             // Someone is writing it just now.
             wait_for(db, &page.id, decision, false).await?;
             continue;
@@ -1803,7 +1803,7 @@ pub async fn settle_first_page(
     if !model.corrects_sentences() || !waits(&all_unfinished(db).await?) {
         return Ok(None);
     }
-    let Some(_hold) = crate::steep::hold_for_automatic(db, page_id) else {
+    let Some(_hold) = crate::steep::hold_for_check(db, page_id) else {
         return Ok(None);
     };
     begin(db, page_id).await?;

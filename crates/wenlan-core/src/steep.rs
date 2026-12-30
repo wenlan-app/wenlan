@@ -93,6 +93,10 @@ fn source_limit_note() -> String {
 pub enum SteepHolder {
     Automatic,
     OnDemand,
+    /// An AI tool or model was asked which sentences no longer hold. It may
+    /// never answer, so a claim goes ahead of it; what it still changes later
+    /// is only written over the version it read.
+    Check,
 }
 
 impl SteepHolder {
@@ -100,6 +104,7 @@ impl SteepHolder {
         match self {
             SteepHolder::Automatic => "automatic",
             SteepHolder::OnDemand => "on_demand",
+            SteepHolder::Check => "check",
         }
     }
 }
@@ -230,7 +235,8 @@ impl SteepLeases {
         let now = Instant::now();
         let mut leases = self.lock();
         if let Some(current) = leases.get(page_id) {
-            if current.expires_at > now {
+            let ahead = holder == SteepHolder::OnDemand && current.holder == SteepHolder::Check;
+            if current.expires_at > now && !ahead {
                 return Err(current.holder);
             }
         }
@@ -302,10 +308,22 @@ impl Drop for AutomaticHold<'_> {
 /// it: the automatic run leaves it alone instead of paying for the same
 /// rewrite twice.
 pub fn hold_for_automatic<'a>(db: &'a MemoryDB, page_id: &str) -> Option<AutomaticHold<'a>> {
+    hold_by_itself(db, page_id, SteepHolder::Automatic)
+}
+
+/// Hold a note while a model is asked which of its sentences no longer hold.
+/// `None` when anyone holds it. See [`SteepHolder::Check`].
+pub(crate) fn hold_for_check<'a>(db: &'a MemoryDB, page_id: &str) -> Option<AutomaticHold<'a>> {
+    hold_by_itself(db, page_id, SteepHolder::Check)
+}
+
+fn hold_by_itself<'a>(
+    db: &'a MemoryDB,
+    page_id: &str,
+    holder: SteepHolder,
+) -> Option<AutomaticHold<'a>> {
     let leases = db.steep_leases();
-    let token = leases
-        .take(page_id, SteepHolder::Automatic, AUTOMATIC_HOLD, None)
-        .ok()?;
+    let token = leases.take(page_id, holder, AUTOMATIC_HOLD, None).ok()?;
     Some(AutomaticHold {
         leases,
         page_id: page_id.to_string(),
@@ -366,7 +384,7 @@ impl SteepError {
 
 fn held_message(holder: SteepHolder) -> String {
     match holder {
-        SteepHolder::Automatic => {
+        SteepHolder::Automatic | SteepHolder::Check => {
             "Wenlan is steeping this page in the background right now; pick another page".into()
         }
         SteepHolder::OnDemand => {
@@ -1420,7 +1438,7 @@ fn hold(
 ) -> Result<(String, i64), SteepError> {
     let duration = match holder {
         SteepHolder::OnDemand => ON_DEMAND_HOLD,
-        SteepHolder::Automatic => AUTOMATIC_HOLD,
+        SteepHolder::Automatic | SteepHolder::Check => AUTOMATIC_HOLD,
     };
     let token = db
         .steep_leases()
