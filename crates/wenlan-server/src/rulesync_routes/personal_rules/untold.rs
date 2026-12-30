@@ -19,6 +19,19 @@ pub(super) fn code_of(id: &str) -> String {
     undo_code("rules", id, 0)
 }
 
+/// Lines held off the tools can join a change after a card showed it, so its
+/// code counts them: the older card then neither covers the new line nor
+/// takes it back.
+pub(super) fn made_code(change: &AutoChange) -> String {
+    match change.target {
+        AutoTarget::SpaceLines => {
+            let lines = i64::try_from(change.lines.len()).unwrap_or(i64::MAX);
+            undo_code("rules", &change.id, lines)
+        }
+        _ => code_of(&change.id),
+    }
+}
+
 pub(crate) fn untold_rules(told: &Told) -> Result<Vec<UntoldRule>> {
     let manifest = data_only_setup().load_if_present()?;
     Ok(manifest.map_or_else(Vec::new, |manifest| untold_in(&manifest, told)))
@@ -29,7 +42,7 @@ pub(in crate::rulesync_routes) fn untold_in(manifest: &Manifest, told: &Told) ->
     let made = manifest
         .auto_changes
         .iter()
-        .filter(|change| change.shown(now) && !told.covers(change.at, &code_of(&change.id)))
+        .filter(|change| change.shown(now) && !told.covers(change.at, &made_code(change)))
         .filter_map(|change| made_by_itself(manifest, change));
     let shared = super::super::rule_line_share::shared_lines_waiting(manifest, None);
     let mut rules: Vec<_> = made
@@ -49,7 +62,7 @@ fn signed<'a>(sign: char, lines: impl IntoIterator<Item = &'a str>) -> Vec<Strin
 
 fn made_by_itself(manifest: &Manifest, change: &AutoChange) -> Option<UntoldRule> {
     let mut rule = UntoldRule {
-        code: code_of(&change.id),
+        code: made_code(change),
         kind: UntoldRuleKind::Added,
         from: from_of(change),
         by: None,

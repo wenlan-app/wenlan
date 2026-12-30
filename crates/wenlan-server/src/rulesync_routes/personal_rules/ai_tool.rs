@@ -286,7 +286,7 @@ impl Setup {
             .auto_changes
             .iter()
             .filter(|change| change.state == AutoState::Applied)
-            .find(|change| super::untold::code_of(&change.id) == code)
+            .find(|change| super::untold::made_code(change) == code)
             .map(|change| Undoable::Made(change.id.clone()));
         Ok(made.or_else(|| {
             let shared = manifest.shared_rule_lines.iter();

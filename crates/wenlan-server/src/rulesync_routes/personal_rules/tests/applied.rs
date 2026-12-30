@@ -1911,13 +1911,33 @@ fn ux_ask_9_a_line_that_joins_a_told_change_is_told() {
         until: None,
         codes: vec![first[0].code.clone()],
     };
-    // A card showed it a second before the next line joined.
-    told.tell(shown.clone(), first[0].at - 1);
+    // The next line joins within the second.
+    told.tell(shown, i64::MAX);
     hold("Take notes.");
     let found = untold(&told);
     assert_eq!((found.len(), found[0].text.count), (1, 2));
-    told.tell(shown, found[0].at);
+    let undo = |code: &str| {
+        f.setup.undo_from_card(
+            &wenlan_types::personal_rules::AiToolUndoRequest::RuleChange { code: code.into() },
+            &crate::skill_grow::tfl(&[]),
+            &fixture_rule_renderer,
+            &|_, _| unreachable!("no skill here"),
+        )
+    };
+    // The first card showed one line, so it can't take back two.
+    assert!(matches!(
+        undo(&first[0].code),
+        Err(crate::error::ServerError::Conflict(_))
+    ));
+    assert_eq!(untold(&told).len(), 1);
+    let shown = ToldRequest {
+        until: None,
+        codes: vec![found[0].code.clone()],
+    };
+    told.tell(shown, i64::MAX);
     assert_eq!(untold(&told), []);
+    undo(&found[0].code).unwrap();
+    assert_eq!(untold(&Told::default()), []);
 }
 
 /// Rules only put in another order are told as that.
