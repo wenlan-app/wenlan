@@ -351,7 +351,7 @@ impl Setup {
         let shared = manifest
             .shared_rule_lines
             .iter()
-            .filter(|shared| super::untold::shared_code(&shared.id, shared.at) == code)
+            .filter(|shared| wenlan_types::undo::shared_rule_code(&shared.id, shared.at) == code)
             .map(|shared| (!shared.gone).then(|| Undoable::Shared(shared.id.clone())));
         let mut fits = made.chain(shared);
         Ok(match (fits.next(), fits.next()) {

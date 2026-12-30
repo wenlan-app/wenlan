@@ -7,7 +7,7 @@ use wenlan_core::skill_registry::printable;
 use wenlan_types::personal_rules::line_diff;
 use wenlan_types::rulesync::RuleLinesSharedLine;
 use wenlan_types::text_change::{signed_line_changes, TextChanges};
-use wenlan_types::undo::undo_code;
+use wenlan_types::undo::{shared_rule_code, undo_code};
 use wenlan_types::untold::{Told, UntoldRule, UntoldRuleKind};
 
 use super::applied::{from_of, layer_text, NEW_ORDER};
@@ -17,12 +17,6 @@ use super::*;
 /// The code `wenlan undo` and a card name a rule change by.
 pub(super) fn code_of(id: &str) -> String {
     undo_code("rules", id, 0)
-}
-
-/// The same line added again after it went is a share of its own, under the
-/// same id, so its code counts the time: an older card does not take it back.
-pub(super) fn shared_code(id: &str, at: u64) -> String {
-    undo_code("rules", id, i64::try_from(at).unwrap_or(i64::MAX))
 }
 
 /// Lines held off the tools can join a change after a card showed it, so its
@@ -155,7 +149,7 @@ fn any_touches<'a>(
 fn shared_by_itself(line: RuleLinesSharedLine) -> Option<UntoldRule> {
     let lines = line.lines.iter().map(String::as_str);
     Some(UntoldRule {
-        code: shared_code(&line.id, line.at),
+        code: shared_rule_code(&line.id, line.at),
         kind: UntoldRuleKind::Shared,
         from: Default::default(),
         by: Some(line.tool).filter(|tool| !tool.is_empty()),

@@ -11,7 +11,7 @@ use wenlan_types::rulesync::{
     AppliedChangeKind, AppliedChangeLine, RuleLinesSharedLine, RulesReviewList, SkillRemovedLine,
     SkillUpdatedLine, ToolChangeSentLine, UNDO_KEPT_SECS,
 };
-use wenlan_types::undo::undo_code;
+use wenlan_types::undo::{shared_rule_code, undo_code};
 use wenlan_types::{PageChange, PageChangeKind};
 
 use super::rulesync;
@@ -471,7 +471,10 @@ fn rule_changes(review: RulesReviewList) -> Vec<Candidate> {
     let mut found = Vec::new();
     let mut add = |id: &str, at: u64, kept: u64, what, name: String, by: Option<String>, change| {
         found.push(Candidate {
-            code: undo_code("rules", id, 0),
+            code: match &change {
+                Change::RuleShared(line) => shared_rule_code(id, line.at),
+                _ => undo_code("rules", id, 0),
+            },
             what,
             name,
             by,
@@ -859,6 +862,18 @@ mod tests {
             "memory_ids": "mem_1", "detail": detail, "memory_titles": []
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn ux_ask_5_a_shared_rule_has_the_code_its_card_uses() {
+        let review = serde_json::from_value(json!({
+            "items": [], "review_tools": {}, "shared_lines": [{
+                "id": "sent:rule:1", "tool": "Claude Code", "tools": ["Codex"],
+                "lines": ["- Use pnpm."], "at": 7
+            }]
+        }));
+        let found = rule_changes(review.unwrap());
+        assert_eq!(found[0].code, shared_rule_code("sent:rule:1", 7));
     }
 
     #[test]
