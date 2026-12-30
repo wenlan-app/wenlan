@@ -1508,8 +1508,9 @@ pub(super) async fn propose(
         let result = rendering_setup()
             .and_then(|setup| {
                 let edits = keep_last_line_break(&setup, canonical_edits(request.edits)?)?;
+                let other_reads = canonical_edits(request.other_reads)?;
                 let build = || {
-                    build_plan(
+                    let plan = build_plan(
                         &setup,
                         edits.clone(),
                         request.shared_read.as_deref(),
@@ -1517,7 +1518,12 @@ pub(super) async fn propose(
                         tool.clone(),
                         None,
                         also,
-                    )
+                    )?;
+                    if newer_than_read(&plan, &other_reads) {
+                        discard_plan(&setup, &plan.id)?;
+                        bail!(refusal::RULE_CHANGED_SINCE_READ);
+                    }
+                    Ok(plan)
                 };
                 let mut shared = (None, None);
                 if by_ai {
@@ -2830,6 +2836,23 @@ fn onto_todays_rules(today: &str, read: &str, edits: &mut Vec<PersonalRuleEdit>)
     Ok(Onto {
         changed,
         conflict: false,
+    })
+}
+
+/// Whether the plan replaces a text that is not the one its AI tool read. One
+/// tool's own rules and a read-when-needed rule are short, so the tool is sent
+/// back to read instead of having its edit merged.
+fn newer_than_read(plan: &PersonalRulePlan, reads: &[PersonalRuleEdit]) -> bool {
+    let same = |one: &str, other: &str| {
+        one.trim_end()
+            .lines()
+            .map(str::trim_end)
+            .eq(other.trim_end().lines().map(str::trim_end))
+    };
+    plan.changes.iter().any(|change| {
+        reads
+            .iter()
+            .any(|read| read.layer == change.layer && !same(&read.text, &change.before))
     })
 }
 

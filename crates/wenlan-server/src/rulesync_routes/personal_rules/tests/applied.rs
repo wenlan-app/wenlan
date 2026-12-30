@@ -2060,6 +2060,49 @@ fn a_full_list_of_turned_down_changes_drops_only_old_ai_ones() {
     assert!(!undone.contains("ai-rules:00001"));
 }
 
+/// UX-CHAT-19: an edit of one tool's rules, or of a read-when-needed rule, made
+/// on a text another tool changed since is refused, not put over the newer one.
+#[test]
+fn ux_chat_19_an_edit_of_an_older_rule_for_one_tool_is_refused() {
+    use wenlan_types::personal_rules::{PersonalRuleEdit, PersonalRuleLayer};
+    let f = adopted_fixture();
+    let edit = |layer: &PersonalRuleLayer, text: &str| PersonalRuleEdit {
+        layer: layer.clone(),
+        text: text.into(),
+        remove: false,
+    };
+    for (layer, first) in [
+        (
+            PersonalRuleLayer::Tool {
+                tool: "claudecode".into(),
+            },
+            "- Use tabs.\n",
+        ),
+        (
+            PersonalRuleLayer::ReadWhenNeeded {
+                name: "commits".into(),
+            },
+            "When: Before a commit\n\n- Use tabs.\n",
+        ),
+    ] {
+        super::apply(&f, &super::propose(&f, vec![edit(&layer, first)])).unwrap();
+        let read = |text: &str| vec![edit(&layer, text)];
+        let shown = super::super::show_for_setup(&f.setup, &layer).unwrap().text;
+        let newer = format!("{first}- From another tool.\n");
+        super::apply(&f, &super::propose(&f, vec![edit(&layer, &newer)])).unwrap();
+        // Made on the first text, it would take the other tool's line out.
+        let stale = super::propose(&f, vec![edit(&layer, &format!("{first}- Mine.\n"))]);
+        assert!(super::super::newer_than_read(&stale, &read(&shown)));
+        let now = super::super::show_for_setup(&f.setup, &layer).unwrap().text;
+        assert!(now.contains("From another tool"), "{now}");
+        assert!(!super::super::newer_than_read(&stale, &read(&now)));
+        assert!(!super::super::newer_than_read(
+            &stale,
+            &read(now.trim_end())
+        ));
+    }
+}
+
 /// UX-CHAT-19: an AI tool sends the whole text back. What changed since it
 /// read the rules stays; where both touch the same rule, the person decides.
 #[test]
