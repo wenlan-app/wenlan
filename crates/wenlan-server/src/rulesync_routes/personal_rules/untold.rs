@@ -108,13 +108,23 @@ fn made_by_itself(manifest: &Manifest, change: &AutoChange) -> Option<UntoldRule
         ..TextChanges::default()
     });
     rule.layers = layers.iter().map(|layer| layer.layer.clone()).collect();
-    rule.moved_on = layers.iter().any(|layer| match layer.layer {
-        // A tool's own lines can also stand in its file only, so only a later
-        // change on record tells.
-        PersonalRuleLayer::Tool { .. } => changed_after(manifest, change, &layer.layer),
-        _ => layer_text(&manifest.master, &layer.layer) != layer.after,
-    });
+    rule.moved_on = moved_on(manifest, change);
     Some(rule)
+}
+
+/// Whether the rules an AI tool's change left were changed since. A later
+/// change may have put the same text back, which the person can have said yes
+/// to, so the text alone does not tell.
+pub(super) fn moved_on(manifest: &Manifest, change: &AutoChange) -> bool {
+    let AutoTarget::AiRules { layers, .. } = &change.target else {
+        return false;
+    };
+    layers.iter().any(|layer| {
+        // A tool's own lines can also stand in its file only.
+        let in_file = matches!(layer.layer, PersonalRuleLayer::Tool { .. });
+        changed_after(manifest, change, &layer.layer)
+            || (!in_file && layer_text(&manifest.master, &layer.layer) != layer.after)
+    })
 }
 
 fn changed_after(manifest: &Manifest, change: &AutoChange, layer: &PersonalRuleLayer) -> bool {

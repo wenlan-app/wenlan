@@ -1929,6 +1929,21 @@ fn ux_ask_5_a_rule_changed_elsewhere_is_told_until_a_card_showed_it() {
     undo(&first.code).unwrap();
     assert_eq!(shared(&f), before);
     assert_eq!(untold(&Told::default()), []);
+
+    // Two yeses take a rule out and put it back: it is the person's now, and
+    // the older change has no Undo, on the card or by its code.
+    let with_it = format!("{before}Use short words.\n");
+    ai_apply(&f, &ai_edit(&f, with_it.clone()));
+    let older = untold(&Told::default()).remove(0);
+    assert!(!older.moved_on);
+    for text in ["Only this.\n", &with_it] {
+        super::apply(&f, &ai_edit(&f, text.into())).unwrap();
+    }
+    assert_eq!(shared(&f), with_it);
+    let left = untold(&Told::default());
+    assert_eq!((left.len(), left[0].moved_on), (1, true), "{left:?}");
+    assert!(undo(&older.code).is_err());
+    assert_eq!(shared(&f), with_it);
 }
 
 /// Lines kept off the tools join one record, so a line that joins after a

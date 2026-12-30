@@ -335,22 +335,29 @@ impl Setup {
     }
 
     /// The change Wenlan or an AI tool made by itself that still stands under
-    /// `code`.
+    /// `code`. None when it was changed since, or when the short code also
+    /// fits another change.
     fn change_by_code(&self, code: &str) -> Result<Option<Undoable>> {
         let manifest = self.load_if_present()?.unwrap_or_else(empty_manifest);
         let made = manifest
             .auto_changes
             .iter()
             .filter(|change| change.state == AutoState::Applied)
-            .find(|change| super::untold::made_code(change) == code)
-            .map(|change| Undoable::Made(change.id.clone()));
-        Ok(made.or_else(|| {
-            let shared = manifest.shared_rule_lines.iter();
-            shared
-                .map(|shared| &shared.id)
-                .find(|id| super::untold::code_of(id) == code)
-                .map(|id| Undoable::Shared(id.clone()))
-        }))
+            .filter(|change| super::untold::made_code(change) == code)
+            .map(|change| {
+                let moved_on = super::untold::moved_on(&manifest, change);
+                (!moved_on).then(|| Undoable::Made(change.id.clone()))
+            });
+        let shared = manifest
+            .shared_rule_lines
+            .iter()
+            .filter(|shared| super::untold::code_of(&shared.id) == code)
+            .map(|shared| Some(Undoable::Shared(shared.id.clone())));
+        let mut fits = made.chain(shared);
+        Ok(match (fits.next(), fits.next()) {
+            (Some(only), None) => only,
+            _ => None,
+        })
     }
 }
 
