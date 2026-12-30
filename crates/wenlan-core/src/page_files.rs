@@ -173,30 +173,6 @@ fn decision(text: &str) -> Option<String> {
         .then(|| line.chars().take(SAID_CHARS).collect())
 }
 
-/// The words right after a file up to where they lead on to the next one: to the
-/// end of the first sentence, else to the last comma. Only `Picked: why` counts
-/// here: a volume that "dropped, so" was not picked over anything.
-fn before_the_next(words: &str) -> &str {
-    // The mark in "1.5x" ends nothing.
-    let ends = |(at, mark): &(usize, &str)| {
-        !mark.is_ascii()
-            || !words[at + mark.len()..].starts_with(|next: char| next.is_ascii_alphanumeric())
-    };
-    let sentence = words
-        .match_indices(['.', '。', ';', '；', '!', '！', '?', '？'])
-        .find(ends);
-    let comma = || words.rmatch_indices([',', '，']).find(ends);
-    sentence
-        .or_else(comma)
-        .map(|(at, _)| &words[..at])
-        .filter(|before| {
-            before
-                .split_once(COLONS)
-                .is_some_and(|(word, _)| !word.trim().contains(' '))
-        })
-        .unwrap_or("")
-}
-
 /// Reads what the text says about the files it names: the words after a path, up
 /// to the end of its list item, table row or paragraph. `a`, `b` side by side
 /// share them.
@@ -235,16 +211,8 @@ impl Said {
     fn names(&mut self, at: usize, files: &mut [NamedFile]) {
         let apart = self.ended || self.words.chars().any(char::is_alphanumeric);
         // "Kept `a`, dropped `b`": these words lead to this file, not from the last.
-        // What stands right after the last on its line, "`a` Picked: calmer, over
-        // `b`", is about it up to there.
-        let words = self.words.trim();
-        if words.ends_with(char::is_alphanumeric) {
-            let one = self.about.len() == 1;
-            let right_after = one && !self.ended && words.starts_with(char::is_alphanumeric);
-            self.words = match right_after {
-                true => before_the_next(words).to_owned(),
-                false => String::new(),
-            };
+        if self.words.trim_end().ends_with(char::is_alphanumeric) {
+            self.words.clear();
         }
         self.line_ends(files);
         if apart {

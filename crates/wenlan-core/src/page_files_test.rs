@@ -111,53 +111,6 @@ fn ux_material_10_a_page_says_what_came_of_a_file_in_any_layout() {
     ] {
         assert_eq!(said(led), [None, None], "{led}");
     }
-    // What stands right after a file is about it, up to the part that leads on.
-    for (text, about) in [
-        (
-            "Opens on `/f/a.mp4` Picked: calmer than the storm, over `/f/b.mp3`.",
-            "Picked: calmer than the storm",
-        ),
-        (
-            "Opens on `/f/a.mp4` Picked: calmer, at 1.5x under `/f/b.mp3`.",
-            "Picked: calmer",
-        ),
-        (
-            "用 `/f/a.mp4` 選用：較安靜,配上 `/f/b.mp3`。",
-            "選用：較安靜",
-        ),
-        (
-            "用 `/f/a.mp4` 選用：較安靜，BGM 用 `/f/b.mp3`。",
-            "選用：較安靜",
-        ),
-        (
-            "`/f/a.mp4` 選用：畫面穩！棄用：手震，原檔是 `/f/b.mp4`。",
-            "選用：畫面穩",
-        ),
-        (
-            "`/f/a.mp4` 選用：畫面穩。棄用：畫面晃，檔名為 `/f/b.mp4`。",
-            "選用：畫面穩",
-        ),
-        (
-            "`/f/a.mp4` Picked: calm, soft. The noisy one, dropped, is `/f/b.mp4`.",
-            "Picked: calm, soft",
-        ),
-    ] {
-        assert_eq!(said(text), [words(about), None], "{text}");
-    }
-    // About either, or no decision: as if it was not said.
-    for either in [
-        "Kept `/f/a.mp4`. Dropped: the copy, saved as `/f/b.mp4`.",
-        "保留 `/f/a.mp4`；棄用：舊版，檔名為 `/f/b.mp4`。",
-        "Kept `/f/a.mp4`\nDropped: the noisy take, saved as `/f/b.mp4`.",
-        "The volume in `/f/a.mp4` dropped, so I boosted it to match `/f/b.mp4`.",
-        "The sound of `/f/a.mp4` dropped for a second at 0:12, so I checked `/f/b.mp4`.",
-    ] {
-        assert_eq!(said(either), [None, None], "{either}");
-    }
-    assert_eq!(
-        said("`/f/old.mp4` → `/f/new.mp4` Picked: calm, over `/f/c.wav`"),
-        [None, None, None]
-    );
     // Any item under a file's own, a new line in a cell, never a code block.
     assert_eq!(
         said("- Boat `/f/c.mp4`\n  - 4 s\n  - Dropped: dull\n- Mist `/f/d.mp4`\n\n  ```\n  Dropped: x\n  ```\n"),
