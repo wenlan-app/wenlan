@@ -15,8 +15,8 @@ from pathlib import Path
 from typing import Callable, Sequence
 
 
-BASE_BRANCH = "main"
-RELEASE_BRANCH = "release-please--branches--main"
+# The lines of release_lines.py; this file runs alone, from outside a checkout.
+LINES = ("main", "release")
 RELEASE_AUTHOR = "7xuanlu"
 RELEASE_REPO_OWNER = "wenlan-app"
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -73,7 +73,16 @@ class GitHubApi:
             return json.load(response)
 
 
-def resolve_release_pr(api: GitHubApi, repository: str) -> ReleasePullRequest | None:
+def release_branch(line: str) -> str:
+    if line not in LINES:
+        raise SyncError(f"no release is made from branch {line!r}")
+    return f"release-please--branches--{line}"
+
+
+def resolve_release_pr(
+    api: GitHubApi, repository: str, line: str = "main"
+) -> ReleasePullRequest | None:
+    branch = release_branch(line)
     parts = repository.split("/")
     if len(parts) != 2 or not all(parts):
         raise SyncError("repository must be owner/name")
@@ -84,8 +93,8 @@ def resolve_release_pr(api: GitHubApi, repository: str) -> ReleasePullRequest | 
         f"/repos/{repository}/pulls",
         params={
             "state": "open",
-            "base": BASE_BRANCH,
-            "head": f"{RELEASE_REPO_OWNER}:{RELEASE_BRANCH}",
+            "base": line,
+            "head": f"{RELEASE_REPO_OWNER}:{branch}",
             "per_page": 100,
         },
     )
@@ -106,18 +115,18 @@ def resolve_release_pr(api: GitHubApi, repository: str) -> ReleasePullRequest | 
         pr.get("state") != "open"
         or pr.get("draft") is not False
         or not isinstance(base, dict)
-        or base.get("ref") != BASE_BRANCH
+        or base.get("ref") != line
         or not isinstance(base.get("repo"), dict)
         or base["repo"].get("full_name") != repository
         or not isinstance(head, dict)
-        or head.get("ref") != RELEASE_BRANCH
+        or head.get("ref") != branch
         or not isinstance(head.get("repo"), dict)
         or head["repo"].get("full_name") != repository
         or head["repo"].get("fork") is not False
         or not isinstance(user, dict)
         or user.get("login") != RELEASE_AUTHOR
     ):
-        raise SyncError("pending Release PR identity is not exact owner same-repository main")
+        raise SyncError(f"pending Release PR identity is not exact owner same-repository {line}")
     number = pr.get("number")
     head_sha = head.get("sha")
     if (
@@ -158,7 +167,7 @@ def _resolve_version_conflicts(run_command: RunCommand) -> None:
     if not unmerged or others:
         run_command(["git", "merge", "--abort"], check=False)
         detail = ", ".join(others) if others else "no conflicted paths reported"
-        raise SyncError(f"merging main needs a manual resolution: {detail}")
+        raise SyncError(f"merging the base branch needs a manual resolution: {detail}")
     run_command(["git", "checkout", "--theirs", "--", *unmerged], check=True)
     run_command(["git", "add", "--", *unmerged], check=True)
     run_command(["git", "commit", "--no-edit"], check=True)
@@ -167,9 +176,11 @@ def _resolve_version_conflicts(run_command: RunCommand) -> None:
 def synchronize_release_branch(
     expected_head_sha: str,
     bump_script: Path,
+    line: str = "main",
     *,
     run_command: RunCommand = _default_run,
 ) -> None:
+    branch = release_branch(line)
     if SHA_RE.fullmatch(expected_head_sha) is None:
         raise SyncError("expected release PR head SHA is invalid")
     current = run_command(
@@ -190,8 +201,8 @@ def synchronize_release_branch(
         ],
         check=True,
     )
-    run_command(["git", "fetch", "--no-tags", "origin", BASE_BRANCH], check=True)
-    merge = run_command(["git", "merge", "--no-edit", "origin/main"], check=False)
+    run_command(["git", "fetch", "--no-tags", "origin", line], check=True)
+    merge = run_command(["git", "merge", "--no-edit", f"origin/{line}"], check=False)
     if merge.returncode != 0:
         _resolve_version_conflicts(run_command)
     run_command(["bash", str(bump_script)], check=True)
@@ -206,7 +217,7 @@ def synchronize_release_branch(
         )
 
     remote = run_command(
-        ["git", "ls-remote", "--exit-code", "origin", f"refs/heads/{RELEASE_BRANCH}"],
+        ["git", "ls-remote", "--exit-code", "origin", f"refs/heads/{branch}"],
         check=False,
         capture_output=True,
     )
@@ -219,7 +230,7 @@ def synchronize_release_branch(
         "git",
         "push",
         "origin",
-        "HEAD:refs/heads/release-please--branches--main",
+        f"HEAD:refs/heads/{branch}",
     ]
     try:
         run_command(push, check=True)
@@ -234,9 +245,11 @@ def main() -> int:
     subparsers = parser.add_subparsers(dest="command", required=True)
     resolve = subparsers.add_parser("resolve")
     resolve.add_argument("--repository", required=True)
+    resolve.add_argument("--line", choices=LINES, default="main")
     resolve.add_argument("--github-output", type=Path, required=True)
     sync = subparsers.add_parser("sync")
     sync.add_argument("--expected-head-sha", required=True)
+    sync.add_argument("--line", choices=LINES, default="main")
     sync.add_argument("--bump-script", type=Path, required=True)
     args = parser.parse_args()
 
@@ -246,7 +259,7 @@ def main() -> int:
                 os.environ.get("GITHUB_TOKEN", ""),
                 os.environ.get("GITHUB_API_URL", "https://api.github.com"),
             )
-            release_pr = resolve_release_pr(api, args.repository)
+            release_pr = resolve_release_pr(api, args.repository, args.line)
             write_resolution(args.github_output, release_pr)
             if release_pr is None:
                 print("No exact pending Release PR; maintenance safely skipped.")
@@ -255,7 +268,9 @@ def main() -> int:
                     f"Resolved Release PR #{release_pr.number} at {release_pr.head_sha}."
                 )
         else:
-            synchronize_release_branch(args.expected_head_sha, args.bump_script)
+            synchronize_release_branch(
+                args.expected_head_sha, args.bump_script, args.line
+            )
     except (OSError, subprocess.CalledProcessError, SyncError, ValueError) as error:
         parser.error(str(error))
     return 0

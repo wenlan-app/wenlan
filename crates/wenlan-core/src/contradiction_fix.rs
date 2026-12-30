@@ -2354,7 +2354,10 @@ async fn check_page(
                     }
                     let hash = units
                         .iter()
-                        .find(|unit| crate::steep::drop_markers(&unit.text).trim() == text)
+                        .find(|unit| {
+                            let code = fixed.code.contains(&sentence.idx);
+                            without_marks(&unit.text, code).trim() == text
+                        })
                         .map_or(hash, |unit| unit.hash.clone());
                     reads.insert(sentence.idx, (hash, text));
                     // The count from the end no longer holds.
@@ -2624,7 +2627,7 @@ struct Again {
     what: String,
 }
 
-impl Answer<'_> {
+impl<'a> Answer<'a> {
     /// Without an answer to what was asked again, nothing of it is used.
     fn unanswered(mut self) -> Self {
         self.held
@@ -2632,14 +2635,21 @@ impl Answer<'_> {
         self
     }
 
-    /// The answer to `asked`. What it raises for the first time holds its
-    /// point: nobody is asked a third time.
-    fn after(mut self, asked: &[Again]) -> Self {
+    /// The answer to what `first` left to ask. What it raises for the first
+    /// time holds its point: nobody is asked a third time. What `first` found
+    /// and this one says nothing about still counts. Where it leaves out or
+    /// words differently a change of a sentence it was not asked about, nobody knows which of the two is right:
+    /// the point stays open.
+    fn after(mut self, first: Answer<'a>) -> Self {
+        let asked = &first.again;
         let known = |now: &Again| {
             now.sentences.iter().all(|idx| {
-                asked
-                    .iter()
-                    .any(|then| then.point == now.point && then.sentences.contains(idx))
+                let left_out =
+                    !now.called_wrong && first.named.contains(&(*idx, now.point.clone()));
+                left_out
+                    || asked
+                        .iter()
+                        .any(|then| then.point == now.point && then.sentences.contains(idx))
             })
         };
         let new = self.again.drain(..).filter(|now| !known(now));
@@ -2651,6 +2661,25 @@ impl Answer<'_> {
                 self.held.insert(then.point.clone());
             } else if open > 0 {
                 self.silent.insert(then.point.clone());
+            }
+        }
+        for item in first.found {
+            let point = point_key(item.point);
+            let idx = item.sentence.idx;
+            if !self.named.contains(&(idx, point.clone())) {
+                self.found.push(item);
+                continue;
+            }
+            let then = |again: &Again| again.point == point && again.sentences.contains(&idx);
+            let now = self.found.iter().find(|now| now.same_as(&item));
+            let differs = now.is_some_and(|now| {
+                item.changes.iter().any(|then| {
+                    let same = |now: &Change| now.was == then.was && now.becomes == then.becomes;
+                    !now.changes.iter().any(same)
+                })
+            });
+            if differs && !asked.iter().any(then) {
+                self.held.insert(point);
             }
         }
         self
@@ -2697,8 +2726,8 @@ async fn ask<'a>(
         let Some(read) = parse(&answer, shown, points, typed, fixed) else {
             continue;
         };
-        if let Some(first) = &first {
-            return Ok(read.after(&first.again));
+        if let Some(first) = first.take() {
+            return Ok(read.after(first));
         }
         if read.again.is_empty() {
             return Ok(read);
@@ -2918,7 +2947,8 @@ fn prompt(
             "Under some points stands the line the user typed. Where that line itself decides \
              what the sentence should now say, add `typed`: the words of the line that do, \
              copied exactly. Leave `typed` out when the line only asks, considers or passes on \
-             what someone else said, or is about something else.\n\n",
+             what someone else said, or is about something else. Say nothing in `becomes` \
+             the line does not: a sentence of theirs takes only words they typed.\n\n",
         );
     }
     out.push_str("New points:\n");
@@ -3096,7 +3126,17 @@ fn values_changed(change: &Change) -> Vec<&str> {
     out
 }
 
-/// `sentence` with each `was` put right, and without citation marks. `None`
+/// `text` without citation marks. In code `[80]` and `[80, 443]` are numbers.
+fn without_marks(text: &str, code: bool) -> String {
+    if code {
+        text.to_string()
+    } else {
+        crate::steep::drop_markers(text)
+    }
+}
+
+/// `sentence` with each `was` put right, and without citation marks, unless it is
+/// a line of `code`. `None`
 /// when one of them does not stand there as words of its own exactly once, so
 /// that nothing shows which place is meant, stands in a link, has nothing to
 /// put in its place, or when two overlap, or when a heading would be none or
@@ -3106,14 +3146,19 @@ fn with_changes(sentence: &str, changes: &[Change], code: bool) -> Option<String
         regex::Regex::new(r"\]\([^)]*\)|\[\[[^\]]*\]\]|https?://\S+").unwrap()
     });
     let joins = |c: char| c.is_alphanumeric() && u32::from(c) < 0x2E80;
-    let sentence = crate::steep::drop_markers(sentence);
+    let whole = without_marks(sentence, code);
+    // Cut inside a stretch of code: no telling a citation from its numbers.
+    if whole != sentence && sentence.matches('`').count() % 2 == 1 {
+        return None;
+    }
+    let sentence = whole;
     // An address in code is code, and its version changes like any.
     let links = LINK.find_iter(&sentence);
     let links = links.filter(|link| !code || !link.as_str().starts_with("http"));
     let links: Vec<_> = links.map(|link| link.range()).collect();
     let mut spans: Vec<(usize, usize, &str)> = Vec::new();
     for change in changes {
-        let was = crate::steep::drop_markers(&change.was);
+        let was = without_marks(&change.was, code);
         let mut places = sentence.match_indices(was.as_str()).filter(|(at, _)| {
             let end = at + was.len();
             let cut_left = was.starts_with(joins) && sentence[..*at].ends_with(joins);
@@ -3198,17 +3243,17 @@ fn parse<'a>(
             out.named.insert((sentence.idx, point_key(point)));
             continue;
         }
+        let code = fixed.code.contains(&sentence.idx);
         let mut changes = item.changes;
         for change in &mut changes {
             // An empty place is no answer: a sentence loses nothing here.
             change.becomes = change
                 .becomes
                 .take()
-                .map(|text| crate::steep::drop_markers(&text))
+                .map(|text| without_marks(&text, code))
                 .filter(|text| text.contains(char::is_alphanumeric) && !text.contains('\n'))
                 .filter(|_| !fixed.quoted.contains(&sentence.idx));
         }
-        let code = fixed.code.contains(&sentence.idx);
         // Whether each `was` stands there, whatever is to take its place.
         let there: Vec<Change> = changes
             .iter()
@@ -3245,10 +3290,10 @@ fn parse<'a>(
         }
         let after = with_changes(&sentence.text, &changes, code);
         if after.as_deref().is_some_and(|after| {
-            crate::authorship::normalize_sentence(after)
-                == crate::authorship::normalize_sentence(&crate::steep::drop_markers(
-                    &sentence.text,
-                ))
+            let before = without_marks(&sentence.text, code);
+            let same = |text| crate::authorship::normalize_sentence(text);
+            // That leaves numbers in brackets out, and in code they count.
+            after == before || (!code && same(after) == same(&before))
         }) {
             continue;
         }
@@ -3271,7 +3316,8 @@ fn parse<'a>(
             .zip(typed.lines.get(&point.memory_id))
             .zip(after.as_deref())
             .is_some_and(|((words, line), after)| {
-                crate::typed_line::decides(&line.text, &words, &sentence.text, after)
+                let before = without_marks(&sentence.text, code);
+                crate::typed_line::decides(&line.text, &words, &before, after)
             });
         let item = Contradiction {
             sentence,

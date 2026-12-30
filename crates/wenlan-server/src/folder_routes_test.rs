@@ -585,14 +585,15 @@ async fn deleting_a_folder_archives_its_pages_only_when_told_and_keeps_other_fil
 }
 
 /// The person's yes in their AI tool's box deletes a folder with pages they
-/// wrote. Without the box's proof, or with another number of pages than the box
-/// showed, nothing goes.
+/// wrote. Without the box's proof, or with other pages than the box asked
+/// about, nothing goes, also when their number is the same.
 #[tokio::test]
 async fn ux_chat_35_a_yes_in_the_box_deletes_a_folder_with_the_persons_pages() {
     let (_tmp, root, state) = folder_daemon().await;
     let db = state.read().await.db.clone().unwrap();
     std::fs::create_dir_all(root.join("Trips")).unwrap();
     let id = "page_00000000-0000-4000-8000-000000000fe1";
+    let other = "page_00000000-0000-4000-8000-000000000fe2";
     db.create_page_draft_with_id_in_registered_space_and_folder(id, id, "Body", None, "Trips")
         .await
         .unwrap();
@@ -619,24 +620,32 @@ async fn ux_chat_35_a_yes_in_the_box_deletes_a_folder_with_the_persons_pages() {
             (status.as_u16(), body)
         }
     };
-    let yes = |pages: usize| serde_json::json!({"source": "host_prompt", "shown_pages": pages});
+    let yes = |pages: &[&str]| serde_json::json!({"source": "host_prompt", "shown_pages": pages});
+
+    let uri = "/api/knowledge/folders/delete";
+    let ask = serde_json::json!({ "path": "Trips", "ask_first": true });
+    let (status, body) = post_as(&state, uri, ask, boxed).await;
+    assert_eq!(
+        (status.as_u16(), &body["ask_about"]),
+        (200, &serde_json::json!([id])),
+        "{body}"
+    );
 
     let (status, body) = delete(serde_json::Value::Null, boxed).await;
     assert_eq!(status, 409, "{body}");
-    // The AI tool's box asks with the second number.
-    assert!(
-        body["error"].as_str().unwrap().contains("(1 of 1), so"),
-        "{body}"
-    );
-    assert_eq!(delete(yes(1), "").await.0, 422);
-    let (status, body) = delete(yes(2), boxed).await;
-    assert_eq!(
-        (status, body["code"].as_str()),
-        (409, Some("folder_changed"))
-    );
+    assert_eq!(delete(yes(&[id]), "").await.0, 422);
+    // The page they said yes to left as another came, or one more came.
+    for shown in [&[other][..], &[id, other], &[]] {
+        let (status, body) = delete(yes(shown), boxed).await;
+        assert_eq!(
+            (status, body["code"].as_str()),
+            (409, Some("folder_changed")),
+            "{shown:?}"
+        );
+    }
     assert_eq!(db.get_page(id).await.unwrap().unwrap().status, "active");
 
-    let (status, body) = delete(yes(1), boxed).await;
+    let (status, body) = delete(yes(&[id]), boxed).await;
     assert_eq!(
         (status, &body["archived_pages"]),
         (200, &1.into()),

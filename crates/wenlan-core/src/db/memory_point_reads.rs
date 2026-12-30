@@ -64,6 +64,59 @@ pub(super) fn rehydrate_staged_body(raw: &str, observed_at: i64) -> String {
 }
 
 impl MemoryDB {
+    /// The saved facts that replaced any of `ids`, the newest of each line that
+    /// this caller may read. One already among `ids`, forgotten, on hold or
+    /// still waiting for a yes is passed over for the one before it.
+    pub async fn facts_that_replaced(
+        &self,
+        ids: &[String],
+        scope: &crate::read_scope::ReadScope,
+    ) -> Result<Vec<wenlan_types::MemoryItem>, WenlanError> {
+        let err = |e: libsql::Error| WenlanError::VectorDb(format!("facts that replaced: {e}"));
+        let mut replaces = HashMap::<String, String>::new();
+        {
+            let conn = self.conn.lock().await;
+            // UNION, not UNION ALL: a loop in the data ends the walk.
+            let mut rows = conn
+                .query(
+                    "WITH RECURSIVE newer(id, old) AS (
+                         SELECT value, NULL FROM json_each(?1)
+                         UNION
+                         SELECT m.source_id, m.supersedes
+                         FROM newer JOIN memories m ON m.supersedes = newer.id
+                         WHERE m.source = 'memory' AND m.pending_revision = 0
+                     )
+                     SELECT id, old FROM newer
+                     WHERE old IS NOT NULL
+                     ORDER BY id",
+                    libsql::params![serde_json::to_string(ids)?],
+                )
+                .await
+                .map_err(err)?;
+            while let Some(row) = rows.next().await.map_err(err)? {
+                replaces.insert(row.get(0).map_err(err)?, row.get(1).map_err(err)?);
+            }
+        }
+        let newer: Vec<String> = replaces.keys().cloned().collect();
+        let mut facts = self
+            .get_memories_by_source_ids_scoped(&newer, scope)
+            .await?;
+        facts.retain(|fact| fact.on_hold.is_none() && fact.supersede_mode != "evicted");
+        let mut replaced = std::collections::HashSet::<String>::new();
+        for fact in &facts {
+            let mut at = &fact.source_id;
+            while let Some(old) = replaces.get(at) {
+                if !replaced.insert(old.clone()) {
+                    break;
+                }
+                at = old;
+            }
+        }
+        facts.retain(|fact| !replaced.contains(&fact.source_id) && !ids.contains(&fact.source_id));
+        facts.sort_by(|a, b| a.source_id.cmp(&b.source_id));
+        Ok(facts)
+    }
+
     /// Checks an active, non-episode row by its physical `memories.id`.
     ///
     /// Error prefixes intentionally retain their former caller context so this

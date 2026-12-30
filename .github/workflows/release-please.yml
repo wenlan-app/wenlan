@@ -4,10 +4,11 @@ on:
   workflow_run:
     workflows: [CI]
     types: [completed]
-    branches: [main]
+    branches: [main, release]
 
 concurrency:
-  group: release-please-main
+  # One lane per line: GitHub keeps one waiting run, so main would push out release's.
+  group: release-please-${{ github.event.workflow_run.head_branch }}
   cancel-in-progress: false
 
 permissions:
@@ -21,7 +22,7 @@ jobs:
     name: Route tested main commit
     if: >-
       github.event.workflow_run.event == 'push' &&
-      github.event.workflow_run.head_branch == 'main' &&
+      (github.event.workflow_run.head_branch == 'main' || github.event.workflow_run.head_branch == 'release') &&
       github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -44,6 +45,7 @@ jobs:
           OBSERVED_RUN_ID: ${{ github.event.workflow_run.id }}
           OBSERVED_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
           OBSERVED_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          OBSERVED_LINE: ${{ github.event.workflow_run.head_branch }}
         run: |
           set -euo pipefail
           run="$RUNNER_TEMP/observed-main-run.json"
@@ -61,11 +63,12 @@ jobs:
             --argjson id "$OBSERVED_RUN_ID" \
             --argjson attempt "$OBSERVED_RUN_ATTEMPT" \
             --arg sha "$OBSERVED_HEAD_SHA" \
+            --arg line "$OBSERVED_LINE" \
             --arg repo "$GITHUB_REPOSITORY" \
             '.id == $id and .run_attempt == $attempt and
              .path == ".github/workflows/ci.yml" and .event == "push" and
              .status == "completed" and .conclusion == "success" and
-             .head_branch == "main" and .head_sha == $sha and
+             .head_branch == $line and ($line == "main" or $line == "release") and .head_sha == $sha and
              .repository.full_name == $repo and .head_repository.full_name == $repo' \
             "$run" >/dev/null
           jq -e \
@@ -80,6 +83,7 @@ jobs:
           python3 scripts/release-promotion.py consume-main-receipt \
             --repository "$GITHUB_REPOSITORY" \
             --sha "${{ github.event.workflow_run.head_sha }}" \
+            --line "${{ github.event.workflow_run.head_branch }}" \
             --temp-root "$RUNNER_TEMP" \
             --main-run-id "${{ github.event.workflow_run.id }}" \
             --main-run-attempt "${{ github.event.workflow_run.run_attempt }}" \

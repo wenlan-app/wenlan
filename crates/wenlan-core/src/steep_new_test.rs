@@ -68,6 +68,25 @@ fn ids(items: &[NewMaterial]) -> Vec<&str> {
     items.iter().map(|m| m.item.item_id.as_str()).collect()
 }
 
+/// The person said "max 25", then "max 20": only the second is new material.
+#[tokio::test]
+async fn a_decision_another_replaced_is_no_new_material() {
+    let (db, _dir) = test_db().await;
+    capture(&db, "dec_old", "At most 25 people per slot.").await;
+    capture(&db, "dec_new", "At most 20 people per slot.").await;
+    let conn = db.test_primary_session().await;
+    conn.execute(
+        "UPDATE memories SET memory_type = 'decision', supersedes = 'dec_old', supersede_mode = 'archive' \
+         WHERE source_id = 'dec_new'",
+        (),
+    )
+    .await
+    .unwrap();
+    drop(conn);
+    let found = new_material(&db, &ReadScope::Global).await.unwrap();
+    assert_eq!(ids(&found), ["dec_new"]);
+}
+
 #[tokio::test]
 async fn the_list_folds_notes_and_chats_and_leaves_out_cited_material() {
     let (db, _dir) = test_db().await;
@@ -547,7 +566,8 @@ async fn ux_hand_15_what_no_update_would_write_in_marks_no_page() {
     assert_eq!(new_material_count(&db, &scope).await.unwrap(), 2);
     // Long enough to stand alone, and still no reason to pay for another run.
     let list = list_new(&db, &scope, 50, None).await.unwrap();
-    read_by_a_run(&db, &list.items).await.unwrap();
+    let token = read_by_a_run(&db, &list.items).await.unwrap().unwrap();
+    release_new_or_list(&db, &token).await.unwrap();
     assert_eq!(worth_a_run(&db, &scope).await.unwrap(), 0);
 }
 
@@ -559,7 +579,8 @@ async fn ux_hand_15_short_items_a_run_left_start_no_run_until_something_is_new()
     let run_reads_list = || async {
         let list = list_new(&db, &scope, 50, None).await.unwrap();
         assert!(list.total > 0, "asked for, the list always shows them");
-        read_by_a_run(&db, &list.items).await.unwrap();
+        let token = read_by_a_run(&db, &list.items).await.unwrap().unwrap();
+        release_new_or_list(&db, &token).await.unwrap();
     };
     capture(&db, "r_a", BREAD_1).await;
     list_new(&db, &scope, 50, None).await.unwrap();
@@ -579,6 +600,53 @@ async fn ux_hand_15_short_items_a_run_left_start_no_run_until_something_is_new()
     capture(&db, "r_long", &BREAD_1.repeat(20)).await;
     run_reads_list().await;
     assert_eq!(worth().await, 3, "a long one can stand alone");
+}
+
+/// A run that dies before it is done leaves the short facts to the next one.
+#[tokio::test]
+async fn ux_hand_15_only_a_run_that_finished_marks_what_it_left() {
+    let (db, _dir) = test_db().await;
+    let scope = ReadScope::Global;
+    let worth = || async { worth_a_run(&db, &scope).await.unwrap() };
+    let reads = || async {
+        let list = list_new(&db, &scope, 50, None).await.unwrap();
+        read_by_a_run(&db, &list.items).await.unwrap().unwrap()
+    };
+    capture(&db, "d_a", BREAD_1).await;
+    let died = reads().await;
+    assert_eq!(worth().await, 1, "it died: another may start");
+    let done = reads().await;
+    assert_eq!(worth().await, 1, "one right after says no more");
+    // A page came since: what it left may belong there, so it looks once more.
+    page(&db, "p_tax", "Tax return").await;
+    let changed = release_new_or_list(&db, &done).await.unwrap();
+    assert_eq!(changed.outcome, PAGES_CHANGED);
+    assert_eq!(worth().await, 1);
+    let done = reads().await;
+    let said = release_new_or_list(&db, &done).await.unwrap();
+    assert_eq!((said.outcome, worth().await), ("released", 0));
+    let again = release_new_or_list(&db, &done).await;
+    assert!(matches!(again, Err(SteepError::TokenGone)));
+
+    // A tool that never says it is done: the second run that reads the same
+    // counts, once the first must be over.
+    capture(&db, "d_b", BREAD_2).await;
+    reads().await;
+    let raw = db
+        .get_app_metadata(READ_BY_RUNS_KEY)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut read: ReadByRuns = serde_json::from_str(&raw).unwrap();
+    assert!(read.open.iter().any(|open| open.token == died));
+    for open in &mut read.open {
+        open.at -= RUN_OVER_SECS;
+    }
+    let raw = serde_json::to_string(&read).unwrap();
+    db.set_app_metadata(READ_BY_RUNS_KEY, &raw).await.unwrap();
+    assert_eq!(worth().await, 2);
+    reads().await;
+    assert_eq!(worth().await, 0);
 }
 
 #[tokio::test]
