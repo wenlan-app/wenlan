@@ -33,6 +33,7 @@ fn summary_body() -> Value {
         "proposer": null,
         "confirmer": null,
         "answered_via": "ai_tool",
+        "has_undo": true,
         "layers": [],
     })
 }
@@ -418,6 +419,8 @@ fn ux_chat_17_copy_has_no_ids_paths_json_or_host_talk() {
         copy::ONLY_THE_PERSON.to_string(),
         copy::CHANGE_APPLIED.to_string(),
         copy::CHANGE_APPLIED_TEAM_LEFT.to_string(),
+        copy::CHANGE_APPLIED_NO_UNDO.to_string(),
+        copy::CHANGE_APPLIED_NO_UNDO_TEAM_LEFT.to_string(),
         copy::TURNED_ON_TEAM_LEFT.to_string(),
         copy::CHANGE_LEFT_WAITING.to_string(),
     ];
@@ -777,6 +780,20 @@ async fn ux_chat_19_a_change_the_daemon_applied_is_not_asked_about_or_shown_as_w
         "{said}"
     );
     assert_eq!(said.matches("k7m2qx").count(), 1, "{said}");
+}
+
+/// A change that keeps no Undo of its own is not told as one that has it:
+/// `wenlan undo` would take back something else.
+#[tokio::test]
+async fn ux_chat_19_no_undo_is_promised_where_there_is_none() {
+    let mut reply = summary_body();
+    reply["has_undo"] = json!(false);
+    let daemon = daemon_with_proposed_change_replying(1, reply).await;
+    let (reply, _) = propose_answering(&daemon, Some("accept")).await;
+    let said = text_of(&reply);
+    assert!(!said.contains("wenlan undo"), "{said}");
+    assert!(said.contains("wenlan rules history restore"), "{said}");
+    assert!(!card_waits(&reply), "{reply}");
 }
 
 /// UX-RULE-SHARE-1: a yes in the AI tool changes the person's own rules
@@ -2155,6 +2172,131 @@ async fn daemon_with_proposed_skill(answers: u64) -> MockServer {
     daemon
 }
 
+fn differing_skill() -> Value {
+    json!({
+        "id": SKILL_ID, "name": "eli5", "new_skill": false,
+        "tools": ["Claude Code", "Codex", "Cursor"], "token": SKILL_TOKEN, "files": [],
+        "wordings": [
+            {"tools": ["claude_code"], "says": ["Use one small diagram."]},
+            {"tools": ["codex", "cursor"], "says": ["Use plain words."]},
+        ],
+    })
+}
+
+/// Two tools changed a skill differently: the box shows both wordings and what
+/// a pick reaches, and relays only the pick. Leaving it waiting sends nothing.
+#[tokio::test]
+async fn ux_skill_53_the_box_asks_which_wording_and_relays_the_pick() {
+    let saved = json!({
+        "status": "saved", "name": "eli5", "delivery": null,
+        "undo": {"code": "sent:skill:1", "saves": 1},
+    });
+    let use_codex = json!({"kind": "use", "tool": "codex"});
+    for (choice, relayed, says) in [
+        (
+            "Use the one in Codex and Cursor",
+            Some((use_codex, saved)),
+            "Every tool that has the skill now has it",
+        ),
+        (
+            "Keep each tool's own",
+            Some((
+                json!({"kind": "keep_own"}),
+                json!({"status": "dismissed", "name": "eli5"}),
+            )),
+            "Nothing was written",
+        ),
+        ("Leave it waiting", None, "Nothing changed"),
+    ] {
+        let daemon = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(WAITING))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+            .mount(&daemon)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(SKILL_WAITING))
+            .and(query_param("with_wordings", "true"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([differing_skill()])))
+            .mount(&daemon)
+            .await;
+        if let Some((pick, body)) = relayed {
+            Mock::given(method("POST"))
+                .and(path(SKILL_ANSWER))
+                .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
+                .and(body_json(json!({
+                    "id": SKILL_ID, "token": SKILL_TOKEN, "source": "host_prompt", "pick": pick,
+                })))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .expect(1)
+                .mount(&daemon)
+                .await;
+        }
+        let answer = json!({"action": "accept", "content": {"choice": choice}});
+        let (reply, shown) = go_through_waiting(&daemon, json!({}), vec![answer]).await;
+        assert_eq!(
+            shown,
+            [
+                "eli5 reads differently in your tools. Which wording for all?\n\
+              Claude Code (newer): “Use one small diagram.”\n\
+              Codex and Cursor: “Use plain words.”\n\
+              Your pick becomes the text in Claude Code, Codex and Cursor."
+            ]
+        );
+        assert!(text_of(&reply).contains(says), "{reply}");
+        daemon.verify().await;
+    }
+}
+
+/// What the box would cut, or could not say, is never asked: the reply says it waits.
+#[tokio::test]
+async fn ux_skill_53_a_wording_the_box_would_cut_waits_in_wenlan() {
+    let mut long = differing_skill();
+    long["wordings"][0]["says"] = json!(["word ".repeat(80).trim()]);
+    let mut more = differing_skill();
+    more["wordings"][0]["more"] = json!(2);
+    let mut unshown = differing_skill();
+    unshown["wordings"] = json!([]);
+    for skill in [long, more, unshown] {
+        let daemon = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(WAITING))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+            .mount(&daemon)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(SKILL_WAITING))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([skill])))
+            .mount(&daemon)
+            .await;
+        let (reply, _) = go_through_waiting(&daemon, json!({}), vec![]).await;
+        let said = text_of(&reply);
+        assert!(said.contains("can't be shown whole here"), "{said}");
+    }
+}
+
+/// Seven tools hold it: their names leave no room, so the box counts them.
+#[test]
+fn ux_skill_53_many_tools_are_counted_so_the_question_fits() {
+    use crate::tools::rule_answer_tool::{shows_whole, skill_wording_question::question};
+    let mut skill = differing_skill();
+    skill["tools"] = json!([
+        "Claude Code",
+        "Codex",
+        "Gemini CLI",
+        "Antigravity",
+        "GitHub Copilot CLI",
+        "Cursor",
+        "OpenCode",
+    ]);
+    skill["wordings"][0]["says"] = json!(["Explain it in four sentences or fewer, please."]);
+    skill["wordings"][1]["says"] = json!(["Explain it in plain words, with one example."]);
+    let asked = question(&serde_json::from_value(skill).unwrap(), "1 of 2. ").unwrap();
+    let ends = "Your pick becomes the text in all 7 tools that have it.";
+    assert!(asked.ends_with(ends), "{asked}");
+    assert!(shows_whole(&asked));
+}
+
 fn save_skill_args() -> Value {
     json!({
         "name": "save_skill",
@@ -2272,11 +2414,8 @@ async fn ux_chat_19_a_reply_after_an_answer_says_one_thing() {
         read.as_object_mut().unwrap().remove("updated");
         assert_eq!(repeated, read);
         assert_eq!(repeated["warning"].is_null(), applied, "{reply}");
-        // Only the terminal takes back a change the person approved.
-        assert_eq!(
-            text_of(&reply).contains("wenlan rules history restore"),
-            applied
-        );
+        // A change the person approved has the same Undo as any other.
+        assert_eq!(text_of(&reply).contains("`wenlan undo`"), applied);
     }
 }
 
@@ -2290,6 +2429,8 @@ async fn ux_chat_19_only_a_picked_yes_is_told_as_the_persons_yes() {
     for told in [
         copy::CHANGE_APPLIED,
         copy::CHANGE_APPLIED_TEAM_LEFT,
+        copy::CHANGE_APPLIED_NO_UNDO,
+        copy::CHANGE_APPLIED_NO_UNDO_TEAM_LEFT,
         copy::SKILL_SAVED,
     ] {
         assert!(told.contains(yes), "{told}");
@@ -3263,14 +3404,17 @@ async fn ux_chat_35_a_title_the_box_cannot_show_is_not_asked() {
 /// and how many go.
 #[tokio::test]
 async fn ux_chat_35_archiving_a_folders_pages_is_asked_in_the_box() {
+    // Another test may name a Space, and a tool held to one is not asked.
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
     for (answer, sent) in [("decline", 0), ("accept", 1)] {
         let daemon = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/api/knowledge/folders/delete"))
-            .and(body_partial_json(json!({"archive_pages": false})))
-            .respond_with(ResponseTemplate::new(409).set_body_json(json!({
-                "code": "folder_has_persons_pages",
-                "error": "“Work/Trips” holds pages with the person's own writing or locked for their review (1 of 2), so only they can delete it."
+            .and(body_partial_json(
+                json!({"archive_pages": false, "ask_first": true}),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "path": "Work/Trips", "archived_pages": 0, "ask_about": ["page_a", "page_b"]
             })))
             .mount(&daemon)
             .await;
@@ -3278,7 +3422,9 @@ async fn ux_chat_35_archiving_a_folders_pages_is_asked_in_the_box() {
             .and(path("/api/knowledge/folders/delete"))
             .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
             .and(body_partial_json(json!({
-                "archive_pages": true, "yes": {"source": "host_prompt", "shown_pages": 2}
+                "archive_pages": true, "yes": {
+                    "source": "host_prompt", "shown_pages": ["page_a", "page_b"]
+                }
             })))
             .respond_with(
                 ResponseTemplate::new(200)

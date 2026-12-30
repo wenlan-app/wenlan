@@ -343,6 +343,12 @@ pub async fn handle_steep_commit(
         }
         _ => Vec::new(),
     };
+    let edits = |waits: bool| {
+        let held = done.edits_not_applied.iter();
+        held.filter(|edit| edit.proposal_id.is_some() == waits)
+            .count() as u32
+    };
+    let (changes_waiting, changes_not_made) = (edits(true), edits(false));
     let next_step = match done.outcome {
         "review_card" => "The page did not change: the revision card waits for the person. Continue with the next waiting page of your list; call steep with action \"list\" only when you have none.",
         "judged" => "If your answers settled something and more is still stale or not checked, claim this page again. Otherwise continue with the next waiting page of your list.",
@@ -351,6 +357,9 @@ pub async fn handle_steep_commit(
     Ok(Json(SteepCommitResponse {
         page_id: done.page_id,
         outcome: done.outcome.to_string(),
+        version: done.version.filter(|_| done.outcome == "written"),
+        changes_waiting,
+        changes_not_made,
         revision_card_id: done.revision_card_id,
         citations: done.citations,
         judged: done.judged,

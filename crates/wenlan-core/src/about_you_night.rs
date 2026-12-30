@@ -117,8 +117,11 @@ and anything about health, money, family, religion, politics or other people. Mo
 hold no such fact, and an empty list is the usual answer. One short sentence each, at most 12 \
 words, without \"the user\" or a name, in {language}: what is true now, not how it came about or \
 what it was before. Leave out what the page already says; when a line \
-there is no longer true, name it in \"replaces\". Give a plan its last day in \"until\". At most {most}.\n\
-\"about\": [{{\"fact\": string, \"line\": \"L0\"{or_before}, \"replaces\": \"A0\" or null, \"until\": \
+there is no longer true, name it in \"replaces\". Give a plan its last day in \"until\". Say in \"kind\" what each fact is \
+about: \"work\", \"place\", \"language\", \"skill\", \"interest\", \"plan\" or \"other\". It is \
+\"private\" whenever it tells anything of health, money, family, religion, politics or other \
+people, whatever else it is about too; private facts are thrown away. At most {most}.\n\
+\"about\": [{{\"fact\": string, \"kind\": string, \"line\": \"L0\"{or_before}, \"replaces\": \"A0\" or null, \"until\": \
 \"YYYY-MM-DD\" or null}}]",
             list(&lines, "A"),
             list(&self.taken_off, ""),
@@ -127,7 +130,8 @@ there is no longer true, name it in \"replaces\". Give a plan its last day in \"
     }
 
     /// The facts in a night's answer. One that names no line the person
-    /// typed themself is dropped.
+    /// typed themself is dropped, and so is one that is private or does not
+    /// say what it is about: every AI tool would read it, unasked.
     pub fn facts(&self, answer: &str, conversations: &[FoundConversation]) -> Vec<AboutYouFact> {
         #[derive(Deserialize)]
         struct Answer {
@@ -137,6 +141,8 @@ there is no longer true, name it in \"replaces\". Give a plan its last day in \"
         #[derive(Deserialize)]
         struct Fact {
             fact: String,
+            #[serde(default)]
+            kind: String,
             line: String,
             #[serde(default)]
             replaces: Option<String>,
@@ -154,6 +160,7 @@ there is no longer true, name it in \"replaces\". Give a plan its last day in \"
             .about
             .into_iter()
             .filter_map(|fact| serde_json::from_value::<Fact>(fact).ok())
+            .filter(|fact| MAY_BE_KEPT.contains(&fact.kind.as_str()))
             .filter_map(|fact| {
                 let typed = answer_index(&fact.line, 'L', lines.len())
                     .map(|n| &lines[n])
@@ -195,6 +202,11 @@ there is no longer true, name it in \"replaces\". Give a plan its last day in \"
             .collect()
     }
 }
+
+/// What a night may write about. Anything else, "private" first, is dropped.
+const MAY_BE_KEPT: [&str; 7] = [
+    "work", "place", "language", "skill", "interest", "plan", "other",
+];
 
 fn day(at: i64) -> String {
     use chrono::{Local, TimeZone};

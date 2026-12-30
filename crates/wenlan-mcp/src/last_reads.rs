@@ -9,6 +9,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
+use wenlan_types::personal_rules::{rule_tool_key, PersonalRuleLayer};
 
 /// Said when this connection read more than one text and the edit names none.
 pub(super) const WHICH_READ: &str = "Nothing changed. This connection read more than one version of this text, and another chat may have changed it. Send the edit again with base_version: the `version` of the read you made it on. If you changed the text since that read, or don't have its version, read the text again first.";
@@ -19,6 +20,9 @@ pub(super) const BASE_NOT_READ: &str = "Nothing changed. base_version is not a v
 /// Said when an edit names a read from before a change sent from here.
 pub(super) const OWN_CHANGE_SINCE: &str = "Nothing changed. A change sent from here went on since that read. Read the text again, put your edit on it, and send its `version`.";
 
+/// Said when edits of several texts can't each name the read they were made on.
+pub(super) const ONE_AT_A_TIME: &str = "Nothing changed. This connection read more than one version of one of these texts, and another chat may have changed it. Send the edit of each text on its own with base_version: the `version` of the read you made it on.";
+
 /// Older reads than this are forgotten.
 const KEPT: usize = 8;
 
@@ -27,6 +31,16 @@ pub(super) const SHARED_RULES: &str = "";
 
 /// The name of the AI tool's own rules text that waits; no skill has it.
 pub(super) const WAITING_RULES: &str = "\n";
+
+/// The name of one tool's rules or a read-when-needed rule among the reads. No
+/// skill's name has a line break. The shared rules are [`SHARED_RULES`].
+pub(super) fn rule_name(layer: &PersonalRuleLayer) -> String {
+    match layer {
+        PersonalRuleLayer::Shared => SHARED_RULES.to_owned(),
+        PersonalRuleLayer::Tool { tool } => format!("\ntool\n{}", rule_tool_key(tool)),
+        PersonalRuleLayer::ReadWhenNeeded { name } => format!("\nrule\n{name}"),
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Read {

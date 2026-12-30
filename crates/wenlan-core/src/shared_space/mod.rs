@@ -95,6 +95,8 @@ mod linked_notes;
 mod member_import;
 mod memories;
 pub mod merge;
+pub mod order;
+pub(crate) mod pictures;
 mod received_rules;
 pub mod remote;
 pub mod rules;
@@ -3068,6 +3070,18 @@ async fn pass(
     }
     if unsaved {
         save_held(db, &key, &held).await?;
+    }
+    if let (true, Some(root)) = (ctx.library && !settings.read_only, knowledge_path) {
+        let texts = local.values().map(|page| page.content.as_str());
+        let arrived = read.pages.values().filter_map(|held| version::head(held));
+        let texts = texts.chain(arrived.map(|head| head.winner.page.body.as_str()));
+        let names = texts
+            .flat_map(crate::attachments::referenced_attachments)
+            .collect();
+        let (folder, root) = (ctx.folder.clone(), root.to_path_buf());
+        tokio::task::spawn_blocking(move || pictures::exchange(&folder, &root, &names))
+            .await
+            .map_err(|error| WenlanError::Generic(format!("shared folder task: {error}")))?;
     }
     let heads: HashMap<String, String> = held
         .iter()

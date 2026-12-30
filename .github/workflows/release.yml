@@ -240,6 +240,9 @@ jobs:
           RELEASE_SOURCE_RUN_ATTEMPT: ${{ inputs.source_run_attempt }}
         run: |
           set -euo pipefail
+          # The title only says which line's evidence to ask for. A wrong one finds none.
+          line=main
+          [[ "$(git log -1 --format=%s "$RELEASE_SHA" --)" != "chore(release): release "* ]] || line=release
           if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
             [[ "$GITHUB_REF" == "refs/heads/main" ]] || {
               echo "ERROR: recovery dispatch must use the default main control plane."
@@ -271,6 +274,7 @@ jobs:
             python3 scripts/release-promotion.py gate-main \
               --repository "$GITHUB_REPOSITORY" \
               --sha "$RELEASE_SHA" \
+              --line "$line" \
               --temp-root "$RUNNER_TEMP" \
               --github-output "$GITHUB_OUTPUT" \
               --plan-output "$RUNNER_TEMP/release-promotion-plan.json"
@@ -300,6 +304,7 @@ jobs:
             python3 scripts/release-promotion.py consume-main-receipt \
               --repository "$GITHUB_REPOSITORY" \
               --sha "$RELEASE_SHA" \
+              --line "$line" \
               --temp-root "$RUNNER_TEMP" \
               --github-output "$GITHUB_OUTPUT" \
               --plan-output "$RUNNER_TEMP/release-promotion-plan.json"
@@ -2739,7 +2744,7 @@ jobs:
             -H 'Accept: application/vnd.github+json' \
             -H 'X-GitHub-Api-Version: 2026-03-10' \
             "/repos/$GITHUB_REPOSITORY/commits/$tag_sha/pulls?per_page=100" \
-            --jq '[.[] | select(.head.ref == "release-please--branches--main" and .base.ref == "main" and .merged_at != null)] | if length == 1 then .[0].number else error("expected one merged release PR") end')"
+            --jq '[.[] | select((.base.ref == "main" or .base.ref == "release") and .head.ref == "release-please--branches--" + .base.ref and .merged_at != null)] | if length == 1 then .[0].number else error("expected one merged release PR") end')"
           # Add first so a transient second API failure is recoverable on rerun
           # without losing the release lifecycle marker entirely.
           gh api --method POST \

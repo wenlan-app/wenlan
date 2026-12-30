@@ -15,7 +15,7 @@
 //! person uses Wenlan in.
 
 use super::*;
-use crate::shared_space::{version, SPACE_FILE};
+use crate::shared_space::{pictures, version, SPACE_FILE};
 
 /// The folder in the data folder that holds the copies.
 pub const DIR: &str = "github-library";
@@ -322,6 +322,19 @@ impl Here {
     }
 }
 
+/// Its pages, memories and the like. Pictures would hide how many of those go,
+/// as none of them ever does.
+pub(super) fn is_of_the_library(path: &str) -> bool {
+    path.strip_prefix(SYNC_DATA)
+        .and_then(|name| name.strip_prefix('/'))
+        .is_some_and(|name| in_pictures(name).is_none())
+}
+
+/// The name of a picture, from its path in [`SYNC_DATA`].
+fn in_pictures(name: &str) -> Option<&str> {
+    name.strip_prefix(pictures::PICTURES_DIR)?.strip_prefix('/')
+}
+
 /// Whether this file is there and holds something else than its name says.
 fn is_damaged(dir: &Path, path: &str) -> bool {
     let Some(name) = path
@@ -335,6 +348,9 @@ fn is_damaged(dir: &Path, path: &str) -> bool {
     };
     if name.ends_with(".json") {
         return serde_json::from_slice::<serde_json::Value>(&holds).is_err();
+    }
+    if let Some(picture) = in_pictures(name) {
+        return pictures::is_damaged(picture, &holds);
     }
     // A version is named by the hash of what it holds.
     let file = name.rsplit('/').next().unwrap_or(name);

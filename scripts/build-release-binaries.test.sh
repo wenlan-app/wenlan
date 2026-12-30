@@ -64,6 +64,7 @@ rm "$CARGO_LOG" "$PNPM_LOG"
 mkdir -p "$tmp/release-tools/scripts"
 cp "$repo_root/scripts/build-release-binaries.sh" \
   "$repo_root/scripts/release_targets.py" \
+  "$repo_root/scripts/release_lines.py" \
   "$tmp/release-tools/scripts/"
 WENLAN_REPO_ROOT="$repo_root" \
   bash "$tmp/release-tools/scripts/build-release-binaries.sh" aarch64-apple-darwin

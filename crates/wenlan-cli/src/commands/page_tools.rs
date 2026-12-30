@@ -511,10 +511,20 @@ fn files_as_text(files: &[PageFile]) -> String {
                 file.new_files.join(", ")
             ));
         }
-        // The page's own words, unless a card already said the same.
-        let said = file.said.clone().filter(|_| file.dropped.is_none());
-        if let Some(why) = file.dropped_text().or(said) {
-            out.push_str(&format!("{}: {why}\n  {}\n", file.card, file.path));
+        // This page's own words, and another page's reason. Its own card's
+        // `Dropped` line is both, so it is said once.
+        let elsewhere = file.dropped_elsewhere();
+        let here = match elsewhere {
+            Some(_) => file.said.clone(),
+            None => file.dropped_text().or_else(|| file.said.clone()),
+        };
+        let told: Vec<String> = here.into_iter().chain(elsewhere).collect();
+        for why in &told {
+            out.push_str(&format!("{}: {why}\n", file.card));
+        }
+        // Two cards can share a title, so the path stands with the reason.
+        if !told.is_empty() {
+            out.push_str(&format!("  {}\n", file.path));
         }
     }
     out.push_str(&match (fine, out.is_empty()) {
@@ -607,6 +617,14 @@ fn undo_code_in(text: &str) -> Option<String> {
     let line = text.lines().rev().find(|line| line.starts_with("Undo "))?;
     line.rsplit_once(" undo ")
         .and_then(|(_, code)| code.split_whitespace().next().map(str::to_owned))
+}
+
+/// The warning lines of a page tool's reply, which a receipt has no place for.
+pub(super) fn warnings_in(text: &str) -> String {
+    text.lines()
+        .filter(|line| line.starts_with("warning: "))
+        .map(|line| format!("{line}\n"))
+        .collect()
 }
 
 pub(super) fn page_receipt(
@@ -802,10 +820,10 @@ pub fn run_pages(
                     let found: FindPageFileResponse =
                         serde_json::from_value(super::tool::json_in(&text)?)?;
                     if found.found.is_empty() {
-                        "Not found near where it was. If you know where it is, put the new path in the card.".to_owned()
+                        "Not found near where it was. If you know where it is, replace the old path on the page.".to_owned()
                     } else {
                         format!(
-                            "Found here. Put the new path in the card:\n  {}",
+                            "Found here. Replace the old path on the page with:\n  {}",
                             found.found.join("\n  ")
                         )
                     }
@@ -1028,6 +1046,7 @@ pub fn run_pages(
                         Some(format!("version {version}"))
                     )
                 );
+                print!("{}", warnings_in(&text));
             } else {
                 show(format, quiet, &text)?;
             }
@@ -2033,6 +2052,16 @@ fn pending_as_text(answer: &Value) -> String {
 pub(crate) mod tests {
     use super::*;
 
+    #[test]
+    fn a_restore_receipt_keeps_the_warnings_of_the_reply() {
+        let reply = "Restored version 2 of page page_x\nwarning: The page's summary did not go back.\nUndo it";
+        assert_eq!(
+            warnings_in(reply),
+            "warning: The page's summary did not go back.\n"
+        );
+        assert_eq!(warnings_in("Restored version 2 of page page_x"), "");
+    }
+
     fn original(card: &str, path: &str, state: PageFileState) -> PageFile {
         PageFile {
             card: card.into(),
@@ -2114,9 +2143,16 @@ pub(crate) mod tests {
             "First try: dropped\n  /f/old.png\n"
         );
         assert_eq!(
-            files_as_text(&[hall]),
+            files_as_text(&[hall.clone()]),
             "Hall: dropped on \"Material library\" for \"Hall\": the tail is cut off\n  /f/hall.png\n\
              Hall is also in: Material library (Hall, first try: Dropped for Hall: the tail is cut off)\n"
+        );
+        // This page's own words stay beside what the other page says.
+        hall.said = Some("Picked: calmer".into());
+        let text = files_as_text(&[hall]);
+        assert!(
+            text.starts_with("Hall: Picked: calmer\nHall: dropped on \"Material library\" for"),
+            "{text}"
         );
     }
 

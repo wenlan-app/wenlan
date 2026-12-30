@@ -207,7 +207,10 @@ fn ux_skill_13_a_terminal_an_ai_tool_opened_changes_no_team_or_sign_in() {
         let mut command = cli(&host, home.path());
         command.env("CLAUDECODE", "1");
         let said = common::in_terminal(&command, args, "yes\nyes\n");
-        assert!(said.contains(OPENED), "{args:?}: {said}");
+        // Refused for that alone while nobody can sign in yet (UX-SIGN-17).
+        let not_open = matches!(args, ["github", "connect" | "library" | "sign-in", ..])
+            && said.contains("Signing in to Wenlan is not open yet.");
+        assert!(not_open || said.contains(OPENED), "{args:?}: {said}");
         // Reading who is on the team first is fine; nothing is sent.
         let sent: Vec<_> = requests
             .try_iter()
