@@ -657,6 +657,7 @@ pub async fn steep_update_page(
         citations,
         Vec::new(),
         None,
+        Vec::new(),
     )
     .await
 }
@@ -679,6 +680,7 @@ pub async fn steep_update_page_with_bases(
     citations: Option<(String, String)>,
     marks: Vec<(String, i64)>,
     steep_sources: Option<crate::steep::SteepSources>,
+    left_out: Vec<wenlan_types::steep::SteepLeftOut>,
 ) -> Result<WriteResult, WenlanError> {
     // Steep still sends its rewrite of a page a person wrote or edited to
     // them as a card, so that rewrite uses the explicit rebuild's writer,
@@ -718,6 +720,7 @@ pub async fn steep_update_page_with_bases(
             follows: !marks.is_empty(),
             marks,
             steep_sources,
+            left_out,
             ..BasisWrite::default()
         },
     )

@@ -343,6 +343,7 @@ async fn a_steep_rewrite_carries_the_session() {
 
     let result = server
         .steep_impl(SteepParams {
+            left_out: None,
             action: SteepAction::Commit,
             page_id: None,
             item_ids: None,

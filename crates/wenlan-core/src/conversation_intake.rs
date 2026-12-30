@@ -717,6 +717,74 @@ pub fn read_codex(path: &Path) -> Option<FoundConversation> {
     })
 }
 
+/// Every message the person typed in a transcript of `tool`, whole, with its
+/// time in Unix seconds. `None` when a program or another assistant ran the
+/// conversation, or it cannot be read.
+pub(crate) fn typed_messages(tool: &str, path: &Path) -> Option<Vec<(i64, String)>> {
+    let mut out = Vec::new();
+    let mut add = |timestamp: Option<String>, text: Option<String>| {
+        let at = timestamp.as_deref().and_then(unix_seconds);
+        if let Some((at, text)) = at.zip(text) {
+            let text = text.trim();
+            if !text.is_empty() && !injected(text) {
+                out.push((at, text.to_string()));
+            }
+        }
+    };
+    let (_, lines) = transcript_lines(path)?;
+    match tool {
+        "claude-code" => {
+            let run = read_claude_code(path)?;
+            if run.automated || run.on_behalf {
+                return None;
+            }
+            for raw in lines {
+                let Ok(entry) = serde_json::from_slice::<ClaudeEntry>(&raw) else {
+                    continue;
+                };
+                if entry.kind.as_deref() != Some("user")
+                    || entry.is_meta
+                    || entry.is_compact_summary
+                {
+                    continue;
+                }
+                let texts = entry
+                    .message
+                    .and_then(|m| m.content)
+                    .map(ClaudeContent::texts);
+                // The first text is what was typed; the rest are attachments.
+                let first = texts
+                    .into_iter()
+                    .flatten()
+                    .find(|text| !text.trim().is_empty() && !injected(text.trim()));
+                add(entry.timestamp, first);
+            }
+        }
+        "codex" => {
+            if read_codex(path)?.automated {
+                return None;
+            }
+            for raw in lines {
+                let Ok(entry) = serde_json::from_slice::<CodexEntry>(&raw) else {
+                    continue;
+                };
+                let p = &entry.payload;
+                let kind = (entry.kind.as_deref(), p["type"].as_str());
+                // Another assistant drives Codex when it runs as its tool.
+                if kind.0 == Some("session_meta") && p["source"] == "mcp" {
+                    return None;
+                }
+                // Only what the box sent: a `message` item can also hold files.
+                if kind == (Some("event_msg"), Some("user_message")) {
+                    add(entry.timestamp, p["message"].as_str().map(str::to_string));
+                }
+            }
+        }
+        _ => return None,
+    }
+    Some(out)
+}
+
 /// The first messages and the latest one: what the model reads.
 fn keep_ends(mut said: Vec<String>) -> Vec<String> {
     if said.len() > MAX_SAID {
