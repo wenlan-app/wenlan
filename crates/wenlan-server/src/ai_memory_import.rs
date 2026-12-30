@@ -984,6 +984,12 @@ async fn settle(
     note(db, f, decided).await
 }
 
+/// Whether what this memory says may put candidate `with` on hold: a point,
+/// and never an unsorted one, which can be another project's.
+fn can_hold(k: &Kept, with: usize) -> bool {
+    k.candidates[with].kind == CandidateKind::Point && with < k.in_scope
+}
+
 async fn decide_and_write(
     db: &MemoryDB,
     model: &dyn LlmProvider,
@@ -1006,40 +1012,64 @@ async fn decide_and_write(
             counts.undecided += batch.len();
             continue;
         };
-        for (i, verdict) in gates::parse_match(&answer, &items).into_iter().enumerate() {
+        let mut verdicts = gates::parse_match(&answer, &items);
+        // A conflict that leaves out one of its two sentences is asked once
+        // more; one still left out only looks alike.
+        let unquoted: Vec<usize> = (0..verdicts.len())
+            .filter(|i| {
+                matches!(verdicts[*i], Verdict::Unquoted { with } if can_hold(&batch[*i], with))
+            })
+            .collect();
+        if !unquoted.is_empty() {
+            let again: Vec<MatchItem<'_>> = unquoted
+                .iter()
+                .map(|i| MatchItem {
+                    memory: items[*i].memory,
+                    candidates: items[*i].candidates,
+                })
+                .collect();
+            let answer = ask(model, gates::match_prompt(&again), "ai_memory_match").await;
+            let second = match answer {
+                Some(answer) => gates::parse_match(&answer, &again),
+                None => vec![Verdict::Unanswered; again.len()],
+            };
+            for (i, verdict) in unquoted.into_iter().zip(second) {
+                verdicts[i] = match verdict {
+                    Verdict::Unquoted { .. } => Verdict::New,
+                    verdict => verdict,
+                };
+            }
+        }
+        for (i, verdict) in verdicts.into_iter().enumerate() {
             let k = &batch[i];
             let scope = if k.personal { None } else { k.space.clone() };
             let written_key = (scope, k.fresh.memory.text.trim().to_string());
             let verdict = match verdict {
-                Verdict::ConflictWith { with }
-                    if k.candidates[with].kind != CandidateKind::Point || with >= k.in_scope =>
-                {
-                    // An unsorted point can be another project's: it is
-                    // never put on hold for what this one says.
-                    Verdict::New
-                }
+                Verdict::ConflictWith { with } if !can_hold(k, with) => Verdict::New,
                 other => other,
             };
             let decided = match verdict {
-                Verdict::New => match store(db, writer, new_point(k)).await? {
-                    Decided::Refused => {
-                        counts.not_knowledge += 1;
-                        Decided::Refused
-                    }
-                    Decided::Already => {
-                        counts.already += 1;
-                        written
-                            .get(&written_key)
-                            .map_or(Decided::Already, |id| Decided::Same { id: id.clone() })
-                    }
-                    decided => {
-                        counts.added += 1;
-                        if let Decided::Point { id, .. } = &decided {
-                            written.insert(written_key, id.clone());
+                Verdict::New | Verdict::Unquoted { .. } => {
+                    match store(db, writer, new_point(k)).await? {
+                        Decided::Refused => {
+                            counts.not_knowledge += 1;
+                            Decided::Refused
                         }
-                        decided
+                        Decided::Already => {
+                            counts.already += 1;
+                            written
+                                .get(&written_key)
+                                .map_or(Decided::Already, |id| Decided::Same { id: id.clone() })
+                        }
+                        decided => {
+                            counts.added += 1;
+                            if let Decided::Point { id, .. } = &decided {
+                                written.insert(written_key, id.clone());
+                            }
+                            decided
+                        }
                     }
-                },
+                }
                 // Wenlan already holds it: nothing is added or changed.
                 Verdict::Same { with } => {
                     counts.already += 1;

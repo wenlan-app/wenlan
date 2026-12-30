@@ -8215,6 +8215,18 @@ impl WenlanMcpServer {
                     }),
                 );
             }
+            if !page.undone.is_empty() {
+                object.insert(
+                    "undone".into(),
+                    serde_json::json!({
+                        "changes": &page.undone,
+                        "note": "Wenlan corrected these after a newer decision and the user undid it, \
+                                 so the page has the old words again. The newer decision still stands. \
+                                 Say so when your answer rests on it; do not correct the page again \
+                                 unless the user asks.",
+                    }),
+                );
+            }
             if !page.linked_changed.is_empty() {
                 object.insert(
                     "linked_changed".into(),
@@ -11205,8 +11217,8 @@ impl WenlanMcpServer {
                 })
             };
             let applied = plan.applied
-                || matches!(answer, Some(Ok(message)) if message == rule_answer_tool::CHANGE_APPLIED
-                    || message == rule_answer_tool::CHANGE_APPLIED_TEAM_LEFT);
+                || matches!(answer, Some(Ok(message))
+                    if rule_answer_tool::CHANGE_APPLIED_WORDS.contains(&message));
             if applied {
                 self.knows_shared_rules(sent);
             }
@@ -20114,6 +20126,49 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("Do not suggest or write the same again"));
+    }
+
+    #[tokio::test]
+    async fn ux_find_10_read_page_explains_undone_corrections_only_when_present() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let mock = MockServer::start().await;
+        let server = stdio_server(mock.uri());
+        let changes = serde_json::json!([{
+            "sentence": "The launch is in March.",
+            "memory_id": "mem_a",
+            "decision": "The launch is in May."
+        }]);
+        for (id, undone) in [("page_b", changes), ("page_c", serde_json::json!([]))] {
+            Mock::given(method("GET"))
+                .and(path(format!("/api/pages/{id}")))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "page": page_wire_json(id, 1, false),
+                    "undone": undone
+                })))
+                .mount(&mock)
+                .await;
+            Mock::given(method("GET"))
+                .and(path(format!("/api/pages/{id}/sources")))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([])))
+                .mount(&mock)
+                .await;
+            let result = server.read_page_impl(id).await.unwrap();
+            let value = result.structured_content.unwrap();
+            if id == "page_c" {
+                assert!(value.get("undone").is_none());
+            } else {
+                assert_eq!(value["undone"]["changes"], undone);
+                assert_eq!(
+                    value["undone"]["note"],
+                    "Wenlan corrected these after a newer decision and the user undid it, \
+                     so the page has the old words again. The newer decision still stands. \
+                     Say so when your answer rests on it; do not correct the page again \
+                     unless the user asks."
+                );
+            }
+        }
     }
 
     /// A page with nothing to report keeps the old shape: no `basis`, no

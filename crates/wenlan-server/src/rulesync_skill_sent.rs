@@ -418,6 +418,11 @@ pub(super) fn now() -> u64 {
         .map_or(0, |since| since.as_secs())
 }
 
+/// Undo for the text the person picked on `card`, told by [`picked_text`].
+pub(super) fn undo_of(card: &str) -> SkillUndo {
+    undo_sent(&format!("{ID}{card}"))
+}
+
 /// An undo of one of these lines, by the id the review list gave it.
 pub(crate) fn is_sent_edit(id: &str) -> bool {
     id.starts_with(ID)
@@ -429,9 +434,12 @@ pub(crate) fn may_send_edit(proposal: &SkillProposal) -> bool {
     (matches!(proposal.origin, SkillProposalOrigin::Tool { .. })
         && (proposal.changes.is_some() || proposal.twin.is_some())
         || matches!(proposal.origin, SkillProposalOrigin::Agent { .. }) && !proposal.from_web)
-        && !REFUSED
-            .lock()
-            .is_ok_and(|refused| refused.contains(&proposal.id))
+        && !was_refused(&proposal.id)
+}
+
+/// Wenlan tried to send this card on and could not: it is a question now.
+pub(super) fn was_refused(card: &str) -> bool {
+    REFUSED.lock().is_ok_and(|refused| refused.contains(card))
 }
 
 /// The skill edits Wenlan sent on lately and can still undo, newest first.
@@ -1206,6 +1214,13 @@ pub(super) fn picked_text(
         .values()
         .all(|own| own.files.keys().eq(sent.after.keys()));
     Ok(same_files.then_some(sent))
+}
+
+impl SentEdit {
+    /// Every tool that has the text once it is sent.
+    pub(super) fn tools_with_it(&self) -> impl Iterator<Item = SavedSkillTool> + '_ {
+        self.tools.iter().copied().chain([self.tool])
+    }
 }
 
 impl SkillState {

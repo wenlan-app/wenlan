@@ -930,7 +930,7 @@ fn ux_ask_2_a_conflict_needs_both_sentences_really_there() {
         Verdict::New
     );
     assert_eq!(verdict("the launch is on April 7", "March 3"), Verdict::New);
-    // Made up or left out: they only look alike.
+    // Made up: they only look alike. Left out: asked for once more.
     assert_eq!(
         verdict("the launch is on April 7", "The launch is on March 5."),
         Verdict::New
@@ -939,7 +939,14 @@ fn ux_ask_2_a_conflict_needs_both_sentences_really_there() {
         verdict("the launch is cancelled", "The launch is on March 3."),
         Verdict::New
     );
-    assert_eq!(verdict("", "The launch is on March 3."), Verdict::New);
+    assert_eq!(
+        verdict("", "The launch is on March 3."),
+        Verdict::Unquoted { with: 0 }
+    );
+    assert_eq!(
+        verdict("the launch is on April 7", " "),
+        Verdict::Unquoted { with: 0 }
+    );
     assert_eq!(verdict("the launch is on April 7", "..."), Verdict::New);
     // Letters beyond a to z stay inside their word; a whole short note counts.
     assert!(!says("Müller wohnt nicht mehr hier", Some("Müller")));

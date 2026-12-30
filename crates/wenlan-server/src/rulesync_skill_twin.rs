@@ -516,8 +516,10 @@ type SkillText = BTreeMap<PathBuf, Vec<u8>>;
 const WORDS_IN_A_QUESTION: usize = 5;
 
 /// Whether `says`, the words listed for each of two texts, are the whole
-/// difference: every other line is the same and in the same place. Markdown
-/// marks, code and moved lines are not in the words, so they make it false.
+/// difference: every other line is the same and in the same place, and where
+/// both have words of their own these stand in the same places, such as under
+/// the same heading. Markdown marks, code and moved lines are not in the
+/// words, so they make it false.
 fn says_it_all(texts: [(&str, &[String]); 2]) -> bool {
     let lines = |at: usize| -> Vec<&str> { texts[at].0.lines().map(str::trim_end).collect() };
     let [first, second] = [lines(0), lines(1)];
@@ -529,7 +531,25 @@ fn says_it_all(texts: [(&str, &[String]); 2]) -> bool {
         let own = own.iter().filter(|line| other.contains(line));
         own.map(|line| line.to_string()).collect()
     };
-    only(&first, &second) == texts[0].1
+    // The other lines, with a gap for each own one. A single run of own ones
+    // is one gap, whatever its length.
+    let places = |own: &[&str], other: &[&str]| -> Vec<Option<String>> {
+        let own = own.iter();
+        let each: Vec<_> = own
+            .map(|line| other.contains(line).then(|| line.to_string()))
+            .collect();
+        let mut runs = each.clone();
+        runs.dedup_by(|next, last| next.is_none() && last.is_none());
+        let single = runs.iter().filter(|line| line.is_none()).count() == 1;
+        if single {
+            runs
+        } else {
+            each
+        }
+    };
+    let one_sided = texts.iter().any(|(_, says)| says.is_empty());
+    (one_sided || places(&first, &second) == places(&second, &first))
+        && only(&first, &second) == texts[0].1
         && only(&second, &first) == texts[1].1
         && same(&first, &second) == same(&second, &first)
 }
@@ -743,6 +763,25 @@ mod tests {
             "Four sentences.\n```\nls\n```",
             "Two drawings.\n```!\nls\n```"
         ));
+        // Nor is the heading each stands under.
+        assert!(!all(
+            "Allowed\nFour sentences.\nForbidden\nEnd.",
+            "Allowed\nForbidden\nTwo drawings.\nEnd."
+        ));
+        let lines = |text: &str| text.split(' ').map(str::to_owned).collect::<Vec<_>>();
+        let own = [
+            lines("Read. Write. Delete."),
+            lines("View. Modify. Remove."),
+        ];
+        assert!(!says_it_all([
+            ("Allowed\nRead.\nWrite.\nForbidden\nDelete.", &own[0]),
+            ("Allowed\nView.\nForbidden\nModify.\nRemove.", &own[1]),
+        ]));
+        let own = [lines("Read. Write."), lines("View.")];
+        assert!(says_it_all([
+            ("Allowed\nRead.\nWrite.", &own[0]),
+            ("Allowed\nView.", &own[1]),
+        ]));
         // Nor is a moved line.
         assert!(!all("A.\nB.\nFour sentences.", "B.\nA.\nTwo drawings."));
     }

@@ -3,15 +3,18 @@
 //! card when the texts differ and no card when they read the same.
 
 use super::tests::{fixture_skill_renderer, Fixture};
-use crate::rulesync_registry as skills;
+use crate::error::ServerError;
+use crate::rulesync_registry::{self as skills, skill_ai_tool as ai_tool};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
+use wenlan_types::personal_rules::AiToolAnswerSource;
 use wenlan_types::rulesync::LeftOutReason;
 use wenlan_types::rulesync_skill::{
-    SaveSkillRequest, SaveSkillResult, SavedSkillScope, SavedSkillTool, SkillProposal,
-    SkillReviewAction, SkillReviewRequest,
+    AiToolSkillAnswerRequest, AiToolWaitingSkill, SaveSkillRequest, SaveSkillResult,
+    SavedSkillScope, SavedSkillTool, SkillPick, SkillProposal, SkillReviewAction,
+    SkillReviewRequest,
 };
 
 const CLAUDE: &str = ".claude/skills/eli5/SKILL.md";
@@ -344,6 +347,137 @@ fn ux_skill_53_the_person_picks_either_wording_and_can_undo() {
     assert_eq!(back, own);
 }
 
+fn asked_in_chat(f: &Fixture) -> Vec<AiToolWaitingSkill> {
+    ai_tool::skills_that_differ(&f.setup, |_| Ok(()), fixture_skill_renderer).unwrap()
+}
+
+fn answer_in_chat(
+    f: &Fixture,
+    asked: &AiToolWaitingSkill,
+    pick: SkillPick,
+    source: AiToolAnswerSource,
+) -> Result<SaveSkillResult, ServerError> {
+    let request = AiToolSkillAnswerRequest {
+        id: asked.id.clone(),
+        token: asked.token.clone(),
+        source,
+        pick: Some(pick),
+    };
+    ai_tool::answer_wording(&f.setup, &request, pick, |_| Ok(()), fixture_skill_renderer)
+}
+
+const USE_CODEX: SkillPick = SkillPick::Use {
+    tool: SavedSkillTool::Codex,
+};
+
+/// The AI tool's question box gives both wordings and every tool a pick
+/// reaches; the card's Undo gives each tool its own copy back.
+#[test]
+fn ux_skill_53_the_person_picks_a_wording_in_the_chat_and_can_undo() {
+    let f = taken_in(&[(CODEX, "Middle body."), (CLAUDE, "Newer body.")]);
+    let own: Vec<String> = HOLDERS.iter().map(|path| f.text(path)).collect();
+    let [asked] = asked_in_chat(&f).try_into().unwrap();
+    let says: Vec<_> = asked.wordings.iter().flat_map(|one| &one.says).collect();
+    assert_eq!(says, ["Newer body.", "Middle body."]);
+    assert_eq!(asked.tools.len(), HOLDERS.len(), "{:?}", asked.tools);
+
+    let box_ = AiToolAnswerSource::HostPrompt;
+    let refused = answer_in_chat(&f, &asked, USE_CODEX, AiToolAnswerSource::CardButton);
+    assert!(refused.is_err(), "only the box answers");
+    let cursor = SkillPick::Use {
+        tool: SavedSkillTool::Cursor,
+    };
+    let refused = answer_in_chat(&f, &asked, cursor, box_);
+    assert!(refused.is_err(), "only a wording that was shown");
+    let texts = || -> Vec<String> { HOLDERS.iter().map(|path| f.text(path)).collect() };
+    assert_eq!(texts(), own);
+
+    let saved = answer_in_chat(&f, &asked, USE_CODEX, box_).unwrap();
+    let SaveSkillResult::Saved {
+        undo: Some(undo), ..
+    } = saved
+    else {
+        panic!("{saved:?}");
+    };
+    assert!(texts().iter().all(|text| text.contains("Middle body")));
+    assert!(asked_in_chat(&f).is_empty());
+
+    let take_back = || skills::undo_saved_skill(&f.setup, &undo.code, fixture_skill_renderer);
+    assert_eq!(take_back().unwrap(), Some(()));
+    assert_eq!(texts(), own);
+    assert_eq!(take_back().unwrap(), None);
+}
+
+#[test]
+fn ux_skill_53_the_person_keeps_each_tools_own_in_the_chat() {
+    let f = taken_in(&[(CODEX, "Middle body."), (CLAUDE, "Newer body.")]);
+    let own: Vec<String> = HOLDERS.iter().map(|path| f.text(path)).collect();
+    let [asked] = asked_in_chat(&f).try_into().unwrap();
+    let kept = answer_in_chat(
+        &f,
+        &asked,
+        SkillPick::KeepOwn,
+        AiToolAnswerSource::HostPrompt,
+    );
+    assert!(matches!(kept, Ok(SaveSkillResult::Dismissed { .. })));
+    f.sync_with("");
+    let now: Vec<String> = HOLDERS.iter().map(|path| f.text(path)).collect();
+    assert_eq!(now, own);
+    assert!(asked_in_chat(&f).is_empty());
+}
+
+/// An answer counts only for the texts the box showed.
+#[test]
+fn ux_skill_53_an_answer_in_the_chat_to_older_words_is_refused() {
+    let f = taken_in(&[(CODEX, "Middle body."), (CLAUDE, "Newer body.")]);
+    let [asked] = asked_in_chat(&f).try_into().unwrap();
+    for changed in [CLAUDE, CODEX] {
+        let shown = f.text(changed);
+        f.write(changed, &text("Newest body."));
+        for pick in [USE_CODEX, SkillPick::KeepOwn] {
+            let refused = answer_in_chat(&f, &asked, pick, AiToolAnswerSource::HostPrompt);
+            // It still waits, with other words: never told as gone.
+            assert!(
+                matches!(refused, Err(ServerError::Conflict(_))),
+                "{refused:?}"
+            );
+        }
+        assert!(f.text(changed).contains("Newest body"));
+        f.write(changed, &shown);
+    }
+}
+
+/// A difference the words leave out is answered in Wenlan: the AI tool can
+/// only say that it waits.
+#[test]
+fn ux_skill_53_wordings_that_do_not_say_it_all_wait_in_wenlan() {
+    let f = taken_in(&[(CODEX, "Middle **body**."), (CLAUDE, "Newer body.")]);
+    let [asked] = asked_in_chat(&f).try_into().unwrap();
+    assert_eq!(asked.name, "eli5");
+    assert!(asked.wordings.is_empty(), "{asked:?}");
+    let refused = answer_in_chat(&f, &asked, USE_CODEX, AiToolAnswerSource::HostPrompt);
+    assert!(refused.is_err());
+}
+
+/// A pick drops the skill's other waiting versions, and Undo brings none back.
+#[test]
+fn ux_skill_53_wordings_wait_in_wenlan_while_an_ai_tool_suggests_another() {
+    let f = taken_in(&[(CODEX, "Middle body."), (CLAUDE, "Newer body.")]);
+    for (agent, body) in [("cursor", "One more.\n"), ("muse", "Yet another.\n")] {
+        let suggestion = SaveSkillRequest {
+            name: "eli5".into(),
+            description: "Explain it simply".into(),
+            body: body.into(),
+            files: Vec::new(),
+            scope: SavedSkillScope::Shared,
+        };
+        skills::propose_for_test(&f.setup, agent, &suggestion).unwrap();
+        assert!(asked_in_chat(&f)
+            .iter()
+            .all(|asked| asked.wordings.is_empty()));
+    }
+}
+
 /// A copy Wenlan never saw is shown beside the changed ones: its text would go.
 #[test]
 fn ux_skill_53_a_copy_never_seen_is_a_choice_too() {
@@ -375,6 +509,8 @@ fn ux_skill_53_a_text_left_out_before_is_not_sent() {
     f.sync_with("");
     assert!(!send(&f));
     assert_eq!(pending(&f).len(), 1, "{:#?}", pending(&f));
+    // The AI tool can say that it waits.
+    assert_eq!(asked_in_chat(&f).len(), 1);
 }
 
 /// UX-SKILL-50: after a restore the tools have their old text and `read_skill`

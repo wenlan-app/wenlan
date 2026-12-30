@@ -42,7 +42,8 @@ pub(in crate::rulesync_routes) fn untold_in(manifest: &Manifest, told: &Told) ->
     let made = manifest
         .auto_changes
         .iter()
-        .filter(|change| change.shown(now) && !told.covers(change.at, &made_code(change)))
+        .filter(|change| change.shown(now) && !change.said_yes)
+        .filter(|change| !told.covers(change.at, &made_code(change)))
         .filter_map(|change| made_by_itself(manifest, change));
     let shared = super::super::rule_line_share::shared_lines_waiting(manifest, None);
     let mut rules: Vec<_> = made

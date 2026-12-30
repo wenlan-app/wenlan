@@ -384,6 +384,7 @@ impl Setup {
             target: AutoTarget::Shared,
             lines: going.clone(),
             state: AutoState::Applied,
+            said_yes: false,
             skipped_tools: Vec::new(),
         };
         let keep_waiting = |setup: &Setup, change: &AutoChange| -> Result<AutoOutcome> {
@@ -541,6 +542,7 @@ impl Setup {
             target: target.clone(),
             lines: going.clone(),
             state: AutoState::Applied,
+            said_yes: false,
             skipped_tools: Vec::new(),
         };
         if must_wait(&manifest, false) {
@@ -884,6 +886,7 @@ impl Setup {
                 target: AutoTarget::SpaceLines,
                 lines: Vec::new(),
                 state: AutoState::Applied,
+                said_yes: false,
                 skipped_tools: Vec::new(),
             });
         for line in lines {
@@ -1318,6 +1321,77 @@ fn told_texts(change: &AutoChange) -> Vec<String> {
         .collect()
 }
 
+/// The record of an AI tool's change to the rules, which its Undo reads.
+fn ai_change(plan: &PersonalRulePlan, app: Option<&str>, memories: Vec<String>) -> AutoChange {
+    let mut lines: Vec<AutoLine> = changed_lines(plan).into_iter().map(auto_line_of).collect();
+    lines[0].memory_ids = memories;
+    AutoChange {
+        id: Uuid::new_v4().simple().to_string(),
+        at: now(),
+        caller: AutoCaller::AiTool,
+        op: AutoOp::Add,
+        target: AutoTarget::AiRules {
+            app: app.map(app_name).unwrap_or_default(),
+            card: plan.id.clone(),
+            layers: plan
+                .changes
+                .iter()
+                .map(|change| rule_auto::AiLayerChange {
+                    layer: change.layer.clone(),
+                    before: change.before.clone(),
+                    after: change.after.clone(),
+                })
+                .collect(),
+        },
+        lines,
+        state: AutoState::Applied,
+        said_yes: false,
+        skipped_tools: Vec::new(),
+    }
+}
+
+/// The same record for an AI tool's change the person said yes to, so it has
+/// an Undo as well. The lines stay the person's. None for what the person
+/// proposed, pages and history restores have ways back of their own, a
+/// change that also settled a tool's file is more than its text, and one that
+/// also reached a team's copies would come back only here.
+pub(super) fn approved_change(
+    held: &HeldPlan,
+    answer: &Answer,
+    hosts_a_team: bool,
+) -> Option<AutoUpdate> {
+    let plan = &held.response;
+    let from_ai = plan.proposer.is_some() || answer.via.is_some();
+    (from_ai
+        && !(hosts_a_team && answer.changes_team())
+        && held.pages.is_none()
+        && held.restore.is_none()
+        && plan.also_does.is_empty()
+        && !plan.changes.is_empty()
+        && put_in_lines(plan).len() <= MOST_LINES_KEPT)
+        .then(|| AutoUpdate {
+            by_wenlan: false,
+            from_library: false,
+            record: Some(AutoChange {
+                said_yes: true,
+                ..ai_change(plan, plan.proposer.as_deref(), ai_memories(plan))
+            }),
+            undo: None,
+            undo_kept: BTreeSet::new(),
+        })
+}
+
+/// Whether the change the plan `card` made has its own Undo.
+pub(super) fn has_undo(setup: &Setup, card: &str) -> Result<bool> {
+    let _lock = setup.lock_quick()?;
+    Ok(setup.load_if_present()?.is_some_and(|manifest| {
+        manifest.auto_changes.iter().any(|change| {
+            change.state == AutoState::Applied
+                && matches!(&change.target, AutoTarget::AiRules { card: of, .. } if of == card)
+        })
+    }))
+}
+
 fn auto_line_of(text: String) -> AutoLine {
     AutoLine {
         text,
@@ -1441,34 +1515,12 @@ impl Setup {
             });
         }
         let mut held = find_plan(self, &plan.id, false)?;
-        let mut lines: Vec<AutoLine> = changed_lines(plan).into_iter().map(auto_line_of).collect();
-        lines[0].memory_ids = memories;
-        let id = Uuid::new_v4().simple().to_string();
+        let record = ai_change(plan, app, memories);
+        let id = record.id.clone();
         held.auto = Some(AutoUpdate {
             by_wenlan: true,
             from_library: false,
-            record: Some(AutoChange {
-                id: id.clone(),
-                at: now(),
-                caller: AutoCaller::AiTool,
-                op: AutoOp::Add,
-                target: AutoTarget::AiRules {
-                    app: app.map(app_name).unwrap_or_default(),
-                    card: plan.id.clone(),
-                    layers: plan
-                        .changes
-                        .iter()
-                        .map(|change| rule_auto::AiLayerChange {
-                            layer: change.layer.clone(),
-                            before: change.before.clone(),
-                            after: change.after.clone(),
-                        })
-                        .collect(),
-                },
-                lines,
-                state: AutoState::Applied,
-                skipped_tools: Vec::new(),
-            }),
+            record: Some(record),
             undo: None,
             undo_kept: BTreeSet::new(),
         });
@@ -1690,6 +1742,8 @@ pub(in crate::rulesync_routes) fn result_lines(manifest: &Manifest) -> Vec<Appli
     let mut lines: Vec<_> = manifest
         .auto_changes
         .iter()
+        // Kept oldest first: two in one second still list the later one first.
+        .rev()
         .filter(|change| change.shown(at) && !change.lines.is_empty())
         .map(line_of)
         .collect();
@@ -1953,6 +2007,7 @@ impl Setup {
             target: AutoTarget::Shared,
             lines: failing,
             state: AutoState::Applied,
+            said_yes: false,
             skipped_tools: Vec::new(),
         });
         let moved = passing.rules.len();

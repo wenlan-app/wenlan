@@ -3991,7 +3991,12 @@ impl Setup {
             ));
         }
         // Another change approved since this one was shown does not void it.
-        let held = self.carried_over(held, generated, render)?;
+        let mut held = self.carried_over(held, generated, render)?;
+        if held.auto.is_none() {
+            let settings = wenlan_core::shared_space::settings_path();
+            let hosts_a_team = wenlan_core::rulesync_team::hosts_a_team(&settings);
+            held.auto = applied::approved_change(&held, &answer, hosts_a_team);
+        }
         let result = self.commit_rule_plan(&held, generated, answer, render);
         self.settle_plan(id, true, result)
     }
@@ -4169,7 +4174,10 @@ impl Setup {
                 .into(),
                 time: Some(at),
                 author: (!held.pages.as_ref().is_some_and(PagePlan::is_merge)
-                    && held.auto.is_none())
+                    && !held
+                        .auto
+                        .as_ref()
+                        .is_some_and(|auto| auto.by_wenlan || auto.undo.is_some()))
                 .then(|| "person".into()),
                 proposer: held.response.proposer.clone(),
                 confirmer: Some(
