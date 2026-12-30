@@ -5,7 +5,7 @@
 //!
 //! One turn writes at most one note, through the on-demand path's own steps:
 //! [`new_material`] lists the waiting items, the writer groups them by topic,
-//! [`claim_new_on`] holds one group (the two-source / one-long-source floor,
+//! [`claim_unattended`] holds one group (the two-source / one-long-source floor,
 //! folder documents included), and the writer's text lands through
 //! [`commit_new`] (the citation check) or `attach_some` when a page on that
 //! subject exists. Only the model differs. A turn makes one model call to
@@ -32,9 +32,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::{
-    attach_some, claim_new_on, commit_new, new_material, only_a_new_page, release_new, NewMaterial,
-    NewPageClaim, SteepExistingPage, MAX_CLAIM_ITEMS, MAX_PAGE_TITLES, MAX_TITLE_CHARS,
-    MIN_SINGLE_SOURCE_CHARS,
+    attach_some, claim_unattended, commit_new, new_material, only_a_new_page, release_new,
+    NewMaterial, NewPageClaim, SteepExistingPage, MAX_CLAIM_ITEMS, MAX_PAGE_TITLES,
+    MAX_TITLE_CHARS, MIN_SINGLE_SOURCE_CHARS,
 };
 use crate::db::MemoryDB;
 use crate::error::WenlanError;
@@ -685,7 +685,7 @@ pub async fn write_one_new_page(
             .any(|m| !taken.iter().any(|t| std::ptr::eq(*t, *m)))
     };
     let ids: Vec<String> = group.iter().map(|m| m.item.item_id.clone()).collect();
-    let claim = match claim_new_on(db, &scope, &ids, None, Some(&topic)).await {
+    let claim = match claim_unattended(db, &scope, &ids, Some(&topic)).await {
         Ok(claim) => claim,
         Err(SteepError::Db(error)) => return Err(error),
         Err(error) => {
@@ -827,7 +827,7 @@ async fn keep_on_subject<'a>(
         return Err((error, group.to_vec()));
     }
     let ids: Vec<String> = belongs.iter().map(|m| m.item.item_id.clone()).collect();
-    match claim_new_on(db, scope, &ids, None, Some(topic)).await {
+    match claim_unattended(db, scope, &ids, Some(topic)).await {
         Ok(claim) => Ok((claim, belongs)),
         Err(error) => Err((error, belongs)),
     }

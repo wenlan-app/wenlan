@@ -855,11 +855,44 @@ fn print_key_status() {
     );
 }
 
+const ANTHROPIC_MODELS: &str = "https://api.anthropic.com/v1/models";
+
+/// Ask Anthropic whether it knows `key`, by listing the models, which costs
+/// nothing. A key it refuses is an error. False when it gave no clear answer:
+/// no network, or an outage.
+async fn anthropic_takes_key(url: &str, key: &str) -> anyhow::Result<bool> {
+    let refused = || {
+        anyhow::anyhow!(
+            "Anthropic does not accept this key, so it was not saved. Run this again with \
+             the whole key (it starts with sk-ant-), or make a new one at \
+             https://platform.claude.com/settings/keys."
+        )
+    };
+    // A stray line or letter from a copy cannot be sent at all.
+    let mut secret = reqwest::header::HeaderValue::from_str(key).map_err(|_| refused())?;
+    secret.set_sensitive(true);
+    let answer = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?
+        .get(url)
+        .header("x-api-key", secret)
+        .header("anthropic-version", "2023-06-01")
+        .send()
+        .await;
+    match answer.map(|answer| answer.status()) {
+        Ok(reqwest::StatusCode::UNAUTHORIZED) => Err(refused()),
+        Ok(status) => Ok(status.is_success()),
+        Err(_) => Ok(false),
+    }
+}
+
 async fn set_anthropic_key(key: String) -> anyhow::Result<()> {
     let key = key.trim().to_string();
     if key.is_empty() {
         return Err(anyhow::anyhow!("API key cannot be empty"));
     }
+    let checked = anthropic_takes_key(ANTHROPIC_MODELS, &key).await?;
 
     let body = serde_json::json!({ "api_key": key });
     match put_json("/api/setup/anthropic-key", &body).await {
@@ -872,6 +905,11 @@ async fn set_anthropic_key(key: String) -> anyhow::Result<()> {
             config::save_config(&cfg)?;
             println!("Anthropic key saved. Start or restart the daemon to activate it.");
         }
+    }
+    if !checked {
+        println!(
+            "Wenlan could not check the key with Anthropic. If no pages get written, set it again."
+        );
     }
     Ok(())
 }
@@ -1989,5 +2027,40 @@ mod in_chat_tests {
         assert!(line.contains("(1 page to check)"), "{line}");
         assert!(line.contains("go to Anthropic or OpenAI"), "{line}");
         assert!(line.contains("`wenlan steep in-chat off`"), "{line}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn ux_cli_6_a_key_anthropic_refuses_is_not_saved() {
+        use std::io::Read as _;
+        let answers = |status: &'static str| {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/v1/models", listener.local_addr().unwrap());
+            std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                assert!(stream.read(&mut [0; 4096]).unwrap() > 0);
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+            });
+            url
+        };
+        let ask = |url: String| async move { anthropic_takes_key(&url, "sk-ant-x").await };
+
+        assert!(ask(answers("200 OK")).await.unwrap());
+        let refused = ask(answers("401 Unauthorized")).await.unwrap_err();
+        assert!(refused.to_string().contains("so it was not saved"));
+        // An outage, a limit or no network says nothing about the key.
+        assert!(!ask(answers("529 Overloaded")).await.unwrap());
+        assert!(!ask("http://127.0.0.1:9/v1/models".into()).await.unwrap());
+        // Two lines pasted at once cannot be a key.
+        assert!(anthropic_takes_key("http://127.0.0.1:9", "sk-ant\nx")
+            .await
+            .is_err());
     }
 }
