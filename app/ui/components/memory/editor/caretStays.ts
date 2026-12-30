@@ -8,7 +8,7 @@ import { ViewPlugin } from "@codemirror/view";
 export const caretStays = ViewPlugin.define(() => ({
   docViewUpdate(view) {
     const { empty, head } = view.state.selection.main;
-    if (!empty || head === 0 || !view.hasFocus || view.composing) return;
+    if (!empty || head === 0 || !view.hasFocus || view.composing || view.compositionStarted) return;
     const shown = view.contentDOM.ownerDocument.getSelection();
     if (!shown?.focusNode || !shown.isCollapsed || !view.contentDOM.contains(shown.focusNode)) return;
     if (view.posAtDOM(shown.focusNode, shown.focusOffset) !== 0) return;

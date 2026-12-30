@@ -389,3 +389,65 @@ it("does not give AI tools a half-written rule", async () => {
   expect(createPageDraft).toHaveBeenCalled();
   expect(publishPageDraft).not.toHaveBeenCalled();
 });
+
+it("UX-SAVE-5 saves words typed while the last save was on its way, and then leaves", async () => {
+  const { page, publish, ref, view } = await publishing();
+  act(() => replaceDocument(view, "Sow peas!"));
+  let first!: () => void;
+  vi.mocked(updatePage).mockImplementationOnce(() => new Promise((resolve) => { first = () => resolve({ outcome: "saved" }); }));
+  vi.mocked(getPage).mockResolvedValueOnce({ ...page, content: "Sow peas!", version: 3 })
+    .mockResolvedValue({ ...page, content: "Sow peas!!", version: 4 });
+  let left: Promise<boolean>;
+  act(() => { left = ref.current!.flush(); });
+  await publish();
+  act(() => replaceDocument(view, "Sow peas!!"));
+  await act(async () => { first(); expect(await left).toBe(true); });
+  expect(vi.mocked(updatePage).mock.calls.map(([save]) => [save.content, save.expectedVersion]))
+    .toEqual([["Sow peas!", 2], ["Sow peas!!", 3]]);
+});
+
+it("UX-SAVE-5 keeps a name typed on while the last name was being saved", async () => {
+  const { body, id, onPublished, page, publish } = await publishing();
+  let first!: () => void;
+  vi.mocked(renamePage).mockImplementationOnce((_id, title) => new Promise((resolve) => { first = () => resolve({ id, title, version: 3 }); }))
+    .mockImplementation(async (_id, title) => ({ id, title, version: 4 }));
+  vi.mocked(getPage).mockResolvedValueOnce({ ...page, title: "Plan", version: 3 }).mockResolvedValue({ ...page, title: "Plan 2027", version: 4 });
+  typeTitle("Plan");
+  await publish();
+  act(() => screen.getByRole("textbox", { name: "Title" }).focus());
+  typeTitle("Plan 2027");
+  await act(async () => { first(); await vi.advanceTimersByTimeAsync(1); });
+  await pause();
+  expect(onPublished).not.toHaveBeenCalled();
+  act(() => body.focus());
+  await pause();
+  expect(renamePage).toHaveBeenLastCalledWith(id, "Plan 2027", 3);
+  expect(onPublished).toHaveBeenCalledTimes(1);
+});
+
+it("UX-SAVE-5 never takes another window's later version for its own save", async () => {
+  const { page, publish, ref, view } = await publishing();
+  act(() => replaceDocument(view, "Sow peas and beans"));
+  vi.mocked(getPage).mockResolvedValue({ ...page, content: "Theirs", version: 7 });
+  const hidden = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  await publish();
+  await act(async () => { expect(await ref.current!.flush()).toBe(true); });
+  hidden.mockRestore();
+  vi.mocked(updatePage).mockResolvedValue({ outcome: "conflict", message: "changed" });
+  act(() => replaceDocument(view, "Sow peas and beans too"));
+  await act(async () => { await ref.current!.flush(); });
+  expect(updatePage).toHaveBeenLastCalledWith(expect.objectContaining({ expectedVersion: 3 }));
+});
+
+it("UX-SAVE-5 asks again whether the Space is shared just before the page becomes an ordinary one", async () => {
+  vi.mocked(listShares).mockResolvedValueOnce([]).mockResolvedValue([{ kind: "space", target: "Garden" }] as never);
+  const { body, view } = await renderEditor("Garden");
+  vi.useFakeTimers();
+  typeTitle("Garden plan");
+  body.focus();
+  act(() => replaceDocument(view, "Sow peas"));
+  await act(async () => { await vi.advanceTimersByTimeAsync(2500); });
+  await pause();
+  expect(createPageDraft).toHaveBeenCalled();
+  expect(publishPageDraft).not.toHaveBeenCalled();
+});

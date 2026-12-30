@@ -18,11 +18,12 @@ const browserMovesCaret = ViewPlugin.define(() => ({
 let view: EditorView;
 afterEach(() => view.destroy());
 
-const caretAfterMarks = (head: number) => {
+const caretAfterMarks = (head: number, before = () => {}) => {
   view = new EditorView({
     parent: document.body, doc: "Sow peas", selection: { anchor: head }, extensions: [marks, browserMovesCaret, caretStays],
   });
   view.focus();
+  before();
   view.dispatch({ effects: mark.of(null) });
   const shown = document.getSelection()!;
   return view.posAtDOM(shown.focusNode!, shown.focusOffset);
@@ -34,4 +35,8 @@ it("UX-SAVE-5 the caret stays where it was when marks are drawn just after the t
 
 it("UX-SAVE-5 a caret at the start stays at the start", () => {
   expect(caretAfterMarks(0)).toBe(0);
+});
+
+it("UX-SAVE-5 the caret is left alone from the first moment a word is being composed", () => {
+  expect(caretAfterMarks(8, () => view.contentDOM.dispatchEvent(new CompositionEvent("compositionstart")))).toBe(0);
 });

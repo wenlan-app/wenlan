@@ -21,10 +21,10 @@ import { AskInsteadHint } from "../askAi/AskInsteadHint";
 import { MarkdownEditor, type MarkdownEditorHandle } from "../editor/MarkdownEditor";
 import { useEditorLinkNotes } from "../editor/useEditorLinkNotes";
 import { createPageOperationId, handOverPage } from "../editor/pageHandover";
-import { getPage, publishPageDraft, renamePage, updatePage, type Page } from "../../../lib/tauri";
+import { getPage, listShares, publishPageDraft, renamePage, updatePage, type Page, type SharedStatus } from "../../../lib/tauri";
 import { recordRecentPageVisit } from "../../../lib/recentPages";
 import { useTeamAccess } from "../../../web/teamAccess";
-import { shareOfSpace, useShares } from "../sharing/sharing";
+import { SHARES_KEY, shareOfSpace, useShares } from "../sharing/sharing";
 import { useSaveBeforeLeaving } from "../../../lib/useSaveBeforeLeaving";
 import {
   usePageDraftAutosave,
@@ -65,6 +65,10 @@ type PageDraftEditorProps = {
    *  go instead. */
   readonly askInstead?: boolean;
 };
+
+/** Other people see what is written in this Space. */
+const isShared = (shares: readonly SharedStatus[], space: string | null): boolean =>
+  space ? shareOfSpace(shares, space) !== undefined : shares.some((share) => share.hosted === true);
 
 function errorProperty(error: unknown, ...keys: string[]): string | null {
   if (!error || typeof error !== "object") return null;
@@ -221,13 +225,19 @@ const HydratedPageDraftEditor = forwardRef<PageDraftEditorHandle, HydratedEditor
       void finishPublished(page).catch(() => undefined);
     }, [finishPublished]);
 
+    /** The name typed since the page became an ordinary page, if there is one. */
+    const nameTypedSince = useCallback((): string | null => {
+      const title = liveSnapshotRef.current.title.trim();
+      return title && title !== publishedPageRef.current?.title && title !== baseRef.current?.title.trim() ? title : null;
+    }, []);
+
     /** Gives the ordinary page the name typed since. False when that name is refused. */
     const renameTypedSince = useCallback(async (): Promise<boolean> => {
       const page = publishedPageRef.current;
       const base = baseRef.current;
-      const title = liveSnapshotRef.current.title.trim();
+      const title = nameTypedSince();
       if (!page || !base) return false;
-      if (!title || title === page.title || title === base.title.trim()) return true;
+      if (!title) return true;
       try {
         const { version } = await renamePage(page.id, title, page.version);
         // The rename is the only change since: the text still began from this page.
@@ -239,7 +249,7 @@ const HydratedPageDraftEditor = forwardRef<PageDraftEditorHandle, HydratedEditor
         setPublishError(cause instanceof Error ? cause : new Error(String(cause)));
         return false;
       }
-    }, [finishPublished]);
+    }, [finishPublished, nameTypedSince]);
 
     /**
      * Opens the ordinary page in this place, with the text, caret and undo
@@ -251,6 +261,8 @@ const HydratedPageDraftEditor = forwardRef<PageDraftEditorHandle, HydratedEditor
       const page = publishedPageRef.current;
       const base = baseRef.current;
       if (!page || !base || !mountedRef.current || leavingRef.current || composingRef.current) return;
+      // Typed while the last name was being saved: that one is finished first.
+      if (titleActiveRef.current || nameTypedSince()) return;
       leavingRef.current = true;
       handOverPage(page.id, {
         document: liveSnapshotRef.current.content,
@@ -259,7 +271,7 @@ const HydratedPageDraftEditor = forwardRef<PageDraftEditorHandle, HydratedEditor
         focused: document.activeElement?.closest(".page-draft-content") != null,
       });
       onPublished(page.id, projectionIssueRef.current, true);
-    }, [onPublished, renameTypedSince]);
+    }, [nameTypedSince, onPublished, renameTypedSince]);
 
     // A word being composed or a name being typed is finished first. A refused
     // name waits for another one.
@@ -285,34 +297,41 @@ const HydratedPageDraftEditor = forwardRef<PageDraftEditorHandle, HydratedEditor
       leavingRef.current = true;
       let left = false;
       try {
-        if (!await renameTypedSince()) return false;
-        const page = publishedPageRef.current;
-        const base = baseRef.current;
-        const typed = liveSnapshotRef.current.content;
-        if (!page || !base || typed === base.content) return left = true;
-        const outcome = await updatePage({
-          id: page.id,
-          content: typed,
-          expectedVersion: base.version,
-          callerId: "wenlan-app",
-          operationId: createPageOperationId(),
-        });
-        if (outcome.outcome === "saved") {
+        // Until nothing was typed while the last save was on its way.
+        for (;;) {
+          if (!await renameTypedSince()) return false;
+          const page = publishedPageRef.current;
+          const base = baseRef.current;
+          const typed = liveSnapshotRef.current.content;
+          if (!page || !base) return left = true;
+          if (typed === base.content) {
+            if (nameTypedSince()) continue;
+            return left = true;
+          }
+          const outcome = await updatePage({
+            id: page.id,
+            content: typed,
+            expectedVersion: base.version,
+            callerId: "wenlan-app",
+            operationId: createPageOperationId(),
+          });
+          if (outcome.outcome !== "saved") {
+            // Changed elsewhere: the page screen opens, and joins the two or asks.
+            if (outcome.outcome !== "conflict") setPublishError(new Error(outcome.outcome));
+            return false;
+          }
           const saved = await getPage(page.id) ?? { ...page, content: typed };
-          baseRef.current = { ...base, content: typed, version: saved.version };
+          // A later version is another window's, and the text here has none of it.
+          baseRef.current = { ...base, content: typed, version: Math.min(saved.version, base.version + 1) };
           await finishPublished(saved);
-          return left = true;
         }
-        // Changed elsewhere: the page screen opens, and joins the two or asks.
-        if (outcome.outcome !== "conflict") setPublishError(new Error(outcome.outcome));
-        return false;
       } catch (cause) {
         setPublishError(cause instanceof Error ? cause : new Error(String(cause)));
         return false;
       } finally {
         if (!left) leavingRef.current = false;
       }
-    }, [finishPublished, renameTypedSince]);
+    }, [finishPublished, nameTypedSince, renameTypedSince]);
 
     const finalize = useCallback((): Promise<boolean> => {
       if (composingRef.current) return Promise.resolve(false);
@@ -452,6 +471,13 @@ const HydratedPageDraftEditor = forwardRef<PageDraftEditorHandle, HydratedEditor
       const { draftId: id, version: expectedVersion } = identity;
       const settled = (async () => {
         try {
+          // The list on screen may be some seconds old, and a Space shared since.
+          const now = await queryClient.fetchQuery({ queryKey: SHARES_KEY, queryFn: () => listShares(), staleTime: 0 });
+          if (isShared(now, text.space) || autosave.hasUnsaved(liveSnapshotRef.current)
+            || autosave.getIdentity().version !== expectedVersion) {
+            setSettleTry((tries) => tries + 1);
+            return;
+          }
           const published = await publishPageDraft({ id, expectedVersion });
           becomeOrdinary(published, { ...text, version: published.version });
         } catch (cause) {
@@ -466,12 +492,11 @@ const HydratedPageDraftEditor = forwardRef<PageDraftEditorHandle, HydratedEditor
         }
       })();
       settlingRef.current = settled;
-    }, [autosave.getIdentity, autosave.hasUnsaved, becomeOrdinary, followOtherWindow]);
+    }, [autosave.getIdentity, autosave.hasUnsaved, becomeOrdinary, followOtherWindow, queryClient]);
 
     // Other people see an ordinary page and not one being started, so in a
     // shared Space it waits until the person leaves it.
-    const seenByOthers = teamAccess.member || !shares.data
-      || (space ? shareOfSpace(shares.data, space) !== undefined : shares.data.some((share) => share.hosted));
+    const seenByOthers = teamAccess.member || !shares.data || isShared(shares.data, space || null);
     // A rule or skill page reaches AI tools as soon as it is an ordinary page,
     // so a half-written one waits too.
     const readByTools = folderSection(initialPage?.folder_path ?? folderPath ?? null) !== "docs";
