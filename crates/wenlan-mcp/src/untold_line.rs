@@ -149,9 +149,11 @@ impl WenlanMcpServer {
         // Without a clear answer the line stays on the card: told twice is
         // better than never.
         let _ = tokio::time::timeout(CARD_READ_DEADLINE, self.tell(shown)).await;
+        let own: Vec<_> = own.iter().flat_map(|item| &item.saved_as).collect();
         let skills = untold.skills.into_iter().map(|skill| {
             let at = i64::try_from(skill.line.at).unwrap_or(i64::MAX);
-            (at, self.earlier_skill(skill))
+            let own = own.contains(&&skill.undo.code);
+            (at, self.earlier_skill(skill, own))
         });
         let rules = untold.rules.into_iter();
         let mut words: Vec<_> = skills
@@ -181,7 +183,9 @@ impl WenlanMcpServer {
         (EarlierChanges::new(items.collect(), untold.more), apart)
     }
 
-    fn earlier_skill(&self, skill: UntoldSkill) -> UpdatedItem {
+    /// `own` when this chat's save joined what another chat did, so one Undo
+    /// would take back both and this line offers none.
+    fn earlier_skill(&self, skill: UntoldSkill, own: bool) -> UpdatedItem {
         let UntoldSkill {
             undo,
             by,
@@ -199,10 +203,13 @@ impl WenlanMcpServer {
             1 => note.push_str(" It changed once more before this."),
             more => note.push_str(&format!(" It changed {more} more times before this.")),
         }
+        if own {
+            note.push_str(" With this chat's own change in it, so there is no Undo here.");
+        }
         item.note = Some(note.trim_start().to_owned()).filter(|note| !note.is_empty());
         item.text = line.changes;
         // The words cover every save this takes back.
-        item.undo = Some(UndoStep::Skill {
+        item.undo = (!own).then(|| UndoStep::Skill {
             code: undo.code,
             saves: undo.saves,
             shown: undo.saves,
@@ -294,6 +301,22 @@ impl WenlanMcpServer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two chats saved one skill before a card showed it.
+    #[test]
+    fn ux_ask_5_a_skill_this_chat_changed_too_has_no_undo_meanwhile() {
+        let server = crate::updated_tool_tests::server("http://127.0.0.1:1".into());
+        let skill = || {
+            serde_json::from_value(serde_json::json!({"undo": {"code": "aaaaaa", "saves": 2},
+                "codes": ["bbbbbb", "aaaaaa"],
+                "line": {"id": "s", "name": "eli5", "tool": "Codex", "tools": [], "at": 1}}))
+            .unwrap()
+        };
+        assert!(server.earlier_skill(skill(), false).undo.is_some());
+        let both = server.earlier_skill(skill(), true);
+        assert!(both.undo.is_none());
+        assert!(both.note.unwrap().ends_with("there is no Undo here."));
+    }
 
     #[test]
     fn ux_ask_5_a_skill_says_where_its_text_is_now() {

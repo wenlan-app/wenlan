@@ -509,6 +509,7 @@ says otherwise, build to these.
   where Show has their words. It is told once (UX-ASK-9), and the Skills page still lists it.
   When a skill changed again before a card showed it, the newest words stand there and the card says
   how often it changed before. After Undo it names the tool that keeps its own edit.
+  When this chat changed the same skill too, one Undo would take back both, so it stands there without one.
   An answer the person gave on a skill's question is not told. A rule stands there the same way:
   one an AI tool changed ("Changed by Codex."), one added in a tool's own file that went to the
   others ("Added in Claude Code. Wenlan shared it with Codex."), one from the person's pages, and one Wenlan
