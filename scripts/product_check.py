@@ -2625,7 +2625,8 @@ def judge_body(args, model):
     answer = os.path.join(args.out, "judge.md")
     if os.path.exists(answer):
         os.remove(answer)  # an earlier answer must never stand in for tonight's
-    cmd = [codex, "exec", "--sandbox", "read-only", "--skip-git-repo-check", "-C", args.out,
+    # `--disable apps`: the sandbox does not cover the apps connected to the person's ChatGPT account.
+    cmd = [codex, "exec", "--disable", "apps", "--sandbox", "read-only", "--skip-git-repo-check", "-C", args.out,
            "--output-last-message", answer]
     if model:
         cmd += ["-m", model]

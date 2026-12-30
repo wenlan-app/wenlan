@@ -821,6 +821,8 @@ class JudgeTest(unittest.TestCase):
             body = ('ans=""; prev=""; for a in "$@"; do [ "$prev" = "--output-last-message" ] && ans="$a"; '
                     'last2="$prev"; prev="$a"; done\n'
                     '[ "$last2" = "--" ] || exit 3\n'
+                    # The person's connected apps (Gmail and such) stay out of reach.
+                    'case " $* " in *" --disable apps "*) ;; *) exit 5 ;; esac\n'
                     'case "$prev" in "You are judging"*) ;; *) exit 4 ;; esac\n'
                     'echo "1. docs.png: loud border" > "$ans"\n')
             md = self.judge(*self.setup_out(tmp, body))
