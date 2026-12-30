@@ -609,6 +609,14 @@ fn undo_code_in(text: &str) -> Option<String> {
         .and_then(|(_, code)| code.split_whitespace().next().map(str::to_owned))
 }
 
+/// The warning lines of a page tool's reply, which a receipt has no place for.
+pub(super) fn warnings_in(text: &str) -> String {
+    text.lines()
+        .filter(|line| line.starts_with("warning: "))
+        .map(|line| format!("{line}\n"))
+        .collect()
+}
+
 pub(super) fn page_receipt(
     caller: &Caller,
     id: &str,
@@ -1028,6 +1036,7 @@ pub fn run_pages(
                         Some(format!("version {version}"))
                     )
                 );
+                print!("{}", warnings_in(&text));
             } else {
                 show(format, quiet, &text)?;
             }
@@ -2032,6 +2041,16 @@ fn pending_as_text(answer: &Value) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn a_restore_receipt_keeps_the_warnings_of_the_reply() {
+        let reply = "Restored version 2 of page page_x\nwarning: The page's summary did not go back.\nUndo it";
+        assert_eq!(
+            warnings_in(reply),
+            "warning: The page's summary did not go back.\n"
+        );
+        assert_eq!(warnings_in("Restored version 2 of page page_x"), "");
+    }
 
     fn original(card: &str, path: &str, state: PageFileState) -> PageFile {
         PageFile {

@@ -237,6 +237,35 @@ async fn search_memory_header_fallback_returns_200() {
     );
 }
 
+/// The id unfiled rows are stored under is no Space name: an AI tool that
+/// passes it back to save is refused.
+#[tokio::test]
+async fn search_memory_gives_a_memory_in_no_space_no_space() {
+    let (router, _tmp, db) = common::test_app().await;
+    db.upsert_documents(vec![wenlan_core::sources::RawDocument {
+        source: "memory".to_string(),
+        source_id: "mem_unfiled".to_string(),
+        title: "Kiln".to_string(),
+        content: "The kiln needs a new thermocouple.".to_string(),
+        ..Default::default()
+    }])
+    .await
+    .unwrap();
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/memory/search")
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::json!({ "query": "kiln thermocouple" }).to_string(),
+        ))
+        .unwrap();
+    let res = router.oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let found: serde_json::Value = body_as_json(res).await;
+    assert_eq!(found["results"][0]["source_id"], "mem_unfiled", "{found}");
+    assert!(found["results"][0]["space"].is_null(), "{found}");
+}
+
 #[tokio::test]
 async fn search_memory_unregistered_header_is_rejected() {
     let (router, _tmp, _db) = common::test_app().await;

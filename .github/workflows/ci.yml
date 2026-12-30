@@ -4,13 +4,13 @@ run-name: ${{ github.event_name == 'workflow_dispatch' && !inputs.macos && 'CI w
 
 on:
   push:
-    branches: [main]
+    branches: [main, release]
     paths-ignore:
       - '.github/ISSUE_TEMPLATE/**'
       - '.github/pull_request_template.md'
       - 'LICENSE'
   pull_request:
-    branches: [main]
+    branches: [main, release]
   # The merge queue tests each queued PR on top of current main and reports the
   # same required `conclusion` check before the PR lands.
   merge_group:
@@ -36,7 +36,7 @@ concurrency:
   # a started run. GitHub still drops a waiting one when the next PR lands, so
   # each main run tests the whole tree on Linux (scripts/ci_test_plan.py). The L6 eval canary has its
   # own non-cancelling workflow and never extends this required critical path.
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/release' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -179,14 +179,17 @@ jobs:
           head="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$number" --jq '.head.ref + " " + .head.sha')"
           head_ref="${head% *}"
           head_sha="${head#* }"
-          if [ "$head_ref" != "release-please--branches--main" ]; then
-            echo "PR #$number is not the release PR"
-            exit 0
-          fi
+          case "$head_ref" in
+            release-please--branches--main | release-please--branches--release) ;;
+            *)
+              echo "PR #$number is not the release PR"
+              exit 0
+              ;;
+          esac
           pr_tree="$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$head_sha" --jq .tree.sha)"
           queue_tree="$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$QUEUE_SHA" --jq .tree.sha)"
           if [ "$pr_tree" != "$queue_tree" ]; then
-            echo "::error::Queue the release PR by itself, after it is up to date with main and its CI passed. Its head tree $pr_tree differs from this queue entry's tree $queue_tree."
+            echo "::error::Queue the release PR by itself, after it is up to date with its base branch and its CI passed. Its head tree $pr_tree differs from this queue entry's tree $queue_tree."
             exit 1
           fi
           echo "release PR #$number queue entry matches its proven head tree $pr_tree"
@@ -1247,13 +1250,14 @@ jobs:
       # closed instead of silently rerunning or rebuilding.
       - name: Verify reusable release merge
         id: release-proof
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release')
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           python3 scripts/release-promotion.py gate-main \
             --repository "$GITHUB_REPOSITORY" \
             --sha "$GITHUB_SHA" \
+            --line "$GITHUB_REF_NAME" \
             --temp-root "$RUNNER_TEMP" \
             --wait-seconds 720 \
             --main-run-id "$GITHUB_RUN_ID" \
@@ -1591,6 +1595,7 @@ jobs:
           python3 trusted-main-ci-proof/scripts/release-promotion.py verify-main-ci
           --repository "$GITHUB_REPOSITORY"
           --sha "${{ github.event.pull_request.base.sha }}"
+          --line "${{ github.event.pull_request.base.ref }}"
           --wait-seconds 5400
 
   # On PRs and queue entries, Rust fmt + lint run only when their exact source
@@ -2856,7 +2861,7 @@ jobs:
           # promotable-shaped archives. Build that immutable PR head rather
           # than GitHub's synthetic merge ref so the observer can reconcile
           # the candidate tree. All other lanes retain their current SHA.
-          ref: ${{ (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'release-please--branches--main' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false && github.event.pull_request.draft == false && github.event.pull_request.user.login == '7xuanlu') && github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.ref == format('release-please--branches--{0}', github.event.pull_request.base.ref) && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false && github.event.pull_request.draft == false && github.event.pull_request.user.login == '7xuanlu') && github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # master 2026-05-13
         with:
@@ -3130,7 +3135,7 @@ jobs:
           find "${CARGO_TARGET_DIR:-target}" -path '*/llama-cpp-sys-2-*/out/build/CMakeCache.txt' \
             -print -exec grep -E '^OPENSSL_(INCLUDE_DIR|SSL_LIBRARY|CRYPTO_LIBRARY):' {} \;
       - name: Native ORT smoke (Windows release preflight)
-        if: matrix.target == 'x86_64-pc-windows-msvc' && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'release-please--branches--main' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false && github.event.pull_request.draft == false && github.event.pull_request.user.login == '7xuanlu')
+        if: matrix.target == 'x86_64-pc-windows-msvc' && !(github.event_name == 'pull_request' && github.event.pull_request.head.ref == format('release-please--branches--{0}', github.event.pull_request.base.ref) && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false && github.event.pull_request.draft == false && github.event.pull_request.user.login == '7xuanlu')
         shell: pwsh
         env:
           WENLAN_TEST_FASTEMBED_CACHE: ${{ env.FASTEMBED_CACHE_DIR }}
@@ -3157,7 +3162,7 @@ jobs:
         # Same packaging and size budget as the release PR, on every other
         # preflight run, so a build change that breaks packaging or outgrows
         # the release bundle cap fails on its own PR. Nothing is uploaded.
-        if: "!(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'release-please--branches--main' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false && github.event.pull_request.draft == false && github.event.pull_request.user.login == '7xuanlu')"
+        if: "!(github.event_name == 'pull_request' && github.event.pull_request.head.ref == format('release-please--branches--{0}', github.event.pull_request.base.ref) && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false && github.event.pull_request.draft == false && github.event.pull_request.user.login == '7xuanlu')"
         shell: bash
         run: |
           rm -rf dist
@@ -3170,7 +3175,7 @@ jobs:
             --source-date-epoch "$source_date_epoch"
           rm -rf dist
       - name: Package canonical release candidate archives
-        if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'release-please--branches--main' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false && github.event.pull_request.draft == false && github.event.pull_request.user.login == '7xuanlu'
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.ref == format('release-please--branches--{0}', github.event.pull_request.base.ref) && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false && github.event.pull_request.draft == false && github.event.pull_request.user.login == '7xuanlu'
         shell: bash
         run: |
           # The release build runs `pnpm build:web`, which writes dist/web; the
@@ -3185,7 +3190,7 @@ jobs:
             --output-dir dist \
             --source-date-epoch "$source_date_epoch"
       - name: Smoke exact release candidate archives
-        if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'release-please--branches--main' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false && github.event.pull_request.draft == false && github.event.pull_request.user.login == '7xuanlu'
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.ref == format('release-please--branches--{0}', github.event.pull_request.base.ref) && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false && github.event.pull_request.draft == false && github.event.pull_request.user.login == '7xuanlu'
         shell: bash
         env:
           WENLAN_TEST_FASTEMBED_CACHE: ${{ env.FASTEMBED_CACHE_DIR }}
@@ -3195,7 +3200,7 @@ jobs:
             --target "${{ matrix.target }}" \
             --dist-dir dist
       - name: Write untrusted release candidate claim manifest
-        if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'release-please--branches--main' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false && github.event.pull_request.draft == false && github.event.pull_request.user.login == '7xuanlu'
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.ref == format('release-please--branches--{0}', github.event.pull_request.base.ref) && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false && github.event.pull_request.draft == false && github.event.pull_request.user.login == '7xuanlu'
         shell: bash
         run: |
           tree_sha="$(git rev-parse HEAD^{tree})"
@@ -3208,13 +3213,14 @@ jobs:
             --run-attempt "$GITHUB_RUN_ATTEMPT" \
             --pr-number "${{ github.event.pull_request.number }}" \
             --pr-author "${{ github.event.pull_request.user.login }}" \
+            --base-ref "${{ github.event.pull_request.base.ref }}" \
             --head-sha "${{ github.event.pull_request.head.sha }}" \
             --tree-sha "$tree_sha" \
             --version "$version" \
             --target "${{ matrix.target }}" \
             --dist-dir dist
       - name: Upload immutable release candidate artifact
-        if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'release-please--branches--main' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false && github.event.pull_request.draft == false && github.event.pull_request.user.login == '7xuanlu'
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.ref == format('release-please--branches--{0}', github.event.pull_request.base.ref) && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false && github.event.pull_request.draft == false && github.event.pull_request.user.login == '7xuanlu'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: release-candidate-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target }}
