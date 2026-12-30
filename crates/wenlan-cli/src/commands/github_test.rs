@@ -250,4 +250,8 @@ fn ux_sign_17_nobody_is_told_to_sign_in_before_accounts_work() {
     may_start(&out, AccountState::SignedOut).unwrap();
     // Who is signed in already goes on, also when GitHub asks again.
     may_start(&signed_in(), AccountState::Off).unwrap();
+    let again = "When you sign in again";
+    assert!(!signed_out(true, AccountState::Off).contains(again));
+    assert!(signed_out(true, AccountState::SignedOut).contains(again));
+    assert!(!signed_out(false, AccountState::SignedOut).contains(again));
 }

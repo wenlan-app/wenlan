@@ -116,18 +116,26 @@ pub async fn run(
             // Signing out does not wait for this.
             let library = library_stands(client).await.ok().flatten();
             client.github_sign_out().await?;
-            println!(
-                "Signed out. Your notes and pages stay here and on GitHub. To end Wenlan's access there \
-                 too, remove it at https://github.com/settings/installations"
-            );
-            if library.is_some() {
-                println!(
-                    "When you sign in again, your library syncs again. `wenlan github library \
-                     --stop` ends that."
-                );
-            }
+            let account = client.account().await.map(|account| account.state);
+            let account = account.unwrap_or(AccountState::Off);
+            println!("{}", signed_out(library.is_some(), account));
             Ok(())
         }
+    }
+}
+
+/// The library comes back with the next sign-in, so it is named only once
+/// people can sign in (UX-SIGN-17).
+fn signed_out(had_library: bool, account: AccountState) -> String {
+    let said = "Signed out. Your notes and pages stay here and on GitHub. To end Wenlan's access \
+                there too, remove it at https://github.com/settings/installations";
+    if had_library && account != AccountState::Off {
+        format!(
+            "{said}\nWhen you sign in again, your library syncs again. `wenlan github library \
+             --stop` ends that."
+        )
+    } else {
+        said.to_owned()
     }
 }
 
