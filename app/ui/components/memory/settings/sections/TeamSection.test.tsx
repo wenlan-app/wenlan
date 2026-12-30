@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { open as openExternal } from "@tauri-apps/plugin-shell";
@@ -50,6 +50,20 @@ describe("TeamSection", () => {
     expect(screen.getByText("Run it on a server")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Show steps…" })).toBeInTheDocument();
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  });
+
+  it("UX-SIGN-15: a team that could not be read is not shown as no team, and comes back by itself", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.mocked(teamStatus).mockRejectedValue(new Error("not now"));
+    renderSection();
+    expect(await screen.findByText("Couldn't read your team just now. Wenlan keeps trying.")).toBeVisible();
+    expect(screen.queryByText("Join a team")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Start…" })).toBeNull();
+    vi.mocked(teamStatus).mockResolvedValue(on);
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(await screen.findByText("Turn off")).toBeVisible();
+    expect(screen.queryByText(/Couldn't read your team/)).toBeNull();
+    vi.useRealTimers();
   });
 
   it("walks through a server in the app: address, the command for it, then the owner's link", async () => {
