@@ -300,6 +300,16 @@ describe("Settings › Account", () => {
     await waitFor(() => expect(removeAccountComputer).toHaveBeenCalledWith("d2"));
   });
 
+  it.each(["on GitHub", "in a folder"])("UX-SIGN-15: a library whose place %s could not be read is not shown as off", async (which) => {
+    now({ library: PAGES });
+    vi.mocked(which === "on GitHub" ? libraryOnGithub : listShares).mockRejectedValue(new Error("not now"));
+    show();
+    expect(await screen.findByText("Couldn't read this just now. Wenlan keeps trying.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Keep it in GitHub/ })).toBeNull();
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(screen.queryByText("Next steps")).toBeNull();
+  });
+
   it("changes which computer organizes the pages, with no account too", async () => {
     now({ signIn: { state: "signed_out" }, library: PAGES, shares: [SHARE] });
     show();

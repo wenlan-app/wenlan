@@ -62,13 +62,23 @@ them. Preserve a Mermaid diagram unless its content changed; fix invalid
 diagrams reported in `warnings`. A page that follows other pages keeps
 what they say; a locked one gets `plan="review_card"`.
 
-Commit with `steep(action="commit", token=..., content=...)`. A citation
-refusal may be fixed and retried once with the same token; otherwise release
-it. On a version conflict, reclaim once and redo the judgment. A `review_card`
-result means the saved page did not change; report it as pending. `warnings`
-names any sentence of the person's that the page kept. Report what the answer
-says was saved; don't read the page again. Do not bypass a review lock or the
-background job's claim.
+Commit with `steep(action="commit", token=..., content=..., left_out=[...])`.
+`left_out` names each sentence you take off the page or replace with a new one,
+as the page has it, `why`, and a `quote` that shows it, copied word for word:
+`no_longer_true` with the source's words that say otherwise, `said_elsewhere` or
+`repeated` with the page's sentence that says it, or `source_gone` without one.
+A sentence no source mentions stays: silence isn't "no longer true", and one the
+page already says twice stays twice. The claim's note names each sentence, list
+item or line of code no source says any more: use the source's words if it still
+says it, or take it off with `source_gone`, and a heading left empty with it. A sentence that stays with a word changed isn't left out. When a value
+changes, change it everywhere the page says it of the same thing.
+Each kind of refusal (citations, sentences left out unsaid, sentences no source
+says any more, a value left in another place) may be fixed and retried once with
+the same token; otherwise release it. On a version
+conflict, reclaim once and redo the judgment. A `review_card` result means the
+saved page did not change; report it as pending. `warnings` names any sentence
+of the person's that the page kept. Report what the answer says was saved; don't
+read the page again. Do not bypass a review lock or the background job's claim.
 
 If this run rewrote a page, call `steep(action="list", space=...)` once at its
 end: a page that builds on a rewritten one may now wait too. Handle it within

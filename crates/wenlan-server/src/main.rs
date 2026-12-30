@@ -916,6 +916,13 @@ async fn run_daemon(startup_repair_claim: Option<StartupRepairClaim>) -> anyhow:
 
     let shared: SharedState = Arc::new(RwLock::new(server_state));
 
+    if !repair_recovery_pending {
+        // What is saved from here on is checked against the pages.
+        if let Err(error) = wenlan_core::contradiction_fix::start_here(&db_arc).await {
+            tracing::warn!("[sentence-check] could not mark where to start: {error}");
+        }
+    }
+
     runtime::register_optional_runtime_workers(
         shared.clone(),
         repair_recovery_pending,

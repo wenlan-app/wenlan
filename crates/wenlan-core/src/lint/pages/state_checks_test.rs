@@ -36,6 +36,7 @@ fn page(id: &str, status: &str, version: i64) -> DbPage {
         id: id.to_string(),
         status: status.to_string(),
         version,
+        from_a_file: false,
     }
 }
 
@@ -725,4 +726,16 @@ fn archive_writer_names_need_occupied_preceding_files() {
         .0,
         LintOutcome::Finding
     );
+}
+
+/// A page made from a connected file has no page file of its own.
+#[test]
+fn a_page_made_from_a_connected_file_needs_no_page_file() {
+    let (_root, scan) = scan(Some("{\"schema_version\":2,\"pages\":{}}"), &[]);
+    let mut made = page("src_notes", "active", 1);
+    let looked =
+        |page: &DbPage| outcome(evaluate_identity(&scan, std::slice::from_ref(page), false)).0;
+    assert_eq!(looked(&made), LintOutcome::Finding);
+    made.from_a_file = true;
+    assert_eq!(looked(&made), LintOutcome::Pass);
 }

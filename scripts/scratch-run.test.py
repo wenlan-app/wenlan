@@ -17,6 +17,7 @@ import unittest
 import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from unittest import mock
 
 SCRIPT = Path(__file__).with_name("scratch-run.py")
 REAL_HOME = Path(pwd.getpwuid(os.getuid()).pw_dir)
@@ -101,7 +102,7 @@ class ScratchRun(unittest.TestCase):
         self.refused("scratch.env is missing")
 
     def test_a_folder_outside_the_copy_runs_nothing(self) -> None:
-        for name in ("HOME", "CODEX_HOME", "WENLAN_DATA_DIR", "CLAUDE_CONFIG_DIR"):
+        for name in ("HOME", "CODEX_HOME", "WENLAN_DATA_DIR", "WENLAN_X_DIR"):
             with self.subTest(name):
                 self.write_env(**{name: str(REAL_HOME)})
                 self.refused(f"{name} is not inside")
@@ -128,9 +129,30 @@ class ScratchRun(unittest.TestCase):
     def test_the_real_port_runs_nothing(self) -> None:
         self.write_env(WENLAN_HOST="http://127.0.0.1:7878")
         self.refused("the real Wenlan's")
+        for host in ("http://127.0.0.1:7878/x", "http://127.0.0.1:07878", f"{self.host}@evil"):
+            self.write_env(WENLAN_HOST=host)
+            self.refused("WENLAN_HOST is not")
+
+    def test_an_env_file_that_sets_anything_else_runs_nothing(self) -> None:
+        self.write_env(PATH="/elsewhere")
+        self.refused("sets PATH")
+
+    def test_a_temp_folder_that_leads_out_runs_nothing(self) -> None:
+        self.write_env()
+        (self.copy / "tmp").symlink_to(REAL_HOME)
+        self.refused("is a link out")
+
+    def test_the_real_library_is_never_a_copy(self) -> None:
+        library = self.home / ".wenlan"
+        library.mkdir()
+        person = mock.Mock(pw_dir=str(self.home))
+        with mock.patch.object(guard.pwd, "getpwuid", return_value=person):
+            for copy in (library, library / "inside"):
+                with self.assertRaisesRegex(SystemExit, "is the real library"):
+                    guard.main([str(copy), "--", "true"])
 
     def test_a_real_library_is_seen(self) -> None:
-        for folder in (".wenlan", ".local/share/wenlan"):
+        for folder in guard.REAL_LIBRARY:
             (self.home / folder).mkdir(parents=True)
             self.assertEqual(guard.real_library(self.home), str(self.home / folder))
             (self.home / folder).rmdir()

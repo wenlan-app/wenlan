@@ -9,7 +9,7 @@ use cap_std::fs::{Dir, OpenOptions};
 use fs2::FileExt as _;
 use serde::{Deserialize, Serialize};
 use sha2::Digest as _;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::io::{Read as _, Write as _};
 use std::path::{Component, Path, PathBuf};
@@ -508,6 +508,9 @@ pub struct KnowledgeWriter {
     write_provenance: bool,
     protect_external_edits: bool,
     member_sync: bool,
+    /// Only for pages just seen to have no file: skips looking for one in
+    /// every file, and the index after each.
+    many_first_files: bool,
 }
 
 impl KnowledgeWriter {
@@ -519,6 +522,7 @@ impl KnowledgeWriter {
             write_provenance: true,
             protect_external_edits: true,
             member_sync: false,
+            many_first_files: false,
         }
     }
 
@@ -530,6 +534,7 @@ impl KnowledgeWriter {
             write_provenance: false,
             protect_external_edits: false,
             member_sync: false,
+            many_first_files: false,
         }
     }
 
@@ -549,6 +554,7 @@ impl KnowledgeWriter {
             write_provenance: true,
             protect_external_edits: true,
             member_sync: false,
+            many_first_files: false,
         }
     }
 
@@ -563,6 +569,7 @@ impl KnowledgeWriter {
             write_provenance: false,
             protect_external_edits: false,
             member_sync: false,
+            many_first_files: false,
         }
     }
 
@@ -804,6 +811,7 @@ impl KnowledgeWriter {
         });
         let claimants = match own_file {
             Some(file) => vec![file.to_string()],
+            None if self.many_first_files && mapped.is_none() => Vec::new(),
             None => folders::origin_paths(&capabilities.root, &page.id)?,
         };
         // A copy the person made elsewhere does not take the page from the
@@ -5220,6 +5228,89 @@ fn open_relative_parent_nofollow(
     Err(WenlanError::Conflict("repair_target_stale".to_string()))
 }
 
+/// Pages folders without Wenlan's records until now: just deleted and made
+/// again by a save, or a new library's. Their other pages have no file yet.
+static NEW_FOLDERS: std::sync::Mutex<BTreeSet<PathBuf>> = std::sync::Mutex::new(BTreeSet::new());
+
+fn pages_folder_is_new(path: &Path, new: bool) {
+    let mut folders = NEW_FOLDERS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if new {
+        folders.insert(path.to_path_buf());
+    } else {
+        folders.remove(path);
+    }
+}
+
+/// Whether [`write_pages_without_a_file`] has work left in this pages folder.
+pub(crate) fn pages_may_lack_files(path: &Path) -> bool {
+    NEW_FOLDERS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .contains(path)
+}
+
+/// Files written in one go, so a big library holds nothing else up for long.
+const FIRST_FILES_AT_ONCE: usize = 500;
+
+/// Writes the file of every page that has none and no record of one, as after
+/// the pages folder was deleted and one page was saved into a new one. A page
+/// whose recorded file is gone was deleted by the person and is left alone.
+/// So is a page made from a connected file, which stands for it until someone
+/// edits the page, and a linked vault's, whose notes the bridge holds until
+/// the person settles them. What does not fit in one go is left for the
+/// watcher's next pass. Returns how many files were written.
+pub async fn write_pages_without_a_file(
+    database: &crate::db::MemoryDB,
+    path: &Path,
+) -> Result<usize, WenlanError> {
+    let pages = database.list_pages("active", 10_000, 0).await?;
+    let mut known = folders::pages_with_a_file_or_record(path)?;
+    for vault in crate::config::load_config().linked_vaults {
+        known.extend(crate::linked_vault::page_ids(
+            &vault,
+            &crate::linked_vault::state_dir(),
+        )?);
+    }
+    let missing: Vec<_> = pages
+        .into_iter()
+        .filter(|page| !known.contains(&page.id))
+        .filter(|page| page.creation_kind != "source" || page.user_edited)
+        .map(|page| page.id)
+        .collect();
+    let mut writer = KnowledgeWriter::new(path.to_path_buf(), database);
+    writer.many_first_files = true;
+    let (mut written, mut later) = (0, false);
+    for id in &missing {
+        if written == FIRST_FILES_AT_ONCE {
+            later = true;
+            break;
+        }
+        // Read again: another write may have come since the list.
+        let Some(page) = database.get_page(id).await? else {
+            continue;
+        };
+        let guard = writer.tracker.begin_write();
+        match writer.write_page_gated(&guard, database, &page).await {
+            Ok(Some(_)) => written += 1,
+            // An automatic reader may not see it: no file, and no failure.
+            Ok(None) => {}
+            Err(error) => {
+                // A full disk or a folder in use now may be fine next time.
+                later |= matches!(&error, WenlanError::Io(_))
+                    || matches!(&error, WenlanError::Conflict(why) if why == "page_projection_locked");
+                log::warn!("[knowledge] no file for page {id}: {error}");
+            }
+        }
+    }
+    if written > 0 {
+        writer.regenerate_index_after_many();
+    }
+    pages_folder_is_new(path, later);
+    Ok(written)
+}
+
 fn create_projection_root_nofollow(path: &Path) -> Result<(), WenlanError> {
     let parent = path
         .parent()
@@ -6610,6 +6701,7 @@ impl ProjectionCapabilities {
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 root.create_dir(".wenlan")?;
+                pages_folder_is_new(path, true);
             }
             Err(error) => return Err(WenlanError::Io(error)),
         }
@@ -6686,6 +6778,7 @@ impl MemberSyncProjection {
             write_provenance: false,
             protect_external_edits: true,
             member_sync: true,
+            many_first_files: false,
         };
         let guard = writer.tracker.begin_write();
         Ok(Self {

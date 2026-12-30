@@ -1581,6 +1581,17 @@ describe("PageDetail", () => {
     confirmSpy.mockRestore();
   });
 
+  it.each(["source_removed", "some sentences are not checked yet"])(
+    "UX-ASK-10: names no AI tool when an update changed nothing because of %s", async (reason) => {
+      const { redistillPage } = await import("../../lib/tauri");
+      (redistillPage as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ status: "ok", updated: false, reason });
+      const { user } = renderWithQuery(<PageDetail {...defaultProps} />);
+      await screen.findByText("libSQL Architecture");
+      await clickUpdateFromSources(user);
+      expect(await screen.findByText("The page was not changed. It may still be out of date.")).toBeTruthy();
+    },
+  );
+
   it("says a suggestion waits when an update only disagrees with the person's own sentence", async () => {
     const { redistillPage } = await import("../../lib/tauri");
     (redistillPage as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ status: "ok", updated: false, suggested: 1 });

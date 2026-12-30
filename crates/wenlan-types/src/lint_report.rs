@@ -323,6 +323,12 @@ impl LintReport {
     /// with what to do. The check's id and its evidence end each entry, for
     /// an agent or a bug report. The typed report stays the contract.
     pub fn render_text(&self) -> String {
+        self.render_text_advising(None)
+    }
+
+    /// [`Self::render_text`], with other advice for one check: `(check id,
+    /// what to do)`, for a cause only the caller can see.
+    pub fn render_text_advising(&self, instead: Option<(&str, &str)>) -> String {
         let totals = self.totals();
         let mut output = format!(
             "Lint: {} check{}, {} fine, {} to fix, {} worth knowing, {} not finished\n",
@@ -349,22 +355,24 @@ impl LintReport {
             &mut output,
             "To fix",
             self,
+            instead,
             findings(LintGateEffect::Actionable),
         );
         append_section(
             &mut output,
             "Worth knowing",
             self,
+            instead,
             findings(LintGateEffect::Advisory),
         );
         // A check that passed but still carries advice is waiting on the owner, not
         // broken, e.g. a graph channel with no model source chosen. It is not a
         // finding and does not change the exit code, but the reader still has to see
         // the one thing they can do about it.
-        append_section(&mut output, "Waiting on you", self, |check| {
+        append_section(&mut output, "Waiting on you", self, instead, |check| {
             check.outcome() == LintOutcome::Pass && check.action_code().is_some()
         });
-        append_section(&mut output, "Not finished", self, |check| {
+        append_section(&mut output, "Not finished", self, instead, |check| {
             !matches!(check.outcome(), LintOutcome::Pass | LintOutcome::Finding)
         });
         output
@@ -377,6 +385,7 @@ fn append_section(
     output: &mut String,
     label: &str,
     report: &LintReport,
+    instead: Option<(&str, &str)>,
     belongs: impl Fn(&LintCheckResult) -> bool,
 ) {
     let checks: Vec<_> = report
@@ -390,10 +399,11 @@ fn append_section(
     output.push_str(&format!("\n{label} ({}):\n", checks.len()));
     let mut groups: Vec<(String, Vec<&LintCheckResult>)> = Vec::new();
     for check in checks {
-        let action = match (check.recommendation_code(), check.action_code()) {
-            (Some(recommendation), _) => recommendation.action(),
-            (None, Some(action)) => action.action(),
-            (None, None) => "",
+        let action = match (instead, check.recommendation_code(), check.action_code()) {
+            (Some((id, action)), _, _) if id == check.check_id() => action,
+            (_, Some(recommendation), _) => recommendation.action(),
+            (_, None, Some(action)) => action.action(),
+            (_, None, None) => "",
         };
         let says = if check.outcome() == LintOutcome::Finding {
             action.to_string()
