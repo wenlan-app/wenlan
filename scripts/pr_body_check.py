@@ -48,18 +48,22 @@ def problems(body, ids, must_name=()):
 
 
 def review_problem(body, head):
-    """None when `Reviewed by: <who>, at <commit>: nothing open` names the commit about to land."""
+    """None when the last `Reviewed by: <who>, at <commit>: nothing open` is about the commit
+    about to land. It reads what the author wrote, so it stops a forgotten or an old review,
+    not a made-up one."""
     text = section(body, "Independent review") or ""
-    how = ('Independent review needs "- Reviewed by: <who, not the builder>, at '
+    how = ('Independent review needs, as its last line, "- Reviewed by: <who, not the builder>, at '
            f'{head[:9]}: nothing open" (docs/how-we-check.md).')
     lines = re.findall(r"^\W*Reviewed by\W*:\W*([^\n]*?),\s*at\W*([0-9a-f]{7,40})\b[^\n:]*:\s*([^\n]*)$", text, re.M | re.I)
-    if not lines:
+    if not lines or not re.match(r"\W*Reviewed by\b", text.splitlines()[-1], re.I):
         return how
-    here = [(who, said) for who, sha, said in lines if head.startswith(sha.lower())]
-    if not here:
-        return f"The review was of {lines[-1][1][:9]}, and {head[:9]} is about to land: have the newer commits looked at. " + how
-    if not any(re.search(r"\w", who) and re.match(r"nothing open\b", said, re.I) for who, said in here):
-        return "The review of this commit does not end in nothing open. " + how
+    who, sha, said = lines[-1]
+    if not head.startswith(sha.lower()):
+        return f"The last review was of {sha[:9]}, and {head[:9]} is about to land: have the newer commits looked at. " + how
+    if not re.search(r"\w", who) or re.fullmatch(r"\W*(me|myself|self|i|the (builder|author))\W*", who, re.I):
+        return "The review names nobody but the builder. " + how
+    if not re.fullmatch(r"\W*nothing open\W*", said, re.I):
+        return "The last review does not end in nothing open. " + how
     return None
 
 

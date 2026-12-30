@@ -6,7 +6,7 @@ Every check (nightly, daily, weekly, an outside review, the maintainer) puts wha
 it finds in one list, kept outside this public repository
 (docs/how-we-check.md, "From a finding to a closed one"). This reads that list
 and names each finding with no owner, past its time, or closed without the test
-that holds it. It cannot tell whether a line is true.
+that holds it. It cannot tell whether a line is true: the weekly review reads the closed ones.
 
   python3 scripts/findings.py findings.json             exit 1 while anything is stuck
   python3 scripts/findings.py findings.json --nightly   also: each line the last night
@@ -17,7 +17,7 @@ import json
 import re
 import subprocess
 import sys
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -26,7 +26,10 @@ STAGES = ("open", "fixed", "closed", "accepted")
 FOUND_BY = ("maintainer", "nightly", "daily", "weekly", "review", "thread")
 # Chosen, not measured: most fixes so far were merged within two days.
 DAYS = {("open", "serious"): 3, ("open", "small"): 14, ("fixed", "serious"): 7, ("fixed", "small"): 14}
-NOBODY = re.compile(r"^\W*$|^(via|unowned|nobody|none|tbd)\b", re.I)
+NOBODY = re.compile(r"^\W*$|^(via|unowned|nobody|none|tbd)\b|\bcoordinator (will|should|to)\b|\bpass(es)? it on\b", re.I)
+WAIT = 31  # days a finding may wait before someone looks again; a guess too
+PR = re.compile(r"#\d+")
+BUILD = re.compile(r"\bv?\d+\.\d+\.\d+|#\d+|\b(?=[a-f]*\d)[0-9a-f]{7,40}\b")
 
 
 def words(text):
@@ -54,23 +57,29 @@ def stuck(row, today, holds):
             return out + ["fixed needs fix (the PR) and fixed_on"]
         # Waiting is fine when it says for what, and until when someone looks again.
         until = day(row, "wait_until")
-        if until and words(row.get("waits_for")) >= 2:
-            if today > until:
+        if until and words(row.get("waits_for")):
+            if until > today + timedelta(days=WAIT):
+                out.append(f"waits until {until}: look again within {WAIT} days")
+            elif today > until:
                 out.append(f"waited for {row['waits_for']} until {until}; look again")
-        elif today > since + timedelta(days=DAYS[stage, weight]):
+        elif today >= since + timedelta(days=DAYS[stage, weight]):
             late = (today - since).days
             out.append(f"open for {late} days with no fix" if stage == "open" else f"fixed {late} days ago and never closed")
     elif stage == "closed":
         held = row.get("held_by") or ""
+        if not PR.search(row.get("fix") or "") and words(row.get("fix")) < 5:
+            out.append("closed without a fix (the PR, or what was changed outside the repository)")
         if held.lower().startswith("none:"):
-            if words(held) < 5:
+            if weight == "serious":
+                out.append("serious, closed with no test or check that would catch it coming back")
+            elif words(held) < 5:
                 out.append("closed with no test, and not why")
         elif not held:
             out.append("closed, but no test or check is named that would catch it coming back")
         elif not holds(held):
             out.append(f"closed, but nothing called {held} exists")
-        if weight == "serious" and words(row.get("tried")) < 5:
-            out.append("serious, closed without a real try (tried: where, which build, what came back)")
+        if weight == "serious" and not (words(row.get("tried")) >= 5 and BUILD.search(row["tried"])):
+            out.append("serious, closed without a real try (tried: where, which version or commit, what came back)")
     else:
         again = day(row, "look_again")
         if words(row.get("why")) < 5 or not again:
@@ -82,7 +91,7 @@ def stuck(row, today, holds):
 
 def in_repo(name):
     """A test name, a test title or a nightly check id, anywhere in the tracked sources."""
-    found = subprocess.run(["git", "-C", str(ROOT), "grep", "-qF", "-e", name, "--", "*.rs", "*.ts", "*.tsx", "*.cjs", "*.mjs", "*.py", "*.sh", "*.yml"])
+    found = subprocess.run(["git", "-C", str(ROOT), "grep", "-qF", "-e", name, "--", "*.rs", "*.ts", "*.tsx", "*.js", "*.cjs", "*.mjs", "*.py", "*.sh", "*.yml"])
     if found.returncode > 1:
         raise RuntimeError("git grep failed")
     return found.returncode == 0
@@ -95,12 +104,18 @@ def last_night():
     for commit in api(f"repos/{REPO}/commits?sha=main&per_page=100"):
         for s in api(f"repos/{REPO}/commits/{commit['sha']}/statuses?per_page=100"):
             if s["context"] == "product-check/found":
-                return broken(s["description"] or "")
+                return broken(s["description"] or "", s["created_at"])
     raise RuntimeError("no nightly result on main's last 100 commits")
 
 
-def broken(description):
-    m = re.search(r"\bbroken:\s*([a-z][a-z, -]*)", description)
+def broken(description, at=None, now=None):
+    now = now or datetime.now(timezone.utc)
+    if at and now - datetime.fromisoformat(at.replace("Z", "+00:00")) > timedelta(hours=36):
+        raise RuntimeError(f"the last nightly result is from {at}")
+    # A status holds 140 characters, so a longer list was cut off.
+    if len(description) >= 140:
+        raise RuntimeError("the nightly result was cut off: read the Nightly product check page")
+    m = re.search(r"\bbroken:\s*([a-z][\w, -]*)", description)
     return [x.strip() for x in m[1].split(",") if x.strip()] if m else []
 
 

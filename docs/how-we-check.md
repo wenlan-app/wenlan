@@ -6,7 +6,7 @@ Everything below exists to find a broken promise before a person does.
 | When | What runs | What it proves | Where the result is |
 |---|---|---|---|
 | Before the work | Name the story and what done looks like, as one to four lines of what the person will be able to do, in their own words where there are any ("Intent served" in the PR). A big feature gets a one-page [requirement](product/README.md) whose examples are written first | We agree on the target | The PR, `docs/product/` |
-| Every PR | Tests, and an AI reviewer that did not write the change ([layers](test-layers.md)). The merge queue turns away a PR whose "Independent review" does not say `Reviewed by: <who>, at <commit>: nothing open` for the commit that is landing | The change does what it says | The PR |
+| Every PR | Tests, and an AI reviewer that did not write the change ([layers](test-layers.md)). The merge queue turns away a PR whose "Independent review" does not say `Reviewed by: <who>, at <commit>: nothing open` for the commit that is landing. PRs before 2330, the Release PR and Dependabot are left out. It stops a forgotten or an old review, not a made-up one | The change does what it says | The PR |
 | Every PR | A step it leaves to a person has a reason only a person can fill ([person and agent](DESIGN.md#person-and-agent)): CI finds new questions, fields and buttons, the reviewer judges the reasons | Wenlan does the work, and asks only what is the person's | The PR |
 | Every PR | A change to a screen, the CLI, an AI tool or a skill names its rule in the [spec](ux/spec.md) and the check that proves it, or changes the rule in the same PR (`scripts/person_agent_check.py`); the reviewer judges whether they fit, and asks the same of a change in the daemon, the core or the native app, which CI can't tell | What the maintainer settled is in the spec before it is built | The PR |
 | After the merge, before its thread closes | The change is tried in the real AI tools and screens, and someone who did not build it compares the result with the spec rule and the goal ([below](#after-the-merge)) | It works where a person meets it | The PR, "Real use" |
@@ -61,10 +61,12 @@ project's own files, because it holds what the maintainer found.
 - A finding has an owner, the thread that will fix it. "The coordinator will pass
   it on" is not an owner.
 - It closes when the fix is merged and a test or a nightly line that would catch it
-  is named. A serious one also needs a real try on a build that has the fix. It does
-  not wait for the same thing to happen again on the maintainer's computer.
+  is named. A small one may say why there is none. A serious one may not, and also
+  needs a real try, with the version or commit it was tried on. It does not wait for
+  the same thing to happen again on the maintainer's computer.
 - Too old means a serious one open for 3 days or a small one for 14, and a fixed one
-  not closed after 7 or 14. These are guesses, to be looked at again on 2027-01-31.
+  not closed after 7 or 14. One that waits for something is looked at again within
+  31 days. These are guesses, to be looked at again on 2027-01-31.
 - One nobody will fix is `accepted`, with why and the day to look again.
 - A nightly line that stays broken is told every morning until a finding names it,
   not only on the night it broke.
@@ -139,9 +141,14 @@ the release could have changed:
    check that caught nothing is tried on a release that had its problem. If it
    still fails there, it stays. If not, it is fixed or removed.
 2. Plant one mistake, in a different check each week, the reviews and this list
-   included, and see whether anyone notices. Put it in a scratch copy or a draft
-   that cannot merge, never on main or in the maintainer's library.
+   included, and see whether anyone notices. Give the real check a bad input: a
+   made-up description, a scratch copy of the list, a release that had the fault.
+   Never put it on main or in the maintainer's library.
 3. Take last week's fixes to how we work. Each is a finding with a number that
-   should have moved. If it did not move, the fix did not work: reopen it.
-4. Read the misses whose line in `scripts/product_check_catches.json` gives a
-   reason and no check. Pick the reason used most and make a check for it.
+   should have moved. If it did not move, the fix did not work: reopen it. If
+   nothing happened that could have moved it, it is not proven, so it stays open.
+4. Read the misses whose line in `scripts/product_check_catches.json` gives a reason
+   and no check. Group them by cause, look for a test that already covers it, and
+   make a check for the largest group that has none.
+5. Look whether the morning review ran each day and did every step, and closed only
+   what its lines prove. The morning review looks whether this one ran.

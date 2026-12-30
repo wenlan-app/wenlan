@@ -3,7 +3,7 @@
 import sys
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -26,13 +26,14 @@ class Findings(unittest.TestCase):
         self.assertEqual(said(), "")
 
     def test_one_nobody_owns_is_named(self):
-        for owner in ("", None, "via coordinator 14 Dec", "unowned"):
+        for owner in ("", None, "via coordinator 14 Dec", "unowned", "The coordinator will pass it on"):
             self.assertIn("no thread owns it", said(owner=owner), owner)
 
     def test_an_old_one_is_never_quiet(self):
         self.assertIn("open for 15 days", said(found="2026-12-15"))
         self.assertIn("open for 16 days", said(found="2026-12-14", weight="small"))
         self.assertEqual(said(found="2026-12-20", weight="small"), "")
+        self.assertIn("open for 3 days", said(found="2026-12-27"))
 
     def test_a_merged_fix_has_to_be_closed(self):
         self.assertIn("fixed needs", said(stage="fixed", fix="#1"))
@@ -42,16 +43,24 @@ class Findings(unittest.TestCase):
     def test_waiting_ends(self):
         self.assertEqual(said(found="2026-12-01", waits_for="the next release", wait_until="2027-01-05"), "")
         self.assertIn("look again", said(found="2026-12-01", waits_for="the next release", wait_until="2026-12-29"))
+        self.assertEqual(said(found="2026-12-01", waits_for="CI", wait_until="2026-12-31"), "")
+        self.assertIn("look again within", said(waits_for="the next release", wait_until="2030-01-01"))
         self.assertIn("open for", said(found="2026-12-01", wait_until="2027-01-05"))
 
-    def test_closed_names_a_test_that_exists_and_a_try(self):
+    def test_closed_names_a_fix_a_test_that_exists_and_a_try(self):
         tried = "published 0.24.8 on Linux, the sentence stayed"
-        self.assertEqual(said(stage="closed", held_by="a_real_test", tried=tried), "")
-        self.assertIn("no test or check is named", said(stage="closed", tried=tried))
-        self.assertIn("nothing called gone exists", said(stage="closed", held_by="gone", tried=tried))
-        self.assertIn("without a real try", said(stage="closed", held_by="a_real_test"))
-        self.assertEqual(said(stage="closed", held_by="a_real_test", weight="small"), "")
-        self.assertIn("not why", said(stage="closed", held_by="none: hard", weight="small"))
+        done = dict(stage="closed", fix="#7", held_by="a_real_test", tried=tried)
+        self.assertEqual(said(**done), "")
+        for change, says in [
+            ({"fix": ""}, "without a fix"), ({"held_by": ""}, "no test or check is named"),
+            ({"held_by": "gone"}, "nothing called gone exists"), ({"tried": ""}, "without a real try"),
+            ({"tried": "Nobody has tried this yet at all"}, "without a real try"),
+            ({"held_by": "none: no check has been written"}, "serious, closed with no test"),
+            ({"held_by": "none: hard", "weight": "small"}, "not why"),
+        ]:
+            with self.subTest(change=change):
+                self.assertIn(says, said(**{**done, **change}))
+        self.assertEqual(said(**{**done, "weight": "small", "tried": "", "held_by": "none: only wording changed on that page"}), "")
 
     def test_accepted_comes_back(self):
         why = "two equal sentences on one page are rare"
@@ -63,7 +72,13 @@ class Findings(unittest.TestCase):
         red = findings.broken("broken: asks-rarely, layer-who")
         self.assertEqual(red, ["asks-rarely", "layer-who"])
         self.assertEqual(findings.broken("nothing broken"), [])
-        rows = [row(lines=["asks-rarely"]), row(id="D2", lines=["layer-who"], stage="closed", held_by="none: it was only seen that one night", weight="small")]
+        self.assertEqual(findings.broken("worse: keys; broken: web_back_once, web_counts_once"), ["web_back_once", "web_counts_once"])
+        now = datetime(2026, 12, 30, 12, tzinfo=timezone.utc)
+        self.assertEqual(findings.broken("broken: keys", "2026-12-30T10:40:00Z", now), ["keys"])
+        for text, at in [("broken: keys", "2026-12-27T10:40:00Z"), (("broken: " + "keys, " * 40)[:140], "2026-12-30T10:40:00Z")]:
+            with self.assertRaises(RuntimeError):
+                findings.broken(text, at, now)
+        rows = [row(lines=["asks-rarely"]), row(id="D2", lines=["layer-who"], stage="closed", held_by="none: it was only seen that one night", weight="small", fix="#7")]
         lines, count = findings.report(rows, TODAY, lambda n: True, red)
         self.assertEqual(count, 1)
         self.assertIn("Nightly line layer-who is broken", " ".join(lines))
