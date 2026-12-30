@@ -27,9 +27,9 @@ thread.
 ## Who does what
 
 - Fable owns designs; Astra 6.3 (Codex, on the Mac) reviews them and big changes; Codex builds.
-- Every Codex run, reviews and tests included, starts with `--disable apps`: its sandbox,
-  even read-only, does not stop the apps connected to the maintainer's ChatGPT account,
-  such as Gmail.
+- Every Codex run, reviews and tests included, turns connected apps off (`--disable apps`,
+  or `apps = false` under `[features]` in its config). Its sandbox, even read-only, does
+  not stop the apps connected to the maintainer's ChatGPT account, such as Gmail.
 - The lead owns a worker's result (Codex often over-tests and over-engineers): it gives
   a narrow brief and cuts tests, unused abstractions and scope beyond what the brief,
   the spec and the root `AGENTS.md` require. Real review findings are fixed, or stated with the PR
