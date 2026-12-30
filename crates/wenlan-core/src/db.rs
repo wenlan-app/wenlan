@@ -49647,6 +49647,7 @@ impl MemoryDB {
         let sql = "SELECT source_id, chunk_index, content, space, last_modified, content_hash \
                    FROM memories \
                    WHERE source_agent = 'folder' \
+                     AND COALESCE(supersede_mode, '') <> 'evicted' \
                      AND (last_modified > ?1 OR (last_modified = ?1 AND \
                           (source_id > ?2 OR (source_id = ?2 AND chunk_index > ?3)))) \
                    ORDER BY last_modified ASC, source_id ASC, chunk_index ASC \
@@ -49833,7 +49834,7 @@ impl MemoryDB {
         // already-accepted revision. reconcile_pair_exists keys on doc_hash,
         // so the unchanged doc can never re-propose (no treadmill).
         let side_predicate = if toward_docs {
-            "c.source_agent = 'folder'"
+            "c.source_agent = 'folder' AND COALESCE(c.supersede_mode, '') <> 'evicted'"
         } else {
             "c.source = 'memory' AND c.chunk_index = 0 AND c.confirmed = 1 \
              AND c.pending_revision = 0 AND COALESCE(c.supersede_mode, '') <> 'evicted' \

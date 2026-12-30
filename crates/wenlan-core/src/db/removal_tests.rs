@@ -410,3 +410,15 @@ async fn ux_who_7_no_background_step_takes_up_a_forgotten_memory() {
         .unwrap();
     assert_eq!(taken_up(&db).await, [true; 5]);
 }
+
+#[tokio::test]
+async fn ux_who_7_a_forgotten_file_is_not_compared_with_what_is_saved() {
+    let (db, _tmp) = test_db().await;
+    let mut file = memory_doc();
+    file.source_agent = Some("folder".into());
+    db.upsert_documents(vec![file]).await.unwrap();
+    let seen = || db.reconcile_doc_frontier(0, "", -1, 9);
+    assert_eq!(seen().await.unwrap().len(), 1);
+    db.forget_memory(SOURCE_ID, "person", "test").await.unwrap();
+    assert!(seen().await.unwrap().is_empty());
+}
