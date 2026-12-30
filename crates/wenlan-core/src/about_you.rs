@@ -769,7 +769,8 @@ fn replace_line(text: &str, old: &str, new: Option<&str>) -> Option<String> {
 
 /// `undone` with the heading `step` made put back above the lines written
 /// under it since. It only ever adds that heading and blank lines around it:
-/// unless the page matches line for line, nothing is changed.
+/// unless the section still reads as Wenlan writes it and the page matches
+/// line for line, nothing is changed.
 fn with_heading(text: &str, step: &Step, undone: String) -> String {
     let made = |line: &&str| {
         let name = line.trim_start_matches('#').trim();
@@ -790,7 +791,10 @@ fn with_heading(text: &str, step: &Step, undone: String) -> String {
     let (section, below) = rest[1..].split_at(under.count());
     let since = left.strip_prefix(above).and_then(|l| l.strip_suffix(below));
     let written_since = |line: &&str| section.contains(line) && !before.contains(line);
-    let Some(since) = since.filter(|since| !since.is_empty() && since.iter().all(written_since))
+    let plain = text.contains(&format!("{heading}\n\n- "))
+        && section.iter().all(|line| line.starts_with("- "));
+    let Some(since) =
+        since.filter(|since| plain && !since.is_empty() && since.iter().all(written_since))
     else {
         return undone;
     };

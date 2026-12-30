@@ -359,6 +359,19 @@ fn ux_you_2_undo_leaves_the_persons_own_lines_and_headings() {
             "## You\n\n- Likes tea\n- Runs\n\n\n## Notes\n- Reads",
             "## You\n\n- Runs\n\n\n## Notes\n- Reads",
         ),
+        // Laid out by hand, the page is left as the merge has it.
+        (
+            "",
+            &["Likes tea"],
+            "## You\n- Reads\n\n- Likes tea",
+            "- Reads",
+        ),
+        (
+            "",
+            &["Likes tea"],
+            "## You\n\n- Likes tea\n  ## Notes\n- Reads",
+            "  ## Notes\n- Reads",
+        ),
     ];
     for (before, added, since, left) in cases {
         let dir = tempfile::tempdir().unwrap();
