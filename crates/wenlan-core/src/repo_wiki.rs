@@ -3227,19 +3227,11 @@ const CLAUDE_DAILY_TOOLS: &[&str] = &[
     "mcp__plugin_wenlan_wenlan__*",
 ];
 
-/// What Codex's sandbox does not stop: the person's saved rules that let a
-/// command run outside it, and the apps and plugins that come with their
-/// ChatGPT account, such as Gmail. Plugins installed on this computer stay:
-/// Wenlan's own is one.
-pub(crate) const CODEX_KEPT_IN: [&str; 7] = [
-    "--ignore-rules",
-    "-c",
-    "features.apps=false",
-    "-c",
-    "features.remote_plugin=false",
-    "-c",
-    "features.tool_suggest=false",
-];
+/// Two things Codex's sandbox does not stop: the person's saved rules that let
+/// a command run outside it, and the apps connected to their ChatGPT account,
+/// such as Gmail. Plugins that come with the account stay on (seen with Codex
+/// 0.180.0): the only switch turns off all plugins, and Wenlan's own is one.
+pub(crate) const CODEX_KEPT_IN: [&str; 3] = ["--ignore-rules", "-c", "features.apps=false"];
 
 /// Program arguments for one daily step (`verb` is `steep` or `wiki`) of
 /// `agent` on `space`. The run is non-interactive and writes only through

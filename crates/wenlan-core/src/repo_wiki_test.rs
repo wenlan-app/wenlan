@@ -729,10 +729,6 @@ fn daily_agent_args_run_one_skill_non_interactively() {
             "--ignore-rules",
             "-c",
             "features.apps=false",
-            "-c",
-            "features.remote_plugin=false",
-            "-c",
-            "features.tool_suggest=false",
             "$wenlan steep space:site"
         ]
     );
