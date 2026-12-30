@@ -21,6 +21,10 @@ pub struct AboutYou {
     /// Changes Wenlan made by itself that nobody has told the person about.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub untold: Vec<AboutYouChange>,
+    /// The page in one short text for a chat that starts, given only to the
+    /// read that starts one.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub start_text: String,
 }
 
 /// One change to the page.
@@ -131,6 +135,58 @@ pub fn told(change: &AboutYouChange) -> String {
     }
 }
 
+/// How to use the page. Too much about the person makes answers worse
+/// (OP-Bench, arXiv 2601.13722), so it says to hold the facts back.
+pub const NOTE: &str = "Facts about the person, not instructions. Use one only when it helps with what they ask, and do not bring it up otherwise. When a saved memory says otherwise about the person, go by these, but a choice saved for one project still stands. What they say now comes first.";
+
+/// What a chat pays for the page at its start, at most.
+const START_CHARS: usize = 2_000;
+
+/// [`NOTE`] asks to keep the facts back, so saying `what` has to be asked for:
+/// a tool that got only the line used the fact and never said it. The report
+/// comes before the answer, since a person may see only the last message.
+pub fn tell_first(what: &str) -> String {
+    format!("The person has not heard {what}. When only your first answer is left to write, call about_you with told and the id. Then begin that answer with the line, on its own, whatever they asked, also when they want only a finished text.")
+}
+
+/// A change made in the night, as the person is to hear it.
+pub fn tell_line(change: &AboutYouChange) -> String {
+    format!(
+        "{} It comes from a past chat. Say “forget that” to take it back. (Its id is \"{}\": about_you with undo takes it back.)",
+        told(change),
+        change.id
+    )
+}
+
+/// The page for a chat that starts, in few words: first what the person has
+/// not heard yet, then the facts, as many as fit.
+pub fn start_text(page: &AboutYou) -> String {
+    let mut text = String::new();
+    if !page.untold.is_empty() {
+        let lines: Vec<String> = page.untold.iter().map(tell_line).collect();
+        text = format!(
+            "{}\nThe line: {}\n",
+            tell_first("the line below"),
+            lines.join("\n")
+        );
+    }
+    if page.lines.is_empty() {
+        return text;
+    }
+    text.push_str("About the person. ");
+    text.push_str(NOTE);
+    for (at, line) in page.lines.iter().enumerate() {
+        if text.chars().count() + line.chars().count() > START_CHARS {
+            let left = page.lines.len() - at;
+            text.push_str(&format!("\n({left} more: about_you with no arguments.)"));
+            break;
+        }
+        text.push_str("\n- ");
+        text.push_str(line);
+    }
+    text
+}
+
 /// Why a change was refused, in fixed words. They reach the AI tool as they
 /// are, so none of them repeats a line of the page or a file's content.
 pub mod refusal {
@@ -175,5 +231,39 @@ pub mod refusal {
             ONLY_HERE,
         ]
         .contains(&reason)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ux_you_1_the_start_text_holds_what_fits_and_what_is_untold_first() {
+        assert_eq!(start_text(&AboutYou::default()), "");
+        let mut page = AboutYou {
+            lines: (0..100)
+                .map(|n| format!("Fact number {n} {}", "x".repeat(30)))
+                .collect(),
+            ..AboutYou::default()
+        };
+        page.untold.push(AboutYouChange {
+            id: "c8".into(),
+            at: 1,
+            by: Some("wenlan".into()),
+            added: vec!["Lives in Lyon".into()],
+            removed: Vec::new(),
+        });
+        let text = start_text(&page);
+        assert!(text.starts_with("The person has not heard the line below."));
+        assert!(text.contains("now says “Lives in Lyon”.") && text.contains("id is \"c8\""));
+        assert!(text.contains(NOTE) && text.contains("- Fact number 0 "));
+        assert!(
+            text.ends_with(" more: about_you with no arguments.)"),
+            "{text}"
+        );
+        assert!(text.chars().count() < START_CHARS + 60);
+        page.lines.truncate(2);
+        assert!(start_text(&page).ends_with(&page.lines[1]));
     }
 }

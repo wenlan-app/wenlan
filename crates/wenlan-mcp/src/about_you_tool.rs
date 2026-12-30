@@ -3,13 +3,12 @@
 //! (UX-YOU-1). It belongs to no Space, so only their own AI tools reach it,
 //! like their personal rules.
 
-use super::start_read::ABOUT_NOTE;
 use super::{message_card, query_success, ToolProfile, TransportMode, WenlanMcpServer};
 use crate::client::WenlanError;
 use rmcp::{model::CallToolResult, ErrorData as McpError};
 use serde::Deserialize;
 use wenlan_types::about_you::{
-    AboutYou, AboutYouChangeRequest, AboutYouChanged, AboutYouFact, AboutYouUndoRequest,
+    AboutYou, AboutYouChangeRequest, AboutYouChanged, AboutYouFact, AboutYouUndoRequest, NOTE,
 };
 
 #[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
@@ -63,7 +62,7 @@ struct PageRead {
 impl From<AboutYou> for PageRead {
     fn from(page: AboutYou) -> Self {
         Self {
-            note: (!page.lines.is_empty()).then_some(ABOUT_NOTE),
+            note: (!page.lines.is_empty()).then_some(NOTE),
             page,
         }
     }

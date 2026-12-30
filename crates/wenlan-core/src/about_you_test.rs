@@ -217,9 +217,18 @@ fn ux_you_3_a_change_no_chat_passed_on_is_asked_for_in_three_chats() {
     let mut store = open_at(dir.path(), 1);
     store.change(&[fact("New to code")], &[], WENLAN).unwrap();
     drop(store);
-    for asked in [1, 1, 1, 0, 0] {
-        let mut store = open_at(dir.path(), 2);
-        assert_eq!(store.ask_to_tell().unwrap().untold.len(), asked);
+    // Two reads as one chat starts count once.
+    for (at, asked) in [
+        (100, 1),
+        (200, 1),
+        (900, 1),
+        (1800, 1),
+        (2700, 0),
+        (3600, 0),
+    ] {
+        let page = open_at(dir.path(), at).ask_to_tell().unwrap();
+        assert_eq!(page.untold.len(), asked, "{at}");
+        assert_eq!(page.start_text.contains("has not heard"), asked == 1);
     }
 }
 

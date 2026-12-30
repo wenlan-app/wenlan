@@ -275,7 +275,10 @@ async fn ux_you_3_what_a_night_added_is_told_in_the_first_answer() {
         "added": ["Lives in Lyon"]}]);
     about_you(&mock, &["Lives in Lyon"], added).await;
     let got = read(&mock).await;
-    assert_eq!(got.next, format!("{TELL_FIRST}{NEXT}"));
+    assert_eq!(
+        got.next,
+        format!("{} {NEXT}", tell_first("what tell_the_person says"))
+    );
     let line = &got.about_the_person.unwrap().tell_the_person[0];
     assert!(
         line.starts_with("Your About you page now says “Lives in Lyon”."),

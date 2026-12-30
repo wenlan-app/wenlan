@@ -3,7 +3,7 @@
 # this conversation to read the AI tools' new notes when no background AI does
 # (`wenlan sources ai-memory stop` turns that off). It says to look in Wenlan before
 # answering about earlier decisions (UX-WHO-14), and to save what the person
-# settles (UX-WHO-13). Silent when Wenlan is down. Output is capped near 2k tokens (8k
+# settles (UX-WHO-13), and gives the "About you" page. Silent when Wenlan is down. Output is capped near 2k tokens (8k
 # characters) so starting work never floods the context.
 set -u
 export WENLAN_NO_AUTOSTART=1
@@ -116,6 +116,12 @@ if not os.environ.get("WENLAN_SPACE"):
             unchecked = int(waiting.get("decisions") or 0) + int(waiting.get("pages") or 0)
     except Exception:
         pass
+# Who the person is (UX-YOU-1): on a small task no tool is called, so it comes here.
+about = ""
+try:
+    about = str(ask("/api/about-you?start=true", 0.5).get("start_text") or "")
+except Exception:
+    pass
 brief = body.get("brief") or {}
 def newest(group):
     # Last change first (added time for an older daemon), so the cut below drops old lines.
@@ -159,6 +165,8 @@ if work:
         + ", and ".join(tell for _, _, tell in work)
         + ". Skip it if the user asks you not to.\n" + out
     ).rstrip()
+if about:
+    out = ("[wenlan] " + about + "\n" + out).rstrip()
 if up:
     out = (
         "[wenlan] When the user settles or changes a decision, a plan or a fact that will still matter in a later chat, even in "

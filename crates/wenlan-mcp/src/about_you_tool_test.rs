@@ -208,7 +208,7 @@ async fn ux_you_1_the_page_read_alone_says_it_comes_before_a_memory() {
             .unwrap();
         let read = result.structured_content.unwrap();
         assert_eq!(read["lines"], lines);
-        assert_eq!(read["note"].as_str(), noted.then_some(ABOUT_NOTE));
+        assert_eq!(read["note"].as_str(), noted.then_some(NOTE));
     }
 }
 

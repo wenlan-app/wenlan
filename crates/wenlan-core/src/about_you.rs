@@ -37,6 +37,9 @@ const TYPING_SECS: i64 = 600;
 /// An AI tool can leave a change unsaid, or say it and not report that, so
 /// this many chats are asked to pass it on.
 const TELLING_CHATS: u8 = 3;
+/// A chat can read the page more than once as it starts, so reads this close
+/// together count as one chat.
+const ONE_START_SECS: i64 = 600;
 
 /// One writer at a time in the daemon, which owns the file.
 static WRITER: Mutex<()> = Mutex::new(());
@@ -51,9 +54,9 @@ struct Record {
     /// Changes made in the night that no AI tool has passed on yet.
     #[serde(default)]
     untold: BTreeSet<String>,
-    /// How many chats were asked to pass each of `untold` on.
+    /// How many chats were asked to pass each of `untold` on, and when last.
     #[serde(default)]
-    asked: BTreeMap<String, u8>,
+    asked: BTreeMap<String, (u8, i64)>,
     /// Lines taken off by changes no longer in `history`, by [`key`].
     #[serde(default)]
     off: BTreeMap<String, String>,
@@ -216,6 +219,7 @@ impl Store {
                 .map(Step::change)
                 .collect(),
             text: self.text.clone(),
+            start_text: String::new(),
         }
     }
 
@@ -460,15 +464,23 @@ impl Store {
 
     /// A chat starts and is asked to pass on what is in `untold`.
     pub fn ask_to_tell(&mut self) -> Result<AboutYou, WenlanError> {
-        let page = self.page();
+        let mut page = self.page();
+        // The third chat's reads are over before the change is dropped.
         for change in &page.untold {
-            let asked = self.record.asked.entry(change.id.clone()).or_default();
-            *asked += 1;
-            if *asked >= TELLING_CHATS {
+            let (asked, at) = self.record.asked.entry(change.id.clone()).or_default();
+            if *asked == 0 || self.now - *at >= ONE_START_SECS {
+                *asked += 1;
+                *at = self.now;
+            }
+            if *asked > TELLING_CHATS {
                 self.record.untold.remove(&change.id);
             }
         }
-        if !page.untold.is_empty() {
+        let asked = page.untold.len();
+        page.untold
+            .retain(|change| self.record.untold.contains(&change.id));
+        page.start_text = wenlan_types::about_you::start_text(&page);
+        if asked > 0 {
             self.drop_told()?;
         }
         Ok(page)

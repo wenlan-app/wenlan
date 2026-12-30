@@ -7473,7 +7473,13 @@ written by AI.
   choice saved for one project still stands. The page is one Markdown file,
   `USER.md`, in Wenlan's folder; an edit made to it in any editor stands. It has
   two sections: who the person is, and what is on right now.
-  Tests `ux_you_1_facts_are_kept_in_user_md_with_plans_below`,
+  Claude Code and Codex on the person's own computer also get it with the text
+  Wenlan's start hook prints, since on a small task they make no read: what the
+  person has not heard yet, then as many facts as fit in 2,000 characters. The
+  hook runs again when a chat is resumed, cleared or shortened. Web apps,
+  directory connections and teammates have no such text.
+  Tests `ux_you_1_the_start_text_holds_what_fits_and_what_is_untold_first`,
+  `plugin/hooks/test-brief-context.sh`, `ux_you_1_facts_are_kept_in_user_md_with_plans_below`,
   `ux_you_1_the_page_comes_before_a_saved_memory`,
   `ux_you_1_the_page_read_alone_says_it_comes_before_a_memory` and
   `ux_you_1_the_start_read_says_who_the_person_is_as_facts`.
@@ -7493,7 +7499,8 @@ written by AI.
   out unless the person asks an AI tool to add them; what the night's answer
   marks private, or does not say the kind of, is dropped. The next AI tool tells the
   person once, with undo, in its first answer, whatever they asked, and says so
-  to Wenlan. Until one does, up to three chats are asked to.
+  to Wenlan. Until one does, up to three chats are asked to; reads
+  within ten minutes count as one chat.
   After the third none is asked again: the change stays on the page, where it
   stands under the text with Undo as long as it is the last one (UX-YOU-4).
   Tests `ux_you_3_what_a_night_added_is_told_in_the_first_answer`,
