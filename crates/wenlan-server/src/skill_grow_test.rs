@@ -7373,7 +7373,13 @@ async fn a_rule_from_a_following_page_changes_the_night_after_that_page_catches_
     let unchanged = read(&scratch).await;
     assert_eq!(unchanged.lines[0].source_quote, FOLLOW_RULE_V1);
 
-    // The AI tool brings the following page in line through steep.
+    // The AI tool brings the following page in line through steep, once more
+    // than the simple cases is open (UX-ASK-10: until then the page waits).
+    scratch
+        .db
+        .set_app_metadata(wenlan_core::page_waits::MORE_PAGES_KEY, "on")
+        .await
+        .unwrap();
     let claim = wenlan_core::steep::claim(
         &scratch.db,
         &follower,

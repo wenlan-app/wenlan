@@ -1767,6 +1767,19 @@ pub struct SteepAnswer {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SteepLeftOutParam {
+    #[schemars(description = "The sentence, as the page has it.")]
+    pub sentence: String,
+    #[schemars(description = "no_longer_true | said_elsewhere | repeated | source_gone.")]
+    pub why: String,
+    #[schemars(
+        description = "Copied: the source's words that say otherwise, or the page's sentence that says it."
+    )]
+    #[serde(default)]
+    pub quote: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct SteepParams {
     #[schemars(
         description = "check (token, content) | new | claim_new (item_ids, title) | organize_tasks (token) | organize (token, answers) | links (token) | write (token, title, content) | attach (token) | list | claim (page_id) | commit (token, content) | still_accurate (token) | judge (token, answers) | release (token)."
@@ -1796,6 +1809,11 @@ pub struct SteepParams {
     )]
     #[serde(default)]
     pub answers: Option<Vec<SteepAnswer>>,
+    #[schemars(
+        description = "commit: each sentence of the page the new body no longer has, or has replaced, and why."
+    )]
+    #[serde(default)]
+    pub left_out: Option<Vec<SteepLeftOutParam>>,
     #[schemars(
         description = "list: how many pages (default 20). new: how many items (default 110)."
     )]
@@ -1932,7 +1950,7 @@ pub struct PageFilesParams {
     #[schemars(description = "Opaque page id.")]
     pub page_id: String,
     pub action: PageFilesAction,
-    #[schemars(description = "The path exactly as the card writes it. Leave out for list.")]
+    #[schemars(description = "The path exactly as the page writes it. Leave out for list.")]
     #[serde(default)]
     pub path: Option<String>,
 }
@@ -3079,14 +3097,26 @@ fn format_capture_success(resp: &StoreMemoryResponse) -> String {
             msg.push_str(&format!("\n  - {} ({day}): {text}", earlier.source_id));
         }
         msg.push_str(
-            "\nIf the new decision takes the place of one of these, call capture again with \
-             exactly the same arguments plus supersedes set to that id: the copy just saved then replaces it and \
-             nothing is stored twice. If it replaces none, do nothing.",
+            "\nIf the user just changed one of these, or this only repeats it, call capture again now with exactly the \
+             same arguments plus supersedes set to that id: the copy just saved then replaces it and \
+             nothing is stored twice. Settling on a change counts even while the work for it is \
+             still under way, so don't ask the user whether to replace it. If both stay true, or the \
+             user is only considering it, do nothing.",
         );
     }
-    if !resp.warnings.is_empty() {
+    // The like memory shown above already says what to do about it.
+    let shown_above = resp.near_duplicate.as_ref().is_some_and(|near| {
+        let mut earlier = resp.earlier_decisions.iter();
+        earlier.any(|earlier| earlier.source_id == near.source_id)
+    });
+    let warnings: Vec<_> = resp
+        .warnings
+        .iter()
+        .filter(|warning| !(shown_above && warning.starts_with("near_duplicate:")))
+        .collect();
+    if !warnings.is_empty() {
         msg.push_str("\nWarnings:");
-        for warning in &resp.warnings {
+        for warning in warnings {
             msg.push_str(&format!("\n  - {}", warning));
         }
     }
@@ -3211,7 +3241,7 @@ fn page_write_basis_refused_result(page_id: &str) -> CallToolResult {
     ))])
 }
 
-/// What is wrong with a material card's original, for a person and an AI alike.
+/// What is wrong with an original, for a person and an AI alike.
 fn page_file_problem(file: &wenlan_types::page_files::PageFile) -> String {
     use wenlan_types::page_files::PageFileState;
     let state = match file.state {
@@ -3427,15 +3457,22 @@ fn steep_new_text(new_total: u32, transport: &TransportMode) -> Option<String> {
 
 /// For `read_page`: what to do about this page when it is waiting for steep.
 fn steep_page_hint(stale_reason: Option<&str>, transport: &TransportMode) -> Option<String> {
-    let why = match stale_reason? {
-        "source_updated" => "a source it was written from changed",
-        "source_removed" => "a source it was written from was removed",
-        _ => return None,
-    };
+    let why =
+        match stale_reason? {
+            "source_updated" => "a source it was written from changed",
+            "source_removed" => return Some(
+                "This page may be out of date: a source it was written from was removed. Wenlan \
+                 leaves its text as it is. Say so if it matters to the user; change it only when \
+                 they ask."
+                    .into(),
+            ),
+            _ => return None,
+        };
     Some(match transport {
         TransportMode::Stdio => format!(
             "This page is waiting for steep: {why}. To update it now, call `steep` with \
-             action claim and this page_id, then commit the rewrite. Do not use write_page for it."
+             action claim and this page_id, then commit the rewrite. If it says that Wenlan \
+             leaves the page as it is, stop there. Do not use write_page for it."
         ),
         TransportMode::Http => format!(
             "This page is waiting for steep: {why}. A local AI tool or automatic steep \
@@ -3740,7 +3777,20 @@ fn refusal_next_step(status: u16, reason: Option<&str>) -> Option<&'static str> 
     }
 }
 
+/// What a request was, in words a person can read: the terminal shows these
+/// replies too, and a tool's name means nothing there.
+fn in_words(verb: &str) -> String {
+    match verb {
+        "write_page" => "page change".into(),
+        "read_page" => "reading of the page".into(),
+        "delete_page" => "page removal".into(),
+        _ if verb.starts_with('/') => "request".into(),
+        _ => verb.replace('_', " "),
+    }
+}
+
 fn tool_error(e: WenlanError, verb: &str) -> CallToolResult {
+    let verb = &*in_words(verb);
     let refused = match &e {
         WenlanError::Api { status, .. } => (400..500).contains(status) && *status != 408,
         WenlanError::Unreachable(_) | WenlanError::SourceScopeNotConfirmed => true,
@@ -4874,9 +4924,19 @@ impl WenlanMcpServer {
         if unasked {
             saved.push_str(unasked_save_line(&resp, req.supersedes.is_some()));
         }
-        let output = self
-            .with_steep_line(&client, space_arg.as_deref(), saved)
-            .await;
+        let pages = if req.supersedes.is_some() && !resp.gated {
+            self.decision_pages_line(&client, &resp.source_id).await
+        } else {
+            None
+        };
+        let output = match pages {
+            // This conversation is at it now; no second ask.
+            Some(line) => format!("{saved}\n\n{line}"),
+            None => {
+                self.with_steep_line(&client, space_arg.as_deref(), saved)
+                    .await
+            }
+        };
         let output = self.with_saved_in_line(&client, output, None).await;
         Ok(CallToolResult::success(vec![ContentBlock::text(output)]))
     }
@@ -6649,11 +6709,14 @@ impl WenlanMcpServer {
                         Some(req.create.title.clone()),
                         Some(wenlan_types::SavedPageChange::New),
                     ),
+                    Some(wenlan_types::WriteOutcome::AttachedExisting) => {
+                        (None, Some(wenlan_types::SavedPageChange::Updated))
+                    }
+                    // Nothing was written: no line says that a page changed.
                     Some(
                         wenlan_types::WriteOutcome::ResolvedExisting
-                        | wenlan_types::WriteOutcome::AttachedExisting,
-                    ) => (None, Some(wenlan_types::SavedPageChange::Updated)),
-                    Some(wenlan_types::WriteOutcome::Unknown) => (None, None),
+                        | wenlan_types::WriteOutcome::Unknown,
+                    ) => (None, None),
                 };
                 // Only a new page is a sure change: a write that landed on a page
                 // already there may have changed nothing, and the reply cannot tell.
@@ -7051,6 +7114,16 @@ impl WenlanMcpServer {
                             action: wire_action.to_string(),
                             content: params.content,
                             answers,
+                            left_out: params
+                                .left_out
+                                .unwrap_or_default()
+                                .into_iter()
+                                .map(|one| wenlan_types::steep::SteepLeftOut {
+                                    sentence: one.sentence,
+                                    why: one.why,
+                                    quote: one.quote,
+                                })
+                                .collect(),
                         },
                     )
                     .await
@@ -7174,7 +7247,7 @@ impl WenlanMcpServer {
             PageFilesAction::Find => None,
         };
         let Some(path) = params.path else {
-            return refuse("Pass the path, exactly as the card writes it.");
+            return refuse("Pass the path, exactly as the page writes it.");
         };
         let answer = match action {
             Some(action) => self
@@ -7193,7 +7266,7 @@ impl WenlanMcpServer {
                     let next = if found.found.is_empty() {
                         "Not found near where it was. Ask the user where it is now."
                     } else {
-                        "Replace the old path in the card with write_page."
+                        "Replace the old path on the page with write_page."
                     };
                     serde_json::to_value(&found).map(|mut value| {
                         value["next"] = next.into();
@@ -7204,7 +7277,7 @@ impl WenlanMcpServer {
         match answer {
             Ok(value) => Ok(CallToolResult::structured(value.map_err(encode)?)),
             Err(WenlanError::Api { status: 404, .. }) => refuse(
-                "Nothing changed: no material card on that page names that path. \
+                "Nothing changed: that page does not name that path. \
                  See the paths with action list.",
             ),
             Err(WenlanError::Api { status: 409, .. }) => refuse(
@@ -7215,7 +7288,7 @@ impl WenlanMcpServer {
         }
     }
 
-    /// The originals of a page's material cards that are not as the card says.
+    /// The originals a page names that are not as it says.
     /// Only a local tool gets any, and looking also starts following new ones.
     async fn page_files_to_check(
         &self,
@@ -7225,7 +7298,7 @@ impl WenlanMcpServer {
     ) -> Vec<wenlan_types::page_files::PageFile> {
         use wenlan_types::page_files::{PageFileState, PageFilesResponse};
         if self.transport != TransportMode::Stdio
-            || !content.to_ascii_lowercase().contains("[!material]")
+            || !wenlan_types::page_files::names_originals(content)
         {
             return Vec::new();
         }
@@ -7242,7 +7315,7 @@ impl WenlanMcpServer {
             .collect()
     }
 
-    /// Say after a write which originals its cards name that are not there.
+    /// Say after a write which originals the page names that are not there.
     async fn with_page_files(
         &self,
         client: &crate::client::WenlanClient,
@@ -8931,8 +9004,18 @@ impl WenlanMcpServer {
 
     pub async fn get_page_revisions_impl(&self, page_id: &str) -> Result<CallToolResult, McpError> {
         let path = format!("/api/pages/{}/revisions", page_id);
-        let resp: ListPageRevisionsResponse =
+        let mut resp: ListPageRevisionsResponse =
             try_call!(self.client.get(&path), "get_page_revisions");
+        // What a version took off the page is page text, which this tool does
+        // not give: its source may be deleted, or in another Space.
+        for entry in &mut resp.entries {
+            entry.left_out.clear();
+            entry.decision = None;
+        }
+        for item in &mut resp.history {
+            item.left_out.clear();
+            item.decision = None;
+        }
         let pretty = serde_json::to_string_pretty(&resp)
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         Ok(CallToolResult::success(vec![ContentBlock::text(format!(
@@ -9537,7 +9620,7 @@ impl WenlanMcpServer {
     // --- Primary Tools ---
 
     #[tool(
-        description = "Capture one durable insight Wenlan should keep for the user.\n\nSTORE PROACTIVELY when the user states a preference or decision, makes a correction, or shares a durable fact about people, projects, or tools they care about.\n\nDO NOT STORE: conversation filler; easily re-derived facts; duplicates (recall first); Tool output or command results; transient task state; general world facts; Your own inferences; or agent operating rules. Store the person's preference, not an 'always' or 'never' command.\n\nQUALITY: Be specific and include why. Name the people, projects, and tools. Atomic: one idea per memory. Declarative, not narrative. Write in the language the user used.\n\nTYPE AND ENTITY: set both on every capture whether Steep runs automatically or on demand. memory_type is identity, preference, decision, lesson, gotcha, or fact. Set memory_type=\"decision\" ONLY when the user gave the alternatives and reasoning; this powers the Decision Log. entity is the main person, project, or tool by its exact full name, with entity_type. A known name links; a new name is created. If a name matches several entities, retry with entity_id or without entity.\n\nOmitting structured_fields beats guessing. Use `supersedes` only for an intended correction.",
+        description = "Capture one durable insight Wenlan should keep for the user.\n\nSTORE PROACTIVELY when the user states a preference or decision, makes a correction, or shares a durable fact about people, projects, or tools they care about.\n\nDO NOT STORE: conversation filler; easily re-derived facts; duplicates (recall first); Tool output or command results; transient task state; general world facts; Your own inferences; or agent operating rules. Store the person's preference, not an 'always' or 'never' command.\n\nQUALITY: Be specific and include why. Name the people, projects, and tools. Atomic: one idea per memory. Declarative, not narrative. Write in the language the user used.\n\nTYPE AND ENTITY: set both on every capture whether Steep runs automatically or on demand. memory_type is identity, preference, decision, lesson, gotcha, or fact. Set memory_type=\"decision\" ONLY when the user gave the alternatives and reasoning; this powers the Decision Log. entity is the main person, project, or tool by its exact full name, with entity_type. A known name links; a new name is created. If a name matches several entities, retry with entity_id or without entity.\n\nOmitting structured_fields beats guessing. Use `supersedes` when the user changed a saved one.",
         annotations(
             title = "Capture",
             read_only_hint = false,
@@ -9986,7 +10069,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Create or refresh a page. To save conversation content, provide title and content; source_memory_ids are optional. Without page_id, create a new page: distilled with enough cited sources, otherwise authored. With page_id, replace content, sources and optional summary; preserve id, title and created_at, and increment version so wikilinks remain stable. Never delete and recreate to refresh. Use rename_page only on explicit user request. Use steep, not write_page, for pages awaiting updates after sources changed or disappeared. Before refresh, read_page and pass page.version as expected_version; a stale version refuses the write unchanged, so reread. Without expected_version, refreshing human-written or edited pages is refused. review_required stages a revision card. basis [{page_id, version}] records relied-on pages; changed bases stage review (see page_basis). minor:true marks small edits. code_basis records relied-on code lines (see page_code_basis). Keep the page's own layout. Footage, pictures or sound can be a card: `> [!material] Title`, then `> ` lines with a detail, a preview image and the original's full path in backticks; Wenlan watches it. If the user drops one, add `> Dropped`, ` for <card>` if they picked it instead, and `: why` if they said why. Refresh is local stdio only, never remote HTTP.",
+        description = "Create or refresh a page. To save conversation content, provide title and content; source_memory_ids are optional. Without page_id, create a new page: distilled with enough cited sources, otherwise authored. With page_id, replace content, sources and optional summary; preserve id, title and created_at, and increment version so wikilinks remain stable. Never delete and recreate to refresh. Use rename_page only on explicit user request. Use steep, not write_page, for pages awaiting updates after sources changed or disappeared. Before refresh, read_page and pass page.version as expected_version; a stale version refuses the write unchanged, so reread. Without expected_version, refreshing human-written or edited pages is refused. review_required stages a revision card. basis [{page_id, version}] records relied-on pages; changed bases stage review (see page_basis). minor:true marks small edits. code_basis records relied-on code lines (see page_code_basis). Keep the page's own layout. Footage, pictures or sound can be a card: `> [!material] Title`, then `> ` lines with a detail, a preview image and the original's full path in backticks. Wenlan watches media named so on any page. If the user drops one, add `> Dropped`, ` for <card>` if they picked it instead, and `: why` if they said why. Refresh is local stdio only, never remote HTTP.",
         annotations(
             title = "Write page",
             read_only_hint = false,
@@ -10127,7 +10210,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "The original files a page's material cards name: `list` says which are ok, changed, missing or not_here. Look at a changed file, correct the card if needed, then `fine`. `find` looks for a missing one nearby. `stop` only when the user says so. also_in: other pages using it. Never use a missing, changed or dropped file without telling the user. Local stdio only.",
+        description = "The original files a page names: `list` says which are ok, changed, missing or not_here. Look at a changed file, correct the page if needed, then `fine`. `find` looks for a missing one nearby. `stop` only when the user says so. also_in: other pages using it. Never use a missing, changed or dropped file without telling the user. Local stdio only.",
         annotations(
             title = "Page files",
             read_only_hint = false,
@@ -10161,7 +10244,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Steep on demand: write pages from unpaged material, then update out-of-date pages. `check` first (Claude Code, Codex): asks which sentences newer decisions contradict. `new`: items for a small model to group by topic. `claim_new` (item_ids, title=topic), all at once: text as [1]..[n], token. `links` (token): fresh link_targets before writing. `write` (token, title, content): the page, cited [n]; or `attach` (token) when the claim has existing_page. `list`: pages waiting, new_total. `claim` (page_id): page, sources [1]..[n], token, plan: rewrite; review_card (your rewrite becomes a card); judge (a small model answers code_checks); needs_you (tell the user). `commit` (token, content): the rewrite, cited [n]. `still_accurate` (token). `judge` (token, answers). `release` (token). Your main model writes; a small one groups and judges. Remote: `new` and `list` only.",
+        description = "Steep on demand: write pages from unpaged material, then update out-of-date pages. `check` first (Claude Code, Codex): asks which sentences newer decisions contradict. `new`: items for a small model to group by topic. `claim_new` (item_ids, title=topic), all at once: text as [1]..[n], token. `links` (token): fresh link_targets before writing. `write` (token, title, content): the page, cited [n]; or `attach` (token), decisions only, to existing_page. `list`: pages waiting, new_total. `claim` (page_id): page, sources [1]..[n], token, plan: rewrite; review_card (your rewrite becomes a card); judge (a small model answers code_checks); needs_you (tell the user). `commit` (token, content): the rewrite, cited [n]. `still_accurate` (token). `judge` (token, answers). `release` (token). Your main model writes; a small one groups and judges. Remote: `new` and `list` only.",
         annotations(
             title = "Steep",
             read_only_hint = false,
@@ -16230,6 +16313,29 @@ mod tests {
     }
 
     #[test]
+    fn ux_who_15_a_save_reply_names_what_it_may_replace_once() {
+        let mut resp: StoreMemoryResponse = serde_json::from_value(serde_json::json!({
+            "source_id": "mem_new", "chunks_created": 1, "memory_type": "fact",
+            "entity_id": null, "quality": null, "gated": false,
+            "near_duplicate": {"source_id": "mem_old", "similarity": 0.79},
+            "warnings": ["near_duplicate: 0.79 similar to mem_old", "another"],
+            "earlier_decisions": [
+                {"source_id": "mem_old", "content": "The queue is on Redis.", "saved_at": 0}
+            ],
+        }))
+        .unwrap();
+        let msg = format_capture_success(&resp);
+        assert!(msg.contains("The queue is on Redis."), "{msg}");
+        assert!(msg.contains("supersedes set to that id"), "{msg}");
+        assert!(msg.contains("don't ask the user"), "{msg}");
+        assert!(!msg.contains("0.79 similar to"), "{msg}");
+        assert!(msg.contains("- another"), "{msg}");
+        // Nothing shown above: the warning stays.
+        resp.earlier_decisions.clear();
+        assert!(format_capture_success(&resp).contains("0.79 similar to"));
+    }
+
+    #[test]
     fn capture_success_message_uses_persisted_receipt() {
         let resp = StoreMemoryResponse {
             source_id: "mem_abc".into(),
@@ -19786,7 +19892,7 @@ mod tests {
         assert_eq!(done.structured_content.unwrap()["state"], "ok");
         for (asked, says) in [
             (None, "Pass the path"),
-            (Some("/footage/none.mp4"), "no material card"),
+            (Some("/footage/none.mp4"), "does not name"),
             (Some("/footage/gone.mp4"), "Use find"),
         ] {
             let refused = server.page_files_impl(fine(asked)).await.unwrap();
@@ -20826,7 +20932,9 @@ mod tests {
         assert_eq!(steep_page_hint(Some("lint"), &TransportMode::Stdio), None);
         let removed = steep_page_hint(Some("source_removed"), &TransportMode::Stdio).unwrap();
         assert!(removed.contains("was removed"), "{removed}");
-        assert!(removed.contains("action claim"), "{removed}");
+        assert!(!removed.contains("action claim"), "{removed}");
+        let updated = steep_page_hint(Some("source_updated"), &TransportMode::Stdio).unwrap();
+        assert!(updated.contains("action claim"), "{updated}");
         let remote = steep_page_hint(Some("source_updated"), &TransportMode::Http).unwrap();
         assert!(!remote.contains("action claim"), "{remote}");
     }
@@ -20884,6 +20992,33 @@ mod tests {
         );
         let text = text_of(&server.capture_impl(params()).await.unwrap());
         assert!(text.contains("Steep: 2 pages are waiting"), "{text}");
+
+        // UX-HAND-17: the daemon gave this chat the page the change made wrong.
+        let now = MockServer::start().await;
+        store().mount(&now).await;
+        Mock::given(method("POST"))
+            .and(path("/api/steep/sentences/next"))
+            .and(wiremock::matchers::body_json(
+                serde_json::json!({"decision": "mem_new"}),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "state": "question", "question": {"id": "q1", "text": "S0: We deploy on Mondays."}
+            })))
+            .expect(1)
+            .mount(&now)
+            .await;
+        let server = WenlanMcpServer::new(
+            WenlanClient::new(now.uri()),
+            TransportMode::Stdio,
+            "claude".into(),
+            None,
+        );
+        let text = text_of(&server.capture_impl(params()).await.unwrap());
+        assert!(
+            text.contains("before you write your answer") && text.contains("token: q1"),
+            "{text}"
+        );
+        assert!(!text.contains("Steep:"), "asked once: {text}");
 
         // Nothing waiting, or the count failing, leaves the reply as it was.
         let quiet = MockServer::start().await;
@@ -20982,6 +21117,7 @@ mod tests {
         ] {
             let result = server
                 .steep_impl(SteepParams {
+                    left_out: None,
                     action,
                     page_id: Some("page_1".into()),
                     item_ids: Some(vec!["memory_1".into()]),
@@ -21027,6 +21163,7 @@ mod tests {
             None,
         );
         let params = |answers: Option<Vec<SteepAnswer>>| SteepParams {
+            left_out: None,
             action: SteepAction::Organize,
             page_id: None,
             item_ids: None,
@@ -21157,6 +21294,7 @@ mod tests {
             None,
         );
         let params = |action: SteepAction| SteepParams {
+            left_out: None,
             action,
             page_id: None,
             item_ids: Some(vec!["m1".into()]),
@@ -21225,6 +21363,7 @@ mod tests {
             None,
         );
         let params = |action: SteepAction| SteepParams {
+            left_out: None,
             action,
             page_id: None,
             item_ids: None,
@@ -22674,6 +22813,16 @@ mod tests {
         assert!(text(409, Some("page_revision_outdated")).contains("Read it again with read_page"));
         assert!(text(422, None).contains("Check each argument"));
         assert!(text(500, None).contains("may not have completed"));
+        // The terminal shows these replies too: no tool's name in them.
+        let failed = tool_error(
+            WenlanError::Api {
+                status: 500,
+                reason: None,
+            },
+            "write_page",
+        );
+        let failed = format!("{failed:?}");
+        assert!(failed.contains("The page change may not have completed."));
     }
 
     #[tokio::test]

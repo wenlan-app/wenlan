@@ -30,7 +30,7 @@ async fn stale_page(db: &MemoryDB, id: &str, sources: &[&str]) {
         id,
         "Tally storage",
         None,
-        "old body",
+        "# old body",
         None,
         Some("test"),
         sources,
@@ -120,7 +120,7 @@ async fn a_rewrite_that_leaves_out_the_persons_sentence_says_it_was_kept() {
     let mine = "I never want invoices in the cloud.";
     db.update_page_content(
         "page_t",
-        &format!("old body\n\n{mine}"),
+        &format!("# old body\n\n{mine}"),
         &["mem_a", "mem_b"],
         "revision_accept",
     )
@@ -137,6 +137,151 @@ async fn a_rewrite_that_leaves_out_the_persons_sentence_says_it_was_kept() {
     assert!(page(&db, "page_t").await.content.contains(mine));
     assert_eq!(done.edits_not_applied.len(), 1);
     assert_eq!(done.edits_not_applied[0].before, mine);
+}
+
+/// On 2026-12-26 an AI tool took 29 sentences off 8 pages while it brought them
+/// up to date, and nothing noticed.
+#[tokio::test]
+async fn ux_ask_8_an_update_may_not_leave_out_a_sentence() {
+    let (db, _dir) = test_db().await;
+    two_source_page(&db).await;
+    let aside = "Refunds are made by hand.";
+    let body = format!("# Storage\n\n{BODY_AB}\n\n{aside}\n");
+    db.update_page_content("page_t", &body, &["mem_a", "mem_b"], "re_distill")
+        .await
+        .unwrap();
+    db.set_page_stale("page_t", "source_updated").await.unwrap();
+    let token = claim(&db, "page_t", &ReadScope::Global, None)
+        .await
+        .unwrap()
+        .token
+        .unwrap();
+
+    // Another one added at its place does not make up for it.
+    let error = rewrite(
+        &db,
+        &token,
+        &format!("{BODY_AB} The app writes no other files [1]."),
+    )
+    .await
+    .unwrap_err();
+    let said = error.to_string();
+    assert!(matches!(error, SteepError::Invalid(_)), "{said}");
+    assert!(
+        said.contains("1 sentence(s) of the page are gone"),
+        "{said}"
+    );
+    assert!(said.ends_with(&format!("\n- {aside}")), "{said}");
+    assert!(page(&db, "page_t").await.content.contains(aside));
+
+    // With a reason that is none, no; with one, it lands with the same token,
+    // and the page's history keeps what went and why.
+    let now = format!("{BODY_AB} The app writes no other files [1].");
+    let with = |why: &str, quote: Option<&str>| {
+        [SteepLeftOut {
+            sentence: format!("- {aside}"),
+            why: why.to_string(),
+            quote: quote.map(Into::into),
+        }]
+    };
+    for (why, quote, wrong) in [
+        ("shorter", None, "1 sentence(s) of the page are gone"),
+        ("no_longer_true", None, "quote the source's own words"),
+        // Words no source has, and a claim that it is said elsewhere on the page.
+        (
+            "no_longer_true",
+            Some("Tally deletes old invoices"),
+            "quote the source's own words",
+        ),
+        (
+            "said_elsewhere",
+            Some(aside),
+            "quote the sentence that says it",
+        ),
+        ("source_gone", None, "its source is still there"),
+    ] {
+        let said = commit_saying(
+            &db,
+            &token,
+            STEEP_ACTION_REWRITE,
+            Some(&now),
+            &[],
+            &with(why, quote),
+            None,
+            None,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(said.contains(wrong), "{why}: {said}");
+    }
+    let done = commit_saying(
+        &db,
+        &token,
+        STEEP_ACTION_REWRITE,
+        Some(&now),
+        &[],
+        &with(
+            "no_longer_true",
+            Some("**every invoice** in one SQLite file"),
+        ),
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let history = wenlan_types::responses::PageChangelogEntry::parse_changelog(
+        &db.get_page_changelog("page_t").await.unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        history.last().unwrap().left_out,
+        [SteepLeftOut {
+            sentence: aside.to_string(),
+            why: "no_longer_true".to_string(),
+            quote: Some("**every invoice** in one SQLite file".to_string()),
+        }]
+    );
+    assert_eq!(done.outcome, "written");
+}
+
+#[tokio::test]
+async fn ux_ask_8_only_what_a_gone_source_said_may_go_with_it() {
+    let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
+    two_source_page(&db).await;
+    let token = claim(&db, "page_t", &ReadScope::Global, None)
+        .await
+        .unwrap()
+        .token
+        .unwrap();
+    let kept = "One SQLite file holds every invoice of the .env app [1].";
+    rewrite(&db, &token, &format!("{BODY_AB} {kept}"))
+        .await
+        .unwrap();
+    db.delete_by_source_id("memory", "mem_b").await.unwrap();
+    let claim = claim(&db, "page_t", &ReadScope::Global, None)
+        .await
+        .unwrap();
+    assert_eq!(claim.stale_reason, "source_removed");
+    let token = claim.token.unwrap();
+    let other = "Support answers mails within one working day.";
+    let error = rewrite(&db, &token, &format!("{BODY_A} {other}"))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("1 sentence(s) of the page are gone"),
+        "{error}"
+    );
+    // Without its number: this claim may count its sources anew.
+    assert!(
+        error.ends_with("\n- One SQLite file holds every invoice of the .env app."),
+        "{error}"
+    );
+    let kept = format!("{BODY_A} {kept}");
+    let done = rewrite(&db, &token, &kept).await.unwrap();
+    assert_eq!(done.outcome, "written");
 }
 
 async fn page_with_unreadable_middle_source(db: &MemoryDB) {
@@ -157,6 +302,7 @@ async fn page_with_unreadable_middle_source(db: &MemoryDB) {
 #[tokio::test]
 async fn updated_page_keeps_unreadable_active_memory_link_without_numbering_it() {
     let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     page_with_unreadable_middle_source(&db).await;
 
     let claim = claim(&db, "page_t", &ReadScope::Global, None)
@@ -216,6 +362,7 @@ async fn pending_refresh(db: &MemoryDB) -> String {
 #[tokio::test]
 async fn accepted_refresh_rechecks_numbered_sources_and_keeps_link_only_sources() {
     let (db, _dir) = crate::db::tests::test_db().await;
+    crate::page_waits::open_all(&db).await;
     let card = pending_refresh(&db).await;
     crate::post_write::accept_pending_revision(&db, &card, "user")
         .await
@@ -234,6 +381,7 @@ async fn accepted_refresh_rechecks_numbered_sources_and_keeps_link_only_sources(
 #[tokio::test]
 async fn adjusted_refresh_rechecks_only_the_edited_sentence() {
     let (db, _dir) = crate::db::tests::test_db().await;
+    crate::page_waits::open_all(&db).await;
     let card = pending_refresh(&db).await;
     let staged = db
         .pending_memory_revision_payload(&card)
@@ -259,6 +407,7 @@ async fn adjusted_refresh_rechecks_only_the_edited_sentence() {
 #[tokio::test]
 async fn accepted_refresh_refuses_retyping_after_staging() {
     let (db, _dir) = crate::db::tests::test_db().await;
+    crate::page_waits::open_all(&db).await;
     let card = pending_refresh(&db).await;
     // A link-only source changes kind without advancing the page's revision.
     db.test_primary_session()
@@ -284,6 +433,7 @@ async fn accepted_refresh_cannot_verify_outside_the_current_space() {
     for shared in [false, true] {
         in_a_library(async |root: &std::path::Path| {
             let (db, _dir) = crate::db::tests::test_db().await;
+            crate::page_waits::open_all(&db).await;
             let card = pending_refresh(&db).await;
             db.test_primary_session()
                 .await
@@ -346,6 +496,7 @@ fn share_page_t(root: &std::path::Path) {
 #[tokio::test]
 async fn removing_unreadable_link_after_claim_invalidates_rewrite() {
     let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     page_with_unreadable_middle_source(&db).await;
     let token = claim(&db, "page_t", &ReadScope::Global, None)
         .await
@@ -355,7 +506,7 @@ async fn removing_unreadable_link_after_claim_invalidates_rewrite() {
     db.delete_by_source_id("memory", "mem_ab").await.unwrap();
     let error = rewrite(&db, &token, BODY_AB).await.unwrap_err();
     assert!(matches!(error, SteepError::Changed(_)), "{error:?}");
-    assert_eq!(page(&db, "page_t").await.content, "old body");
+    assert_eq!(page(&db, "page_t").await.content, "# old body");
 }
 
 #[tokio::test]
@@ -399,6 +550,7 @@ async fn updated_page_keeps_unreadable_external_url_link() {
 #[tokio::test]
 async fn orphaned_external_link_cannot_be_retyped_by_rewrite() {
     let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     memory(&db, "folder_chunk", "External text").await;
     db.test_primary_session().await.execute(
         "UPDATE memories SET source_id='folder::orphan', source_agent='folder' WHERE id='folder_chunk'",
@@ -429,7 +581,7 @@ async fn orphaned_external_link_cannot_be_retyped_by_rewrite() {
         matches!(error, SteepError::Changed(_) | SteepError::Invalid(_)),
         "{error:?}"
     );
-    assert_eq!(page(&db, "page_t").await.content, "old body");
+    assert_eq!(page(&db, "page_t").await.content, "# old body");
     assert_eq!(db.steep_leases().holder_of("page_t"), None);
     let token = claim(&db, "page_t", &ReadScope::Global, None)
         .await
@@ -448,6 +600,77 @@ async fn orphaned_external_link_cannot_be_retyped_by_rewrite() {
     .await
     .unwrap();
     assert_eq!(result.outcome, "still_accurate");
+}
+
+async fn page_with_a_folder_file(db: &MemoryDB) {
+    memory(db, "folder_chunk", "External text").await;
+    db.test_primary_session().await.execute(
+        "UPDATE memories SET source_id='folder::notes.md', source_agent='folder' WHERE id='folder_chunk'",
+        (),
+    ).await.unwrap();
+    memory(db, "mem_a", SRC_A).await;
+    stale_page(db, "page_t", &["mem_a", "folder::notes.md"]).await;
+}
+
+async fn file_links(db: &MemoryDB) -> Vec<String> {
+    let links = db.get_page_evidence("page_t").await.unwrap().into_iter();
+    links
+        .filter(|link| link.source_kind == "external_file")
+        .filter_map(|link| link.locator)
+        .collect()
+}
+
+/// A page that lost a whole file, or whose file was renamed, can be brought up
+/// to date: its link ends with the file, or follows it. One left behind by an
+/// earlier version ends in the daily cleanup.
+#[tokio::test]
+async fn a_page_that_lost_a_whole_file_can_be_rewritten() {
+    for how in ["deleted", "left behind", "renamed"] {
+        let (db, _dir) = test_db().await;
+        crate::page_waits::open_all(&db).await;
+        page_with_a_folder_file(&db).await;
+        assert_eq!(file_links(&db).await, ["folder::notes.md"]);
+        let (left, reason): (&[&str], _) = match how {
+            "deleted" => {
+                db.delete_by_source_id("memory", "folder::notes.md")
+                    .await
+                    .unwrap();
+                (&[], "source_removed")
+            }
+            "left behind" => {
+                let conn = db.test_primary_session().await;
+                conn.execute_batch(
+                    "UPDATE edges SET payload=json_remove(payload, '$.link_reason')
+                       WHERE dst_id='folder::notes.md';
+                     DELETE FROM memories WHERE id='folder_chunk';
+                     UPDATE pages SET source_memory_ids='[\"mem_a\"]' WHERE id='page_t';",
+                )
+                .await
+                .unwrap();
+                drop(conn);
+                assert_eq!(db.cleanup_orphaned_page_sources().await.unwrap(), 1);
+                (&[], "source_removed")
+            }
+            _ => {
+                db.rebind_source_id("memory", "folder::notes.md", "folder::new.md")
+                    .await
+                    .unwrap();
+                (&["folder::new.md"], "source_updated")
+            }
+        };
+        assert_eq!(file_links(&db).await, left, "{how}");
+        let claim = claim(&db, "page_t", &ReadScope::Global, None)
+            .await
+            .unwrap();
+        assert_eq!(claim.stale_reason, reason, "{how}");
+        let number = claim.sources.iter().position(|s| s.memory_id == "mem_a");
+        let body = BODY_A.replace("[1]", &format!("[{}]", number.unwrap() + 1));
+        let result = rewrite(&db, claim.token.as_deref().unwrap(), &body)
+            .await
+            .unwrap();
+        assert_eq!(result.outcome, "written", "{how}");
+        assert_eq!(file_links(&db).await, left, "{how}");
+    }
 }
 
 #[tokio::test]
@@ -534,7 +757,7 @@ async fn a_source_removed_after_the_claim_refuses_the_commit() {
     .unwrap_err();
     assert!(matches!(error, SteepError::Changed(_)), "{error:?}");
     let after = page(&db, "page_t").await;
-    assert_eq!(after.content, "old body");
+    assert_eq!(after.content, "# old body");
     assert_eq!(after.stale_reason.as_deref(), Some("source_removed"));
 }
 
@@ -572,7 +795,7 @@ async fn a_source_edited_after_the_claim_refuses_the_commit() {
     .await
     .unwrap_err();
     assert!(matches!(error, SteepError::Changed(_)), "{error:?}");
-    assert_eq!(page(&db, "page_t").await.content, "old body");
+    assert_eq!(page(&db, "page_t").await.content, "# old body");
 }
 
 #[tokio::test]
@@ -738,9 +961,22 @@ async fn ux_who_2_a_two_source_page_waits_only_when_the_person_wrote_it() {
         assert_eq!(item.human_owned, theirs, "{id}");
 
         let claim = claim(&db, id, &ReadScope::Global, None).await.unwrap();
-        let done = rewrite(&db, claim.token.as_deref().unwrap(), BODY_AB)
-            .await
-            .unwrap();
+        let done = commit_saying(
+            &db,
+            claim.token.as_deref().unwrap(),
+            STEEP_ACTION_REWRITE,
+            Some(BODY_AB),
+            &[],
+            &[SteepLeftOut {
+                sentence: "Tally stores invoices.".into(),
+                why: "said_elsewhere".into(),
+                quote: Some("Tally stores every invoice in one SQLite file".into()),
+            }],
+            None,
+            None,
+        )
+        .await
+        .unwrap();
         let after = page(&db, id).await;
         if theirs {
             assert_eq!(claim.plan, STEEP_PLAN_REVIEW_CARD);
@@ -757,6 +993,7 @@ async fn ux_who_2_a_two_source_page_waits_only_when_the_person_wrote_it() {
 #[tokio::test]
 async fn a_note_with_no_sources_left_needs_the_user() {
     let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     memory(&db, "mem_a", SRC_A).await;
     stale_page(&db, "page_t", &["mem_a"]).await;
     db.delete_by_source_id("memory", "mem_a").await.unwrap();
@@ -778,6 +1015,7 @@ async fn a_note_with_no_sources_left_needs_the_user() {
 #[tokio::test]
 async fn a_removed_source_is_rewritten_out_and_never_waved_through() {
     let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     page_with_unreadable_middle_source(&db).await;
     db.delete_by_source_id("memory", "mem_b").await.unwrap();
 
@@ -884,7 +1122,7 @@ async fn an_uncited_rewrite_is_refused_and_the_hold_kept() {
         db.steep_leases().holder_of("page_t"),
         Some(SteepHolder::OnDemand)
     );
-    assert_eq!(page(&db, "page_t").await.content, "old body");
+    assert_eq!(page(&db, "page_t").await.content, "# old body");
 
     let done = commit(
         &db,
@@ -988,6 +1226,7 @@ async fn a_token_taken_over_after_expiry_is_refused() {
 #[tokio::test]
 async fn work_list_uses_link_count_for_rewrite_limit() {
     let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     memory(&db, "mem_a", SRC_A).await;
     // Only one linked memory is available for both pages. The rewrite limit
     // counts links before filtering the ones that can supply text.
@@ -1118,7 +1357,7 @@ async fn a_page_moved_out_of_the_claimers_space_is_not_written() {
     .unwrap_err();
     assert!(matches!(error, SteepError::NotFound), "{error:?}");
     let after = page(&db, "page_t").await;
-    assert_eq!(after.content, "old body");
+    assert_eq!(after.content, "# old body");
     assert_eq!(after.stale_reason.as_deref(), Some("source_updated"));
 }
 
@@ -1150,7 +1389,7 @@ async fn the_steep_write_rechecks_the_space_inside_its_transaction() {
     .await
     .unwrap_err();
     assert!(matches!(error, WenlanError::NotFound(_)), "{error:?}");
-    assert_eq!(page(&db, "page_t").await.content, "old body");
+    assert_eq!(page(&db, "page_t").await.content, "# old body");
 }
 
 #[tokio::test]
@@ -1202,4 +1441,589 @@ async fn a_note_the_user_edited_gets_a_code_card_and_leaves_the_list_until_they_
         claim(&db, "page_u", &ReadScope::Global, None).await,
         Err(SteepError::NotWaiting(_))
     ));
+}
+
+/// A memory too long for one stored part is handed over whole, and one that is
+/// still there is no reason to drop what it says.
+#[tokio::test]
+async fn ux_ask_8_a_long_source_is_read_to_its_end() {
+    let (db, _dir) = test_db().await;
+    two_source_page(&db).await;
+    memory(&db, "part_two", "A restore takes ten minutes.").await;
+    db.test_primary_session()
+        .await
+        .execute(
+            "UPDATE memories SET source_id = 'mem_b', chunk_index = 1 WHERE id = 'part_two'",
+            (),
+        )
+        .await
+        .unwrap();
+    let claimed = claim(&db, "page_t", &ReadScope::Global, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        claimed.sources[1].text,
+        format!("{SRC_B}\nA restore takes ten minutes.")
+    );
+    rewrite(&db, &claimed.token.unwrap(), BODY_AB)
+        .await
+        .unwrap();
+
+    db.set_page_stale("page_t", "source_updated").await.unwrap();
+    let token = claim(&db, "page_t", &ReadScope::Global, None)
+        .await
+        .unwrap()
+        .token
+        .unwrap();
+    let left_out = [SteepLeftOut {
+        sentence: SRC_B.into(),
+        why: "source_gone".into(),
+        quote: None,
+    }];
+    let error = commit_saying(
+        &db,
+        &token,
+        STEEP_ACTION_REWRITE,
+        Some(BODY_A),
+        &[],
+        &left_out,
+        None,
+        None,
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("its source is still there"), "{error}");
+}
+
+#[tokio::test]
+async fn ux_ask_8_the_tool_hears_that_a_source_was_forgotten_and_what_rested_on_it() {
+    let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
+    two_source_page(&db).await;
+    let token = claim(&db, "page_t", &ReadScope::Global, None)
+        .await
+        .unwrap()
+        .token
+        .unwrap();
+    rewrite(&db, &token, BODY_AB).await.unwrap();
+    db.forget_memory("mem_b", "you", "").await.unwrap();
+
+    let claimed = claim(&db, "page_t", &ReadScope::Global, None)
+        .await
+        .unwrap();
+
+    assert_eq!(claimed.stale_reason, "source_removed");
+    assert!(
+        claimed
+            .note
+            .contains("cite only what was removed:\n- Nightly backups copy"),
+        "{}",
+        claimed.note
+    );
+    let done = rewrite(&db, &claimed.token.unwrap(), BODY_A).await.unwrap();
+    assert_eq!(done.outcome, "written");
+    // Once it was dealt with, the next change is an ordinary one.
+    let later = (chrono::Utc::now() + chrono::Duration::seconds(5)).to_rfc3339();
+    db.keep_page_outdated("page_t", &later, "source_updated")
+        .await
+        .unwrap();
+    let next = claim(&db, "page_t", &ReadScope::Global, None)
+        .await
+        .unwrap();
+    assert_eq!(next.stale_reason, "source_updated");
+}
+
+/// A page that mostly rested on a forgotten source may get much shorter; any
+/// other refusal of the write is said, and the page stays claimed.
+#[tokio::test]
+async fn ux_ask_8_a_refused_update_says_why_and_can_be_put_right() {
+    let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
+    two_source_page(&db).await;
+    let token = claim(&db, "page_t", &ReadScope::Global, None)
+        .await
+        .unwrap()
+        .token
+        .unwrap();
+    let many = format!(
+        "{BODY_AB} Backups of the SQLite file go to iCloud Drive [2]. \
+         iCloud Drive has the nightly backups [2]. The SQLite file has nightly backups [2]. \
+         Nightly, iCloud Drive gets a copy of the SQLite file [2]."
+    );
+    rewrite(&db, &token, &many).await.unwrap();
+    db.forget_memory("mem_b", "you", "").await.unwrap();
+    let token = claim(&db, "page_t", &ReadScope::Global, None)
+        .await
+        .unwrap()
+        .token
+        .unwrap();
+
+    let twice = format!("{BODY_A} {BODY_A}\n\n{BODY_A} {BODY_A}");
+    let error = rewrite(&db, &token, &twice).await.unwrap_err();
+    assert!(matches!(error, SteepError::Invalid(_)), "{error}");
+    assert!(
+        error.to_string().contains("repeats a whole paragraph"),
+        "{error}"
+    );
+
+    assert!(BODY_A.len() * 2 < many.len());
+    let done = rewrite(&db, &token, BODY_A).await.unwrap();
+    assert_eq!(done.outcome, "written");
+}
+
+/// The old memory still says it; the newer one says otherwise.
+#[tokio::test]
+async fn ux_ask_8_a_newer_source_wins_over_one_that_still_says_it() {
+    let apart = "The fee is now $12.";
+    let both = "- The fee is $9.\n- Update in May: the fee is now $12.";
+    for (newer, quote, lands) in [
+        (apart, "$12", true),
+        (apart, "$15", false),
+        (apart, "The fee is $9.", false),
+        (apart, "fee", false),
+        // One source that tells what was so and what is so now.
+        (both, "$12", true),
+        (both, "$9", false),
+        // About something else, in a newer source or in one that still says it.
+        ("Members pay by card every month.", "by card", false),
+        (
+            "The fee is $9. Members pay by card every month.",
+            "by card",
+            false,
+        ),
+    ] {
+        let (db, _dir) = test_db().await;
+        memory(
+            &db,
+            "mem_a",
+            "The fee is $9. Members pay by card every month.",
+        )
+        .await;
+        db.age_memories(3600).await;
+        memory(&db, "mem_b", newer).await;
+        stale_page(&db, "page_t", &["mem_a", "mem_b"]).await;
+        let before = "The fee is $9. Members pay by card every month.";
+        db.update_page_content("page_t", before, &["mem_a", "mem_b"], "distill")
+            .await
+            .unwrap();
+        db.set_page_stale("page_t", "source_updated").await.unwrap();
+        let claimed = claim(&db, "page_t", &ReadScope::Global, None)
+            .await
+            .unwrap();
+        let said = [SteepLeftOut {
+            sentence: "The fee is $9.".into(),
+            why: "no_longer_true".into(),
+            quote: Some(quote.into()),
+        }];
+        let done = commit_saying(
+            &db,
+            &claimed.token.unwrap(),
+            STEEP_ACTION_REWRITE,
+            Some("Members pay by card every month [1]. New price: the fee is now $12 [2]."),
+            &[],
+            &said,
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(done.is_ok(), lands, "{newer} {quote}: {:?}", done.err());
+    }
+}
+
+/// A passage was cut from a source that is still there. The page that repeats
+/// it does not leave the list as "still accurate", nor by keeping it unsaid.
+#[tokio::test]
+async fn ux_ask_8_a_page_that_says_what_its_source_cut_stays_marked() {
+    let (db, _dir) = crate::db::tests::test_db().await;
+    crate::page_waits::open_all(&db).await;
+    let cut = "Refunds are approved by hand every Friday.";
+    memory(&db, "mem_a", &format!("{SRC_A} {cut}")).await;
+    stale_page(&db, "page_t", &["mem_a"]).await;
+    let global = ReadScope::Global;
+    let claimed = claim(&db, "page_t", &global, None).await.unwrap();
+    let body = format!("{BODY_A} Refunds are approved by hand every Friday [1].");
+    let write = |token: String, body: String, said: Vec<SteepLeftOut>| {
+        let db = &db;
+        async move {
+            let action = STEEP_ACTION_REWRITE;
+            commit_saying(db, &token, action, Some(&body), &[], &said, None, None).await
+        }
+    };
+    write(claimed.token.unwrap(), body.clone(), vec![])
+        .await
+        .unwrap();
+
+    // Said in other words, it is still accurate.
+    db.update_memory(
+        "mem_a",
+        &format!("{SRC_A} Each Friday, refunds are approved by hand."),
+    )
+    .await
+    .unwrap();
+    db.set_page_stale("page_t", "source_updated").await.unwrap();
+    let token = claim(&db, "page_t", &global, None)
+        .await
+        .unwrap()
+        .token
+        .unwrap();
+    commit(
+        &db,
+        &token,
+        STEEP_ACTION_STILL_ACCURATE,
+        None,
+        &[],
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+
+    db.update_memory("mem_a", SRC_A).await.unwrap();
+    db.set_page_stale("page_t", "source_updated").await.unwrap();
+    let claimed = claim(&db, "page_t", &global, None).await.unwrap();
+    assert!(claimed.note.contains(cut), "{}", claimed.note);
+    let token = claimed.token.unwrap();
+    let refused = commit(
+        &db,
+        &token,
+        STEEP_ACTION_STILL_ACCURATE,
+        None,
+        &[],
+        None,
+        None,
+    )
+    .await;
+    let refused = refused.unwrap_err().to_string();
+    assert!(refused.contains(cut), "{refused}");
+    let kept = write(token.clone(), body, vec![]).await.unwrap_err();
+    assert!(kept.to_string().contains(cut), "{kept}");
+    assert!(page(&db, "page_t").await.stale_reason.is_some());
+
+    // Checked again meanwhile, the page's citations no longer say that its
+    // source once said it.
+    let recheck = serde_json::json!([
+        {"occurrence": 1, "marker": 1, "source_kind": "memory", "locator": "mem_a",
+         "score": 1.0, "status": "verified", "scope": "sentence"},
+        {"occurrence": 2, "marker": 1, "source_kind": "memory", "locator": "mem_a",
+         "score": 0.1, "status": "unverified", "scope": "paragraph"},
+    ]);
+    db.set_page_citations("page_t", Some(&recheck.to_string()))
+        .await
+        .unwrap();
+    db.update_memory("mem_a", &format!("{SRC_A} It is free."))
+        .await
+        .unwrap();
+    db.steep_leases().release("page_t", &token);
+    let token = claim(&db, "page_t", &global, None).await.unwrap();
+    assert!(token.note.contains(cut), "{}", token.note);
+    let token = token.token.unwrap();
+
+    let said = vec![SteepLeftOut {
+        sentence: cut.into(),
+        why: "source_gone".into(),
+        quote: None,
+    }];
+    write(token, BODY_A.into(), said).await.unwrap();
+    let after = page(&db, "page_t").await;
+    assert_eq!((after.content.as_str(), after.stale_reason), (BODY_A, None));
+}
+
+/// A section goes from a file, or the whole file does. The lines the page took
+/// from it are named although they cite nothing, code and list items too, and
+/// the page is not called up to date while one is left.
+#[tokio::test]
+async fn ux_ask_8_uncited_lines_from_a_cut_part_are_named() {
+    let kept = "Members pay by card every month [1].";
+    let lost = [
+        "- Refunds are approved by hand every Friday.",
+        "billing refund --approve",
+    ];
+    let body = format!(
+        "{kept}\n\n## Refunds\n\n{}\n\n```bash\n{}\n```",
+        lost[0], lost[1]
+    );
+    let section = "Refunds are approved by hand every Friday.\n\nbilling refund --approve";
+    for whole in [false, true] {
+        let (db, _dir) = crate::db::tests::test_db().await;
+        crate::page_waits::open_all(&db).await;
+        let fee = "Members pay by card every month.";
+        let one = if whole {
+            fee.into()
+        } else {
+            format!("{fee}\n\n{section}")
+        };
+        memory(&db, "mem_a", &one).await;
+        memory(&db, "mem_b", if whole { section } else { SRC_A }).await;
+        stale_page(&db, "page_t", &["mem_a", "mem_b"]).await;
+        db.update_page_content("page_t", &body, &["mem_a", "mem_b"], "re_distill")
+            .await
+            .unwrap();
+        if whole {
+            db.delete_by_source_id("memory", "mem_b").await.unwrap();
+        } else {
+            db.update_memory("mem_a", fee).await.unwrap();
+        }
+        let global = ReadScope::Global;
+        let claimed = claim(&db, "page_t", &global, None).await.unwrap();
+        for line in lost {
+            assert!(claimed.note.contains(line), "{line}: {}", claimed.note);
+        }
+        assert!(!claimed.note.contains("Members pay"), "{}", claimed.note);
+        let token = claimed.token.unwrap();
+        let write = |body: String, said: Vec<SteepLeftOut>| {
+            let (db, token) = (&db, token.clone());
+            async move {
+                let action = STEEP_ACTION_REWRITE;
+                commit_saying(db, &token, action, Some(&body), &[], &said, None, None).await
+            }
+        };
+        let refused = write(body.clone(), vec![]).await.unwrap_err().to_string();
+        assert!(refused.contains(lost[1]), "{refused}");
+        assert!(page(&db, "page_t").await.stale_reason.is_some());
+        let said = vec![SteepLeftOut {
+            sentence: lost[0].into(),
+            why: "source_gone".into(),
+            quote: None,
+        }];
+        write(kept.into(), said).await.unwrap();
+        let after = page(&db, "page_t").await;
+        assert_eq!((after.content.as_str(), after.stale_reason), (kept, None));
+    }
+}
+
+/// Pages of the shapes that failed the test on new pages: every line of what
+/// went is named, whatever it is, and nothing else.
+#[tokio::test]
+async fn ux_ask_8_each_line_of_what_went_is_named_and_no_other() {
+    let kettle = "Pebble is a small kettle controller.";
+    let timer = "## Boil on a timer\n\nYou can start a boil at a set time.\n\n\
+        Write the time in the config file:\n\n```toml\n[timer]\nstart = \"06:30\"\n```\n\n\
+        - The timer needs the clock module.\n- It repeats every day.\n\n\
+        Hold the button to cancel a timer.";
+    let rinse = "## Cleaning\n\nRinse the tank once a week.";
+    let rules = "1. Read the rules folder.\n";
+    let preview = "2. Show a short preview:\n```\n### no-late-mail\n**Status**: \u{2705} On\n```\n";
+    let ask = "3. Ask which rule to change.";
+    let delay = "The delay is on by default.";
+    let chinese =
+        "\u{58F6}\u{88E1}\u{7684}\u{6C34}\u{6BCF}\u{5929}\u{63DB}\u{4E00}\u{6B21}\u{3002}";
+    for (page_text, one, two, left, named, not) in [
+        (
+            format!("{kettle}\n\n{timer}\n\n{rinse}"),
+            kettle.to_string(),
+            format!("{timer}\n\n{rinse}"),
+            Some(rinse.to_string()),
+            vec![
+                "set time",
+                "Write the time",
+                "[timer]",
+                "06:30",
+                "clock module",
+                "repeats every day",
+                "Hold the button",
+            ],
+            vec!["Pebble", "Rinse"],
+        ),
+        (
+            format!("{kettle}\n\n{timer}"),
+            kettle.to_string(),
+            timer.to_string(),
+            None,
+            vec!["Write the time", "06:30", "clock module"],
+            vec!["Pebble"],
+        ),
+        (
+            format!("{rules}{preview}{ask}"),
+            format!("{rules}{preview}{ask}"),
+            kettle.to_string(),
+            None,
+            vec![],
+            vec!["Read the rules", "short preview", "\n- ```"],
+        ),
+        (
+            format!("Otter answers in the team room.\n\n\u{1F9A6}\n\n{delay}"),
+            "Otter answers in the team room. \u{1F9A6} Replies can be delayed.".to_string(),
+            delay.to_string(),
+            None,
+            vec![delay],
+            vec!["\u{1F9A6}", "Otter answers"],
+        ),
+        // A number that changed; the words around it did not.
+        (
+            format!("{kettle}\n\n- Retention: 30 days"),
+            kettle.to_string(),
+            "Retention: 30 days".to_string(),
+            Some("Retention: 90 days".to_string()),
+            vec!["No source says all of this", "30 days"],
+            vec!["Pebble"],
+        ),
+        // The new number starts with the old one.
+        (
+            format!("{kettle}\n\n- timeout = 30"),
+            kettle.to_string(),
+            "timeout = 30".to_string(),
+            Some("timeout = 300".to_string()),
+            vec!["No source says all of this", "timeout = 30"],
+            vec!["Pebble"],
+        ),
+        // Nothing to go by: said so, and they may stay.
+        (
+            format!("{kettle}\n\n{chinese}\n\nIt is 5 cm.\n\nWe pay $12."),
+            format!("{kettle} We pay $12 a year."),
+            "Its lid is made of steel.".to_string(),
+            None,
+            vec!["can't tell whether", chinese, "5 cm"],
+            vec!["No source says all of this", "Pebble", "$12"],
+        ),
+    ] {
+        let (db, _dir) = crate::db::tests::test_db().await;
+        crate::page_waits::open_all(&db).await;
+        memory(&db, "mem_a", &one).await;
+        memory(&db, "mem_b", &two).await;
+        stale_page(&db, "page_t", &["mem_a", "mem_b"]).await;
+        db.update_page_content("page_t", &page_text, &["mem_a", "mem_b"], "re_distill")
+            .await
+            .unwrap();
+        match left {
+            Some(left) => db.update_memory("mem_b", &left).await.unwrap(),
+            None => db.delete_by_source_id("memory", "mem_b").await.unwrap(),
+        }
+        let claimed = claim(&db, "page_t", &ReadScope::Global, None)
+            .await
+            .unwrap();
+        for line in named {
+            assert!(claimed.note.contains(line), "{line}: {}", claimed.note);
+        }
+        for line in not {
+            assert!(!claimed.note.contains(line), "{line}: {}", claimed.note);
+        }
+    }
+}
+
+/// With a source gone, a line no other source says may have come from it, so a
+/// page with one is not up to date.
+#[tokio::test]
+async fn ux_ask_8_a_line_wenlan_cannot_check_keeps_the_page_marked() {
+    let (db, _dir) = crate::db::tests::test_db().await;
+    crate::page_waits::open_all(&db).await;
+    memory(&db, "mem_a", "Members pay by card every month.").await;
+    memory(&db, "mem_b", "Refunds are approved by hand every Friday.").await;
+    let odd = "Money goes back once someone looks at it.";
+    let body = format!("Members pay by card every month [1]. {odd}");
+    stale_page(&db, "page_t", &["mem_a", "mem_b"]).await;
+    db.update_page_content("page_t", &body, &["mem_a", "mem_b"], "re_distill")
+        .await
+        .unwrap();
+    db.delete_by_source_id("memory", "mem_b").await.unwrap();
+    let claimed = claim(&db, "page_t", &ReadScope::Global, None)
+        .await
+        .unwrap();
+    assert!(claimed.note.contains(odd), "{}", claimed.note);
+    let refused = rewrite(&db, &claimed.token.unwrap(), &body).await;
+    assert!(refused.unwrap_err().to_string().contains(odd));
+    assert!(page(&db, "page_t").await.stale_reason.is_some());
+}
+
+/// A true sentence that stands on the page three times still does after an
+/// update about something else.
+#[tokio::test]
+async fn ux_ask_8_a_repeated_sentence_stays() {
+    let (db, _dir) = test_db().await;
+    memory(&db, "mem_a", "Members pay by card every month.").await;
+    let pay = "Members pay by card every month [1].";
+    let body = format!("{pay}\n\n## Fees\n\n{pay}\n\n## Billing\n\n{pay}");
+    let token = claimed_page(&db, &body, &["mem_a"]).await;
+    let said = [SteepLeftOut {
+        sentence: "Members pay by card every month.".into(),
+        why: "repeated".into(),
+        quote: Some("Members pay by card every month.".into()),
+    }];
+    let action = STEEP_ACTION_REWRITE;
+    let refused = commit_saying(&db, &token, action, Some(pay), &[], &said, None, None).await;
+    let refused = refused.unwrap_err().to_string();
+    assert!(refused.contains("said both before"), "{refused}");
+}
+
+/// A page as a tool wrote it, waiting for an update, claimed.
+async fn claimed_page(db: &MemoryDB, body: &str, sources: &[&str]) -> String {
+    stale_page(db, "page_t", sources).await;
+    db.update_page_content("page_t", body, sources, "re_distill")
+        .await
+        .unwrap();
+    db.set_page_stale("page_t", "source_updated").await.unwrap();
+    let claimed = claim(db, "page_t", &ReadScope::Global, None).await;
+    claimed.unwrap().token.unwrap()
+}
+
+#[tokio::test]
+async fn ux_ask_8_a_value_left_in_another_place_is_asked_about_once() {
+    let (db, _dir) = test_db().await;
+    memory(&db, "mem_a", "The Tally plan costs $15 a month.").await;
+    let body = "The Tally plan costs $12 a month [1].\n\nA year of the Tally plan is twelve \
+                payments of $12 [1].\n\nLunch on Friday was $12 too [1].";
+    let token = claimed_page(&db, body, &["mem_a"]).await;
+    let half = body.replacen("$12", "$15", 1);
+    let said = vec![SteepLeftOut {
+        sentence: "The Tally plan costs $12 a month.".into(),
+        why: "no_longer_true".into(),
+        quote: Some("costs $15 a month".into()),
+    }];
+    let write = || {
+        let action = STEEP_ACTION_REWRITE;
+        commit_saying(&db, &token, action, Some(&half), &[], &said, None, None)
+    };
+    let asked = write().await.unwrap_err().to_string();
+    assert!(asked.contains("$12: a year of the tally plan"), "{asked}");
+    assert!(!asked.contains("lunch"), "{asked}");
+    // The same again is the answer that it is right.
+    assert_eq!(write().await.unwrap().outcome, "written");
+}
+
+/// On 2026-12-29 three pages were refused again and again for sentences their
+/// sources never said, which the update had to keep word for word.
+#[tokio::test]
+async fn an_update_answers_only_for_the_sentences_it_writes() {
+    let (db, _dir) = test_db().await;
+    memory(&db, "mem_a", SRC_A).await;
+    memory(&db, "mem_b", "每晚的備份會存到雲端硬碟。").await;
+    let old = "Refunds take a week [1].\n\nGuests may not export reports [1].\n\n\
+               Winter tires go on in November [1].";
+    let token = claimed_page(&db, old, &["mem_a", "mem_b"]).await;
+
+    let invented = "The office parrot answers every support call.";
+    for cite in ["", " [1]"] {
+        let refused = rewrite(&db, &token, &format!("{old}\n\n{invented}{cite}")).await;
+        let refused = refused.unwrap_err();
+        assert!(matches!(refused, SteepError::CitationGate(_)));
+        let refused = refused.to_string();
+        assert!(refused.ends_with(&format!("\n- {invented}")), "{refused}");
+    }
+
+    // One in another language than its source can't share its words.
+    let body = format!("{old}\n\n{BODY_A}\n\nBackups go to a cloud drive each night [2].");
+    let done = rewrite(&db, &token, &body).await.unwrap();
+    assert_eq!(done.outcome, "written");
+}
+
+/// A sentence with more to say than its short source stays said while that
+/// source stands, whatever changes in another one.
+#[tokio::test]
+async fn ux_ask_8_a_short_source_that_stands_keeps_its_sentence() {
+    let (db, _dir) = crate::db::tests::test_db().await;
+    memory(&db, "mem_a", "Tally uses SQLite.").await;
+    memory(&db, "mem_b", SRC_B).await;
+    stale_page(&db, "page_t", &["mem_a", "mem_b"]).await;
+    let global = ReadScope::Global;
+    let token = claim(&db, "page_t", &global, None).await.unwrap().token;
+    let long = "Tally, the invoice app for small shops in Taiwan, keeps its books in SQLite";
+    let body = format!("{long} [1]. Nightly backups copy the SQLite file to iCloud Drive [2].");
+    rewrite(&db, &token.unwrap(), &body).await.unwrap();
+
+    db.update_memory("mem_b", &format!("{SRC_B} They run at two."))
+        .await
+        .unwrap();
+    db.set_page_stale("page_t", "source_updated").await.unwrap();
+    let claimed = claim(&db, "page_t", &global, None).await.unwrap();
+    assert!(!claimed.note.contains(long), "{}", claimed.note);
 }
