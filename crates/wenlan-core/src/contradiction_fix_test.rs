@@ -3425,9 +3425,12 @@ async fn ux_ask_10_a_plain_fact_reaches_the_page_that_says_otherwise() {
 async fn ux_ask_10_the_background_leaves_a_plain_fact_to_a_chat() {
     let (db, _dir) = test_db().await;
     old_store_page(&db, "# Store\n\nWe use Redis for the queue [1].\n").await;
-    check_all(&db, &in_turn(&[])).await;
+    super::start_here(&db).await.unwrap();
     let fix = "The queue is on Postgres, not Redis.";
     save(&db, "fix", fix, "fact", None).await;
+    // A decision saved after it takes the background past it, not the chat.
+    let lunch = "Decided: lunch is at noon.";
+    save(&db, "lunch", lunch, "decision", None).await;
     let asked_nothing = in_turn(&[]);
     while super::check_next(&db, &asked_nothing, None)
         .await

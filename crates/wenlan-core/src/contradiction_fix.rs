@@ -1542,17 +1542,22 @@ pub async fn start_here(db: &MemoryDB) -> Result<(), WenlanError> {
 /// Where the pass over settled decisions is. `None` the first time, which
 /// marks where it starts.
 async fn decision_cursor(db: &MemoryDB) -> Result<Option<DecisionCursor>, WenlanError> {
-    let cursor = db
+    let cursor: Option<DecisionCursor> = db
         .get_app_metadata(DECISION_CURSOR_KEY)
         .await?
         .and_then(|raw| serde_json::from_str(&raw).ok());
+    let start = cursor.clone().unwrap_or_else(|| DecisionCursor {
+        at: chrono::Utc::now().timestamp(),
+        id: String::new(),
+    });
+    let kept = serde_json::to_string(&start)?;
     if cursor.is_none() {
-        let start = DecisionCursor {
-            at: chrono::Utc::now().timestamp(),
-            id: String::new(),
-        };
-        db.set_app_metadata(DECISION_CURSOR_KEY, &serde_json::to_string(&start)?)
-            .await?;
+        db.set_app_metadata(DECISION_CURSOR_KEY, &kept).await?;
+    }
+    // Automatic Steep moves on without looking at plain facts: they are still
+    // looked at from here.
+    if db.get_app_metadata(FACT_CURSOR_KEY).await?.is_none() {
+        db.set_app_metadata(FACT_CURSOR_KEY, &kept).await?;
     }
     Ok(cursor)
 }
