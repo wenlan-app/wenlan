@@ -733,7 +733,7 @@ pub(crate) fn retain_unchanged_manual_references(
     }
     // A corrected sentence shares its number with the ones that still cite the
     // decision it replaced. Such a number is told apart by the words before it,
-    // or by its place when the edit moved none of them.
+    // or by its place when it is the only one the edit reworded.
     let old_words: Vec<&str> = words_before_markers(old_body).collect();
     let new_words: Vec<&str> = words_before_markers(new_body).collect();
     let new_numbers = marker_numbers(new_body);
@@ -754,7 +754,11 @@ pub(crate) fn retain_unchanged_manual_references(
         if sources.all(|c| c.locator == first.locator) {
             return None;
         }
-        let at = by_words(index).or(same_places.then_some(index))?;
+        let only_one = || {
+            let mut same = (0..new_numbers.len()).filter(|&at| new_numbers[at] == number);
+            same_places && same.all(|at| at == index || by_words(at).is_some())
+        };
+        let at = by_words(index).or_else(|| only_one().then_some(index))?;
         occurrences.get(&u32::try_from(at + 1).ok()?).copied()
     };
     let mut retained = Vec::new();
@@ -3233,6 +3237,8 @@ mod tests {
             kept(moved).is_none(),
             "nothing says what the first one cites"
         );
+        let swapped = "Tickets are free [1]. Launch comes in April [1]. Tea is hot [1].";
+        assert!(kept(swapped).is_none(), "nor when both were reworded too");
     }
 
     #[test]

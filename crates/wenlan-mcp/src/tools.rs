@@ -11208,7 +11208,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Only when asked to hand off (交接) or at ~80% context: update the Brief. Replace the summary (guarded by expected_version) and add, edit, move, gate, or complete items. Read brief first and reuse its versions; conflicts are reported, never overwritten. The first update creates the Brief. Local stdio only.",
+        description = "Only when asked to hand off (交接), for Brief lines Wenlan names, or at ~80% context: update the Brief. Replace the summary (guarded by expected_version) and add, edit, move, gate, or complete items. Read brief first and reuse its versions; conflicts are reported, never overwritten. The first update creates the Brief. Local stdio only.",
         annotations(
             title = "Update brief",
             read_only_hint = false,
@@ -11225,7 +11225,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Only when asked (交接) or at ~80% context. Writes the Brief, never memory: one summary, one line per item. Replace the summary (guarded by expected_version); add, edit, move, gate or complete items. Needs a summary, at least one mutation, or both. Read brief first and reuse its versions; conflicts are reported, never overwritten. Reuse operation_id to retry.",
+        description = "Only when asked (交接), for Brief lines Wenlan names, or at ~80% context. Writes the Brief, never memory: one summary, one line per item. Replace the summary (needs expected_version); add, edit, move, gate or complete items. Needs a summary, at least one mutation, or both. Read brief first and reuse its versions; conflicts are reported, never overwritten. Reuse operation_id to retry.",
         annotations(
             title = "Handoff",
             read_only_hint = false,
@@ -12732,7 +12732,7 @@ impl ServerHandler for WenlanMcpServer {
              - capture feeds it: one durable insight per call (a preference, decision, correction, fact), \
                with the why. What to store and what to skip is spelled out in the capture tool description.\n\
              - brief carries work across sessions: read it when resuming project work or when the user asks to \
-               catch up. handoff writes it for the next session, only when asked (交接) or ~80% context.\n\
+               catch up. handoff writes it for the next session, only when asked (交接), for Brief lines a reply names, or at ~80% context.\n\
              - recall finds one specific thing (\"what's Alice's role?\", \"our auth decision\").\n\
              - get_page_sources shows what a page rests on.\n\
              - Before your first task, call read_personal_rules (shared: the user, rules, work) \

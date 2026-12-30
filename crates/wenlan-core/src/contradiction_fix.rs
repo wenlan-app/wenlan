@@ -451,24 +451,28 @@ async fn link_next_unnamed_decision(
             text = saved.content;
         }
     }
+    // A question nobody answered stays for the next conversation.
+    let replaced = if earlier.is_empty() {
+        None
+    } else {
+        ask_replaced(&text, &earlier, model).await?
+    };
     db.checked_unnamed_decision(&id).await?;
-    if !earlier.is_empty() {
-        // One at most: a second would be forgotten whole, with nobody asked.
-        if let Some(replaced) = ask_replaced(&text, &earlier, model).await? {
-            let old = &earlier[replaced].source_id;
-            if db
-                .link_saved(&id, old, Some((&text, &earlier[replaced].content)))
-                .await?
+    // One at most: a second would be forgotten whole, with nobody asked.
+    if let Some(replaced) = replaced {
+        let old = &earlier[replaced].source_id;
+        if db
+            .link_saved(&id, old, Some((&text, &earlier[replaced].content)))
+            .await?
+        {
+            report.replaced = Some((id.clone(), old.clone(), its_space));
+            let ids = [id.clone(), old.clone()];
+            let what = "updated with new reasoning";
+            if let Err(error) = db
+                .log_agent_activity(NIGHT_AGENT, "refine", &ids, None, what)
+                .await
             {
-                report.replaced = Some((id.clone(), old.clone(), its_space));
-                let ids = [id.clone(), old.clone()];
-                let what = "updated with new reasoning";
-                if let Err(error) = db
-                    .log_agent_activity(NIGHT_AGENT, "refine", &ids, None, what)
-                    .await
-                {
-                    log::warn!("[contradiction-fix] activity not logged: {error}");
-                }
+                log::warn!("[contradiction-fix] activity not logged: {error}");
             }
         }
     }

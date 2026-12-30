@@ -136,6 +136,9 @@ fn check_text(check: &SentenceCheck) -> String {
         (AiMemorySessionState::Done, _) if !check.waits.is_empty() => {
             "Stop here: this conversation checked its share.".into()
         }
+        (AiMemorySessionState::Done, _) if !check.still_said.is_empty() => {
+            "No page is left to check.".into()
+        }
         (AiMemorySessionState::Done, _) => {
             "Nothing is left to check. Nothing more to do.".into()
         }
@@ -143,7 +146,7 @@ fn check_text(check: &SentenceCheck) -> String {
             "This is off, so nothing was checked. The person can turn it on with `wenlan steep in-chat on`.".into()
         }
         (AiMemorySessionState::Automatic, _) => {
-            "Automatic Steep checks the pages by itself. Nothing to do here.".into()
+            "Automatic Steep checks the pages by itself.".into()
         }
     };
     let mut parts: Vec<String> = checked_text(&check.checked).into_iter().collect();
@@ -376,7 +379,7 @@ mod tests {
         ] {
             assert!(text.contains(part), "{part} in {text}");
         }
-        assert!(text.ends_with("Nothing is left to check. Nothing more to do."));
+        assert!(text.ends_with("No page is left to check."), "{text}");
     }
 
     #[test]

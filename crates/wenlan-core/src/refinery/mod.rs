@@ -1760,14 +1760,15 @@ pub async fn run_redistill_page_slice(
 
     // All of it before the rewrites: one of those that keeps failing would
     // hold it up for good.
-    if let Some(report) = Box::pin(crate::contradiction_fix::check_next(
-        db,
-        provider.as_ref(),
-        knowledge_path,
-    ))
-    .await?
-    {
-        return Ok(contradiction_fix_slice(&report));
+    let next = crate::contradiction_fix::check_next(db, provider.as_ref(), knowledge_path);
+    match Box::pin(next).await {
+        Ok(Some(report)) => return Ok(contradiction_fix_slice(&report)),
+        Ok(None) => {}
+        // Without the search model it waits; the pages below do not.
+        Err(WenlanError::Embedding(error)) => {
+            log::warn!("[re-distill-slice] settled decisions wait: {error}");
+        }
+        Err(error) => return Err(error),
     }
 
     let cursor = load_background_stale_cursor(db).await;

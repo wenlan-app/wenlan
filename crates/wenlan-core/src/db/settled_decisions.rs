@@ -187,9 +187,10 @@ impl MemoryDB {
         ];
         if replaced.is_some() {
             // These may be forgotten: never one saved since, which may be the
-            // newest answer, nor one the person said yes to.
+            // newest answer, nor one the person said yes to, nor one that
+            // replaced another, which would come back.
             conditions.push(
-                "COALESCE(m.stability, 'new') <> 'confirmed'
+                "COALESCE(m.stability, 'new') <> 'confirmed' AND m.supersedes IS NULL
                  AND (m.created_at, m.rowid) < (SELECT s.created_at, s.rowid FROM memories s
                                        WHERE s.source_id = ? AND s.source = 'memory'
                                          AND s.chunk_index = 0)"

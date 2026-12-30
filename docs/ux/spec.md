@@ -1365,14 +1365,16 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   When it says the new one takes the place of one of them, the copy already
   saved is linked to it and nothing is stored twice; the earlier one is marked
   as replaced, and its pages catch up as in UX-HAND-7.
-  If the tool names none and an earlier decision shares at least half its words
-  with the new one, the page check asks once whether the new one replaces it.
+  If the tool names none and at least half the main words of the new decision or of
+  an earlier one are in the other, the page check asks once whether the new one
+  replaces it. Main words are those of four letters or more, or pairs of Chinese or
+  Japanese characters, and there have to be two.
   It links at most one, only when the answer quotes what changed in both
   decisions, and never one you confirmed. Similar words alone never link them.
   Once a decision replaces another, the saving tool, or the conversation that
   answered the check, is shown once what may still give the old answer in the
   same Space. It sees up to three standing decisions or facts, excluding any
-  saved later or confirmed by you, and up to three lines of the Brief. It
+  saved later, confirmed by you or that replaced another one, and up to three lines of the Brief. It
   corrects the Brief and names any further copies of the old answer to forget
   them. Each can be restored. Tests
   `ux_who_15_a_saved_decision_is_shown_the_ones_it_may_replace`,
