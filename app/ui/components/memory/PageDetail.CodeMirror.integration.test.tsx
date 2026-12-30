@@ -963,6 +963,17 @@ describe("PageDetail with the real MarkdownEditor and CodeMirror", () => {
       expect(kept()).toHaveLength(0);
     });
 
+    it("keeps the caret between its words when an AI tool changes another word on the line", async () => {
+      const shelf = library({ ...start, content: "Call Pat on Monday." });
+      const { client } = open();
+      const view = await editor();
+      act(() => { view.focus(); view.dispatch({ selection: { anchor: 5 } }); });
+      shelf.change("Call Pat on Friday.");
+      act(() => { client.setQueryData(["page", PAGE.id], shelf.page()); });
+      await waitFor(() => expect(view.state.doc.toString()).toBe("Call Pat on Friday."));
+      expect(view.state.selection.main.head).toBe(5);
+    });
+
     it("keeps the caret in the text when an AI tool changes another paragraph", async () => {
       const shelf = library(start);
       const { client } = open();
