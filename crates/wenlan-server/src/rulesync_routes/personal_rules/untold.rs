@@ -48,7 +48,7 @@ pub(in crate::rulesync_routes) fn untold_in(manifest: &Manifest, told: &Told) ->
     let shared = super::super::rule_line_share::shared_lines_waiting(manifest, None);
     let mut rules: Vec<_> = made
         .chain(shared.into_iter().filter_map(|line| {
-            let moved_on = taken_out_since(manifest, line.at, &line.lines);
+            let moved_on = shared_moved_on(manifest, line.at);
             shared_by_itself(line, moved_on)
         }))
         .filter(|rule| !told.covers(rule.at, &rule.code))
@@ -132,35 +132,31 @@ pub(super) fn moved_on(manifest: &Manifest, change: &AutoChange) -> bool {
 
 fn changed_after(manifest: &Manifest, change: &AutoChange, layer: &PersonalRuleLayer) -> bool {
     let made = manifest.auto_changes.iter();
-    made.skip_while(|other| other.id != change.id)
-        .skip(1)
-        .filter(|other| other.state == AutoState::Applied)
-        .any(|other| {
-            matches!(&other.target, AutoTarget::AiRules { layers, .. }
-                if layers.iter().any(|changed| changed.layer == *layer))
-        })
+    any_touches(
+        made.skip_while(|other| other.id != change.id).skip(1),
+        layer,
+    )
 }
 
-/// Whether a change on record took one of the shared `lines` out after `at`.
-/// Where it stands again, someone put it back, and it is no longer the share's.
-pub(super) fn taken_out_since(manifest: &Manifest, at: u64, lines: &[String]) -> bool {
-    let has = |text: &str, line: &String| text.lines().any(|of| of.trim() == line.trim());
-    manifest
+fn any_touches<'a>(
+    mut changes: impl Iterator<Item = &'a AutoChange>,
+    layer: &PersonalRuleLayer,
+) -> bool {
+    changes.any(|change| {
+        change.state == AutoState::Applied
+            && matches!(&change.target, AutoTarget::AiRules { layers, .. }
+                if layers.iter().any(|changed| changed.layer == *layer))
+    })
+}
+
+/// Whether the shared rules were changed on record after `at`. A line shared
+/// then can have been taken out and put back with the person's yes.
+pub(super) fn shared_moved_on(manifest: &Manifest, at: u64) -> bool {
+    let later = manifest
         .auto_changes
         .iter()
-        .filter(|change| change.state == AutoState::Applied)
-        .filter(|change| u64::try_from(change.at).is_ok_and(|then| then >= at))
-        .filter_map(|change| match &change.target {
-            AutoTarget::AiRules { layers, .. } => Some(layers),
-            _ => None,
-        })
-        .flatten()
-        .filter(|layer| layer.layer == PersonalRuleLayer::Shared)
-        .any(|layer| {
-            lines
-                .iter()
-                .any(|line| has(&layer.before, line) && !has(&layer.after, line))
-        })
+        .filter(|change| u64::try_from(change.at).is_ok_and(|then| then > at));
+    any_touches(later, &PersonalRuleLayer::Shared)
 }
 
 fn shared_by_itself(line: RuleLinesSharedLine, moved_on: bool) -> Option<UntoldRule> {

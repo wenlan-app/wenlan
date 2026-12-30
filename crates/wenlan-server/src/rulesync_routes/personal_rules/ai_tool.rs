@@ -353,8 +353,8 @@ impl Setup {
             .iter()
             .filter(|shared| super::untold::code_of(&shared.id) == code)
             .map(|shared| {
-                let out = super::untold::taken_out_since(&manifest, shared.at, &shared.lines);
-                (!out).then(|| Undoable::Shared(shared.id.clone()))
+                let moved_on = super::untold::shared_moved_on(&manifest, shared.at);
+                (!moved_on).then(|| Undoable::Shared(shared.id.clone()))
             });
         let mut fits = made.chain(shared);
         Ok(match (fits.next(), fits.next()) {

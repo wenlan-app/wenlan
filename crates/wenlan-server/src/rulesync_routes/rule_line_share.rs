@@ -1336,7 +1336,7 @@ mod tests {
             };
             AutoChange {
                 id: id.repeat(32),
-                at: found[0].at,
+                at: found[0].at + 1,
                 caller: AutoCaller::AiTool,
                 op: AutoOp::Add,
                 target: AutoTarget::AiRules {
@@ -1357,6 +1357,10 @@ mod tests {
         manifest.auto_changes = vec![yes("a", &with_it, "A\n"), yes("b", "A\n", &with_it)];
         f.setup.save(&manifest).unwrap();
         assert!(untold()[0].moved_on);
+        assert!(undo().is_err());
+        // Undo of the first of the two finds its text there and only marks it.
+        manifest.auto_changes[0].state = wenlan_core::rule_auto::AutoState::Undone;
+        f.setup.save(&manifest).unwrap();
         assert!(undo().is_err());
         assert_eq!(f.setup.load().unwrap().unwrap().master.shared, with_it);
         manifest.auto_changes.clear();
