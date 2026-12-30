@@ -54,6 +54,16 @@ async fn capture(db: &MemoryDB, id: &str, content: &str) {
     row(db, id, id, 0, id, content, "claude-code", "test").await;
 }
 
+async fn is_decision(db: &MemoryDB, id: &str) {
+    let conn = db.test_primary_session().await;
+    conn.execute(
+        "UPDATE memories SET memory_type = 'decision' WHERE source_id = ?1",
+        [id],
+    )
+    .await
+    .unwrap();
+}
+
 fn ids(items: &[NewMaterial]) -> Vec<&str> {
     items.iter().map(|m| m.item.item_id.as_str()).collect()
 }
@@ -487,6 +497,7 @@ async fn ux_hand_15_one_short_item_joins_its_page_but_makes_none() {
         .unwrap();
     drop(conn);
     capture(&db, "j_a", BREAD_1).await;
+    is_decision(&db, "j_a").await;
     let item = ["j_a".to_string()];
     let unattended = claim_unattended(&db, &ReadScope::Global, &item, Some("Sourdough starter"));
     assert!(
@@ -516,6 +527,47 @@ async fn ux_hand_15_one_short_item_joins_its_page_but_makes_none() {
     attach_new(&db, &claim.token, "test").await.unwrap();
     let saved = db.get_page("p_bread").await.unwrap().unwrap();
     assert!(saved.source_memory_ids.contains(&item[0]));
+}
+
+/// Nothing would write a plain fact in (UX-ASK-10), so adding it would only mark
+/// a page that is right, and take the fact off the list.
+#[tokio::test]
+async fn ux_hand_15_what_no_update_would_write_in_marks_no_page() {
+    let (db, _dir) = test_db().await;
+    page(&db, "p_bread", "Sourdough starter").await;
+    let conn = db.test_primary_session().await;
+    conn.execute("UPDATE pages SET space = 'test', workspace = 'test'", ())
+        .await
+        .unwrap();
+    drop(conn);
+    let before = db.get_page("p_bread").await.unwrap().unwrap();
+    let scope = ReadScope::Global;
+    let title = Some("Sourdough starter");
+    capture(&db, "f_a", BREAD_1).await;
+    let short = claim_new_on(&db, &scope, &["f_a".into()], None, title).await;
+    assert!(
+        matches!(short, Err(SteepError::Invalid(why)) if why.contains("only a saved decision"))
+    );
+    capture(&db, "f_b", &BREAD_2.repeat(20)).await;
+    let both = ["f_a".to_string(), "f_b".to_string()];
+    for write in [false, true] {
+        let claim = claim_new_on(&db, &scope, &both, None, title).await.unwrap();
+        let done = if write {
+            commit_new(&db, &claim.token, "Sourdough starter", BODY, "test", None).await
+        } else {
+            attach_new(&db, &claim.token, "test").await
+        };
+        assert!(matches!(done, Err(SteepError::Invalid(_))));
+        release_new(&claim.token).unwrap();
+    }
+    let after = db.get_page("p_bread").await.unwrap().unwrap();
+    assert_eq!(after.stale_reason, before.stale_reason);
+    assert_eq!(after.source_memory_ids, before.source_memory_ids);
+    assert_eq!(new_material_count(&db, &scope).await.unwrap(), 2);
+    // Long enough to stand alone, and still no reason to pay for another run.
+    let list = list_new(&db, &scope, 50, None).await.unwrap();
+    read_by_a_run(&db, &list.items).await.unwrap();
+    assert_eq!(worth_a_run(&db, &scope).await.unwrap(), 0);
 }
 
 #[tokio::test]

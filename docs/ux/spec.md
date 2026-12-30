@@ -502,6 +502,20 @@ says otherwise, build to these.
   says "all your tools" only when that is so, and names a tool that keeps its own version.
   After Undo the line says what came back, or why it could not. Later the skill's tile says it,
   with Undo while it is kept. Tests in `SkillUpdatedLine.test.tsx`.
+  On the one card of UX-CHAT-30 a skill whose newest text reached the person's tools
+  outside this chat stands under the chat's own changes, "Skill updated meanwhile", with the old and
+  the new words, where the text is now ("Now the same in all your tools."), and an Undo of its
+  own that takes back only that skill. Two stand there; more are counted on the line of UX-ASK-6,
+  where Show has their words. It is told once (UX-ASK-9), and the Skills page still lists it.
+  When a skill changed again before a card showed it, the newest words stand there and the card says
+  how often it changed before. After Undo it names the tool that keeps its own edit.
+  When this chat changed the same skill too, one Undo would take back both, so it stands there without one.
+  An answer the person gave on a skill's question is not told. Not yet on the card: a rule, a
+  command or a subagent changed outside the chat, and a skill updated by its author. Checked by
+  `ux_ask_5_a_skill_changed_elsewhere_stands_on_the_card_with_its_own_undo`,
+  `ux_ask_5_a_sent_skill_edit_is_told_until_a_card_showed_it_with_its_undo`,
+  `ux_chat_29_the_card_undoes_the_skill_save_it_shows` and
+  `ux_ask_5 a skill changed outside the chat shows its old and new words and has its own Undo`.
 - **UX-ASK-6** `planned` Everything else that is settled just updates, told in one line
   with a count and Undo. Built for pages on the one card of UX-CHAT-30: what
   another chat, another AI tool or Wenlan itself changed is one line under the chat's own
@@ -513,7 +527,8 @@ says otherwise, build to these.
   listed later. A page an AI tool archived is on it too, without
   what it changed there just before; one Wenlan archived by itself, or with no
   name recorded, is not.
-  Not yet on it: memories, rules, skills, About you (told in its own line, UX-YOU-2).
+  Skills stand on their own (UX-ASK-5). Not yet on it: memories, rules, About you (told in
+  its own line, UX-YOU-2).
   Checked by `ux_ask_6_several_updates_of_a_page_are_one_change_with_one_undo`,
   `ux_ask_6_a_page_an_ai_tool_archived_is_told_with_its_undo` and
   `ux_ask_6 what changed outside the chat is one line, with a list and an Undo of its own`.
@@ -539,6 +554,37 @@ says otherwise, build to these.
   Checked by `ux_ask_9_a_change_is_told_until_a_card_showed_it` and
   `ux_ask_9_a_refused_write_does_not_hide_what_another_tool_changed`. Not yet: a chat that
   changes nothing itself shows no card, so it does not tell.
+- **UX-ASK-10** `shipped` For now, Wenlan updates pages only after a new decision, a
+  corrected fact or an edited file. All other pages stay as they are, marked as out of
+  date (Qi-Xuan, 2026-12-29, on the card "Run the page update test a fourth time, with
+  Wenlan doing less by itself?": "Yes, start with the simple cases"). So, in Steep, in a
+  chat and in Wenlan's background, a page waits, and says why, when: a source of it was
+  removed, forgotten or put on hold and nothing that stands took its place; a line it
+  uses is gone from its source, and neither a new wording of it there nor a new decision
+  came instead; all that is new is a memory that is no decision and is not about
+  anything the page says (one that is may correct it: the AI that reads both tells, and
+  where it finds nothing to correct, a chat leaves the page marked); or only a page it
+  builds on changed. For the same reason Wenlan adds a newly saved memory to a page that
+  exists only when it is a decision (UX-HAND-12); the rest is offered under "Not written
+  yet". When Wenlan can't tell, the page waits. A page that waits for one of the first
+  two is not changed by a new decision or by changed code either. "Update from sources",
+  which the person presses, does what it did. On the page itself, one that
+  waits says "This page may be out of date.", after a press that changed nothing too, and
+  names the AI tool only where the tool would update it. A chat often saves a correction as a plain
+  fact that does not say what it corrects, so in a chat, and not yet in the background, such
+  a fact is also checked against the closest pages that say something about the same
+  thing, and an AI tells whether it corrects them. A page that has newer word on the
+  same thing is not asked about an older fact. Every fact and decision saved is looked
+  at, in order, and what is not yet looked at counts as still to check. A check is shown
+  every line of a page, headings too, and a page with a line that was not shown is
+  marked; so is one whose title still says the old thing. A line the AI called wrong
+  stays open until it is changed or the AI says it is right after all, and a line that
+  has the old value too is asked about; without an answer the page keeps its mark. What
+  a check could not put right is shown with the page's sources to whoever reads the page
+  next, so the mark does not go unseen. In Steep, what the user decided is never called
+  unverified, and the old statement does not stay beside the new one. How Wenlan reads
+  "simple" here is proposed by the agents, not yet confirmed by Qi-Xuan. Each other case
+  opens after its own test and their yes.
 
 What waits today for safety still waits, such as hidden characters, text that looks
 like a key, a change that would replace newer lines, a tool's file under review, and a
@@ -554,6 +600,55 @@ When built, these replace parts of UX-WHO-2, UX-WHO-3, UX-HAND-7, UX-HAND-9, UX-
 (a newer version of a confirmed preference), UX-CHAT-7 (point 4), UX-CHAT-19, UX-MEM-7,
 UX-SKILL-36, UX-SKILL-43 (a new version's text now counts too), UX-SKILL-45 and
 UX-SKILL-50. The PR that builds a part changes that rule.
+
+Built so far for UX-ASK-5: the person's own sentences on a page, in a Claude Code or Codex
+conversation (UX-WHO-2).
+
+Built so far for UX-ASK-8: when a memory or a decision changed, Wenlan's
+background corrects one sentence at a time or adds a passage (UX-HAND-7,
+UX-HAND-12). When an AI tool brings a page up to date with Steep, every sentence
+the page had is still there, moved or touched up, or the tool says why it goes: no
+longer true, said elsewhere, repeated, or its source is gone. It quotes what shows
+it: the source's words that say otherwise, or the page's sentence that says the same,
+and Wenlan checks that the words are there, that no source as new as that one still
+says the sentence, and that a source called gone is gone. One that goes unsaid is named and nothing is
+saved. The tool reads each source whole, and hears when one was forgotten. The
+reasons are kept with the page's version, which can be undone; the screens do not show
+them yet, and an update that waits as a card does not keep them. When a source was
+removed, a sentence that cites only that source needs no reason. The four reasons are
+proposed by the agents, not yet confirmed by Qi-Xuan. Not covered yet: a page written again
+because its code changed, a page made from files alone, a locked page (its update is
+a card), diagrams, a page an AI tool edits outside Steep, whether the quoted words
+really say otherwise, and rewording a sentence the news does not mention, which is
+asked not to happen but not stopped. A sentence, list item or line of code
+that a source said and no source says any more, or not with as many of its words, is named to the tool, whether it cites
+one or not, and the page is not marked up to date while it is there in those words,
+also not when Wenlan's background or a chat checks it one sentence at a time.
+When a source is gone, so is every line of the page that no source left says, except
+on a page that also rests on code. A line whose words can't tell (a very short one, one
+in another script than the sources left, or one citing a link that is still there) is
+named apart, and may stay. To know this, Wenlan keeps fingerprints of the
+page's own lines when a source changes, never the source's words. Not noticed when a
+source only changed: a "not" it gained, the smaller half of a line written from two
+sources when it has no number, a very short sentence, one in another script than its source, one the page had said in quite
+other words, and a heading left empty, which the tool is only told of. A sentence that
+stood twice before the update stays twice. When a value was changed in one sentence and the page still has the old one in
+another about the same thing, the tool is asked once. The tool answers for the
+sentences it writes, not for old ones its sources never said, and a refusal names each
+sentence it is about. Tests
+`ux_ask_8_a_page_that_says_what_its_source_cut_stays_marked`,
+`ux_ask_8_a_value_left_in_another_place_is_asked_about_once`,
+`ux_ask_8_an_update_may_not_leave_out_a_sentence`,
+`ux_ask_8_what_counts_as_left_out`,
+`ux_ask_8_a_long_source_is_read_to_its_end`,
+`ux_ask_8_uncited_lines_from_a_cut_part_are_named`,
+`ux_ask_8_each_line_of_what_went_is_named_and_no_other`,
+`ux_ask_8_a_line_wenlan_cannot_check_keeps_the_page_marked`,
+`ux_ask_8_a_repeated_sentence_stays`,
+`ux_ask_8_a_page_that_says_what_its_source_took_back_stays_marked`,
+`ux_ask_8_a_line_from_two_sources_with_one_old_number_stays_marked`,
+`ux_ask_8_the_tool_hears_that_a_source_was_forgotten_and_what_rested_on_it` and
+`ux_ask_8_only_what_a_gone_source_said_may_go_with_it`.
 
 原文：Qi-Xuan 2026-12-29（"most of the stuff just get updated, even the things I saved. But
 the hard part is, how do we know what worth the attention to review"；"Usually my saying
@@ -713,6 +808,58 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   it. The answer to the person's own request always comes last, so no helper works
   on after it. `wenlan steep in-chat off` turns it off. Test (what it is told)
   `plugin/hooks/test-session-pages.sh`.
+- **UX-HAND-17** `planned` When a Claude Code or Codex chat saves a decision that
+  replaces an earlier one, that same chat brings the pages
+  it made wrong up to date, before it writes its answer and without being asked. The
+  save hands it the first page; it says which sentences no longer hold, and Wenlan
+  writes the change. The answer then names each updated page with one Undo for all of
+  them, old and new words where the sentence was the person's own, and says what
+  still waits and why. The answer may come a little later for this.
+  Proposed by the agents, not yet confirmed by Qi-Xuan: at most three pages in that
+  chat, the ones that rest on the earlier decision first, then the closest in the
+  same Space, up to eight in all; the ones it does not reach wait their turn, and the
+  next chat takes them first. No page is marked done because a chat ended. A decision
+  with no page to look at costs no extra step. From a web chat, the pages still wait
+  for a Claude Code or Codex chat, and where automatic Steep corrects sentences by
+  itself it does this instead. Who may be changed without asking follows UX-ASK-1
+  to 8; the switches, locked pages, shared Spaces and private text follow UX-HAND-7,
+  9 and 10. An open page updates in place (screens: their own rule). It stays off
+  until the update test on at least 100 pages nobody built it with passes, and the
+  added wait is measured then.
+  Built so far, switched off: the save in Claude Code and Codex, the pages that wait,
+  and the decision on each page version it changed. Undo takes back every page when
+  the person says undo in that chat; one button for all of them is not built. A chat
+  that answers before the check is over is told which pages are not checked yet, and says so. On one
+  page, every sentence that rests on the earlier decision changes with the others or
+  none does: where a reason for the old choice, a quotation or a drawing would still
+  argue for it, the page stays as it was and marked, and an AI tool brings it up to
+  date with Steep. Wenlan puts the new words where the wrong ones stand and changes
+  nothing else of a sentence; a line of code with the old value changes too. When a page
+  stays as it was, the answer says so once, as one that waits for a later run, and the same
+  question about the same text is not asked again. Where one of the sentences is the
+  person's own, they are asked about that one as before, and one they said no to keeps
+  the page as it is, still marked. A decision in no Space goes with the pages in no Space, and a
+  decision that replaces one is saved in the earlier one's Space unless another was
+  named or other people read that one. The first test on new pages (12-29) damaged 3
+  of the 10 pages this way changed; the second, on 47, damaged none, but 9 kept
+  something wrong and were called up to date, nearly all with a decision in no Space;
+  in the third, 21 were right, 2 damaged, 5 kept something wrong and were called up to
+  date, and 68 stayed as they were, marked.
+  Tests
+  `ux_hand_17_code_with_the_old_value_changes_too`,
+  `ux_hand_17_the_same_question_is_not_asked_twice`,
+  `ux_hand_17_a_decision_in_no_space_reaches_the_pages_in_no_space`,
+  `ux_hand_17_a_replacement_lands_in_the_space_of_the_old_one`,
+  `ux_hand_17_all_that_rests_on_the_old_decision_changes_or_nothing_does`,
+  `ux_hand_17_a_quotation_that_still_says_the_old_thing_keeps_the_page_as_it_is`,
+  `ux_hand_17_a_sentence_it_did_not_name_is_asked_about`,
+  `ux_ask_8_a_correction_keeps_the_rest_of_the_sentence_word_for_word`,
+  `ux_hand_17_a_decision_saved_during_a_check_still_waits`,
+  `ux_hand_17_the_chat_that_changes_a_decision_fixes_its_pages_and_names_the_rest`,
+  `ux_hand_17_a_chat_that_ends_early_marks_nothing_done`,
+  `ux_hand_17_a_saved_change_brings_its_page_to_the_same_chat` and
+  `ux_hand_17_a_check_says_which_pages_still_wait_and_why`.
+  原文："Agree all and also consider the web UI experiences"（2026-12-29 04:21Z, on the journey list whose change 1 reads "Change your mind once, and see it finish. The chat where you say it also fixes the pages it made wrong", with "the answer comes a little later"）
 - **UX-HAND-10** `shipped` With automatic Steep on and an AI for pages that is
   not Claude (on this computer, or at the person's own address), or none
   chosen, the background leaves the sentences a newer decision made wrong, and
@@ -794,22 +941,26 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `ux_hand_14_with_no_brief_the_space_or_the_space_names_come`,
   `ux_hand_14_the_owners_web_app_gets_the_built_in_skill_too` and
   `ux_hand_14_every_skill_is_named_within_the_budget`.
-- **UX-HAND-15** `shipped` One short new fact goes into the page it belongs to:
-  the person's AI tool reads the page and may add the fact to it, by that page's
-  exact title and in the fact's own Space, but never makes a page of it alone.
+- **UX-HAND-15** `shipped` One short new decision goes into the page it belongs to:
+  the person's AI tool reads the page and may add it, by that page's exact title
+  and in its own Space, but never makes a page of it alone. Anything else, short or
+  long, is not added to a page that exists until UX-ASK-10 lets more pages be
+  updated: it would only mark a page that is right. It stays under "Not written yet".
   When an AI tool has seen the short facts that wait and left them, they start no
   other run until a new or changed fact or page comes, so nobody pays each night
   for the same answer; asked for, the list still shows them. Automatic Steep
   leaves such a fact to the AI tool. Proposed by the agents, not yet confirmed
   by Qi-Xuan. Tests
-  `ux_hand_15_one_short_item_joins_its_page_but_makes_none` and
+  `ux_hand_15_one_short_item_joins_its_page_but_makes_none`,
+  `ux_hand_15_what_no_update_would_write_in_marks_no_page` and
   `ux_hand_15_short_items_a_run_left_start_no_run_until_something_is_new`.
 - **UX-HAND-16** `shipped` Pages and facts that wait for Steep are the AI tool's
   work: it brings them up to date and names the pages in one line, or leaves
   them for a later run and says so only when asked. It never tells the person to
   run Steep, except in the first steps of a new library. Proposed by the agents,
-  not yet confirmed by Qi-Xuan. Test
-  `ux_hand_16_what_waits_for_steep_is_never_handed_to_the_person`.
+  not yet confirmed by Qi-Xuan. Tests
+  `ux_hand_16_what_waits_for_steep_is_never_handed_to_the_person` and
+  `ux_hand_16_what_a_check_could_not_finish_is_not_handed_to_the_person`.
 
 ## Home
 
@@ -945,7 +1096,13 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   elsewhere, "Save mine" keeps your text and the other version stays in the
   page's history. When you and an AI tool changed different paragraphs, both
   changes stay without a question; the same paragraph still asks (proposed by
-  an agent, 2026-12-29, not yet settled by the maintainer). Tests: `pageAutosave.test.ts`, `PageDetail.test.tsx`.
+  an agent, 2026-12-29, not yet settled by the maintainer). Words a closing tab
+  could not save are kept in that browser for 30 days and come back, saved, when the page
+  is opened there again; if the same paragraph changed meanwhile it asks. A
+  change from elsewhere never takes the caret out of the text (both proposed
+  by an agent, 2026-12-30, not yet settled by the maintainer). Tests:
+  `pageAutosave.test.ts`, `PageDetail.test.tsx`,
+  `UX-SAVE-1 a tab closed right after an AI tool changed the page`.
 - **UX-SAVE-2** `shipped` When Wenlan stops and is back, an open screen reads
   again by itself what it could not load; nobody has to reload it. Proposed by
   an agent (2026-12-29), not yet settled by the maintainer. Test
@@ -956,6 +1113,13 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   heading is refused with a message on the page. Proposed by an agent
   (2026-12-29), not yet settled by the maintainer. Test
   `UX-SAVE-3 keeps the caret in the title after a refused rename, so Escape only cancels it`.
+- **UX-SAVE-4** `shipped` An open window keeps its lists of pages up to date by
+  itself. A page an AI tool wrote, or one that arrived from another computer,
+  is there within seconds (up to a minute while many change, longer in a very
+  large library), and one an AI tool or another computer deleted goes; nobody has to
+  load the window again. What is being typed in an open page is never touched.
+  Proposed by an agent (2026-12-30), not yet settled by the maintainer. Test
+  `UX-SAVE-4 an open window lists a page that arrived, drops one deleted elsewhere, and leaves the open page alone`.
 - **UX-VIEW-3** `shipped` The first screen is only for people; the details for
   AI are one collapsed section.
   原文：第一屏只有給人看的，給 AI 的細節是一個收起來的展開。
@@ -993,6 +1157,13 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   stays open, so a new one can be added without changing the others.
   原文：「心智图应该要表达的是整个对话的它的那个就是抽象的结构，或是帮助你思考的结构」「我觉得它应该是根据对话的形式去决定的」（2026-11-01 18:10）「总之就是保留对未来的那个弹性吧」「我希望它是大方向定好之后下面都可以」（2026-11-01 19:52）
 
+- **UX-VIEW-10** `shipped` A picture, video or sound whose file is not on this
+  computer shows one quiet line naming it ("Home can't be shown on this
+  computer"), never a broken picture or an empty player. The page's text is
+  not changed. The file shows when the page is opened again once it is there.
+  Tests: `UX-VIEW-10: says so where a file is not on this computer`.
+  Proposed by the AI (2026-12-28); Qi-Xuan has not seen it yet.
+
 ## Who said each sentence
 
 - **UX-WHO-1** `shipped` Each sentence retains whether it is yours (including
@@ -1021,13 +1192,33 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   it has gone out of date. It never proposes a rewording. When you explicitly
   ask an AI tool to change or remove your sentence, the change lands directly:
   history lists it as asked by you, with your words, and restoring an earlier
-  version undoes it. A restore is never refused because sources no longer back
+  version undoes it. The same holds when you typed a decision that replaces
+  what your sentence says: the conversation that brings your pages up to date
+  (UX-HAND-9) changes the sentence and shows you the old and the new words,
+  with undo. It counts only when Wenlan finds your line in the transcript your
+  AI tool keeps on this computer, outside quoted lines, code, mails, attachments
+  and long pastes, when you typed it after that sentence was written, and when
+  the answer quotes the words of it that decide (UX-ASK-7). A short paste with
+  no mark looks typed; the AI that answers is told to leave out what only passes
+  on someone else's words. A line that names a password or
+  key, or seems to hold personal details, is not used. Otherwise, and
+  for an imported sentence, a locked page, a page others read, or a suggestion
+  you said no to, nothing of yours changes; it is a suggestion as before. With
+  automatic Steep on it stays a suggestion too, since nobody is there to show it
+  to. Tests `ux_ask_5_a_decision_the_person_typed_changes_their_own_sentence`,
+  `ux_ask_7_their_sentence_stays_when_they_did_not_type_the_decision`,
+  `ux_ask_1_a_page_others_read_never_changes_what_the_person_wrote` and
+  `ux_ask_1_a_locked_page_still_asks_for_what_the_person_typed`. A restore is never refused because sources no longer back
   the old text; those citations are marked as weak. The Lock still holds: a
   locked page still waits as a card.
   You can delete a page you wrote from its menu in Wenlan or by typing
   `wenlan pages delete` in your own terminal and answering yes; it goes to
-  Archived pages and can be undone. An AI tool, a pipe or `--yes` cannot. Test
-  `ux_who_2_in_the_persons_terminal_their_own_page_can_be_deleted`.
+  Archived pages and can be undone. A pipe or `--yes` cannot, nor can
+  a command that Claude Code, Codex, Cursor's agent or Gemini CLI runs, also
+  when it opens a terminal of its own. An AI tool asks you first (UX-CHAT-35). Tests
+  `ux_who_2_in_the_persons_terminal_their_own_page_can_be_deleted`,
+  `ux_who_2_a_terminal_that_is_not_the_persons_own_yes_deletes_nothing_of_theirs`
+  and `ux_who_2_a_terminal_an_ai_tool_opened_is_not_the_persons`.
   A page you set to follow another page is the same standing ask: when that
   page changes, the AI tool brings yours in line, your sentences included,
   and restoring an earlier version undoes it; a locked page waits as a card.
@@ -1146,12 +1337,17 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   before need `wenlan setup` again. Test (that they are told) `plugin/hooks/test-brief-context.sh`.
   原文：「Yes」（2026-12-24 18:03Z，回答：把三個缺口當作 0.24.3 之後那一版的目標：改變一次決定，每個 AI 工具都有新的答案；先查 Wenlan 這一項由協調者歸入這個目標）
 - **UX-WHO-15** `shipped` An AI tool that saves a decision without naming the
-  one it replaces is shown the three closest standing decisions it may read.
+  one it replaces is shown the three closest standing decisions it may read, and
+  one that saves a plain fact is shown the fact or decision that is much like it.
+  The reply says that a change you settled on counts even while the work for it goes on, so
+  the tool links it without asking you.
   When it says the new one takes the place of one of them, the copy already
   saved is linked to it and nothing is stored twice; the earlier one is marked
   as replaced, and its pages catch up as in UX-HAND-7. Wenlan never decides
   this from similar words by itself. Tests
-  `ux_who_15_a_saved_decision_is_shown_the_ones_it_may_replace`.
+  `ux_who_15_a_saved_decision_is_shown_the_ones_it_may_replace`,
+  `ux_who_15_a_changed_fact_is_shown_the_one_it_is_like` and
+  `ux_who_15_a_save_reply_names_what_it_may_replace_once`.
 - **UX-WHO-6** `shipped` Opening a sentence shows the lines of the
   conversation it came from: who said each one and when, at most three, each
   opening the whole conversation at that line. When no line says the same
@@ -1393,7 +1589,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   confirm <id>` shows the memory and takes their typed yes as the card's yes,
   before and after their rules live in Wenlan. It shows the whole memory, with
   hidden characters made visible, since the yes covers all of it. Run with an
-  AI tool's name or session, without a terminal to type in, or against a
+  AI tool's name or session, by an AI tool itself (Claude Code, Codex, Cursor's
+  agent, Gemini CLI), without a terminal to type in, or against a
   Wenlan on another computer, the same command is an AI tool's confirm and is
   refused for a preference, tool problem or lesson; with no AI tool named,
   the refusal says no terminal was found and points to a terminal window or
@@ -1663,7 +1860,9 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   when it is one line, because the rules under it would mean something else, and so
   does any line taken out when Wenlan cannot tell (tabs, two headings that read
   the same); a line with hidden
-  characters, also at a line's edge, a change that would replace newer lines, a text
+  characters, also at a line's edge, a change that would replace newer lines (rules that
+  changed since the tool read them stay, and two rules added in one place are both kept; once one connection has read more than one
+  version of the text, an edit names the `version` it was made on, or nothing changes and the AI tool is told to send it; the same for a skill it saves), a text
   the person undid or declined before, a tool's file that needs review first,
   a restore, an edit to page rules, a team's copies, and a change that takes out one of
   the person's limits, UX-ASK-1, however few lines it is); a reworded line shows what it was
@@ -1731,6 +1930,7 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `ux_chat_19_an_odd_line_never_breaks_the_saved_rules`,
   `ux_chat_19_a_change_that_goes_on_by_itself_keeps_the_one_that_waits`,
   `ux_chat_19_an_undone_or_declined_change_asks_again_after_other_rules_changed`,
+  `ux_chat_19_a_change_made_on_older_rules_keeps_the_newer_ones`,
   `ux_chat_19_what_needs_the_person_waits_and_says_why`,
   `ux_chat_19_a_few_lines_taken_out_go_on_and_are_told_with_undo`,
   `ux_chat_19_a_change_that_keeps_none_of_the_lines_waits`,
@@ -1859,7 +2059,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   stops, and the AI tool says how many still wait, rule-file reviews included,
   with those the box can't show told apart from those it can ask about again.
   Only the first review is asked about; the rest are counted. A yes Wenlan
-  could not carry out for now says so and where to answer. A change the box can't show
+  could not carry out for now says so and where to answer. The AI tool never sees the
+  box, so it is told at the start to look here when the person asks what waits for them,
+  what a rule-file review it left waiting asked and what the person can pick, and that a
+  yes typed in the chat does not answer a waiting skill. A change the box can't show
   whole is counted, and the AI tool says it waits on the Rules or Skills screen and in
   `wenlan rules review`. A yes to a change that no longer fits today's rules
   changes nothing and says so. Who may answer is unchanged: only the person, in the
@@ -1872,8 +2075,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `ux_chat_23_a_change_that_no_longer_fits_says_so`,
   `ux_chat_23_what_could_not_be_checked_is_said`,
   `ux_chat_23_a_yes_that_failed_for_now_says_it_still_waits`,
+  `ux_chat_23_a_yes_without_an_answer_is_not_called_unchanged`,
   `ux_chat_23_a_waiting_review_is_never_left_out`,
   `ux_chat_23_a_review_answer_that_failed_for_now_says_so`,
+  `ux_chat_23_a_review_left_waiting_tells_the_tool_what_it_asked`,
   `ux_chat_23_a_proposed_change_is_not_counted_as_a_review_too`,
   `ux_chat_23_tool_sync_off_reads_as_no_skill_waiting`,
   `ux_chat_23_a_change_that_could_not_be_reached_still_counts`,
@@ -1935,7 +2140,7 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `ux_chat_29_an_undo_after_a_later_change_touches_nothing_and_says_so`,
   `ux_chat_29_archive_and_forget_are_told_and_undone`,
   `ux_chat_29_an_about_you_change_asks_for_no_empty_card`,
-  `ux_chat_29_a_space_made_by_a_save_is_said_beside_the_one_card`,
+  `ux_cli_5_the_ai_tool_is_asked_to_say_the_new_space`,
   `ux_chat_29_somebody_elses_edit_is_never_shown_or_undone_as_this_change`,
   `ux_chat_29_a_card_undoes_three_changes_to_one_page`,
   `ux_chat_29_undo_of_own_words_and_rules_is_asked_the_way_wenlan_takes_it`,
@@ -2441,9 +2646,12 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
 - **UX-MATERIAL-1** `shipped` A `> [!material] Title` block is drawn as a card:
   its preview, its name and one line. Neighbouring cards sit side by side. The
   file's path is never shown on the card, and the page stays plain Markdown.
+  (UX-MATERIAL-7 is for a card with several files.)
 - **UX-MATERIAL-2** `shipped` When an original changed or is gone, its card says
   so with one button, and one line above says how many need a look. Fine cards
   say nothing. A file never seen on this computer is only said to be not here.
+  In a folder, a file with a new date counts as changed, also when its size is
+  the same. A folder of over 5,000 files says how many are not checked.
 - **UX-MATERIAL-3** `shipped` One dialog settles them one after another. Changed:
   before and now, with "Still fine", "Edit the card" and "Stop tracking".
   Missing: Wenlan looks nearby first and asks where it is only when it finds
@@ -2453,6 +2661,25 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   elsewhere hears nothing about files on this computer: in a page it reads, the
   files have names and no folders, and a page it writes back keeps their paths.
   The repository of code a page relies on is named the same way.
+- **UX-MATERIAL-5** `shipped` A card names the other pages with a card for the
+  same file, or for the folder it is in, and each name opens that page there.
+  A person links nothing by hand. A folder is not used by a page that only uses
+  a file with a card of its own.
+- **UX-MATERIAL-6** `shipped` A card line `Dropped: why`, or `Dropped for
+  <picked card on the same page>: why`, fades that card. Any other page that still uses the file
+  says it was dropped and why, with one button to the one picked.
+- **UX-MATERIAL-7** `shipped` A card for several files shows each one's name. A
+  press on the name of a picture, video or sound shows or plays that one in the
+  card; a file that is gone is crossed out.
+- **UX-MATERIAL-8** `shipped` A card is one way to lay a page out, not the only
+  one. An AI tool keeps the page's own layout, and saves why a card was dropped
+  only when the person said why. A person can add a card by hand from the "/"
+  menu.
+- **UX-MATERIAL-9** `shipped` A picture, video or sound is followed wherever a
+  page names it by its full path in backticks: in a list, a table or a sentence.
+  When it changed or is gone, a few words and one button stand right after its
+  name; a fine one, or one never seen on this computer, says nothing. Any other
+  file or folder is followed only on a card, because code changes all the time.
 
 ## A page's look
 
@@ -2602,7 +2829,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   memory is not handed out until a traceable source decides it; the person
   can decide it from any AI tool or the terminal by saying which is true,
   and wherever the memory is shown or looked up it says it is on hold and
-  why. A tool merely dropping
+  why. Until then it adds nothing to a page: the page keeps its text and
+  waits. A tool merely dropping
   its note changes nothing (2026-11-21 D10: a copy dropping a line is not a
   decision that it no longer holds).
   原文：brief v3「A corrected or deleted fact can live on and keep spreading」；Astra "Prove stale facts stop spreading before proving more facts spread."（2026-12-10）。
@@ -4016,7 +4244,15 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   (ignoring case and surrounding whitespace) goes
   on, a skill that has not passed its checks asks once more first, and no
   flag answers for the person; from a pipe, a script or an AI tool's shell
-  the command stops before asking. A skill cannot keep text from the person:
+  the command stops before asking, also when Claude Code, Codex, Cursor's
+  agent or Gemini CLI opens a terminal of its own. Saving, sharing, accepting
+  or no longer sharing a skill, changing or restoring personal rules or the tool setup
+  (UX-CLI-11), reviewing a repository's rule change and going back to a
+  backup stop there too. Reading what waits, a preview and `--confirm <plan id>`
+  after the person's yes stay open to it. `wenlan rules add`
+  and `rules remove` follow UX-CLI-1. Tests
+  `ux_skill_13_a_terminal_an_ai_tool_opened_answers_no_rule_or_skill` and
+  `ux_skill_13_an_ai_tools_terminal_still_reads_what_waits`. A skill cannot keep text from the person:
   the terminal shows the skill's own text, with a visible mark in place of
   any character that would hide, repaint or not show at all, and says when a
   file is cut; Wenlan refuses to install or take in a skill with a text file
@@ -5556,7 +5792,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   ends by naming the tools whose folder holds the skill now ("eli5 is now in
   Claude Code, Codex."; "eli5 is still only in Claude Code. Run `wenlan rules
   status` to see why." when no copy was made), read back from the folders.
-  One too large for Wenlan has no button; its tag says "Only in Codex · too large"
+  One too large for Wenlan, or with a text over 65,536 characters, which no
+  screen shows in full, has no button; its tag says "Only in Codex · too large"
   or "Too large for Wenlan" when it has no tool. One refused at the press says why
   ("last30days is too large for Wenlan, so it stays only in this tool.") and
   is not offered again. Under the list is one grid of tiles sorted by name,
@@ -5876,7 +6113,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   versions, drafted on the skill as it was, are dropped, and the
   "updated · Undo" line's Undo puts back the text from before both
   (2026-12-12, product intent: copies that differ, the newest wins, told
-  after with Undo). For a new skill, when the newest is not plain, or when a
+  after with Undo). An AI tool on this computer that read the skill before
+  another tool changed it is refused and told to read it again, so its save
+  carries both changes instead of dropping one unseen. For a new skill, when the newest is not plain, or when a
   version is a tool's own copy rather than an AI tool's save, they are
   one question that says another AI tool saved a different version: the card
   shows the newest, keeps the other version on the card (See changes in the
@@ -5960,6 +6199,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   without answer buttons. Older records without saved text show the line alone.
   Tests named `ux_skill_50_*`, including
   `ux_skill_50_an_outdated_suggestion_is_set_aside_and_told_once` and
+  `ux_skill_50_a_save_on_an_older_copy_never_drops_a_newer_change`,
   `ux_skill_50_a_suggestion_still_accepted_with_base_changed_keeps_waiting`,
   `UX-SKILL-50: the opened skill shows dated set-aside suggestions and read-only changes`,
   and `UX-SKILL-50: an outdated suggestion set aside is told once`.
@@ -6478,16 +6718,25 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   saved or started because the disk is full, the terminal and the AI tools say
   the disk is full and to free some space; when Wenlan may not write in its
   pages folder or its library, they say that, and `wenlan doctor` names the
-  folder; a start that ends at once says why on a Mac and on Linux with no
+  folder. A library this account may not write in is named the same way by
+  every command that meets it, `start`, `open`, `setup`, `capture`, `status` and
+  `doctor` among them, with what to do; none sends the person to another
+  command to learn why. A start that ends at once says why on a Mac and on Linux with no
   systemd user session. When
   Wenlan goes away before it answers a save, the terminal says it may not have
   been done. A proxy set in the environment never hides a Wenlan that runs
   here. A command other tools have and
   Wenlan does not (`update`, `logs`, `save`) names the one that does it.
   `wenlan sources list` names the connected folders and what is wrong with one
-  that cannot be read.
+  that cannot be read, one this account may not open included.
   When the pages folder was moved or deleted, `wenlan pages` and `wenlan
   doctor` say so, that Wenlan still has the pages, and how to get the files back.
+  While it runs, Wenlan does not make a deleted folder again by itself, since
+  the person may put it back. A save, or the next start, makes a new one, and
+  the other pages get their files back in it by themselves: 500 at a time, every
+  half minute. A linked vault's notes stay in the vault, and their pages wait
+  without a file until the note changes there. A change that
+  failed is named in words, never by an AI tool's own command (`write_page`).
   `wenlan status` and `wenlan doctor` say when the settings file is damaged,
   which file it is, and when search works by exact words only because its model
   is missing. Tests `connect_errors_are_one_plain_line_across_cli_commands`,
@@ -6506,13 +6755,17 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_cli_4_status_says_when_search_has_no_model`,
   `ux_cli_4_connected_folders_are_listed_with_what_is_wrong`,
   `ux_cli_4_a_pages_folder_that_is_gone_is_not_an_empty_library`,
+  `ux_cli_4_a_save_after_the_pages_folder_was_deleted_brings_the_rest_back`,
+  `ux_cli_4_a_deleted_pages_folder_leaves_a_vaults_only_note_alone`,
+  `ux_cli_4_a_library_of_another_account_is_named`,
   `ux_cli_4_another_program_on_the_port_is_named_and_a_capture_is_kept` and
   `ux_cli_4_a_refusal_from_another_program_is_not_called_wenlans`.
   原文：「要讓體驗簡潔易懂」（2026-11-16 08:23Z）。
 - **UX-CLI-5** `shipped` The repository is the Space, and nobody has to set it
   up. The first time something is saved from a git repository of yours, by an AI
   tool started there or by `wenlan capture`, Wenlan makes a Space named after
-  the repository's folder and saves it there. The reply says so in one line,
+  the repository's folder and saves it there. The reply says so in one line
+  (the AI tool is asked to pass it on, so the person sees it in the chat),
   with how many earlier saves came along and the command that takes the Space
   back. Activity shows the same, with Undo for a week while the Space is there. From then on the terminal and every AI tool started in that folder use
   that Space without being told, and `wenlan status` shows which Space the
@@ -6520,7 +6773,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   A repository counts as yours when it has no `origin`, when one of its latest
   5,000 commits carries your git email, or when GitHub lets you push to it.
   In anyone else's, in your home folder and in a temporary folder no Space is
-  made and the save goes where it went before. Neither is one made when you
+  made and the save goes where it went before; the terminal says once which of
+  these it was. Neither is one made when you
   chose a default Space, named a Space, mapped the folder to one, removed the
   one Wenlan made for this repository, or removed another Space of that name
   whose saves still carry it. A preference or a fact about you belongs
@@ -6555,7 +6809,9 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_cli_5_a_default_space_you_chose_keeps_your_saves`,
   `ux_cli_5_earlier_saves_of_the_repository_come_along`,
   `ux_cli_5_whose_repository_it_is`,
+  `ux_cli_5_no_space_in_a_temporary_folder_is_said_as_that`,
   `ux_cli_5_a_first_save_from_an_ai_tool_makes_the_space_and_says_so`,
+  `ux_cli_5_the_ai_tool_is_asked_to_say_the_new_space`,
   `ux_cli_5_a_preference_makes_no_space`,
   `ux_cli_5_a_held_preference_is_offered_inside_a_project`,
   `ux_cli_5_a_preference_stays_out_of_the_folders_space`,
@@ -6583,11 +6839,15 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   the one thing left by hand, which is restarting the AI tools and trusting the
   hooks in Codex. It ends by naming `wenlan open`. On a system that cannot keep
   Wenlan running in the background, one more line names `wenlan start` for
-  after a restart. The steps before that speak only when something is wrong: no
+  after a restart. It shows no menu: a local model or an Anthropic key has
+  its own flag. The steps before that speak only when something is wrong: no
   addresses, service files or health lines. Tests
-  `ux_cli_6_setup_connects_every_ai_tool_it_finds_and_says_what_is_left` and
+  `ux_cli_6_setup_connects_every_ai_tool_it_finds_and_says_what_is_left`,
+  `ux_cli_6_plain_setup_shows_no_menu` and
   `ux_cli_6_setup_in_a_terminal_asks_two_things_and_says_what_you_got`. A tool that already has Wenlan, through its plugin or an earlier
-  run, is left as it is. Running it again keeps a saved key, local model and
+  run, is left as it is. A setup run against a Wenlan on another address
+  writes that address into each tool it connects, and refuses one that may hold a key, test
+  `a_tool_connected_to_another_wenlan_is_told_its_address`. Running it again keeps a saved key, local model and
   Steep choice, and one line says which; `keys clear`, `models clear` and `steep
   disable` drop them. A key Anthropic refuses is not saved, and a key it could
   not be asked about is saved and says so, test
@@ -6627,8 +6887,12 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   one line for each tool that got something from another, read from the tools'
   own files before and after: "Codex follows your 2 Claude Code rules and has
   your release-notes skill." When no tool got anything, one line says how many
-  rules and skills Wenlan keeps for an AI tool added later. Then how many items
-  were left as they are, if any, and `Undo: wenlan rules restore`. When
+  rules and skills Wenlan keeps for an AI tool added later. When Wenlan adds its
+  own section on looking up earlier facts to the rule files, one line says so,
+  since the person's own file gets it too; test
+  `ux_cli_8_the_line_wenlan_writes_is_not_one_of_your_rules`. Then how many items
+  were left as they are, if any, and `Undo the sharing: wenlan rules restore`,
+  which takes back rules and skills and leaves the tools connected. When
   nothing was brought in it says nothing about rules and shows no undo line; `wenlan rules adopt --dry-run` with nothing to adopt shows no plan
   id. The pointer to remembered facts an earlier Wenlan left in a rule file is
   not brought in, so installing again never doubles it; test
@@ -6643,7 +6907,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   setup continues. `--details` shows the preview with the numbered rule lines and
   `--keep-rule N[,N]` keeps selected lines in their own tools. Servers with literal keys stay in
   their original tools (UX-SKILL-27), one line each. AI and non-interactive setup never share, including with
-  `--yes`. A plan that
+  `--yes`; when skills came in, another AI tool is connected and none of them got a skill, one line names `wenlan rules share`. A plan that
   cannot be previewed completely, or that Wenlan refuses to adopt, is left
   alone with one line saying so and setup still succeeds. The switch is a
   `rulesync.on` file in the data root, so the daemon and the CLI agree and a
@@ -6757,11 +7021,15 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   and empty and the command exits zero. A missing pages folder with pages in
   the library, or a pages folder the person chose themselves, still reports
   the check as incomplete. A folder connected since Wenlan started, a file left
-  out on purpose and a file waiting for a model are not problems.
+  out on purpose and a file waiting for a model are not problems. Neither is a
+  page made from a connected file having no page file of its own. Memories that
+  only wait for the search model are said to wait, with no repair offered.
   原文：真實環境測試 2026-12（新用戶第一次跑 `wenlan lint`）。
   Tests `ux_cli_13_an_empty_default_pages_report_exits_zero`,
   `files_left_out_or_waiting_for_a_model_are_not_findings`,
   `lint_knows_a_folder_added_since_the_start`,
+  `a_page_made_from_a_connected_file_needs_no_page_file`,
+  `lint_says_memories_without_a_vector_wait_for_the_search_model`,
   `missing_default_pages_root_is_a_clean_empty_library`,
   `missing_default_pages_root_with_active_pages_stays_incomplete`,
   `missing_default_pages_root_through_symlink_stays_incomplete` and
@@ -6999,8 +7267,10 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   that is empty or already holds a Wenlan library, never one beside another way
   the library syncs, and never syncs a notes folder with that repository. Edits
   on two computers come together, and signing out leaves every page here and on
-  GitHub. AI tools can see where the library is kept and how it stands, in
-  `wenlan github`, and cannot change it.
+  GitHub. When the same person signs in again here, the library comes back to
+  the same repository by itself, unless they had stopped it. AI tools can see
+  where the library is kept and how it stands, in `wenlan github`, and cannot
+  change it.
   原文：「simple one's better」（2026-12-27 06:53Z，對象：儲存庫名字）；選擇卡「In your own Google or GitHub」（2026-12-27 16:56Z）
 - **UX-SIGN-10** `planned` The Wenlan account knows how a person signs in, where
   their library is and which computers they use, and never holds a page. On a
@@ -7034,6 +7304,10 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   the same name both stay until one of them is changed, and a skill taken out on
   one computer stays on the others and comes back only when it changes there.
   原文：「Yes, but I mean, pages/skills/rules, if they sync the gdrive, how is it different than wenlan's account」（2026-12-27 16:44Z）；「We'll still need to handle the integration of accounts and metadata and logic beyond pages/memories/and all the data」（2026-12-27 16:59Z）
+- **UX-SIGN-15** `shipped` When Wenlan cannot read whether the library syncs, or
+  which team this computer is on, Settings says so and keeps trying. It never
+  shows that as off or as no team, and offers nothing to start over it.
+  原文：（尚無本人原話；2026-12-28 夜間檢查發現，待本人看過）
 - **UX-SIGN-17** `shipped` Nobody is asked to sign in before Wenlan's account
   service is live. Until then the bottom row is Settings alone, Settings has
   Sync, with the cloud folder, where Account will be, and the terminal and AI
@@ -7118,8 +7392,9 @@ written by AI.
 - **UX-YOU-2** `shipped` When the person says a lasting fact about themself, the
   AI tool puts it on the page with their words behind it (an app on the web sends
   only the fact, UX-CLOUD-8), and says so in one line. A new fact takes the old one's place, a plan drops off after its last
-  day, and "undo" takes a change back without losing what came after it.
-  Tests `ux_you_2_a_new_fact_takes_the_old_ones_place_and_undo_puts_it_back` and
+  day, one already over is refused rather than told as added, and "undo" takes a change back without losing what came after it.
+  Tests `ux_you_2_a_plan_already_over_is_refused_and_not_told_as_added`,
+  `ux_you_2_a_new_fact_takes_the_old_ones_place_and_undo_puts_it_back` and
   `ux_you_2_a_fact_said_in_a_chat_is_added_with_the_persons_words`.
 - **UX-YOU-3** `shipped` At night Wenlan adds what the person typed about
   themself in chats that did not save it, and starts an empty page from what

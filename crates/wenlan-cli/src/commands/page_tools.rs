@@ -96,7 +96,7 @@ pub enum PageToolAction {
         /// The page's title, part of it, or its id.
         page: String,
     },
-    /// Check the original files a page's material cards name (the page_files tool).
+    /// Check the original files a page names (the page_files tool).
     Files {
         /// The page's title, part of it, or its id.
         page: String,
@@ -451,7 +451,9 @@ fn pick_file(files: &[PageFile], wanted: &str) -> Result<String> {
         .filter(|file| file.card.to_lowercase() == needle)
         .collect();
     match of_card.as_slice() {
-        [] => bail!("No material card on this page names '{wanted}'. See them with: wenlan pages files <page>"),
+        [] => bail!(
+            "This page names no original file '{wanted}'. See them with: wenlan pages files <page>"
+        ),
         [one] => Ok(one.path.clone()),
         many => bail!(
             "'{wanted}' has {} files. Name one by its path:\n{}",
@@ -467,17 +469,18 @@ fn pick_file(files: &[PageFile], wanted: &str) -> Result<String> {
 /// The files that need a look, and how many do not.
 fn files_as_text(files: &[PageFile]) -> String {
     if files.is_empty() {
-        return "This page has no material cards with an original file.\n".into();
+        return "This page names no original file.\n".into();
     }
     let mut out = String::new();
     let mut fine = 0;
     let (mut changed, mut missing, mut unseen) = (false, false, false);
     for file in files {
         let word = match file.state {
-            PageFileState::Ok => {
-                fine += 1;
+            PageFileState::Ok if file.not_checked == 0 => {
+                fine += usize::from(file.dropped.is_none());
                 continue;
             }
+            PageFileState::Ok => "Partly checked",
             PageFileState::Changed => "Changed",
             PageFileState::Missing => "Missing",
             PageFileState::NotHere => "Not on this computer",
@@ -494,6 +497,14 @@ fn files_as_text(files: &[PageFile]) -> String {
         if !file.changed_files.is_empty() {
             out.push_str(&format!("  {}\n", file.changed_files.join(", ")));
         }
+        if let Some(limit) = not_checked_text(file) {
+            out.push_str(&format!("  {limit}\n"));
+        }
+    }
+    for file in files {
+        if let Some(why) = file.dropped_text() {
+            out.push_str(&format!("{}: {why}\n  {}\n", file.card, file.path));
+        }
     }
     out.push_str(&match (fine, out.is_empty()) {
         (0, _) => String::new(),
@@ -502,8 +513,16 @@ fn files_as_text(files: &[PageFile]) -> String {
         (1, false) => "1 other is fine.\n".into(),
         (rest, false) => format!("{rest} others are fine.\n"),
     });
+    for file in files.iter().filter(|file| !file.also_in.is_empty()) {
+        let pages: Vec<&str> = file
+            .also_in
+            .iter()
+            .map(|page| page.title.as_str())
+            .collect();
+        out.push_str(&format!("{} is also in: {}\n", file.card, pages.join(", ")));
+    }
     if changed {
-        out.push_str("If a card is still right, say so with --fine <FILE>.\n");
+        out.push_str("If the page is still right, say so with --fine <FILE>.\n");
     }
     if missing {
         out.push_str("Look for a missing file with --find <FILE>, or stop following it with --stop <FILE>.\n");
@@ -516,10 +535,24 @@ fn files_as_text(files: &[PageFile]) -> String {
     out
 }
 
+/// What a very big folder leaves unchecked.
+fn not_checked_text(file: &PageFile) -> Option<String> {
+    (file.not_checked > 0).then(|| {
+        format!(
+            "This folder is very big: changes to {} of its files are not noticed.",
+            file.not_checked
+        )
+    })
+}
+
 /// What `--fine` did: a stopped file that is still gone is followed, but not fine.
 fn followed_as_text(file: &PageFile) -> String {
     if file.state == PageFileState::Ok {
-        return "Done. Wenlan follows the file as it is now.".into();
+        let mut out = "Done. Wenlan follows the file as it is now.".to_owned();
+        if let Some(limit) = not_checked_text(file) {
+            out.push_str(&format!("\n{limit}"));
+        }
+        return out;
     }
     format!(
         "Wenlan follows this file again.\n{}",
@@ -802,6 +835,13 @@ pub fn run_pages(
         PageToolAction::Delete { page, yes } => {
             let id = resolve_page(&mut session, caller, &page)?;
             let current = read_page(&mut session, &id)?;
+            if !yes && !std::io::stdin().is_terminal() {
+                bail!(
+                    "Nobody can answer here, so \"{}\" was not deleted. `--yes` deletes a page an \
+                     AI tool wrote. One you wrote needs your yes: run this in your own terminal.",
+                    title_of(&current)
+                );
+            }
             if !confirm(
                 &format!("Delete the page \"{}\"?", title_of(&current)),
                 yes,
@@ -822,6 +862,9 @@ pub fn run_pages(
                         (true, true) => "`--yes` and without a Space (`--space` or WENLAN_SPACE)",
                         (true, false) => "`--yes`",
                         (false, true) => "a Space (`--space` or WENLAN_SPACE)",
+                        (false, false) if theirs => {
+                            return anyhow!("{refused:#}{}", opened_by_an_ai_tool())
+                        }
                         (false, false) => return refused,
                     };
                     if !theirs {
@@ -1551,7 +1594,7 @@ async fn delete_folder_as_person(
 }
 
 /// Whether `wenlan memories confirm` is the person's own yes: no AI tool is
-/// named, no AI session is attached, and both ends are a terminal they type
+/// named or runs it, no AI session is attached, and both ends are a terminal they type
 /// in. Anything else goes through the `confirm_memory` tool, as an AI tool's
 /// confirm does, and the daemon refuses what only the person may confirm.
 pub fn confirm_is_the_persons(
@@ -1559,7 +1602,53 @@ pub fn confirm_is_the_persons(
     stdin_is_terminal: bool,
     stdout_is_terminal: bool,
 ) -> bool {
+    typed_by_the_person(
+        has_ai_identity || in_an_ai_tools_shell(),
+        stdin_is_terminal,
+        stdout_is_terminal,
+    )
+}
+
+fn typed_by_the_person(
+    has_ai_identity: bool,
+    stdin_is_terminal: bool,
+    stdout_is_terminal: bool,
+) -> bool {
     !has_ai_identity && stdin_is_terminal && stdout_is_terminal
+}
+
+/// What AI tools set in every command they run: Claude Code, Codex, Cursor's
+/// agent and Gemini CLI. One of them can open a terminal of its own and type
+/// yes, and that is not the person's.
+const AI_TOOL_SHELLS: [&str; 5] = [
+    "CLAUDECODE",
+    "CODEX_SANDBOX",
+    "CODEX_CI",
+    "CURSOR_AGENT",
+    "GEMINI_CLI",
+];
+
+/// Whether an AI tool runs this command, though it gave no name or session.
+pub fn in_an_ai_tools_shell() -> bool {
+    ai_tool_setting().is_some()
+}
+
+fn ai_tool_setting() -> Option<&'static str> {
+    AI_TOOL_SHELLS
+        .into_iter()
+        .find(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
+}
+
+/// Added to a refusal in a terminal that an AI tool opened, where the person
+/// may be the one typing. Empty anywhere else.
+pub fn opened_by_an_ai_tool() -> String {
+    match ai_tool_setting() {
+        Some(name) if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() => format!(
+            " An AI tool opened this terminal ({name} is set). If you are the one typing, use a \
+             terminal window you opened yourself."
+        ),
+        _ => String::new(),
+    }
 }
 
 /// What the person's terminal confirm came to: what to tell them, and
@@ -1952,6 +2041,9 @@ pub(crate) mod tests {
             kind: wenlan_types::page_files::PageFileKind::Video,
             state,
             changed_files: Vec::new(),
+            also_in: Vec::new(),
+            dropped: None,
+            not_checked: 0,
         }
     }
 
@@ -1965,7 +2057,7 @@ pub(crate) mod tests {
         assert_eq!(
             files_as_text(&files),
             "Changed: Gorge\n  /f/gorge.mp4\nMissing: Hall\n  /f/hall.png\n1 other is fine.\n\
-             If a card is still right, say so with --fine <FILE>.\n\
+             If the page is still right, say so with --fine <FILE>.\n\
              Look for a missing file with --find <FILE>, or stop following it with --stop <FILE>.\n"
         );
         assert_eq!(files_as_text(&files[..1]), "The file is fine.\n");
@@ -1979,7 +2071,55 @@ pub(crate) mod tests {
             .unwrap();
         assert!(followed_as_text(gone)
             .starts_with("Wenlan follows this file again.\nMissing: Hall\n  /f/hall.png\n"));
-        assert!(files_as_text(&[]).contains("no material cards"));
+        assert!(files_as_text(&[]).contains("names no original file"));
+    }
+
+    #[test]
+    fn page_files_name_the_other_pages_and_what_one_of_them_dropped() {
+        use wenlan_types::page_files::{PageFileDropped, PageFileUse};
+        let library = PageFileUse {
+            page_id: "page_l".into(),
+            title: "Material library".into(),
+            card: "Hall, first try".into(),
+        };
+        let mut hall = original("Hall", "/f/hall.png", PageFileState::Ok);
+        hall.also_in = vec![library.clone()];
+        hall.dropped = Some(PageFileDropped {
+            reason: "the tail is cut off".into(),
+            picked: Some("Hall".into()),
+            on: Some(library),
+        });
+        let mut first_try = original("First try", "/f/old.png", PageFileState::Ok);
+        first_try.dropped = Some(PageFileDropped {
+            reason: String::new(),
+            picked: None,
+            on: None,
+        });
+        assert_eq!(
+            files_as_text(&[first_try]),
+            "First try: dropped\n  /f/old.png\n"
+        );
+        assert_eq!(
+            files_as_text(&[hall]),
+            "Hall: dropped on \"Material library\" for \"Hall\": the tail is cut off\n  /f/hall.png\n\
+             Hall is also in: Material library\n"
+        );
+    }
+
+    #[test]
+    fn ux_material_2_a_very_big_folder_says_what_is_not_checked() {
+        let mut frames = original("Frames", "/f/frames", PageFileState::Ok);
+        frames.not_checked = 3214;
+        assert_eq!(
+            followed_as_text(&frames),
+            "Done. Wenlan follows the file as it is now.\n\
+             This folder is very big: changes to 3214 of its files are not noticed."
+        );
+        assert_eq!(
+            files_as_text(&[frames]),
+            "Partly checked: Frames\n  /f/frames\n  \
+             This folder is very big: changes to 3214 of its files are not noticed.\n"
+        );
     }
 
     #[test]
@@ -2249,16 +2389,13 @@ pub(crate) mod tests {
     /// stays an AI tool's confirm through the `confirm_memory` tool.
     #[test]
     fn ux_chat_8_only_the_persons_terminal_confirms_as_the_person() {
-        assert!(confirm_is_the_persons(false, true, true));
+        assert!(typed_by_the_person(false, true, true));
         assert!(
-            !confirm_is_the_persons(true, true, true),
+            !typed_by_the_person(true, true, true),
             "an AI tool's name or session"
         );
-        assert!(!confirm_is_the_persons(false, false, true), "piped input");
-        assert!(
-            !confirm_is_the_persons(false, true, false),
-            "captured output"
-        );
+        assert!(!typed_by_the_person(false, false, true), "piped input");
+        assert!(!typed_by_the_person(false, true, false), "captured output");
     }
 
     /// A stand-in daemon that answers `answers` in order, one request each,

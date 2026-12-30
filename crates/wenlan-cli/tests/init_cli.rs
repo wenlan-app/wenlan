@@ -355,7 +355,7 @@ fn status_in_a_repository_with_no_space_says_how_it_gets_one() {
     let (_ok, stdout, _stderr) = run(&host, &repo, &home, &["status"]);
 
     assert!(
-        stdout.contains("  No Space yet. Your own repository gets one at its first save; `wenlan init` makes one now."),
+        stdout.contains("  No Space here. The first save in a repository of yours makes one, unless you removed it; `wenlan init` makes one now."),
         "{stdout}"
     );
 }

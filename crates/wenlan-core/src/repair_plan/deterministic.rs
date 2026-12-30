@@ -623,6 +623,7 @@ async fn resolve_page_projections(
             id: id.clone(),
             status: row.get::<String>(1).map_err(database_error)?,
             version: row.get::<i64>(2).map_err(database_error)?,
+            from_a_file: false,
         });
         scopes.insert(id, row.get::<Option<String>>(3).map_err(database_error)?);
     }
