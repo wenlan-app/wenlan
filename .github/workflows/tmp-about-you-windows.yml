@@ -1,0 +1,20 @@
+name: Try About you on Windows (temporary)
+on:
+  push:
+    branches: [claude/project-thread-vj7aa0]
+permissions:
+  contents: read
+jobs:
+  try:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Published 0.24.8, used as a person would
+        shell: bash
+        run: |
+          curl -fsSL -o w.zip https://github.com/wenlan-app/wenlan/releases/download/v0.24.8/wenlan-windows-x64.zip
+          mkdir bin && 7z x -y -obin w.zip > /dev/null
+          python tmp-about-you/walk.py
