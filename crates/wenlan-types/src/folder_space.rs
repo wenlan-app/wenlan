@@ -181,7 +181,6 @@ pub struct Project {
 /// holds it, or temporary: nobody's project lives there. Runs `git`.
 pub fn project(cwd: &Path, home: Option<&Path>) -> Option<Project> {
     let root = repository_folder(cwd)?;
-    let real = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let folder = real(&root);
     if home.is_some_and(|home| real(home).starts_with(&folder))
         || folder.starts_with(real(&std::env::temp_dir()))
@@ -198,6 +197,17 @@ pub fn project(cwd: &Path, home: Option<&Path>) -> Option<Project> {
         name: root.file_name()?.to_str()?.to_owned(),
         remote: remote.map(|url| crate::session_context::strip_url_credentials(&url)),
         root,
+    })
+}
+
+fn real(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Whether the repository `cwd` is in is the home folder or holds it. Runs `git`.
+pub fn holds_home(cwd: &Path, home: Option<&Path>) -> bool {
+    home.is_some_and(|home| {
+        repository_folder(cwd).is_some_and(|root| real(home).starts_with(real(&root)))
     })
 }
 

@@ -392,8 +392,10 @@ fn offer_codex_hooks(yes: bool, details: bool, terminal: bool) -> anyhow::Result
     if !plan.needs_install {
         return Ok(CodexHooks::Unchanged);
     }
-    if details {
+    if yes || terminal || details {
         println!("{}", codex_hooks_summary(&plan));
+    }
+    if details {
         println!("Codex hook preview — exact contents:");
         print!("{}", plan.merged_json);
     }
