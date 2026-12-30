@@ -3159,11 +3159,25 @@ fn daemon_setup_hint(address: &str) -> String {
     )
 }
 
+/// The `wenlan` command runs this server and prints its replies as they are, so
+/// they hold nothing meant only for an AI tool.
+fn shown_in_terminal() -> bool {
+    std::env::var_os("WENLAN_MCP_IN_TERMINAL").is_some()
+}
+
 /// The reply for a daemon that did not answer, for the AI tool to pass on.
-fn daemon_not_running_message(address: &str, verb: &str) -> String {
+/// The terminal shows it too, where there is no one to pass it on to.
+fn daemon_not_running_message(address: &str, verb: &str, in_terminal: bool) -> String {
+    let tell = if in_terminal {
+        "Try again once it is running."
+    } else {
+        "Unless the person asked otherwise, your answer also tells them, in one short \
+         line of its own, that Wenlan did not answer and the first step below. Try again once it \
+         is running."
+    };
     format!(
         "Wenlan is not running at {address} (retried 3x over ~6s). The {verb} was NOT done, so \
-         nothing was saved. Tell the person, and try again once it is running.\n\n{}",
+         nothing was saved. {tell}\n\n{}",
         daemon_setup_hint(address)
     )
 }
@@ -3813,7 +3827,11 @@ fn tool_error(e: WenlanError, verb: &str) -> CallToolResult {
         crate::updated::note_change(crate::updated::CardNote::Unsure);
     }
     let msg = match &e {
-        WenlanError::Unreachable(address) => daemon_not_running_message(address, verb),
+        WenlanError::Unreachable(address) => daemon_not_running_message(
+            address,
+            verb,
+            shown_in_terminal(),
+        ),
         WenlanError::Api {
             reason: Some(reason),
             ..
@@ -7351,12 +7369,17 @@ impl WenlanMcpServer {
                 .client
                 .post::<_, FindPageFileResponse>(
                     &format!("{route}/find"),
-                    &FindPageFileRequest { path, at: None },
+                    &FindPageFileRequest {
+                        path: path.clone(),
+                        at: None,
+                    },
                 )
                 .await
                 .map(|found| {
                     let next = if found.found.is_empty() {
                         "Not found near where it was. Ask the user where it is now."
+                    } else if found.only_where_named(&path, dirs::home_dir().as_deref()) {
+                        "Found where the page says."
                     } else {
                         "Replace the old path on the page with write_page."
                     };
@@ -7420,13 +7443,20 @@ impl WenlanMcpServer {
         content: &str,
         mut text: String,
     ) -> String {
-        for file in self.page_files_to_check(client, page_id, content).await {
+        let files = self.page_files_to_check(client, page_id, content).await;
+        for file in &files {
             text.push_str(&format!(
                 "\nwarning: {}: {} ({})",
                 file.card,
-                page_file_problem(&file),
+                page_file_problem(file),
                 file.path
             ));
+        }
+        if !files.is_empty() && !shown_in_terminal() {
+            text.push_str(
+                "\ntell_user: unless the person asked otherwise, your answer also tells \
+                 them, in one short line of its own, what the file warnings above say.",
+            );
         }
         text
     }
@@ -16606,6 +16636,14 @@ mod tests {
         }
     }
 
+    #[test]
+    fn ux_cli_4_the_terminal_gets_no_words_meant_for_an_ai_tool() {
+        let text = |in_terminal| daemon_not_running_message("http://x:1", "save", in_terminal);
+        assert!(text(false).contains("your answer also tells them"));
+        assert!(!text(true).contains("the person"));
+        assert!(text(true).contains("First step: run `wenlan status`"));
+    }
+
     /// An unmatched reason code still gets the step its status calls for,
     /// and a 403 gets one with or without a reason.
     #[test]
@@ -19945,6 +19983,10 @@ mod tests {
         );
         let dropped = format!("\nwarning: Mist: {dropped} (/footage/mist.mp4)");
         assert!(written.contains(&dropped), "{written}");
+        assert!(
+            written.ends_with("what the file warnings above say."),
+            "{written}"
+        );
         assert!(!written.contains("Gorge") && !written.contains("Hall"));
     }
 
@@ -20116,6 +20158,41 @@ mod tests {
             let refused = server.page_files_impl(fine(asked)).await.unwrap();
             assert_eq!(refused.is_error, Some(true));
             assert!(text_of(&refused).contains(says), "{refused:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn page_files_find_asks_for_a_new_path_only_when_the_file_moved() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, ResponseTemplate};
+
+        for (found, says) in [
+            (serde_json::json!(["/f/a.mp4"]), "Found where the page says"),
+            (serde_json::json!(["/new/a.mp4"]), "Replace the old path"),
+            (
+                serde_json::json!(["/f/a.mp4", "/new/a.mp4"]),
+                "Replace the old path",
+            ),
+            (serde_json::json!([]), "Ask the user"),
+        ] {
+            let mock = mock_material_page().await;
+            Mock::given(method("POST"))
+                .and(path("/api/pages/page_m/files/find"))
+                .respond_with(
+                    ResponseTemplate::new(200).set_body_json(serde_json::json!({ "found": found })),
+                )
+                .mount(&mock)
+                .await;
+            let answer = stdio_server(mock.uri())
+                .page_files_impl(PageFilesParams {
+                    page_id: "page_m".into(),
+                    action: PageFilesAction::Find,
+                    path: Some("/f/a.mp4".into()),
+                })
+                .await
+                .unwrap();
+            let next = answer.structured_content.unwrap()["next"].to_string();
+            assert!(next.contains(says), "{next}");
         }
     }
 
