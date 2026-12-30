@@ -90,8 +90,22 @@ class RealUse(unittest.TestCase):
         got = status(only, "## Intent served\nways-out\n", ["app/ui/pages/AboutYou.tsx"])
         self.assertEqual(got[:2], (real_use.OPEN, ["nothing was tried and passed"]))
 
+    def test_not_needed_never_hides_an_untried_change(self):
+        checked = "- Checked by: a fresh agent: goal kept\n"
+        for file, real in [
+            ("crates/wenlan-cli/src/main.rs", "- Wenlan CLI: not needed, covered by the unit tests\n- Unit tests: passed, v0.24.8, all of them ran green in CI\n"),
+            ("app/ui/pages/A.tsx", "- Wenlan web: not needed, no screen changed here\n- Wenlan app: not needed, no screen changed here\n- Wenlan CLI: passed, v0.24.8, ran wenlan status and it answered\n"),
+            ("crates/wenlan-core/src/x.rs", "- Unit tests: passed, v0.24.8, all of them ran green in CI\n"),
+        ]:
+            got = real_use.judge("## Intent served\nways-out\n## Real use\n" + real + checked, [file])
+            self.assertEqual(got[0], real_use.OPEN, file)
+
+    def test_not_broken_is_no_answer(self):
+        self.assertIn("whether goal", " ".join(status(GOOD.replace("goal kept", "goal not broken"))[1]))
+        self.assertEqual(status(GOOD.replace("goal kept", "goal is not broken, goal is still kept"))[1], [])
+
     def test_less_than_kept_is_a_failure(self):
-        for said in ("goal is not kept", "goal isn't kept", "goal not met", "goal broken", "goal is broken", "goal was missed", "goal partly kept", "goal kept only on Mac", "goal kept, goal not kept"):
+        for said in ("goal is not kept", "goal isn't kept", "goal not met", "goal broken", "goal kept, later found goal still broken", "goal kept, but the goal is no longer met", "goal is broken", "goal was missed", "goal partly kept", "goal kept only on Mac", "goal kept, goal not kept"):
             self.assertEqual(status(GOOD.replace("goal kept", said))[0], "failed in real use", said)
 
     def test_no_ai_tool_stands_for_another(self):

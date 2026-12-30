@@ -25,6 +25,7 @@ from pr_body_check import section
 REPO = "wenlan-app/wenlan"
 AI_TOOLS = ("Claude Code", "Claude desktop app", "Codex", "ChatGPT desktop app")
 OPEN = "merged, not yet checked in real use"
+WEB_TOOLS = ("claude.ai", "chatgpt.com")
 SCREENS = ("Wenlan web", "Wenlan app")
 # A PR that says one of these touches what an AI tool does, whatever files it changed.
 TOOL_LINES = re.compile(r"\b(every-tool|spreads)\b")
@@ -83,9 +84,16 @@ def tool(name):
 
 def verdicts(name, checked):
     """True for each "kept" said of this rule or the goal, False for anything less."""
-    found = re.findall(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])`?\s*:?\s*((?:(?:is|was|isn't|wasn't|not|only|partly)\s+)*)(kept|met|broken|missed|failed|violated)\b(\s+only)?",
+    found = re.findall(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])`?\s*:?\s*((?:(?:is|was|isn't|wasn't|not|no longer|still|now|only|partly)\s+)*)(kept|met|broken|missed|failed|violated)\b(\s+only)?",
                        " ; ".join(checked), re.I)
-    return [word.lower() in ("kept", "met") and not (re.search(r"n't|not|only|partly", before, re.I) or only) for before, word, only in found]
+    out = []
+    for before, word, only in found:
+        less = bool(re.search(r"n't|not|no longer|only|partly", before, re.I) or only)
+        if word.lower() in ("kept", "met"):
+            out.append(not less)
+        elif not less:  # "not broken" is no answer: it does not say kept
+            out.append(False)
+    return out
 
 
 def judge(body, names, title="feat", other=None):
@@ -122,12 +130,14 @@ def judge(body, names, title="feat", other=None):
     for group in groups:
         missing += [f"{name}: no line" for name in group if name.lower() not in named]
         results = {result for name, result, _ in places.values() if tool(name) in [n.lower() for n in group]}
-        # Said with a reason for each, and for an AI tool never accepted above.
-        if results == {"not needed"}:
+        # A screen can be left out with a reason. Nothing else can: that would be the change itself untried.
+        if group is SCREENS and results == {"not needed"}:
             continue
         if "passed" not in results:
             missing.append(f"none of {', '.join(group)} passed")
-    if not passed:
+    # A pass counts only for a place this change reaches: green unit tests are not one.
+    reached = {n.lower() for g in (groups or [AI_TOOLS, WEB_TOOLS, SCREENS, ("Wenlan CLI",)]) for n in g}
+    if not passed & reached:
         missing.append("nothing was tried and passed")
     bad = []
     if not any(re.match(r"(?!`?UX-|(?:the )?goal\b)\w", who, re.I) for who in rec["checked"]):
