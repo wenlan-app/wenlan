@@ -989,7 +989,7 @@ pub struct CaptureParams {
     #[serde(default)]
     pub said: Option<Vec<SaidLineParam>>,
     #[schemars(
-        description = "true when the user did not ask you to save this: a decision they clearly settled in this chat. Needs memory_type \"decision\" and their own line in `said`."
+        description = "true when the user did not ask you to save this: a decision they clearly settled in this chat. Needs memory_type \"decision\"."
     )]
     #[serde(default)]
     pub unasked: Option<bool>,
@@ -4664,6 +4664,10 @@ impl WenlanMcpServer {
     ) -> Result<CallToolResult, McpError> {
         // Some AI tools fill in every field: a blank id counts as left out.
         params.supersedes = params.supersedes.filter(|id| !id.trim().is_empty());
+        if self.tool_profile == ToolProfile::WebWrite {
+            // Not offered there; an app that remembers the old tool still sends it.
+            params.said = None;
+        }
         // Tool was renamed `remember -> capture` in v0.4. The HTTP request
         // body shape (StoreMemoryRequest) is unchanged; only the MCP-facing
         // tool name shifted.
@@ -10601,7 +10605,7 @@ impl WenlanMcpServer {
         self.read_research_dispute_impl(params).await
     }
     #[tool(
-        description = "The person's \"About you\" page: facts on who they are, given to all their AI tools at chat start. No arguments: read it. When they say something lasting about themself that would help in almost any chat (what they do, where they live, languages, what they are good at or new to, a plan on now), add it without asking, then say the reply's `told` in one line. A fact that makes a line out of date `replaces` it. If two lines disagree, ask. Only their own words, never a guess or joke. How you should work is a rule, not this. Leave out health, money, family and one project's details, unless they ask.",
+        description = "The person's \"About you\" page: facts on who they are, given to all their AI tools at chat start. No arguments: read it. When they say something lasting about themself that would help in almost any chat (what they do, where they live, languages, what they are good at or new to, a plan on now), add it without asking, then say the reply's `told` in one line. A fact that makes a line out of date `replaces` it. If two lines disagree, ask. Only what they said, never a guess or joke. How you should work is a rule, not this. Leave out health, money, family and one project's details, unless they ask.",
         annotations(
             title = "About you",
             read_only_hint = false,
@@ -11087,6 +11091,35 @@ fn strip_space_from_tool_schema(mut tool: Tool) -> Tool {
     tool
 }
 
+/// The person's exact words are asked for only by the AI tools on their own
+/// computer. An app on the web never sends them (UX-CLOUD-8): Claude's
+/// directory refuses a tool that asks for them, and the chat stays there.
+fn without_exact_words(tool: &mut Tool) {
+    let field = match tool.name.as_ref() {
+        "capture" | "about_you" => "said",
+        "write_page" => "person_asked",
+        _ => return,
+    };
+    let mut schema = (*tool.input_schema).clone();
+    let drop_from = |object: &mut serde_json::Map<String, serde_json::Value>| {
+        if let Some(properties) = object.get_mut("properties").and_then(|v| v.as_object_mut()) {
+            properties.remove(field);
+        }
+        if let Some(required) = object.get_mut("required").and_then(|v| v.as_array_mut()) {
+            required.retain(|name| name.as_str() != Some(field));
+        }
+    };
+    drop_from(&mut schema);
+    if let Some(defs) = schema.get_mut("$defs").and_then(|v| v.as_object_mut()) {
+        defs.remove("SaidLineParam");
+        defs.remove("SaidSpeakerParam");
+        defs.values_mut()
+            .filter_map(|def| def.as_object_mut())
+            .for_each(drop_from);
+    }
+    tool.input_schema = std::sync::Arc::new(schema);
+}
+
 /// What the person answered in the question box. Claude Code and Codex hand the
 /// model only the structured part, so it is said there too, in place of "this
 /// waits for the person".
@@ -11373,6 +11406,9 @@ impl WenlanMcpServer {
             }
         }
         tools.extend(show_changes);
+        if self.tool_profile == ToolProfile::WebWrite {
+            tools.iter_mut().for_each(without_exact_words);
+        }
         tools
     }
 
@@ -11505,7 +11541,7 @@ const OWNER_SAVES_SETTLED: [(&str, &str); 2] = [
     ("Save, write, change", "Otherwise save, write, change"),
 ];
 /// The owner's `capture`, in place of the start of the general description.
-const OWNER_WEB_CAPTURE: &str = "Save one thing Wenlan should keep for the user: what they ask you to keep, and, without being asked, a decision they settle in this chat.\n\nSETTLED DECISIONS: when the user clearly settles something that will still matter in a later chat (\"let's go with B\", \"yes, do that\"), save it once with unasked=true, memory_type=\"decision\" and, in `said`, the line where they settled it. Recall first: if it replaces an earlier decision, pass that one's id in `supersedes`; if it is already saved, do nothing. Never save an option still being weighed, a suggestion of yours they did not accept, or something private, sensitive or about another person. After saving, tell the user in one line what you saved and that they can take it back. If they ask you to stop, stop.";
+const OWNER_WEB_CAPTURE: &str = "Save one thing Wenlan should keep for the user: what they ask you to keep, and, without being asked, a decision they settle in this chat.\n\nSETTLED DECISIONS: when the user clearly settles something that will still matter in a later chat (\"let's go with B\", \"yes, do that\"), save it once with unasked=true and memory_type=\"decision\", in your own words and not theirs. Recall first: if it replaces an earlier decision, pass that one's id in `supersedes`; if it is already saved, do nothing. Never save an option still being weighed, a suggestion of yours they did not accept, or something private, sensitive or about another person. After saving, tell the user in one line what you saved and that they can take it back. If they ask you to stop, stop.";
 /// The owner's pointer to the rules tool, used when there is nothing to
 /// follow yet (the person has no shared rules), and the tool guidance.
 const OWNER_RULES_POINTER: &str =
@@ -14284,6 +14320,7 @@ mod tests {
         let params = serde_json::from_value(serde_json::json!({
             "content": "The banner says One brain for you and your team",
             "memory_type": "decision",
+            // An app that remembers the tool as it was: not passed on.
             "said": [{"speaker": "you", "text": "yes, with the team in it"}],
             "unasked": true,
         }))
@@ -14291,6 +14328,8 @@ mod tests {
         let reply = text_of(&owner.capture_impl(params).await.unwrap());
         assert!(reply.contains("tell_user: in one line"), "{reply}");
         assert!(reply.contains("takes it back"), "{reply}");
+        let sent = &mock.received_requests().await.unwrap()[0].body;
+        assert!(!String::from_utf8_lossy(sent).contains("with the team in it"));
 
         let capture = |server: &WenlanMcpServer| {
             let tool = server
@@ -14314,6 +14353,36 @@ mod tests {
         let instructions = pinned.get_info().instructions.unwrap();
         assert!(instructions.contains("capture (only what the user asked to keep)"));
         assert!(!capture(&pinned).1.contains("unasked"));
+    }
+
+    #[test]
+    fn ux_cloud_8_no_web_tool_asks_for_the_persons_exact_words() {
+        let _env = crate::lock_state::ENV_LOCK.blocking_lock();
+        let local =
+            make_server_with_profile(TransportMode::Stdio, "x", None, ToolProfile::Standard);
+        let of = |tools: &[Tool], name: &str| {
+            let tool = tools.iter().find(|tool| tool.name == name).unwrap();
+            serde_json::to_string(tool).unwrap()
+        };
+        let local = local.visible_tools();
+        assert!(of(&local, "capture").contains("\"said\""));
+        assert!(of(&local, "about_you").contains(r#""required":["fact","said"]"#));
+        for transport in [TransportMode::Stdio, TransportMode::Http] {
+            for tool in visible_web_write_tools(transport) {
+                let text = serde_json::to_string(&tool).unwrap();
+                for asked in [
+                    "\"said\"",
+                    "`said`",
+                    "person_asked",
+                    "word for word",
+                    "words exactly",
+                    "quoted exactly",
+                    "SaidLine",
+                ] {
+                    assert!(!text.contains(asked), "{}: {asked}", tool.name);
+                }
+            }
+        }
     }
 
     #[tokio::test]
