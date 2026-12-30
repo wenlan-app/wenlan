@@ -503,7 +503,20 @@ says otherwise, build to these.
   After Undo the line says what came back, or why it could not. Later the skill's tile says it,
   with Undo while it is kept. Tests in `SkillUpdatedLine.test.tsx`.
 - **UX-ASK-6** `planned` Everything else that is settled just updates, told in one line
-  with a count and Undo.
+  with a count and Undo. Built for pages on the one card of UX-CHAT-30: what
+  another chat, another AI tool or Wenlan itself changed is one line under the chat's own
+  changes ("Meanwhile: 3 pages updated, 1 added"), with Show for each page and an Undo that
+  leaves the chat's own changes. The person's own edits, a change already undone and one
+  they said yes to are not on it. A page the person also wrote on in between, or changed
+  more often than Wenlan keeps versions of, is on it without Undo. Past 100 pages, or when
+  reading them takes too long, the line ends in "and more", and the rest is not
+  listed later. A page an AI tool archived is on it too, without
+  what it changed there just before; one Wenlan archived by itself, or with no
+  name recorded, is not.
+  Not yet on it: memories, rules, skills, About you (told in its own line, UX-YOU-2).
+  Checked by `ux_ask_6_several_updates_of_a_page_are_one_change_with_one_undo`,
+  `ux_ask_6_a_page_an_ai_tool_archived_is_told_with_its_undo` and
+  `ux_ask_6 what changed outside the chat is one line, with a list and an Undo of its own`.
 - **UX-ASK-7** `planned` "The person said it" means Wenlan finds the line in a message
   they typed: pasted text, a file, or an AI's report of what they said does not count.
   "Settled" means the person said it, or the source the sentence was written from says
@@ -517,7 +530,15 @@ says otherwise, build to these.
   then today's rules hold.
 - **UX-ASK-9** `planned` A change made while the person is away is shown in their next
   chat. Proposed by the agents, not yet confirmed by Qi-Xuan: it also stays in Activity,
-  with Undo where UX-CLI-19 allows it.
+  with Undo where UX-CLI-19 allows it. Built for pages: Wenlan remembers what a card
+  was given, so a change is told by whichever chat shows a card first and not again; nothing
+  is told on the first day, and a chat held to one Space ticks off only what it showed. Two
+  chats that draw a card at the same moment, a card Wenlan got no clear answer for, or a chat
+  whose own card comes after another chat told its change may tell it twice. A chat stopped
+  before its card appears loses the line; the change stays in the page's history.
+  Checked by `ux_ask_9_a_change_is_told_until_a_card_showed_it` and
+  `ux_ask_9_a_refused_write_does_not_hide_what_another_tool_changed`. Not yet: a chat that
+  changes nothing itself shows no card, so it does not tell.
 
 What waits today for safety still waits, such as hidden characters, text that looks
 like a key, a change that would replace newer lines, a tool's file under review, and a
