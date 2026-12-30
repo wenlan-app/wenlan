@@ -150,12 +150,13 @@ fn any_touches<'a>(
 }
 
 /// Whether the shared rules were changed on record after `at`. A line shared
-/// then can have been taken out and put back with the person's yes.
+/// then can have been taken out and put back with the person's yes. Times are whole
+/// seconds, so a tie counts as later.
 pub(super) fn shared_moved_on(manifest: &Manifest, at: u64) -> bool {
     let later = manifest
         .auto_changes
         .iter()
-        .filter(|change| u64::try_from(change.at).is_ok_and(|then| then > at));
+        .filter(|change| u64::try_from(change.at).is_ok_and(|then| then >= at));
     any_touches(later, &PersonalRuleLayer::Shared)
 }
 

@@ -1336,7 +1336,7 @@ mod tests {
             };
             AutoChange {
                 id: id.repeat(32),
-                at: found[0].at + 1,
+                at: found[0].at,
                 caller: AutoCaller::AiTool,
                 op: AutoOp::Add,
                 target: AutoTarget::AiRules {
