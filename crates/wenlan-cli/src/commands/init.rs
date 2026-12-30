@@ -134,19 +134,20 @@ fn settings_file(tool: Tool, home: Option<&Path>, codex_home: Option<&Path>) -> 
     }
 }
 
-/// Whether a tool's settings hold a `wenlan` entry. Settings that do not read
-/// as plain JSON (Gemini allows comments) count as naming it: connecting
-/// again could replace an entry the person changed.
+/// Whether a tool's settings hold a `wenlan` entry. In settings that do not
+/// read as plain JSON (Gemini allows comments) the name alone counts:
+/// connecting again could replace an entry the person changed.
 fn names_wenlan(tool: Tool, settings: &str) -> bool {
     if matches!(tool.client, McpClient::Codex) {
         return settings.lines().any(|line| {
             let line = line.split('#').next().unwrap_or("");
-            line.contains("mcp_servers") && line.contains("wenlan")
+            let table = line.replace([' ', '\t', '"', '\''], "");
+            table == "[mcp_servers.wenlan]" || table.starts_with("[mcp_servers.wenlan.")
         });
     }
     match serde_json::from_str::<serde_json::Value>(settings) {
         Ok(value) => !value["mcpServers"]["wenlan"].is_null(),
-        Err(_) => !settings.trim().is_empty(),
+        Err(_) => settings.contains("\"wenlan\""),
     }
 }
 
@@ -854,13 +855,15 @@ mod tests {
             assert!(!names_wenlan(tool, other));
             assert!(!names_wenlan(tool, "{}"));
             assert!(!names_wenlan(tool, ""));
-            // Settings with a comment are left as they are.
-            assert!(names_wenlan(tool, "// mine\n{}"));
+            // With a comment, the name alone decides.
+            assert!(names_wenlan(tool, &format!("// mine\n{json}")));
+            assert!(!names_wenlan(tool, "// mine\n{}"));
         }
         assert!(names_wenlan(CODEX, "[mcp_servers.wenlan]\n"));
+        assert!(names_wenlan(CODEX, "[ mcp_servers.\"wenlan\" ] # mine\n"));
         assert!(!names_wenlan(
             CODEX,
-            "# [mcp_servers.wenlan]\n[mcp_servers.other]\ncommand = \"wenlan\"\n"
+            "# [mcp_servers.wenlan]\n[mcp_servers.wenlan-backup]\ncommand = \"wenlan\"\n"
         ));
 
         let dir = tempfile::tempdir().unwrap();
