@@ -516,82 +516,90 @@ type SkillText = BTreeMap<PathBuf, Vec<u8>>;
 const WORDS_IN_A_QUESTION: usize = 5;
 
 /// What stands before a list item's words: "- ", "* ", "+ ", "1. " or "1) ",
-/// with its indentation. Empty on any other line.
-fn list_mark(line: &str) -> &str {
-    let item = line.trim_start();
-    let digits = item.trim_start_matches(|c: char| c.is_ascii_digit());
-    let after = match item.chars().next() {
-        Some('-' | '*' | '+') => &item[1..],
-        Some(c) if c.is_ascii_digit() && digits.starts_with(['.', ')']) => &digits[1..],
-        _ => return "",
+/// with up to three spaces before it. `None` on any other line.
+fn list_mark(line: &str) -> Option<&str> {
+    let item = line.trim_start_matches(' ');
+    let numbered = item.trim_start_matches(|c: char| c.is_ascii_digit());
+    let after = match item.chars().next()? {
+        '-' | '*' | '+' => &item[1..],
+        c if c.is_ascii_digit() && numbered.starts_with(['.', ')']) => &numbered[1..],
+        _ => return None,
     };
-    let words = after.trim_start();
-    if words.is_empty() || words.len() == after.len() {
-        return "";
-    }
-    &line[..line.len() - words.len()]
+    let words = after.trim_start_matches(' ');
+    let is_item = line.len() - item.len() < 4 && !words.is_empty() && words.len() < after.len();
+    is_item.then(|| &line[..line.len() - words.len()])
 }
 
-/// The sentences of one line as a question says them, or the line itself when
-/// they leave something of it out.
-fn said_parts(line: &str) -> Vec<String> {
-    let words = &line[list_mark(line).len()..];
-    let parts: Vec<String> = all_text_changes("", words, usize::MAX)
-        .into_iter()
-        .filter_map(|change| change.new)
-        .collect();
-    if parts.join(" ") == words {
-        parts
-    } else {
-        vec![line.to_owned()]
+/// [`says_it_all`] for two bodies that differ only in the words of list items:
+/// line for line the same but for items with the same mark in both, outside
+/// code, whose sentences stand in the same places.
+fn items_say_it_all(texts: [(&str, &[String]); 2]) -> bool {
+    let lines = |at: usize| -> Vec<&str> { texts[at].0.lines().map(str::trim_end).collect() };
+    let [first, second] = [lines(0), lines(1)];
+    if first.len() != second.len() {
+        return false;
     }
+    // The sentences of an item, or `None` when they leave something out.
+    let sentences = |item: &str, mark: &str| -> Option<Vec<String>> {
+        let words = &item[mark.len()..];
+        let said: Vec<String> = all_text_changes("", words, usize::MAX)
+            .into_iter()
+            .filter_map(|change| change.new)
+            .collect();
+        (said.join(" ") == words).then_some(said)
+    };
+    let (mut code, mut own) = (None, [Vec::new(), Vec::new()]);
+    for (one, two) in first.iter().zip(&second) {
+        if one == two {
+            // A fence ends only at one as long, of the same marks.
+            let line = one.trim_start();
+            let marks = |c: char| line.len() - line.trim_start_matches(c).len();
+            code = match code {
+                Some((c, long)) if marks(c) >= long && line.len() == marks(c) => None,
+                None => ['`', '~']
+                    .into_iter()
+                    .map(|c| (c, marks(c)))
+                    .find(|(_, n)| *n > 2),
+                open => open,
+            };
+            continue;
+        }
+        let Some(mark) =
+            list_mark(one).filter(|mark| code.is_none() && list_mark(two) == Some(*mark))
+        else {
+            return false;
+        };
+        let (Some(one), Some(two)) = (sentences(one, mark), sentences(two, mark)) else {
+            return false;
+        };
+        if one.len() != two.len() {
+            return false;
+        }
+        for (one, two) in one.into_iter().zip(two).filter(|(one, two)| one != two) {
+            own[0].push(one);
+            own[1].push(two);
+        }
+    }
+    own[0] == texts[0].1 && own[1] == texts[1].1
 }
 
-/// Whether the lines only one of two texts has are the same kind of line in
-/// both: the same list marks in the same order, or one mark for all of them.
-/// Where only one text has such lines, a mark further in could belong to
-/// another item, so it must stand at the edge.
-fn same_marks(first: &[&str], second: &[&str]) -> bool {
-    fn marks<'a>(own: &[&'a str]) -> Vec<&'a str> {
-        own.iter().map(|line| list_mark(line)).collect()
+/// A `SKILL.md`'s header and the text under it.
+fn header_and_body(skill_md: &str) -> (&str, &str) {
+    let front = skill_registry::front_matter_text(skill_md).unwrap_or_default();
+    match skill_md.split_once(front) {
+        Some((_, body)) if !front.is_empty() => (front, body),
+        _ => ("", skill_md),
     }
-    let (first, second) = (marks(first), marks(second));
-    if first.is_empty() || second.is_empty() {
-        let mut only = first.iter().chain(&second);
-        return only.all(|mark| !mark.starts_with(char::is_whitespace));
-    }
-    let mut all = first.iter().chain(&second);
-    first == second || all.all(|mark| *mark == first[0])
 }
 
 /// Whether `says`, the words listed for each of two texts, are the whole
 /// difference: every other line is the same and in the same place, and where
 /// both have words of their own these stand in the same places, such as under
-/// the same heading. Code, moved lines and Markdown marks are not in the
-/// words, so they make it false, but for a list mark both texts have there.
+/// the same heading. Markdown marks, code and moved lines are not in the
+/// words, so they make it false.
 fn says_it_all(texts: [(&str, &[String]); 2]) -> bool {
     let lines = |at: usize| -> Vec<&str> { texts[at].0.lines().map(str::trim_end).collect() };
-    let whole = [lines(0), lines(1)];
-    let own = |at: usize| -> Vec<&str> {
-        let own = whole[at].iter().copied();
-        own.filter(|line| !whole[1 - at].contains(line)).collect()
-    };
-    if !same_marks(&own(0), &own(1)) {
-        return false;
-    }
-    // A line both have stays whole, one of its own is read by its sentences.
-    let read = |at: usize| -> Vec<String> {
-        let lines = whole[at].iter();
-        lines
-            .flat_map(|line| match whole[1 - at].contains(line) {
-                true => vec![line.to_string()],
-                false => said_parts(line),
-            })
-            .collect()
-    };
-    let read = [read(0), read(1)];
-    let parts = |at: usize| -> Vec<&str> { read[at].iter().map(String::as_str).collect() };
-    let [first, second] = [parts(0), parts(1)];
+    let [first, second] = [lines(0), lines(1)];
     let only = |own: &[&str], other: &[&str]| -> Vec<String> {
         let own = own.iter().filter(|line| !other.contains(line));
         own.map(|line| line.to_string()).collect()
@@ -703,11 +711,23 @@ fn wordings(home: &Path, draft: &Draft, twin: &TwinInfo) -> Result<(Vec<SkillWor
     if !each_says {
         return Ok((Vec::new(), false));
     }
+    let whole = |files: &SkillText| -> String {
+        let file = files.get(Path::new("SKILL.md"));
+        file.map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+            .unwrap_or_default()
+    };
     let complete = match (texts.as_slice(), wordings.as_slice()) {
         ([(_, one), (_, two)], [first, second]) => {
             let bare = |one: &SkillWording| one.more == 0 && one.other_files.is_empty();
+            let raw = (whole(one), whole(two));
             let (one, two) = (words(one), words(two));
-            bare(first) && bare(second) && says_it_all([(&one, &first.says), (&two, &second.says)])
+            let (above, below) = header_and_body(&raw.0);
+            let (other_above, other_below) = header_and_body(&raw.1);
+            let items = [(below, &first.says[..]), (other_below, &second.says[..])];
+            bare(first)
+                && bare(second)
+                && (says_it_all([(&one, &first.says), (&two, &second.says)])
+                    || above == other_above && items_say_it_all(items))
         }
         _ => false,
     };
@@ -851,26 +871,79 @@ mod tests {
             ("Allowed\nRead.\nWrite.", &own[0]),
             ("Allowed\nView.", &own[1]),
         ]));
-        // A list's mark is the same in both, and a sentence beside it too.
-        assert!(all(
-            "1. Four sentences.\n2. End.",
-            "1. Two drawings.\n2. End."
-        ));
-        assert!(all("- Four sentences. End.", "- Two drawings. End."));
-        for (first, second) in [
-            ("- Four sentences.", "# Two drawings."),
-            ("- Four sentences.", "  - Two drawings."),
-            ("- Four sentences. End.", "- End. Two drawings."),
-            ("- **Four** sentences.", "- Two drawings."),
-        ] {
-            assert!(!all(first, second), "{first} {second}");
-        }
-        let (more, none) = (said("Four sentences."), Vec::new());
-        let added = |text: &str| says_it_all([(text, &more), ("- End.", &none)]);
-        assert!(added("- End.\n- Four sentences."));
-        assert!(!added("- End.\n  - Four sentences."));
-        assert!(!added("- End.\n# Four sentences."));
         // Nor is a moved line.
         assert!(!all("A.\nB.\nFour sentences.", "B.\nA.\nTwo drawings."));
+    }
+
+    #[test]
+    fn ux_skill_53_words_of_list_items_say_it_all_only_line_for_line() {
+        let all = |first: &str, one: &str, second: &str, two: &str| {
+            let lines = |text: &str| -> Vec<String> {
+                let lines = text.split('|').filter(|line| !line.is_empty());
+                lines.map(str::to_owned).collect()
+            };
+            let (one, two) = (lines(one), lines(two));
+            super::items_say_it_all([(first, &one), (second, &two)])
+        };
+        let now = |first: &str, second: &str| all(first, "Send now.", second, "Send later.");
+        assert!(now("1. Send now.\n2. End.", "1. Send later.\n2. End."));
+        assert!(now(
+            "```\nls\n```\n- Send now.",
+            "```\nls\n```\n- Send later."
+        ));
+        assert!(now("- Read. Send now.", "- Read. Send later."));
+        assert!(all("- A.\n  - B.\n", "A.|B.", "- C.\n  - D.\n", "C.|D."));
+        for (first, second) in [
+            // Another kind of line, or another depth.
+            ("- Send now.", "# Send later."),
+            ("- Send now.", "  - Send later."),
+            ("Send now.", "Send later."),
+            // Marks inside the words.
+            ("- **Send** now.", "- Send later."),
+            // A sentence both have is somewhere else.
+            ("- Read. Send now.", "- Send later. Read."),
+            (
+                "- Allow. Read.\n  - Send now.",
+                "- Allow.\n  - Read. Send later.",
+            ),
+            (
+                "- Allow.\n- Upload. Send now.",
+                "- Allow. Upload. Send later.",
+            ),
+            (
+                "- Read.\n- Read.\n- Send now.",
+                "- Read.\n- Read. Send later.",
+            ),
+            // Code, also behind a blank line.
+            ("```\n- Send now.\n```", "```\n- Send later.\n```"),
+            (
+                "````\n```\n- Send now.\n````",
+                "````\n```\n- Send later.\n````",
+            ),
+            ("A.\n\n    - Send now.", "A.\n\n    - Send later."),
+            ("- Send now.\n\n\tLog.", "- Send later.\n\tLog."),
+        ] {
+            assert!(!now(first, second), "{first} {second}");
+        }
+        // An item only one has can change what stands below it.
+        assert!(!all(
+            "- Allow.\n- Deny.\n  - Up.",
+            "Deny.",
+            "- Allow.\n  - Up.",
+            ""
+        ));
+        // Words that are not all said.
+        assert!(!all("- A.\n- B.", "A.", "- C.\n- D.", "C."));
+    }
+
+    #[test]
+    fn ux_skill_53_a_header_is_read_apart_from_the_body() {
+        let (header, body) =
+            super::header_and_body("---\nname: a\nallowed-tools:\n- Read\n---\n- B.");
+        assert!(
+            header.contains("- Read") && !body.contains("- Read"),
+            "{header} {body}"
+        );
+        assert_eq!(super::header_and_body("- B."), ("", "- B."));
     }
 }
