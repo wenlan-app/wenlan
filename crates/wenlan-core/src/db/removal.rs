@@ -164,6 +164,19 @@ impl MemoryDB {
         if stored.values().any(|(_, changelog)| changelog.is_some()) {
             let mut new_left: Vec<_> = incoming.iter().collect();
             let mut old_left: Vec<_> = stored.iter().collect();
+            // Text most like a live part is that part's, even when that one is
+            // already paired: hiding what nobody forgot is the worse mistake.
+            let nearest_live: HashMap<&str, f64> = match stays {
+                StaysForgotten::WholeFile(_) => HashMap::new(),
+                StaysForgotten::NoteParts(_) => incoming
+                    .iter()
+                    .map(|(id, text)| {
+                        let live = stored.values().filter(|(_, changelog)| changelog.is_none());
+                        let shares = live.map(|(old, _)| same_text_share(text, old));
+                        (*id, shares.fold(0.0, f64::max))
+                    })
+                    .collect(),
+            };
             // Unchanged parts pair up first, so only edited ones are compared.
             for exact in [true, false] {
                 let mut pairs = Vec::new();
@@ -175,7 +188,9 @@ impl MemoryDB {
                             StaysForgotten::NoteParts(_) if exact => continue,
                             StaysForgotten::NoteParts(_) => same_text_share(text, old),
                         };
-                        if share >= SAME_PART_SHARE {
+                        let live_is_nearer = changelog.is_some()
+                            && nearest_live.get(**id).is_some_and(|live| *live > share);
+                        if share >= SAME_PART_SHARE && !live_is_nearer {
                             pairs.push((share, **id, *old_id, changelog));
                         }
                     }

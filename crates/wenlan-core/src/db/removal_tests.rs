@@ -336,6 +336,51 @@ async fn of_two_near_identical_note_parts_only_the_forgotten_one_stays_hidden() 
     }
 }
 
+#[tokio::test]
+async fn ux_add_7_a_live_note_part_is_never_taken_for_a_forgotten_neighbour() {
+    let (db, _dir) = test_db().await;
+    let note = |texts: [&str; 3]| -> Vec<RawDocument> {
+        let parts = texts.iter().enumerate();
+        parts
+            .map(|(n, text)| RawDocument {
+                source: "memory".into(),
+                source_id: format!("vault::note::{n}"),
+                title: "Note".into(),
+                content: text.to_string(),
+                ..Default::default()
+            })
+            .collect()
+    };
+    let same = "Dock 22. Check the ropes and lamps before each shift.";
+    let before = note([
+        "Dock 11. Check the ropes and lamps before each shift.",
+        same,
+        "Dock 23. Check the ropes and lamps before each morning shift.",
+    ]);
+    let after = note([
+        "Dock 11. Check the ropes and lamps before each night shift.",
+        same,
+        "Dock 23. Check the ropes and lamps before each shift.",
+    ]);
+    db.upsert_note_parts(before, "vault::note::", true)
+        .await
+        .unwrap();
+    db.forget_memory("vault::note::0", "person", "test")
+        .await
+        .unwrap();
+    db.upsert_note_parts(after, "vault::note::", true)
+        .await
+        .unwrap();
+    for (n, forgotten) in [(0, true), (1, false), (2, false)] {
+        let id = format!("vault::note::{n}");
+        assert_eq!(
+            db.import_source_is_forgotten(&id).await.unwrap(),
+            forgotten,
+            "{id}"
+        );
+    }
+}
+
 #[test]
 fn a_reworded_chinese_part_is_the_same_part() {
     let old = "我們明天早上要去港口搭渡輪，下午回到家裡準備晚餐。";
