@@ -22,9 +22,10 @@
 //! Holds live in memory, like steep's: a restart ends them, and a caller whose
 //! token is gone claims again.
 
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use wenlan_types::requests::CreateConceptRequest;
@@ -33,8 +34,8 @@ use wenlan_types::steep::SteepCodeAnswer;
 use wenlan_types::steep::SteepSource;
 use wenlan_types::steep_new::{
     SteepExistingPage, SteepNewItem, SteepNewLinksResponse, SteepOrganizeCommitResponse,
-    SteepOrganizeWork, STEEP_NEW_KIND_CAPTURE, STEEP_NEW_KIND_CHAT, STEEP_NEW_KIND_FILE,
-    STEEP_NEW_KIND_NOTE,
+    SteepOrganizeWork, STEEP_NEW_ACTION_ATTACH, STEEP_NEW_ACTION_WRITE, STEEP_NEW_KIND_CAPTURE,
+    STEEP_NEW_KIND_CHAT, STEEP_NEW_KIND_FILE, STEEP_NEW_KIND_NOTE,
 };
 
 use crate::db::MemoryDB;
@@ -104,6 +105,8 @@ struct NewClaim {
     topic: Option<String>,
     /// The writer may not add to pages that exist ([`only_a_new_page`]).
     new_page_only: bool,
+    /// Too little for a page of its own: it can only join this one.
+    joins: Option<SteepExistingPage>,
 }
 
 #[derive(Default)]
@@ -111,7 +114,20 @@ struct Holds {
     by_token: HashMap<String, NewClaim>,
     /// item id -> token holding it.
     by_item: HashMap<String, String>,
+    /// token -> its save, running or done ([`save_once`]).
+    saves: HashMap<String, Save>,
 }
+
+/// What a claim's token saved, so that the same call sent again (the caller
+/// got no answer and tried again) gets the first answer, not a second page.
+struct Save {
+    /// Held while a save runs; a second call waits here.
+    done: Arc<tokio::sync::Mutex<Option<SavedCall>>>,
+    until: Instant,
+}
+
+/// The call that saved, and its answer.
+type SavedCall = (Vec<String>, NewPageCommit);
 
 impl Holds {
     fn expire(&mut self, now: Instant) {
@@ -124,6 +140,9 @@ impl Holds {
         for token in gone {
             self.drop_token(&token);
         }
+        // A save still running (someone else holds its `done`) stays.
+        self.saves
+            .retain(|_, save| save.until > now || Arc::strong_count(&save.done) > 1);
     }
 
     fn drop_token(&mut self, token: &str) -> Option<NewClaim> {
@@ -383,6 +402,82 @@ pub async fn new_material_count(db: &MemoryDB, scope: &ReadScope) -> Result<usiz
     Ok(new_material(db, scope).await?.len())
 }
 
+/// The items runs have read, as they were, while the pages stayed the same.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct ReadByRuns {
+    pages: String,
+    /// `(item id, last change)`.
+    items: HashSet<(String, i64)>,
+}
+
+const READ_BY_RUNS_KEY: &str = "steep_new_read_by_runs_v1";
+
+/// Two runs that read at once must not drop each other's items.
+static READ_BY_RUNS_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// What runs have read since the last time a page came, went, was renamed or
+/// moved to another Space: any of these may give an item its place.
+async fn read_by_runs(db: &MemoryDB) -> Result<ReadByRuns, WenlanError> {
+    let mut pages = db.recent_notes(TITLE_MATCH_NOTES).await?;
+    pages.sort();
+    let pages = format!("{:x}", Sha256::digest(format!("{pages:?}").as_bytes()));
+    let read: ReadByRuns = db
+        .get_app_metadata(READ_BY_RUNS_KEY)
+        .await?
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    Ok(if read.pages == pages {
+        read
+    } else {
+        ReadByRuns {
+            pages,
+            items: HashSet::new(),
+        }
+    })
+}
+
+/// Remember that an AI tool read these items to write from them. One another
+/// run holds is not shown to it.
+pub async fn read_by_a_run(db: &MemoryDB, items: &[SteepNewItem]) -> Result<(), WenlanError> {
+    let _guard = READ_BY_RUNS_LOCK.lock().await;
+    let mut read = read_by_runs(db).await?;
+    read.items.extend(
+        items
+            .iter()
+            .filter(|i| !i.held)
+            .map(|i| (i.item_id.clone(), i.last_modified)),
+    );
+    db.set_app_metadata(READ_BY_RUNS_KEY, &serde_json::to_string(&read)?)
+        .await
+}
+
+/// Whether runs have read all that waits and left it: only short items, none
+/// new or changed. Another run would pay to find the same, so none starts for
+/// them until something new comes. The list still shows them.
+async fn all_left(db: &MemoryDB, waiting: &[NewMaterial]) -> Result<bool, WenlanError> {
+    if waiting.is_empty()
+        || waiting
+            .iter()
+            .any(|m| m.item.chars as usize >= MIN_SINGLE_SOURCE_CHARS)
+    {
+        return Ok(false);
+    }
+    let read = read_by_runs(db).await?.items;
+    Ok(waiting
+        .iter()
+        .all(|m| read.contains(&(m.item.item_id.clone(), m.item.last_modified))))
+}
+
+/// How many items are worth starting a run for ([`all_left`]).
+pub async fn worth_a_run(db: &MemoryDB, scope: &ReadScope) -> Result<usize, WenlanError> {
+    let waiting = new_material(db, scope).await?;
+    Ok(if all_left(db, &waiting).await? {
+        0
+    } else {
+        waiting.len()
+    })
+}
+
 /// A library with this many notes is established and no longer gets the
 /// getting-started next step. The app's checklist uses the same line.
 pub const ESTABLISHED_LIBRARY_NOTES: i64 = 10;
@@ -407,7 +502,7 @@ pub async fn getting_started(
         return Ok(None);
     }
     let material = new_material(db, &ReadScope::Global).await?;
-    let waiting = material.len();
+    let waiting = worth_a_run(db, &ReadScope::Global).await?;
     let held = material.iter().filter(|m| m.item.held).count();
     let next = if notes > 0 {
         GettingStartedStep::Ask
@@ -470,6 +565,7 @@ pub async fn list_new(
         kinds,
         held: all.iter().filter(|m| m.item.held).count(),
         page_titles,
+        all_left: all_left(db, &all).await?,
     })
 }
 
@@ -478,6 +574,8 @@ pub async fn list_new(
 pub struct NewList {
     pub items: Vec<SteepNewItem>,
     pub total: usize,
+    /// Runs have read all of it and left it ([`all_left`]).
+    pub all_left: bool,
     pub next_cursor: Option<String>,
     /// How many items of each kind, over all of it.
     pub kinds: BTreeMap<String, u32>,
@@ -504,6 +602,9 @@ pub struct NewPageClaim {
     /// The group is small even though enough unclaimed material remains to
     /// reconsider it. Advisory only.
     pub thin_group: bool,
+    /// Too little for a page of its own, handed out because `existing_page`
+    /// is there: it can only go into that page.
+    pub joins_only: bool,
 }
 
 // Both manual and automatic scoped claims must still refer to the same
@@ -565,6 +666,29 @@ pub async fn claim_new_on(
     item_ids: &[String],
     organize: Option<&OrganizeOptions>,
     topic: Option<&str>,
+) -> Result<NewPageClaim, SteepError> {
+    claim_items(db, scope, item_ids, organize, topic, true).await
+}
+
+/// [`claim_new_on`] for Automatic. Whether one short item belongs on the page
+/// it matches is for an AI tool that reads both to say, so it is refused here,
+/// and still offered to the person's AI tool.
+pub(crate) async fn claim_unattended(
+    db: &MemoryDB,
+    scope: &ReadScope,
+    item_ids: &[String],
+    topic: Option<&str>,
+) -> Result<NewPageClaim, SteepError> {
+    claim_items(db, scope, item_ids, None, topic, false).await
+}
+
+async fn claim_items(
+    db: &MemoryDB,
+    scope: &ReadScope,
+    item_ids: &[String],
+    organize: Option<&OrganizeOptions>,
+    topic: Option<&str>,
+    attended: bool,
 ) -> Result<NewPageClaim, SteepError> {
     let topic = topic
         .map(str::trim)
@@ -689,11 +813,7 @@ pub async fn claim_new_on(
     let texts: Vec<&str> = sources.iter().map(|(_, text)| text.as_str()).collect();
     let distinct = crate::page_check::distinct_sources(&texts);
     let distinct_chars: usize = distinct.iter().map(|text| text.chars().count()).sum();
-    if distinct.len() < MIN_SOURCES && distinct_chars < MIN_SINGLE_SOURCE_CHARS {
-        return Err(SteepError::Invalid(format!(
-            "too little to make a note from ({distinct_chars} characters from one source; copies count once). Group it with related items, or leave it for later"
-        )));
-    }
+    let too_little = distinct.len() < MIN_SOURCES && distinct_chars < MIN_SINGLE_SOURCE_CHARS;
 
     let snapshots = scoped_source_snapshots(db, &sources, scope).await?;
     // The note goes to the items' Space when they share one, else unfiled.
@@ -707,11 +827,24 @@ pub async fn claim_new_on(
     } else {
         None
     };
+    // Too little for a page of its own can still belong on one that exists.
+    let joins = match topic.as_deref() {
+        Some(title) if too_little && attended => {
+            page_to_join(db, scope, space.as_deref(), title).await?
+        }
+        _ => None,
+    };
+    if too_little && joins.is_none() {
+        return Err(SteepError::Invalid(format!(
+            "too little to make a note from ({distinct_chars} characters from one source; copies count once). Group it with related items, claim it with the exact title of the page in the same Space it belongs to as the topic, or leave it for later"
+        )));
+    }
     let waiting_after_claim = new_material_count(db, scope)
         .await?
         .saturating_sub(claimed_items.len());
-    let thin_group =
-        sources.len() < THIN_GROUP_SOURCES && waiting_after_claim >= PLENTY_WAITING_ITEMS;
+    let thin_group = !too_little
+        && sources.len() < THIN_GROUP_SOURCES
+        && waiting_after_claim >= PLENTY_WAITING_ITEMS;
 
     let token = uuid::Uuid::new_v4().to_string();
     let until = now + NEW_PAGE_HOLD;
@@ -741,6 +874,7 @@ pub async fn claim_new_on(
                 organize: Vec::new(),
                 topic: topic.clone(),
                 new_page_only: false,
+                joins: joins.clone(),
             },
         );
     }
@@ -751,7 +885,7 @@ pub async fn claim_new_on(
     // as it was before organizing existed: the page can still be written.
     let read_sources = started.elapsed();
     let mut organize_work = None;
-    if let Some(options) = organize {
+    if let Some(options) = organize.filter(|_| !too_little) {
         match crate::steep_organize::plan(db, options, &source_ids, scope).await {
             Ok(tasks) => {
                 organize_work = crate::steep_organize::work(&tasks);
@@ -763,8 +897,10 @@ pub async fn claim_new_on(
         }
     }
     let planned = started.elapsed();
-    let existing_page =
-        existing_page(db, scope, space.as_deref(), &source_ids, topic.as_deref()).await;
+    let existing_page = match joins {
+        Some(page) => Some(page),
+        None => existing_page(db, scope, space.as_deref(), &source_ids, topic.as_deref()).await,
+    };
     let link_targets = link_targets(
         db,
         scope,
@@ -821,6 +957,7 @@ pub async fn claim_new_on(
         link_targets,
         existing_page,
         thin_group,
+        joins_only: too_little,
     })
 }
 
@@ -1010,6 +1147,35 @@ fn names_sole_subject_with(name: &str, title: &str, key: fn(&str) -> String) -> 
 
 /// Least title closeness for a topic to name an existing page.
 const TITLE_CLOSE_ENOUGH: f64 = 0.6;
+
+/// The page in the item's own Space with exactly this title, for an item too
+/// short for a page of its own. Never one shared on its own: the people it is
+/// shared with were given that page only.
+async fn page_to_join(
+    db: &MemoryDB,
+    scope: &ReadScope,
+    space: Option<&str>,
+    title: &str,
+) -> Result<Option<SteepExistingPage>, WenlanError> {
+    let key = strict_title_key(title);
+    if key.is_empty() || !scope.matches(space) {
+        return Ok(None);
+    }
+    let facts = tokio::task::spawn_blocking(crate::db::derived_space::SpaceFacts::here)
+        .await
+        .map_err(|error| WenlanError::Validation(format!("sharing settings: {error}")))?;
+    Ok(db
+        .notes_titled(title)
+        .await?
+        .into_iter()
+        .chain(db.recent_notes(TITLE_MATCH_NOTES).await?)
+        .find(|(id, title, page_space)| {
+            page_space.as_deref() == space
+                && strict_title_key(title) == key
+                && !facts.shared_alone(id)
+        })
+        .map(|(page_id, title, _)| SteepExistingPage { page_id, title }))
+}
 
 /// An existing note on a claim's subject in the caller's scope: the note in
 /// the claim's Space (`space`) about the first entity a strict majority of
@@ -1723,12 +1889,57 @@ async fn sources_as_claimed(
     Ok(ids)
 }
 
+/// Run one save of a claim once. The same `call` sent again with the same
+/// token waits for a save still running and gets its answer. A refused save
+/// may run again; another call after a save that worked finds the token gone.
+async fn save_once(
+    token: &str,
+    call: Vec<String>,
+    save: impl std::future::Future<Output = Result<NewPageCommit, SteepError>>,
+) -> Result<NewPageCommit, SteepError> {
+    let done = {
+        let mut holds = holds();
+        let now = Instant::now();
+        holds.expire(now);
+        if !holds.by_token.contains_key(token) && !holds.saves.contains_key(token) {
+            return Err(SteepError::TokenGone);
+        }
+        let save = holds
+            .saves
+            .entry(token.to_string())
+            .or_insert_with(|| Save {
+                done: Arc::default(),
+                until: now,
+            });
+        save.until = now + NEW_PAGE_HOLD;
+        save.done.clone()
+    };
+    let mut done = done.lock().await;
+    match done.as_ref() {
+        Some((earlier, saved)) if *earlier == call => return Ok(saved.clone()),
+        Some(_) => return Err(SteepError::TokenGone),
+        None => {}
+    }
+    let saved = save.await?;
+    *done = Some((call, saved.clone()));
+    Ok(saved)
+}
+
 /// Add a claim's sources to its `existing_page` instead of writing a second
 /// page on the same subject. The page then waits, out of date with its
 /// sources, for a rewrite that uses all of them (steep's own worklist, or
 /// Automatic mode). The claim ends either way but on a refusal for no
 /// existing page, which keeps it so the caller writes the page instead.
 pub async fn attach_new(
+    db: &MemoryDB,
+    token: &str,
+    agent: &str,
+) -> Result<NewPageCommit, SteepError> {
+    let call = vec![STEEP_NEW_ACTION_ATTACH.to_string()];
+    save_once(token, call, attach_claimed(db, token, agent)).await
+}
+
+async fn attach_claimed(
     db: &MemoryDB,
     token: &str,
     agent: &str,
@@ -1740,15 +1951,19 @@ pub async fn attach_new(
     }
     .ok_or(SteepError::TokenGone)?;
     let source_ids: Vec<String> = claim.sources.iter().map(|(id, _)| id.clone()).collect();
-    let Some(page) = existing_page(
-        db,
-        &claim.scope,
-        claim.space.as_deref(),
-        &source_ids,
-        claim.topic.as_deref(),
-    )
-    .await
-    else {
+    let (space, topic) = (claim.space.as_deref(), claim.topic.as_deref());
+    let page = match &claim.joins {
+        Some(read) => page_to_join(db, &claim.scope, space, &read.title)
+            .await?
+            .filter(|page| page.page_id == read.page_id),
+        None => existing_page(db, &claim.scope, space, &source_ids, topic).await,
+    };
+    let Some(page) = page else {
+        if claim.joins.is_some() {
+            return Err(SteepError::Invalid(
+                "the page is gone or renamed. Release this claim".into(),
+            ));
+        }
         return Err(SteepError::Invalid(
             "no page on this subject exists in this Space: write the page with action \
              \"write\" and the same token"
@@ -1865,6 +2080,21 @@ pub async fn commit_new(
     agent: &str,
     knowledge_path: Option<&Path>,
 ) -> Result<NewPageCommit, SteepError> {
+    let call = [STEEP_NEW_ACTION_WRITE, title, content]
+        .map(str::to_string)
+        .to_vec();
+    let write = write_claimed(db, token, title, content, agent, knowledge_path);
+    save_once(token, call, write).await
+}
+
+async fn write_claimed(
+    db: &MemoryDB,
+    token: &str,
+    title: &str,
+    content: &str,
+    agent: &str,
+    knowledge_path: Option<&Path>,
+) -> Result<NewPageCommit, SteepError> {
     let claim = {
         let mut holds = holds();
         holds.expire(Instant::now());
@@ -1888,6 +2118,12 @@ pub async fn commit_new(
     crate::export::provenance::validate_canonical_page_content(content)?;
     let ids = sources_as_claimed(db, token, &claim).await?;
 
+    if claim.joins.is_some() {
+        return Err(SteepError::Invalid(
+            "too little for a page of its own. Commit with action \"attach\" and the same token to add it to existing_page, or release it"
+                .into(),
+        ));
+    }
     // A note with this title already is this subject's page: the sources go
     // into it, as `attach` does, instead of a second page under the same
     // title. The claim's Space first; else another Space the caller reads
