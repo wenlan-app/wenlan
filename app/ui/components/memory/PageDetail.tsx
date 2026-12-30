@@ -1741,7 +1741,7 @@ export default function PageDetail({
         setRedistillNotice({
           kind: "warning",
           message: waitsForAiTool(result.reason) || result.reason === "source_removed"
-            ? t("noteReview.waitsForAiTool")
+            ? t(waitingMessage(result.reason) === "waitsForAiTool" ? "noteReview.waitsForAiTool" : "noteReview.notChanged")
             : t("pageDetail.redistillBlocked", { reason: result.reason }),
         });
         return;

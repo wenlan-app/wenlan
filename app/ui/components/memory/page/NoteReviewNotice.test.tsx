@@ -179,8 +179,8 @@ describe("NoteReviewNotice", () => {
   it.each([
     [{ stale_reason: "source_updated", refresh_blocked_reason: "waits_for_ai_tool" }, "A source changed. Ask your AI tool to update this page."],
     // UX-ASK-10: one Wenlan leaves as it is, so no tool is named that would leave it too.
-    [{ stale_reason: "source_updated", refresh_blocked_reason: "some sentences are not checked yet" }, "A source changed, so this page may be out of date."],
-    [{ stale_reason: "source_removed" }, "A source changed, so this page may be out of date."],
+    [{ stale_reason: "source_updated", refresh_blocked_reason: "some sentences are not checked yet" }, "This page may be out of date."],
+    [{ stale_reason: "source_removed" }, "This page may be out of date."],
   ])("UX-HAND-12, UX-ASK-10: a page that waits says so, and is not called failed", async (stale, message) => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
     render(<QueryClientProvider client={client}><NoteReviewNotice
