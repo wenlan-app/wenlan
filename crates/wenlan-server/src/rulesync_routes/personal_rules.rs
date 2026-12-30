@@ -206,19 +206,10 @@ fn canonical_layer(layer: PersonalRuleLayer) -> Result<PersonalRuleLayer> {
         }
         PersonalRuleLayer::Tool { tool } => tool,
     };
-    let key = wenlan_types::personal_rules::tool_name_key(&tool);
-    let alias = match key.as_str() {
-        "claude" => "claudecode",
-        "codex" => "codexcli",
-        "gemini" => "geminicli",
-        other => other,
-    };
+    let key = wenlan_types::personal_rules::rule_tool_key(&tool);
     let target = PERSONAL_TARGETS
         .iter()
-        .find(|target| {
-            let is = |name: &str| wenlan_types::personal_rules::tool_name_key(name) == alias;
-            is(target.id) || is(target.agent) || is(target.tool.display_name())
-        })
+        .find(|target| wenlan_types::personal_rules::tool_name_key(target.id) == key)
         .context(refusal::UNKNOWN_TOOL)?;
     Ok(PersonalRuleLayer::Tool {
         tool: target.id.to_owned(),
@@ -1510,6 +1501,7 @@ pub(super) async fn propose(
                 let edits = keep_last_line_break(&setup, canonical_edits(request.edits)?)?;
                 let other_reads = canonical_edits(request.other_reads)?;
                 let build = || {
+                    let waiting = waiting_plan_ids(&setup)?;
                     let plan = build_plan(
                         &setup,
                         edits.clone(),
@@ -1520,7 +1512,10 @@ pub(super) async fn propose(
                         also,
                     )?;
                     if newer_than_read(&plan, &other_reads) {
-                        discard_plan(&setup, &plan.id)?;
+                        // The same change may already wait from another chat.
+                        if !waiting.contains(&plan.id) {
+                            discard_plan(&setup, &plan.id)?;
+                        }
                         bail!(refusal::RULE_CHANGED_SINCE_READ);
                     }
                     Ok(plan)
@@ -2849,7 +2844,12 @@ fn newer_than_read(plan: &PersonalRulePlan, reads: &[PersonalRuleEdit]) -> bool 
             .map(str::trim_end)
             .eq(other.trim_end().lines().map(str::trim_end))
     };
-    plan.changes.iter().any(|change| {
+    // A rule that is gone has no newer text to lose.
+    let mut changes = plan
+        .changes
+        .iter()
+        .filter(|change| !change.before.is_empty());
+    changes.any(|change| {
         reads
             .iter()
             .any(|read| read.layer == change.layer && !same(&read.text, &change.before))

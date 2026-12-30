@@ -2101,6 +2101,13 @@ fn ux_chat_19_an_edit_of_an_older_rule_for_one_tool_is_refused() {
             &read(now.trim_end())
         ));
     }
+    // Every name of a tool means the same rules.
+    for target in wenlan_core::rulesync_personal::PERSONAL_TARGETS {
+        for name in [target.id, target.agent, target.tool.display_name()] {
+            use wenlan_types::personal_rules::{rule_tool_key, tool_name_key};
+            assert_eq!(rule_tool_key(name), tool_name_key(target.id), "{name}");
+        }
+    }
 }
 
 /// UX-CHAT-19: an AI tool sends the whole text back. What changed since it

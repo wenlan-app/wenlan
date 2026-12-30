@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
-use wenlan_types::personal_rules::{tool_name_key, PersonalRuleLayer};
+use wenlan_types::personal_rules::{rule_tool_key, PersonalRuleLayer};
 
 /// Said when this connection read more than one text and the edit names none.
 pub(super) const WHICH_READ: &str = "Nothing changed. This connection read more than one version of this text, and another chat may have changed it. Send the edit again with base_version: the `version` of the read you made it on. If you changed the text since that read, or don't have its version, read the text again first.";
@@ -37,7 +37,7 @@ pub(super) const WAITING_RULES: &str = "\n";
 pub(super) fn rule_name(layer: &PersonalRuleLayer) -> String {
     match layer {
         PersonalRuleLayer::Shared => SHARED_RULES.to_owned(),
-        PersonalRuleLayer::Tool { tool } => format!("\ntool\n{}", tool_name_key(tool)),
+        PersonalRuleLayer::Tool { tool } => format!("\ntool\n{}", rule_tool_key(tool)),
         PersonalRuleLayer::ReadWhenNeeded { name } => format!("\nrule\n{name}"),
     }
 }

@@ -28,6 +28,20 @@ pub fn tool_name_key(name: &str) -> String {
         .collect()
 }
 
+/// [`tool_name_key`] of the id Wenlan keeps a tool's own rules under, for every
+/// name that tool goes by.
+pub fn rule_tool_key(name: &str) -> String {
+    let key = tool_name_key(name);
+    match key.as_str() {
+        "claude" => "claudecode".into(),
+        "codex" => "codexcli".into(),
+        "gemini" => "geminicli".into(),
+        "antigravity" => "antigravityide".into(),
+        "githubcopilotcli" => "copilotcli".into(),
+        _ => key,
+    }
+}
+
 /// The proposer Wenlan records on a rule it moved in from the person's pages.
 pub const PAGES_PROPOSER: &str = "Wenlan pages";
 

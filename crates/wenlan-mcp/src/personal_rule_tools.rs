@@ -386,11 +386,8 @@ impl WenlanMcpServer {
                         .saw(SHARED_RULES, &value.version, &value.text);
                     query_success(self.start_read(value).await)?
                 } else {
-                    // A tool can be named in more than one way.
-                    for layer in [&request.layer, &value.layer] {
-                        self.last_reads
-                            .saw(&rule_name(layer), &value.version, &value.text);
-                    }
+                    self.last_reads
+                        .saw(&rule_name(&request.layer), &value.version, &value.text);
                     query_success(value)?
                 };
                 self.add_applied_changes(&mut result).await;
@@ -398,18 +395,12 @@ impl WenlanMcpServer {
             }
             // Avoid relaying daemon response text, which could contain rule
             // contents or credential-shaped text.
-            Err(error) => {
-                // A rule that is gone is no text to edit from.
-                if request.layer != PersonalRuleLayer::Shared {
-                    self.last_reads.forget(&rule_name(&request.layer));
-                }
-                Ok(CallToolResult::error(vec![
+            Err(error) => Ok(CallToolResult::error(vec![
                 rmcp::model::ContentBlock::text(safe_daemon_error(
                     error,
                     "Wenlan could not read that personal-rules layer. No rule text was returned.",
                 )),
-            ]))
-            }
+            ])),
         }
     }
 
@@ -622,7 +613,12 @@ impl WenlanMcpServer {
                         if edit.remove {
                             self.last_reads.forget(&name);
                         } else if edit.layer != PersonalRuleLayer::Shared {
-                            self.last_reads.saw(&name, "", &edit.text);
+                            // Wenlan can store it tidied up.
+                            let stored = plan.changes.iter().find(|change| {
+                                rule_name(&change.layer) == name
+                            });
+                            let text = stored.map_or(&edit.text, |change| &change.after);
+                            self.last_reads.saw(&name, "", text);
                         }
                     }
                 } else if let Some(sent) = &sent {
@@ -1187,6 +1183,11 @@ mod tests {
             serde_json::json!({"kind": "tool", "tool": "claude-code"}),
             serde_json::json!({"kind": "read_when_needed", "name": "commits"}),
         ] {
+            // The same tool under another of its names.
+            let edited = serde_json::from_str::<serde_json::Value>(
+                &layer.to_string().replace("claude-code", "claude"),
+            )
+            .unwrap();
             let mock = MockServer::start().await;
             let server = server(&mock.uri(), TransportMode::Stdio);
             for (version, text) in [("v1", "- a\n"), ("v2", "- a\n- b\n")] {
@@ -1214,7 +1215,7 @@ mod tests {
                 (Some("v1"), None),
             ] {
                 let params = serde_json::from_value(serde_json::json!({
-                    "edits": [{"layer": layer, "text": "- a\n- c\n"}], "base_version": version,
+                    "edits": [{"layer": edited, "text": "- a\n- c\n"}], "base_version": version,
                 }))
                 .unwrap();
                 let answer = server.propose_personal_rules_impl(params).await.unwrap();
