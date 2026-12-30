@@ -87,14 +87,21 @@ export function TextFileState({ path }: { path: string }) {
   const { t } = useTranslation();
   const page = useContext(PageFilesContext);
   const file = page?.files.get(path);
-  if (!page || !file || file.state === "ok" || file.state === "not_here") return null;
+  if (!page || !file) return null;
+  // What this page says itself already stands in its text.
+  const dropped = file.said ? undefined : file.dropped;
+  const elsewhere = dropped?.on && <span className="text-file-state" data-state="dropped">
+    {t(dropped.reason ? "pageFiles.droppedIn" : "pageFiles.droppedInOnly", { page: dropped.on.title, reason: dropped.reason })}
+    {dropped.picked && page.onOpenCard && <>{" "}<button type="button" onClick={() => page.onOpenCard?.(dropped.on!.page_id, dropped.picked!)}>{t("pageFiles.seePicked")}</button></>}
+  </span>;
+  if (file.state === "ok" || file.state === "not_here") return elsewhere || null;
   const press = needsALook(file)
     ? page.onOpen && { label: t(file.state === "missing" ? "pageFiles.find" : "pageFiles.look"), run: () => page.onOpen?.([file]) }
     : file.state === "stopped" && page.onTrackAgain && { label: t("pageFiles.trackAgain"), run: () => page.onTrackAgain?.([file]) };
-  return <span className="text-file-state" data-state={file.state}>
+  return <><span className="text-file-state" data-state={file.state}>
     {t(`pageFiles.state.${file.state}`)}
     {press && <>{" "}<button type="button" aria-label={`${press.label}: ${fileNames([path])[0]}`} onClick={press.run}>{press.label}</button></>}
-  </span>;
+  </span>{elsewhere}</>;
 }
 
 interface CardShown { cover: boolean; paths: string[]; dropped: boolean }

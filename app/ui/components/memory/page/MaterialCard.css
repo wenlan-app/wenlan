@@ -231,6 +231,8 @@ html[data-theme="dark"] :is(.material-card, .page-files-dialog__sides) audio { c
   white-space: nowrap;
 }
 
+.text-file-state[data-state="dropped"] { white-space: normal; }
+
 .text-file-state:is([data-state="changed"], [data-state="missing"]) { color: var(--mem-text); }
 
 .text-file-state:is([data-state="changed"], [data-state="missing"])::before {
