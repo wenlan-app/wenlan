@@ -2027,6 +2027,33 @@ async fn ux_hand_7_a_change_that_was_undone_is_not_made_again() {
     assert!(super::all_unfinished(&db).await.unwrap().is_empty());
 }
 
+#[tokio::test]
+async fn ux_find_10_an_undone_correction_names_the_decision_that_still_stands() {
+    let (db, _dir) = test_db().await;
+    page(&db).await;
+    let text = "The banner says one brain for you.";
+    save(&db, "new", text, "decision", Some("old")).await;
+    refresh(&db, ANSWER).await;
+    hand_edit(&db, BODY).await;
+
+    let restored = db.get_page("page_a").await.unwrap().unwrap();
+    let undone = super::undone_changes(&db, &restored).await.unwrap();
+    assert_eq!(undone.len(), 1);
+    assert_eq!(undone[0].sentence, "Our banner says the living library.");
+    assert_eq!(undone[0].memory_id, "new");
+    assert_eq!(undone[0].decision, text);
+
+    hand_edit(&db, FIXED).await;
+    let fixed = db.get_page("page_a").await.unwrap().unwrap();
+    assert!(super::undone_changes(&db, &fixed).await.unwrap().is_empty());
+    hand_edit(&db, BODY).await;
+    let newer = "The banner says hello.";
+    save(&db, "next", newer, "decision", Some("new")).await;
+    let restored = db.get_page("page_a").await.unwrap().unwrap();
+    let undone = super::undone_changes(&db, &restored).await.unwrap();
+    assert!(undone.is_empty());
+}
+
 /// A locked page keeps every word: the person gets one suggestion to decide.
 #[tokio::test]
 async fn ux_hand_7_a_locked_page_only_gets_a_suggestion() {

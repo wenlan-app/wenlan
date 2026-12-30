@@ -60,12 +60,15 @@ export function pagesKeepUp(client: QueryClient, newest: Newest): () => void {
 
   const readAgain = async () => {
     const { active, archived, was, why } = await newestNow();
-    const before = client.getQueryData<Page[]>(SHELL_PAGES_QUERY_KEY) ?? [];
+    const shell = client.getQueryState<Page[]>(SHELL_PAGES_QUERY_KEY);
+    const before = shell?.data ?? [];
     const missing = active && !before.some((page) => page.id === active.id
       && page.version === active.version && page.last_modified === active.last_modified);
-    // Only the newest archived page is seen, so any new one may stand for several.
+    // Only the newest archived page is seen, so any new one may stand for
+    // several: on the first look, one archived since the list was read.
     const gone = lastArchived === undefined
-      ? archived && before.some((page) => page.id === archived.id && page.version < archived.version)
+      ? archived && (Date.parse(archived.last_modified) + 1_000 >= (shell?.dataUpdatedAt ?? 0)
+        || before.some((page) => page.id === archived.id && page.version < archived.version))
       : was !== lastArchived;
     // The same answer never asks twice, should the two reads ever disagree for good.
     if (why === readFor) return;

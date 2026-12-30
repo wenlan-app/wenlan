@@ -13,6 +13,8 @@ struct Judge {
     prompts: Mutex<Vec<(String, String)>>,
     /// Fail the match step, as a model that is down would.
     match_down: bool,
+    /// How many more match answers leave out one sentence of a conflict.
+    unquoted: Mutex<usize>,
 }
 
 impl Judge {
@@ -20,6 +22,7 @@ impl Judge {
         Arc::new(Self {
             prompts: Mutex::new(Vec::new()),
             match_down,
+            unquoted: Mutex::new(0),
         })
     }
 }
@@ -125,7 +128,10 @@ impl LlmProvider for Judge {
                                 .then(|| label.to_string())
                         });
                         if let Some(with) = candidate {
-                            answers.push(conflict_answer(&prompt, &m, text, &with));
+                            let mut unquoted = self.unquoted.lock().unwrap();
+                            let said = if *unquoted > 0 { "" } else { text };
+                            *unquoted = unquoted.saturating_sub(1);
+                            answers.push(conflict_answer(&prompt, &m, said, &with));
                             continue;
                         }
                     }
@@ -2229,6 +2235,53 @@ async fn conflict_with_replaced_point_records_no_hold() {
         .unwrap()
         .on_hold
         .is_none());
+}
+
+/// A conflict whose answer leaves out one of the two sentences is not saved as
+/// news beside what it contradicts: it is asked once more, and only once.
+#[tokio::test]
+async fn ux_ask_4_a_conflict_with_a_sentence_left_out_is_asked_once_more() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    for (left_out, holds) in [(1, true), (5, false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let db = db_with_a_point(dir.path()).await;
+        let item = memory("A manual release is the only way to ship updates.");
+        let kept = Kept {
+            fresh: Fresh {
+                key: gates::memory_key(&item),
+                memory: item,
+            },
+            personal: true,
+            space: None,
+            in_scope: 1,
+            candidates: vec![Candidate {
+                kind: CandidateKind::Point,
+                id: "mem_release".into(),
+                title: "Release".into(),
+                text: "Release".into(),
+            }],
+        };
+        let judge = Judge::new(false);
+        *judge.unquoted.lock().unwrap() = left_out;
+        let mut counts = ImportCounts::default();
+        decide_and_write(
+            &db,
+            judge.as_ref(),
+            &keep(&db),
+            vec![kept],
+            &mut counts,
+            &mut HashMap::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(judge.prompts.lock().unwrap().len(), 2);
+        assert_eq!(
+            (counts.conflicts, counts.added),
+            (holds.into(), (!holds).into())
+        );
+        let held = db.get_memory_detail("mem_release").await.unwrap().unwrap();
+        assert_eq!(held.on_hold.is_some(), holds);
+    }
 }
 
 #[tokio::test]

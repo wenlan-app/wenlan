@@ -1113,6 +1113,10 @@ Answer with JSON only: {{\"answers\": [{{\"m\": \"M0\", \"verdict\": \"same\"|\"
 /// What the model said about one memory.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Verdict {
+    /// A conflict with one of its two sentences left out.
+    Unquoted {
+        with: usize,
+    },
     /// Already said by candidate `with`.
     Same {
         with: usize,
@@ -1173,7 +1177,8 @@ fn says(text: &str, quote: Option<&str>) -> bool {
 /// twice, or calls the same as something it was not shown next to counts as
 /// unanswered and retried on a later pass. A conflict puts a note on hold and
 /// asks the person, so it counts only with the two sentences that disagree,
-/// each really there; without them the two only look alike (UX-ASK-2).
+/// each really there; without them the two only look alike (UX-ASK-2). One
+/// left out altogether is asked for once more: the answer is not finished.
 pub fn parse_match(raw: &str, items: &[MatchItem<'_>]) -> Vec<Verdict> {
     let mut out = vec![Verdict::Unanswered; items.len()];
     let Some(answers) = json_object::<MatchAnswers>(raw) else {
@@ -1219,6 +1224,14 @@ pub fn parse_match(raw: &str, items: &[MatchItem<'_>]) -> Vec<Verdict> {
                         }) =>
                     {
                         Verdict::ConflictWith { with: k }
+                    }
+                    Some(k)
+                        if k < items[i].candidates.len()
+                            && [&a.memory_says, &a.listed_says].iter().any(|quote| {
+                                quote.as_deref().is_none_or(|q| q.trim().is_empty())
+                            }) =>
+                    {
+                        Verdict::Unquoted { with: k }
                     }
                     _ => {
                         // Counts only, never the person's words.

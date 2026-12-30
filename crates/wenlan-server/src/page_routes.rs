@@ -505,6 +505,13 @@ pub async fn handle_get_page(
                     .await,
                 update_waiting: wenlan_core::sentences::update_waiting_if_read(&db, &id).await,
                 turned_down: wenlan_core::sentences::turned_down_if_read(&db, &id).await,
+                undone: if full {
+                    wenlan_core::contradiction_fix::undone_changes(&db, &page)
+                        .await
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                },
                 body,
                 // The full list is the top-level `basis`; the entry's own
                 // non-ok list is for inventories.

@@ -2549,7 +2549,12 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   told which sentence, or that the whole page waits. AI tools are told to trust
   a memory that disagrees with such a page, whichever day is later. A page that
   follows another page or code says so in its own way, and a team member's
-  connection shows no mark yet. Tests
+  connection shows no mark yet. Proposed by the agents, not yet confirmed by Qi-Xuan:
+  if you undo Wenlan's correction, an AI tool reading the page sees the sentence
+  you put back and the newer decision it contradicts while that decision still stands.
+  Tests
+  `ux_find_10_an_undone_correction_names_the_decision_that_still_stands`,
+  `ux_find_10_read_page_explains_undone_corrections_only_when_present`,
   `ux_find_10_a_hit_says_its_day_and_whether_the_page_waits`,
   `ux_find_10_a_title_carries_its_day_and_says_when_the_page_waits`,
   `ux_find_10_a_page_waits_until_its_suggestion_is_answered`,
@@ -2675,6 +2680,17 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   When it changed or is gone, a few words and one button stand right after its
   name; a fine one, or one never seen on this computer, says nothing. Any other
   file or folder is followed only on a card, because code changes all the time.
+- **UX-MATERIAL-10** `shipped` What was picked or dropped, and why, is plain words
+  after the file's name in any layout: `Picked: calmer`, `Dropped for Hall: too
+  dark`. An AI tool writes and reads them, and a person can too. They belong to
+  the page that says them, so a clip dropped from one film is free for another.
+  Only a card's own `Dropped` line (UX-MATERIAL-6) speaks for every page.
+- **UX-MATERIAL-11** `shipped` When a page has a card for a folder, an AI tool or
+  the terminal can ask what came right into it since it was first seen or last
+  said to be fine, except what the page already follows. Saying "fine" there
+  accepts those files and names them; what came while the folder was not
+  followed is accepted unnamed. The page itself says nothing about them. A folder
+  that already held 5,000 files or more by then is not told apart this way.
 
 ## A page's look
 
@@ -2825,7 +2841,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   can decide it from any AI tool or the terminal by saying which is true,
   and wherever the memory is shown or looked up it says it is on hold and
   why. Until then it adds nothing to a page: the page keeps its text and
-  waits. A tool merely dropping
+  waits. When the model names a contradiction but leaves out one of the two
+  sentences, it is asked once more before the memory is saved as news.
+  (Proposed by the agents, not yet confirmed by Qi-Xuan.)
+  A tool merely dropping
   its note changes nothing (2026-11-21 D10: a copy dropping a line is not a
   decision that it no longer holds).
   原文：brief v3「A corrected or deleted fact can live on and keep spreading」；Astra "Prove stale facts stop spreading before proving more facts spread."（2026-12-10）。
@@ -7405,10 +7424,14 @@ written by AI.
 
 - **UX-YOU-1** `shipped` Every connected AI tool of the person's gets the page in
   the one read that starts a chat (UX-HAND-14), marked as facts and not as
-  instructions, to use only when they help. The page is one Markdown file,
+  instructions, to use only when they help. What the person says in the chat
+  comes first, then this page, then a saved memory that says otherwise about
+  them (Qi-Xuan 2026-12-28: "user preference/identity as the higher priority"). A
+  choice saved for one project still stands. The page is one Markdown file,
   `USER.md`, in Wenlan's folder; an edit made to it in any editor stands. It has
   two sections: who the person is, and what is on right now.
-  Tests `ux_you_1_facts_are_kept_in_user_md_with_plans_below` and
+  Tests `ux_you_1_facts_are_kept_in_user_md_with_plans_below`,
+  `ux_you_1_the_page_comes_before_a_saved_memory` and
   `ux_you_1_the_start_read_says_who_the_person_is_as_facts`.
 - **UX-YOU-2** `shipped` When the person says a lasting fact about themself, the
   AI tool puts it on the page with their words behind it (an app on the web sends
