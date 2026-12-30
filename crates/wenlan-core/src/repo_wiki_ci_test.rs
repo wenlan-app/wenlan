@@ -188,6 +188,18 @@ fn every_tool_may_edit_pages_and_read_history_in_a_refresh() {
         ["-p", "fix", "--force", "--output-format", "text"]
     );
     assert_eq!(
+        refresh_agent_args(RepoWikiAgent::Codex, "fix"),
+        [
+            "exec",
+            "--skip-git-repo-check",
+            "--sandbox",
+            "workspace-write",
+            "-c",
+            "features.apps=false",
+            "fix"
+        ]
+    );
+    assert_eq!(
         refresh_agent_args(RepoWikiAgent::Copilot, "fix"),
         [
             "-p",

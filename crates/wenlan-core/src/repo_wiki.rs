@@ -3230,7 +3230,8 @@ const CLAUDE_DAILY_TOOLS: &[&str] = &[
 /// Program arguments for one daily step (`verb` is `steep` or `wiki`) of
 /// `agent` on `space`. The run is non-interactive and writes only through
 /// Wenlan: Claude Code gets only the read-only tools above, Codex runs in its
-/// read-only sandbox, Copilot may only read and call Wenlan, Cursor runs
+/// read-only sandbox without the apps connected to the person's ChatGPT account
+/// (the sandbox does not cover those), Copilot may only read and call Wenlan, Cursor runs
 /// without `--force` (it proposes file changes but makes none).
 pub fn daily_agent_args(agent: RepoWikiAgent, space: &str, verb: &str) -> Vec<String> {
     let prompt = format!("Use the wenlan skill to run Wenlan: /wenlan {verb} space:{space}");
@@ -3249,6 +3250,8 @@ pub fn daily_agent_args(agent: RepoWikiAgent, space: &str, verb: &str) -> Vec<St
             "--skip-git-repo-check".into(),
             "--sandbox".into(),
             "read-only".into(),
+            "-c".into(),
+            "features.apps=false".into(),
             format!("$wenlan {verb} space:{space}"),
         ],
         RepoWikiAgent::Cursor => vec![

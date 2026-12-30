@@ -639,6 +639,9 @@ pub fn refresh_agent_args(
             "--skip-git-repo-check".into(),
             "--sandbox".into(),
             "workspace-write".into(),
+            // The sandbox does not cover the apps connected to a ChatGPT account.
+            "-c".into(),
+            "features.apps=false".into(),
             prompt.to_owned(),
         ],
         // `--force` lets Cursor write files and run commands; in print mode
