@@ -1230,14 +1230,14 @@ impl MemoryDB {
                 .into_receipt();
             if !receipt.applied.is_empty() {
                 filled += 1;
-                // The work was done when that conversation ended, not now.
+                // The work was done when that conversation last said something, not now.
                 self.conn
                     .lock()
                     .await
                     .execute(
                         "UPDATE briefs SET last_handoff_at = MAX(COALESCE(last_handoff_at, 0), ?1)
                           WHERE space_id = (SELECT id FROM spaces WHERE name = ?2)",
-                        libsql::params![conversation.last_at, receipt.space.as_str()],
+                        libsql::params![conversation.last_content_at, receipt.space.as_str()],
                     )
                     .await
                     .map_err(|error| WenlanError::VectorDb(format!("brief idle date: {error}")))?;
