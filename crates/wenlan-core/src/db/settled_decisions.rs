@@ -64,10 +64,11 @@ fn settled() -> String {
 }
 
 /// A plain fact someone saved: a chat often saves a correction as one that does
-/// not say what it corrects.
+/// not say what it corrects. Also a decision that is not settled: one from an AI
+/// app on the web carries no line of the person's.
 fn saved_fact() -> String {
     format!(
-        "m.source = 'memory' AND m.chunk_index = 0 AND m.memory_type = 'fact'
+        "m.source = 'memory' AND m.chunk_index = 0 AND m.memory_type IN ('fact', 'decision')
          AND m.pending_revision = 0 AND COALESCE(m.is_recap, 0) = 0 AND m.is_open_question = 0
          AND COALESCE(m.source_agent, '') <> 'folder' AND substr(m.source_id, 1, 7) <> 'import_'
          AND {self_ok} AND {not_held} AND {not_hidden} AND NOT {archived} AND NOT ({settled})",

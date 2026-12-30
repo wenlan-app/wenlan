@@ -3449,6 +3449,23 @@ async fn ux_ask_10_the_background_leaves_a_plain_fact_to_a_chat() {
     assert!(page.content.contains("Postgres"));
 }
 
+/// A decision saved from an AI app on the web has no line of the person's and
+/// names nothing it replaces: it still reaches the page that says otherwise.
+#[tokio::test]
+async fn ux_ask_10_a_decision_that_is_not_settled_reaches_the_page_too() {
+    let (db, _dir) = test_db().await;
+    old_store_page(&db, "# Store\n\nWe use Redis for the queue [1].\n").await;
+    super::start_here(&db).await.unwrap();
+    let fix = "The queue is on Postgres, not Redis.";
+    save(&db, "web", fix, "decision", None).await;
+    let waits = super::waiting(&db).await.unwrap();
+    assert_eq!((waits.decisions, waits.pages), (0, 1));
+    let model = in_turn(&[answer(&[wrong(1, "Redis", Some("Postgres"))])]);
+    check_all(&db, &model).await;
+    let page = db.get_page("page_store").await.unwrap().unwrap();
+    assert!(page.content.contains("Postgres"));
+}
+
 /// The title says the old thing too, and stays: so does the mark.
 #[tokio::test]
 async fn ux_ask_10_a_page_whose_title_has_the_old_value_stays_marked() {

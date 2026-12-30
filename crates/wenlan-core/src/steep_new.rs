@@ -478,8 +478,9 @@ async fn refused_to_a_run(
 }
 
 /// Whether runs have read all that waits and left it: only short items, or
-/// ones a page that exists may not take now, none new or changed. Another run would pay to find the same, so none starts for
-/// them until something new comes. The list still shows them.
+/// ones a page that exists may not take now, none new or changed. Another run
+/// would pay to find the same, so none starts for them until something new
+/// comes. The list still shows them.
 async fn all_left(db: &MemoryDB, waiting: &[NewMaterial]) -> Result<bool, WenlanError> {
     let read = read_by_runs(db).await?;
     Ok(!waiting.is_empty()
