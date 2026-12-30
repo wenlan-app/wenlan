@@ -16,6 +16,8 @@ On a Mac the command also cannot write in the real home outside the copy, reach 
 real Wenlan's port, or run the programs that act outside the block (OUTSIDE).
 Elsewhere nothing blocks a write, so it refuses where it sees a real library. Without
 one the command runs, and could still change real AI-tool settings through a full path.
+It guards against an accident, not against a program that tries to get out: a command
+can still read the real library, and PATH is the caller's.
 Not seen: a real library in a folder or on a port the person chose, while it is off.
 """
 
