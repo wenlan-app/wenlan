@@ -70,6 +70,8 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
 | 28 | Alex asks an AI tool whether the library is synced | It can say which repository the library is in and what is wrong, and cannot change it | test `ux_sign_2_only_the_person_keeps_the_library_on_github_and_signing_out_stops_it` |
 | 29 | Alex signs in and never set a name | People they share with see the name from GitHub | test `ux_sign_10_signing_in_to_github_signs_in_to_wenlan_and_removal_ends_both` |
 | 30 | Alex saves a skill for all tools on the laptop | The desktop's AI tools have it too, with Undo; one that can run something asks on the desktop first | test `ux_sign_13_a_skill_from_another_computer_goes_on_when_plain_and_asks_when_it_can_run_something` |
+| 31 | Alex signs out, and later signs in again as alex | The library comes back by itself, in the same repository as before | test `ux_sign_9_the_library_comes_back_when_the_same_person_signs_in_again` |
+| 32 | Someone else signs in, or Alex had pressed Stop | The library stays off GitHub until the person connects it | test `ux_sign_9_the_library_comes_back_when_the_same_person_signs_in_again` |
 | 36 | Alex opens Wenlan before accounts work | The bottom row is Settings, Settings has Sync, and nothing asks Alex to sign in | test `ux_sign_17_settings_has_sync_and_no_sign_in_before_accounts_work` |
 
 ## Where it falls short today
@@ -122,8 +124,12 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
 - A notes folder on another branch of a library's repository is refused only where
   that library is on this computer. Elsewhere each keeps to its own branch.
 - The library is kept in a repository with another name only from the terminal.
-  Until the account's service is live, such a computer that signs out and in
-  again must name it there once more; Settings offers `alex/wenlan`.
+- After signing in again the library is tried once. When that ends early, as
+  without a connection or after something was taken back on GitHub, Settings and
+  `wenlan github` say why, and the person connects it again.
+- When the person moved the library to another repository from a second computer
+  meanwhile, the first one still goes back to the old one, and the two are apart
+  until it is stopped there and connected to the new one.
 - Right after connecting, the library says Synced when the pages are there. Rules
   and skills follow within a few minutes.
 - Taken back on GitHub (example 12), the person must bring the folder to it with

@@ -1538,6 +1538,18 @@ impl WenlanClient {
         Ok(read.page.page)
     }
 
+    /// Whether search can go by meaning (`embedding_model` of `/api/status`),
+    /// or `None` when the daemon did not answer.
+    pub(crate) async fn embedding_model(
+        &self,
+    ) -> Option<wenlan_types::responses::EmbeddingModelStatus> {
+        let mut status = self
+            .get_json::<serde_json::Value>("/api/status", false)
+            .await
+            .ok()?;
+        serde_json::from_value(status["embedding_model"].take()).ok()
+    }
+
     /// The tool Fix now would ask (`fix_tool` of `/api/status`:
     /// `claude-code`, `codex` or `none`, or `None` from a Wenlan before it),
     /// and whether a `none` is an installed Codex held back by its self-test.

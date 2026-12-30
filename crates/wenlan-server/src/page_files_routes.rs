@@ -59,15 +59,25 @@ async fn page_text(
 
 /// GET /api/pages/{id}/files
 ///
-/// Every original the page's material cards name, looked at now.
+/// Every original the page's material cards name, looked at now, with the other
+/// pages the caller may read that name it too.
 pub async fn handle_page_files(
     State(state): State<SharedState>,
     space: crate::space_header::SpaceHeader,
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<PageFilesResponse>, ServerError> {
+    let held_to = space.0.clone();
     let (db, content) = page_text(&state, space, &headers, &id).await?;
-    let files = page_files::look_at_page_files(&db, &id, &content).await?;
+    let mut files = page_files::look_at_page_files(&db, &id, &content).await?;
+    if !files.is_empty() {
+        let mut others = db.other_card_pages(&id).await?;
+        let ids: Vec<String> = others.iter().map(|page| page.id.clone()).collect();
+        let scope = crate::read_scope::effective_read_scope(&db, None, held_to.as_deref()).await?;
+        let visible = visible_ids(&db, &MUTATION_GRANT, &scope, &ids).await?;
+        others.retain(|page| visible.contains(&page.id));
+        page_files::compare_with_pages(&mut files, &others);
+    }
     Ok(Json(PageFilesResponse { files }))
 }
 

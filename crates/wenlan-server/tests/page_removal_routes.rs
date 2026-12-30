@@ -98,8 +98,11 @@ async fn send(
     if body.is_some() {
         request = request
             .header("content-type", "application/json")
-            .header("x-wenlan-truth-contract", "1")
-            .header("x-wenlan-reader-intent", "explicit");
+            .header("x-wenlan-truth-contract", "1");
+        // Creating a page reads nothing, so it takes no reader intent.
+        if path != "/api/pages" {
+            request = request.header("x-wenlan-reader-intent", "explicit");
+        }
     }
     let response = app
         .clone()
@@ -379,6 +382,33 @@ async fn ux_who_2_an_ai_cannot_archive_or_delete_a_page_the_person_edited() {
     .await;
     assert_eq!(status, StatusCode::OK, "{value}");
     assert_eq!(removal(value).status, PageRemovalStatus::Archived);
+}
+
+/// A page just written says nothing about sources that did not change.
+#[tokio::test]
+async fn a_new_page_does_not_say_its_sources_changed() {
+    let _lock = data_dir_lock().lock().await;
+    let _data = ScratchDataDir::new();
+    let (app, _tmp, db) = common::test_app().await;
+    ai_page(&db, "Ferns").await;
+    let (status, page) = send(
+        &app,
+        Method::POST,
+        "/api/pages",
+        Caller::Agent("claude-code"),
+        Some(json!({
+            "title": "Notes",
+            "content": "Ferns reproduce by spores carried on the wind [1].",
+            "source_memory_ids": ["src-ferns"],
+            "creation_kind": "authored",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(
+        page["citations"],
+        "1 share words with their source, 0 not confirmed by it, 0 not checked yet."
+    );
 }
 
 #[tokio::test]

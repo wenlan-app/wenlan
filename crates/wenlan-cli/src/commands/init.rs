@@ -678,7 +678,7 @@ pub async fn print_folder(client: &WenlanClient) {
     println!();
     println!("This folder");
     let Some(space) = hint.registered(|name| registered.contains(name)) else {
-        println!("  No Space yet. Your own repository gets one at its first save; `wenlan init` makes one now.");
+        println!("  No Space here. The first save in a repository of yours makes one, unless you removed it; `wenlan init` makes one now.");
         return;
     };
     println!("  Space: {space}");

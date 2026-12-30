@@ -504,6 +504,7 @@ pub async fn handle_get_page(
                 sentences_waiting: wenlan_core::sentences::sentences_waiting_if_read(&db, &id)
                     .await,
                 update_waiting: wenlan_core::sentences::update_waiting_if_read(&db, &id).await,
+                turned_down: wenlan_core::sentences::turned_down_if_read(&db, &id).await,
                 body,
                 // The full list is the top-level `basis`; the entry's own
                 // non-ok list is for inventories.
@@ -933,7 +934,8 @@ pub(crate) async fn folder_page_kept(
 
 /// Archives one page of a folder being deleted, as `POST /archive` would for
 /// the same caller, or finishes an archive whose file is still in the folder.
-/// `false`: its file could not be moved out yet.
+/// `false`: its file could not be moved out yet. With the version, when this
+/// call archived it.
 pub(crate) async fn archive_folder_page(
     state: &SharedState,
     db: &Arc<wenlan_core::db::MemoryDB>,
@@ -941,7 +943,7 @@ pub(crate) async fn archive_folder_page(
     headers: &HeaderMap,
     id: &str,
     said_yes: bool,
-) -> Result<bool, ServerError> {
+) -> Result<(bool, Option<i64>), ServerError> {
     let _rules = crate::skill_grow::RulesPageWrite::begin(state, Some(id)).await;
     let agent = extract_agent_name(headers, None);
     let remover = if said_yes {
@@ -963,16 +965,17 @@ pub(crate) async fn archive_folder_page(
     )
     .await?;
     if archived.version.is_some() {
-        return Ok(archived.projection_status == Some(PageProjectionStatus::Synced));
+        let settled = archived.projection_status == Some(PageProjectionStatus::Synced);
+        return Ok((settled, archived.version));
     }
     let _lifecycle = PAGE_LIFECYCLE.lock().await;
     let Some(page) = db.get_page(id).await? else {
-        return Ok(false);
+        return Ok((false, None));
     };
     wenlan_core::export::knowledge::KnowledgeProjectionWrite::new(root, db)
         .archive_page_if_still_archived(db, id, page.version)
         .await?;
-    Ok(page.status == "archived")
+    Ok((page.status == "archived", None))
 }
 
 /// The archive both `POST /archive` and `DELETE` run.

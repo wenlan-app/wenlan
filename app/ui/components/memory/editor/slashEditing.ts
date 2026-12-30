@@ -18,6 +18,7 @@ export const slashItems = [
   { id: "pageLink", insert: "[", caret: 1, syntax: "[[", keywords: "link page wiki" },
   { id: "blockquote", insert: "> ", caret: 2, syntax: ">", keywords: "quote blockquote" },
   { id: "callout", insert: "> [!note]\n> ", caret: 12, syntax: "> [!]", keywords: "callout note tip warning" },
+  { id: "materialCard", insert: "> [!material] \n> ``", caret: 14, syntax: "> [!material]", keywords: "card material file video picture sound footage" },
   { id: "table", insert: "|  |  |\n| --- | --- |\n|  |  |", caret: 2, syntax: "| |", keywords: "table grid rows columns" },
   { id: "fencedCode", insert: "```\n\n```", caret: 4, syntax: "```", keywords: "code block" },
 ] as const;
@@ -130,12 +131,16 @@ export function createSlashEditing(options: {
     if (!menu || options.blocked(view) || menuQuery(view.state, menu) === null) return false;
     const item = matchingSlashItems(options.labels(), menu.query)[menu.active];
     if (!item) return false;
-    // A table takes text right under it as one more row.
+    // A table takes text right under it as one more row. A card right under
+    // text is not drawn, and takes text right under it as one more line.
     const { doc } = view.state;
     const line = doc.lineAt(menu.from);
     const isTable = item.id === "table";
-    const before = isTable && findTables(view.state).some((table) => table.to + 1 === line.from) ? "\n" : "";
-    const after = isTable && line.number < doc.lines && doc.line(line.number + 1).text.trim() ? "\n" : "";
+    const isCard = item.id === "materialCard";
+    const underTable = isTable && findTables(view.state).some((table) => table.to + 1 === line.from);
+    const underText = isCard && line.number > 1 && doc.line(line.number - 1).text.trim() !== "";
+    const before = underTable || underText ? "\n" : "";
+    const after = (isTable || isCard) && line.number < doc.lines && doc.line(line.number + 1).text.trim() ? "\n" : "";
     view.dispatch({
       changes: { from: menu.from, to: menu.to, insert: before + item.insert + after },
       selection: EditorSelection.cursor(menu.from + before.length + item.caret),
@@ -177,7 +182,9 @@ export function createSlashEditing(options: {
         syntax.setAttribute("data-syntax", item.syntax);
         syntax.setAttribute("aria-hidden", "true");
         row.append(label, syntax);
-        row.addEventListener("pointerenter", () => {
+        // Not pointerenter: rows also scroll under a pointer that rests, and the
+        // arrow keys' choice must stay.
+        row.addEventListener("pointermove", () => {
           const menu = view.state.field(state).menu;
           const index = shown().indexOf(item);
           if (!options.blocked(view) && menu && index >= 0 && menu.active !== index) view.dispatch({ effects: selectSlashItem.of(index) });
@@ -206,6 +213,12 @@ export function createSlashEditing(options: {
           row.hidden = index < 0;
           row.setAttribute("aria-label", accessibleLabel);
           row.setAttribute("aria-selected", String(index >= 0 && index === active));
+          // The arrow keys can go past what a short window shows.
+          if (index >= 0 && index === active) {
+            const past = row.offsetTop + row.offsetHeight + 4 - dom.clientHeight;
+            if (dom.scrollTop < past) dom.scrollTop = past;
+            else if (dom.scrollTop > row.offsetTop - 4) dom.scrollTop = row.offsetTop - 4;
+          }
         });
       };
       update();
@@ -237,7 +250,7 @@ export function createSlashEditing(options: {
       ])),
       EditorView.domEventHandlers({ blur: (_event, view) => { close(view); return false; } }),
       EditorView.theme({
-        ".cm-slash-menu": { padding: "4px", border: "1px solid var(--mem-border)", borderRadius: "var(--mem-radius-md)", backgroundColor: "var(--mem-detail-surface)", color: "var(--mem-text)", boxShadow: "0 6px 24px rgba(0,0,0,0.12)", width: "220px", maxWidth: "calc(100vw - 16px)", maxHeight: "min(400px, calc(100vh - 76px))", overflowY: "auto", fontFamily: "var(--mem-font-body, system-ui, sans-serif)", fontSize: "var(--mem-text-sm)", zIndex: "1200" },
+        ".cm-slash-menu": { padding: "4px", border: "1px solid var(--mem-border)", borderRadius: "var(--mem-radius-md)", backgroundColor: "var(--mem-detail-surface)", color: "var(--mem-text)", boxShadow: "0 6px 24px rgba(0,0,0,0.12)", width: "220px", maxWidth: "calc(100vw - 16px)", maxHeight: "min(460px, calc(100vh - 76px))", overflowY: "auto", fontFamily: "var(--mem-font-body, system-ui, sans-serif)", fontSize: "var(--mem-text-sm)", zIndex: "1200" },
         ".cm-slash-option[hidden]": { display: "none" },
         ".cm-slash-option": { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", padding: "8px 10px", borderRadius: "var(--mem-radius-sm)", cursor: "pointer" },
         ".cm-slash-option-syntax": { flex: "0 0 auto", fontFamily: "var(--mem-font-mono)", fontSize: "var(--mem-text-label)", color: "var(--mem-text-tertiary)" },

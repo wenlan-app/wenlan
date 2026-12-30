@@ -19,8 +19,9 @@
 # name a real folder. It is stopped again unless
 # /api/health's data root and /api/knowledge/path are both inside the copy.
 #
-# The env file it writes (<copy>/scratch.env) is what any CLI, MCP or AI-tool
-# run against the copy must source. wenlan-mcp ignores the environment for its
+# Run any CLI, MCP or AI tool against the copy as
+# `scripts/scratch-run.py <copy> -- <command>`, which reads the env file this writes
+# (<copy>/scratch.env) and checks it first. wenlan-mcp ignores the environment for its
 # daemon address: always pass --origin-url "$WENLAN_HOST", or it talks to the
 # real app on 7878.
 set -euo pipefail
@@ -70,7 +71,7 @@ HOST="http://127.0.0.1:$PORT"
 # Not printf %q: the macOS bash writes a name beyond ASCII in a form shlex cannot read.
 q() { python3 -c 'import shlex,sys; print(shlex.quote(sys.argv[1]))' "$1"; }
 cat >"$COPY/scratch.env" <<EOF
-# source this before any CLI, MCP or AI-tool run against the copy
+# read by scripts/scratch-run.py; run commands through it, never source this and go on
 export HOME=$(q "$FAKE_HOME")
 export WENLAN_DATA_DIR=$(q "$DATA")
 export WENLAN_DEV_STATE_DIR=$(q "$COPY")
@@ -140,7 +141,7 @@ inside "$root" "$COPY" || refuse "data root $root is outside the copy"
 inside "$pages" "$COPY" || refuse "pages folder $pages is outside the copy"
 echo "verified: data root $root"
 echo "verified: pages     $pages"
-echo "env file: $COPY/scratch.env   (source it before any CLI or AI-tool run)"
+echo "env file: $COPY/scratch.env   (run commands with scripts/scratch-run.py $COPY -- <command>)"
 echo "mcp file: $COPY/scratch-mcp.json"
 echo "ready: kill $$, or Ctrl-C, stops the daemon"
 wait "$child" && status=0 || status=$?

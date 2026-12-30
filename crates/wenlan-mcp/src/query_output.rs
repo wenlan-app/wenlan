@@ -75,9 +75,125 @@ pub(crate) fn clip_chars(text: &str, max: usize) -> (String, bool) {
     }
 }
 
+/// How many characters of `EXCERPT_CHARS` may come before the first found word.
+const EXCERPT_LEAD_CHARS: usize = 120;
+
+/// A found word counts only with this much room after it, so what the text
+/// says about it is in the excerpt too.
+const EXCERPT_TRAIL_CHARS: usize = 100;
+
+/// Most query words an excerpt is placed by, rarest first.
+const EXCERPT_WORDS: usize = 24;
+
+/// A character of a script written without spaces between words.
+fn is_wide(c: char) -> bool {
+    c >= '\u{2E80}'
+}
+
+/// `c` in lower case, one character for one, so positions stay the same.
+fn lower_char(c: char) -> char {
+    c.to_lowercase().next().unwrap_or(c)
+}
+
+/// The words of `query` an excerpt is placed by. Text written without spaces
+/// (Chinese, Japanese) gives each pair of neighbouring characters. A two-letter
+/// word counts only as a name ("AI", "Q3"), not as "of" or "to".
+fn excerpt_words(query: &[char]) -> Vec<Vec<char>> {
+    let wide = |c: &char| is_wide(*c);
+    let mut words: Vec<Vec<char>> = Vec::new();
+    for run in query.split(|c| !c.is_alphanumeric()) {
+        for part in run.chunk_by(|a, b| wide(a) == wide(b)) {
+            if wide(&part[0]) {
+                words.extend(part.windows(2).map(<[char]>::to_vec));
+            } else if part.len() > 2 || (part.len() == 2 && !part.iter().any(|c| c.is_lowercase()))
+            {
+                words.push(part.iter().copied().map(lower_char).collect());
+            }
+        }
+    }
+    words.sort();
+    words.dedup();
+    words
+}
+
+/// Where the excerpt of `chars` starts: the stretch that holds the most of the
+/// query's words, rare words counting more. The opening when it holds as much,
+/// or when no word is found.
+fn best_excerpt_start(chars: &[char], query: &str) -> usize {
+    let text: Vec<char> = chars.iter().copied().map(lower_char).collect();
+    let query: Vec<char> = query.chars().take(400).collect();
+
+    // Each word with the places it starts at, the rarest words first.
+    let mut places: Vec<(usize, Vec<usize>)> = excerpt_words(&query)
+        .into_iter()
+        .map(|word| {
+            let starts = (0..(text.len() + 1).saturating_sub(word.len()))
+                .filter(|&at| {
+                    text[at] == word[0]
+                        && text[at..].starts_with(&word)
+                        // A Latin word starts where a word starts.
+                        && (is_wide(word[0])
+                            || at == 0
+                            || !text[at - 1].is_alphanumeric()
+                            || is_wide(text[at - 1]))
+                })
+                .collect::<Vec<_>>();
+            (word.len(), starts)
+        })
+        .filter(|(_, starts)| !starts.is_empty())
+        .collect();
+    places.sort_by_key(|(_, starts)| starts.len());
+    places.truncate(EXCERPT_WORDS);
+
+    let score = |from: usize| {
+        places
+            .iter()
+            .filter(|(len, starts)| {
+                let next = starts.partition_point(|&at| at < from);
+                starts.get(next).is_some_and(|at| {
+                    (at + len + EXCERPT_TRAIL_CHARS).min(text.len()) <= from + EXCERPT_CHARS
+                })
+            })
+            .map(|(_, starts)| 1.0 / (starts.len() as f64).sqrt())
+            .sum::<f64>()
+    };
+    let last = chars.len().saturating_sub(EXCERPT_CHARS);
+    let mut best = (0, score(0));
+    let mut candidates: Vec<usize> = places
+        .iter()
+        .flat_map(|(_, starts)| starts.iter().copied())
+        .collect();
+    candidates.sort_unstable();
+    for at in candidates {
+        // Start at the line the word is in, or at a word a little before it.
+        let earliest = at.saturating_sub(EXCERPT_LEAD_CHARS);
+        let start = (earliest..at)
+            .rev()
+            .find(|&i| chars[i] == '\n')
+            .or_else(|| {
+                (earliest..earliest + (at - earliest) / 2).find(|&i| chars[i].is_whitespace())
+            })
+            .map_or(earliest, |i| i + 1);
+        // Near the end, start early enough to fill the excerpt.
+        let start = if start > last {
+            (last..start)
+                .find(|&i| i == 0 || chars[i - 1].is_whitespace())
+                .unwrap_or(last)
+        } else {
+            start
+        };
+        let here = score(start);
+        if here > best.1 + 1e-9 {
+            best = (start, here);
+        }
+    }
+    best.0
+}
+
 /// The excerpt a hit shows: the section of a page that matched, while its
-/// byte range still fits this version of the content, otherwise the opening.
-pub(crate) fn hit_excerpt(hit: &SearchResult) -> (String, bool) {
+/// byte range still fits this version of the content, otherwise the whole
+/// text, cut to the part that holds the words of `query`.
+pub(crate) fn hit_excerpt(hit: &SearchResult, query: &str) -> (String, bool) {
     let section = hit
         .matched_section
         .as_ref()
@@ -89,7 +205,20 @@ pub(crate) fn hit_excerpt(hit: &SearchResult) -> (String, bool) {
             )
         })
         .filter(|text| !text.trim().is_empty());
-    let (text, cut) = clip_chars(section.unwrap_or(&hit.content), EXCERPT_CHARS);
+    let shown = section.unwrap_or(&hit.content).trim();
+    let chars: Vec<char> = shown.chars().collect();
+    let start = if chars.len() > EXCERPT_CHARS {
+        best_excerpt_start(&chars, query)
+    } else {
+        0
+    };
+    let (text, cut) = if start == 0 {
+        clip_chars(shown, EXCERPT_CHARS)
+    } else {
+        let rest: String = chars[start..].iter().collect();
+        let (text, _) = clip_chars(&rest, EXCERPT_CHARS);
+        (format!("\u{2026}{text}"), true)
+    };
     (
         text,
         cut || section.is_some_and(|s| s.len() < hit.content.len()),
@@ -149,14 +278,15 @@ pub(crate) fn updated_day(unix_seconds: i64) -> Option<String> {
         })
 }
 
-impl From<&SearchResult> for QueryHit {
-    fn from(hit: &SearchResult) -> Self {
+impl QueryHit {
+    /// `hit` as shown for `query`, whose words pick the excerpt.
+    fn of(hit: &SearchResult, query: &str) -> Self {
         Self {
             source_id: hit.source_id.clone(),
             title: hit.title.clone(),
             // An excerpt, marked when shortened; read_page has the whole page.
             content: {
-                let (excerpt, cut) = hit_excerpt(hit);
+                let (excerpt, cut) = hit_excerpt(hit, query);
                 if cut {
                     if hit.source == "page" {
                         format!("{excerpt} [shortened; read_page reads the whole page]")
@@ -189,6 +319,9 @@ pub struct QueryRecallOutput {
     /// How to use `saved_from`. Left out when no result has it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub saved_from_note: Option<String>,
+    /// Set when the search could only match words. Left out otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -204,13 +337,17 @@ pub struct QueryLinkedPage {
     pub waiting_for_update: bool,
 }
 
-pub fn project_recall(response: &SearchMemoryResponse, caller: &str) -> QueryRecallOutput {
+pub fn project_recall(
+    response: &SearchMemoryResponse,
+    query: &str,
+    caller: &str,
+) -> QueryRecallOutput {
     let results: Vec<QueryHit> = response
         .results
         .iter()
         .map(|hit| QueryHit {
             saved_from: saved_from(hit, caller).map(str::to_string),
-            ..QueryHit::from(hit)
+            ..QueryHit::of(hit, query)
         })
         .collect();
     let saved_from_note = results
@@ -225,7 +362,7 @@ pub fn project_recall(response: &SearchMemoryResponse, caller: &str) -> QueryRec
             .as_deref()
             .unwrap_or_default()
             .iter()
-            .map(QueryHit::from)
+            .map(|hit| QueryHit::of(hit, query))
             .collect(),
         linked_pages: response
             .linked_pages
@@ -241,6 +378,9 @@ pub fn project_recall(response: &SearchMemoryResponse, caller: &str) -> QueryRec
                 waiting_for_update: page.waiting_for_update,
             })
             .collect(),
+        note: response
+            .words_only
+            .then(|| wenlan_types::responses::WORDS_ONLY_NOTE.to_string()),
     }
 }
 
@@ -426,7 +566,11 @@ pub fn project_brief(
         .flatten()
         .map(|related| QueryRelatedContext {
             query: related.query.clone(),
-            results: related.results.iter().map(QueryHit::from).collect(),
+            results: related
+                .results
+                .iter()
+                .map(|hit| QueryHit::of(hit, &related.query))
+                .collect(),
         });
 
     Ok(QueryBriefOutput {
@@ -680,13 +824,13 @@ fn ux_find_10_a_hit_says_its_day_and_whether_the_page_waits() {
         waiting_for_update: true,
         ..Default::default()
     };
-    let shown = serde_json::to_value(QueryHit::from(&hit)).unwrap();
+    let shown = serde_json::to_value(QueryHit::of(&hit, "")).unwrap();
     assert_eq!(shown["updated"], "2025-11-16");
     assert_eq!(shown["waiting_for_update"], true);
     // Nothing to say is left out, so older readers see the same shape.
     hit.waiting_for_update = false;
     hit.last_modified = 0;
-    let shown = serde_json::to_value(QueryHit::from(&hit)).unwrap();
+    let shown = serde_json::to_value(QueryHit::of(&hit, "")).unwrap();
     assert!(shown.get("updated").is_none() && shown.get("waiting_for_update").is_none());
 }
 
@@ -698,11 +842,75 @@ fn ux_find_11_a_hit_says_it_is_only_a_question() {
         open_question: true,
         ..Default::default()
     };
-    let shown = serde_json::to_value(QueryHit::from(&hit)).unwrap();
+    let shown = serde_json::to_value(QueryHit::of(&hit, "")).unwrap();
     assert_eq!(shown["open_question"], true);
     hit.open_question = false;
-    let shown = serde_json::to_value(QueryHit::from(&hit)).unwrap();
+    let shown = serde_json::to_value(QueryHit::of(&hit, "")).unwrap();
     assert!(shown.get("open_question").is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn a_long_hit_shows_the_part_with_the_words() {
+    let filler = "The guide checks the shed and notes it in the log. ".repeat(40);
+    let mut hit = wenlan_types::SearchResult {
+        source: "page".into(),
+        content: format!(
+            "# Handbook\n\n{filler}\n\n## Wind limits\n\nChildren stay ashore from force 4.\n\n{filler}"
+        ),
+        ..Default::default()
+    };
+    let (text, cut) = hit_excerpt(&hit, "wind limit for children");
+    assert!(cut && text.contains("ashore from force 4"), "{text}");
+    assert!(text.starts_with("\u{2026}## Wind limits"), "{text}");
+    assert!(text.chars().count() <= EXCERPT_CHARS + 2);
+    // Words the opening holds just as well, or no known word: the opening.
+    for query in ["guide log", "zebra", "", "?!"] {
+        assert!(hit_excerpt(&hit, query).0.starts_with("# Handbook"));
+    }
+    // Case and script do not matter.
+    hit.content = format!(
+        "{}\n\u{98A8}\u{901F}\u{9650}\u{5236} 4",
+        "\u{5C71}".repeat(900)
+    );
+    let (text, _) = hit_excerpt(&hit, "\u{98A8}\u{901F}");
+    assert!(text.contains("\u{98A8}\u{901F}"), "{text}");
+    // A whole question in Chinese, with no spaces in it.
+    let (text, _) = hit_excerpt(
+        &hit,
+        "\u{98A8}\u{901F}\u{9650}\u{5236}\u{662F}\u{591A}\u{5C11}\u{FF1F}",
+    );
+    assert!(text.contains("\u{98A8}\u{901F}"), "{text}");
+    // What follows a found word is shown even when another word stands well
+    // before it, and a long question keeps its rare words.
+    hit.content = format!(
+        "{filler}\n\nMost children come in June. {}\n\n## Wind limits\n\nThey stay ashore from force 4.\n\n{filler}",
+        "They like the boats. ".repeat(26)
+    );
+    for query in [
+        "wind limit for children",
+        "ask bay can day eel fog gin hat ink jar key lid map net oar pea quay rye strong wind",
+    ] {
+        let (text, _) = hit_excerpt(&hit, query);
+        assert!(text.contains("ashore from force 4"), "{query}: {text}");
+    }
+    // The last words of one long paragraph.
+    hit.content = format!("{}The harbour master is Priya.", filler.repeat(2));
+    let (text, _) = hit_excerpt(&hit, "Who is the harbour master?");
+    assert!(text.ends_with("harbour master is Priya."), "{text}");
+    assert!(text.chars().count() > EXCERPT_CHARS - 30, "{text}");
+    // A Latin name inside Chinese text, and a two-letter name.
+    let hills = "\u{5C71}".repeat(900);
+    hit.content = format!("{hills}\u{7528}Tailscale\u{9023}\u{5230} Q3{hills}");
+    for query in ["tailscale", "Q3"] {
+        assert!(hit_excerpt(&hit, query).0.contains("Tailscale"), "{query}");
+    }
+    // A short text is whole.
+    hit.content = "Wind stops tours.".into();
+    assert_eq!(
+        hit_excerpt(&hit, "tours"),
+        ("Wind stops tours.".into(), false)
+    );
 }
 
 #[cfg(test)]
@@ -713,9 +921,9 @@ fn shortened_hits_name_the_right_full_read_tool() {
         content: "x".repeat(EXCERPT_CHARS + 1),
         ..Default::default()
     };
-    assert!(QueryHit::from(&hit).content.ends_with("[shortened]"));
+    assert!(QueryHit::of(&hit, "").content.ends_with("[shortened]"));
     hit.source = "page".into();
-    assert!(QueryHit::from(&hit)
+    assert!(QueryHit::of(&hit, "")
         .content
         .contains("read_page reads the whole page"));
 }
