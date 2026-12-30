@@ -217,6 +217,13 @@ pub fn undo_code(kind: &str, id: &str, version: i64) -> String {
     String::from_utf8(result.to_vec()).expect("alphabet is ASCII")
 }
 
+/// The code of a rule line shared from one tool. The same line shared again
+/// has the same id, so its code counts the time: an older card does not take
+/// the newer share back.
+pub fn shared_rule_code(id: &str, at: u64) -> String {
+    undo_code("rules", id, i64::try_from(at).unwrap_or(i64::MAX))
+}
+
 #[cfg(test)]
 mod tests {
     use super::UndoStep;

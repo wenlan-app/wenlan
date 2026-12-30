@@ -5,7 +5,7 @@ Everything below exists to find a broken promise before a person does.
 
 | When | What runs | What it proves | Where the result is |
 |---|---|---|---|
-| Before the work | Name the story and what done looks like. A big feature gets a one-page [requirement](product/README.md) whose examples are written first | We agree on the target | The PR, `docs/product/` |
+| Before the work | Name the story and what done looks like, as one to four lines of what the person will be able to do, in their own words where there are any ("Intent served" in the PR). A big feature gets a one-page [requirement](product/README.md) whose examples are written first | We agree on the target | The PR, `docs/product/` |
 | Every PR | Tests, and an AI reviewer that did not write the change ([layers](test-layers.md)) | The change does what it says | The PR |
 | Every PR | A step it leaves to a person has a reason only a person can fill ([person and agent](DESIGN.md#person-and-agent)): CI finds new questions, fields and buttons, the reviewer judges the reasons | Wenlan does the work, and asks only what is the person's | The PR |
 | Every PR | A change to a screen, the CLI, an AI tool or a skill names its rule in the [spec](ux/spec.md) and the check that proves it, or changes the rule in the same PR (`scripts/person_agent_check.py`); the reviewer judges whether they fit, and asks the same of a change in the daemon, the core or the native app, which CI can't tell | What the maintainer settled is in the spec before it is built | The PR |
@@ -26,14 +26,25 @@ yet checked in real use", in the thread, the project's notes and every report.
    (`scripts/REFERENCE.md`, "Scratch runs"). A test, a script that calls the MCP
    server, or a chat that is not signed in is not the real tool.
 2. Have an agent that did not build it compare what came back with the rule in
-   the spec and with the goal in the person's own words. Give it the results, not
-   your verdict.
+   the spec, with the goal in the person's own words, and with each line written
+   before the work. Give it the results, not your verdict. It opens the raw log
+   of the chat or terminal itself, or the screen, not a report about it, and
+   tries to refute each line. Each line gets yes, partly, no or not tried, with
+   the exact words or the screenshot it rests on. An undo that takes back half
+   of what it offered is partly.
 3. Write both under "Real use" in the PR description. The template shows the
    lines. PRs tried together name the one that holds the results, and each keeps
    its own "Checked by".
 4. Run `python3 scripts/real_use.py <PR> ...` for every PR of the work. While it
    fails, keep the thread open, or fix what failed. When it passes, report the
    status it prints, with what could not be tried and why.
+
+The maintainer sees the result as one card per feature, on their private "Open
+loops" page: a real screenshot, each line with its mark and its proof, and what was
+not tried. The marks go there, not in the PR. The card says done only when every
+line is yes, so a feature can stay open after `real_use.py` passes its PRs. The page
+also has a row for everything the maintainer asked for or the spec promises, and the
+morning review keeps it current and adds new asks.
 
 "Could not try" needs a real attempt and a reason, and never counts as passed.
 The morning review runs it with `--since` for every merged feature, so one closed

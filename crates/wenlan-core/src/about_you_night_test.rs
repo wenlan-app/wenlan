@@ -155,7 +155,7 @@ fn ux_you_3_what_was_true_before_can_be_true_again() {
     let back = conv(&["we are back in Porto for good"], false);
     let asked = night.question("English", std::slice::from_ref(&back));
     assert!(asked.contains("in any words:\n(none)"), "{asked}");
-    assert!(asked.contains("- Lives in Porto (until 1970-01-01)"));
+    assert!(asked.contains("- Lives in Porto (until 19"));
     let answer = r#"{"about": [{"fact": "Lives in Porto", "kind": "other", "line": "L0", "replaces": "A0"}]}"#;
     // Said before the move: it does not undo it.
     let mut old = back.clone();

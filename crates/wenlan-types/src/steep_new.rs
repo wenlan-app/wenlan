@@ -62,6 +62,10 @@ pub struct SteepNewListResponse {
     /// another run until something new comes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub all_left: bool,
+    /// For an AI tool that reads the list to write from it: `release` with this
+    /// token says it is done, also with what it left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
     /// Pass back as `cursor` for the next page; `None` on the last page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<String>,
@@ -278,7 +282,8 @@ pub const STEEP_NEW_ACTION_RELEASE: &str = "release";
 pub struct SteepNewCommitResponse {
     /// `created`, `merged` (a page on the same topic already existed and took
     /// the sources), `attached` (the claim's `existing_page` took them) or
-    /// `released`.
+    /// `released`; `pages_changed` when a list was given back and pages came
+    /// or changed since it was read.
     pub outcome: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page_id: Option<String>,

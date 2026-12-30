@@ -510,8 +510,16 @@ says otherwise, build to these.
   When a skill changed again before a card showed it, the newest words stand there and the card says
   how often it changed before. After Undo it names the tool that keeps its own edit.
   When this chat changed the same skill too, one Undo would take back both, so it stands there without one.
-  An answer the person gave on a skill's question is not told. Not yet on the card: a rule, a
-  command or a subagent changed outside the chat, and a skill updated by its author. Checked by
+  An answer the person gave on a skill's question is not told. A rule stands there the same way:
+  one an AI tool changed ("Changed by Codex."), one added in a tool's own file that went to the
+  others ("Added in Claude Code. Wenlan shared it with Codex."), one from the person's pages, and one Wenlan
+  stopped sending. The two newest of rules and skills stand there, the rest are on the line. A rule
+  the person said yes to is not told, and one changed again since has no Undo, as it would take the
+  newer change back too. Not yet on the card: a command or a subagent changed outside the chat,
+  and a skill updated by its author. Checked by
+  `ux_ask_5_a_rule_changed_elsewhere_stands_on_the_card_with_its_own_undo`,
+  `ux_ask_5_a_rule_changed_elsewhere_is_told_until_a_card_showed_it`,
+  `ux_ask_5_a_rule_shared_from_one_tool_is_told_and_undone_from_a_card`,
   `ux_ask_5_a_skill_changed_elsewhere_stands_on_the_card_with_its_own_undo`,
   `ux_ask_5_a_sent_skill_edit_is_told_until_a_card_showed_it_with_its_undo`,
   `ux_chat_29_the_card_undoes_the_skill_save_it_shows` and
@@ -527,7 +535,7 @@ says otherwise, build to these.
   listed later. A page an AI tool archived is on it too, without
   what it changed there just before; one Wenlan archived by itself, or with no
   name recorded, is not.
-  Skills stand on their own (UX-ASK-5). Not yet on it: memories, rules, About you (told in
+  Skills and rules stand on their own (UX-ASK-5). Not yet on it: memories, About you (told in
   its own line, UX-YOU-2), and a page's new name, Space or folder, since a page's history
   does not say who changed those.
   Checked by `ux_ask_6_several_updates_of_a_page_are_one_change_with_one_undo`,
@@ -810,7 +818,7 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
 - **UX-HAND-13** `shipped` With automatic Steep off, Claude Code may write up
   to three new pages from saved material that is in no page yet, and one when
   the request is short: just before its answer, with one line about them under
-  it. The answer to the person's own request always comes last, so no helper works
+  it, or nothing about it when it wrote none. The answer to the person's own request always comes last, so no helper works
   on after it. `wenlan steep in-chat off` turns it off. Test (what it is told)
   `plugin/hooks/test-session-pages.sh`.
 - **UX-HAND-17** `planned` When a Claude Code or Codex chat saves a decision that
@@ -839,9 +847,11 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   none does: where a reason for the old choice, a quotation or a drawing would still
   argue for it, the page stays as it was and marked, and an AI tool brings it up to
   date with Steep. Wenlan puts the new words where the wrong ones stand and changes
-  nothing else of a sentence; a line of code with the old value changes too. When a page
+  nothing else of a sentence; a line of code with the old value changes too, with every
+  number and bracket of it left, or not at all where one reads as a citation. When a page
   stays as it was, the answer says so once, as one that waits for a later run, and the same
-  question about the same text is not asked again. Where one of the sentences is the
+  question about the same text is not asked again. A check no chat answers keeps nobody
+  from rewriting the page when the person asks for it. Where one of the sentences is the
   person's own, they are asked about that one as before, and one they said no to keeps
   the page as it is, still marked. A decision in no Space goes with the pages in no Space, and a
   decision that replaces one is saved in the earlier one's Space unless another was
@@ -852,7 +862,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   date, and 68 stayed as they were, marked.
   Tests
   `ux_hand_17_code_with_the_old_value_changes_too`,
+  `ux_hand_17_a_correction_in_code_leaves_every_other_character`,
+  `ux_hand_17_what_the_first_answer_found_is_not_lost_when_asked_again`,
   `ux_hand_17_the_same_question_is_not_asked_twice`,
+  `ux_hand_17_a_check_nobody_answers_blocks_no_rewrite`,
   `ux_hand_17_a_decision_in_no_space_reaches_the_pages_in_no_space`,
   `ux_hand_17_a_replacement_lands_in_the_space_of_the_old_one`,
   `ux_hand_17_all_that_rests_on_the_old_decision_changes_or_nothing_does`,
@@ -934,7 +947,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
 - **UX-HAND-14** `shipped` One read is enough for an AI tool to begin. Reading
   the person's shared rules also gives the names of the rules read only when
   they fit, the names of the skills, and the current work: the last session and
-  the newest open items of this Space, or the Space names when none is set.
+  the newest open items of this Space, or the Space names when none is set,
+  the one worked in last first and named as such.
   Each comes with a line on when to use it, shorter or left out when there are
   very many; the text stays one read away by
   name, and the lists stay short enough to show. When a part cannot be read,
@@ -953,11 +967,14 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   updated: it would only mark a page that is right. It stays under "Not written yet".
   When an AI tool has seen the short facts that wait and left them, they start no
   other run until a new or changed fact or page comes, so nobody pays each night
-  for the same answer; asked for, the list still shows them. Automatic Steep
+  for the same answer; asked for, the list still shows them. It has seen them once it says it
+  is done with the list and no page came since it read it, so one that broke off leaves them to the next; one that never
+  says so counts when a second run has read the same. Automatic Steep
   leaves such a fact to the AI tool. Proposed by the agents, not yet confirmed
   by Qi-Xuan. Tests
   `ux_hand_15_one_short_item_joins_its_page_but_makes_none`,
-  `ux_hand_15_what_no_update_would_write_in_marks_no_page` and
+  `ux_hand_15_what_no_update_would_write_in_marks_no_page`,
+  `ux_hand_15_only_a_run_that_finished_marks_what_it_left` and
   `ux_hand_15_short_items_a_run_left_start_no_run_until_something_is_new`.
 - **UX-HAND-16** `shipped` Pages and facts that wait for Steep are the AI tool's
   work: it brings them up to date and names the pages in one line, or leaves
@@ -1212,7 +1229,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   with undo. It counts only when Wenlan finds your line in the transcript your
   AI tool keeps on this computer, outside quoted lines, code, mails, attachments
   and long pastes, when you typed it after that sentence was written, and when
-  the answer quotes the words of it that decide (UX-ASK-7). A short paste with
+  the answer quotes the words of it that decide (UX-ASK-7). Every new word of the
+  changed sentence stands in that line too, apart from small ones such as "the" or "is",
+  or it is only a suggestion (`ux_ask_7_everything_new_in_a_change_is_what_they_typed`;
+  proposed by the agents, not yet confirmed by Qi-Xuan). A short paste with
   no mark looks typed; the AI that answers is told to leave out what only passes
   on someone else's words. A line that names a password or
   key, or seems to hold personal details, is not used. Otherwise, and
@@ -1358,7 +1378,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   When it says the new one takes the place of one of them, the copy already
   saved is linked to it and nothing is stored twice; the earlier one is marked
   as replaced, and its pages catch up as in UX-HAND-7. Wenlan never decides
-  this from similar words by itself. Tests
+  this from similar words by itself. When the one it replaces was itself another
+  AI tool's correction, the reply says what that one said, so the tool tells you
+  (proposed by the agents, not yet confirmed by Qi-Xuan; test
+  `the_second_correction_of_one_fact_hears_of_the_first`). Tests
   `ux_who_15_a_saved_decision_is_shown_the_ones_it_may_replace`,
   `ux_who_15_a_changed_fact_is_shown_the_one_it_is_like` and
   `ux_who_15_a_save_reply_names_what_it_may_replace_once`.
@@ -2324,8 +2347,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   teammate, and pages (many tools may have written in one) carry no credit; and the
   answer names the tool, never "you told Claude Code", since a saved memory does
   not show who said it. Text written for others or kept (a mail, a page, code, a
-  memory) never carries it. What was saved on the web is credited to "an AI tool on
-  the web": Wenlan does not keep which app it was, so one web app gets no credit for
+  memory) never carries it, and no line about it goes around that text. What was
+  saved on the web is credited to "an AI tool on the web": Wenlan does not keep which app it was, so one web app gets no credit for
   what another one saved. A newly saved fact or decision is not called
   unconfirmed: it waits for nobody's yes, and the mark made answers send the person
   off to check it.
@@ -2478,7 +2501,9 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   A folder is renamed in its own row from its menu; its pages, drafts and files follow, and a name that cannot
   be used stays there with the reason. A folder that belongs to a Space, a team, a linked vault, Rules or Skills
   offers neither rename nor delete there. Deleting an empty folder needs no question; one that holds pages asks
-  once, with their number, and they move to Archived pages. A folder holding any other file stays, and says so.
+  once, with their number, and they move to Archived pages. That yes covers only the pages that were in it then: with
+  any other page in it, the folder stays and says so, here and in `wenlan pages delete-folder` (test
+  `ux_find_4 a yes to deleting a folder covers only the pages asked about`). A folder holding any other file stays, and says so.
   An AI tool and `wenlan pages rename-folder` and `delete-folder` do the same and get the same reasons.
   Dragging a page onto a folder moves it there, with Undo; dropped among the pages in no folder, it leaves its
   folder. In a Space's folder it joins that Space. A page never goes into or out of a team's, shared, linked
@@ -2892,7 +2917,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   waits. When the model names a contradiction but leaves out one of the two
   sentences, it is asked once more before the memory is saved as news.
   (Proposed by the agents, not yet confirmed by Qi-Xuan.)
-  A tool merely dropping
+  An AI tool whose question was closed or not shown is told that the memory
+  still waits. A tool merely dropping
   its note changes nothing (2026-11-21 D10: a copy dropping a line is not a
   decision that it no longer holds).
   原文：brief v3「A corrected or deleted fact can live on and keep spreading」；Astra "Prove stale facts stop spreading before proving more facts spread."（2026-12-10）。
@@ -6291,8 +6317,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   your tools" brings it back with its Undo, and the terminal and
   `read_personal_rules` keep it until Undo or 7 days. A change that
   still waits for a tool's rule file shows Undo too (UX-SKILL-55). Only the person
-  can Undo (the app or `wenlan rules review <id> undo`; an AI tool is
-  refused). Undo puts everything back at once and sticks: the words and the
+  can Undo (the app, `wenlan rules review <id> undo`, or a press on the card in
+  the chat, UX-ASK-5; an AI tool is refused). Undo puts everything back at once and sticks: the words and the
   memories of what was undone are remembered, so no later pass adds that line
   back or proposes that preference again; it changes no memory. Lines Wenlan moved
   from pages before this bar are judged by it once. Wenlan never
@@ -7379,7 +7405,11 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   with the library, and so does a change to one. A plain skill goes to the AI
   tools on the other computer by itself, listed with Undo, and one that can run
   something asks there first, the same as when an AI tool saves it
-  (UX-SKILL-50). The newest change wins, and Undo takes back one change. Two different skills that already had
+  (UX-SKILL-50). Undo takes back one change. Changes made on
+  both computers come together. Where they touch the same lines of a file, the
+  newest is used and the library keeps the other text, with the computer it
+  came from, until the person says which one stays; the AI tools get only the
+  one in use. A text the person let go does not come back. Two different skills that already had
   the same name both stay until one of them is changed, and a skill taken out on
   one computer stays on the others and comes back only when it changes there.
   原文：「Yes, but I mean, pages/skills/rules, if they sync the gdrive, how is it different than wenlan's account」（2026-12-27 16:44Z）；「We'll still need to handle the integration of accounts and metadata and logic beyond pages/memories/and all the data」（2026-12-27 16:59Z）
@@ -7477,8 +7507,16 @@ written by AI.
   choice saved for one project still stands. The page is one Markdown file,
   `USER.md`, in Wenlan's folder; an edit made to it in any editor stands. It has
   two sections: who the person is, and what is on right now.
-  Tests `ux_you_1_facts_are_kept_in_user_md_with_plans_below`,
-  `ux_you_1_the_page_comes_before_a_saved_memory` and
+  Claude Code and Codex on the person's own computer also get it with the text
+  Wenlan's start hook prints, since on a small task they make no read: what the
+  person has not heard yet, then as many facts as fit in 2,000 characters. The
+  hook runs again when a chat is resumed, cleared or shortened. Web apps,
+  directory connections and teammates have no such text. A chat held to one
+  Space gets it too: the page is about the person, not about a Space.
+  Tests `ux_you_1_the_start_text_holds_what_fits_and_what_is_untold_first`,
+  `plugin/hooks/test-brief-context.sh`, `ux_you_1_facts_are_kept_in_user_md_with_plans_below`,
+  `ux_you_1_the_page_comes_before_a_saved_memory`,
+  `ux_you_1_the_page_read_alone_says_it_comes_before_a_memory` and
   `ux_you_1_the_start_read_says_who_the_person_is_as_facts`.
 - **UX-YOU-2** `shipped` When the person says a lasting fact about themself, the
   AI tool puts it on the page with their words behind it (an app on the web sends
@@ -7501,8 +7539,17 @@ written by AI.
   the person said later that it is true again. Health, money and family stay
   out unless the person asks an AI tool to add them; what the night's answer
   marks private, or does not say the kind of, is dropped. The next AI tool tells the
-  person once, with undo.
-  Tests `ux_you_3_a_night_adds_only_what_the_person_typed_themself`,
+  person once, with undo, in its first answer, whatever they asked, and says so
+  to Wenlan. Until one does, up to three chats are asked to, about
+  one change at a time and only its lines that are still on the page; reads
+  within ten minutes count as one chat.
+  After the third none is asked again: the change stays on the page, where it
+  stands under the text with Undo as long as it is the last one (UX-YOU-4).
+  Tests `ux_you_3_what_a_night_added_is_told_in_the_first_answer`,
+  `ux_you_3_a_tool_that_told_the_person_reports_it`,
+  `ux_you_3_a_change_no_chat_passed_on_is_asked_for_in_three_chats`,
+  `ux_you_3_a_line_taken_off_before_a_chat_is_not_told`,
+  `ux_you_3_a_night_adds_only_what_the_person_typed_themself`,
   `ux_you_3_a_private_or_unlabeled_fact_stays_off_the_page`,
   `ux_you_3_a_line_taken_off_is_shown_as_never_again_and_refused` and
   `ux_you_3_what_was_true_before_can_be_true_again`.

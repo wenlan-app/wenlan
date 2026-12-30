@@ -312,11 +312,12 @@ describe("owner web settings mappings", () => {
 
   it("deletes a folder as the person, so pages they wrote may go", async () => {
     stubDaemon({ path: "Work", archived_pages: 1 });
-    await liveInvoke("knowledge_folder_delete", { path: "Work", archivePages: true });
+    await liveInvoke("knowledge_folder_delete", { path: "Work", shownPages: ["note"] });
     const calls = vi.mocked(fetch).mock.calls as unknown as [string, RequestInit][];
     const [url, init] = calls[calls.length - 1];
     expect(url).toBe("/api/knowledge/folders/delete");
     expect(init.headers).toMatchObject({ "x-wenlan-caller": "person" });
+    expect(JSON.parse(String(init.body))).toEqual({ path: "Work", ask_first: false, archive_pages: true, shown_pages: ["note"] });
   });
 
   it("checks a typed folder path as the person, with the key", async () => {
