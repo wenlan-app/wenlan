@@ -112,6 +112,9 @@ pub struct UpdatedItem {
     /// Each page version this change left behind, by page.
     #[serde(skip)]
     pub wrote: Vec<(String, i64)>,
+    /// The code of each skill save this is.
+    #[serde(skip)]
+    pub saved_as: Vec<String>,
     /// The waiting change this is, so that its answer is told in its place.
     #[serde(skip)]
     pub waits_as: Option<String>,
@@ -223,6 +226,7 @@ impl UpdatedItem {
             undo: None,
             page: None,
             wrote: Vec::new(),
+            saved_as: Vec::new(),
             waits_as: None,
         }
     }

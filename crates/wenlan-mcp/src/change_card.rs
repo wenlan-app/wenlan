@@ -248,10 +248,12 @@ impl WenlanMcpServer {
         if let Some(file) = skill.files.iter().find(|file| !file.before.is_empty()) {
             item.text = text_changes(&file.before, &file.after);
         }
+        item.saved_as = undo.iter().map(|undo| undo.code.clone()).collect();
         item.undo = undo.map(|undo| UndoStep::Skill {
             code: undo.code,
             saves: undo.saves,
             shown: 1,
+            stays_in: None,
         });
         item
     }
@@ -581,7 +583,17 @@ impl WenlanMcpServer {
             let _ = tokio::time::timeout(CARD_READ_DEADLINE, self.tell(told)).await;
         }
         if left.is_empty() {
-            return CallToolResult::success(vec![ContentBlock::text("Undone.")]);
+            let said = match &tried[..] {
+                [(
+                    UndoStep::Skill {
+                        stays_in: Some(tool),
+                        ..
+                    },
+                    _,
+                )] => format!("Undone. {tool} keeps its own edit."),
+                _ => "Undone.".to_owned(),
+            };
+            return CallToolResult::success(vec![ContentBlock::text(said)]);
         }
         let (title, why) = &left[0];
         let title = wenlan_types::receipt::short_first_line(title, 40);

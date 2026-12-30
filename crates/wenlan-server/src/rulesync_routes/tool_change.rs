@@ -513,9 +513,21 @@ mod tests {
         assert_eq!(found[0].line.name, "example");
         assert!(found[0].line.changes.is_some());
         let code = found[0].undo.code.clone();
+        assert_eq!((&found[0].codes, found[0].not_shown), (&vec![code], 0));
+
+        // Changed again before a card showed it: the words are the newest
+        // ones, and the card can say that there was one more.
+        let third = second.replace("Compare ", "Sort ");
+        f.write(&skill(".claude"), &third);
+        f.sync_with("");
+        skills::send_tool_edits(&f.setup, fixture_skill_renderer).unwrap();
+        assert_eq!(f.text(&skill(".codex")), third);
+        let found = untold(&told);
+        assert_eq!((found.len(), found[0].not_shown), (1, 1), "{found:?}");
+        let code = found[0].undo.code.clone();
         let shown = ToldRequest {
             until: None,
-            codes: vec![code.clone()],
+            codes: found[0].codes.clone(),
         };
         told.tell(shown, i64::try_from(found[0].line.at).unwrap());
         assert!(untold(&told).is_empty());
@@ -524,7 +536,7 @@ mod tests {
             |code: &str| skills::undo_saved_skill(&f.setup, code, fixture_skill_renderer).unwrap();
         assert_eq!(undo("nosuch"), None);
         assert_eq!(undo(&code), Some(()));
-        assert_eq!(f.text(&skill(".codex")), first);
+        assert_eq!(f.text(&skill(".codex")), second);
         assert_eq!(undo(&code), None);
         assert!(untold(&Told::default()).is_empty());
     }

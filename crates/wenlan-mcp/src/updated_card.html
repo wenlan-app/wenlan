@@ -645,7 +645,7 @@
           if (failed(reply)) {
             foot.appendChild(paragraph("note", words || "No clear answer. Check in Wenlan whether it was undone."));
           } else {
-            foot.textContent = n < done ? n + " undone. " + staysWords(offer) : "Undone.";
+            foot.textContent = n < done ? n + " undone. " + staysWords(offer) : /^Undone\./.test(words || "") ? words : "Undone.";
           }
           reportSize();
         });

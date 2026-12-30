@@ -61,6 +61,19 @@ pub(super) struct SentEdit<Content = Vec<u8>> {
     /// they were noted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub left_out: Option<Vec<ToolLeftOut>>,
+    /// The person picked this text on a card, so it is no news to them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub picked: bool,
+}
+
+/// A change to a skill that a newer one stands in place of, by the code a
+/// chat's card tells it by.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(super) struct ReplacedEdit {
+    pub name: String,
+    pub code: String,
+    /// Seconds since 1970.
+    pub at: u64,
 }
 
 /// One tool's copy of a skill as it was.
@@ -99,6 +112,9 @@ pub(super) struct FlowedSave<Content = Vec<u8>> {
     pub texts: Vec<String>,
     /// Seconds since 1970.
     pub at: u64,
+    /// The code and time of each save the newest one joined.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub joined: Vec<(String, u64)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<AnsweredCard<Content>>,
 }
@@ -152,31 +168,64 @@ fn undo_sent(id: &str) -> SkillUndo {
 /// the person answered on a card is no news to them, and neither is a header
 /// that is only wrapped another way.
 pub(crate) fn untold_skills(data: &Path, told: &Told) -> Result<Vec<UntoldSkill>> {
-    let lines = sent_edit_lines(data)?;
-    if lines.is_empty() {
-        return Ok(Vec::new());
-    }
-    let root = FileRoot::open(data)?.with_private_directories();
-    let Snapshot::File { bytes, .. } = root.read(Path::new(SKILL_STATE), false)? else {
+    let Some((state, mut lines)) = listed(data)? else {
         return Ok(Vec::new());
     };
-    let state = decode_skill_state(&bytes)?.state;
-    Ok(lines
-        .into_iter()
-        .filter(|line| line.answer.is_none())
-        .filter(|line| line.added || line.changes.is_some() || !line.other_files.is_empty())
-        .filter_map(|line| {
-            let (undo, by) = if line.from_ai_tool {
-                let flowed = state.flowed.iter().find(|flowed| flowed.id == line.id)?;
+    let untold = |code: &str, at: u64| !told.covers(i64::try_from(at).unwrap_or(i64::MAX), code);
+    lines.sort_by_key(|line| std::cmp::Reverse(line.at));
+    let mut skills = Vec::new();
+    for line in lines {
+        if line.answer.is_some()
+            || !line.added && line.changes.is_none() && line.other_files.is_empty()
+        {
+            continue;
+        }
+        let saves = || state.flowed.iter().filter(|by| by.answer.is_none());
+        let (undo, by, joined) = match saves().find(|flowed| flowed.id == line.id) {
+            Some(flowed) => {
                 let by = (!line.from_library).then(|| flowed.agent.clone());
-                (flowed.undo(), by)
-            } else {
-                (undo_sent(&line.id), None)
-            };
-            let at = i64::try_from(line.at).unwrap_or(i64::MAX);
-            (!told.covers(at, &undo.code)).then_some(UntoldSkill { undo, by, line })
-        })
-        .collect())
+                (flowed.undo(), by, flowed.joined.as_slice())
+            }
+            None => (undo_sent(&line.id), None, [].as_slice()),
+        };
+        if state.sent.iter().any(|e| e.id == line.id && e.picked) {
+            continue;
+        }
+        // What the words of this line leave out.
+        let sent = state.sent.iter().filter(|e| !e.picked);
+        let before: Vec<_> = sent
+            .map(|e| (&e.name, undo_sent(&e.id).code, e.at))
+            .chain(saves().map(|e| (&e.name, e.undo().code, e.at)))
+            .chain(
+                state
+                    .replaced
+                    .iter()
+                    .map(|e| (&e.name, e.code.clone(), e.at)),
+            )
+            .filter(|(name, code, at)| {
+                **name == line.name && *code != undo.code && untold(code, *at)
+            })
+            .map(|(_, code, _)| code)
+            .collect();
+        if before.is_empty()
+            && !untold(&undo.code, line.at)
+            && !joined.iter().any(|(code, at)| untold(code, *at))
+        {
+            continue;
+        }
+        let not_shown = before.len();
+        let mut codes = before;
+        codes.extend(joined.iter().map(|(code, _)| code.clone()));
+        codes.push(undo.code.clone());
+        skills.push(UntoldSkill {
+            undo,
+            by,
+            codes,
+            not_shown,
+            line,
+        });
+    }
+    Ok(skills)
 }
 
 /// The change [`SkillUndo::code`] names, while no later save joined it.
@@ -352,6 +401,7 @@ pub(super) fn record_answer(
         after_modes,
         texts: vec![key],
         at,
+        joined: Vec::new(),
         answer: Some(answer),
     };
     let undo = record.undo();
@@ -388,12 +438,18 @@ pub(crate) fn may_send_edit(proposal: &SkillProposal) -> bool {
 /// Reads the saved state, and a skill's saved SKILL.md only where it is no
 /// longer the one that was sent.
 pub(crate) fn sent_edit_lines(data: &Path) -> Result<Vec<ToolChangeSentLine>> {
+    Ok(listed(data)?.map_or_else(Vec::new, |(_, lines)| lines))
+}
+
+type Listed = (SkillState<SkillBlobHash>, Vec<ToolChangeSentLine>);
+
+fn listed(data: &Path) -> Result<Option<Listed>> {
     if !data.try_exists()? {
-        return Ok(Vec::new());
+        return Ok(None);
     }
     let root = FileRoot::open(data)?.with_private_directories();
     let Snapshot::File { bytes, .. } = root.read(Path::new(SKILL_STATE), false)? else {
-        return Ok(Vec::new());
+        return Ok(None);
     };
     let state = decode_skill_state(&bytes)?.state;
     let now = now();
@@ -415,7 +471,7 @@ pub(crate) fn sent_edit_lines(data: &Path) -> Result<Vec<ToolChangeSentLine>> {
     // Of one skill only the newest change that still holds: undoing it brings
     // the one before back.
     let mut told = BTreeSet::new();
-    Ok(state
+    let lines = state
         .sent
         .iter()
         .rev()
@@ -510,7 +566,8 @@ pub(crate) fn sent_edit_lines(data: &Path) -> Result<Vec<ToolChangeSentLine>> {
                     at: flowed.at,
                 }),
         )
-        .collect())
+        .collect();
+    Ok(Some((state, lines)))
 }
 
 /// Every copy `sent` replaced.
@@ -917,10 +974,7 @@ fn send(
         let at = now();
         let got_it = tools.iter().copied().chain([tool]).collect();
         let left_out = left_out(setup, &name, &after, &got_it)?;
-        store
-            .state
-            .sent
-            .retain(|old| old.name != name && at.saturating_sub(old.at) < LISTED_FOR);
+        store.state.drop_sent(|old| old.name == name);
         store.state.sent.push(SentEdit {
             id: format!("{ID}{card}"),
             name,
@@ -936,6 +990,7 @@ fn send(
             twin: false,
             own: BTreeMap::new(),
             left_out: Some(left_out),
+            picked: false,
         });
     }
     let token = prepared.preview.token.clone();
@@ -1114,6 +1169,7 @@ fn one_text(setup: &Setup, card: &str, draft: &Draft) -> Result<SentEdit> {
         twin: true,
         own,
         left_out: Some(left_out),
+        picked: false,
     })
 }
 
@@ -1143,7 +1199,8 @@ pub(super) fn picked_text(
         Some(SavedSkillScope::Tool { tool }) => twin::picked(&setup.home, draft, tool)?,
         _ => None,
     };
-    let sent = one_text(setup, card, picked.as_ref().unwrap_or(draft))?;
+    let mut sent = one_text(setup, card, picked.as_ref().unwrap_or(draft))?;
+    sent.picked = true;
     let same_files = sent
         .own
         .values()
@@ -1155,19 +1212,39 @@ impl SkillState {
     /// List `sent` among what Wenlan told. The skill's last few earlier ones
     /// stay, for Undo after Undo.
     pub(super) fn tell_sent(&mut self, sent: SentEdit) {
-        self.sent.retain(|old| {
-            old.id != sent.id
-                && (old.name != sent.name || old.twin && sent.twin)
-                && sent.at.saturating_sub(old.at) < LISTED_FOR
+        self.drop_sent(|old| {
+            old.id == sent.id || old.name == sent.name && !(old.twin && sent.twin)
         });
         let of_it = self.sent.iter().filter(|old| old.name == sent.name).count();
         let mut too_many = (of_it + 1).saturating_sub(MOST_UNDOS);
-        self.sent.retain(|old| {
+        self.drop_sent(|old| {
             let drop = too_many > 0 && old.name == sent.name;
             too_many -= usize::from(drop);
-            !drop
+            drop
         });
         self.sent.push(sent);
+    }
+
+    /// Take out the edits a newer one stands in place of, and the old ones.
+    fn drop_sent(&mut self, mut replaced: impl FnMut(&SentEdit) -> bool) {
+        for old in std::mem::take(&mut self.sent) {
+            if !replaced(&old) {
+                self.sent.push(old);
+            } else if !old.picked {
+                self.replace(&old.name, undo_sent(&old.id).code, old.at);
+            }
+        }
+        self.sent
+            .retain(|old| now().saturating_sub(old.at) < LISTED_FOR);
+    }
+
+    /// Remember that a change was made though a newer one took its place: the
+    /// person may not have been told of it.
+    fn replace(&mut self, name: &str, code: String, at: u64) {
+        let name = name.to_owned();
+        self.replaced.push(ReplacedEdit { name, code, at });
+        self.replaced
+            .retain(|old| now().saturating_sub(old.at) < LISTED_FOR);
     }
 }
 
@@ -1841,17 +1918,25 @@ pub(crate) fn flow_agent_save_where(
         .flowed
         .iter()
         .position(|old| old.name == name && old.answer.is_none())
-        .map(|index| store.state.flowed.remove(index))
-        // Several saves in a row undo as one, to the text before the first.
-        // What came from another computer undoes by itself.
-        .filter(|old| {
-            let from_library = wenlan_types::rulesync_skill::FROM_LIBRARY;
-            old.agent != from_library
-                && agent != from_library
-                && crate::rulesync_routes::skill_files_equal_ignoring_blank_lines(
-                    &before, &old.after,
-                )
-        });
+        .map(|index| store.state.flowed.remove(index));
+    // Several saves in a row undo as one, to the text before the first.
+    // What came from another computer undoes by itself.
+    let joins = |old: &FlowedSave| {
+        let from_library = wenlan_types::rulesync_skill::FROM_LIBRARY;
+        old.agent != from_library
+            && agent != from_library
+            && crate::rulesync_routes::skill_files_equal_ignoring_blank_lines(&before, &old.after)
+    };
+    let (earlier, dropped) = match earlier {
+        Some(old) if joins(&old) => (Some(old), None),
+        other => (None, other),
+    };
+    if let Some(old) = dropped {
+        let codes = old.joined.iter().cloned();
+        for (code, at) in codes.chain([(old.undo().code, old.at)]) {
+            store.state.replace(&old.name, code, at);
+        }
+    }
     let added = before.is_empty();
     let id = format!("{ID}save:{name}");
     let count = tools.len();
@@ -1869,9 +1954,12 @@ pub(crate) fn flow_agent_save_where(
         after_modes,
         texts: vec![text],
         at,
+        joined: Vec::new(),
         answer: None,
     };
     if let Some(old) = earlier {
+        let mut joined = old.joined.clone();
+        joined.push((old.undo().code, old.at));
         if record.web_card.is_none() {
             record.web_card = old.web_card;
         }
@@ -1882,6 +1970,7 @@ pub(crate) fn flow_agent_save_where(
         record.tools.extend(old.tools);
         record.tools.sort();
         record.tools.dedup();
+        record.joined = joined;
         record.texts.splice(0..0, old.texts);
     }
     let undo = record.undo();

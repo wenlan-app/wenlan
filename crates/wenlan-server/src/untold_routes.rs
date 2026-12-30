@@ -49,14 +49,11 @@ async fn skills(told: &Told) -> Option<Vec<UntoldSkill>> {
     let told = told.clone();
     let data = wenlan_core::config::data_root().join("rulesync");
     let read = move || crate::rulesync_registry::untold_skills(&data, &told);
-    match tokio::task::spawn_blocking(read).await {
-        Ok(Ok(skills)) => Some(skills),
-        Ok(Err(error)) => {
-            tracing::warn!(%error, "Could not read which skills changed");
-            None
-        }
-        Err(error) => {
-            tracing::warn!(%error, "Could not read which skills changed");
+    let read = tokio::time::timeout(READ_FOR, tokio::task::spawn_blocking(read)).await;
+    match read {
+        Ok(Ok(Ok(skills))) => Some(skills),
+        other => {
+            tracing::warn!(?other, "Could not read which skills changed");
             None
         }
     }

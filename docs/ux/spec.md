@@ -507,10 +507,13 @@ says otherwise, build to these.
   the new words, where the text is now ("Now the same in all your tools."), and an Undo of its
   own that takes back only that skill. Two stand there; more are counted on the line of UX-ASK-6,
   where Show has their words. It is told once (UX-ASK-9), and the Skills page still lists it.
+  When a skill changed again before a card showed it, the newest words stand there and the card says
+  how often it changed before. After Undo it names the tool that keeps its own edit.
   An answer the person gave on a skill's question is not told. Not yet on the card: a rule, a
   command or a subagent changed outside the chat, and a skill updated by its author. Checked by
   `ux_ask_5_a_skill_changed_elsewhere_stands_on_the_card_with_its_own_undo`,
-  `ux_ask_5_a_sent_skill_edit_is_told_until_a_card_showed_it_with_its_undo` and
+  `ux_ask_5_a_sent_skill_edit_is_told_until_a_card_showed_it_with_its_undo`,
+  `ux_chat_29_the_card_undoes_the_skill_save_it_shows` and
   `ux_ask_5 a skill changed outside the chat shows its old and new words and has its own Undo`.
 - **UX-ASK-6** `planned` Everything else that is settled just updates, told in one line
   with a count and Undo. Built for pages on the one card of UX-CHAT-30: what

@@ -10273,10 +10273,12 @@ impl WenlanMcpServer {
                     .and_then(|after| wenlan_types::text_change::text_changes(&before, after));
                 texts = after.map(|after| (before, after));
             }
+            item.saved_as = undo.iter().map(|undo| undo.code.clone()).collect();
             item.undo = undo.map(|undo| wenlan_types::undo::UndoStep::Skill {
                 code: undo.code,
                 saves: undo.saves,
                 shown: 1,
+                stays_in: None,
             });
             item.page = Some(wenlan_types::undo::ChangedPage {
                 id: format!("skill:{}", item.title),

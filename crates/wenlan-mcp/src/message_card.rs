@@ -119,6 +119,7 @@ fn fold(noted: &mut Vec<UpdatedItem>, mut next: UpdatedItem) {
     };
     let last = &noted[at];
     next.wrote.splice(0..0, last.wrote.iter().cloned());
+    next.saved_as.splice(0..0, last.saved_as.iter().cloned());
     // What still waits from the earlier change waits no less now.
     let still_out = last.left_out.clone();
     let carry = |item: &mut UpdatedItem| match (&mut item.left_out, still_out) {

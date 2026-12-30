@@ -214,6 +214,18 @@ fn ux_chat_29_the_card_undoes_the_skill_save_it_shows() {
     let first = save("Read the notes.\n");
     let second = save("Read all the notes.\n");
     assert_eq!((first.saves, second.saves), (1, 2));
+    // Each chat's card tells its own save, so the other's is still news.
+    let untold = |shown: &[&String]| {
+        let mut told = wenlan_types::untold::Told::default();
+        let codes = shown.iter().map(|code| code.to_string()).collect();
+        told.tell(wenlan_types::untold::ToldRequest { until: None, codes }, 1);
+        crate::rulesync_registry::untold_skills(&fixture.setup.data, &told).unwrap()
+    };
+    let found = untold(&[&second.code]);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].codes, [first.code.clone(), second.code.clone()]);
+    assert_eq!((found[0].undo.saves, found[0].not_shown), (2, 0));
+    assert!(untold(&[&first.code, &second.code]).is_empty());
     assert_eq!(undo(&first.code), None, "a later save joined it");
     assert_eq!(undo(&second.code), Some(()));
 }

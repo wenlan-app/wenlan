@@ -1735,7 +1735,7 @@ async fn ux_ask_9_changes_from_outside_the_chat_are_one_line_on_the_next_card() 
 async fn ux_ask_5_a_skill_changed_elsewhere_stands_on_the_card_with_its_own_undo() {
     let mock = MockServer::start().await;
     let skill = |name: &str, code: &str| {
-        json!({"undo": {"code": code, "saves": 1}, "line": {
+        json!({"undo": {"code": code, "saves": 1}, "codes": [code], "line": {
             "id": name, "name": name, "tool": "Claude Code", "tools": ["Codex"], "left_out": [], "at": 80,
             "changes": {"count": 1, "shown": [{"old": "Say 80 words.", "new": "Say 120 words."}]}
         }})
@@ -1789,7 +1789,11 @@ async fn ux_ask_5_a_skill_changed_elsewhere_stands_on_the_card_with_its_own_undo
     assert_eq!(card.earlier.unwrap().line, "Meanwhile: 1 skill updated");
     let key = &shown["result"]["_meta"]["wenlan/card-undo-apart-1"]["key"];
     let undone = client.call_tool("card_undo", json!({"key": key})).await;
-    assert_eq!(said(&undone), "Undone.", "{undone}");
+    assert_eq!(
+        said(&undone),
+        "Undone. Claude Code keeps its own edit.",
+        "{undone}"
+    );
     task.abort();
 }
 

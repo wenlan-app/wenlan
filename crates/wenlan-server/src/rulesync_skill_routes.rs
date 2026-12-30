@@ -1627,6 +1627,9 @@ struct SkillState<Content = Vec<u8>> {
     /// AI tool saves Wenlan sent on by itself, kept for Undo (UX-SKILL-50).
     #[serde(default = "Vec::new", skip_serializing_if = "Vec::is_empty")]
     flowed: Vec<sent::FlowedSave<Content>>,
+    /// Changes of both lists that a newer one took the place of.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    replaced: Vec<sent::ReplacedEdit>,
     /// Texts the person undid or left out: a save of one asks instead of
     /// flowing. Each is a short fingerprint, so the list is not capped; a
     /// skill's texts are forgotten when the skill is removed.
@@ -1697,6 +1700,7 @@ impl<Content> Default for SkillState<Content> {
             outdated: Vec::new(),
             outdated_drafts: BTreeMap::new(),
             flowed: Vec::new(),
+            replaced: Vec::new(),
             declined: Vec::new(),
             kept_twins: BTreeSet::new(),
             removed_by_hand_at: BTreeMap::new(),
@@ -2854,6 +2858,7 @@ impl SkillState<Vec<u8>> {
         self.approved_local.clear();
         self.sent.clear();
         self.flowed.clear();
+        self.replaced.clear();
         self.released.clear();
         self.proposals
             .retain(|_, draft| matches!(draft.source, Candidate::Agent { .. }));
@@ -2874,6 +2879,7 @@ impl SkillState<Vec<u8>> {
             return Ok(false);
         };
         self.flowed.retain(|old| old.name != name);
+        self.replaced.retain(|old| old.name != name);
         self.released.extend(removed.written_in);
         let origins: Vec<_> = self
             .approved_local
@@ -3045,6 +3051,7 @@ fn map_skill_state<From, To>(
                     })
                     .collect::<Result<_>>()?,
                 left_out: sent.left_out,
+                picked: sent.picked,
             })
         })
         .collect::<Result<_>>()?;
@@ -3066,6 +3073,7 @@ fn map_skill_state<From, To>(
                 after_modes: flowed.after_modes,
                 texts: flowed.texts,
                 at: flowed.at,
+                joined: flowed.joined,
                 answer: flowed
                     .answer
                     .map(|answer| {
@@ -3099,6 +3107,7 @@ fn map_skill_state<From, To>(
         outdated: state.outdated,
         outdated_drafts,
         flowed,
+        replaced: state.replaced,
         declined: state.declined,
         kept_twins: state.kept_twins,
         removed_by_hand_at: state.removed_by_hand_at,

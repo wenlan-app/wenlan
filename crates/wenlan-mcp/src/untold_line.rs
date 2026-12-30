@@ -78,10 +78,7 @@ fn codes(item: &UpdatedItem) -> Vec<String> {
         .flat_map(|(id, versions)| versions.map(move |version| (id, version)))
         .chain(item.wrote.iter().map(|(id, version)| (id, *version)))
         .map(|(id, version)| undo_code("page", id, version))
-        .chain(match &item.undo {
-            Some(UndoStep::Skill { code, .. }) => Some(code.clone()),
-            _ => None,
-        })
+        .chain(item.saved_as.iter().cloned())
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
         .collect()
@@ -105,7 +102,7 @@ impl WenlanMcpServer {
                 .pages
                 .iter()
                 .flat_map(|page| page.codes.clone())
-                .chain(untold.skills.iter().map(|skill| skill.undo.code.clone()))
+                .chain(untold.skills.iter().flat_map(|skill| skill.codes.clone()))
                 .collect(),
         };
         // Without a clear answer the line stays on the card: told twice is
@@ -133,18 +130,31 @@ impl WenlanMcpServer {
     }
 
     fn earlier_skill(&self, skill: UntoldSkill) -> UpdatedItem {
-        let UntoldSkill { undo, by, line } = skill;
+        let UntoldSkill {
+            undo,
+            by,
+            not_shown,
+            line,
+            ..
+        } = skill;
         let action = if line.added { "created" } else { "updated" };
         let from = by.unwrap_or_else(|| line.tool.clone());
         let opener = self.client.opener();
         let mut item = skill_saved(line.name.clone(), Some(action), false, from, &opener);
-        item.note = Some(where_now(&line)).filter(|note| !note.is_empty());
+        let mut note = where_now(&line);
+        match not_shown {
+            0 => {}
+            1 => note.push_str(" It changed once more before this."),
+            more => note.push_str(&format!(" It changed {more} more times before this.")),
+        }
+        item.note = Some(note.trim_start().to_owned()).filter(|note| !note.is_empty());
         item.text = line.changes;
         // The words cover every save this takes back.
         item.undo = Some(UndoStep::Skill {
             code: undo.code,
             saves: undo.saves,
             shown: undo.saves,
+            stays_in: Some(line.tool).filter(|tool| !tool.is_empty()),
         });
         item
     }

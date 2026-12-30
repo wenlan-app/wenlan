@@ -58,8 +58,12 @@ pub struct ToldRequest {
 /// One skill, however many saves its newest text took.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UntoldSkill {
-    /// Its code also names the change for [`Told::codes`].
     pub undo: SkillUndo,
+    /// Names each change here, for [`Told::codes`].
+    pub codes: Vec<String>,
+    /// Changes before the one `line` has the words of.
+    #[serde(default)]
+    pub not_shown: usize,
     /// The AI tool that saved it, when one did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
