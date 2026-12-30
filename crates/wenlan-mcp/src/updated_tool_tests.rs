@@ -10,6 +10,7 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::client::{AgentIdentity, WenlanClient};
+use crate::plan_answer::AI_TOOL_MARKER;
 use crate::tools::{ToolProfile, TransportMode, WenlanMcpServer};
 use crate::updated::{
     UpdatedCard, UpdatedKind, UpdatedToolState, MCP_APP_EXTENSION_KEY, MCP_APP_MIME_TYPE,
@@ -1661,7 +1662,10 @@ async fn ux_ask_9_changes_from_outside_the_chat_are_one_line_on_the_next_card() 
     ] {
         Mock::given(method("POST"))
             .and(path("/api/changes/told"))
-            .and(wiremock::matchers::header("x-wenlan-caller", "ai-tool"))
+            .and(wiremock::matchers::header(
+                AI_TOOL_MARKER.0,
+                AI_TOOL_MARKER.1,
+            ))
             .and(wiremock::matchers::body_json(told))
             .respond_with(ResponseTemplate::new(status).set_body_json(json!({"until": 90})))
             .expect(1)
@@ -1670,7 +1674,7 @@ async fn ux_ask_9_changes_from_outside_the_chat_are_one_line_on_the_next_card() 
     }
     Mock::given(method("GET"))
         .and(path("/api/changes/untold"))
-        .and(wiremock::matchers::header("x-wenlan-caller", "ai-tool"))
+        .and(wiremock::matchers::header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"until": 90, "pages": [
             {"id": "page_2", "title": "Hiring", "by": "codex", "at": 80, "version": 9, "back_to": 7, "codes": ["aaaaaa"]},
             {"id": "page_3", "title": "Pricing", "at": 70, "version": 3, "codes": ["bbbbbb"]},
