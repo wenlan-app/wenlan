@@ -1571,11 +1571,12 @@ fn print_downgrade_barrier_hint() {
     println!("  Fix: upgrade Wenlan, or quit the newer copy. Restarting will not clear it.");
 }
 
-/// Fetch `/api/status` and print the per-path reranker summary (mode + deep + light).
+/// Fetch `/api/status` and print why the search model is missing, when it is,
+/// and the per-path reranker summary (mode + deep + light).
 /// Silent on network error — the daemon being down is already surfaced by the
 /// preceding health check.
 async fn print_reranker_status() {
-    use wenlan_types::responses::RerankerStatus;
+    use wenlan_types::responses::{EmbeddingModelStatus, RerankerStatus};
     let url = origin_url("/api/status");
     let Ok(resp) = run_http_client().get(&url).send().await else {
         return;
@@ -1583,6 +1584,14 @@ async fn print_reranker_status() {
     let Ok(status) = resp.json::<wenlan_types::responses::StatusResponse>().await else {
         return;
     };
+    if let Some(line) = status.embedding_model.missing_line() {
+        println!("{line}");
+        if let EmbeddingModelStatus::Unavailable { reason } = &status.embedding_model {
+            if !reason.is_empty() {
+                println!("  {reason}");
+            }
+        }
+    }
     let fmt = |s: &RerankerStatus| match s {
         RerankerStatus::Disabled => "disabled".to_string(),
         RerankerStatus::Active { model_id } => format!("active ({model_id})"),

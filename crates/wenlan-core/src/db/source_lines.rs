@@ -432,6 +432,7 @@ pub(super) async fn note_lines_on(
         let mut rows = conn
             .query(
                 "SELECT content FROM memories WHERE source = ?1 AND source_id = ?2
+                    AND typeof(content) = 'text'
                  ORDER BY chunk_index",
                 libsql::params![source.as_str(), source_id.as_str()],
             )
