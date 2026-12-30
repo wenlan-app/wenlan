@@ -484,7 +484,9 @@ const HydratedPageDraftEditor = forwardRef<PageDraftEditorHandle, HydratedEditor
           const now = await listShares();
           const shared = isShared(now, text.space) || isShared(queryClient.getQueryData(SHARES_KEY) ?? [], text.space);
           if (shared) void queryClient.invalidateQueries({ queryKey: SHARES_KEY }, { cancelRefetch: false });
-          if (shared || autosave.hasUnsaved(liveSnapshotRef.current)
+          // Deleted or closed while this was asked.
+          if (!mountedRef.current) return;
+          if (shared || composingRef.current || bodyRef.current?.isBusy() || autosave.hasUnsaved(liveSnapshotRef.current)
             || autosave.getIdentity().version !== expectedVersion) {
             setSettleTry((tries) => tries + 1);
             return;
