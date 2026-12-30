@@ -355,6 +355,114 @@ async fn save_skill_refuses_a_pinned_space_and_unexpected_save_receipt() {
     assert!(local.save_skill_impl(skill_to_save()).await.is_err());
 }
 
+/// UX-SKILL-50: a save says which version the AI tool read, so Wenlan can
+/// refuse one that would drop a newer change.
+#[tokio::test]
+async fn ux_skill_50_a_save_names_the_version_that_was_read() {
+    let mock = MockServer::start().await;
+    let local = server(mock.uri(), TransportMode::Stdio);
+    let read = serde_json::json!({
+        "name": "meeting-notes", "description": null, "store": "personal",
+        "scope": {"kind": "every"}, "file": "SKILL.md", "text": "Old.", "files": [],
+        "version": "abc123",
+    });
+    Mock::given(method("POST"))
+        .and(path("/api/rules/personal/skills/read"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(read))
+        .mount(&mock)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/skills/registry/save"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "status": "saved", "name": "meeting-notes", "delivery": null,
+        })))
+        .mount(&mock)
+        .await;
+    let params = serde_json::from_value(serde_json::json!({"name": "meeting-notes"})).unwrap();
+    local.save_skill_impl(skill_to_save()).await.unwrap();
+    local.read_skill_impl(params).await.unwrap();
+    local.save_skill_impl(skill_to_save()).await.unwrap();
+    let saves: Vec<_> = mock
+        .received_requests()
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|request| request.url.path() == "/api/skills/registry/save")
+        .map(|request| request.url.query().map(str::to_owned))
+        .collect();
+    assert_eq!(saves, [None, Some("read_version=abc123".to_owned())]);
+}
+
+/// UX-SKILL-50: a refused save says to put the edit onto today's text, and
+/// reading a file beside SKILL.md does not make an older text current.
+#[tokio::test]
+async fn ux_skill_50_a_refused_save_says_what_to_do() {
+    let mock = MockServer::start().await;
+    let local = server(mock.uri(), TransportMode::Stdio);
+    let told = wenlan_types::rulesync_skill::SKILL_CHANGED_SINCE_READ;
+    Mock::given(method("POST"))
+        .and(path("/api/rules/personal/skills/read"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "name": "meeting-notes", "description": null, "store": "personal",
+            "scope": {"kind": "every"}, "file": "notes.md", "text": "Old.", "files": [],
+            "version": "abc123",
+        })))
+        .mount(&mock)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/skills/registry/save"))
+        .respond_with(ResponseTemplate::new(409).set_body_json(serde_json::json!({"error": told})))
+        .mount(&mock)
+        .await;
+    let params =
+        serde_json::from_value(serde_json::json!({"name": "meeting-notes", "file": "notes.md"}))
+            .unwrap();
+    local.read_skill_impl(params).await.unwrap();
+    let refused = local.save_skill_impl(skill_to_save()).await.unwrap();
+    assert_eq!(refused.is_error, Some(true));
+    assert!(format!("{:?}", refused.content).contains(told));
+    let requests = mock.received_requests().await.unwrap();
+    assert_eq!(requests.last().unwrap().url.query(), None);
+}
+
+/// UX-SKILL-50: chats sharing one connection read different texts. A save is
+/// sent only when it says which one it was made on.
+#[tokio::test]
+async fn ux_skill_50_a_save_from_a_chat_with_an_older_read_says_which_one() {
+    let mock = MockServer::start().await;
+    let local = server(mock.uri(), TransportMode::Stdio);
+    for (version, text) in [("v1", "Old."), ("v2", "Old.\nAsk who was there.")] {
+        let _read = Mock::given(method("POST"))
+            .and(path("/api/rules/personal/skills/read"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "name": "meeting-notes", "description": null, "store": "personal",
+                "scope": {"kind": "every"}, "file": "SKILL.md", "files": [], "version": version,
+                "text": format!("---\nname: meeting-notes\n---\n{text}\n"),
+            })))
+            .mount_as_scoped(&mock)
+            .await;
+        let params = serde_json::from_value(serde_json::json!({"name": "meeting-notes"})).unwrap();
+        local.read_skill_impl(params).await.unwrap();
+    }
+    Mock::given(method("POST"))
+        .and(path("/api/skills/registry/save"))
+        .and(wiremock::matchers::query_param("read_version", "v1"))
+        .respond_with(ResponseTemplate::new(409).set_body_json(serde_json::json!({
+            "error": wenlan_types::rulesync_skill::SKILL_CHANGED_SINCE_READ,
+        })))
+        .expect(1)
+        .mount(&mock)
+        .await;
+    let mut save = skill_to_save();
+    let unsaid = local.save_skill_impl(save.clone()).await.unwrap();
+    assert_eq!(unsaid.is_error, Some(true));
+    assert!(format!("{:?}", unsaid.content).contains("base_version"));
+    save.base_version = Some("v1".into());
+    let refused = local.save_skill_impl(save).await.unwrap();
+    assert!(format!("{:?}", refused.content)
+        .contains(wenlan_types::rulesync_skill::SKILL_CHANGED_SINCE_READ));
+}
+
 /// UX-SKILL-50: a save the daemon sent on by itself is a saved skill, not an
 /// error, and says so.
 #[tokio::test]
@@ -1231,7 +1339,9 @@ fn ux_skill_57_a_waiting_skill_names_the_skills_page_the_person_opens() {
     for said in [local.skill_waits_here(), elsewhere.skill_waits_here()] {
         assert!(said.contains("Wenlan's Skills page"), "{said}");
         assert!(!said.contains("http"), "{said}");
-        assert!(said.contains("You cannot answer it for them."), "{said}");
+        assert!(said.contains("You cannot answer it for them"), "{said}");
+        // A person who approved in the chat is told that it did not count.
+        assert!(said.contains("a yes they type in this chat"), "{said}");
     }
 }
 

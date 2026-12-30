@@ -5601,7 +5601,7 @@ pub async fn handle_self_report(
 }
 
 pub(crate) mod page_rules;
-mod saved_rules;
+pub(crate) mod saved_rules;
 mod tool_file_lines;
 #[cfg(test)]
 pub(crate) use tool_file_lines::tfl;

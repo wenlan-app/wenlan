@@ -62,12 +62,12 @@ use crate::state::SharedState;
 mod auto_share_retry;
 mod displaced;
 mod held_skills;
-pub(crate) use held_skills::{held_for_team, TeamHeld};
+pub(crate) use held_skills::{files_version, held_for_team, shown_version, TeamHeld};
 mod key_shares;
 mod new_tool_skills;
 mod personal_files;
 pub(crate) mod personal_rules;
-pub(crate) use personal_rules::library::library_tick;
+pub(crate) use personal_rules::library::{library_tick, sidebar_order_tick};
 mod personal_settings;
 mod read_when_needed;
 #[cfg(test)]

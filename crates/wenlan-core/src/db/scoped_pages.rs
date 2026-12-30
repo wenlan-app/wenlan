@@ -570,8 +570,8 @@ impl MemoryDB {
             };
         }
 
-        let embedding = self.search_embedding(query)?;
-        let vec_str = Self::vec_to_sql(&embedding);
+        // No model yet: the keyword channel below runs alone.
+        let query_vector = self.search_vector_sql(query)?;
         let fetch_limit = (limit * 3) as i64;
         let conn = self.conn.lock().await;
 
@@ -618,68 +618,73 @@ impl MemoryDB {
              WHERE c.embedding IS NOT NULL AND {where_clause} \
              ORDER BY dist ASC LIMIT ?2"
         );
-        let mut vector_params = vec![
-            libsql::Value::Text(vec_str.clone()),
-            libsql::Value::Integer(fetch_limit),
-        ];
-        vector_params.extend(values.clone());
         let mut vector_results = Vec::new();
         let mut channel_errors = Vec::new();
         let mut vector_succeeded = false;
-        match conn.query(&vector_sql, vector_params).await {
-            Ok(mut rows) => {
-                vector_succeeded = true;
-                while let Some(row) = rows.next().await.map_err(|error| {
-                    WenlanError::VectorDb(format!("search_pages_scoped vector row: {error}"))
-                })? {
-                    let page = Self::row_to_page(&row).map_err(|error| {
-                        WenlanError::VectorDb(format!("search_pages_scoped vector decode: {error}"))
-                    })?;
-                    let distance = row.get::<f64>(23).map_err(|error| {
-                        WenlanError::VectorDb(format!(
-                            "search_pages_scoped vector distance: {error}"
-                        ))
-                    })?;
-                    vector_results.push((page.id.clone(), distance, page));
-                }
-            }
-            Err(error) => {
-                log::warn!("[search_pages_scoped] vector search failed: {error}");
-                channel_errors.push(format!("vector: {error}"));
-            }
-        }
-
-        // A page is also found by its closest section (db/page_chunks.rs).
-        if vector_succeeded && super::page_chunks::page_chunk_vectors_enabled() {
-            let chunk_sql = super::page_chunks::page_chunk_vector_sql(&select, &where_clause);
-            let mut chunk_params = vec![
+        if let Some(vec_str) = &query_vector {
+            let mut vector_params = vec![
                 libsql::Value::Text(vec_str.clone()),
                 libsql::Value::Integer(fetch_limit),
             ];
-            chunk_params.extend(values.clone());
-            let chunk_hits =
-                super::page_chunks::page_chunk_vector_hits(&conn, &chunk_sql, chunk_params).await;
-            super::page_chunks::merge_page_chunk_hits(
-                &mut vector_results,
-                chunk_hits,
-                fetch_limit as usize,
-            );
+            vector_params.extend(values.clone());
+            match conn.query(&vector_sql, vector_params).await {
+                Ok(mut rows) => {
+                    vector_succeeded = true;
+                    while let Some(row) = rows.next().await.map_err(|error| {
+                        WenlanError::VectorDb(format!("search_pages_scoped vector row: {error}"))
+                    })? {
+                        let page = Self::row_to_page(&row).map_err(|error| {
+                            WenlanError::VectorDb(format!(
+                                "search_pages_scoped vector decode: {error}"
+                            ))
+                        })?;
+                        let distance = row.get::<f64>(23).map_err(|error| {
+                            WenlanError::VectorDb(format!(
+                                "search_pages_scoped vector distance: {error}"
+                            ))
+                        })?;
+                        vector_results.push((page.id.clone(), distance, page));
+                    }
+                }
+                Err(error) => {
+                    log::warn!("[search_pages_scoped] vector search failed: {error}");
+                    channel_errors.push(format!("vector: {error}"));
+                }
+            }
+
+            // A page is also found by its closest section (db/page_chunks.rs).
+            if vector_succeeded && super::page_chunks::page_chunk_vectors_enabled() {
+                let chunk_sql = super::page_chunks::page_chunk_vector_sql(&select, &where_clause);
+                let mut chunk_params = vec![
+                    libsql::Value::Text(vec_str.clone()),
+                    libsql::Value::Integer(fetch_limit),
+                ];
+                chunk_params.extend(values.clone());
+                let chunk_hits =
+                    super::page_chunks::page_chunk_vector_hits(&conn, &chunk_sql, chunk_params)
+                        .await;
+                super::page_chunks::merge_page_chunk_hits(
+                    &mut vector_results,
+                    chunk_hits,
+                    fetch_limit as usize,
+                );
+            }
         }
 
         use crate::retrieval::fts_query::{
             fts_recall_hardening_enabled, hardened_page_fts_queries,
         };
-        let fts_queries = if fts_recall_hardening_enabled() {
+        let unspaced = crate::retrieval::ranking::unspaced_page_rows(&conn, query).await;
+        let (word_match, order) = super::page_word_match(unspaced.is_some());
+        let fts_queries = if let Some(rows) = unspaced {
+            rows
+        } else if fts_recall_hardening_enabled() {
             hardened_page_fts_queries(query)
         } else {
             vec![query.to_string(), Self::fts_or_query(query)]
         };
-        let fts_sql = format!(
-            "SELECT {select} FROM pages c \
-             JOIN pages_fts f ON c.rowid = f.rowid \
-             WHERE pages_fts MATCH ?1 AND {where_clause} \
-             ORDER BY rank LIMIT ?2"
-        );
+        let fts_sql =
+            format!("SELECT {select} {word_match} {where_clause} ORDER BY {order} LIMIT ?2");
         let mut fts_results = Vec::new();
         let mut fts_succeeded = false;
         // Only the first query requires every word; the legacy OR fallback
@@ -731,7 +736,7 @@ impl MemoryDB {
         let scores = crate::pages::fuse_page_channel_scores(
             &vector_ranked,
             &fts_ranked,
-            fts_matched_all_terms,
+            fts_matched_all_terms || !self.embedder_ready(),
         );
         let mut pages: HashMap<String, Page> = HashMap::new();
         for (id, _, page) in vector_results {
@@ -923,6 +928,43 @@ impl MemoryDB {
         scope: &ReadScope,
     ) -> Result<Vec<wenlan_types::PageChange>, WenlanError> {
         self.list_recent_page_changes(limit, scope, true).await
+    }
+
+    /// The pages last written after `since` (Unix seconds), newest first, each
+    /// with whether it is archived: of those, only the ones an AI tool archived.
+    /// Not the entity pages: nobody reads those as pages.
+    pub async fn pages_changed_since(
+        &self,
+        since: i64,
+        limit: usize,
+        scope: &ReadScope,
+    ) -> Result<Vec<(String, bool)>, WenlanError> {
+        let (scope_sql, scope_value) = page_scope_clause(scope, "c.workspace", 3);
+        let sql = format!(
+            "SELECT c.id, c.status = 'archived' FROM pages c \
+             WHERE (c.status = 'active' OR (c.status = 'archived' AND EXISTS ( \
+                SELECT 1 FROM page_history h WHERE h.page_id = c.id AND h.version = c.version \
+                AND h.edited_by = 'archive' AND h.actor LIKE 'ai:%'))) \
+             AND COALESCE(c.kind, '') <> 'entity' \
+             AND CAST(strftime('%s', c.last_modified) AS INTEGER) > ?1{scope_sql} \
+             ORDER BY c.last_modified DESC LIMIT ?2"
+        );
+        let mut params = vec![
+            libsql::Value::Integer(since),
+            libsql::Value::Integer(limit as i64),
+        ];
+        params.extend(scope_value);
+        let failed = |error| WenlanError::VectorDb(format!("pages_changed_since: {error}"));
+        let conn = self.conn.lock().await;
+        let mut rows = conn.query(&sql, params).await.map_err(failed)?;
+        let mut ids = Vec::new();
+        while let Some(row) = rows.next().await.map_err(failed)? {
+            ids.push((
+                row.get(0).map_err(failed)?,
+                row.get::<i64>(1).map_err(failed)? != 0,
+            ));
+        }
+        Ok(ids)
     }
 
     pub async fn list_recent_shared_page_changes(

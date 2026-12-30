@@ -316,6 +316,17 @@ async fn sync_pass(
             }
         }
         finish_pending_adoptions(db, knowledge_path).await;
+        // The folder was deleted and a save made a new one with only its own
+        // page: the other pages get their files back.
+        if crate::export::knowledge::pages_may_lack_files(knowledge_path) {
+            match crate::export::knowledge::write_pages_without_a_file(db, knowledge_path).await {
+                Ok(0) => {}
+                Ok(written) => {
+                    log::info!("[page-watcher] wrote {written} page file(s) into the new folder")
+                }
+                Err(error) => log::warn!("[page-watcher] could not write page files: {error}"),
+            }
+        }
         archive_deleted_pages(db, knowledge_path, &mut stats).await;
     }
     // Recovery precedes discovery, so a pending move cannot resurrect its old path.
@@ -2603,6 +2614,60 @@ mod tests {
                 .unwrap()
                 .contains("original body"));
         }
+    }
+
+    /// The pages folder is deleted, then one page is saved: the others get
+    /// their files back by themselves, and a page made from a connected file
+    /// still has none.
+    #[tokio::test]
+    async fn ux_cli_4_a_save_after_the_pages_folder_was_deleted_brings_the_rest_back() {
+        let (db, _ddir) = fresh_db().await;
+        let dir = TempDir::new().unwrap();
+        let folder = dir.path().join("pages");
+        std::fs::create_dir(&folder).unwrap();
+        let writer = tracked_writer(&db, &folder);
+        for id in ["page_a", "page_b"] {
+            insert_projected_page(&db, &writer, id, "Some text.", &[]).await;
+        }
+        let now = chrono::Utc::now().to_rfc3339();
+        db.insert_page_with_kind(
+            "page_c",
+            "A file",
+            None,
+            "Its text.",
+            None,
+            None,
+            &[],
+            &now,
+            "source",
+            "unconfirmed",
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
+        sync_filesystem_edits(&db, &folder).await.unwrap();
+        assert!(
+            !folder.exists(),
+            "a missing folder is the person's to put back"
+        );
+
+        let page = db.get_page("page_a").await.unwrap().unwrap();
+        project_page(&db, &writer, &page);
+        sync_filesystem_edits(&db, &folder).await.unwrap();
+        assert!(folder
+            .join(writer.page_filename("page_b").unwrap())
+            .exists());
+        assert_eq!(writer.page_filename("page_c"), None);
+
+        // One deleted on its own afterwards is not written again.
+        let gone = folder.join(writer.page_filename("page_b").unwrap());
+        std::fs::remove_file(&gone).unwrap();
+        crate::export::knowledge::write_pages_without_a_file(&db, &folder)
+            .await
+            .unwrap();
+        assert!(!gone.exists());
     }
 
     #[tokio::test]

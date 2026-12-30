@@ -369,6 +369,7 @@ async fn a_member_save_guarded_to_a_space_the_page_left_writes_nothing() {
                 follows: false,
                 person_fix: false,
                 summary: None,
+                left_out: Vec::new(),
             },
         },
     )

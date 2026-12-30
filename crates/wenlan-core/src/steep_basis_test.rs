@@ -57,6 +57,7 @@ async fn basis_state(db: &MemoryDB) -> String {
 #[tokio::test]
 async fn a_note_whose_base_changed_is_listed_for_the_ai_tool_not_the_person() {
     let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     lead_changed(&db).await;
 
     let list = list_work(&db, &ReadScope::Global, |_| true, 10, None, false)
@@ -79,6 +80,7 @@ async fn a_note_whose_base_changed_is_listed_for_the_ai_tool_not_the_person() {
 #[tokio::test]
 async fn the_claim_shows_the_base_before_and_now_and_the_rewrite_confirms_it() {
     let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     lead_changed(&db).await;
 
     let claim = claim(&db, "intro", &ReadScope::Global, None).await.unwrap();
@@ -90,12 +92,17 @@ async fn the_claim_shows_the_base_before_and_now_and_the_rewrite_confirms_it() {
     assert_eq!(claim.bases[0].before.as_deref(), Some(LEAD_V1));
 
     // A sentence taken from the base page carries no [n].
-    let done = commit(
+    let done = commit_saying(
         &db,
         claim.token.as_deref().unwrap(),
         STEEP_ACTION_REWRITE,
         Some(CITER_V2),
         &[],
+        &[wenlan_types::steep::SteepLeftOut {
+            sentence: CITER_V1.to_string(),
+            why: "no_longer_true".to_string(),
+            quote: Some("the living playbook".to_string()),
+        }],
         None,
         Some("claude-code"),
     )
@@ -119,6 +126,7 @@ async fn the_claim_shows_the_base_before_and_now_and_the_rewrite_confirms_it() {
 #[tokio::test]
 async fn still_accurate_confirms_the_base_without_rewriting() {
     let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     lead_changed(&db).await;
     let before = db.get_page("intro").await.unwrap().unwrap();
 
@@ -143,6 +151,7 @@ async fn still_accurate_confirms_the_base_without_rewriting() {
 #[tokio::test]
 async fn a_base_that_changes_again_after_the_claim_refuses_the_commit() {
     let (db, _dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     lead_changed(&db).await;
 
     let claim = claim(&db, "intro", &ReadScope::Global, None).await.unwrap();
@@ -171,6 +180,7 @@ async fn a_base_that_changes_again_after_the_claim_refuses_the_commit() {
 async fn a_locked_note_gets_a_revision_card_and_the_page_waits() {
     // Staging a revision card embeds it, so this one needs the embedder.
     let (db, _dir) = crate::db::tests::test_db().await;
+    crate::page_waits::open_all(&db).await;
     lead_changed(&db).await;
     db.set_page_review_required("intro", true).await.unwrap();
 
@@ -217,6 +227,7 @@ async fn sentences_the_person_wrote_follow_the_page_too() {
     // sentence gate otherwise keeps from any AI rewrite. Following a page is
     // the person's own ask, so the rewrite lands.
     let (db, dir) = test_db().await;
+    crate::page_waits::open_all(&db).await;
     let pages = dir.path().join("pages");
     std::fs::create_dir_all(&pages).unwrap();
     note(&db, "lead", "Positioning", LEAD_V1, "authored").await;
@@ -315,6 +326,7 @@ async fn a_shared_page_relying_on_another_space_is_left_to_the_person() {
         }
         temp_env::async_with_vars([("WENLAN_DATA_DIR", Some(root.path()))], async {
             let (db, _dir) = test_db().await;
+            crate::page_waits::open_all(&db).await;
             lead_changed_under(&db, "intro-shared").await;
             if scope == &space {
                 db.set_page_workspace("intro-shared", Some("team"))
@@ -336,6 +348,7 @@ async fn a_page_shared_after_the_claim_refuses_the_commit() {
     let root = tempfile::tempdir().unwrap();
     temp_env::async_with_vars([("WENLAN_DATA_DIR", Some(root.path()))], async {
         let (db, _dir) = test_db().await;
+        crate::page_waits::open_all(&db).await;
         lead_changed_under(&db, "intro-shared-later").await;
         let claim = claim(&db, "intro-shared-later", &ReadScope::Global, None)
             .await

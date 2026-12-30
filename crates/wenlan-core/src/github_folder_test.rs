@@ -1271,3 +1271,24 @@ async fn what_was_pushed_by_hand_and_taken_back_is_not_sent_again() {
     assert_eq!(laptop.stopped().await, FolderSyncProblem::TakenBackOnGithub);
     assert_eq!(world.head(), start);
 }
+
+/// Another program's Git may be at work in the person's own folder, however
+/// old its lock is. Only Wenlan's own names are cleaned up there.
+#[tokio::test]
+async fn a_lock_in_the_persons_folder_stays_and_wenlans_own_goes() {
+    let world = World::new(&[("a.md", "one")]).await;
+    let laptop = world.computer("laptop");
+    laptop.synced().await;
+    let git_dir = laptop.dir().join(".git");
+    let own = git_dir.join("refs/wenlan/sent/left.lock");
+    let theirs = ["index.lock", "refs/heads/main.lock"].map(|name| git_dir.join(name));
+    std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+    for lock in theirs.iter().chain([&own]) {
+        std::fs::write(lock, "").unwrap();
+        modified(lock, SystemTime::now() - Duration::from_secs(3600));
+    }
+    laptop.put("a.md", "two");
+    assert!(Here::look(&laptop.folder).is_err());
+    assert!(!own.exists());
+    assert!(theirs.iter().all(|lock| lock.exists()));
+}

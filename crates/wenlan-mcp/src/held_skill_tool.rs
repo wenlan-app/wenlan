@@ -143,6 +143,18 @@ fn share_receipt_notice(receipt: &wenlan_types::held_skills::HeldSkillsAutoShare
     }
 }
 
+/// Wenlan answered that it does not show this skill here, as when it is too
+/// long now: "read it again" would lead nowhere, so no version is held to.
+fn not_shown(error: &WenlanError) -> bool {
+    matches!(
+        error,
+        WenlanError::Api {
+            status: 400 | 422,
+            ..
+        }
+    )
+}
+
 impl WenlanMcpServer {
     pub async fn read_skill_impl(
         &self,
@@ -230,10 +242,56 @@ impl WenlanMcpServer {
             .post::<_, HeldSkillRead>("/api/rules/personal/skills/read", &request)
             .await
         {
-            Ok(read) => query_success(read),
-            Err(error) => Ok(CallToolResult::error(vec![
-                rmcp::model::ContentBlock::text(refusal_text(error)),
-            ])),
+            Ok(read) => {
+                // Only SKILL.md shows the text a save sends back: reading a
+                // file beside it does not make an older SKILL.md current.
+                if !web && read.file == "SKILL.md" {
+                    self.last_reads
+                        .saw(&request.name, &read.version, &read.text);
+                }
+                query_success(read)
+            }
+            Err(error) => {
+                if !web && request.file.is_none() && not_shown(&error) {
+                    self.last_reads.not_shown(&request.name);
+                }
+                Ok(CallToolResult::error(vec![
+                    rmcp::model::ContentBlock::text(refusal_text(error)),
+                ]))
+            }
+        }
+    }
+
+    /// Where a save goes, with the version the edit was made on. `Err` says
+    /// why Wenlan can't tell which one that is.
+    pub(super) fn save_skill_path(
+        &self,
+        name: &str,
+        base_version: Option<&str>,
+    ) -> Result<String, &'static str> {
+        let read = self.last_reads.base(name, base_version)?;
+        Ok(match read.filter(|read| !read.version.is_empty()) {
+            Some(read) => format!("/api/skills/registry/save?read_version={}", read.version),
+            None => "/api/skills/registry/save".to_owned(),
+        })
+    }
+
+    /// After its own save the AI tool knows the text it sent.
+    pub(super) async fn knows_saved_skill(&self, name: &str) {
+        let request = HeldSkillReadRequest {
+            name: name.to_owned(),
+            file: None,
+        };
+        let read = self
+            .client
+            .post::<_, HeldSkillRead>("/api/rules/personal/skills/read", &request)
+            .await;
+        match read {
+            Ok(read) => self.last_reads.saw(name, &read.version, &read.text),
+            Err(error) if not_shown(&error) => self.last_reads.not_shown(name),
+            // Unread, the save stays on the version known before it, which the
+            // daemon refuses rather than dropping lines.
+            Err(_) => {}
         }
     }
 }

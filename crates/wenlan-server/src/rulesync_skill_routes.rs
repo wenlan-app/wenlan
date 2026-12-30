@@ -25,11 +25,11 @@ use wenlan_types::personal_rules::WebSuggestionStatus;
 use wenlan_types::rulesync::RulesSetupCode as Code;
 use wenlan_types::rulesync::RulesSyncReport;
 use wenlan_types::rulesync_skill::{
-    SaveSkillRequest, SaveSkillResult, SavedSkillScope, SavedSkillTool, SkillDeliveryChange,
-    SkillDeliveryFile, SkillDeliveryPreview, SkillPermissionChange, SkillProposal,
-    SkillProposalChanges, SkillProposalOrigin, SkillProposalsResponse, SkillReviewAction,
-    SkillReviewRequest, SkillUndo, WithdrawSkillsRequest, WithdrawSkillsResponse,
-    PENDING_SKILLS_COMMAND, SKILL_UNCHANGED,
+    SaveSkillQuery, SaveSkillRequest, SaveSkillResult, SavedSkillScope, SavedSkillTool,
+    SkillDeliveryChange, SkillDeliveryFile, SkillDeliveryPreview, SkillPermissionChange,
+    SkillProposal, SkillProposalChanges, SkillProposalOrigin, SkillProposalsResponse,
+    SkillReviewAction, SkillReviewRequest, SkillUndo, WithdrawSkillsRequest,
+    WithdrawSkillsResponse, PENDING_SKILLS_COMMAND, SKILL_CHANGED_SINCE_READ, SKILL_UNCHANGED,
 };
 use wenlan_types::skill_registry::{InstalledSkill, InstalledSkillRow, Scope, Verdict};
 
@@ -64,7 +64,7 @@ mod twin;
 pub(crate) use sent::flow_agent_save_where;
 pub(crate) use sent::{
     flow_agent_save, is_sent_edit, may_send_edit, send_tool_edits, send_tool_edits_left_for,
-    sent_edit_lines, undo_sent_edit,
+    sent_edit_lines, undo_sent_edit, untold_skills,
 };
 pub(crate) use twin::TakenIn;
 
@@ -145,12 +145,20 @@ fn submitter(headers: &HeaderMap) -> Result<Submitter, ServerError> {
 
 async fn save_skill(
     headers: HeaderMap,
+    axum::extract::Query(query): axum::extract::Query<SaveSkillQuery>,
     Json(request): Json<SaveSkillRequest>,
 ) -> Result<Json<SaveSkillResult>, ServerError> {
     require_personal_scope(&headers)?;
     let caller = submitter(&headers)?;
-    work_on_disk(move || save_skill_on(&Setup::system().map_err(validation)?, caller, request))
-        .await
+    work_on_disk(move || {
+        save_skill_on(
+            &Setup::system().map_err(validation)?,
+            caller,
+            request,
+            query.read_version.as_deref(),
+        )
+    })
+    .await
 }
 
 /// The save behind `save_skill`, on any setup.
@@ -158,6 +166,7 @@ pub(crate) fn save_skill_on(
     setup: &Setup,
     caller: Submitter,
     request: SaveSkillRequest,
+    read_version: Option<&str>,
 ) -> Result<SaveSkillResult, ServerError> {
     let files = skills::uploaded_files(&request).map_err(validation)?;
     match caller {
@@ -181,7 +190,14 @@ pub(crate) fn save_skill_on(
             crate::team_routes::skills::follow_person_edit(&request.name);
             Ok(saved(request.name, unchanged))
         }
-        Submitter::Agent(agent) => agent_saves(setup, agent, request.name, request.scope, files),
+        Submitter::Agent(agent) => agent_saves(
+            setup,
+            agent,
+            request.name,
+            request.scope,
+            files,
+            read_version,
+        ),
     }
 }
 
@@ -198,7 +214,7 @@ pub(crate) fn offer_from_library(
         wenlan_types::rulesync_skill::FROM_LIBRARY.to_owned(),
         SavedSkillScope::Shared,
     );
-    agent_saves(setup, by, name.to_owned(), scope, files)
+    agent_saves(setup, by, name.to_owned(), scope, files, None)
 }
 
 fn agent_saves(
@@ -207,9 +223,18 @@ fn agent_saves(
     name: String,
     scope: SavedSkillScope,
     files: SkillFiles,
+    read_version: Option<&str>,
 ) -> Result<SaveSkillResult, ServerError> {
     let lock = setup.lock().map_err(failed_store)?;
     let mut store = SkillStore::open(&setup.data).map_err(failed_store)?;
+    if let Some(read) = read_version.filter(|read| store.state.changed_since(read, &name, &files)) {
+        // Where the tools keep another text than the saved one, `read_skill`
+        // gives theirs: who read that one read today's.
+        let shown = crate::rulesync_routes::shown_version(setup, &name).map_err(failed_store)?;
+        if shown.as_deref() != Some(read) {
+            return Err(conflict(anyhow::anyhow!(SKILL_CHANGED_SINCE_READ)));
+        }
+    }
     let outdated = store.state.tell_outdated(&agent, &name, false);
     // The same skill under another name is the one already
     // there: no second card for it (UX-SKILL-50).
@@ -1627,6 +1652,9 @@ struct SkillState<Content = Vec<u8>> {
     /// AI tool saves Wenlan sent on by itself, kept for Undo (UX-SKILL-50).
     #[serde(default = "Vec::new", skip_serializing_if = "Vec::is_empty")]
     flowed: Vec<sent::FlowedSave<Content>>,
+    /// Changes of both lists that a newer one took the place of.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    replaced: Vec<sent::ReplacedEdit>,
     /// Texts the person undid or left out: a save of one asks instead of
     /// flowing. Each is a short fingerprint, so the list is not capped; a
     /// skill's texts are forgotten when the skill is removed.
@@ -1697,6 +1725,7 @@ impl<Content> Default for SkillState<Content> {
             outdated: Vec::new(),
             outdated_drafts: BTreeMap::new(),
             flowed: Vec::new(),
+            replaced: Vec::new(),
             declined: Vec::new(),
             kept_twins: BTreeSet::new(),
             removed_by_hand_at: BTreeMap::new(),
@@ -2389,6 +2418,25 @@ impl SkillState<Vec<u8>> {
             .count()
     }
 
+    /// Whether the saved skill is neither what the AI tool read (`read`) nor
+    /// what it sends, so its save would take out a change it never saw.
+    fn changed_since(&self, read: &str, name: &str, sent: &SkillFiles) -> bool {
+        use crate::rulesync_routes::files_version;
+        let Some(kept) = self.kept.get(name) else {
+            return false;
+        };
+        let now: Vec<String> = kept
+            .shared
+            .iter()
+            .chain(kept.tools.values())
+            .map(files_version)
+            .collect();
+        !now.is_empty()
+            && !now
+                .iter()
+                .any(|now| now == read || *now == files_version(sent))
+    }
+
     /// A card as the person sees it. A web app's card also shows what it
     /// changes against the saved skill and which tools accepting it reaches.
     fn show(
@@ -2854,6 +2902,7 @@ impl SkillState<Vec<u8>> {
         self.approved_local.clear();
         self.sent.clear();
         self.flowed.clear();
+        self.replaced.clear();
         self.released.clear();
         self.proposals
             .retain(|_, draft| matches!(draft.source, Candidate::Agent { .. }));
@@ -2874,6 +2923,7 @@ impl SkillState<Vec<u8>> {
             return Ok(false);
         };
         self.flowed.retain(|old| old.name != name);
+        self.replaced.retain(|old| old.name != name);
         self.released.extend(removed.written_in);
         let origins: Vec<_> = self
             .approved_local
@@ -3045,6 +3095,7 @@ fn map_skill_state<From, To>(
                     })
                     .collect::<Result<_>>()?,
                 left_out: sent.left_out,
+                picked: sent.picked,
             })
         })
         .collect::<Result<_>>()?;
@@ -3066,6 +3117,7 @@ fn map_skill_state<From, To>(
                 after_modes: flowed.after_modes,
                 texts: flowed.texts,
                 at: flowed.at,
+                joined: flowed.joined,
                 answer: flowed
                     .answer
                     .map(|answer| {
@@ -3099,6 +3151,7 @@ fn map_skill_state<From, To>(
         outdated: state.outdated,
         outdated_drafts,
         flowed,
+        replaced: state.replaced,
         declined: state.declined,
         kept_twins: state.kept_twins,
         removed_by_hand_at: state.removed_by_hand_at,

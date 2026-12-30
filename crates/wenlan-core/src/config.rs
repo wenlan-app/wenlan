@@ -124,6 +124,10 @@ pub struct Config {
     /// OpenAI, which someone with a model of their own may not want.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pages_in_chat_beside_model: Option<bool>,
+    /// The chat that saves a changed decision checks its pages before it
+    /// answers (UX-HAND-17). Off until the update test on unseen pages passes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_fixes_pages_in_chat: Option<bool>,
     /// The app's language (`en`, `zh-Hans`, `zh-Hant`…), as the app last
     /// said. Titles Wenlan writes about conversations follow it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -218,6 +222,10 @@ impl Config {
     /// or none is chosen.
     pub fn page_model_leaves_sentences(&self) -> bool {
         self.background_ai_enabled() && self.synthesis_source.as_deref() != Some("anthropic")
+    }
+
+    pub fn decision_fixes_pages_in_chat(&self) -> bool {
+        self.decision_fixes_pages_in_chat.unwrap_or(false)
     }
 
     pub fn pages_in_chat_beside_model(&self) -> bool {

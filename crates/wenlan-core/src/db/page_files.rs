@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-//! What each original named by a page's material cards looked like when it was
+//! What each original a page names looked like when it was
 //! first seen or last said to be fine (`crate::page_files`). It describes this
 //! computer's disk, so it is never copied to another one: there, or after a
 //! restore, each file is seen for the first time again.
 use super::MemoryDB;
 use crate::error::WenlanError;
-use crate::page_files::Seen;
+use crate::page_files::{CardPage, Seen};
 use std::collections::HashMap;
+use wenlan_types::page_files::PageFile;
 
 pub(super) const PAGE_FILES_DDL: &str = "
     CREATE TABLE IF NOT EXISTS page_files (
@@ -50,6 +51,48 @@ impl MemoryDB {
                 },
             );
         }
+        Ok(out)
+    }
+
+    /// Every other page in use that has a material card, or that may name one of
+    /// `files` or something in it, newest change first.
+    pub async fn other_card_pages(
+        &self,
+        page_id: &str,
+        files: &[PageFile],
+    ) -> Result<Vec<CardPage>, WenlanError> {
+        let names: Vec<String> = files
+            .iter()
+            .filter_map(|file| file.path.split(['/', '\\']).rfind(|step| !step.is_empty()))
+            .map(str::to_lowercase)
+            .collect();
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT id, title, content FROM pages
+                 WHERE status = 'active' AND id <> ?1 AND (content LIKE '%[!material]%'
+                   OR content LIKE '%`/%' OR content LIKE '%`~/%' OR content LIKE '%`_:%')
+                 ORDER BY last_modified DESC, id",
+                libsql::params![page_id],
+            )
+            .await
+            .map_err(sql)?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next().await.map_err(sql)? {
+            out.push(CardPage {
+                id: row.get(0).map_err(sql)?,
+                title: row.get(1).map_err(sql)?,
+                content: row.get(2).map_err(sql)?,
+            });
+        }
+        drop(rows);
+        // Reading that much text must not keep others from the library.
+        drop(conn);
+        out.retain(|page| {
+            // A table writes a `|` in a name as `\|`.
+            let text = page.content.to_lowercase().replace("\\|", "|");
+            text.contains("[!material]") || names.iter().any(|name| text.contains(name))
+        });
         Ok(out)
     }
 

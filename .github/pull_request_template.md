@@ -24,6 +24,17 @@ For an AI tool or skill also: "Agent: what it gets in one call, and what it reco
 <!-- How you know it works, as a person would use it: the journey or screen you ran and what it showed
 (`scripts/product-check.sh --fresh` covers rules, skills, sync and keys). "None" is a fine answer; say why. -->
 
+## Real use
+<!-- Filled in AFTER the merge; leave it empty until then. docs/how-we-check.md, "After the merge". Work is not done
+while `python3 scripts/real_use.py <this PR>` says it isn't. One line for each place the change reaches:
+  - Claude Code: passed, v0.24.8, <what you said or did, and what came back>
+  - Claude desktop app: could not try, <why>
+  - Codex: not yet
+  - Checked by: <who, not the builder>: `UX-AREA-0` kept, goal kept
+Places: Claude Code, Claude desktop app, Codex, ChatGPT desktop app, Wenlan CLI, Wenlan web, Wenlan app.
+Results: passed, failed, not yet, could not try, not needed. Tried together with another PR: "- Same try as: #2201" and its own
+Checked by. Nothing to try: "- Nobody sees this: <why>". -->
+
 ## Overlaps checked
 <!-- PRs merged since you branched that touched the same files:
 git log --oneline $(git merge-base origin/main HEAD)..origin/main -- $(git diff --name-only origin/main...HEAD)
