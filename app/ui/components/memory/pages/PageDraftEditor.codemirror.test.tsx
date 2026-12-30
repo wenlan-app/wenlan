@@ -152,7 +152,7 @@ const pause = async () => {
 };
 const typeTitle = (title: string) => fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: title } });
 
-it("makes a named page with text an ordinary page in a pause, with the caret and undo steps", async () => {
+it("UX-SAVE-5 makes a named page with text an ordinary page in a pause, with the caret and undo steps", async () => {
   const { body, client, onPublished, view } = await renderEditor();
   client.setQueryData(["pages", "active"], []);
   vi.useFakeTimers();
