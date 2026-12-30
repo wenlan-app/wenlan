@@ -303,13 +303,21 @@ impl Setup {
         };
         let history = &manifest.personal_rule_history;
         let later = history.iter().skip_while(|known| *known != id).skip(1);
+        let undone = |plan: &Option<String>| {
+            manifest.auto_changes.iter().any(|change| {
+                change.state == AutoState::Undone
+                    && matches!(&change.target, AutoTarget::AiRules { card, .. }
+                        if plan.as_ref() == Some(card))
+            })
+        };
         for known in later {
             let known = read_version(self, &manifest, known)?;
             let again = known.summary.answered_via == Some(AnsweredVia::AiTool)
-                && made
-                    .layers
-                    .iter()
-                    .all(|layer| text(&known, layer) == text(&version, layer));
+                && !undone(&known.summary.plan_id)
+                && made.layers.iter().any(|layer| {
+                    known.summary.layers.contains(layer)
+                        && text(&known, layer) == text(&version, layer)
+                });
             ensure!(!again, CHANGED_SINCE);
         }
         let mut records = manifest.auto_changes.iter().filter(|change| {

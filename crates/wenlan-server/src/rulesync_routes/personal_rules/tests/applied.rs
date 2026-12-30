@@ -1800,8 +1800,8 @@ fn ux_chat_29_the_card_undoes_a_rule_change_only_while_the_rules_read_as_it_left
             code: wenlan_types::undo::undo_code("rules", &id, 0),
         }
     };
-    let answer = |line: &str| {
-        let plan = ai_edit(&f, format!("{}{line}\n", shared(&f)));
+    let answer_text = |text: String| {
+        let plan = ai_edit(&f, text);
         let made = f
             .setup
             .apply_plan_answered(
@@ -1820,6 +1820,7 @@ fn ux_chat_29_the_card_undoes_a_rule_change_only_while_the_rules_read_as_it_left
             id: made.summary.id,
         }
     };
+    let answer = |line: &str| answer_text(format!("{}{line}\n", shared(&f)));
     for make in [&apply as &dyn Fn(&str) -> AiToolUndoRequest, &answer] {
         let first = make("Say what you changed.");
         let second = make("Name the file.");
@@ -1856,6 +1857,14 @@ fn ux_chat_29_the_card_undoes_a_rule_change_only_while_the_rules_read_as_it_left
         let again = shared(&f);
         assert_eq!(again, before);
     }
+    // A yes that brings a text back, once undone, leaves the first card working.
+    let (first, second) = (answer("Use short words."), answer("Use a list."));
+    let with_first = format!("{before}Use short words.\n");
+    let third = answer_text(with_first);
+    for card in [&third, &second, &first] {
+        undo(card).unwrap();
+    }
+    assert_eq!(shared(&f), before);
     // Also when the person had put the old text back without Undo.
     let first = answer("Write short lines.");
     super::apply(&f, &ai_edit(&f, before.clone())).unwrap();
