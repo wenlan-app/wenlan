@@ -5,7 +5,7 @@
 //! restore, each file is seen for the first time again.
 use super::MemoryDB;
 use crate::error::WenlanError;
-use crate::page_files::Seen;
+use crate::page_files::{CardPage, Seen};
 use std::collections::HashMap;
 
 pub(super) const PAGE_FILES_DDL: &str = "
@@ -49,6 +49,29 @@ impl MemoryDB {
                     stopped: row.get::<i64>(2).map_err(sql)? != 0,
                 },
             );
+        }
+        Ok(out)
+    }
+
+    /// Every other page in use that has a material card, newest change first.
+    pub async fn other_card_pages(&self, page_id: &str) -> Result<Vec<CardPage>, WenlanError> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT id, title, content FROM pages
+                 WHERE status = 'active' AND id <> ?1 AND content LIKE '%[!material]%'
+                 ORDER BY last_modified DESC, id",
+                libsql::params![page_id],
+            )
+            .await
+            .map_err(sql)?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next().await.map_err(sql)? {
+            out.push(CardPage {
+                id: row.get(0).map_err(sql)?,
+                title: row.get(1).map_err(sql)?,
+                content: row.get(2).map_err(sql)?,
+            });
         }
         Ok(out)
     }

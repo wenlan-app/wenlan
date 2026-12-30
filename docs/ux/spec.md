@@ -2439,9 +2439,12 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
 - **UX-MATERIAL-1** `shipped` A `> [!material] Title` block is drawn as a card:
   its preview, its name and one line. Neighbouring cards sit side by side. The
   file's path is never shown on the card, and the page stays plain Markdown.
+  (UX-MATERIAL-7 is for a card with several files.)
 - **UX-MATERIAL-2** `shipped` When an original changed or is gone, its card says
   so with one button, and one line above says how many need a look. Fine cards
   say nothing. A file never seen on this computer is only said to be not here.
+  In a folder, a file with a new date counts as changed, also when its size is
+  the same. A folder of over 5,000 files says how many are not checked.
 - **UX-MATERIAL-3** `shipped` One dialog settles them one after another. Changed:
   before and now, with "Still fine", "Edit the card" and "Stop tracking".
   Missing: Wenlan looks nearby first and asks where it is only when it finds
@@ -2451,6 +2454,20 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   elsewhere hears nothing about files on this computer: in a page it reads, the
   files have names and no folders, and a page it writes back keeps their paths.
   The repository of code a page relies on is named the same way.
+- **UX-MATERIAL-5** `shipped` A card names the other pages with a card for the
+  same file, or for the folder it is in, and each name opens that page there.
+  A person links nothing by hand. A folder is not used by a page that only uses
+  a file with a card of its own.
+- **UX-MATERIAL-6** `shipped` A card line `Dropped: why`, or `Dropped for
+  <picked card on the same page>: why`, fades that card. Any other page that still uses the file
+  says it was dropped and why, with one button to the one picked.
+- **UX-MATERIAL-7** `shipped` A card for several files shows each one's name. A
+  press on the name of a picture, video or sound shows or plays that one in the
+  card; a file that is gone is crossed out.
+- **UX-MATERIAL-8** `shipped` A card is one way to lay a page out, not the only
+  one. An AI tool keeps the page's own layout, and saves why a card was dropped
+  only when the person said why. A person can add a card by hand from the "/"
+  menu.
 
 ## A page's look
 

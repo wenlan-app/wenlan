@@ -6,10 +6,15 @@ from __future__ import annotations
 import http.client
 import importlib.util
 import os
+import sys
 import tempfile
 import unittest
 from copy import deepcopy
 from pathlib import Path
+
+from release_lines import LINES, pr_branch
+
+LINE = "main"
 
 
 SCRIPT = Path(__file__).with_name("verify-release-merge.py")
@@ -92,9 +97,9 @@ class VerifyReleaseMergeTests(unittest.TestCase):
                     "state": "closed",
                     "merged_at": "2026-07-26T04:40:00Z",
                     "merge_commit_sha": CURRENT_SHA,
-                    "base": {"ref": "main"},
+                    "base": {"ref": LINE},
                     "head": {
-                        "ref": "release-please--branches--main",
+                        "ref": pr_branch(LINE),
                         "sha": HEAD_SHA,
                     },
                 }
@@ -105,9 +110,9 @@ class VerifyReleaseMergeTests(unittest.TestCase):
                 "merged_at": "2026-07-26T04:40:00Z",
                 "merge_commit_sha": CURRENT_SHA,
                 "changed_files": len(RELEASE_FILES),
-                "base": {"ref": "main"},
+                "base": {"ref": LINE},
                 "head": {
-                    "ref": "release-please--branches--main",
+                    "ref": pr_branch(LINE),
                     "sha": HEAD_SHA,
                 },
             },
@@ -136,7 +141,7 @@ class VerifyReleaseMergeTests(unittest.TestCase):
             api or FakeApi(self.responses),
             REPOSITORY,
             event_name="push",
-            ref="refs/heads/main",
+            ref=f"refs/heads/{LINE}",
             sha=CURRENT_SHA,
         )
 
@@ -165,7 +170,7 @@ class VerifyReleaseMergeTests(unittest.TestCase):
             modern,
             REPOSITORY,
             event_name="push",
-            ref="refs/heads/main",
+            ref=f"refs/heads/{LINE}",
             sha=CURRENT_SHA,
             pr_api=compatibility,
         )
@@ -202,7 +207,7 @@ class VerifyReleaseMergeTests(unittest.TestCase):
                     modern,
                     REPOSITORY,
                     event_name="push",
-                    ref="refs/heads/main",
+                    ref=f"refs/heads/{LINE}",
                     sha=CURRENT_SHA,
                     pr_api=FakeApi(compatibility_responses),
                 )
@@ -222,13 +227,23 @@ class VerifyReleaseMergeTests(unittest.TestCase):
             api,
             REPOSITORY,
             event_name="push",
-            ref="refs/heads/main",
+            ref=f"refs/heads/{LINE}",
             sha=CURRENT_SHA,
             associated_pulls=self.responses[self.paths["pulls"]],
         )
 
         self.assertTrue(proof.verified, proof.reason)
         self.assertNotIn(self.paths["pulls"], [path for path, _query in api.calls])
+
+    def test_refuses_a_release_pr_that_crosses_the_lines(self) -> None:
+        other = next(line for line in LINES if line != LINE)
+        for where in ("pulls", "pr"):
+            for side, ref in (("base", other), ("head", pr_branch(other))):
+                with self.subTest(where=where, side=side):
+                    self.setUp()
+                    record = self.responses[self.paths[where]]
+                    (record[0] if where == "pulls" else record)[side]["ref"] = ref
+                    self.assertFalse(self.verify().verified)
 
     def test_direct_main_push_falls_back_without_an_associated_pr(self) -> None:
         self.responses[self.paths["pulls"]] = []
@@ -240,7 +255,7 @@ class VerifyReleaseMergeTests(unittest.TestCase):
 
     def test_non_main_or_non_push_event_never_calls_the_api(self) -> None:
         for event_name, ref in [
-            ("workflow_dispatch", "refs/heads/main"),
+            ("workflow_dispatch", f"refs/heads/{LINE}"),
             ("push", "refs/heads/topic"),
             ("pull_request", "refs/pull/376/merge"),
         ]:
@@ -342,7 +357,7 @@ class VerifyReleaseMergeTests(unittest.TestCase):
                     "--event-name",
                     "push",
                     "--ref",
-                    "refs/heads/main",
+                    f"refs/heads/{LINE}",
                     "--sha",
                     CURRENT_SHA,
                     "--github-output",
@@ -379,4 +394,7 @@ class ReleaseManagedPathsConsistencyTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main(verbosity=2)
+    # Every test holds for each line a release can be made from.
+    for LINE in LINES:
+        if not unittest.main(verbosity=2, exit=False).result.wasSuccessful():
+            sys.exit(1)

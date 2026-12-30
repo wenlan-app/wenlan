@@ -1770,7 +1770,8 @@ def candidate_observer_contract_violations(
 
     required_validator_markers = [
         'CI_WORKFLOW_PATH = ".github/workflows/ci.yml"',
-        'RELEASE_BRANCH = "release-please--branches--main"',
+        "line = line_of(event_run.get(\"head_branch\"))",
+        "is_release_pr(base.get(\"ref\"), head.get(\"ref\"))",
         'RELEASE_AUTHOR = "7xuanlu"',
         'RELEASE_REPO_OWNER = "wenlan-app"',
         "class _CredentialStrippingRedirect",
@@ -1985,7 +1986,7 @@ def trusted_candidate_gate_violations(
     for marker in [
         "def validate_trusted_release_candidate(",
         "validate_release_pr_content(api, repository, pr)",
-        'api.get_json(f"/repos/{repository}/git/ref/heads/main")',
+        'api.get_json(f"/repos/{repository}/git/ref/heads/{line}")',
         'event_head_repo.get("fork") is not False',
         'event_user.get("login") != RELEASE_AUTHOR',
         '"repository owner").get("login")\n        != RELEASE_REPO_OWNER',
