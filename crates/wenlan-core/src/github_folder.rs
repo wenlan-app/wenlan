@@ -1215,9 +1215,7 @@ impl Here {
     fn counts(&self, name: &str) -> bool {
         match self.holds {
             Holds::Notes => !is_dotted(name),
-            Holds::Library => name
-                .strip_prefix(library::SYNC_DATA)
-                .is_some_and(|rest| rest.starts_with('/')),
+            Holds::Library => library::is_of_the_library(name),
         }
     }
 

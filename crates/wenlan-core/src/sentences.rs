@@ -227,6 +227,20 @@ const AI_OWN_WRITERS: [&str; 6] = [
 /// and every change in its log is this person's AI's own. The lock is the
 /// caller's to ask about.
 pub(crate) async fn is_the_persons(db: &MemoryDB, page: &Page) -> Result<bool, WenlanError> {
+    is_the_persons_beside(db, page, &[]).await
+}
+
+/// The same about the text alone. Who gave a page a new name or Space is not
+/// on record, and neither is a word on the page.
+pub(crate) async fn text_is_the_persons(db: &MemoryDB, page: &Page) -> Result<bool, WenlanError> {
+    is_the_persons_beside(db, page, &["title_rename", "space_move"]).await
+}
+
+async fn is_the_persons_beside(
+    db: &MemoryDB,
+    page: &Page,
+    no_text: &[&str],
+) -> Result<bool, WenlanError> {
     if page.user_edited || !crate::post_write::page_is_human_owned(page) {
         return Ok(page.user_edited);
     }
@@ -234,12 +248,13 @@ pub(crate) async fn is_the_persons(db: &MemoryDB, page: &Page) -> Result<bool, W
     let only_ai_versions = history.iter().all(|entry| {
         entry.version == 1 && entry.edited_by == "agent_create"
             || AI_OWN_WRITERS.contains(&entry.edited_by.as_str())
+            || no_text.contains(&entry.edited_by.as_str())
     });
     let made_by_a_tool = db
         .page_birth_agent(&page.id)
         .await?
         .is_some_and(|tool| is_an_ai_tool(&tool));
-    if !made_by_a_tool || !only_ai_versions || !only_ai_changes_logged(page) {
+    if !made_by_a_tool || !only_ai_versions || !only_ai_changes_logged(page, no_text) {
         return Ok(true);
     }
     Ok(page_authorship(db, page)
@@ -264,7 +279,7 @@ fn is_an_ai_tool(name: &str) -> bool {
 /// AI writes nobody asked for: not a save, an accepted change, a request in
 /// chat, a synced or restored version, or a member's tool. The log keeps its
 /// newest entries, so a full or unreadable one may have lost such a line.
-fn only_ai_changes_logged(page: &Page) -> bool {
+fn only_ai_changes_logged(page: &Page, no_text: &[&str]) -> bool {
     const LOG_CAP: usize = 20;
     let raw = page.changelog.as_deref().unwrap_or("[]");
     let Ok(log) = serde_json::from_str::<Vec<serde_json::Value>>(raw) else {
@@ -274,7 +289,7 @@ fn only_ai_changes_logged(page: &Page) -> bool {
         && log.iter().all(|entry| {
             let field = |name: &str| entry[name].as_str().unwrap_or_default();
             let by = field("edited_by");
-            AI_OWN_WRITERS.contains(&by)
+            (AI_OWN_WRITERS.contains(&by) || no_text.contains(&by))
                 && (by != "agent_refresh" || is_an_ai_tool(field("agent")))
                 && entry["restored_from"].is_null()
         })

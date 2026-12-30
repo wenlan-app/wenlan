@@ -2050,7 +2050,7 @@ pub(crate) fn entity_establish_min_memories() -> usize {
 /// a user's own space literally named "unfiled" can never collide with the
 /// sentinel on the name-unique constraint. `create_space`/`update_space` reject
 /// this exact string as a user-supplied name, keeping the reservation closed.
-pub(crate) const UNFILED_SPACE_ID: &str = "00000000-0000-4000-8000-000000000001";
+pub const UNFILED_SPACE_ID: &str = "00000000-0000-4000-8000-000000000001";
 
 /// Scope value that means "the whole library" when Web access carries a Space
 /// string (app profile, relay grant, `/connector-info`). It is never a legal

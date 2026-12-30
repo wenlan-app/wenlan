@@ -528,7 +528,8 @@ says otherwise, build to these.
   what it changed there just before; one Wenlan archived by itself, or with no
   name recorded, is not.
   Skills stand on their own (UX-ASK-5). Not yet on it: memories, rules, About you (told in
-  its own line, UX-YOU-2).
+  its own line, UX-YOU-2), and a page's new name, Space or folder, since a page's history
+  does not say who changed those.
   Checked by `ux_ask_6_several_updates_of_a_page_are_one_change_with_one_undo`,
   `ux_ask_6_a_page_an_ai_tool_archived_is_told_with_its_undo` and
   `ux_ask_6 what changed outside the chat is one line, with a list and an Undo of its own`.
@@ -705,6 +706,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   change the version again.
   Tests `ux_hand_4_stale_item_conflict_does_not_overwrite_and_unrelated_mutation_applies`
   and `ux_hand_4_replay_is_idempotent_and_digest_mismatch_conflicts`.
+  A refused write to a team page tells the AI tool to read the page again and
+  make its change in that text, so the other tool's lines stay (proposed by the
+  agents, not yet confirmed by Qi-Xuan). Test
+  `a_refused_team_page_write_sends_the_ai_back_to_read`.
 - **UX-HAND-5** `shipped` Starting a Claude Code or Codex session
   automatically brings in each Brief item's one line and id, capped at about
   2,000 tokens. If Wenlan is down, the hook prints nothing and exits
@@ -1932,8 +1937,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   (all but the two buttons of UX-CHAT-32) the person picks the answer, and it starts on the one that changes nothing ("Not now",
   "Leave it waiting" or "Later"), so Enter alone changes nothing. After a yes
   the AI tool is told it was done and that the person said yes in the box, which only
-  they see, and for a rule how to take it back (`wenlan rules history restore`; the
-  Rules page has no Undo for it). Nothing else is told that way, and no part of a rule
+  they see, and for a rule how to take it back: a change an AI tool proposed and the
+  person said yes to has the same Undo as one that went on by itself, on the
+  Rules page and with `wenlan undo` (not one that also settled a tool's file, or changed
+  a team's copy; then `wenlan rules history restore`). Nothing else is told that way, and no part of a rule
   change's reply still says it waits. A text sent
   without its last line break changes no rule by that. A rule moved elsewhere shows as removed there
   and added here. A yes applies it and shows in history as "answered in the
@@ -1957,6 +1964,7 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `ux_mem_7_a_memory_too_long_for_the_box_is_not_asked_about`,
   `ux_chat_19_a_local_proposal_goes_on_by_itself_and_undo_puts_it_back`,
   `ux_chat_19_an_odd_line_never_breaks_the_saved_rules`,
+  `ux_chat_19_a_change_the_person_said_yes_to_can_be_undone`,
   `ux_chat_19_a_change_that_goes_on_by_itself_keeps_the_one_that_waits`,
   `ux_chat_19_an_undone_or_declined_change_asks_again_after_other_rules_changed`,
   `ux_chat_19_a_change_made_on_older_rules_keeps_the_newer_ones`,
@@ -2185,7 +2193,12 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `app/e2e/updated-card-link.spec.ts` (`ux_chat_29 …`).
 - **UX-CHAT-30** `shipped` In the Claude app's Code tab everything one message
   changed comes on one card, after the last change, however many tools were called;
-  a page whose text changed twice in a row is one line and one Undo. The AI asks for that card once
+  a page whose text changed twice in a row is one line and one Undo, and so is a page
+  that was added and then renamed or moved to another Space. A page Steep wrote
+  counts too, and so does one kept as it is (UX-ART-3), which the card's Undo does not take
+  back. One whose sentences Steep's check corrected stands on the line of UX-ASK-6
+  (with the exception in UX-ASK-9), since two chats can share one check.
+  The AI asks for that card once
   (`show_changes`), and Wenlan fills it from its own record, for that chat alone.
   If the AI is stopped before it asks, those changes come on the chat's next card,
   so none goes untold. Every other app that draws cards keeps a card per call,
@@ -2208,6 +2221,9 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   the card exactly once, after its last change (2026-12-28).
   Tests `ux_chat_30_several_changes_share_one_headline`,
   `ux_chat_30_one_card_tells_all_of_a_message_and_no_other_chat`,
+  `ux_chat_30_a_kept_page_that_could_not_be_read_has_no_undo`,
+  `ux_chat_30_a_page_steep_wrote_or_that_was_kept_is_on_this_chats_card`,
+  `ux_chat_30_two_changes_undo_as_one_only_when_that_takes_back_exactly_both`,
   `ux_chat_30_the_same_change_made_twice_is_undone_twice`,
   `ux_chat_30_a_page_changed_twice_reads_and_undoes_as_one_change`,
   `ux_chat_30_a_new_page_written_on_stays_added_and_a_retry_replaces_its_refusal`,
@@ -2617,6 +2633,11 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   computer the page reaches. A summary someone wrote separately stays as it is.
   Proposed by the agents, not yet confirmed by Qi-Xuan. Test
   `ux_find_13_a_correction_reaches_the_page_list_without_a_restart`.
+- **UX-FIND-14** `shipped` An AI tool that reads a page gets its text, its
+  version, what is out of date and which source backs which sentence, without
+  Wenlan's own bookkeeping, so a short page stays a short read.
+  Proposed by the agents, not yet confirmed by Qi-Xuan. Test
+  `ux_find_14_a_page_read_keeps_the_text_and_leaves_out_the_bookkeeping`.
 
 ## Activity
 
@@ -2756,7 +2777,8 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   原文：樣子只存在這台電腦，不隨共享 Space 分享。不寫 frontmatter，vault 和頁面檔案一個位元組都不變。
 - **UX-LOOK-7** `shipped` Ticking or unticking a checklist item in a look
   changes that line of the page's text, saved as your own edit with Undo. Never
-  over text you are still typing; if it cannot be saved, it says so.
+  over text you are still typing; if it cannot be saved, it says so. Not in a
+  look that shows an original picture (UX-LOOK-11).
   原文：「123 都要」：在樣子裡直接勾清單，寫回頁面文字，算你自己的修改、可以復原（2026-11-12）。
 - **UX-LOOK-8** `shipped` A look shows the page's pictures that are kept in
   the pages folder, in their places. The app hands them in; the look still
@@ -2768,6 +2790,13 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   sent there. Allow lets only those sites in, for that page, and is
   remembered; Not now keeps it offline.
   原文：「123 都要」：1 連網＝每個樣子自己列要連的網站，你允許一次，不會全開（2026-11-12）。放進 0.22：「一起放進 0.22」。
+- **UX-LOOK-11** `shipped` A look can show the original pictures, videos and
+  sounds the page names, laid out however the person asked: each one's name,
+  whether it changed or is gone, and what the page says was picked or dropped.
+  A picture can be shown; a video or sound is named, not played. A look that
+  names sites (UX-LOOK-9) is told nothing about these files. While it shows
+  such a picture, its error message is left out and it cannot tick a checklist
+  item (it says to tick it in the text), so no picture gets out that way.
 - **UX-LOOK-10** `shipped` Home can have an HTML view too: the AI draws it
   from your Spaces and pages (newest first, never their text), and Private
   home opens on it. The night line stays above it. The view is part of the
@@ -6395,6 +6424,13 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   undone, the earlier one is offered again (the last five), and it says that an earlier change
   is still in the other tools, not that all are the same.
   "See changes" stays unless the wordings say every difference.
+  In the AI tool's chat the same question comes up in its own question box when the
+  person asks what waits (UX-CHAT-23): both wordings, every tool the pick goes to (how many,
+  when their names do not fit), "Use the one in …" for each, "Keep each tool's own" and "Leave it waiting", which is picked
+  beforehand. It is asked there only when the words say every difference, the box shows
+  them whole, the answer writes nothing but that skill's `SKILL.md` and it has Undo;
+  else the chat says that it waits and gives the link. An answer to words that changed
+  since is refused.
   The terminal shows both wordings and the command that uses the other one. After "Keep each tool's own" it asks, and so does an edit made while an
   AI tool's own suggestion for that skill waits. A copy with a file the others lack keeps
   its own card. A copy the
@@ -6409,6 +6445,13 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `ux_skill_53_two_different_edits_of_copies_taken_in_ask`,
   `ux_skill_53_the_person_picks_either_wording_and_can_undo`,
   `ux_skill_53_only_a_tool_that_holds_the_skill_can_be_picked`,
+  `ux_skill_53_the_person_picks_a_wording_in_the_chat_and_can_undo`,
+  `ux_skill_53_the_person_keeps_each_tools_own_in_the_chat`,
+  `ux_skill_53_an_answer_in_the_chat_to_older_words_is_refused`,
+  `ux_skill_53_wordings_that_do_not_say_it_all_wait_in_wenlan`,
+  `ux_skill_53_the_box_asks_which_wording_and_relays_the_pick`,
+  `ux_skill_53_a_wording_the_box_would_cut_waits_in_wenlan`,
+  `ux_skill_53_many_tools_are_counted_so_the_question_fits`,
   `ux_skill_53_a_pick_cut_off_halfway_finishes_with_the_picked_text`,
   `ux_skill_53_an_edit_also_replaces_older_copies_never_taken_in`,
   `ux_skill_53_two_different_edits_of_a_shared_skill_are_one_question`,
@@ -6818,8 +6861,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   tool started there or by `wenlan capture`, Wenlan makes a Space named after
   the repository's folder and saves it there. The reply says so in one line
   (the AI tool is asked to pass it on, so the person sees it in the chat),
-  with how many earlier saves came along and the command that takes the Space
-  back. Activity shows the same, with Undo for a week while the Space is there. From then on the terminal and every AI tool started in that folder use
+  with how many earlier saves came along, when any did, and the command that
+  takes the Space back. Activity shows the same, with Undo for a week while the Space is there. From then on the terminal and every AI tool started in that folder use
   that Space without being told, and `wenlan status` shows which Space the
   folder uses.
   A repository counts as yours when it has no `origin`, when one of its latest
@@ -6911,9 +6954,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_cli_6_setup_starts_wenlan_unless_it_was_turned_off`. It works the same
   outside a repository and inside one, where it ties nothing and
   asks for nothing: a project gets its Space at the first save (UX-CLI-5). `--config-only` connects nothing
-  and asks nothing. Codex hooks are summarized by the hooks actually added,
-  or as script updates when already installed; `--details` shows the full
-  JSON. The hook question takes Enter, `y` or `yes` as a yes; a closed input is
+  and asks nothing. Before the hook question, one line names the hooks that will
+  be added, or says their scripts will be updated; `--details` shows the full JSON. The hook question takes Enter, `y` or `yes` as a yes; a closed input is
   a no, and with nobody to ask they are left out and the command that adds them
   is named. The usual setup text uses
   short lines that fit within 80 columns. Test
@@ -7356,6 +7398,14 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   the same name both stay until one of them is changed, and a skill taken out on
   one computer stays on the others and comes back only when it changes there.
   原文：「Yes, but I mean, pages/skills/rules, if they sync the gdrive, how is it different than wenlan's account」（2026-12-27 16:44Z）；「We'll still need to handle the integration of accounts and metadata and logic beyond pages/memories/and all the data」（2026-12-27 16:59Z）
+- **UX-SIGN-16** `shipped` The person's own order of the sidebar (UX-FIND-4)
+  comes along with the library, once people can sign in (UX-SIGN-17): Spaces,
+  folders, what is under More, and the folders inside a folder. The newest move wins, whole, whichever computer
+  synced first; the order inside a folder that only one computer arranged
+  stays too. Only a move counts: renaming or deleting something on one
+  computer never undoes a move made on another. A Space that has not arrived
+  yet takes its place when it does.
+  原文：「I should be able to drag and move around, right? Like my own order, not just A to Z.」（2026-12-27）；「We'll still need to handle the integration of accounts and metadata and logic beyond pages/memories/and all the data」（2026-12-27 16:59Z）
 - **UX-SIGN-15** `shipped` When Wenlan cannot read whether the library syncs, or
   which team this computer is on, Settings says so and keeps trying. It never
   shows that as off or as no team, and offers nothing to start over it.
@@ -7365,8 +7415,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   Sync, with the cloud folder, where Account will be, and the terminal and AI
   tools name no way to sign in. Whoever is signed in on a computer already keeps
   their row and their syncing. A library kept in a cloud folder takes along
-  what it did before, without rules and skills. All of it opens by itself once
-  the service is live.
+  what it did before, without rules, skills or the sidebar's order. All of it
+  opens by itself once the service is live.
   原文：「If things like sign in to cross-device, then that's the bigger release. Later. For now, I think if the sign is ready, then we can publish the next big release. If not, we can have some smaller like fixed improvements on features」（2026-12-29 07:24Z）
 
 ## History

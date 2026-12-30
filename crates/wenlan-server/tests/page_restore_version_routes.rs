@@ -449,6 +449,7 @@ async fn restore_version_puts_back_an_ai_only_change_and_refuses_what_it_should(
         Some(json!({
             "content": ai_change,
             "source_memory_ids": SOURCES,
+            "summary": "Tokio spreads tasks across worker threads.",
             "expected_version": mine.version,
         })),
         Caller::Agent,
@@ -505,6 +506,37 @@ async fn restore_version_puts_back_an_ai_only_change_and_refuses_what_it_should(
     assert_eq!(restored.restored_from, mine.version);
     let after = db.get_page(&id).await.unwrap().unwrap();
     assert_eq!(after.content, version_content(&db, &id, mine.version).await);
+    // The summary of the undone rewrite stays, so the reply says so.
+    assert!(
+        restored
+            .write
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("Tokio spreads tasks across worker threads.")),
+        "{restored:?}"
+    );
+    assert_eq!(after.version, changed.version + 1);
+    // What the warning asks for is saved, and the reply doesn't deny it.
+    let (status, body) = call(
+        &router,
+        Method::PUT,
+        &format!("/api/pages/{id}"),
+        Some(json!({
+            "content": after.content,
+            "source_memory_ids": SOURCES,
+            "summary": "Tokio runs tasks.",
+            "expected_version": after.version,
+        })),
+        Caller::Agent,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["next_step"],
+        wenlan_types::responses::ONLY_SUMMARY_SAVED
+    );
+    let after = db.get_page(&id).await.unwrap().unwrap();
+    assert_eq!(after.summary.as_deref(), Some("Tokio runs tasks."));
     assert_eq!(after.version, changed.version + 1);
     let mut sources = after.source_memory_ids.clone();
     sources.sort();
@@ -1272,6 +1304,102 @@ async fn accepting_a_card_whose_source_was_deleted_clears_it() {
     );
     let (status, body) = call(&page.router, Method::POST, &accept, None, Caller::Person).await;
     assert_ne!(status, StatusCode::CONFLICT, "{body}");
+}
+
+/// The rewrite being undone followed a newer fact. The old words come back, as
+/// asked, and the reply names the fact that replaced them; without one it says
+/// nothing about facts.
+#[tokio::test]
+async fn restoring_a_version_names_the_newer_fact_its_text_misses() {
+    let _guard = data_dir_lock().lock().await;
+    let _vault = ScratchVault::new();
+    let (router, _tmp, db) = common::test_app_no_gate().await;
+    let id = page_with_my_line(&router, &db).await;
+    let mine = db.get_page(&id).await.unwrap().unwrap();
+    let rewrite = mine.content.replace("work-stealing", "single-threaded");
+    let undo = |version, sources| {
+        let (router, db, id, rewrite) = (&router, &db, &id, &rewrite);
+        async move {
+            let now = db.get_page(id).await.unwrap().unwrap();
+            let (status, body) = call(
+                router,
+                Method::PUT,
+                &format!("/api/pages/{id}"),
+                Some(json!({
+                    "content": rewrite,
+                    "source_memory_ids": sources,
+                    "expected_version": now.version,
+                })),
+                Caller::Agent,
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            let changed = db.get_page(id).await.unwrap().unwrap();
+            let (status, body) = restore(
+                router,
+                id,
+                json!({"version": version, "expected_version": changed.version}),
+                Caller::Agent,
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            let restored: RestorePageVersionResponse = serde_json::from_value(body).unwrap();
+            (restored.write.warnings.join("\n"), restored.write.next_step)
+        }
+    };
+    let (quiet, next) = undo(mine.version, SOURCES.to_vec()).await;
+    assert!(!quiet.contains("mem-restore"), "{quiet}");
+    assert!(!next.contains("newer facts"), "{next}");
+    // Replaced twice: the last one is what holds now.
+    for (id, content, old) in [
+        (
+            "mem-restore-newer",
+            "The runtime uses one thread.",
+            SOURCES[0],
+        ),
+        (
+            "mem-restore-newest",
+            "The runtime uses a single-threaded scheduler.",
+            "mem-restore-newer",
+        ),
+    ] {
+        common::insert_memory(
+            &db,
+            id,
+            content,
+            "memory",
+            Some("test"),
+            Some(old),
+            false,
+            chrono::Utc::now().timestamp(),
+        )
+        .await;
+    }
+    // The second time the page no longer stands on the newer fact itself.
+    for _ in 0..2 {
+        let (told, next) = undo(mine.version, vec!["mem-restore-newest", SOURCES[1]]).await;
+        assert!(
+            told.contains("mem-restore-newest (\"The runtime uses a single-threaded scheduler.\")"),
+            "{told}"
+        );
+        assert!(!told.contains("uses one thread"), "{told}");
+        assert!(next.contains("newer facts"), "{next}");
+    }
+    // A forgotten fact is never quoted; the one before it is what is left.
+    let (status, body) = call(
+        &router,
+        Method::DELETE,
+        "/api/memory/delete/mem-restore-newest",
+        None,
+        Caller::Person,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (told, _) = undo(mine.version, SOURCES.to_vec()).await;
+    assert!(!told.contains("single-threaded scheduler"), "{told}");
+    assert!(told.contains("The runtime uses one thread."), "{told}");
+    let after = db.get_page(&id).await.unwrap().unwrap();
+    assert_eq!(after.content, version_content(&db, &id, mine.version).await);
 }
 
 /// The text was on the page before, so a source that does not back it marks

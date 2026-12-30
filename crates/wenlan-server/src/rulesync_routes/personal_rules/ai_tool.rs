@@ -191,15 +191,19 @@ pub(crate) async fn answer(
     };
     // The team's copies stay as they are (UX-RULE-SHARE-1); the reply says
     // so, and the AI tool tells the person how to update them.
-    apply_waiting(&state, id, Some(shown), answer)
-        .await
-        .map(|version| {
-            Json(wenlan_types::personal_rules::AiToolAnswerReply {
-                team_copy_left: !version.team.is_empty(),
-                mcp_key_notices,
-                summary: version.summary,
-            })
-        })
+    let version = apply_waiting(&state, id.clone(), Some(shown), answer).await?;
+    // Not read: no Undo is promised.
+    let has_undo = tokio::task::spawn_blocking(move || {
+        pages_setup().and_then(|setup| super::applied::has_undo(&setup, &id))
+    })
+    .await
+    .is_ok_and(|read| read.unwrap_or(false));
+    Ok(Json(wenlan_types::personal_rules::AiToolAnswerReply {
+        team_copy_left: !version.team.is_empty(),
+        has_undo,
+        mcp_key_notices,
+        summary: version.summary,
+    }))
 }
 
 /// Undo on Wenlan's card in the AI tool. `wenlan-mcp` calls this only with a
@@ -254,7 +258,15 @@ impl Setup {
                 })
             }
             AiToolUndoRequest::RuleVersion { id } => {
-                self.undo_answered_blocking(id, generated, render).map(Some)
+                // The Rules page lists the same change: one Undo settles both.
+                self.answered_change(id)
+                    .and_then(|listed| match listed {
+                        Some(id) => self
+                            .undo_applied_blocking(&id, generated, render)
+                            .map(|_| ()),
+                        None => self.undo_answered_blocking(id, generated, render),
+                    })
+                    .map(Some)
             }
             AiToolUndoRequest::Skill { code } => {
                 crate::rulesync_registry::undo_saved_skill(self, code, render_skills)
@@ -273,6 +285,50 @@ impl Setup {
             }
             Err(error) => Err(server_error(error)),
         }
+    }
+
+    /// The Rules page's record of the change that made the version `id`, or
+    /// `None` when the page keeps none. Refused once that change was undone or
+    /// the person said yes to the same one again: the later yes has its own Undo.
+    fn answered_change(&self, id: &str) -> Result<Option<String>> {
+        let manifest = self.load_if_present()?.unwrap_or_else(empty_manifest);
+        let version = read_version(self, &manifest, id)?;
+        let made = &version.summary;
+        if made.answered_via != Some(AnsweredVia::AiTool) {
+            return Ok(None);
+        }
+        let text = |of: &PersonalRuleVersion, layer| {
+            let rule = of.rules.iter().find(|rule| &rule.layer == layer);
+            rule.map(|rule| rule.text.clone())
+        };
+        let history = &manifest.personal_rule_history;
+        let later = history.iter().skip_while(|known| *known != id).skip(1);
+        let undone = |plan: &Option<String>| {
+            manifest.auto_changes.iter().any(|change| {
+                change.state == AutoState::Undone
+                    && matches!(&change.target, AutoTarget::AiRules { card, .. }
+                        if plan.as_ref() == Some(card))
+            })
+        };
+        for known in later {
+            let known = read_version(self, &manifest, known)?;
+            let again = known.summary.answered_via == Some(AnsweredVia::AiTool)
+                && !undone(&known.summary.plan_id)
+                && made.layers.iter().any(|layer| {
+                    known.summary.layers.contains(layer)
+                        && text(&known, layer) == text(&version, layer)
+                });
+            ensure!(!again, CHANGED_SINCE);
+        }
+        let mut records = manifest.auto_changes.iter().filter(|change| {
+            matches!(&change.target, AutoTarget::AiRules { card, .. }
+                if made.plan_id.as_ref() == Some(card))
+        });
+        let Some(record) = records.next_back() else {
+            return Ok(None);
+        };
+        ensure!(record.state == AutoState::Applied, CHANGED_SINCE);
+        Ok(Some(record.id.clone()))
     }
 
     /// The change an AI tool made that still stands under `code`.

@@ -880,6 +880,18 @@ async fn handle_store_memory_inner(
             ));
         }
     }
+    // Read before this one is stored, or it would count itself. Only a hint,
+    // so an error leaves it out and never fails the save.
+    let replaced_already = match req.supersedes.as_deref() {
+        Some(target) => db
+            .facts_that_replaced(&[target.to_string()], &caller_scope)
+            .await
+            .unwrap_or_else(|error| {
+                tracing::warn!("[store] could not look up what replaced {target}: {error}");
+                Vec::new()
+            }),
+        None => Vec::new(),
+    };
     let mut pending_revision = req.supersedes.is_some() && trust_level != "full";
     // What the person confirmed is theirs: an AI tool's (or a night's) newer
     // version of a confirmed preference, tool problem or lesson waits for
@@ -1327,6 +1339,35 @@ async fn handle_store_memory_inner(
     }
 
     warnings.extend(wenlan_core::privacy::cut_out_notice(&doc_content_for_log));
+
+    // Two AI tools read one fact and each corrected it: both answers stand.
+    // Only this one may be forgotten: the other one's own replaced fact would
+    // come back if that were.
+    for newer in &replaced_already {
+        let words = newer
+            .content
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut short: String = words.chars().take(200).collect();
+        if short.len() < words.len() {
+            short.push('…');
+        }
+        let newer = &newer.source_id;
+        let advice = if pending_revision {
+            "Tell the person, whose answer this one waits for.".to_string()
+        } else {
+            format!(
+                "Both now stand. If they disagree, ask the person which is right, and forget this \
+                 one; if this one was right, save it again with supersedes={newer}. If both are \
+                 true, leave them."
+            )
+        };
+        warnings.push(format!(
+            "{} had already been replaced by {newer} (\"{short}\"). {advice}",
+            final_supersedes_for_warning.as_deref().unwrap_or_default(),
+        ));
+    }
 
     if pending_revision {
         warnings.push(format!(
@@ -1993,6 +2034,17 @@ async fn handle_search_memory_inner(
                 wenlan_core::db::sessions::session_read_space(&scope),
             );
         }
+    }
+
+    // A memory in no Space is stored under a reserved id. Handed out, an AI
+    // tool passes it back as a Space name and its save is refused.
+    let mut supplemental_pages = supplemental_pages;
+    for hit in results
+        .iter_mut()
+        .chain(supplemental_pages.iter_mut().flatten())
+    {
+        hit.space
+            .take_if(|space| space == wenlan_core::db::UNFILED_SPACE_ID);
     }
 
     // Only a successful response counts as having handed these points out.
@@ -5803,6 +5855,56 @@ mod gated_store_tests {
         let (status, text) = send("Backups of orders are kept in Oslo", Some(&new.source_id)).await;
         assert!(status.is_client_error(), "{text}");
         assert!(text.contains("it was not linked"), "{text}");
+    }
+
+    /// Two AI tools read the same fact and each saves its own correction. Both
+    /// stay, and the second one is told what the first one saved.
+    #[tokio::test]
+    async fn the_second_correction_of_one_fact_hears_of_the_first() {
+        let (state, _tmp) = build_state_with_db().await;
+        let app = crate::router::build_router(state.clone());
+        let send = |content: &str, supersedes: Option<&str>| {
+            let request = Request::builder()
+                .method("POST")
+                .uri("/api/memory/store")
+                .header("content-type", "application/json")
+                .header("x-agent-name", "codex")
+                .body(Body::from(
+                    serde_json::json!({
+                        "content": content, "memory_type": "fact", "supersedes": supersedes,
+                    })
+                    .to_string(),
+                ))
+                .unwrap();
+            let app = app.clone();
+            async move {
+                let resp = app.oneshot(request).await.unwrap();
+                let bytes = axum::body::to_bytes(resp.into_body(), 1_048_576)
+                    .await
+                    .unwrap();
+                serde_json::from_slice::<wenlan_types::responses::StoreMemoryResponse>(&bytes)
+                    .unwrap()
+            }
+        };
+        let old = send("The rehearsal room costs 40 euro a week", None).await;
+        let first = send("The room rent went up to 45 euro", Some(&old.source_id)).await;
+        let told = |saved: &wenlan_types::responses::StoreMemoryResponse| {
+            saved.warnings.join("\n").contains("already been replaced")
+        };
+        assert!(!told(&first), "{:?}", first.warnings);
+        let second = send("Femke pays 42 euro for the hall", Some(&old.source_id)).await;
+        assert!(told(&second), "{:?}", second.warnings);
+        let warnings = second.warnings.join("\n");
+        assert!(
+            warnings.contains(&format!(
+                "{} (\"The room rent went up to 45 euro\")",
+                first.source_id
+            )),
+            "{warnings}"
+        );
+        // Correcting the newest one is the ordinary case.
+        let next = send("From May the hall is free", Some(&second.source_id)).await;
+        assert!(!told(&next), "{:?}", next.warnings);
     }
 
     /// Every Space counts as shared here: the sharing settings can't be read.
