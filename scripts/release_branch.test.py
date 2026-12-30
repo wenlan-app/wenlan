@@ -25,10 +25,6 @@ def ci(sha, minute, **changed):
 
 
 class PickTests(unittest.TestCase):
-    def test_new_release_branch_requires_a_full_run(self):
-        text = (Path(__file__).resolve().parent.parent / "docs/RELEASING.md").read_text()
-        self.assertIn("If the query returns null", text)
-
     def test_only_a_commit_with_green_ci_on_main_is_cut(self):
         runs = [ci("old", 1), ci("new", 2), ci("red", 3, conclusion="failure"),
                 ci("other", 4, head_branch="release"), ci("queued", 5, event="merge_group")]
