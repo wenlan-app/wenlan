@@ -627,8 +627,7 @@ one or not, and the page is not marked up to date while it is there in those wor
 also not when Wenlan's background or a chat checks it one sentence at a time.
 Proposed by the agents, not yet confirmed by Qi-Xuan. A line judged only by its
 own words counts as gone only once a source it cites changed. A new source on the page
-is no such change. An imported chat can grow without a trace, so a line citing one is
-judged by its own words each time.
+is no such change.
 When a source is gone, so is every line of the page that no source left says, except
 on a page that also rests on code. A line whose words can't tell (a very short one, one
 in another script than the sources left, or one citing a link that is still there) is

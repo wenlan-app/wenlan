@@ -2097,21 +2097,10 @@ async fn ux_ask_8_a_short_line_counts_as_gone_only_once_its_note_changed() {
         let next = claim(&db, "page_t", &ReadScope::Global, None)
             .await
             .unwrap();
-        // Whether a chat grew is not known, so its short line is named at once
-        // and the page waits for the person instead of passing as current.
-        let plan = if chat {
-            STEEP_PLAN_NEEDS_YOU
-        } else {
-            STEEP_PLAN_REWRITE
-        };
-        assert_eq!(next.plan, plan, "case {at}: {}", next.note);
+        assert_eq!(next.plan, STEEP_PLAN_REWRITE, "case {at}: {}", next.note);
+        assert!(next.sources.iter().any(|s| s.text == decision), "case {at}");
         assert!(
-            chat || next.sources.iter().any(|s| s.text == decision),
-            "case {at}"
-        );
-        assert_eq!(
-            says_what_was_cut(&db, "page_t").await.unwrap(),
-            chat,
+            !says_what_was_cut(&db, "page_t").await.unwrap(),
             "case {at}: {}",
             next.note
         );

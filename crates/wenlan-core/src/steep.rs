@@ -595,9 +595,11 @@ async fn cut_from_sources(
     // A short line was judged with the lines around it when it was written, so
     // its own words alone don't show a loss while its sources stand unchanged.
     let (said, changed) = db.once_said(page).await?;
-    // An imported chat grows without that being recorded.
-    let may_have_changed =
-        |id: &str| changed.contains(id) || crate::chat_import::Vendor::from_source_id(id).is_some();
+    // Not every change of a source is recorded (an imported chat that grows),
+    // so its text is compared with the one the line was written from, too.
+    let may_have_changed = |cite: &wenlan_types::authorship::SentenceCitation| {
+        cite.stale || cite.cited_version.is_none() || changed.contains(&cite.locator)
+    };
     let ids: Vec<String> = sources.iter().map(|(id, _)| id.clone()).collect();
     let kinds = db.resolve_source_kinds(&ids).await?;
     // A line that cites nothing, or code: whether a source said it before it
@@ -684,7 +686,7 @@ async fn cut_from_sources(
             && !only_a_mark(&text)
             && cites.iter().all(|cite| readable(&cite.locator, &text))
             && cites.iter().any(|cite| said.contains(&cite.occurrence))
-            && cites.iter().any(|cite| may_have_changed(&cite.locator))
+            && cites.iter().any(may_have_changed)
             && !supports(&text, &|id| cites.iter().any(|cite| cite.locator == id))
             && !supports(&text, &|_| true)
     });
