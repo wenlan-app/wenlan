@@ -321,6 +321,7 @@ fn ux_cli_5_status_shows_the_space_and_repository_of_this_folder() {
         STATUS_CALL,
         STATUS_CALL,
         STATUS_CALL,
+        STATUS_CALL,
         ("GET /api/spaces", json!([space("acme-api")]).to_string()),
         (
             "GET /api/spaces/acme-api/wiki/repo",
@@ -340,6 +341,7 @@ fn status_in_a_repository_with_no_space_says_how_it_gets_one() {
     let (_dir, repo, home) = repository("acme-api");
     let (host, _requests) = spawn_stub(vec![
         health_call(),
+        STATUS_CALL,
         STATUS_CALL,
         STATUS_CALL,
         STATUS_CALL,
