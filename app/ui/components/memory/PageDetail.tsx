@@ -1844,9 +1844,10 @@ export default function PageDetail({
       queryClient.invalidateQueries({ queryKey: ["page", id] });
       queryClient.invalidateQueries({ queryKey: ["pages"] });
     },
-    onError: (_error, { id }) => {
+    onError: (error, { id }) => {
       if (activePageIdRef.current !== id) return;
-      setActionErrorMessage(t("pageDetail.aiSaveFailed"));
+      const notTheirs = String(error).includes("page_unlock_needs_the_person");
+      setActionErrorMessage(t(notTheirs ? "pageDetail.unlockNeedsPerson" : "pageDetail.aiSaveFailed"));
     },
   });
 

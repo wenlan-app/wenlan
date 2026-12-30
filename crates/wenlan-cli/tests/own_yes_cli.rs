@@ -42,8 +42,9 @@ fn one_backup(home: &Path) {
     std::fs::write(dir.join("backup.json"), record.to_string()).unwrap();
 }
 
-/// Each command that takes the person's yes for rules, skills or a backup
-/// stops before it asks Wenlan for anything, and says why to a person typing.
+/// Each command that takes the person's yes for rules, skills, a backup, a
+/// page's lock, or how far an AI tool is trusted stops before it asks Wenlan
+/// for anything, and says why to a person typing.
 #[test]
 fn ux_skill_13_a_terminal_an_ai_tool_opened_answers_no_rule_or_skill() {
     for args in [
@@ -69,6 +70,12 @@ fn ux_skill_13_a_terminal_an_ai_tool_opened_answers_no_rule_or_skill() {
         &["skills", "review", "p1", "accept"],
         &["wiki", "rules-review", "p1", "accept"],
         &["backup", "restore"],
+        &["pages", "unlock", "page_1"],
+        &["agents", "edit", "codex", "--trust", "full"],
+        &["sources", "ai-memory", "start"],
+        &["sources", "ai-memory", "stop", "--yes"],
+        &["sources", "ai-memory", "undo", "codex", "--yes"],
+        &["sources", "ai-memory", "follow", "codex"],
     ] {
         let home = tempfile::tempdir().unwrap();
         one_backup(home.path());
@@ -150,6 +157,47 @@ fn ux_skill_13_the_persons_terminal_is_asked_about_a_backup() {
     );
     assert!(said.contains("Go back? [y/N]"), "{said}");
     assert!(said.contains("Nothing changed."), "{said}");
+}
+
+/// The person's own terminal unlocks a page, and one limited to a Space keeps
+/// to it. Without a terminal nobody does.
+#[test]
+fn ux_who_2_only_the_persons_terminal_unlocks_a_page() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(
+        wenlan_types::person_key::path_in(home.path()),
+        "ab".repeat(32),
+    )
+    .unwrap();
+    let health =
+        json!({"status":"ok","db_initialized":true,"version":"test","data_root":home.path()});
+    let unlocked = json!({"page_id":"page_1","review_required":false,"ai_edits":"propose"});
+    let unlock = &["pages", "unlock", "page_1"];
+    let stub = || {
+        common::spawn_stub(vec![
+            ("GET /api/health", health.to_string()),
+            (
+                "PUT /api/pages/page_1/review-required",
+                format!("AUTH403 x-wenlan-space Work {unlocked}"),
+            ),
+        ])
+    };
+    let (host, _requests) = stub();
+    let mut command = cli(&host, home.path());
+    command.env("WENLAN_SPACE", "Work");
+    let said = common::in_terminal(&command, unlock, "");
+    assert!(said.contains("Unlocked page page_1"), "{said}");
+
+    let (host, requests) = stub();
+    let mut command = cli(&host, home.path());
+    common::outside_ai_tools(&mut command);
+    let output = command.args(unlock).output().unwrap();
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        said.contains("only when you run it in a terminal"),
+        "{said}"
+    );
+    assert_eq!(requests.try_iter().count(), 0, "{said}");
 }
 
 /// Who is on the team, what it is given, and who is signed in on this

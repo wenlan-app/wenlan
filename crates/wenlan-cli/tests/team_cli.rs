@@ -582,42 +582,22 @@ fn an_offer_from_an_ai_session_goes_with_the_session() {
     }
 }
 
-/// A person-only request from an AI session's terminal names the session
-/// too, so the daemon knows whose terminal it came from.
+/// UX-MEM-9: an AI session cannot turn following on.
 #[test]
-fn a_person_only_request_from_an_ai_session_names_the_session() {
-    let data_root = tempfile::tempdir().unwrap();
-    std::fs::write(
-        wenlan_types::person_key::path_in(data_root.path()),
-        "ab".repeat(32),
-    )
-    .unwrap();
-    let health =
-        json!({"status":"ok","db_initialized":true,"version":"test","data_root":data_root.path()});
-    let summary = json!({"at": 1, "by_tool": [], "counts": {"read": 0, "sensitive": 0,
-        "not_knowledge": 0, "already": 0, "added": 0, "conflicts": 0, "undecided": 0}});
-    let (host, requests) = common::spawn_stub(vec![
-        ("GET /api/health", health.to_string()),
-        (
-            "POST /api/import/ai-memory",
-            format!("AUTH403 x-wenlan-session codex:fixture {summary}"),
-        ),
-    ]);
+fn ux_mem_9_an_ai_session_does_not_turn_following_on() {
+    let (host, requests) = common::spawn_stub(vec![("GET /api/health", "{}".into())]);
     let output = cli()
         .env("WENLAN_HOST", &host)
-        .env("WENLAN_DATA_DIR", data_root.path())
         .env("WENLAN_SESSION", "codex:fixture")
         .args(["sources", "ai-memory", "start"])
         .output()
         .unwrap();
+    let said = String::from_utf8_lossy(&output.stderr);
     assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
+        said.contains("Only you can change what Wenlan reads"),
+        "{said}"
     );
-    assert!(served(&requests)
-        .iter()
-        .any(|(line, _)| line == "POST /api/import/ai-memory"));
+    assert_eq!(requests.try_iter().count(), 0, "{said}");
 }
 
 /// The setup commands send their own requests; those name the session too.
