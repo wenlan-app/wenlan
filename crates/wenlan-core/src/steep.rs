@@ -586,7 +586,8 @@ struct Cut {
 
 /// A check read what this line cites and backed none of it. It keeps the text
 /// it read as the one the line rests on, so nothing looks changed after it.
-/// A check that backed one of the line's citations settled the line.
+/// A check that backed one of the line's citations settled the line, unless it
+/// no longer backs another that it once did.
 fn not_backed(
     cites: &[wenlan_types::authorship::SentenceCitation],
     records: &[wenlan_types::pages::PageCitation],
@@ -595,6 +596,9 @@ fn not_backed(
         let mut own = records.iter().filter(|r| r.occurrence == occurrence);
         own.any(|record| record.checked_by.is_some())
     };
+    if cites.iter().any(|cite| cite.disproven) {
+        return true;
+    }
     cites.iter().all(|cite| cite.status != "verified")
         && cites
             .iter()
