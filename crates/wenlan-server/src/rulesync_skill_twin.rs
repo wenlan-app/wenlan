@@ -531,14 +531,21 @@ fn says_it_all(texts: [(&str, &[String]); 2]) -> bool {
         let own = own.iter().filter(|line| other.contains(line));
         own.map(|line| line.to_string()).collect()
     };
-    // The other lines, with one gap for each run of own ones.
+    // The other lines, with a gap for each own one. A single run of own ones
+    // is one gap, whatever its length.
     let places = |own: &[&str], other: &[&str]| -> Vec<Option<String>> {
         let own = own.iter();
-        let mut places: Vec<_> = own
+        let each: Vec<_> = own
             .map(|line| other.contains(line).then(|| line.to_string()))
             .collect();
-        places.dedup_by(|next, last| next.is_none() && last.is_none());
-        places
+        let mut runs = each.clone();
+        runs.dedup_by(|next, last| next.is_none() && last.is_none());
+        let single = runs.iter().filter(|line| line.is_none()).count() == 1;
+        if single {
+            runs
+        } else {
+            each
+        }
     };
     let one_sided = texts.iter().any(|(_, says)| says.is_empty());
     (one_sided || places(&first, &second) == places(&second, &first))
@@ -761,6 +768,20 @@ mod tests {
             "Allowed\nFour sentences.\nForbidden\nEnd.",
             "Allowed\nForbidden\nTwo drawings.\nEnd."
         ));
+        let lines = |text: &str| text.split(' ').map(str::to_owned).collect::<Vec<_>>();
+        let own = [
+            lines("Read. Write. Delete."),
+            lines("View. Modify. Remove."),
+        ];
+        assert!(!says_it_all([
+            ("Allowed\nRead.\nWrite.\nForbidden\nDelete.", &own[0]),
+            ("Allowed\nView.\nForbidden\nModify.\nRemove.", &own[1]),
+        ]));
+        let own = [lines("Read. Write."), lines("View.")];
+        assert!(says_it_all([
+            ("Allowed\nRead.\nWrite.", &own[0]),
+            ("Allowed\nView.", &own[1]),
+        ]));
         // Nor is a moved line.
         assert!(!all("A.\nB.\nFour sentences.", "B.\nA.\nTwo drawings."));
     }

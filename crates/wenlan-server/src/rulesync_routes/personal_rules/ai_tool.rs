@@ -292,15 +292,25 @@ impl Setup {
     /// the person said yes to the same one again: the later yes has its own Undo.
     fn answered_change(&self, id: &str) -> Result<Option<String>> {
         let manifest = self.load_if_present()?.unwrap_or_else(empty_manifest);
-        let made = read_version(self, &manifest, id)?.summary;
+        let version = read_version(self, &manifest, id)?;
+        let made = &version.summary;
         if made.answered_via != Some(AnsweredVia::AiTool) {
             return Ok(None);
         }
+        let text = |of: &PersonalRuleVersion, layer| {
+            let rule = of.rules.iter().find(|rule| &rule.layer == layer);
+            rule.map(|rule| rule.text.clone())
+        };
         let history = &manifest.personal_rule_history;
         let later = history.iter().skip_while(|known| *known != id).skip(1);
         for known in later {
-            let same = read_version(self, &manifest, known)?.summary.plan_id;
-            ensure!(same.is_none() || same != made.plan_id, CHANGED_SINCE);
+            let known = read_version(self, &manifest, known)?;
+            let again = known.summary.answered_via == Some(AnsweredVia::AiTool)
+                && made
+                    .layers
+                    .iter()
+                    .all(|layer| text(&known, layer) == text(&version, layer));
+            ensure!(!again, CHANGED_SINCE);
         }
         let mut records = manifest.auto_changes.iter().filter(|change| {
             matches!(&change.target, AutoTarget::AiRules { card, .. }

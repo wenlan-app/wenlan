@@ -1856,6 +1856,16 @@ fn ux_chat_29_the_card_undoes_a_rule_change_only_while_the_rules_read_as_it_left
         let again = shared(&f);
         assert_eq!(again, before);
     }
+    // Also when the person had put the old text back without Undo.
+    let first = answer("Write short lines.");
+    super::apply(&f, &ai_edit(&f, before.clone())).unwrap();
+    let again = answer("Write short lines.");
+    assert!(matches!(
+        undo(&first),
+        Err(crate::error::ServerError::Conflict(_))
+    ));
+    undo(&again).unwrap();
+    assert_eq!(shared(&f), before);
 }
 
 /// UX-CHAT-19: a line with a tab in it, or a very long one, that an AI tool
