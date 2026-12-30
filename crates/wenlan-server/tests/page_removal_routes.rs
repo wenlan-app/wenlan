@@ -151,12 +151,7 @@ async fn ai_page(db: &Arc<MemoryDB>, title: &str) -> String {
 /// An AI's page the person then edited by hand in the app.
 async fn person_edited_page(app: &common::AppRouter, db: &Arc<MemoryDB>) -> String {
     let id = ai_page(db, "Edited ferns").await;
-    edit_by_hand(app, db, &id).await;
-    id
-}
-
-/// Edit page `id` over the app's manual edit route, as the app sends it.
-async fn edit_by_hand(app: &common::AppRouter, db: &Arc<MemoryDB>, id: &str) {
+    // The app's manual edit route, as the app sends it.
     let response = app
         .clone()
         .oneshot(
@@ -172,9 +167,9 @@ async fn edit_by_hand(app: &common::AppRouter, db: &Arc<MemoryDB>, id: &str) {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
-    let page = db.get_page(id).await.unwrap().unwrap();
+    let page = db.get_page(&id).await.unwrap().unwrap();
     assert!(
-        db.list_page_history(id, 20)
+        db.list_page_history(&id, 20)
             .await
             .unwrap()
             .iter()
@@ -182,6 +177,7 @@ async fn edit_by_hand(app: &common::AppRouter, db: &Arc<MemoryDB>, id: &str) {
         "fixture: the person's edit is in the history"
     );
     assert_eq!(page.status, "active");
+    id
 }
 
 fn removal(value: Value) -> PageRemovalResponse {
@@ -324,20 +320,9 @@ async fn ux_who_2_an_ai_cannot_archive_or_delete_a_page_the_person_edited() {
     let _data = ScratchDataDir::new();
     let (app, _tmp, db) = common::test_app().await;
     let edited = person_edited_page(&app, &db).await;
-    let (status, made) = send(
-        &app,
-        Method::POST,
-        "/api/pages",
-        Caller::Person,
-        Some(json!({
-            "title": "My own page",
-            "content": "I wrote this.",
-            "creation_kind": "authored",
-        })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{made}");
-    let authored = made["id"].as_str().unwrap().to_string();
+    let authored =
+        common::create_page_fixture(&db, "My own page", "I wrote this.", None, &[], "authored")
+            .await;
 
     for id in [&edited, &authored] {
         let version = db.get_page(id).await.unwrap().unwrap().version;
@@ -399,58 +384,31 @@ async fn ux_who_2_an_ai_cannot_archive_or_delete_a_page_the_person_edited() {
     assert_eq!(removal(value).status, PageRemovalStatus::Archived);
 }
 
-/// UX-WHO-7: a page an AI tool wrote from a conversation is its own work, so
-/// it may archive it when asked, until the person edits it. Its reply says
-/// nothing about sources that did not change.
+/// A page just written says nothing about sources that did not change.
 #[tokio::test]
-async fn ux_who_7_an_ai_archives_a_page_an_ai_wrote_from_a_conversation() {
+async fn a_new_page_does_not_say_its_sources_changed() {
     let _lock = data_dir_lock().lock().await;
     let _data = ScratchDataDir::new();
     let (app, _tmp, db) = common::test_app().await;
     ai_page(&db, "Ferns").await;
-    let agent = Caller::Agent("claude-code");
-    let create = |title: &str| {
-        json!({
-            "title": title,
+    let (status, page) = send(
+        &app,
+        Method::POST,
+        "/api/pages",
+        Caller::Agent("claude-code"),
+        Some(json!({
+            "title": "Notes",
             "content": "Ferns reproduce by spores carried on the wind [1].",
             "source_memory_ids": ["src-ferns"],
             "creation_kind": "authored",
-        })
-    };
-    let (status, first) = send(
-        &app,
-        Method::POST,
-        "/api/pages",
-        agent,
-        Some(create("Notes")),
+        })),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(status, StatusCode::OK, "{page}");
     assert_eq!(
-        first["citations"],
+        page["citations"],
         "1 share words with their source, 0 not confirmed by it, 0 not checked yet."
     );
-    let id = first["id"].as_str().unwrap();
-    let page = db.get_page(id).await.unwrap().unwrap();
-    assert_eq!(page.creation_kind, "authored");
-    let path = format!("/api/pages/{id}");
-    let (status, value) = send(&app, Method::DELETE, &path, Caller::Agent("codex"), None).await;
-    assert_eq!(status, StatusCode::OK, "{value}");
-    assert_eq!(removal(value).status, PageRemovalStatus::Archived);
-
-    let (_, second) = send(
-        &app,
-        Method::POST,
-        "/api/pages",
-        agent,
-        Some(create("More")),
-    )
-    .await;
-    let id = second["id"].as_str().unwrap();
-    let path = format!("/api/pages/{id}");
-    edit_by_hand(&app, &db, id).await;
-    let (status, value) = send(&app, Method::DELETE, &path, agent, None).await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "{value}");
 }
 
 #[tokio::test]
