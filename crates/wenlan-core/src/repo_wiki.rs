@@ -3230,7 +3230,7 @@ const CLAUDE_DAILY_TOOLS: &[&str] = &[
 /// Two things Codex's sandbox does not stop: the person's saved rules that let
 /// a command run outside it, and the apps connected to their ChatGPT account,
 /// such as Gmail. Plugins that come with the account stay on (seen with Codex
-/// 0.180.0): the only switch turns off all plugins, and Wenlan's own is one.
+/// 0.180.0). `--ignore-rules` needs Codex 0.122 (April 2026).
 pub(crate) const CODEX_KEPT_IN: [&str; 3] = ["--ignore-rules", "-c", "features.apps=false"];
 
 /// Program arguments for one daily step (`verb` is `steep` or `wiki`) of
