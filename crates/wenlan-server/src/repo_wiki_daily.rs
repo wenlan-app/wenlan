@@ -163,7 +163,12 @@ async fn run_step(
     ));
     let mut command = tokio::process::Command::new(program);
     command
-        .args(repo_wiki::daily_agent_args(agent, &binding.space, verb))
+        .args(repo_wiki::daily_agent_args(
+            agent,
+            &binding.space,
+            verb,
+            std::path::Path::new(&binding.repo_root),
+        ))
         .current_dir(&binding.repo_root)
         // The daemon is already running; the tool's Wenlan connection is
         // locked to this Space and named for the run.

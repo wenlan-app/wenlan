@@ -3250,43 +3250,55 @@ fn codex_config() -> String {
         .unwrap_or_default()
 }
 
+/// The repository's own Codex settings, which `-c` would win over.
+fn codex_project_config(repo_root: &Path) -> String {
+    std::fs::read_to_string(repo_root.join(".codex/config.toml")).unwrap_or_default()
+}
+
+/// The marketplaces Wenlan's own plugin comes from.
+const OUR_MARKETPLACES: [&str; 3] = ["7xuanlu", "7xuanlu-wenlan", "wenlan-local"];
+
+/// Whether these Codex settings say how `plugin` may use `write_page`.
+fn sets_write_page(config: &toml::Table, plugin: &str) -> bool {
+    config
+        .get("plugins")
+        .and_then(|plugins| plugins.get(plugin)?.get("mcp_servers")?.get("wenlan"))
+        .is_some_and(|server| {
+            server.get("default_tools_approval_mode").is_some()
+                || server
+                    .get("tools")
+                    .and_then(|tools| tools.get("write_page"))
+                    .is_some_and(|tool| tool.get("approval_mode").is_some())
+        })
+}
+
 /// The arguments that let one run save pages with `write_page`. Codex asks
 /// before each call to it, and with nobody there it cancels the call instead.
-/// Only for Wenlan's own plugin, whose marketplace name varies by install, and
-/// only where the person set nothing for this tool themselves.
-fn codex_may_write_pages(config_toml: &str) -> Vec<String> {
-    let Ok(config) = config_toml.parse::<toml::Table>() else {
+/// Only for Wenlan's own plugin, and only where neither the person's settings
+/// nor the repository's say how it may use this tool.
+fn codex_may_write_pages(config_toml: &str, project_toml: &str) -> Vec<String> {
+    let (Ok(config), Ok(project)) = (
+        config_toml.parse::<toml::Table>(),
+        project_toml.parse::<toml::Table>(),
+    ) else {
         return Vec::new();
     };
-    let Some(plugins) = config.get("plugins").and_then(toml::Value::as_table) else {
-        return Vec::new();
-    };
-    plugins
+    OUR_MARKETPLACES
         .iter()
-        .filter(|(name, plugin)| {
-            let ours = name.strip_prefix("wenlan@").is_some_and(|market| {
-                (market.starts_with("7xuanlu") || market.starts_with("wenlan"))
-                        // Codex splits the key of `-c` at every dot.
-                        && market
-                            .chars()
-                            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-            });
-            let on = plugin.get("enabled").and_then(toml::Value::as_bool) == Some(true);
-            let server = plugin.get("mcp_servers").and_then(|all| all.get("wenlan"));
-            let their_choice = server.is_some_and(|server| {
-                server.get("default_tools_approval_mode").is_some()
-                    || server
-                        .get("tools")
-                        .and_then(|tools| tools.get("write_page"))
-                        .is_some_and(|tool| tool.get("approval_mode").is_some())
-            });
-            ours && on && !their_choice
+        .map(|market| format!("wenlan@{market}"))
+        .filter(|plugin| {
+            let on = config
+                .get("plugins")
+                .and_then(|plugins| plugins.get(plugin)?.get("enabled")?.as_bool());
+            on == Some(true)
+                && !sets_write_page(&config, plugin)
+                && !sets_write_page(&project, plugin)
         })
-        .flat_map(|(name, _)| {
+        .flat_map(|plugin| {
             [
                 "-c".to_owned(),
                 format!(
-                    "plugins.{name}.mcp_servers.wenlan.tools.write_page.approval_mode=\"approve\""
+                    "plugins.{plugin}.mcp_servers.wenlan.tools.write_page.approval_mode=\"approve\""
                 ),
             ]
         })
@@ -3298,7 +3310,12 @@ fn codex_may_write_pages(config_toml: &str) -> Vec<String> {
 /// Wenlan: Claude Code gets only the read-only tools above, Codex runs in its
 /// read-only sandbox with [`CODEX_KEPT_IN`], Copilot may only read and call Wenlan, Cursor runs
 /// without `--force` (it proposes file changes but makes none).
-pub fn daily_agent_args(agent: RepoWikiAgent, space: &str, verb: &str) -> Vec<String> {
+pub fn daily_agent_args(
+    agent: RepoWikiAgent,
+    space: &str,
+    verb: &str,
+    repo_root: &Path,
+) -> Vec<String> {
     let prompt = format!("Use the wenlan skill to run Wenlan: /wenlan {verb} space:{space}");
     match agent {
         RepoWikiAgent::Claude => {
@@ -3316,7 +3333,10 @@ pub fn daily_agent_args(agent: RepoWikiAgent, space: &str, verb: &str) -> Vec<St
             args.extend(CODEX_KEPT_IN.map(str::to_owned));
             // Steep saves through a tool Codex doesn't ask about.
             if verb == "wiki" {
-                args.extend(codex_may_write_pages(&codex_config()));
+                args.extend(codex_may_write_pages(
+                    &codex_config(),
+                    &codex_project_config(repo_root),
+                ));
             }
             args.push(format!("$wenlan {verb} space:{space}"));
             args
