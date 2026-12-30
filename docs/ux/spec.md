@@ -1026,8 +1026,12 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   locked page still waits as a card.
   You can delete a page you wrote from its menu in Wenlan or by typing
   `wenlan pages delete` in your own terminal and answering yes; it goes to
-  Archived pages and can be undone. An AI tool, a pipe or `--yes` cannot. Test
-  `ux_who_2_in_the_persons_terminal_their_own_page_can_be_deleted`.
+  Archived pages and can be undone. An AI tool, a pipe or `--yes` cannot, nor can
+  a command that Claude Code, Codex, Cursor's agent or Gemini CLI runs, also
+  when it opens a terminal of its own. Tests
+  `ux_who_2_in_the_persons_terminal_their_own_page_can_be_deleted`,
+  `ux_who_2_a_terminal_that_is_not_the_persons_own_yes_deletes_nothing_of_theirs`
+  and `ux_who_2_a_terminal_an_ai_tool_opened_is_not_the_persons`.
   A page you set to follow another page is the same standing ask: when that
   page changes, the AI tool brings yours in line, your sentences included,
   and restoring an earlier version undoes it; a locked page waits as a card.
@@ -1120,6 +1124,15 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `ux_who_12_the_owners_web_ai_saves_a_settled_decision_and_says_so` and
   `ux_who_12_an_unasked_save_is_a_settled_decision_and_can_be_taken_back`.
   原文：「Yes」（2026-12-24 18:03Z，回答：把三個缺口當作 0.24.3 之後那一版的目標，第三項「claude.ai saves a decision once you settle it, and tells you in one line」）
+- **UX-WHO-16** `shipped` When you say no to a suggested change to one
+  sentence, any of your own AI tools that reads the page through its Wenlan
+  connection is told the sentence, what was suggested and the day. It is asked
+  not to suggest or write the same again unless you ask or something newer
+  speaks for it. A team member's connection is not told. Once the sentence
+  itself changes, the no is no longer told. A no to a draft of the whole page
+  is not told yet. Tests
+  `ux_who_16_a_suggestion_the_person_said_no_to_is_told_until_the_sentence_changes`
+  and `read_page_carries_basis_basis_count_and_linked_changed`.
 - **UX-WHO-13** `shipped` Claude Code and Codex save a decision, a plan or a
   lasting fact you settle or change, even when you mention it in passing while
   asking for something else, and each one when there are several. They put the
@@ -1384,7 +1397,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   confirm <id>` shows the memory and takes their typed yes as the card's yes,
   before and after their rules live in Wenlan. It shows the whole memory, with
   hidden characters made visible, since the yes covers all of it. Run with an
-  AI tool's name or session, without a terminal to type in, or against a
+  AI tool's name or session, by an AI tool itself (Claude Code, Codex, Cursor's
+  agent, Gemini CLI), without a terminal to type in, or against a
   Wenlan on another computer, the same command is an AI tool's confirm and is
   refused for a preference, tool problem or lesson; with no AI tool named,
   the refusal says no terminal was found and points to a terminal window or
@@ -5531,7 +5545,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   ends by naming the tools whose folder holds the skill now ("eli5 is now in
   Claude Code, Codex."; "eli5 is still only in Claude Code. Run `wenlan rules
   status` to see why." when no copy was made), read back from the folders.
-  One too large for Wenlan has no button; its tag says "Only in Codex · too large"
+  One too large for Wenlan, or with a text over 65,536 characters, which no
+  screen shows in full, has no button; its tag says "Only in Codex · too large"
   or "Too large for Wenlan" when it has no tool. One refused at the press says why
   ("last30days is too large for Wenlan, so it stays only in this tool.") and
   is not offered again. Under the list is one grid of tiles sorted by name,
@@ -6981,8 +6996,10 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   that is empty or already holds a Wenlan library, never one beside another way
   the library syncs, and never syncs a notes folder with that repository. Edits
   on two computers come together, and signing out leaves every page here and on
-  GitHub. AI tools can see where the library is kept and how it stands, in
-  `wenlan github`, and cannot change it.
+  GitHub. When the same person signs in again here, the library comes back to
+  the same repository by itself, unless they had stopped it. AI tools can see
+  where the library is kept and how it stands, in `wenlan github`, and cannot
+  change it.
   原文：「simple one's better」（2026-12-27 06:53Z，對象：儲存庫名字）；選擇卡「In your own Google or GitHub」（2026-12-27 16:56Z）
 - **UX-SIGN-10** `planned` The Wenlan account knows how a person signs in, where
   their library is and which computers they use, and never holds a page. On a
@@ -7100,8 +7117,9 @@ written by AI.
 - **UX-YOU-2** `shipped` When the person says a lasting fact about themself, the
   AI tool puts it on the page with their words behind it (an app on the web sends
   only the fact, UX-CLOUD-8), and says so in one line. A new fact takes the old one's place, a plan drops off after its last
-  day, and "undo" takes a change back without losing what came after it.
-  Tests `ux_you_2_a_new_fact_takes_the_old_ones_place_and_undo_puts_it_back` and
+  day, one already over is refused rather than told as added, and "undo" takes a change back without losing what came after it.
+  Tests `ux_you_2_a_plan_already_over_is_refused_and_not_told_as_added`,
+  `ux_you_2_a_new_fact_takes_the_old_ones_place_and_undo_puts_it_back` and
   `ux_you_2_a_fact_said_in_a_chat_is_added_with_the_persons_words`.
 - **UX-YOU-3** `shipped` At night Wenlan adds what the person typed about
   themself in chats that did not save it, and starts an empty page from what

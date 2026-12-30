@@ -753,7 +753,9 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
         use std::io::IsTerminal;
         let session =
             wenlan_types::session_context::resolve_session_from_env(cli.session.as_deref());
-        let has_ai_identity = agent_name.is_some() || session.session.is_some();
+        let has_ai_identity = agent_name.is_some()
+            || session.session.is_some()
+            || commands::page_tools::in_an_ai_tools_shell();
         // A daemon on another computer has no person key to check, so the
         // command stays an AI tool's confirm there.
         let local = client::WenlanClient::for_local_rules_with_identity(None, None).ok();
@@ -838,16 +840,22 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
         }
         let session =
             wenlan_types::session_context::resolve_session_from_env(cli.session.as_deref()).session;
-        let ai = agent_name.is_some() || session.is_some();
+        let ai = agent_name.is_some()
+            || session.is_some()
+            || commands::page_tools::in_an_ai_tools_shell();
         if !commands::page_tools::confirm_is_the_persons(
             ai,
             std::io::stdin().is_terminal(),
             std::io::stdout().is_terminal(),
         ) {
             anyhow::bail!(if ai {
-                commands::fix::NOT_THE_PERSON
+                format!(
+                    "{}{}",
+                    commands::fix::NOT_THE_PERSON,
+                    commands::page_tools::opened_by_an_ai_tool()
+                )
             } else {
-                commands::fix::NOT_A_TERMINAL
+                commands::fix::NOT_A_TERMINAL.to_string()
             });
         }
         let client = client::WenlanClient::for_local_rules_with_identity(None, None)?;
@@ -948,8 +956,16 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
                 action: Some(action),
                 ..
             } => {
+                let confirms = matches!(action, commands::page_tools::MemoryAction::Confirm { .. });
                 commands::page_tools::run_memories(action, &caller, format, quiet).map_err(
                     |error| {
+                        let opened = commands::page_tools::opened_by_an_ai_tool();
+                        if confirms
+                            && !opened.is_empty()
+                            && error.to_string().contains("confirm_needs_person")
+                        {
+                            return anyhow::anyhow!("{error:#}{opened}");
+                        }
                         if confirm_found_no_terminal {
                             commands::page_tools::no_terminal_note(error)
                         } else {

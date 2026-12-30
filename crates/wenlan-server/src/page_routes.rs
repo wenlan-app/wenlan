@@ -504,6 +504,7 @@ pub async fn handle_get_page(
                 sentences_waiting: wenlan_core::sentences::sentences_waiting_if_read(&db, &id)
                     .await,
                 update_waiting: wenlan_core::sentences::update_waiting_if_read(&db, &id).await,
+                turned_down: wenlan_core::sentences::turned_down_if_read(&db, &id).await,
                 body,
                 // The full list is the top-level `basis`; the entry's own
                 // non-ok list is for inventories.
