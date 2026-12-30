@@ -1499,12 +1499,10 @@ async fn change_in_place(
     .await
     .map_err(|e| e.to_string())?;
     if result.wrote {
-        let now = db
-            .get_page(page_id)
-            .await
-            .map_err(|e| e.to_string())?
-            .map_or(expected_version + 1, |page| page.version);
-        return Ok(InPlace::Wrote(now));
+        // Not read again: another writer's change right after is not this one's.
+        return Ok(InPlace::Wrote(
+            result.version.unwrap_or(expected_version + 1),
+        ));
     }
     if let Some(card) = result.revision_card_id {
         return Ok(InPlace::Staged {
