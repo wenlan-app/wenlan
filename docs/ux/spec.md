@@ -7415,7 +7415,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
 - **UX-SIGN-11** `shipped` The bottom of the sidebar is one row. Signed out it
   says Sign in, with a gear for Settings at its right. Signed in it is the
   person's picture and name, and a click anywhere on it opens Settings, where
-  Account comes first. There is no menu: in the desktop app, an app update,
+  Account comes first and About you right after it (UX-YOU-4). There is no menu: in the desktop app, an app update,
   what your AI can do and About are at the foot of Settings.
   原文：「Can we combine the avatar and the setting? Like,」（2026-12-27 17:31Z）；「And that's use your like your feedback then.」（2026-12-27 17:35Z，對象：帳號草圖 8）
 - **UX-SIGN-12** `shipped` The person's rules come along with the library: the
@@ -7580,14 +7580,19 @@ written by AI.
   `ux_you_3_a_private_or_unlabeled_fact_stays_off_the_page`,
   `ux_you_3_a_line_taken_off_is_shown_as_never_again_and_refused` and
   `ux_you_3_what_was_true_before_can_be_true_again`.
-- **UX-YOU-4** `shipped` "About you" is the first row under Pages. It looks and
+- **UX-YOU-4** `shipped` "About you" is the first row under Pages, and also in
+  Settings right under Account, so a click on the person's picture leads to it
+  (UX-SIGN-11). Both are the same page. Neither a team's library nor the example
+  has it. It looks and
   types like a page and saves as the person types. What an AI tool or Wenlan
   changed last stands under it with Undo. A line an AI tool adds while the
   person types stays; a line both changed reads as the person typed it. What
   could not be saved is kept and tried again, and the page says why. Closing or
   hiding the tab saves the last words at once.
   `wenlan about-you` shows and changes the same page in the terminal.
-  Test `ux_you_4_typing_while_a_tool_writes_loses_nothing`.
+  Tests `ux_you_4_typing_while_a_tool_writes_loses_nothing` and
+  `ux_you_4_about_you_is_in_settings_right_under_account`.
+  原文：「I feel like about you page is a bit different? maybe in the avatar one of the places just like how Claude & ChatGPT? still keep the about you page in the left sidebar though」（2026-12-30 19:44Z）
 - **UX-YOU-5** `shipped` The page is never shared. It is not in the library, so
   a team Space, a shared page, search, export and library sync do not hold it.
   A teammate, a teammate's AI tool, a web connection limited to one Space and

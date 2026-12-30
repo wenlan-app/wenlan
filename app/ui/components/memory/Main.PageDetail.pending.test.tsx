@@ -290,7 +290,7 @@ vi.mock("./pages/PageDraftEditor", async () => {
   }) };
 });
 vi.mock("./spaces", () => ({ SpacesOverview: () => <div /> }));
-vi.mock("./settings/SettingsSidebar", () => ({ default: () => <aside /> }));
+vi.mock("./settings/SettingsSidebar", () => ({ default: (props: { ownLibrary?: boolean }) => <aside data-testid="settings-list">{props.ownLibrary && "About you"}</aside> }));
 vi.mock("./SpaceDetail", async () => {
   const { useEffect } = await import("react");
   return { default: (props: { onRegisterFlush?: (flush: (() => Promise<boolean>) | null) => void; onBack?: () => void }) => {
@@ -1074,6 +1074,29 @@ describe("Main published PageDetail navigation guards", () => {
     expect(await screen.findByRole("heading", { name: "Second page" })).toBeInTheDocument();
     expect(primaryTabs()).toHaveLength(2);
     expect(screen.queryByTestId("activity-feed")).toBeNull();
+  }));
+
+  it("UX-YOU-4 a refreshed team window never shows About you, though another window chose Private since", () => sideTest(async () => {
+    const first = renderMain({ initialPageId: "page-one" });
+    await pickSide(first.user, "Acme");
+    await screen.findByRole("button", { name: /^Showing Acme/ });
+    first.unmount();
+    localStorage.setItem("wenlan-scope", "private");
+    let answer!: (shares: ReturnType<typeof teamShares>) => void;
+    vi.mocked(listShares).mockReturnValue(new Promise((resolve) => { answer = resolve; }) as never);
+    renderMain({ initialView: { kind: "settings", section: "about-you" } as never });
+    const list = await screen.findByTestId("settings-list");
+    expect(list).toBeEmptyDOMElement();
+    await act(async () => { answer(teamShares("Team A")); });
+    await waitFor(() => expect(localStorage.getItem("wenlan-scope")).toBe("team:t1"));
+    expect(screen.getByTestId("settings-list")).toBeEmptyDOMElement();
+  }));
+
+  it("UX-YOU-4 a refreshed Private window keeps About you while the teams load", () => sideTest(async () => {
+    localStorage.setItem("wenlan-scope", "private");
+    vi.mocked(listShares).mockReturnValue(new Promise(() => {}) as never);
+    renderMain({ initialView: { kind: "settings", section: "about-you" } as never });
+    expect(await screen.findByTestId("settings-list")).toHaveTextContent("About you");
   }));
 
   it("a page deleted since a refresh leaves no tab on the side set aside", () => sideTest(async () => {
