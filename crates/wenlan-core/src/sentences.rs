@@ -679,7 +679,7 @@ enum ProposalGrant {
 /// that only the person may change, this is the one way past `reason_required`
 /// for a sentence whose own sources did not change: the grant is the
 /// contradicting memory, which must exist, stand now and be in the page's own
-/// Space, and the proposal says which one it came from so the person can judge
+/// Space (or both in none), and the proposal says which one it came from so the person can judge
 /// it. The page is not touched; the person decides.
 ///
 /// `None` when nothing was filed because a proposal already waits on this
@@ -711,7 +711,7 @@ pub async fn propose_contradicted_sentence(
     let page = load_page(db, page_id).await?;
     let cited = page.source_memory_ids.iter().any(|id| id == memory_id);
     let space = memory.space.as_deref();
-    let allowed = same_space(db, space, page.space.as_deref()).await
+    let allowed = crate::contradiction_fix::same_place(db, space, page.space.as_deref()).await
         || (cited && crate::contradiction_fix::may_quote_here(db, &page, space).await?);
     if !allowed {
         return Err(WenlanError::Validation(format!(

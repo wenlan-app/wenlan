@@ -12360,10 +12360,11 @@ impl WenlanMcpServer {
             }
         }
         let tool = request.name.clone();
+        let thread = crate::lock_state::codex_thread(&context.meta);
         let tcc = ToolCallContext::new(self, request, context);
-        let mut result =
-            crate::lock_state::with_session_pin(self.space_pin.clone(), self.tool_router.call(tcc))
-                .await?;
+        let call = self.tool_router.call(tcc);
+        let call = crate::lock_state::with_codex_thread(thread, call);
+        let mut result = crate::lock_state::with_session_pin(self.space_pin.clone(), call).await?;
         if self.transport == TransportMode::Stdio {
             self.card_links.add_keys(&mut result);
         }

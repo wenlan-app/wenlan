@@ -1893,7 +1893,7 @@ fn own_place(facts: &SpaceFacts, space: Option<String>) -> Option<ReadScope> {
 }
 
 /// Whether both are in one Space, or both in none.
-async fn same_place(db: &MemoryDB, a: Option<&str>, b: Option<&str>) -> bool {
+pub(crate) async fn same_place(db: &MemoryDB, a: Option<&str>, b: Option<&str>) -> bool {
     let filed = |space: Option<&str>| {
         crate::space_context::normalize_unfiled_space(space.map(str::to_string))
     };
@@ -2279,6 +2279,8 @@ async fn check_page(
                         "[contradiction-fix] a proposal for {} not filed: {error}",
                         page.id
                     );
+                    // Told, or nobody would hear that the page is still wrong.
+                    report.held += count;
                     report.left += count;
                     continue 'groups;
                 }

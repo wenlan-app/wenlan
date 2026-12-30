@@ -538,6 +538,11 @@ says otherwise, build to these.
   "Settled" means the person said it, or the source the sentence was written from says
   it. A source settles facts only, never a rule, a skill, a permission or the person's
   decision. A sentence an AI wrote on a page never becomes a rule (UX-SKILL-51).
+  Proposed by the agents, not yet confirmed by Qi-Xuan. Wenlan learns from Codex itself
+  which conversation a decision was typed in. When the line is not found, their own
+  sentence stays and a suggestion waits on the page, also on a page in no Space. Tests
+  `ux_ask_7_codex_names_its_conversation_in_each_call` and
+  `ux_ask_7_their_sentence_stays_when_they_did_not_type_the_decision`.
 - **UX-ASK-8** `planned` An update changes only the sentences the news is about; every
   other sentence stays letter for letter, and Wenlan never deletes a sentence by itself
   (UX-HAND-7). A page update by Wenlan's own background work goes on under UX-ASK-6 only
