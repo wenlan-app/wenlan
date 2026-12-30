@@ -3612,7 +3612,7 @@ async fn the_owner_manages_people_and_admins_on_the_server_itself() {
 async fn a_deleted_or_renamed_space_never_reaches_another_spaces_people() {
     let scratch = tempfile::tempdir().unwrap();
     if !crate::person_key::person_key_test::in_isolated_child(
-        "team_routes::team_routes_test::a_deleted_or_renamed_space_never_reaches_another_spaces_people",
+        "team_routes::tests::a_deleted_or_renamed_space_never_reaches_another_spaces_people",
         &[],
         scratch.path(),
     ) {
@@ -3899,6 +3899,13 @@ async fn a_stopped_team_starts_again_where_it_was() {
             && reason.contains("--url")
             && reason.contains("--port")
     );
+    // This test runs in a process of its own.
+    std::env::set_var(TEAM_URL_ENV, "not an address");
+    let Json(wenlan_types::team::TeamQuestion::Refused(reason)) = ask().await.unwrap() else {
+        panic!("the setting is no address");
+    };
+    assert!(reason.contains("Correct the WENLAN_TEAM_URL setting"));
+    std::env::set_var(TEAM_URL_ENV, "");
     let _ = start(Some(here), Some(18055)).await.unwrap();
     let Json(wenlan_types::team::TeamQuestion::Ask { lines, .. }) = ask().await.unwrap() else {
         panic!("the saved address should allow the question");

@@ -50,9 +50,17 @@ pub(super) async fn question(
     let address = if matches!(change, TeamChange::Invite { .. }) {
         match invite_address().await {
             Ok(address) => Some(address),
-            Err(ServerError::Conflict(_)) => return Ok(Json(TeamQuestion::Refused(
-                "No usable invite address is set. Restart the team in your own terminal with wenlan team start \"<current team name>\" --as \"<your name>\" --url \"<address members use>\" --port <current port>".into(),
-            ))),
+            Err(ServerError::Conflict(_)) => {
+                // Set by hand, it wins over the team's own address.
+                let fix = if env_value(TEAM_URL_ENV).is_some() {
+                    "Correct the WENLAN_TEAM_URL setting and restart Wenlan."
+                } else {
+                    "Restart the team in your own terminal with wenlan team start \"<current team name>\" --url \"<address members use>\" --port <current port>"
+                };
+                return Ok(Json(TeamQuestion::Refused(format!(
+                    "No usable invite address is set. {fix}"
+                ))));
+            }
             Err(error) => return Err(error),
         }
     } else {

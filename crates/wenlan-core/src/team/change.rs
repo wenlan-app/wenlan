@@ -134,10 +134,13 @@ impl TeamChangePlan {
         let mut grants = BTreeMap::new();
         for entry in spaces {
             let name = entry.space.trim();
-            if entry.id.is_some()
-                || !available.contains_key(name)
-                || grants.insert(name, entry.access).is_some()
-            {
+            if !available.contains_key(name) {
+                return Err(refuse(&format!(
+                    "No Space shared with the team is called “{}”.",
+                    visible(name)?
+                )));
+            }
+            if entry.id.is_some() || grants.insert(name, entry.access).is_some() {
                 return Err(refuse("Use each Space's exact name once."));
             }
         }
