@@ -488,7 +488,19 @@ says otherwise, build to these.
   one question at a time, with a pick. Without an answer the text and its mark stay.
 - **UX-ASK-5** `planned` A plain change to a rule or skill, whoever made it, and the
   person's own words replaced by something they said later, go on by themselves and are
-  shown with the old and new words and Undo.
+  shown with the old and new words and Undo. Built for a skill's text: the list of what
+  Wenlan sent on gives the first changed sentences, how many more there are, and each
+  tool left out with the reason (it does not have the skill, or the person keeps another
+  version there). The terminal prints the words and names a tool that keeps its own. Tests
+  `ux_ask_5_a_sent_skill_edit_shows_the_old_and_new_words` and
+  `ux_skill_53_the_newest_copy_is_used_everywhere_with_undo`.
+  On the Skills page such an edit of the person's own skill is, on the day it happened,
+  one line over the tiles: "eli5 is now the same in all your tools. · See what changed ·
+  Undo". The old and the new sentences open in place, all of them up to 30, with the
+  names of other files that changed; a header that is only wrapped another way is no change. It is not a box, which is only for a question. It
+  says "all your tools" only when that is so, and names a tool that keeps its own version.
+  After Undo the line says what came back, or why it could not. Later the skill's tile says it,
+  with Undo while it is kept. Tests in `SkillUpdatedLine.test.tsx`.
 - **UX-ASK-6** `planned` Everything else that is settled just updates, told in one line
   with a count and Undo.
 - **UX-ASK-7** `planned` "The person said it" means Wenlan finds the line in a message
@@ -5978,7 +5990,45 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   same way in the Claude Code and Codex skills folders"), and its answer
   covers each of those copies. A plain edit of that kind (text only, nothing
   that runs) asks nothing: it goes to the other tools that hold the skill by
-  itself, with Undo. When every tool that holds the skill already has the
+  itself, with Undo. A skill Wenlan
+  holds no shared text for (it was taken in from tools whose copies did not read the
+  same, another tool has an older copy it never took in, or the newest was used in each
+  tool that had it) follows the same rule: when it
+  was changed in one tool, that text goes to every other tool that holds the skill
+  without a question, also where the older copies differ from each other, and it is told
+  once with Undo, which gives each tool its own old copy back exactly, a header wrapped its own way included. It asks only when
+  two tools changed it differently: one card with both wordings, each with the words only it
+  has and "Use this one", which puts that text in every tool that holds the skill, plus "Keep
+  each tool's own". The newer one comes first and says so. Either answer is told with See what
+  changed and Undo like an edit Wenlan sent by itself, unless the skill is
+  one every tool is given or a tool got or lost a file: then the answer names Restore.
+  Only a copy nobody touched is left out: a changed one, and one Wenlan never saw, are shown.
+  See what changed names the old words of every copy that was replaced, not of one of them. A
+  later edit made in the same tool does not take the earlier Undo away: once the later one is
+  undone, the earlier one is offered again (the last five), and it says that an earlier change
+  is still in the other tools, not that all are the same.
+  "See changes" stays unless the wordings say every difference.
+  The terminal shows both wordings and the command that uses the other one. After "Keep each tool's own" it asks, and so does an edit made while an
+  AI tool's own suggestion for that skill waits. A copy with a file the others lack keeps
+  its own card. A copy the
+  person left as it is stays out, and a skill that follows an author or can run
+  something keeps its own cards. Questions already waiting for the separate copies close
+  by themselves when the newer text arrives. It is never a card for each tool, and never
+  a yes that another tool's copy refuses (Qi-Xuan's eli5, 2026-12-29: seven cards, none
+  of which could be answered; the rule is Qi-Xuan's "Sure", 2026-12-29 05:10Z). When the person has made every copy the same, nothing is asked. Tests
+  `ux_skill_53_copies_taken_in_that_differ_are_one_card_and_one_yes_settles_them`,
+  `ux_skill_53_copies_taken_in_can_each_stay_as_they_are`,
+  `ux_skill_53_one_tools_edit_goes_to_every_copy_taken_in_and_undo_is_exact`,
+  `ux_skill_53_two_different_edits_of_copies_taken_in_ask`,
+  `ux_skill_53_the_person_picks_either_wording_and_can_undo`,
+  `ux_skill_53_only_a_tool_that_holds_the_skill_can_be_picked`,
+  `ux_skill_53_a_pick_cut_off_halfway_finishes_with_the_picked_text`,
+  `ux_skill_53_an_edit_also_replaces_older_copies_never_taken_in`,
+  `ux_skill_53_two_different_edits_of_a_shared_skill_are_one_question`,
+  `ux_skill_53_undo_keeps_a_header_wrapped_its_own_way`,
+  `ux_skill_53_an_edit_is_not_sent_past_a_waiting_suggestion`,
+  `ux_skill_53_a_copy_left_out_before_is_not_replaced` and
+  `ux_skill_53_copies_taken_in_that_now_read_the_same_ask_nothing`. When every tool that holds the skill already has the
   edit, so only Wenlan's own copy is behind, Wenlan takes it with nothing to
   send or list. The card for copies in several tools
   counts every tool that holds the skill, copies that read the same included

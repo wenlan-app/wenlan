@@ -3607,17 +3607,80 @@ fn sent_for_a_person(review: &RulesReviewList) -> String {
                 one_line(&line.id)
             )
             .unwrap();
+            out.push_str(&sent_words(line));
             continue;
         }
+        let (made, reached) = if line.earlier {
+            ("an earlier change from", "still in")
+        } else {
+            ("changed in", "now also in")
+        };
         writeln!(
             out,
-            "  {}, changed in {}, now also in {}.  Undo: {TO_REVIEW_COMMAND} {}",
+            "  {}, {made} {}, {reached} {}.  Undo: {TO_REVIEW_COMMAND} {}",
             one_line(&line.name),
             one_line(&line.tool),
             tool_names(&line.tools),
             one_line(&line.id)
         )
         .unwrap();
+        out.push_str(&sent_words(line));
+    }
+    out
+}
+
+/// The old and the new words of a sent skill edit (UX-ASK-5), and the tools
+/// that keep their own version of it.
+fn sent_words(line: &wenlan_types::rulesync::ToolChangeSentLine) -> String {
+    use wenlan_types::rulesync::LeftOutReason;
+    let mut out = String::new();
+    if let Some(changes) = &line.changes {
+        // Every old wording is named here: the terminal has no See what changed.
+        let whole = !line.all_changes.is_empty();
+        let shown = if whole {
+            &line.all_changes
+        } else {
+            &changes.shown
+        };
+        for change in shown {
+            for (sign, words) in [("-", &change.old), ("+", &change.new)] {
+                if let Some(words) = words {
+                    writeln!(out, "    {sign} {}", one_line(words)).unwrap();
+                }
+            }
+        }
+        if let Some(counts) = changes.counts.as_ref().filter(|_| !whole) {
+            writeln!(out, "    {}", one_line(counts)).unwrap();
+        } else {
+            match changes.count.saturating_sub(shown.len()) {
+                0 => {}
+                1 => out.push_str("    and 1 more change\n"),
+                more => writeln!(out, "    and {more} more changes").unwrap(),
+            }
+        }
+    }
+    if !line.other_files.is_empty() {
+        writeln!(
+            out,
+            "    Also changed: {}",
+            one_line(&line.other_files.join(", "))
+        )
+        .unwrap();
+    }
+    let own: Vec<String> = line
+        .left_out
+        .iter()
+        .flatten()
+        .filter(|left| left.why == LeftOutReason::OwnVersion)
+        .map(|left| left.tool.clone())
+        .collect();
+    if !own.is_empty() {
+        let keeps = if own.len() == 1 {
+            "keeps its own version"
+        } else {
+            "keep their own versions"
+        };
+        writeln!(out, "    {} {keeps}.", tool_names(&own)).unwrap();
     }
     out
 }
@@ -5483,6 +5546,8 @@ mod tests {
             twin: Some(SkillTwin {
                 newer: SavedSkillTool::ClaudeCode,
                 older: vec![SavedSkillTool::Codex],
+                wordings: Vec::new(),
+                all_said: false,
             }),
             hold: None,
             same_in: Vec::new(),
@@ -6604,6 +6669,11 @@ mod tests {
                 from_library: false,
                 added: false,
                 answer: None,
+                changes: None,
+                all_changes: Vec::new(),
+                earlier: false,
+                other_files: Vec::new(),
+                left_out: None,
                 at: 0,
             }],
             ..RulesReviewList::default()
@@ -6644,6 +6714,67 @@ mod tests {
         assert!(updated_line(&review, "other").is_none());
     }
 
+    /// UX-ASK-5: a sent skill edit shows its old and new words, and names a
+    /// tool that keeps its own version.
+    #[test]
+    fn ux_ask_5_a_sent_skill_edit_shows_the_old_and_new_words() {
+        use wenlan_types::rulesync::{LeftOutReason, ToolChangeSentLine, ToolLeftOut};
+        let left = |tool: &str, why| ToolLeftOut {
+            tool: tool.into(),
+            why,
+        };
+        let line = ToolChangeSentLine {
+            id: "sent:skill:abc".into(),
+            name: "eli5".into(),
+            tool: "Claude Code".into(),
+            tools: vec!["Codex".into()],
+            from_ai_tool: false,
+            from_library: false,
+            added: false,
+            answer: None,
+            changes: wenlan_types::text_change::text_changes(
+                "Use one drawing. Keep it short.",
+                "Use two drawings. Keep it short.",
+            ),
+            all_changes: Vec::new(),
+            earlier: false,
+            other_files: vec!["notes.md".into()],
+            left_out: Some(vec![
+                left("Cursor", LeftOutReason::OwnVersion),
+                left("Gemini CLI", LeftOutReason::NotThere),
+            ]),
+            at: 0,
+        };
+        assert_eq!(
+            sent_words(&line),
+            "    - Use one drawing.\n    + Use two drawings.\n    Also changed: notes.md\n    Cursor keeps its own version.\n"
+        );
+        // Three tools' old wordings of one line are all named.
+        let befores = ["Say 80 words.", "Say 90 words.", "Say 100 words."].map(String::from);
+        let (changes, all_changes) =
+            wenlan_types::text_change::changes_from_each(&befores, "Say 120 words.", 30);
+        let many = ToolChangeSentLine {
+            changes,
+            all_changes,
+            other_files: Vec::new(),
+            left_out: None,
+            earlier: true,
+            ..line
+        };
+        let said = sent_words(&many);
+        for old in befores {
+            assert!(said.contains(&format!("    - {old}\n")), "{said}");
+        }
+        assert_eq!(said.matches("+ Say 120 words.").count(), 1, "{said}");
+        assert!(!said.contains("more change"), "{said}");
+        let review = RulesReviewList {
+            sent: vec![many],
+            ..RulesReviewList::default()
+        };
+        assert!(review_for_a_person(&review)
+            .contains("eli5, an earlier change from Claude Code, still in Codex.  Undo:"));
+    }
+
     /// UX-SKILL-44: an edit Wenlan sent to the other tools is a line with
     /// its undo, and its ID finds it.
     #[test]
@@ -6658,6 +6789,11 @@ mod tests {
                 from_library: false,
                 added: false,
                 answer: None,
+                changes: None,
+                all_changes: Vec::new(),
+                earlier: false,
+                other_files: Vec::new(),
+                left_out: None,
                 at: 0,
             }],
             ..RulesReviewList::default()
