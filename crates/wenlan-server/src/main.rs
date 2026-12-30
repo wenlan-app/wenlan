@@ -916,6 +916,13 @@ async fn run_daemon(startup_repair_claim: Option<StartupRepairClaim>) -> anyhow:
 
     let shared: SharedState = Arc::new(RwLock::new(server_state));
 
+    if !repair_recovery_pending {
+        // What is saved from here on is checked against the pages.
+        if let Err(error) = wenlan_core::contradiction_fix::start_here(&db_arc).await {
+            tracing::warn!("[sentence-check] could not mark where to start: {error}");
+        }
+    }
+
     runtime::register_optional_runtime_workers(
         shared.clone(),
         repair_recovery_pending,
@@ -938,16 +945,10 @@ async fn run_daemon(startup_repair_claim: Option<StartupRepairClaim>) -> anyhow:
     // Spawn the event-driven steep scheduler.
     // See docs/superpowers/specs/2026-04-12-event-driven-steep-triggers-design.md
     let scheduler_task = if optional_runtime_workers_allowed(repair_recovery_pending) {
-        let (write_signal, db) = {
+        let write_signal = {
             let s = shared.read().await;
-            (s.write_signal.clone(), s.db.clone())
+            s.write_signal.clone()
         };
-        if let Some(db) = db {
-            // What is saved from here on is checked against the pages.
-            if let Err(error) = wenlan_core::contradiction_fix::start_here(&db).await {
-                tracing::warn!("[sentence-check] could not mark where to start: {error}");
-            }
-        }
         scheduler::spawn_scheduler(shared.clone(), write_signal, shutdown.subscribe())
     } else {
         tokio::spawn(async {})

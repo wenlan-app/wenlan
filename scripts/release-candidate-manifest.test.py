@@ -57,6 +57,10 @@ class ReleaseCandidateManifestTests(unittest.TestCase):
             "extra-key": lambda value: value.__setitem__("unexpected", True),
             "run": lambda value: value["workflow"].__setitem__("run_id", 999),
             "head": lambda value: value["source"].__setitem__("commit_sha", "c" * 40),
+            "base-line": lambda value: value["pull_request"].__setitem__("base_ref", "release"),
+            "no-line": lambda value: value["pull_request"].update(
+                base_ref="topic", head_ref="release-please--branches--topic"
+            ),
             "tag": lambda value: value["release"].__setitem__("tag", "v9.9.9"),
             "asset-name": lambda value: value["assets"][0].__setitem__("name", "other"),
             "asset-digest": lambda value: value["assets"][0].__setitem__("sha256", "no"),

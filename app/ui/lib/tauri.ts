@@ -4863,6 +4863,14 @@ export async function removePageCodeBasis(
 
 export type PageFileState = "ok" | "changed" | "missing" | "not_here" | "unreadable" | "stopped";
 
+/** A card on another page that names the same original. */
+export interface PageFileUse {
+  page_id: string;
+  title: string;
+  /** That card's title. */
+  card: string;
+}
+
 /** One original file a page's material card names, as it is on this computer now. */
 export interface PageFile {
   /** The card's title. */
@@ -4873,6 +4881,12 @@ export interface PageFile {
   state: PageFileState;
   /** Files of a changed folder that changed or are gone, by name. */
   changed_files?: string[];
+  /** Other pages with a card for it. */
+  also_in?: PageFileUse[];
+  /** Why the version was dropped; `on` is absent when this page's own card says so. */
+  dropped?: { reason: string; picked?: string; on?: PageFileUse };
+  /** How many files of a very big folder are not followed. */
+  not_checked?: number;
 }
 
 export async function listPageFiles(pageId: string): Promise<PageFile[]> {

@@ -916,6 +916,12 @@ pub struct WenlanMcpServer {
     agent_identity: AgentIdentity,
     agent_work_cache: std::sync::Arc<std::sync::Mutex<LintAgentWorkCache>>,
     lint_report_cache: std::sync::Arc<std::sync::Mutex<LintReportCache>>,
+    /// Stdio only: when this connection last heard how much material is in no
+    /// page yet (`STEEP_NEW_LINE_EVERY`).
+    steep_new_said: std::sync::Arc<std::sync::Mutex<Option<std::time::Instant>>>,
+    /// Stdio only: when this connection last heard how many pages wait, in
+    /// which Space, and how many (`STEEP_WAITING_LINE_EVERY`).
+    steep_waiting_said: std::sync::Arc<std::sync::Mutex<Option<SteepWaitingSaid>>>,
     user_id: Option<String>,
     /// This connection's own strict Space pin (a team server's member
     /// connection), applied around every call (`lock_state::with_session_pin`).
@@ -2679,6 +2685,9 @@ impl From<BriefMutationParam> for wenlan_types::brief::BriefMutation {
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(
+    expecting = "summary as an object: {\"text\": ..., \"expected_version\": the brief_version from brief}"
+)]
 pub struct BriefSummaryParam {
     pub text: String,
     #[schemars(description = "The brief_version returned by the last brief read.")]
@@ -3231,16 +3240,23 @@ fn page_write_basis_refused_result(page_id: &str) -> CallToolResult {
 }
 
 /// What is wrong with a material card's original, for a person and an AI alike.
-pub fn page_file_problem(state: wenlan_types::page_files::PageFileState) -> &'static str {
+fn page_file_problem(file: &wenlan_types::page_files::PageFile) -> String {
     use wenlan_types::page_files::PageFileState;
-    match state {
+    let state = match file.state {
+        PageFileState::Ok | PageFileState::Stopped if file.dropped_elsewhere().is_some() => "",
         PageFileState::Ok => "the file is as the card describes it",
         PageFileState::Changed => "the file changed since the card was written",
         PageFileState::Missing => "the file is not where it was",
         PageFileState::NotHere => "there is no such file on this computer",
         PageFileState::Unreadable => "the file could not be looked at",
         PageFileState::Stopped => "the file is not followed",
-    }
+    };
+    let dropped = file.dropped_elsewhere().unwrap_or_default();
+    [state, &dropped]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 /// A `page_code_basis` call the daemon refused, in words that say what to do
@@ -3389,10 +3405,10 @@ fn steep_waiting_text(total: u32, transport: &TransportMode) -> Option<String> {
     Some(match transport {
         TransportMode::Stdio => format!(
             "Steep: {count} waiting because what {it} written from changed. \
-             Bring {them} up to date with the `steep` tool (check first: it changes only \
-             sentences that are no longer true; then list, claim, commit for the rest), or \
-             leave {them} for a later run. If you do it, name the pages in one short line. If \
-             not, mention it only when the user asks, and never ask them to run it."
+             Bring {them} up to date with the `steep` tool (in Claude Code or Codex, check \
+             first: it changes only sentences that are no longer true; then list, claim, commit \
+             for the rest), or leave {them} for a later run. If you do it, name the pages in one \
+             short line. If not, mention it only when the user asks, and never ask them to run it."
         ),
         TransportMode::Http => format!(
             "Steep: {count} waiting because what {it} written from changed. \
@@ -3404,6 +3420,17 @@ fn steep_waiting_text(total: u32, transport: &TransportMode) -> Option<String> {
 /// Fewest items of new material that earn a line on ordinary replies: one or
 /// two loose items are not worth a reminder on every capture.
 const STEEP_NEW_LINE_MIN: u32 = 3;
+
+/// A local connection hears that line once in this long: on every reply it
+/// only costs the conversation room, and no AI tool acts on it mid-task.
+const STEEP_NEW_LINE_EVERY: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
+/// The line about waiting pages is said again this long after the last time
+/// when nothing about it changed: once per burst of saves is enough.
+const STEEP_WAITING_LINE_EVERY: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+
+/// When, for which Space and with what count that line was last said.
+type SteepWaitingSaid = (std::time::Instant, Option<String>, u32);
 
 /// The line an ordinary tool reply carries when material no page uses yet is
 /// waiting, so a new user's imports become pages without them knowing a
@@ -3900,9 +3927,10 @@ fn is_empty_str(value: &&str) -> bool {
     value.is_empty()
 }
 
-impl<'a> From<&'a wenlan_types::SearchResult> for RecallHit<'a> {
-    fn from(hit: &'a wenlan_types::SearchResult) -> Self {
-        let (content, shortened) = crate::query_output::hit_excerpt(hit);
+impl<'a> RecallHit<'a> {
+    /// `hit` as shown for `query`, whose words pick the excerpt.
+    fn of(hit: &'a wenlan_types::SearchResult, query: &str) -> Self {
+        let (content, shortened) = crate::query_output::hit_excerpt(hit, query);
         Self {
             source_id: &hit.source_id,
             title: &hit.title,
@@ -3958,8 +3986,11 @@ fn fit_to_budget<'a, 'b>(
     Ok((&hits[..count], budget.saturating_sub(used)))
 }
 
-fn recall_hits(results: &[wenlan_types::SearchResult]) -> Vec<RecallHit<'_>> {
-    results.iter().map(RecallHit::from).collect()
+fn recall_hits<'a>(results: &'a [wenlan_types::SearchResult], query: &str) -> Vec<RecallHit<'a>> {
+    results
+        .iter()
+        .map(|hit| RecallHit::of(hit, query))
+        .collect()
 }
 
 /// The Brief's line about pages that rely on code that changed, or `None` when
@@ -4138,11 +4169,24 @@ impl WenlanMcpServer {
     ) -> Result<CallToolResult, McpError> {
         // With no Space, the daemon answers with the general rules only.
         let response: SpaceRulesResponse = match effective_space(&params.space) {
-            Some(space) => try_call!(
-                self.client
-                    .get_with_query("/api/skills/rules", &[("space", space)]),
-                "read_space_rules"
-            ),
+            Some(space) => match self
+                .client
+                .get_with_query("/api/skills/rules", &[("space", space.as_str())])
+                .await
+            {
+                Ok(response) => response,
+                // This route says 404 where the other reads say 422.
+                Err(WenlanError::Api { status: 404, .. }) => {
+                    let unknown = WenlanError::Api {
+                        status: 422,
+                        reason: Some("unknown Space".to_string()),
+                    };
+                    return Ok(self
+                        .space_read_error(unknown, "read_space_rules", Some(space.as_str()))
+                        .await);
+                }
+                Err(error) => return Ok(tool_error(error, "read_space_rules")),
+            },
             None => try_call!(self.client.get("/api/skills/rules"), "read_space_rules"),
         };
         if self.tool_profile.projects_query_output() {
@@ -4643,14 +4687,53 @@ impl WenlanMcpServer {
             .get::<wenlan_types::SteepWorklistResponse>(&path)
             .await
             .ok()?;
+        // Asked at zero too: a page that starts to wait later is news.
+        let waiting_is_due = self.steep_waiting_is_due(space, list.total);
         let lines: Vec<String> = [
-            steep_new_text(list.new_total, &self.transport),
-            steep_waiting_text(list.total, &self.transport),
+            steep_new_text(list.new_total, &self.transport).filter(|_| self.steep_new_is_due()),
+            steep_waiting_text(list.total, &self.transport).filter(|_| waiting_is_due),
         ]
         .into_iter()
         .flatten()
         .collect();
         (!lines.is_empty()).then(|| lines.join("\n"))
+    }
+
+    /// Whether the line about `total` waiting pages in `space` may be said now:
+    /// always when the count or the Space is new. Three saves in a row carried
+    /// the same reminder. As with material, a web connection is not held back.
+    fn steep_waiting_is_due(&self, space: Option<&str>, total: u32) -> bool {
+        if self.transport == TransportMode::Http {
+            return true;
+        }
+        let mut said = self
+            .steep_waiting_said
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let same = said.as_ref().is_some_and(|(at, place, count)| {
+            place.as_deref() == space && *count == total && at.elapsed() < STEEP_WAITING_LINE_EVERY
+        });
+        if !same {
+            *said = Some((std::time::Instant::now(), space.map(str::to_string), total));
+        }
+        !same
+    }
+
+    /// Whether the line about material in no page may be said now; saying yes
+    /// starts the wait. A web connection is shared, so it is never held back.
+    fn steep_new_is_due(&self) -> bool {
+        if self.transport == TransportMode::Http {
+            return true;
+        }
+        let mut said = self
+            .steep_new_said
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if said.is_some_and(|at| at.elapsed() < STEEP_NEW_LINE_EVERY) {
+            return false;
+        }
+        *said = Some(std::time::Instant::now());
+        true
     }
 
     /// `output` with the steep line appended when pages are waiting.
@@ -5062,12 +5145,12 @@ impl WenlanMcpServer {
         let caller = self.agent_identity.current();
 
         if self.tool_profile.projects_query_output() {
-            return query_success(query_output::project_recall(&resp, &caller));
+            return query_success(query_output::project_recall(&resp, &req.query, &caller));
         }
 
         // Hits come best first; keep as many as fit the reply budget and say
         // how many were left out and how to get them.
-        let mut all_hits = recall_hits(&resp.results);
+        let mut all_hits = recall_hits(&resp.results, &req.query);
         for (hit, result) in all_hits.iter_mut().zip(&resp.results) {
             hit.saved_from = query_output::saved_from(result, &caller);
         }
@@ -5076,7 +5159,15 @@ impl WenlanMcpServer {
         let json = serde_json::to_string_pretty(&shown)
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
-        let mut output = format!("{} results\n{json}", resp.results.len());
+        let found_pages = resp
+            .supplemental_pages
+            .as_ref()
+            .is_some_and(|pages| !pages.is_empty());
+        let mut output = if resp.results.is_empty() && found_pages {
+            "0 memories match, but pages do: see Compiled pages below.\n[]".to_string()
+        } else {
+            format!("{} results\n{json}", resp.results.len())
+        };
         if shown.len() < all_hits.len() {
             output.push_str(&format!(
                 "\n\nShowing the best {} of {} results so the reply stays readable whole. \
@@ -5106,13 +5197,13 @@ impl WenlanMcpServer {
         }
 
         if let Some(pages) = resp.supplemental_pages.as_ref().filter(|p| !p.is_empty()) {
-            let page_hits = recall_hits(pages);
+            let page_hits = recall_hits(pages, &req.query);
             let (shown_pages, _) = fit_to_budget(&page_hits, hit_budget_left)?;
             let pages_json = serde_json::to_string_pretty(&shown_pages)
                 .map_err(|e| McpError::internal_error(e.to_string(), None))?;
             output.push_str(&format!(
                 "\n\nCompiled pages:\n`confirmed: false` marks an AI-written page the user has \
-                 not confirmed or edited. `content` is the part of the page that matched, cut \
+                 not confirmed or edited. `content` is the part of the page that matched best, cut \
                  short when `shortened` is true; read_page with the page's source_id reads all of \
                  it. `waiting_for_update: true` marks a page whose sources changed since it was \
                  written, or with a suggested correction that waits for the user's answer, so it \
@@ -5150,7 +5241,7 @@ impl WenlanMcpServer {
             Vec::new()
         };
         if !unfiled.is_empty() {
-            let mut hits = recall_hits(&unfiled);
+            let mut hits = recall_hits(&unfiled, &req.query);
             for (hit, result) in hits.iter_mut().zip(&unfiled) {
                 hit.saved_from = query_output::saved_from(result, &caller);
             }
@@ -5172,6 +5263,10 @@ impl WenlanMcpServer {
                 output.push_str("\n\n");
                 output.push_str(&line);
             }
+        }
+        if resp.words_only {
+            output.push_str("\n\n");
+            output.push_str(wenlan_types::responses::WORDS_ONLY_NOTE);
         }
         let output = self
             .with_steep_line(&client, req.space.as_deref(), output)
@@ -5354,7 +5449,7 @@ impl WenlanMcpServer {
                     let results_json = if related.results.is_empty() {
                         "none".to_string()
                     } else {
-                        let hits = recall_hits(&related.results);
+                        let hits = recall_hits(&related.results, &related.query);
                         let (shown, _) =
                             fit_to_budget(&hits, crate::query_output::REPLY_BUDGET_TOKENS / 4)?;
                         let mut json = serde_json::to_string_pretty(&shown)
@@ -7199,7 +7294,10 @@ impl WenlanMcpServer {
             .map(|answer| answer.files)
             .unwrap_or_default()
             .into_iter()
-            .filter(|file| !matches!(file.state, PageFileState::Ok | PageFileState::Stopped))
+            .filter(|file| {
+                !matches!(file.state, PageFileState::Ok | PageFileState::Stopped)
+                    || file.dropped_elsewhere().is_some()
+            })
             .collect()
     }
 
@@ -7215,7 +7313,7 @@ impl WenlanMcpServer {
             text.push_str(&format!(
                 "\nwarning: {}: {} ({})",
                 file.card,
-                page_file_problem(file.state),
+                page_file_problem(&file),
                 file.path
             ));
         }
@@ -8090,7 +8188,7 @@ impl WenlanMcpServer {
                     .iter()
                     .map(|file| {
                         let mut value = serde_json::to_value(file).unwrap_or_default();
-                        value["problem"] = page_file_problem(file.state).into();
+                        value["problem"] = page_file_problem(file).into();
                         value
                     })
                     .collect();
@@ -8099,8 +8197,9 @@ impl WenlanMcpServer {
                     serde_json::json!({
                         "files": files,
                         "note": "Original files this page's cards name. Tell the user before \
-                                 using one of them; settle it with page_files, or `wenlan pages files` in a \
-                                 terminal.",
+                                 using one of them. page_files settles one that changed or moved \
+                                 (`wenlan pages files` in a terminal); one dropped on another page is \
+                                 settled by changing the card here.",
                     }),
                 );
             }
@@ -8743,7 +8842,7 @@ impl WenlanMcpServer {
                 })
                 .collect();
             text.push_str(&format!(
-                " These sources cannot be read where the page now lives: {}. Leave them out of source_memory_ids on the next write_page.",
+                " These sources are outside the page's new Space, so the sentences citing them read as not checked: {}. They stay linked to the page. To have those sentences checked, save the fact in this Space with capture, then cite that memory with write_page.",
                 named.join(", ")
             ));
         }
@@ -9424,6 +9523,8 @@ impl WenlanMcpServer {
             lint_report_cache: std::sync::Arc::new(std::sync::Mutex::new(
                 LintReportCache::default(),
             )),
+            steep_new_said: std::sync::Arc::default(),
+            steep_waiting_said: std::sync::Arc::default(),
             user_id,
             space_pin: None,
             folder_space: None,
@@ -9963,7 +10064,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Create or refresh a page. To save conversation content, provide title and content; source_memory_ids are optional. Without page_id, create a new page: distilled with enough cited sources, otherwise authored. DB and Markdown projection commit atomically. With page_id, replace content, sources and optional summary; preserve id, title and created_at, and increment version so wikilinks remain stable. Never delete and recreate to refresh. Use rename_page only on explicit user request. Use steep, not write_page, for pages awaiting updates after sources changed or disappeared. Before refresh, read_page and pass page.version as expected_version; a stale version refuses the write unchanged, so reread. Without expected_version, refreshing human-written or edited pages is refused. review_required stages a revision card. basis [{page_id, version}] records relied-on pages; changed bases stage review (see page_basis). minor:true marks small edits. code_basis records relied-on code lines (see page_code_basis). Keep the page's own layout. Footage, pictures or sound can be a card: `> [!material] Title`, then `> ` lines with a detail, a preview image and the original's full path in backticks; Wenlan then tells when that file changes or goes missing. Refresh is local stdio only, never remote HTTP.",
+        description = "Create or refresh a page. To save conversation content, provide title and content; source_memory_ids are optional. Without page_id, create a new page: distilled with enough cited sources, otherwise authored. With page_id, replace content, sources and optional summary; preserve id, title and created_at, and increment version so wikilinks remain stable. Never delete and recreate to refresh. Use rename_page only on explicit user request. Use steep, not write_page, for pages awaiting updates after sources changed or disappeared. Before refresh, read_page and pass page.version as expected_version; a stale version refuses the write unchanged, so reread. Without expected_version, refreshing human-written or edited pages is refused. review_required stages a revision card. basis [{page_id, version}] records relied-on pages; changed bases stage review (see page_basis). minor:true marks small edits. code_basis records relied-on code lines (see page_code_basis). Keep the page's own layout. Footage, pictures or sound can be a card: `> [!material] Title`, then `> ` lines with a detail, a preview image and the original's full path in backticks; Wenlan watches it. If the user drops one, add `> Dropped`, ` for <card>` if they picked it instead, and `: why` if they said why. Refresh is local stdio only, never remote HTTP.",
         annotations(
             title = "Write page",
             read_only_hint = false,
@@ -10104,7 +10205,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "The original files a page's material cards name: `list` says which are ok, changed, missing or not_here. After looking at a changed file: `fine` when the card still holds, else correct the card with write_page, then `fine`. `find` looks for a missing one nearby. `stop`: no longer follow it, only when the user says so. Never use a missing or changed file without telling the user. Local stdio only.",
+        description = "The original files a page's material cards name: `list` says which are ok, changed, missing or not_here. Look at a changed file, correct the card if needed, then `fine`. `find` looks for a missing one nearby. `stop` only when the user says so. also_in: other pages using it. Never use a missing, changed or dropped file without telling the user. Local stdio only.",
         annotations(
             title = "Page files",
             read_only_hint = false,
@@ -10138,7 +10239,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Steep on demand: write pages from unpaged material, then update out-of-date pages. `check` first: asks which sentences newer decisions contradict. `new`: items for a small model to group by topic. `claim_new` (item_ids, title=topic), all at once: text as [1]..[n], token. `links` (token): fresh link_targets before writing. `write` (token, title, content): the page, cited [n]; or `attach` (token), decisions only, to existing_page. `list`: pages waiting, new_total. `claim` (page_id): page, sources [1]..[n], token, plan: rewrite; review_card (your rewrite becomes a card); judge (a small model answers code_checks); needs_you (tell the user). `commit` (token, content): the rewrite, cited [n]. `still_accurate` (token). `judge` (token, answers). `release` (token). Your main model writes; a small one only groups and judges. Remote: `new` and `list` only.",
+        description = "Steep on demand: write pages from unpaged material, then update out-of-date pages. `check` first (Claude Code, Codex): asks which sentences newer decisions contradict. `new`: items for a small model to group by topic. `claim_new` (item_ids, title=topic), all at once: text as [1]..[n], token. `links` (token): fresh link_targets before writing. `write` (token, title, content): the page, cited [n]; or `attach` (token), decisions only, to existing_page. `list`: pages waiting, new_total. `claim` (page_id): page, sources [1]..[n], token, plan: rewrite; review_card (your rewrite becomes a card); judge (a small model answers code_checks); needs_you (tell the user). `commit` (token, content): the rewrite, cited [n]. `still_accurate` (token). `judge` (token, answers). `release` (token). Your main model writes; a small one groups and judges. Remote: `new` and `list` only.",
         annotations(
             title = "Steep",
             read_only_hint = false,
@@ -10800,7 +10901,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Move one page into a Space, or into no Space (omit space), so it can cite that Space's pages. Pass expected_version from read_page. Text and sources stay; the reply names sources to drop on the next write_page. Local stdio only.",
+        description = "Move one page into a Space, or none (omit space), so it can cite that Space's pages. Pass expected_version from read_page. Text and sources stay; the reply names sources it can no longer read. Local stdio only.",
         annotations(
             title = "Move page to a Space",
             read_only_hint = false,
@@ -13371,7 +13472,7 @@ mod tests {
                 "supplemental_pages": [], "took_ms": 1.0
             }))
             .unwrap();
-        let projected = crate::query_output::project_recall(&response, "test");
+        let projected = crate::query_output::project_recall(&response, "", "test");
         assert_eq!(projected.results.len(), 1);
         assert_eq!(
             projected.results[0].source_id, "/notes/secret/plan.md",
@@ -15062,7 +15163,7 @@ mod tests {
             "space": "wenlan"
         }))
         .unwrap();
-        let value = serde_json::to_value(RecallHit::from(&hit)).unwrap();
+        let value = serde_json::to_value(RecallHit::of(&hit, "")).unwrap();
         let mut keys: Vec<&str> = value
             .as_object()
             .unwrap()
@@ -15093,7 +15194,7 @@ mod tests {
                 confirmed: Some(confirmed),
                 ..Default::default()
             };
-            serde_json::to_value(RecallHit::from(&hit)).unwrap()["confirmed"].clone()
+            serde_json::to_value(RecallHit::of(&hit, "")).unwrap()["confirmed"].clone()
         };
         assert_eq!(shown("memory", "fact", false), serde_json::Value::Null);
         assert_eq!(shown("memory", "decision", false), serde_json::Value::Null);
@@ -18500,6 +18601,94 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ux_find_12_a_search_by_words_only_says_so() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let _pin = pin_space(None).await;
+        for (words_only, body) in [
+            (
+                true,
+                serde_json::json!({"results": [], "took_ms": 1.0, "words_only": true}),
+            ),
+            (false, serde_json::json!({"results": [], "took_ms": 1.0})),
+        ] {
+            let mock = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/api/memory/search"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(&body))
+                .mount(&mock)
+                .await;
+            let params =
+                serde_json::from_value(serde_json::json!({"query": "wind limits"})).unwrap();
+            let reply = stdio_server(mock.uri()).recall_impl(params).await.unwrap();
+            let text = text_of(&reply);
+            assert_eq!(
+                text.contains("only matched words, not meaning"),
+                words_only,
+                "{text}"
+            );
+            // The web connector says it too.
+            let response = serde_json::from_value(body).unwrap();
+            let note = crate::query_output::project_recall(&response, "wind limits", "test").note;
+            assert_eq!(note.is_some(), words_only);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_search_that_finds_only_pages_says_so_and_shows_the_part_that_matched() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let _pin = pin_space(None).await;
+        let page = wenlan_types::SearchResult {
+            source: "page".into(),
+            source_id: "page_1".into(),
+            title: "Handbook".into(),
+            content: format!(
+                "# Handbook\n\n{}\n\n## Wind limits\n\nChildren stay ashore from force 4.",
+                "The guide checks the shed. ".repeat(60)
+            ),
+            ..Default::default()
+        };
+        let mock = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/memory/search"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "results": [], "supplemental_pages": [page], "took_ms": 1.0
+            })))
+            .mount(&mock)
+            .await;
+        let params = serde_json::from_value(serde_json::json!({"query": "wind limits"})).unwrap();
+        let reply = stdio_server(mock.uri()).recall_impl(params).await.unwrap();
+        let text = text_of(&reply);
+        assert!(text.starts_with("0 memories match, but pages do"), "{text}");
+        assert!(text.contains("ashore from force 4"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn read_space_rules_names_the_space_it_does_not_know() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let _pin = pin_space(None).await;
+        let mock = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/skills/rules"))
+            .respond_with(
+                ResponseTemplate::new(404)
+                    .set_body_json(serde_json::json!({"error": "Space \"Attic\" not found"})),
+            )
+            .mount(&mock)
+            .await;
+        let params = serde_json::from_value(serde_json::json!({"space": "Attic"})).unwrap();
+        let reply = stdio_server(mock.uri())
+            .read_space_rules_impl(params)
+            .await
+            .unwrap();
+        assert_eq!(reply.is_error, Some(true));
+        let text = text_of(&reply);
+        assert!(text.starts_with("No Space named 'Attic'."), "{text}");
+    }
+
+    #[tokio::test]
     async fn read_memory_shows_full_copy_and_original_state() {
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -18846,7 +19035,7 @@ mod tests {
         assert!(text.contains("Space \"work\" (version 4)"), "{text}");
         assert!(text.contains("[2] mem_b"), "{text}");
         assert!(!text.contains("mem_a"), "{text}");
-        assert!(text.contains("next write_page"), "{text}");
+        assert!(text.contains("stay linked to the page"), "{text}");
 
         let refused = MockServer::start().await;
         Mock::given(method("POST"))
@@ -19478,7 +19667,10 @@ mod tests {
                 serde_json::json!({ "files": [
                     {"card": "Water glints", "path": "/footage/glints.mp4", "kind": "video", "state": "missing"},
                     {"card": "Gorge", "path": "/footage/gorge", "kind": "folder", "state": "ok"},
-                    {"card": "Hall", "path": "/footage/hall.png", "kind": "image", "state": "stopped"}
+                    {"card": "Hall", "path": "/footage/hall.png", "kind": "image", "state": "stopped"},
+                    {"card": "Mist", "path": "/footage/mist.mp4", "kind": "video", "state": "ok",
+                     "dropped": {"reason": "too dark", "picked": "Dawn", "on": {
+                         "page_id": "page_f", "title": "Film", "card": "Mist"}}}
                 ]}),
             ),
         ] {
@@ -19509,9 +19701,11 @@ mod tests {
             .structured_content
             .unwrap();
         let files = read["files_to_check"]["files"].as_array().unwrap();
-        assert_eq!(files.len(), 1, "{files:?}");
+        assert_eq!(files.len(), 2, "{files:?}");
         assert_eq!(files[0]["card"], "Water glints");
         assert_eq!(files[0]["problem"], "the file is not where it was");
+        let dropped = "dropped on \"Film\" for \"Dawn\": too dark";
+        assert_eq!(files[1]["problem"], dropped);
 
         let mut params = write_params(None);
         params.content = "> [!material] Water glints\n> `/footage/glints.mp4`".into();
@@ -19522,6 +19716,8 @@ mod tests {
             ),
             "{written}"
         );
+        let dropped = format!("\nwarning: Mist: {dropped} (/footage/mist.mp4)");
+        assert!(written.contains(&dropped), "{written}");
         assert!(!written.contains("Gorge") && !written.contains("Hall"));
     }
 
@@ -20126,7 +20322,7 @@ mod tests {
             "basis": [basis_ref_json("page_a", "pending", 7, 8)]
         }))
         .unwrap();
-        let value = serde_json::to_value(RecallHit::from(&hit)).unwrap();
+        let value = serde_json::to_value(RecallHit::of(&hit, "")).unwrap();
         assert_eq!(value["basis"][0]["state"], "pending");
         assert_eq!(value["basis"][0]["page_id"], "page_a");
     }
@@ -20637,6 +20833,42 @@ mod tests {
         let remote = steep_new_text(45, &TransportMode::Http).unwrap();
         assert!(!remote.contains("claim_new"), "{remote}");
         assert!(remote.contains("automatic steep"), "{remote}");
+    }
+
+    #[test]
+    fn a_local_connection_hears_of_new_material_once_an_hour() {
+        let server = |transport| {
+            WenlanMcpServer::new(
+                WenlanClient::new("http://127.0.0.1:1".to_string()),
+                transport,
+                "claude-code".to_string(),
+                None,
+            )
+        };
+        let local = server(TransportMode::Stdio);
+        assert!(local.steep_new_is_due());
+        assert!(!local.steep_new_is_due());
+        assert!(!local.clone().steep_new_is_due());
+        *local.steep_new_said.lock().unwrap() =
+            std::time::Instant::now().checked_sub(STEEP_NEW_LINE_EVERY);
+        assert!(local.steep_new_is_due());
+        // The same count in the same Space is said once per burst of saves.
+        assert!(local.steep_waiting_is_due(Some("work"), 1));
+        assert!(!local.steep_waiting_is_due(Some("work"), 1));
+        assert!(local.steep_waiting_is_due(Some("work"), 2));
+        assert!(local.steep_waiting_is_due(None, 2));
+        assert!(local.steep_waiting_is_due(None, 0));
+        assert!(local.steep_waiting_is_due(None, 2));
+        let web = server(TransportMode::Http);
+        assert!(web.steep_waiting_is_due(None, 2) && web.steep_waiting_is_due(None, 2));
+        assert!(web.steep_new_is_due() && web.steep_new_is_due());
+    }
+
+    #[test]
+    fn a_summary_sent_as_text_says_what_shape_it_takes() {
+        let error = serde_json::from_str::<BriefSummaryParam>("\"done\"").unwrap_err();
+        assert!(error.to_string().contains("expected_version"), "{error}");
+        assert!(!error.to_string().contains("struct"), "{error}");
     }
 
     #[test]
