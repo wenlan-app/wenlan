@@ -57,17 +57,17 @@
   .header { flex: 1; min-width: 0; font: 600 16px/1.3 "Fraunces", Georgia, serif; }
   .header .status { display: inline-flex; align-items: center; gap: 6px; font-family: "Instrument Sans", -apple-system, sans-serif; }
   .status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--pending); }
-  .status, .from, .kind, .chip { font-size: 12px; color: var(--muted); font-weight: 400; }
+  .status, .from, .kind { font-size: 12px; color: var(--muted); font-weight: 400; }
   .item + .item { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 12px; }
-  .item-top, .chips { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; }
-  .diff, .chips, .bottom, .full-label { margin-top: 8px; }
+  .item-top { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; }
+  .diff, .bottom, .full-label { margin-top: 8px; }
   .change { display: flex; gap: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
   .change + .change { margin-top: 4px; }
   .sample { color: var(--text); margin-top: 4px; font-weight: 400; }
   .sample > :last-child { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   details[open] .sample { display: none; }
   .change-sign { flex: none; font-weight: 700; }
-  .change-add .change-sign, .chip-ok { color: var(--green); }
+  .change-add .change-sign { color: var(--green); }
   .change-remove .change-sign { color: var(--red); }
   .sr-only { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
   .bottom { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 8px; color: var(--muted); font-size: 12px; }
@@ -87,6 +87,28 @@
   .unavailable { margin: 4px 0; color: var(--muted); }
   .full-label { font-weight: 600; margin-bottom: 0; }
   .full-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 2px 0 0; font: inherit; color: var(--text); }
+  .done .diff { margin-top: 0; }
+  .line { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+  .line[hidden] { display: none; }
+  .heading:has(+ .items:empty) { margin-bottom: 0; }
+  .line + .line { margin-top: 4px; }
+  .list.open { max-height: 260px; overflow-y: auto; padding-right: 6px; }
+  .line .title { min-width: 0; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .line .said { flex: none; max-width: 62%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .said { font-size: 12px; color: var(--muted); font-weight: 400; }
+  .said-no { color: var(--red); }
+  .header .title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+  .header:has(.title) { flex-wrap: nowrap; }
+  .header .said { flex: none; font-family: "Instrument Sans", -apple-system, sans-serif; }
+  .more { margin-top: 4px; font-size: 12px; color: var(--muted); }
+  .foot { margin-top: 10px; font-size: 12px; color: var(--muted); }
+  .undo { font-weight: 600; }
+  .earlier { margin-top: 10px; font-size: 12px; color: var(--muted); }
+  .items:has(> .earlier:first-child) .earlier { margin-top: 0; }
+  .earlier-line { display: flex; flex-wrap: wrap; gap: 2px 10px; }
+  .earlier-list { margin-top: 6px; }
+  .earlier-list .title { color: var(--text); }
+  .undo:disabled { cursor: default; opacity: 0.6; }
   .question {
     font-size: 13px;
     font-weight: 500;
@@ -174,6 +196,8 @@
   var linkRequest = 1;
   var waitingForHost = {};
   var clickKeys = {};
+  var undoOffer = null;
+  var earlierOffer = null;
 
   function kindLabel(kind) {
     switch (kind) {
@@ -470,6 +494,213 @@
     return (item.waiting === true ? "Remove " : "Removed ") + item.title;
   }
 
+  function element(tag, className, text) {
+    var el = document.createElement(tag);
+    if (className) el.className = className;
+    if (text) el.textContent = text;
+    return el;
+  }
+
+  // The name is the only link. What is gone, or was never there, opens nothing.
+  function nameOf(item, text) {
+    var url = safeOpen(item.open_url);
+    var name = element(url ? "a" : "span", "title", text || item.title || kindLabel(item.kind));
+    if (url) { name.href = url; name.target = "_blank"; name.rel = "noopener noreferrer"; }
+    return name;
+  }
+
+  function reviewNames(item) {
+    return (item.sent_to || []).filter(function (to) { return to.state === "needs_review"; })
+      .map(function (to) { return to.tool; });
+  }
+
+  function joined(names) {
+    return names.length < 2 ? names.join("") :
+      names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
+  }
+
+  function changeCount(n) { return n + (n === 1 ? " change" : " changes"); }
+
+  // One changed thing: its name, what happened, and at most two changes.
+  function renderOne(item, header, body) {
+    var text = item.text;
+    // A replaced memory is its own words, which the lines below show.
+    var isText = item.kind === "memory" && text && !item.not_done;
+    header.appendChild(nameOf(item, isText ? item.said : ""));
+    if (!isText && item.said) {
+      header.appendChild(element("span", "said" + (item.not_done ? " said-no" : ""), item.said));
+    }
+    if (item.not_done) {
+      body.appendChild(element("p", "note", item.not_done + "."));
+      return;
+    }
+    if (text && text.shown && text.shown.length) {
+      var lines = [];
+      text.shown.forEach(function (change) {
+        if (change.old) lines.push("-" + change.old);
+        if (change.new) lines.push("+" + change.new);
+      });
+      renderChanges(body, { changes: lines });
+      var rest = text.count - text.shown.length;
+      if (rest > 0) body.appendChild(element("div", "more", "and " + rest + " more " + (rest === 1 ? "change" : "changes")));
+    } else if (text && text.counts) {
+      body.appendChild(element("p", "note", text.counts));
+    }
+    if (item.left_out) body.appendChild(element("div", "more", item.left_out));
+    var to = (item.sent_to || []).filter(function (tool) { return tool.state !== "needs_review"; })
+      .map(function (tool) { return tool.tool; });
+    var review = reviewNames(item);
+    var sent = item.not_for_ai_tools ? "Not sent to AI tools" : to.length ? "Sent to " + joined(to) : "";
+    if (sent) body.appendChild(element("div", "more", sent));
+    if (review.length) body.appendChild(element("div", "more", joined(review) + (review.length === 1 ? " needs" : " need") + " your review"));
+  }
+
+  // One changed rule goes by its own words: "Shared rules" names none.
+  function ownWords(item) {
+    var text = item.kind === "rule" && item.text;
+    var only = text && text.count === 1 && text.shown && text.shown[0];
+    if (!only || item.waiting || item.not_done) return item;
+    var said = only.new && only.old ? item.said : only.new ? "Rule added" : "Rule removed";
+    return Object.assign({}, item, { title: only.new || only.old, said: said, own_words: true });
+  }
+
+  // Several: one line each. Four fit the height of one page with two changes.
+  var LINES = 4;
+  function renderSeveral(items, body) {
+    var alike = items.every(function (item) {
+      return item.not_done || item.waiting || (item.kind === items[0].kind && item.action === items[0].action);
+    });
+    var renames = items.every(function (item) { return /^(Renamed|Moved) /.test(item.said || ""); });
+    var hidden = [];
+    var list = element("div", "list");
+    if (items.length) body.appendChild(list);
+    items.forEach(function (item, i) {
+      var line = element("div", "line");
+      item = ownWords(item);
+      var review = reviewNames(item);
+      // The words at the end say what is needed, so the name says it goes.
+      line.appendChild(nameOf(item, !item.not_done && (item.waiting || review.length) ? titleOf(item) : ""));
+      var text = item.text;
+      var said = item.not_done ? item.said + ": " + item.not_done.charAt(0).toLowerCase() + item.not_done.slice(1) :
+        review.length ? joined(review) + (review.length === 1 ? " needs" : " need") + " your review" :
+        item.waiting ? item.said :
+        item.left_out ? item.said + ", " + item.left_out :
+        item.own_words ? item.said :
+        alike && !renames ? (text ? text.brief || changeCount(text.count) : "") :
+        item.action === "updated" && text && text.brief || item.said;
+      if (said) {
+        var end = element("span", "said" + (item.not_done ? " said-no" : ""), said);
+        end.title = said;
+        line.appendChild(end);
+      }
+      // A line of its own is never spent on hiding a single one.
+      if (i >= LINES && items.length > LINES + 1) { line.hidden = true; hidden.push(line); }
+      list.appendChild(line);
+    });
+    if (!hidden.length) return;
+    var more = element("button", "text-button more", "Show " + hidden.length + " more");
+    more.type = "button";
+    more.addEventListener("click", function () {
+      hidden.forEach(function (line) { line.hidden = false; });
+      list.classList.add("open");
+      more.remove();
+      reportSize();
+    });
+    body.appendChild(more);
+  }
+
+  // What the Undo leaves as it is, said before the press and after it.
+  function staysWords(offer) {
+    var stay = offer.stay || [];
+    if (!stay.length) return "";
+    var names = stay.slice(0, 2).map(function (name) { return "“" + name + "”"; });
+    if (stay.length > 2) names.push(stay.length - 2 + " more");
+    var last = names.pop();
+    return (names.length ? names.join(", ") + " and " : "") + last + (stay.length === 1 ? " stays" : " stay") + ".";
+  }
+
+  // Undo needs a press by the person: Wenlan gave the key to this card alone.
+  function renderUndo(items, foot, offer) {
+    if (offer && offer.key && callsTools) {
+      var n = offer.count;
+      var done = items.filter(function (item) { return !item.not_done && !item.waiting; }).length;
+      var button = element("button", "text-button undo",
+        done === 1 ? "Undo" : n < done ? "Undo " + n + " of " + done : n === 2 ? "Undo both" : "Undo all " + n);
+      button.type = "button";
+      button.addEventListener("click", function (event) {
+        if (!event.isTrusted) return;
+        button.disabled = true;
+        button.textContent = "Undoing…";
+        askHost("tools/call", { name: "card_undo", arguments: { key: offer.key } }).then(function (reply) {
+          var content = reply.result && reply.result.content;
+          var words = content && content[0] && content[0].text;
+          clear(foot);
+          if (failed(reply)) {
+            foot.appendChild(paragraph("note", words || "No clear answer. Check in Wenlan whether it was undone."));
+          } else {
+            foot.textContent = n < done ? n + " undone. " + staysWords(offer) : "Undone.";
+          }
+          reportSize();
+        });
+      });
+      foot.appendChild(button);
+      if (n < done) foot.appendChild(document.createTextNode(" " + staysWords(offer)));
+      return;
+    }
+    // Nothing here can press for the person: name the command, once.
+    var code = items.length === 1 && items[0].undo_code;
+    if (code) foot.textContent = "Undo: wenlan undo " + code;
+    else if (offer && !offer.key && callsTools) {
+      foot.textContent = offer.why || "No Undo here. Change it in Wenlan.";
+    }
+  }
+
+  function renderDone(updated, header, itemsEl) {
+    itemsEl.className = "items done";
+    if (updated.items.length === 1) {
+      renderOne(updated.items[0], header, itemsEl);
+    } else {
+      header.textContent = updated.headline || "Wenlan";
+      renderSeveral(updated.items, itemsEl);
+    }
+    var foot = element("div", "foot");
+    renderUndo(updated.items, foot, undoOffer);
+    if (foot.firstChild) itemsEl.appendChild(foot);
+    if (updated.earlier) renderEarlier(updated.earlier, itemsEl);
+  }
+
+  // What changed outside this chat: one line, and the list on a press.
+  function renderEarlier(earlier, itemsEl) {
+    var box = element("div", "earlier");
+    var line = element("div", "earlier-line");
+    line.appendChild(element("span", "", earlier.line));
+    var show = element("button", "text-button", "Show");
+    show.type = "button";
+    show.setAttribute("aria-expanded", "false");
+    line.appendChild(show);
+    var foot = element("span", "");
+    renderUndo(earlier.items, foot, earlierOffer);
+    if (foot.firstChild) line.appendChild(foot);
+    var list = element("div", "earlier-list");
+    list.hidden = true;
+    if (earlier.items.length === 1) {
+      var head = element("div", "line");
+      renderOne(earlier.items[0], head, list);
+      list.insertBefore(head, list.firstChild);
+    } else {
+      renderSeveral(earlier.items, list);
+    }
+    show.addEventListener("click", function () {
+      list.hidden = !list.hidden;
+      show.textContent = list.hidden ? "Show" : "Hide";
+      show.setAttribute("aria-expanded", String(!list.hidden));
+      reportSize();
+    });
+    box.appendChild(line);
+    box.appendChild(list);
+    itemsEl.appendChild(box);
+  }
+
   var renderedResult;
   function render(updated) {
     if (!updated) return;
@@ -491,6 +722,14 @@
     itemsEl.className = "items";
     if (plan) {
       renderWaitingPlan(plan, header, itemsEl);
+      card.hidden = false;
+      reportSize();
+      return;
+    }
+
+    // One call's waiting changes are drawn whole, with every line to decide on.
+    if (updated.headline || !updated.items.some(function (it) { return it && it.waiting === true; })) {
+      renderDone(updated, header, itemsEl);
       card.hidden = false;
       reportSize();
       return;
@@ -542,32 +781,8 @@
 
       renderChanges(row, item);
 
-      if (item.waiting === true) {
-        if (!allWaiting) row.appendChild(paragraph("status", "Waits for your OK in Wenlan"));
-      } else if (item.not_for_ai_tools === true) {
-        var heldChips = document.createElement("div");
-        heldChips.className = "chips";
-        var heldChip = document.createElement("span");
-        heldChip.className = "chip chip-warn";
-        heldChip.textContent = "Not sent to AI tools";
-        heldChips.appendChild(heldChip);
-        row.appendChild(heldChips);
-      } else if (Array.isArray(item.sent_to) && item.sent_to.length > 0) {
-        var chips = document.createElement("div");
-        chips.className = "chips";
-        for (var j = 0; j < item.sent_to.length; j++) {
-          var target = item.sent_to[j] || {};
-          var chip = document.createElement("span");
-          if (target.state === "needs_review") {
-            chip.className = "chip chip-warn";
-            chip.textContent = "! " + (target.tool || "") + " needs review";
-          } else {
-            chip.className = "chip chip-ok";
-            chip.textContent = "✓ " + (target.tool || "");
-          }
-          chips.appendChild(chip);
-        }
-        row.appendChild(chips);
+      if (!allWaiting && item.waiting === true) {
+        row.appendChild(paragraph("status", "Waits for your OK in Wenlan"));
       }
 
       var bottom = document.createElement("div");
@@ -584,12 +799,6 @@
           row.appendChild(paragraph("unavailable", "No line preview is available for this change."));
         }
         bottom.appendChild(fullView(item, preview));
-      }
-      if (item.undo_code) {
-        var undo = document.createElement("span");
-        undo.className = "from";
-        undo.textContent = "Undo: wenlan undo " + item.undo_code;
-        bottom.appendChild(undo);
       }
       if (item.from && (!pendingRules || i === updated.items.length - 1 ||
           !updated.items.every(function (it) { return it && it.from === item.from; }))) {
@@ -650,6 +859,8 @@
 
   function keysFrom(meta) {
     var keys = meta && meta["wenlan/card-keys"];
+    undoOffer = (meta && meta["wenlan/card-undo"]) || undoOffer;
+    earlierOffer = (meta && meta["wenlan/card-undo-earlier"]) || earlierOffer;
     if (!keys) return;
     clickKeys = {};
     // As the browser writes them, which leaves out a default port.

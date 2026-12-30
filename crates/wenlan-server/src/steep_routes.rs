@@ -143,7 +143,7 @@ pub async fn handle_steep_worklist(
     )
     .await?;
     // Best effort: a failed count leaves the list as it was.
-    let new_total = wenlan_core::steep_new::new_material_count(&db, &scope)
+    let new_total = wenlan_core::steep_new::worth_a_run(&db, &scope)
         .await
         .map(|n| u32::try_from(n).unwrap_or(u32::MAX))
         .unwrap_or(0);
@@ -275,12 +275,13 @@ pub async fn handle_steep_commit(
     }
     let session = crate::session_routes::extract_session_ref(&headers);
     let write_started_at = chrono::Utc::now().timestamp();
-    let done = wenlan_core::steep::commit(
+    let done = wenlan_core::steep::commit_saying(
         &db,
         &req.token,
         &req.action,
         req.content.as_deref(),
         &req.answers,
+        &req.left_out,
         page_root.as_deref(),
         agent.as_deref(),
     )

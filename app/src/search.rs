@@ -5449,7 +5449,11 @@ pub async fn create_space(
     description: Option<String>,
 ) -> Result<Space, String> {
     let client = daemon_client(&state).await;
-    let req = requests::CreateSpaceRequest { name, description };
+    let req = requests::CreateSpaceRequest {
+        name,
+        description,
+        project: None,
+    };
     client.post_json("/api/spaces", &req).await
 }
 
@@ -5518,6 +5522,42 @@ pub async fn reorder_space(
     let req = requests::ReorderSpaceRequest { name, new_order };
     let _resp: responses::SuccessResponse = client.post_json("/api/spaces/reorder", &req).await?;
     Ok(())
+}
+
+#[tauri::command]
+pub async fn get_about_you(
+    state: tauri::State<'_, State>,
+) -> Result<wenlan_types::about_you::AboutYou, String> {
+    daemon_client(&state)
+        .await
+        .get_json_as_person("/api/about-you")
+        .await
+}
+
+#[tauri::command]
+pub async fn save_about_you(
+    state: tauri::State<'_, State>,
+    text: String,
+    base: String,
+    id: String,
+) -> Result<wenlan_types::about_you::AboutYouChanged, String> {
+    let request = wenlan_types::about_you::AboutYouSaveRequest { text, base, id };
+    daemon_client(&state)
+        .await
+        .put_json_as_person("/api/about-you", &request)
+        .await
+}
+
+#[tauri::command]
+pub async fn undo_about_you(
+    state: tauri::State<'_, State>,
+    id: String,
+) -> Result<wenlan_types::about_you::AboutYouChanged, String> {
+    let request = wenlan_types::about_you::AboutYouUndoRequest { id: Some(id) };
+    daemon_client(&state)
+        .await
+        .post_json_as_person("/api/about-you/undo", &request)
+        .await
 }
 
 #[tauri::command]
@@ -9783,6 +9823,7 @@ pub async fn knowledge_folder_delete(
             &requests::DeleteKnowledgeFolderRequest {
                 path,
                 archive_pages,
+                yes: None,
             },
         )
         .await

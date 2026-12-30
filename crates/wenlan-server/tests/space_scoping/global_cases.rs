@@ -622,6 +622,19 @@ pub async fn global_routes_enforce_scope_contracts() {
     // Local personal-rule reads and proposals do not pick a Space. Use an
     // empty proposal and missing ids so these probes never change any rules.
     for (method, uri, catalog_path, body) in [
+        (Method::Get, "/api/about-you", "/api/about-you", None),
+        (
+            Method::Post,
+            "/api/about-you/change",
+            "/api/about-you/change",
+            Some(serde_json::json!({})),
+        ),
+        (
+            Method::Post,
+            "/api/about-you/undo",
+            "/api/about-you/undo",
+            Some(serde_json::json!({"id":"missing"})),
+        ),
         (
             Method::Post,
             "/api/rules/personal/show",
@@ -699,6 +712,18 @@ pub async fn global_routes_enforce_scope_contracts() {
             "/api/rules/personal/ai-tool/answer",
             "/api/rules/personal/ai-tool/answer",
             Some(serde_json::json!({"plan_id":"missing","fingerprint":"missing"})),
+        ),
+        (
+            Method::Post,
+            "/api/rules/personal/ai-tool/undo",
+            "/api/rules/personal/ai-tool/undo",
+            Some(serde_json::json!({"kind":"skill","code":"missing"})),
+        ),
+        (
+            Method::Post,
+            "/api/changes/told",
+            "/api/changes/told",
+            Some(serde_json::json!({"codes":["missing"]})),
         ),
         (
             Method::Get,

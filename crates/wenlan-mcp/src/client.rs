@@ -873,7 +873,7 @@ pub enum WenlanError {
 pub(crate) const ANOTHER_PROGRAM: &str = "another_program_has_the_port";
 
 /// The refusals of `/api/knowledge/folders/rename` and `/delete`.
-const FOLDER_REFUSALS: [&str; 14] = [
+const FOLDER_REFUSALS: [&str; 15] = [
     "folder_space_limited",
     "folder_is_space",
     "folder_is_team",
@@ -887,6 +887,7 @@ const FOLDER_REFUSALS: [&str; 14] = [
     "folder_has_files",
     "folder_has_pages",
     "folder_has_persons_pages",
+    "folder_changed",
     "folder_page_stays",
 ];
 
@@ -924,7 +925,9 @@ pub(crate) fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
     if wenlan_types::personal_rules::refusal::is_fixed(&reason)
         || wenlan_types::team::team_choice::is_fixed(&reason)
         || wenlan_types::ai_memory_import::is_fixed_refusal(&reason)
+        || wenlan_types::about_you::refusal::is_fixed(&reason)
         || reason == wenlan_types::steep::SENTENCE_CHECK_OTHER_READER
+        || wenlan_types::responses::says_what_to_fix(&reason)
     {
         return Some(reason);
     }
@@ -934,6 +937,7 @@ pub(crate) fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
         reason.as_str(),
         "This memory changed. Ask again to see the current versions."
             | wenlan_types::requests::WAITING_MEMORY_CHANGED
+            | wenlan_types::requests::WAITING_MEMORY_REPLACED
             | TOOL_SYNC_OFF
             | "A tool's rule file needs review first. Review it in Rules, then confirm this preference again."
             | "This link is already saved outside the Space this connection is limited to. Nothing was saved or changed. Tell the person"
@@ -992,6 +996,7 @@ pub(crate) fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
             | "attachment_too_large"
             | "attachment_empty"
             | "page_is_the_persons"
+            | "page_changed"
             | "permanent_delete_needs_person"
             | "confirm_needs_person"
             | "personal_rule_credential"
@@ -1094,11 +1099,16 @@ pub(crate) fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
         || code == "web_suggestion_refused"
     {
         if let Some((_, detail)) = reason.split_once(':') {
+            let steep = code.starts_with("steep_");
             let detail: String = detail
                 .trim()
                 .chars()
-                .filter(|c| !c.is_control())
-                .take(DETAIL_MAX_CHARS)
+                .filter(|c| !c.is_control() || (steep && *c == '\n'))
+                .take(if steep {
+                    STEEP_MAX_CHARS
+                } else {
+                    DETAIL_MAX_CHARS
+                })
                 .collect();
             if !detail.is_empty() {
                 return Some(format!("{code}: {detail}"));
@@ -1132,6 +1142,10 @@ fn source_read_detail(detail: &str) -> Option<String> {
 /// Longest `code_basis_invalid`, steep, `citations_unsupported` or
 /// `look_refused` explanation kept for the agent.
 const DETAIL_MAX_CHARS: usize = 500;
+
+/// A steep refusal lists the sentences of the page to put back or fix, one a
+/// line: cut short, the agent can't.
+const STEEP_MAX_CHARS: usize = 8000;
 
 #[cfg(test)]
 mod tests {
@@ -1296,6 +1310,13 @@ mod tests {
         let citations = br#"{"error":"steep_citations: the rewrite was not saved: 1 citation(s) name a source number that is not in this claim (3 verified, 0 unverified, 1 stripped)"}"#;
         let reason = parse_api_error_reason(citations).expect("steep reason survives");
         assert!(reason.contains("1 stripped"), "{reason}");
+
+        // The list of sentences to fix arrives whole, one a line.
+        let line = format!("\n- {}", "word ".repeat(100).trim());
+        let whole = format!("steep_invalid: 7 sentence(s) are gone:{}", line.repeat(7));
+        let body = serde_json::json!({ "error": whole }).to_string();
+        let reason = parse_api_error_reason(body.as_bytes());
+        assert_eq!(reason.as_deref(), Some(whole.as_str()));
 
         // A steep code is no licence for an unprefixed message.
         assert_eq!(

@@ -9,6 +9,32 @@ use crate::{Space, WriteOutcome, WriteSpaceSource};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+/// What a request that failed because the disk is full answers, whatever the
+/// database or a file said about it. Holds no submitted text or path.
+pub const DISK_FULL: &str =
+    "This computer's disk is full, so Wenlan could not finish this. Free some space, then try again.";
+
+/// What a request that failed because the pages folder takes no new file
+/// answers. Holds no submitted text or path.
+pub const PAGES_FOLDER_LOCKED: &str =
+    "Wenlan may not write in its pages folder, so it could not finish this. Give your user account write access to that folder, then try again. `wenlan doctor` names the folder.";
+
+/// What a request that failed because the library's own files may not be
+/// changed answers. Holds no submitted text or path.
+pub const LIBRARY_LOCKED: &str =
+    "Wenlan may not write in its own library, so it could not finish this. Its files may belong to another account, as after `sudo wenlan`: make them your account's again, then run `wenlan stop` and `wenlan start`. `wenlan doctor` names the folder.";
+
+/// Whether a failure, in SQLite's own words, is [`LIBRARY_LOCKED`].
+pub fn library_is_locked(failure: &str) -> bool {
+    failure.contains("attempt to write a readonly database")
+}
+
+/// Whether a failure's message is a fixed sentence of Wenlan's that says what
+/// is wrong with this computer and what to do.
+pub fn says_what_to_fix(message: &str) -> bool {
+    [DISK_FULL, PAGES_FOLDER_LOCKED, LIBRARY_LOCKED].contains(&message)
+}
+
 /// Whether a refusal in JSON has Wenlan's own shape: a machine reason, or an
 /// error that says something. Many servers answer with a bare "Not Found" or
 /// "Unauthorized", and that does not say who spoke.
@@ -88,7 +114,7 @@ pub struct StoreMemoryResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub write_outcome: Option<WriteOutcome>,
     /// For a decision saved without `supersedes`: the standing decisions
-    /// closest to it. The AI tool that saved it knows whether it takes the
+    /// closest to it; for a fact, the one saved before that is much like it. The AI tool that saved it knows whether it takes the
     /// place of one, and says so by saving the same text with `supersedes`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub earlier_decisions: Vec<EarlierDecision>,
@@ -785,6 +811,10 @@ pub struct ForgetMemoryResponse {
     /// False from an older daemon, which destroyed the memory.
     #[serde(default)]
     pub restorable: bool,
+    /// Names this one forgetting, for `?forgotten_version=` on the restore.
+    /// `None` when the memory was already forgotten.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forgotten_version: Option<i64>,
 }
 
 /// Result of `POST /api/memory/restore/{source_id}`.
@@ -1009,6 +1039,10 @@ pub struct PageReadResponse {
     /// the person's answer, so the page may be out of date.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub update_waiting: bool,
+    /// Suggestions the person said no to, for sentences the page still says,
+    /// newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub turned_down: Vec<crate::authorship::TurnedDownChange>,
     /// The body in its three layers (short, the part for people, the details
     /// for AI), so a reader need not parse `page.content`. Older daemons omit
     /// it.
@@ -1082,6 +1116,49 @@ pub struct ImportMemoriesResponse {
     pub space: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space_source: Option<WriteSpaceSource>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct CreatedSpace {
+    #[serde(flatten)]
+    pub space: Space,
+    /// Whether this request made it; `false` when the repository had one.
+    #[serde(default)]
+    pub made: bool,
+    /// How many earlier saves of the repository moved into it.
+    #[serde(default)]
+    pub joined: usize,
+}
+
+impl CreatedSpace {
+    /// The one line a first save says about the Space it made, or `None` when
+    /// it made none.
+    pub fn line(&self) -> Option<String> {
+        if !self.made {
+            return None;
+        }
+        let name = &self.space.name;
+        let joined = match self.joined {
+            0 => String::new(),
+            1 => " 1 earlier save from it came along.".to_owned(),
+            n => format!(" {n} earlier saves from it came along."),
+        };
+        Some(format!(
+            "First save from {name}: it now has its own Space, '{name}'.{joined} \
+             `wenlan spaces delete {}` takes the Space back; the saves stay.",
+            shell_word(name)
+        ))
+    }
+}
+
+/// `name` as one word of a command a person can paste.
+fn shell_word(name: &str) -> String {
+    let plain = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '.');
+    if !name.starts_with('-') && name.chars().all(plain) {
+        name.to_owned()
+    } else {
+        format!("\"{name}\"")
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -1890,6 +1967,14 @@ pub struct PageChangelogEntry {
     /// The earlier version this one put back ("restored version N").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restored_from: Option<i64>,
+    /// The sentences an AI tool took off the page in this version, each with
+    /// its reason (UX-ASK-8).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<crate::steep::SteepLeftOut>,
+    /// The saved decision this version was changed for (UX-HAND-17): the same
+    /// id on every page that changed for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<String>,
 }
 
 impl PageChangelogEntry {
@@ -2011,11 +2096,29 @@ pub struct PageHistoryItem {
     /// For an edit that put an earlier version back: that version.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restored_from: Option<i64>,
+    /// The sentences an AI tool took off the page in this version, each with
+    /// its reason (UX-ASK-8).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<crate::steep::SteepLeftOut>,
+    /// The decision this version was changed for (UX-HAND-17).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<PageChangeDecision>,
     /// For the person's saves listed as one change (UX-HIST-3): the first
     /// version of the run. `version` is its last; every version in between is
     /// still stored. None for an entry that is a single version.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_version: Option<i64>,
+}
+
+/// The decision a page changed for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageChangeDecision {
+    /// The saved item's id, the same on every page that changed for it.
+    pub id: String,
+    /// The line the person typed when there is one, or else the saved text.
+    pub text: String,
+    /// `text` is the person's own line, not the AI's wording.
+    pub typed: bool,
 }
 
 // ===== Sources =====
@@ -3447,6 +3550,9 @@ pub struct KnowledgeFoldersResponse {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct CreateKnowledgeFolderResponse {
     pub path: String,
+    /// The folder was there before this call.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub existed: bool,
 }
 /// Where the renamed folder is now.
 #[derive(Debug, Serialize, Deserialize)]
@@ -3458,6 +3564,9 @@ pub struct RenameKnowledgeFolderResponse {
 pub struct DeleteKnowledgeFolderResponse {
     pub path: String,
     pub archived_pages: usize,
+    /// Each page this archived, and the version that left it at.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub archived: Vec<(String, i64)>,
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub struct MovePageResponse {

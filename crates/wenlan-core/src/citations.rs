@@ -842,6 +842,13 @@ pub(crate) fn take_memory_chunks(
         .collect()
 }
 
+/// Whether these sources together support the sentence: what
+/// [`claim_support`] says first, without weighing each source against all the
+/// others.
+pub(crate) fn supported(sentence: &str, sources: &[&NumberedSource]) -> bool {
+    bounded_support(sentence, sources, &MemoryChunks::default()) >= 0.5
+}
+
 /// Recheck one claim against its cited sources' current text, with the same
 /// two tiers and floor [`process_citation_output`] uses: the sentence first,
 /// then its paragraph. Returns whether the union supports it, the scope that

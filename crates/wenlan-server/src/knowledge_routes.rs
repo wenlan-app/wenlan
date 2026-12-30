@@ -279,7 +279,13 @@ pub async fn handle_link_vault(
             }
             let folder =
                 wenlan_core::linked_vault::folder_name_for(&vault, &pages, &cfg.linked_vaults);
-            wenlan_core::linked_vault::check_link(&vault, &pages, &folder, &cfg.linked_vaults)?;
+            wenlan_core::linked_vault::check_link(
+                &vault,
+                &pages,
+                &wenlan_core::config::own_folders(),
+                &folder,
+                &cfg.linked_vaults,
+            )?;
             let link = wenlan_core::linked_vault::LinkedVault {
                 path: vault.clone(),
                 folder,
@@ -738,14 +744,14 @@ pub async fn handle_create_knowledge_folder(
     let root = root
         .ok_or_else(|| ServerError::ValidationError("Wiki projection is not configured".into()))?;
     let projection_write = db.begin_page_projection_write();
-    let path = tokio::task::spawn_blocking(move || {
+    let (path, existed) = tokio::task::spawn_blocking(move || {
         let _projection_write = projection_write;
-        wenlan_core::export::knowledge::create_knowledge_folder(&root, &req.parent_path, &req.name)
+        wenlan_core::export::knowledge::add_knowledge_folder(&root, &req.parent_path, &req.name)
     })
     .await
     .map_err(|e| ServerError::Internal(e.to_string()))??;
     Ok(crate::member_view::PageResponse::Local(
-        wenlan_types::responses::CreateKnowledgeFolderResponse { path },
+        wenlan_types::responses::CreateKnowledgeFolderResponse { path, existed },
     ))
 }
 
@@ -879,6 +885,7 @@ pub async fn handle_rename_knowledge_folder(
 pub async fn handle_delete_knowledge_folder(
     axum::extract::State(state): axum::extract::State<SharedState>,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
+    peer: crate::rulesync_routes::personal_rules::ai_tool::Peer,
     headers: axum::http::HeaderMap,
     Json(req): Json<wenlan_types::requests::DeleteKnowledgeFolderRequest>,
 ) -> Result<Json<wenlan_types::responses::DeleteKnowledgeFolderResponse>, ServerError> {
@@ -901,6 +908,9 @@ pub async fn handle_delete_knowledge_folder(
     }
     let root = root
         .ok_or_else(|| ServerError::ValidationError("Wiki projection is not configured".into()))?;
+    if let Some(yes) = &req.yes {
+        crate::ai_memory_import::require_memory_answer(&headers, peer, yes.source)?;
+    }
     let folder = req.path.trim_matches('/').to_string();
     let missing = || {
         folder_error(
@@ -955,11 +965,22 @@ pub async fn handle_delete_knowledge_folder(
             format!("A page in “{folder}” can't be archived, so the folder stays. Move that page out first, then delete it."),
         )
     };
+    let count = contents.pages.len();
+    if req.yes.as_ref().is_some_and(|yes| yes.shown_pages != count) {
+        return Err(folder_error(
+            StatusCode::CONFLICT,
+            "folder_changed",
+            format!(
+                "“{folder}” changed while the person was asked. Nothing was deleted; ask again."
+            ),
+        ));
+    }
     let mut persons = 0;
     for id in &contents.pages {
         match crate::page_routes::folder_page_kept(&db, &headers, id).await? {
             Some(crate::page_routes::FolderPageKept::Stays) => return Err(stays()),
-            Some(crate::page_routes::FolderPageKept::Persons) => persons += 1,
+            Some(crate::page_routes::FolderPageKept::Persons) if req.yes.is_none() => persons += 1,
+            Some(crate::page_routes::FolderPageKept::Persons) => {}
             None => {}
         }
     }
@@ -967,10 +988,9 @@ pub async fn handle_delete_knowledge_folder(
         return Err(folder_error(
             StatusCode::CONFLICT,
             "folder_has_persons_pages",
-            format!("“{folder}” holds pages with the person's own writing or locked for their review ({persons}), so only they can delete it: from the folder's menu in Wenlan, or by running `wenlan pages delete-folder` in their own terminal. Nothing was changed."),
+            format!("“{folder}” holds pages with the person's own writing or locked for their review ({persons} of {count}), so only they can delete it: from the folder's menu in Wenlan, or by running `wenlan pages delete-folder` in their own terminal. Nothing was changed."),
         ));
     }
-    let count = contents.pages.len();
     if count > 0 && !req.archive_pages {
         return Err(ServerError::Structured {
             status: StatusCode::CONFLICT,
@@ -990,6 +1010,7 @@ pub async fn handle_delete_knowledge_folder(
     };
     let under = format!("{folder}/");
     let mut archived_pages = 0;
+    let mut archived = Vec::new();
     for id in &contents.pages {
         // A page moved out since the folder was read is not the folder's any more.
         let here = {
@@ -1001,9 +1022,21 @@ pub async fn handle_delete_knowledge_folder(
         if !here.is_some_and(|file| file.starts_with(&under)) {
             continue;
         }
-        match crate::page_routes::archive_folder_page(&state, &db, &root, &headers, id).await {
-            Ok(true) => archived_pages += 1,
-            Ok(false) => return Err(busy()),
+        match crate::page_routes::archive_folder_page(
+            &state,
+            &db,
+            &root,
+            &headers,
+            id,
+            req.yes.is_some(),
+        )
+        .await
+        {
+            Ok((true, version)) => {
+                archived_pages += 1;
+                archived.extend(version.map(|version| (id.clone(), version)));
+            }
+            Ok((false, _)) => return Err(busy()),
             Err(error) => {
                 tracing::warn!("folder delete stopped at page {id}: {error}");
                 return Err(busy());
@@ -1032,6 +1065,7 @@ pub async fn handle_delete_knowledge_folder(
         wenlan_types::responses::DeleteKnowledgeFolderResponse {
             path: folder,
             archived_pages,
+            archived,
         },
     ))
 }

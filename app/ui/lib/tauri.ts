@@ -1394,6 +1394,16 @@ export interface AdoptedSkillUpdate {
 }
 
 export type SavedSkillScope = { kind: "shared" } | { kind: "tool"; tool: string };
+/** One text of a skill whose copies differ, in the words only it has (UX-SKILL-53). */
+export interface SkillWording {
+  tools: string[];
+  says?: string[];
+  /** Set when `says` is empty: the sentences this text does without. */
+  lacks?: string[];
+  more?: number;
+  other_files?: string[];
+}
+
 export interface RulesSkillProposal {
   id: string;
   name: string;
@@ -1419,7 +1429,7 @@ export interface RulesSkillProposal {
   /** Why an AI tool's save asks instead of going on by itself: the check that stopped it (UX-SKILL-50). */
   hold?: RulesSkillHold;
   /** Several tools keep their own, different copy of this new skill: one card, the newest copy as its text (UX-SKILL-53). */
-  twin?: { newer: string; older: string[] };
+  twin?: { newer: string; older: string[]; wordings?: SkillWording[]; /** The wordings say every difference. */ all_said?: boolean };
 }
 
 export type RulesSkillHold = "runs_command" | "looks_like_key" | "hidden_text" | "file_added_or_removed" | "other_version"
@@ -1567,7 +1577,26 @@ export interface ToolChangeSentLine {
   from_ai_tool?: boolean;
   added?: boolean;
   answer?: "accepted" | "added" | "dismissed";
+  /** The old and the new words of the skill's text (UX-ASK-5). */
+  changes?: TextChanges;
+  /** The same changes in whole sentences, up to a limit. */
+  all_changes?: { old?: string; new?: string }[];
+  /** The skill's other files that changed with it. */
+  other_files?: string[];
+  /** The person's other tools that did not get it, and why. Absent when Wenlan did not note them. */
+  left_out?: ToolLeftOut[];
+  /** The tool it was made in has moved on since, so it is only in `tools`. */
+  earlier?: boolean;
   at: number;
+}
+export interface TextChanges {
+  count: number;
+  /** The first changes; without `old` one was added, without `new` it was taken out. Empty when most of the text is new. */
+  shown?: { old?: string; new?: string }[];
+}
+export interface ToolLeftOut {
+  tool: string;
+  why: "not_there" | "own_version";
 }
 export interface SkillUpdatedLine {
   /** Names this update for Undo. */
@@ -1828,6 +1857,8 @@ export interface SharedSyncCounts {
   conflicts: number;
   skipped: number;
   held_back?: number;
+  /** The library's new pages left for the next pass. */
+  waiting?: number;
 }
 
 export interface SharedSyncRun {
@@ -3332,6 +3363,22 @@ export async function confirmSpace(name: string): Promise<void> {
 export interface SidebarOrder { shown: string[] | null; more: string[]; inside: Record<string, string[]>; }
 export function getSidebarOrder(): Promise<SidebarOrder> {
   return invoke("get_sidebar_order");
+}
+/** One change to the About you page; `by` is missing for the person's own. */
+export interface AboutYouChange { id: string; at: number; by?: string | null; added?: string[]; removed?: string[]; }
+/** The person's page of facts about themself (`USER.md`), not a page of the library. */
+export interface AboutYou { text: string; lines: string[]; version: string; last_change?: AboutYouChange | null; untold?: AboutYouChange[]; }
+export interface AboutYouChanged { page: AboutYou; change?: AboutYouChange | null; told: string; }
+export function getAboutYou(): Promise<AboutYou> {
+  return invoke("get_about_you");
+}
+/** `base` is the text the edit started from; Wenlan merges what changed
+    since. The same `id` sent again is saved once. */
+export function saveAboutYou(text: string, base: string, id: string): Promise<AboutYouChanged> {
+  return invoke("save_about_you", { text, base, id });
+}
+export function undoAboutYou(id: string): Promise<AboutYouChanged> {
+  return invoke("undo_about_you", { id });
 }
 export function setSidebarOrder(order: SidebarOrder): Promise<SidebarOrder> {
   return invoke("set_sidebar_order", { order });

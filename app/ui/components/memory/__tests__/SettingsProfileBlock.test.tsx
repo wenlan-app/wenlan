@@ -28,6 +28,7 @@ vi.mock("../../../lib/tauri", () => ({
   }),
   updateProfile: updateProfileMock,
   githubSignIn: githubSignInMock,
+  wenlanAccount: vi.fn().mockResolvedValue({ state: "off", sign_ins: [], computers: [] }),
   setAvatar: vi.fn().mockResolvedValue(null),
   removeAvatar: vi.fn().mockResolvedValue(null),
   getCaptureStats: vi.fn().mockResolvedValue({ clipboard: 0, screen: 0 }),

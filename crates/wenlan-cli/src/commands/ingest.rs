@@ -37,6 +37,8 @@ pub enum SourcesCommand {
         #[arg(long = "type", value_enum, default_value_t = SourceKind::Directory)]
         source_type: SourceKind,
     },
+    /// The folders and files Wenlan reads, and what is wrong with one it cannot.
+    List,
     /// Stop reading a folder or file source (what it already brought in stays),
     /// or delete Wenlan's saved copy of a link. Asks first.
     Remove {
@@ -138,6 +140,64 @@ fn find_source<'a>(sources: &'a [Source], wanted: &str) -> Result<&'a Source, St
     }
 }
 
+/// Whether the folder or file is known to be gone. A Zotero collection has no
+/// folder here, and one that may not be looked at is not gone.
+fn is_gone(source: &Source) -> bool {
+    source.source_type != wenlan_types::sources::SourceType::Zotero
+        && matches!(source.path.try_exists(), Ok(false))
+}
+
+/// Each connected folder or file: where it is, how many files are in it, when
+/// Wenlan last read it, and why it cannot read it now. `gone` says whether
+/// one is no longer on this computer.
+fn sources_as_text(sources: &[Source], gone: impl Fn(&Source) -> bool) -> String {
+    use wenlan_types::sources::SyncStatus;
+    if sources.is_empty() {
+        return "Wenlan reads no folder yet. `wenlan sources add <folder>` connects one.\n".into();
+    }
+    let mut out = String::new();
+    for source in sources {
+        let mut said = vec![match source.file_count {
+            1 => "1 file".to_string(),
+            count => format!("{count} files"),
+        }];
+        if let Some(space) = &source.space {
+            said.push(format!("Space: {space}"));
+        }
+        match source.queued_files + source.waiting_files {
+            0 => {}
+            left => said.push(format!("{left} still to read")),
+        }
+        if matches!(source.status, SyncStatus::Paused) {
+            said.push("changes are not followed".into());
+        }
+        match (&source.status, source.last_sync) {
+            (SyncStatus::Error(why) | SyncStatus::Unavailable(why), _) => {
+                said.push(format!("cannot be read now: {why}"));
+            }
+            _ if gone(source) => {
+                said.push("cannot be read now: it is not there any more".into());
+            }
+            (_, Some(at)) => said.push(format!("last read {}", super::backup::day(at))),
+            (_, None) => said.push("not read yet".into()),
+        }
+        match source.last_sync_errors {
+            0 => {}
+            1 => said.push("1 file had trouble".into()),
+            many => said.push(format!("{many} files had trouble")),
+        }
+        out.push_str(&format!(
+            "{}\n  {}\n",
+            source
+                .display_name
+                .clone()
+                .unwrap_or_else(|| source.path.display().to_string()),
+            said.join(" · ")
+        ));
+    }
+    out
+}
+
 /// The saved copy of a link: a saved link is a `webpage` keyed by its link.
 async fn remove_saved_link(
     client: &WenlanClient,
@@ -219,6 +279,22 @@ pub async fn run_sources(
         }
         SourcesCommand::Add { path, source_type } => {
             run_in_space(client, registered, format, quiet, path, source_type, space).await
+        }
+        SourcesCommand::List => {
+            let sources = client.list_sources().await?;
+            if quiet {
+                return Ok(());
+            }
+            match format {
+                ResolvedFormat::Json => print_json(&sources),
+                ResolvedFormat::Table => {
+                    print!(
+                        "{}",
+                        sources_as_text(&sources, |source| client.is_local() && is_gone(source))
+                    );
+                    Ok(())
+                }
+            }
         }
         SourcesCommand::Remove { source, yes } => remove_source(client, quiet, &source, yes).await,
         SourcesCommand::AiMemory { action } => {
@@ -331,6 +407,15 @@ fn is_zip(path: &std::path::Path) -> bool {
             .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
 }
 
+fn full_path(path: &std::path::Path) -> Result<PathBuf> {
+    std::fs::canonicalize(path).map_err(|error| match error.kind() {
+        std::io::ErrorKind::NotFound => {
+            anyhow::anyhow!("There is no file or folder at {}.", path.display())
+        }
+        _ => anyhow::Error::new(error).context(format!("Could not open {}", path.display())),
+    })
+}
+
 /// Bring in the chats of a ChatGPT or Claude export.
 async fn import_chats(
     client: &WenlanClient,
@@ -339,8 +424,7 @@ async fn import_chats(
     path: &std::path::Path,
     space: Option<&str>,
 ) -> Result<()> {
-    let abs = std::fs::canonicalize(path)
-        .with_context(|| format!("resolving path: {}", path.display()))?;
+    let abs = full_path(path)?;
     let result = client
         .import_chat_export(&abs.to_string_lossy())
         .await
@@ -401,23 +485,34 @@ fn chats_line(result: &wenlan_types::import::ImportChatExportResponse) -> String
 /// Best effort: a failed count prints no hint, never an error.
 async fn print_next_step(client: &WenlanClient) {
     let waiting = client.new_material_total().await.ok();
-    let background = wenlan_core::config::load_config().background_ai_enabled();
+    // Allowed is not enough: with no model chosen nothing runs in the background.
+    let background = super::setup::steep_is_set_up(&wenlan_core::config::load_config());
     if let Some(line) = next_step_line(background, waiting) {
         println!("{line}");
     }
 }
 
-pub async fn run(
-    client: &WenlanClient,
-    format: ResolvedFormat,
-    quiet: bool,
-    path: PathBuf,
-    source_type: SourceKind,
-) -> Result<()> {
-    run_in_space(client, client, format, quiet, path, source_type, None).await
+/// The folder named during `wenlan setup`: one line when all of it was read,
+/// the full counts otherwise.
+pub(super) async fn bring_in_during_setup(client: &WenlanClient, folder: PathBuf) -> Result<()> {
+    let name = folder.file_name().unwrap_or(folder.as_os_str());
+    let name = name.to_string_lossy().into_owned();
+    let source_type = SourceKind::Directory;
+    let (id, stats) = register_and_sync(client, client, folder, source_type, None).await?;
+    if stats.ingested > 0 && stats.ingested == stats.files_found && stats.left_out.unwrap_or(0) == 0
+    {
+        let s = if stats.ingested == 1 { "" } else { "s" };
+        println!("Brought in {} file{s} from {name}.", stats.ingested);
+    } else {
+        print!("{}", format_stats(&id, &stats));
+    }
+    if stats.ingested > 0 || stats.queued_files.is_some_and(|queued| queued > 0) {
+        print_next_step(client).await;
+    }
+    Ok(())
 }
 
-/// [`run`] for a client that sends `space` as its Space header, so a
+/// For a client that sends `space` as its Space header, so a
 /// source added before under another Space gets one line saying where its
 /// pages stay.
 async fn run_in_space(
@@ -429,19 +524,7 @@ async fn run_in_space(
     source_type: SourceKind,
     space: Option<&str>,
 ) -> Result<()> {
-    // Resolve to an absolute, canonical path so the daemon stores a stable key
-    // and an idempotent re-run matches the existing registration.
-    let abs = std::fs::canonicalize(&path)
-        .with_context(|| format!("resolving path: {}", path.display()))?;
-    let abs_str = plain_path(abs.to_string_lossy().into_owned());
-
-    let source = register_source(client, registered, source_type, &abs_str).await?;
-    if let Some(line) = earlier_space_line(space, source.space.as_deref()) {
-        eprintln!("wenlan: {line}");
-    }
-    let id = source.id;
-    let stats = registered.sync_source(&id).await?;
-
+    let (id, stats) = register_and_sync(client, registered, path, source_type, space).await?;
     if quiet {
         return Ok(());
     }
@@ -455,6 +538,27 @@ async fn run_in_space(
         }
     }
     Ok(())
+}
+
+async fn register_and_sync(
+    client: &WenlanClient,
+    registered: &WenlanClient,
+    path: PathBuf,
+    source_type: SourceKind,
+    space: Option<&str>,
+) -> Result<(String, SyncStats)> {
+    // Resolve to an absolute, canonical path so the daemon stores a stable key
+    // and an idempotent re-run matches the existing registration.
+    let abs = full_path(&path)?;
+    let abs_str = plain_path(abs.to_string_lossy().into_owned());
+
+    let source = register_source(client, registered, source_type, &abs_str).await?;
+    if let Some(line) = earlier_space_line(space, source.space.as_deref()) {
+        eprintln!("wenlan: {line}");
+    }
+    let id = source.id;
+    let stats = registered.sync_source(&id).await?;
+    Ok((id, stats))
 }
 
 /// The step after an import that left material no page uses yet, for the
@@ -605,6 +709,70 @@ mod tests {
             assert_eq!(next_step_line(background, Some(0)), None);
             assert_eq!(next_step_line(background, None), None);
         }
+    }
+
+    #[test]
+    fn ux_cli_4_connected_folders_are_listed_with_what_is_wrong() {
+        use wenlan_types::sources::{SourceType, SyncStatus};
+        assert_eq!(
+            sources_as_text(&[], |_| false),
+            "Wenlan reads no folder yet. `wenlan sources add <folder>` connects one.\n"
+        );
+        let notes = Source {
+            display_name: None,
+            id: "directory-notes".into(),
+            source_type: SourceType::Directory,
+            path: "/home/me/notes".into(),
+            status: SyncStatus::Active,
+            last_sync: None,
+            file_count: 1,
+            memory_count: 0,
+            last_sync_errors: 2,
+            last_sync_error_detail: None,
+            space: Some("work".into()),
+            queued_files: 0,
+            waiting_files: 0,
+            is_file: false,
+        };
+        let gone = Source {
+            path: "/home/me/gone".into(),
+            status: SyncStatus::Unavailable("the folder is not there".into()),
+            file_count: 3,
+            last_sync_errors: 0,
+            space: None,
+            ..notes.clone()
+        };
+        let once = Source {
+            path: "/home/me/once".into(),
+            status: SyncStatus::Paused,
+            file_count: 5,
+            waiting_files: 2,
+            last_sync_errors: 0,
+            space: None,
+            ..notes.clone()
+        };
+        let deleted = Source {
+            path: "/home/me/deleted".into(),
+            waiting_files: 0,
+            ..once.clone()
+        };
+        assert_eq!(
+            sources_as_text(&[notes.clone(), gone, once, deleted], |source| source.path.ends_with("deleted")),
+            "/home/me/notes\n  1 file · Space: work · not read yet · 2 files had trouble\n\
+             /home/me/gone\n  3 files · cannot be read now: the folder is not there\n\
+             /home/me/once\n  5 files · 2 still to read · changes are not followed · not read yet\n\
+             /home/me/deleted\n  5 files · changes are not followed · cannot be read now: it is not there any more\n"
+        );
+        let mut collection = Source {
+            display_name: Some("Thesis".into()),
+            source_type: SourceType::Zotero,
+            path: "zotero://collection/1".into(),
+            ..notes
+        };
+        assert!(sources_as_text(&[collection.clone()], is_gone).starts_with("Thesis\n  1 file"));
+        assert!(!is_gone(&collection));
+        collection.source_type = SourceType::Directory;
+        assert!(is_gone(&collection));
     }
 
     #[test]

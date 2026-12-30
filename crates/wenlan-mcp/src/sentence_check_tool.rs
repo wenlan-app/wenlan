@@ -5,10 +5,8 @@ use super::ai_memory_tool::trusted;
 use super::WenlanMcpServer;
 use crate::client::{WenlanClient, WenlanError};
 use rmcp::model::{CallToolResult, ContentBlock};
-use wenlan_types::ai_memory_import::{
-    AiMemoryAnswer, AiMemorySessionRequest, AiMemorySessionState,
-};
-use wenlan_types::steep::{CheckedPage, SentenceCheck};
+use wenlan_types::ai_memory_import::{AiMemoryAnswer, AiMemorySessionState};
+use wenlan_types::steep::{CheckedPage, SentenceCheck, SentenceCheckRequest, WaitingPage};
 
 const AGAIN: &str = "steep(action=\"check\")";
 
@@ -22,7 +20,7 @@ fn checked_text(pages: &[CheckedPage]) -> Option<String> {
         return None;
     }
     let mut out = String::from(
-        "Changed so far. Under the full answer to the user's own request, tell them in one short line per page: how many sentences, on which page, because of which decision, and that they can say undo.",
+        "Changed so far. Under the full answer to the user's own request, tell them in one short line per page: how many sentences, on which page, because of which decision, and once that they can say undo, which takes all of it back.",
     );
     for (at, page) in pages.iter().enumerate() {
         let mut did = Vec::new();
@@ -46,7 +44,48 @@ fn checked_text(pages: &[CheckedPage]) -> Option<String> {
                 count(page.suggested, "suggestion waits", "suggestions wait")
             ));
         }
+        if page.left > 0 {
+            did.push(
+                "it still says something a decision changed, where this check can't change it all together, such as in a quotation or a drawing; the page stays marked as out of date, for a later run. Say so once; never ask the user to run anything"
+                    .to_string(),
+            );
+        }
         out.push_str(&format!("\n- \"{}\": {}", page.title, did.join("; ")));
+        for own in &page.own {
+            out.push_str(&format!(
+                "\n  - the user's own sentence, changed because they typed \"{}\"; show them both, old then new: \"{}\" -> \"{}\"",
+                own.said, own.before, own.after
+            ));
+        }
+    }
+    Some(out)
+}
+
+/// The pages a changed decision has not reached, and what happens to them.
+fn waits_text(pages: &[WaitingPage], still_asking: bool) -> Option<String> {
+    if pages.is_empty() {
+        return None;
+    }
+    if still_asking {
+        let titles: Vec<_> = pages.iter().map(|p| format!("\"{}\"", p.title)).collect();
+        return Some(format!(
+            "Not finished yet: {}. If you answer the user before this says to stop, tell them in one short line that these may still say the old decision and are checked in a later conversation.",
+            titles.join(", ")
+        ));
+    }
+    let mut out = String::from(
+        "Still waiting, so say it in one short line too: these pages may still say the old decision. The next Claude Code or Codex conversation checks the ones not checked yet; one that could not be finished stays marked, for a later run. Never ask the user to run anything.",
+    );
+    for page in pages {
+        out.push_str(&format!(
+            "\n- \"{}\": {}",
+            page.title,
+            if page.tried {
+                "not finished yet"
+            } else {
+                "not checked yet"
+            }
+        ));
     }
     Some(out)
 }
@@ -60,9 +99,15 @@ fn check_text(check: &SentenceCheck) -> String {
         (AiMemorySessionState::Question | AiMemorySessionState::Waiting, _) => {
             format!("The next question is not ready. Call {AGAIN} again.")
         }
+        (AiMemorySessionState::Unfinished, _) if !check.waits.is_empty() => {
+            "A check of pages is already running. If it is yours, finish its open question; if not, there is nothing to answer here.".into()
+        }
         (AiMemorySessionState::Unfinished, _) => format!(
             "Not everything was checked: an answer was missing, or something changed meanwhile. Leave it for the next conversation, or call {AGAIN} once more."
         ),
+        (AiMemorySessionState::Done, _) if !check.waits.is_empty() => {
+            "Stop here: this conversation checked its share.".into()
+        }
         (AiMemorySessionState::Done, _) => {
             "Nothing is left to check. Nothing more to do.".into()
         }
@@ -73,10 +118,21 @@ fn check_text(check: &SentenceCheck) -> String {
             "Automatic Steep checks the pages by itself. Nothing to do here.".into()
         }
     };
-    match checked_text(&check.checked) {
-        Some(changed) => format!("{changed}\n\n{next}"),
-        None => next,
-    }
+    [
+        checked_text(&check.checked),
+        waits_text(
+            &check.waits,
+            matches!(
+                check.state,
+                AiMemorySessionState::Question | AiMemorySessionState::Waiting
+            ),
+        ),
+        Some(next),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join("\n\n")
 }
 
 impl WenlanMcpServer {
@@ -93,6 +149,40 @@ impl WenlanMcpServer {
             })
     }
 
+    /// The first page a decision just saved here may have made wrong
+    /// (UX-HAND-17). `None` when there is nothing to look at, or this
+    /// conversation is not the one to do it.
+    pub(super) async fn decision_pages_line(
+        &self,
+        client: &WenlanClient,
+        decision: &str,
+    ) -> Option<String> {
+        if !trusted(self) {
+            return None;
+        }
+        let request = SentenceCheckRequest {
+            answer: None,
+            decision: Some(decision.to_string()),
+        };
+        let check: SentenceCheck = client
+            .post("/api/steep/sentences/next", &request)
+            .await
+            .ok()?;
+        let working = matches!(
+            check.state,
+            AiMemorySessionState::Question | AiMemorySessionState::Waiting
+        );
+        (working || !check.checked.is_empty() || !check.waits.is_empty()).then(|| {
+            if !working {
+                return check_text(&check);
+            }
+            format!(
+                "The user changed a decision, and pages of theirs may still say the old one. Bring them up to date now, before you write your answer, unless the user said not to: they switched this on in Wenlan, each change is shown to them and can be undone, so don't ask them first. At most a few short questions, one page each, until it says to stop. This comes before any other check you were told of at the start, and its limits do not count here.\n\n{}",
+                check_text(&check)
+            )
+        })
+    }
+
     pub(super) async fn check_sentences_impl(
         &self,
         token: Option<String>,
@@ -104,10 +194,11 @@ impl WenlanMcpServer {
                 "Only a Claude Code or Codex conversation on this computer that is not limited to one Space checks the user's pages. Nothing was changed.",
             )]);
         }
-        let request = AiMemorySessionRequest {
+        let request = SentenceCheckRequest {
             answer: token
                 .zip(content)
                 .map(|(id, text)| AiMemoryAnswer { id, text }),
+            decision: None,
         };
         match self
             .session_client(session)
@@ -130,28 +221,65 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ux_hand_16_what_a_check_could_not_finish_is_not_handed_to_the_person() {
+        let text = check_text(&SentenceCheck {
+            state: AiMemorySessionState::Done,
+            decisions: 0,
+            pages: 0,
+            question: None,
+            waits: vec![WaitingPage {
+                page_id: "page_2".into(),
+                title: "Old plan".into(),
+                tried: true,
+            }],
+            checked: vec![CheckedPage {
+                page_id: "page_1".into(),
+                title: "Launch plan".into(),
+                changed: 0,
+                suggested: 0,
+                left: 1,
+                before: 3,
+                version: 3,
+                own: Vec::new(),
+            }],
+        });
+        assert_eq!(text.matches("for a later run").count(), 2, "{text}");
+        assert_eq!(text.matches("ever ask the user to run anything").count(), 2);
+        assert!(!text.contains("\"steep\""), "{text}");
+    }
+
+    #[test]
     fn ux_hand_9_a_check_names_each_page_it_changed_and_the_way_back() {
         let check = SentenceCheck {
             state: AiMemorySessionState::Done,
             decisions: 0,
             pages: 0,
             question: None,
+            waits: Vec::new(),
             checked: vec![
                 CheckedPage {
                     page_id: "page_1".into(),
                     title: "Launch plan".into(),
                     changed: 2,
                     suggested: 0,
+                    left: 0,
                     before: 3,
                     version: 5,
+                    own: Vec::new(),
                 },
                 CheckedPage {
                     page_id: "page_2".into(),
                     title: "My notes".into(),
                     changed: 0,
                     suggested: 1,
+                    left: 0,
                     before: 7,
                     version: 7,
+                    own: vec![wenlan_types::steep::OwnSentenceChange {
+                        before: "We ship on Monday.".into(),
+                        after: "We ship on Friday.".into(),
+                        said: "let's ship on Friday".into(),
+                    }],
                 },
             ],
         };
@@ -161,6 +289,17 @@ mod tests {
             text.contains("\"My notes\": 1 suggestion waits for the user"),
             "{text}"
         );
+        // UX-ASK-5: their own sentence is shown as it was and as it is now.
+        assert!(text.contains("they typed \"let's ship on Friday\"; show them both, old then new: \"We ship on Monday.\" -> \"We ship on Friday.\""), "{text}");
+        let mut kept = check.clone();
+        kept.checked.truncate(1);
+        (kept.checked[0].changed, kept.checked[0].left) = (0, 1);
+        let text = check_text(&kept);
+        assert!(
+            text.contains("the page stays marked as out of date"),
+            "{text}"
+        );
+        assert!(!text.contains("restore_page_version"), "{text}");
         let mut edited = check.clone();
         edited.checked.push(CheckedPage {
             before: 6,
@@ -175,5 +314,43 @@ mod tests {
             ..check
         });
         assert_eq!(nothing, "Nothing is left to check. Nothing more to do.");
+    }
+
+    #[test]
+    fn ux_hand_17_a_check_says_which_pages_still_wait_and_why() {
+        let page = |title: &str, tried| WaitingPage {
+            page_id: title.to_lowercase(),
+            title: title.into(),
+            tried,
+        };
+        let text = check_text(&SentenceCheck {
+            state: AiMemorySessionState::Done,
+            decisions: 0,
+            pages: 0,
+            question: None,
+            checked: Vec::new(),
+            waits: vec![page("Budget", false), page("Launch", true)],
+        });
+        assert!(text.contains("\"Budget\": not checked yet"), "{text}");
+        assert!(text.contains("\"Launch\": not finished yet"), "{text}");
+        assert!(text.contains("checks the ones not checked yet"), "{text}");
+
+        // A chat that stops with a question open says what it leaves.
+        let text = check_text(&SentenceCheck {
+            state: AiMemorySessionState::Question,
+            decisions: 0,
+            pages: 0,
+            question: Some(wenlan_types::ai_memory_import::AiMemoryQuestion {
+                id: "t".into(),
+                text: "Which?".into(),
+            }),
+            checked: Vec::new(),
+            waits: vec![page("Budget", false), page("Launch", false)],
+        });
+        assert!(
+            text.contains("Not finished yet: \"Budget\", \"Launch\"."),
+            "{text}"
+        );
+        assert!(text.contains("token: t"), "{text}");
     }
 }

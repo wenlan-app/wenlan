@@ -17,6 +17,7 @@ use wenlan_core::github_sign_in::{GithubError, GithubSignIn};
 use wenlan_types::github_sign_in::{GithubSignInState, GithubSignInStatus};
 
 use crate::error::ServerError;
+use crate::github_library_routes::SigningOut;
 use crate::route_registry::{get, post, TrackedRouter};
 use crate::security::BindScope;
 use crate::state::SharedState;
@@ -67,22 +68,30 @@ pub async fn check(
     // With a problem, it is an older sign-in: this code brought none.
     if answer.state == GithubSignInState::SignedIn && answer.problem.is_none() {
         crate::account_routes::signed_in(&state).await;
+        crate::github_library_routes::signed_in(&state).await;
     }
     Ok(Json(answer))
 }
 
 /// POST /api/github/sign-out: forget the sign-in, or the waiting code, sign
 /// out of the Wenlan account, and stop keeping the library on GitHub from
-/// here. Also while the daemon listens beyond this computer: it only takes
-/// away.
+/// here until the same person signs in again. Also while the daemon listens
+/// beyond this computer: it only takes away.
 pub async fn sign_out(
     State(state): State<SharedState>,
     headers: HeaderMap,
 ) -> Result<Json<GithubSignInStatus>, ServerError> {
     let sign_in = for_the_person(&state, &headers).await?;
+    let login = sign_in.status().login;
+    let library = blocking(move || Ok(SigningOut::of(login))).await?;
     // GitHub first: a look at the account in between then signs out of it
     // too, and never in again.
     let answer = forget(&sign_in).await?;
+    blocking(move || {
+        library.done();
+        Ok(())
+    })
+    .await?;
     crate::account_routes::sign_out(&state).await?;
     Ok(Json(answer))
 }
@@ -90,10 +99,16 @@ pub async fn sign_out(
 /// Forget the sign-in here, and stop what runs on it.
 pub(crate) async fn forget(sign_in: &GithubSignIn) -> Result<GithubSignInStatus, ServerError> {
     let answer = sign_in.sign_out().map_err(refusal)?;
-    tokio::task::spawn_blocking(crate::github_library_routes::stop)
-        .await
-        .map_err(|e| ServerError::Internal(e.to_string()))??;
+    blocking(crate::github_library_routes::stop).await?;
     Ok(answer)
+}
+
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, ServerError> + Send + 'static,
+) -> Result<T, ServerError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|e| ServerError::Internal(e.to_string()))?
 }
 
 fn only_on_this_computer() -> Result<(), ServerError> {

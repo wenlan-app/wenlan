@@ -17,14 +17,14 @@ use wenlan_core::post_write::{PageWrite, WriteOutcome};
 use wenlan_core::saved_rules::{self as decide, SaveScope, Saver};
 use wenlan_types::personal_rules::SkippedTool;
 use wenlan_types::{
-    RemoveRuleRequest, RemoveRuleResponse, SaveRuleRequest, SaveRuleResponse, SavedRuleStatus,
-    SkillLineKind,
+    RemoveRuleRequest, RemoveRuleResponse, RemovedRule, SaveRuleRequest, SaveRuleResponse,
+    SavedRuleStatus, SkillLineKind,
 };
 
 use super::*;
 
 /// The agent recorded as the page's maker, as for a "How I work" page.
-const PAGE_MAKER: &str = "wenlan-skills";
+pub(crate) const PAGE_MAKER: &str = "wenlan-skills";
 
 /// Every refusal of these two routes opens with this code and goes on with
 /// a fixed sentence that holds no page text, so an AI tool's connection can
@@ -391,7 +391,7 @@ pub(super) async fn save_rule_in(
     }
     if moved && crate::rulesync_routes::require_local_person(headers).is_err() {
         // After the move a tool proposes; the page stays as it is.
-        let plan = crate::rulesync_routes::personal_rules::propose_shared_line(
+        let (plan, replaced) = crate::rulesync_routes::personal_rules::propose_shared_line(
             headers,
             super::ToolFileLines::read(&db, page_root).await?,
             skill_grow::tool_file_text(&text),
@@ -400,6 +400,7 @@ pub(super) async fn save_rule_in(
         .await?;
         let page = page_of(&db, &entry).await?;
         return Ok(SaveRuleResponse {
+            waiting_plan: Some(plan.clone()),
             status: SavedRuleStatus::Waiting,
             rule_id: None,
             space_name: String::new(),
@@ -412,7 +413,7 @@ pub(super) async fn save_rule_in(
             revision_card_id: None,
             not_for_ai_tools: false,
             message: format!(
-                "This rule waits for the person to confirm personal-rule plan {plan}."
+                "This rule waits for the person to confirm personal-rule plan {plan}.{replaced}"
             ),
             sent_to: Vec::new(),
         });
@@ -542,6 +543,7 @@ pub(super) async fn save_rule_in(
             })
             .await?;
             Ok(SaveRuleResponse {
+                waiting_plan: None,
                 status: SavedRuleStatus::Waiting,
                 rule_id: None,
                 space_name,
@@ -610,6 +612,7 @@ pub(super) async fn save_rule_in(
                 None => message,
             };
             Ok(SaveRuleResponse {
+                waiting_plan: None,
                 status: if pending.is_some() {
                     SavedRuleStatus::Waiting
                 } else {
@@ -727,7 +730,7 @@ pub(super) async fn remove_rule_in(
         && crate::rulesync_routes::require_local_person(headers).is_err()
     {
         // After the move a tool proposes; the page stays as it is.
-        let plan = crate::rulesync_routes::personal_rules::propose_shared_line(
+        let (plan, replaced) = crate::rulesync_routes::personal_rules::propose_shared_line(
             headers,
             super::ToolFileLines::read(&db, page_root).await?,
             skill_grow::tool_file_text(&line.text),
@@ -735,14 +738,16 @@ pub(super) async fn remove_rule_in(
         )
         .await?;
         return Ok(RemoveRuleResponse {
+            waiting_plan: Some(plan.clone()),
             status: SavedRuleStatus::Waiting,
             id: id.to_string(),
             text: Some(line.text.clone()),
             page_id: page.id,
             page_title: page.title,
+            was: None,
             revision_card_id: None,
             message: format!(
-                "This removal waits for the person to confirm personal-rule plan {plan}."
+                "This removal waits for the person to confirm personal-rule plan {plan}.{replaced}"
             ),
             sent_to: Vec::new(),
         });
@@ -772,6 +777,7 @@ pub(super) async fn remove_rule_in(
     let held_before = tools_holding(&in_tool_files).await;
     match write_rule_change(&db, page_root, &page, content, &saver, &person_asked).await? {
         Landed::Card(card) => Ok(RemoveRuleResponse {
+            waiting_plan: None,
             status: SavedRuleStatus::Waiting,
             id: id.to_string(),
             text: Some(line.text.clone()),
@@ -782,6 +788,7 @@ pub(super) async fn remove_rule_in(
                 page.title
             ),
             page_title: page.title,
+            was: None,
             revision_card_id: card,
             sent_to: Vec::new(),
         }),
@@ -808,6 +815,7 @@ pub(super) async fn remove_rule_in(
                 Vec::new()
             };
             Ok(RemoveRuleResponse {
+                waiting_plan: None,
                 status: if pending.is_some() {
                     SavedRuleStatus::Waiting
                 } else {
@@ -824,6 +832,13 @@ pub(super) async fn remove_rule_in(
                     }
                 },
                 page_title: written.title,
+                was: pending.is_none().then(|| RemovedRule {
+                    kind: line.kind,
+                    space_name: match entry.space_id.as_str() {
+                        "" => String::new(),
+                        _ => written.space.clone().unwrap_or_default(),
+                    },
+                }),
                 revision_card_id: None,
                 sent_to,
             })

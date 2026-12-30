@@ -66,9 +66,24 @@ the sources go into that page, which then waits to be brought up to date with th
 some are, release the token and claim the two groups apart. If none is, write them a page of \
 their own under a title that says how it differs.";
 
+/// In its place while the page may not take these sources (UX-ASK-10).
+pub const PAGE_STAYS_NOTE: &str = "A page of this name already exists: existing_page. It was \
+found by its name alone, so read it with read_page first. For now Wenlan adds only saved \
+decisions to a page that exists, so these can't all go into it. If they are about its subject, commit \
+with action \"release\" and the token, claim the decisions among them on their own, and leave \
+the rest on the list. Only if none is, write them a \
+page of their own under a title that says how it differs.";
+
+/// The whole note for a claim too short for a page of its own.
+pub const JOINS_ONLY_NOTE: &str = "This is too little for a page of its own. Read existing_page \
+first. If it belongs there, commit with action \"attach\" and the token; otherwise commit with \
+action \"release\".";
+
 const NEXT_LIST: &str =
     "Call steep with action \"claim_new\" for one coherent group of related item_ids.";
 const NEXT_ORGANIZE_TASKS: &str = "Call steep with action \"organize_tasks\" and this token; answer the returned tasks, then call action \"organize\".";
+const NEXT_JOIN: &str =
+    "Read existing_page, then call steep with action \"attach\" or \"release\" and this token.";
 const NEXT_LINKS: &str =
     "Call steep with action \"links\" and this token immediately before writing.";
 const NEXT_GROUP: &str =
@@ -85,9 +100,12 @@ pub struct SteepNewListQuery {
     limit: Option<usize>,
     #[serde(default)]
     cursor: Option<String>,
+    /// An AI tool reads the list to write from it.
+    #[serde(default)]
+    run: bool,
 }
 
-/// GET /api/steep/new?space=&limit=&cursor=
+/// GET /api/steep/new?space=&limit=&cursor=&run=
 ///
 /// Material no note uses yet, one item per note, chat, file or capture,
 /// newest first, with the full count. Needs no model.
@@ -115,9 +133,15 @@ pub async fn handle_steep_new_list(
         query.cursor.as_deref(),
     )
     .await?;
+    if query.run {
+        if let Err(error) = wenlan_core::steep_new::read_by_a_run(&db, &list.items).await {
+            tracing::warn!("[steep-new] could not remember what a run read: {error}");
+        }
+    }
     Ok(Json(SteepNewListResponse {
         items: list.items,
         total: u32::try_from(list.total).unwrap_or(u32::MAX),
+        all_left: list.all_left,
         next_cursor: list.next_cursor,
         kinds: list.kinds,
         held: u32::try_from(list.held).unwrap_or(u32::MAX),
@@ -216,7 +240,15 @@ pub async fn handle_steep_new_claim(
         note = format!("{note} {LINK_TARGETS_NOTE}");
     }
     if claim.existing_page.is_some() {
-        note = format!("{EXISTING_PAGE_NOTE} {note}");
+        let exists = if claim.page_stays {
+            PAGE_STAYS_NOTE
+        } else {
+            EXISTING_PAGE_NOTE
+        };
+        note = format!("{exists} {note}");
+    }
+    if claim.joins_only {
+        note = JOINS_ONLY_NOTE.to_string();
     }
     let warnings = claim.thin_group.then(|| {
         format!(
@@ -224,7 +256,9 @@ pub async fn handle_steep_new_claim(
             claim.sources.len()
         )
     });
-    let next_step = if claim.organize.is_some() {
+    let next_step = if claim.joins_only {
+        NEXT_JOIN
+    } else if claim.organize.is_some() {
         NEXT_ORGANIZE_TASKS
     } else {
         NEXT_LINKS
@@ -288,7 +322,7 @@ pub async fn handle_steep_new_links(
         .await
         .map_err(steep_error)?;
     links.next_step = if links.existing_page.is_some() {
-        "That page was found by its name alone, so read it with read_page first. If every source is about its subject, call steep with action \"attach\" and this token; do not write a duplicate page. If none is, write them a page of their own under a title that says how it differs. If only some are, release the token and claim the two groups apart."
+        "That page was found by its name alone, so read it with read_page first. If every source is about its subject, do not write a duplicate page: call steep with action \"attach\" and this token, or with \"release\" where they are not all saved decisions, because for now only those are added to a page that exists. If none is, write them a page of their own under a title that says how it differs. If only some are, release the token and claim the two groups apart."
     } else {
         "Write one cited page, using relevant link_targets once, then call steep with action \"write\", this token, title, and content."
     }

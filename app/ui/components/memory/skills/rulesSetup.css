@@ -355,6 +355,10 @@
 .rules-need-parts > li { overflow-wrap: anywhere; }
 .rules-need-parts > li::before { content: "· "; color: var(--mem-accent-sage); font-family: var(--mem-font-mono, monospace); }
 .rules-need-also > li::before { content: "↺ "; color: var(--mem-accent-amber); }
+.rules-need-wording { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 16px; padding: 6px 0; }
+.rules-need-wording > div { flex: 1 1 240px; min-width: 0; }
+.rules-need-wording p { margin: 0; overflow-wrap: anywhere; color: var(--mem-text); }
+.rules-need-wording p:is(.rules-need-wording-from, .rules-need-sub) { color: var(--mem-text-secondary); }
 .rules-need-sub { margin: 0; overflow-wrap: anywhere; }
 .rules-need-body { display: grid; gap: 8px; padding: 4px 0 2px; min-width: 0; }
 /* A card opened in place is part of its row, not a card inside a card. */

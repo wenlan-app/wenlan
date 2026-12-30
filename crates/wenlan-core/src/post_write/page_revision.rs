@@ -344,7 +344,9 @@ pub(super) async fn accept_page_revision_card_with_edit(
             || (steep_sources.attached.is_empty()
                 && source_memory_ids
                     .iter()
-                    .any(|id| !current.source_memory_ids.contains(id)))
+                    .filter(|id| !current.source_memory_ids.contains(id))
+                    .count()
+                    > steep_sources.beside)
             || (steep_sources.numbered == 0
                 && crate::citations::process_citation_output(staged_content, &[])
                     .2

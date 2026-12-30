@@ -180,6 +180,46 @@
   color: var(--mem-accent-indigo);
 }
 
+/* What is saved here, as plain short lines (UX-SPACE-5). */
+.space-saves {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.space-saves button {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 0;
+  border: 0;
+  background: none;
+  color: var(--mem-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.space-saves button:hover .space-saves-text {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.space-saves-text {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+  font: 15px/1.5 var(--mem-font-body);
+}
+
+.space-saves-from {
+  color: var(--mem-text-tertiary);
+  font: 13px/1.5 var(--mem-font-body);
+}
+
 .space-dossier-empty {
   color: var(--mem-text-tertiary);
   font-size: 13px;

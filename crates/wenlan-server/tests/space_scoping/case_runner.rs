@@ -93,6 +93,7 @@ pub const WAVE_2_RECORDS: &[ExpectedContract] = &[
 pub const WAVE_3_PAGES: &[ExpectedContract] = &[
     page_header(Method::Get, "/api/pages/recent"),
     page_header(Method::Get, "/api/pages/recent-changes"),
+    page_header(Method::Get, "/api/changes/untold"),
     page_query(Method::Get, "/api/pages"),
     page_query(Method::Get, "/api/pages/odd"),
     page_body(Method::Post, "/api/pages/search"),
@@ -344,8 +345,8 @@ pub fn assert_wave_3_pages_catalog_contract() {
         .collect::<BTreeSet<_>>();
     assert_eq!(
         keys.len(),
-        15,
-        "Wave 3 Pages must contain fifteen unique keys"
+        16,
+        "Wave 3 Pages must contain sixteen unique keys"
     );
 
     for expected in WAVE_3_PAGES {
@@ -484,18 +485,20 @@ pub fn assert_wave_4_knowledge_catalog_contract() {
     // Fix now on a selected stretch of a page adds one scoped writer.
     // A conversation reading the AI tools' notes adds one more Global route.
     // The person's own order of the sidebar adds one more Global route.
-    assert_eq!(rows.len(), 246);
+    // Undo of an AI tool's own rule or skill change adds one more Global route.
+    // The About you page read, change and undo add three more.
+    assert_eq!(rows.len(), 252);
     assert_eq!(
         rows.iter()
             .filter(|row| row.scope_binding == ScopeBinding::Global)
             .count(),
-        112
+        117
     );
     assert_eq!(
         rows.iter()
             .filter(|row| row.scope_binding != ScopeBinding::Global)
             .count(),
-        134
+        135
     );
     assert_eq!(
         rows.iter()
@@ -533,7 +536,7 @@ pub fn assert_global_executed_keys(executed: impl IntoIterator<Item = (Method, &
     let executed = executed.into_iter().collect::<Vec<_>>();
     let unique = executed.iter().copied().collect::<BTreeSet<_>>();
 
-    assert_eq!(expected.len(), 112, "Global route catalog count drifted");
+    assert_eq!(expected.len(), 117, "Global route catalog count drifted");
     assert_eq!(
         unique.len(),
         executed.len(),

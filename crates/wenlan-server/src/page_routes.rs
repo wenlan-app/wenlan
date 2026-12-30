@@ -504,6 +504,7 @@ pub async fn handle_get_page(
                 sentences_waiting: wenlan_core::sentences::sentences_waiting_if_read(&db, &id)
                     .await,
                 update_waiting: wenlan_core::sentences::update_waiting_if_read(&db, &id).await,
+                turned_down: wenlan_core::sentences::turned_down_if_read(&db, &id).await,
                 body,
                 // The full list is the top-level `basis`; the entry's own
                 // non-ok list is for inventories.
@@ -768,7 +769,9 @@ pub async fn handle_archive_page(
     headers: HeaderMap,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     crate::team_actor::TeamActor(member): crate::team_actor::TeamActor,
+    peer: crate::rulesync_routes::personal_rules::ai_tool::Peer,
     Path(id): Path<String>,
+    body: axum::body::Bytes,
 ) -> Result<PageResponse<PageRemovalResponse, MemberRemoval>, ServerError> {
     let _rules = crate::skill_grow::RulesPageWrite::begin(&state, Some(&id)).await;
     let (db, page_root) = {
@@ -779,12 +782,37 @@ pub async fn handle_archive_page(
         )
     };
     let agent = extract_agent_name(&headers, None);
-    let (remover, actor) = match &member {
-        Some(member) => {
+    // The person's yes in their AI tool's question box (UX-CHAT-35) is their
+    // own archive, of the page the box named and no later version of it.
+    let yes = boxed_yes(&body)?;
+    let said_yes_to = yes.as_ref().map(|yes| yes.shown_version);
+    if let Some(yes) = yes {
+        crate::ai_memory_import::require_memory_answer(&headers, peer, yes.source)?;
+        let as_shown = match db.get_page(&id).await? {
+            Some(page) => {
+                page.title == yes.shown_title
+                    && page.space == yes.shown_space
+                    && page.version == yes.shown_version
+            }
+            None => false,
+        };
+        if member.is_some() || !as_shown {
+            return Err(ServerError::Conflict(
+                "This page changed. Ask again to see it as it is now.".into(),
+            ));
+        }
+    }
+    let (remover, actor) = match (&member, said_yes_to) {
+        (None, Some(version)) => {
+            let remover = wenlan_core::post_write::PageRemover::PersonAt(version);
+            let actor = remover_actor(&remover);
+            (Some(remover), actor)
+        }
+        (Some(member), _) => {
             member_page_in_pinned_space(&db, &id, header_space.as_deref()).await?;
             (None, member.edited_by())
         }
-        None => {
+        (None, None) => {
             let remover = page_remover(&headers, &agent);
             let actor = remover_actor(&remover);
             (Some(remover), actor)
@@ -812,14 +840,27 @@ pub async fn handle_archive_page(
     })
 }
 
+/// The yes in the request, when it carries one. This route took no body before,
+/// so a caller that sends an empty one archives as it always did.
+fn boxed_yes(body: &[u8]) -> Result<Option<wenlan_types::requests::ArchivePageYes>, ServerError> {
+    if body.trim_ascii().is_empty() || body.trim_ascii() == b"{}" {
+        return Ok(None);
+    }
+    serde_json::from_slice(body).map(Some).map_err(|_| {
+        ServerError::ValidationError("This is not an answer to archive a page.".into())
+    })
+}
+
 /// Who an archive or restore is recorded as (`page_history.actor`).
 fn remover_actor(remover: &wenlan_core::post_write::PageRemover<'_>) -> String {
     match remover {
-        wenlan_core::post_write::PageRemover::Person => {
+        wenlan_core::post_write::PageRemover::Person
+        | wenlan_core::post_write::PageRemover::PersonAt(_) => {
             wenlan_core::db::page_history_actor::PERSON_ACTOR.to_string()
         }
         wenlan_core::post_write::PageRemover::Member(actor) => (*actor).to_string(),
         wenlan_core::post_write::PageRemover::Ai(agent)
+        | wenlan_core::post_write::PageRemover::AiTakesBack { agent, .. }
         | wenlan_core::post_write::PageRemover::MemberAi(agent) => {
             wenlan_core::db::page_history_actor::ai_actor(agent)
         }
@@ -893,17 +934,23 @@ pub(crate) async fn folder_page_kept(
 
 /// Archives one page of a folder being deleted, as `POST /archive` would for
 /// the same caller, or finishes an archive whose file is still in the folder.
-/// `false`: its file could not be moved out yet.
+/// `false`: its file could not be moved out yet. With the version, when this
+/// call archived it.
 pub(crate) async fn archive_folder_page(
     state: &SharedState,
     db: &Arc<wenlan_core::db::MemoryDB>,
     root: &std::path::Path,
     headers: &HeaderMap,
     id: &str,
-) -> Result<bool, ServerError> {
+    said_yes: bool,
+) -> Result<(bool, Option<i64>), ServerError> {
     let _rules = crate::skill_grow::RulesPageWrite::begin(state, Some(id)).await;
     let agent = extract_agent_name(headers, None);
-    let remover = page_remover(headers, &agent);
+    let remover = if said_yes {
+        wenlan_core::post_write::PageRemover::Person
+    } else {
+        page_remover(headers, &agent)
+    };
     let actor = remover_actor(&remover);
     let session = crate::session_routes::extract_session_ref(headers);
     let root = root.to_path_buf();
@@ -918,16 +965,17 @@ pub(crate) async fn archive_folder_page(
     )
     .await?;
     if archived.version.is_some() {
-        return Ok(archived.projection_status == Some(PageProjectionStatus::Synced));
+        let settled = archived.projection_status == Some(PageProjectionStatus::Synced);
+        return Ok((settled, archived.version));
     }
     let _lifecycle = PAGE_LIFECYCLE.lock().await;
     let Some(page) = db.get_page(id).await? else {
-        return Ok(false);
+        return Ok((false, None));
     };
     wenlan_core::export::knowledge::KnowledgeProjectionWrite::new(root, db)
         .archive_page_if_still_archived(db, id, page.version)
         .await?;
-    Ok(page.status == "archived")
+    Ok((page.status == "archived", None))
 }
 
 /// The archive both `POST /archive` and `DELETE` run.
@@ -1246,11 +1294,15 @@ fn set_page_space_error(error: wenlan_core::db::SetPageSpaceError) -> ServerErro
     }
 }
 
-/// `?permanent=true` on `DELETE /api/pages/{id}`.
+/// `?permanent=true` or `?added_version=N` on `DELETE /api/pages/{id}`.
 #[derive(Debug, Default, serde::Deserialize)]
 pub struct DeletePageQuery {
     #[serde(default)]
     pub permanent: bool,
+    /// An AI tool takes back a page it added, still at this version: allowed
+    /// also for a page without sources, as long as AI tools wrote all of it.
+    #[serde(default)]
+    pub added_version: Option<i64>,
 }
 
 /// DELETE /api/pages/{id}
@@ -1289,7 +1341,12 @@ pub async fn handle_delete_page(
         return Err(ServerError::NotFound(format!("page {id} not found")));
     }
     let agent = extract_agent_name(&headers, None);
-    let remover = page_remover(&headers, &agent);
+    let remover = match (page_remover(&headers, &agent), query.added_version) {
+        (wenlan_core::post_write::PageRemover::Ai(agent), Some(version)) => {
+            wenlan_core::post_write::PageRemover::AiTakesBack { agent, version }
+        }
+        (remover, _) => remover,
+    };
     if !query.permanent {
         let session = crate::session_routes::extract_session_ref(&headers);
         let actor = remover_actor(&remover);
@@ -1410,6 +1467,23 @@ pub async fn handle_search_pages(
     } else {
         literal
     };
+    // The page a person names comes first. Search by meaning can miss a title
+    // it has no sense for (a name, a code) and ranks a page that only mentions
+    // the words above the page itself.
+    if req.page_type.is_none() {
+        let mut titled = db
+            .pages_titled(&req.query, limit, &scope)
+            .await
+            .map_err(|e| ServerError::SearchFailed(e.to_string()))?;
+        for page in &mut titled {
+            page.relevance_score = match results.iter().position(|hit| hit.id == page.id) {
+                Some(at) => results.remove(at).relevance_score,
+                None => wenlan_core::pages::PAGE_RELEVANCE_FLOOR,
+            };
+        }
+        titled.append(&mut results);
+        results = titled;
+    }
     results.truncate(limit);
     let results = wenlan_core::truth_adapter::filter_pages(&db, &view.grant, results)
         .await
@@ -2842,6 +2916,7 @@ pub async fn handle_update_page(
                 research_write: None,
                 citation_snapshots: Vec::new(),
                 steep_sources: None,
+                left_out: Vec::new(),
                 minor: minor.unwrap_or(false),
                 actor: "human".to_string(),
                 marks: Vec::new(),
@@ -3591,6 +3666,7 @@ async fn handle_refresh_page_inner(
                 research_write: research_write.clone(),
                 citation_snapshots: Vec::new(),
                 steep_sources: None,
+                left_out: Vec::new(),
                 minor: req.minor.unwrap_or(false),
                 actor: proposer.unwrap_or("unknown").to_string(),
                 marks: req
@@ -4918,6 +4994,9 @@ pub(crate) mod create_page_endpoint_tests {
             s.db.as_ref().cloned().unwrap()
         };
         db.create_space("work", None, false).await.unwrap();
+        // For now only decisions join a page that exists (UX-ASK-10).
+        let more = wenlan_core::page_waits::MORE_PAGES_KEY;
+        db.set_app_metadata(more, "on").await.unwrap();
         let existing_id = seed_distilled_page(
             &db,
             "Rust Workspace Operations",

@@ -480,13 +480,32 @@ impl MemoryDB {
         &self,
         limit: usize,
     ) -> Result<Vec<(String, String)>, WenlanError> {
+        // Confirming an AI-written preference proposes a shared rule; accepting
+        // that plan delivers the person's accepted line through shared rules.
+        self.said_of_themself("preference", limit).await
+    }
+
+    /// What the person said about who they are, by the same test: the first
+    /// night's start for their About you page (UX-YOU-3).
+    pub async fn person_identity(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<(String, String)>, WenlanError> {
+        self.said_of_themself("identity", limit).await
+    }
+
+    async fn said_of_themself(
+        &self,
+        kind: &str,
+        limit: usize,
+    ) -> Result<Vec<(String, String)>, WenlanError> {
         if limit == 0 {
             return Ok(Vec::new());
         }
         let sql = format!(
             "SELECT m.source_id, m.content, m.source_agent, m.said_line, m.authored_content FROM memories m
               WHERE m.source = 'memory' AND m.chunk_index = 0
-                AND m.memory_type = 'preference'
+                AND m.memory_type = ?1
                 AND COALESCE(m.confirmed, 0) = 1
                 AND (m.space IS NULL OR m.space = '' OR m.space = '{UNFILED_SPACE_ID}')
                 AND COALESCE(m.pending_revision, 0) = 0
@@ -499,14 +518,14 @@ impl MemoryDB {
         );
         let conn = self.conn.lock().await;
         let mut rows = conn
-            .query(&sql, ())
+            .query(&sql, [kind])
             .await
-            .map_err(|e| WenlanError::Generic(format!("person preferences: {e}")))?;
+            .map_err(|e| WenlanError::Generic(format!("person {kind}: {e}")))?;
         let mut out = Vec::new();
         while let Some(row) = rows
             .next()
             .await
-            .map_err(|e| WenlanError::Generic(format!("person preferences row: {e}")))?
+            .map_err(|e| WenlanError::Generic(format!("person {kind} row: {e}")))?
         {
             let text: String = row.get(1).unwrap_or_default();
             if !text.trim().is_empty() {
@@ -519,21 +538,19 @@ impl MemoryDB {
         }
         drop(rows);
         drop(conn);
-        let mut preferences = Vec::new();
+        let mut own = Vec::new();
         for (id, text, _agent, said, authored) in out {
             if self
                 .in_own_words(&id, &text, said.as_deref(), authored.as_deref())
                 .await?
             {
-                preferences.push((id, text));
-                if preferences.len() >= limit {
+                own.push((id, text));
+                if own.len() >= limit {
                     break;
                 }
             }
         }
-        // Confirming an AI-written preference proposes a shared rule; accepting
-        // that plan delivers the person's accepted line through shared rules.
-        Ok(preferences)
+        Ok(own)
     }
 
     pub async fn record_skill_rules_read(

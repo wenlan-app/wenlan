@@ -365,6 +365,10 @@ async fn post_as(
                     wenlan_types::requests::PERSON_KEY_HEADER,
                     crate::person_key::test_key(),
                 )
+                .extension(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+                    [127, 0, 0, 1],
+                    12345,
+                ))))
                 .body(axum::body::Body::from(body.to_string()))
                 .unwrap(),
         )
@@ -567,10 +571,77 @@ async fn deleting_a_folder_archives_its_pages_only_when_told_and_keeps_other_fil
     );
     assert!(!root.join("Work").exists());
     let archived = db.get_page(id).await.unwrap().unwrap();
+    // The one this archived, not the one that already was.
+    assert_eq!(
+        body["archived"],
+        serde_json::json!([[id, archived.version]])
+    );
     assert_eq!(
         (archived.status.as_str(), archived.content.trim()),
         ("archived", "Body")
     );
     // A draft meant for the folder goes to the top level.
     assert_eq!(db.page_initial_folder_path(waiting).await.unwrap(), "");
+}
+
+/// The person's yes in their AI tool's box deletes a folder with pages they
+/// wrote. Without the box's proof, or with another number of pages than the box
+/// showed, nothing goes.
+#[tokio::test]
+async fn ux_chat_35_a_yes_in_the_box_deletes_a_folder_with_the_persons_pages() {
+    let (_tmp, root, state) = folder_daemon().await;
+    let db = state.read().await.db.clone().unwrap();
+    std::fs::create_dir_all(root.join("Trips")).unwrap();
+    let id = "page_00000000-0000-4000-8000-000000000fe1";
+    db.create_page_draft_with_id_in_registered_space_and_folder(id, id, "Body", None, "Trips")
+        .await
+        .unwrap();
+    let version = db.get_page(id).await.unwrap().unwrap().version;
+    let wenlan_core::pages::PageDraftPublishOutcome::Published(page) =
+        db.publish_page_draft(id, version).await.unwrap()
+    else {
+        panic!("publish")
+    };
+    wenlan_core::export::knowledge::KnowledgeProjectionWrite::new(root.clone(), &db)
+        .write_page_gated(&db, &page)
+        .await
+        .unwrap();
+    let boxed = wenlan_types::requests::MCP_CALLER_VALUE;
+    let delete = |yes: serde_json::Value, caller: &'static str| {
+        let state = state.clone();
+        async move {
+            let mut body = serde_json::json!({ "path": "Trips", "archive_pages": true });
+            if !yes.is_null() {
+                body["yes"] = yes;
+            }
+            let uri = "/api/knowledge/folders/delete";
+            let (status, body) = post_as(&state, uri, body, caller).await;
+            (status.as_u16(), body)
+        }
+    };
+    let yes = |pages: usize| serde_json::json!({"source": "host_prompt", "shown_pages": pages});
+
+    let (status, body) = delete(serde_json::Value::Null, boxed).await;
+    assert_eq!(status, 409, "{body}");
+    // The AI tool's box asks with the second number.
+    assert!(
+        body["error"].as_str().unwrap().contains("(1 of 1), so"),
+        "{body}"
+    );
+    assert_eq!(delete(yes(1), "").await.0, 422);
+    let (status, body) = delete(yes(2), boxed).await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (409, Some("folder_changed"))
+    );
+    assert_eq!(db.get_page(id).await.unwrap().unwrap().status, "active");
+
+    let (status, body) = delete(yes(1), boxed).await;
+    assert_eq!(
+        (status, &body["archived_pages"]),
+        (200, &1.into()),
+        "{body}"
+    );
+    assert!(!root.join("Trips").exists());
+    assert_eq!(db.get_page(id).await.unwrap().unwrap().status, "archived");
 }
