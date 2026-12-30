@@ -286,9 +286,7 @@ export class TauriMockRuntime {
         const path = requiredString(command, args, "path");
         const inside = (other: string | null | undefined) => !!other && other.startsWith(`${path}/`);
         const held = this.pages.filter(page => page.status === "active" && inside(page.storage_path));
-        if (held.length && !requiredBoolean(command, args, "archivePages")) {
-          throw new Error(JSON.stringify({ error: "holds pages", code: "folder_has_pages", pages: held.length }));
-        }
+        if (held.length && !(args as { shownPages?: string[] } | undefined)?.shownPages) return { path, archived_pages: 0, ask_about: held.map(page => page.id) };
         this.pages = this.pages.map(page => held.includes(page) ? archiveFixturePage(page) : page);
         this.folders = this.folders.filter(folder => folder.path !== path && !inside(folder.path));
         return { path, archived_pages: held.length };
