@@ -176,6 +176,19 @@ async fn ux_hand_14_with_no_brief_the_space_or_the_space_names_come() {
     let work = read(&mock).await.current_work.unwrap();
     assert_eq!(work.space, None);
     assert_eq!(work.spaces, ["home", "work"]);
+    assert_eq!(work.last_worked_in, None);
+
+    // Where work was last written down comes first, and is named as such.
+    let mock = daemon().await;
+    let state = serde_json::json!({"state": "space_not_resolved"});
+    answer(&mock, "POST", "/api/brief", state).await;
+    let mut worked = [space("home"), space("work"), space("trip")];
+    worked[1]["worked_at"] = 1_800_000_000.into();
+    worked[2]["worked_at"] = 1_700_000_000.into();
+    answer(&mock, "GET", "/api/spaces", worked.to_vec().into()).await;
+    let work = read(&mock).await.current_work.unwrap();
+    assert_eq!(work.last_worked_in.as_deref(), Some("work"));
+    assert_eq!(work.spaces, ["work", "trip", "home"]);
 }
 
 /// The owner's web AI app gets the same start, with Wenlan's own skill.

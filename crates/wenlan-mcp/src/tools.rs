@@ -1095,7 +1095,7 @@ pub struct BriefParams {
     #[schemars(
         description = "Optional Brief item id. When present, that item's AI-facing details are returned; other items remain one-line only."
     )]
-    #[serde(default)]
+    #[serde(default, alias = "item_id")]
     pub item: Option<String>,
     #[schemars(
         description = "Work items are listed newest first and the list is cut to keep the reply readable whole; the reply says how many were not shown. Pass that count's offset (items to skip) to read the next ones. Default 0."
@@ -5307,16 +5307,14 @@ impl WenlanMcpServer {
         {
             return Vec::new();
         }
-        let mut names: Vec<String> = self
-            .client
-            .space_names()
+        self.client
+            .spaces_by_last_work()
             .await
             .into_iter()
             .flatten()
+            .map(|space| space.name)
             .filter(|name| !name.contains(char::is_control))
-            .collect();
-        names.sort_unstable();
-        names
+            .collect()
     }
 
     async fn space_read_error(
@@ -5391,7 +5389,7 @@ impl WenlanMcpServer {
                     "The first save from a repository of theirs makes one; pass `space` to read another Space's Brief.".to_string()
                 } else {
                     format!(
-                        "The user's Spaces: {}. If this chat is about one of them, call brief again with `space` set to it, and pass the same `space` when you save.",
+                        "The user's Spaces, the one worked in last first: {}. If this chat is about one of them, call brief again with `space` set to it, and pass the same `space` when you save.",
                         names.join(", ")
                     )
                 };

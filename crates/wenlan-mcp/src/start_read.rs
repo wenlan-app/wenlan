@@ -68,7 +68,12 @@ pub(super) struct CurrentWork {
     pub open: Vec<String>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub more_open: usize,
-    /// Given when no Space is set here: brief takes one of these names.
+    /// Given when no Space is set here: the one where work was last written
+    /// down. Its Brief answers "where did we leave off".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_worked_in: Option<String>,
+    /// Given when no Space is set here, the one worked in last first: brief
+    /// takes one of these names.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub spaces: Vec<String>,
 }
@@ -193,7 +198,7 @@ fn work_from(brief: Brief) -> CurrentWork {
         more_open: brief.active.len() - open.len(),
         space: Some(brief.space),
         open,
-        spaces: Vec::new(),
+        ..CurrentWork::default()
     }
 }
 
@@ -275,16 +280,19 @@ impl WenlanMcpServer {
         Ok(match (response.brief, response.state) {
             (Some(brief), _) => Some(work_from(brief)),
             (None, BriefReadState::SpaceNotResolved) => {
-                let mut spaces: Vec<String> = self
+                let all = self
                     .client
-                    .space_names()
+                    .spaces_by_last_work()
                     .await
-                    .ok_or(WenlanError::NoAnswer)?
-                    .into_iter()
-                    .collect();
-                spaces.sort();
+                    .ok_or(WenlanError::NoAnswer)?;
+                let last_worked_in = all
+                    .first()
+                    .filter(|space| space.worked_at.is_some())
+                    .map(|space| space.name.clone());
+                let mut spaces: Vec<String> = all.into_iter().map(|space| space.name).collect();
                 spaces.truncate(SPACE_NAMES);
                 (!spaces.is_empty()).then(|| CurrentWork {
+                    last_worked_in,
                     spaces,
                     ..CurrentWork::default()
                 })

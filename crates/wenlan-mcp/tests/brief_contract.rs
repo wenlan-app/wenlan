@@ -524,7 +524,7 @@ async fn brief_without_a_space_names_the_spaces_to_ask_for() {
         .await
         .unwrap();
     let text = text_of(&result);
-    assert!(text.contains("The user's Spaces: Home, Klei."), "{text}");
+    assert!(text.contains("worked in last first: Home, Klei."), "{text}");
     assert!(text.contains("call brief again with `space`"), "{text}");
 
     // An empty Space name alone looked like a Space with no rules.

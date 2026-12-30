@@ -761,7 +761,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
 - **UX-HAND-14** `shipped` One read is enough for an AI tool to begin. Reading
   the person's shared rules also gives the names of the rules read only when
   they fit, the names of the skills, and the current work: the last session and
-  the newest open items of this Space, or the Space names when none is set.
+  the newest open items of this Space, or the Space names when none is set,
+  the one worked in last first and named as such.
   Each comes with a line on when to use it, shorter or left out when there are
   very many; the text stays one read away by
   name, and the lists stay short enough to show. When a part cannot be read,
@@ -2055,8 +2056,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   teammate, and pages (many tools may have written in one) carry no credit; and the
   answer names the tool, never "you told Claude Code", since a saved memory does
   not show who said it. Text written for others or kept (a mail, a page, code, a
-  memory) never carries it. What was saved on the web is credited to "an AI tool on
-  the web": Wenlan does not keep which app it was, so one web app gets no credit for
+  memory) never carries it, and no line about it goes around that text. What was
+  saved on the web is credited to "an AI tool on the web": Wenlan does not keep which app it was, so one web app gets no credit for
   what another one saved. A newly saved fact or decision is not called
   unconfirmed: it waits for nobody's yes, and the mark made answers send the person
   off to check it.
@@ -2565,7 +2566,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   memory is not handed out until a traceable source decides it; the person
   can decide it from any AI tool or the terminal by saying which is true,
   and wherever the memory is shown or looked up it says it is on hold and
-  why. A tool merely dropping
+  why. An AI tool whose question was closed or not shown is told that the memory still waits. A tool merely dropping
   its note changes nothing (2026-11-21 D10: a copy dropping a line is not a
   decision that it no longer holds).
   原文：brief v3「A corrected or deleted fact can live on and keep spreading」；Astra "Prove stale facts stop spreading before proving more facts spread."（2026-12-10）。

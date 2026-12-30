@@ -155,6 +155,20 @@ pub(super) fn status_text(status: &AiMemoryImportStatus, can_prompt: bool) -> St
     lines.join("\n")
 }
 /// "1 memory was not asked about here: ..."
+/// The question got no answer: the memories still wait, and "nothing changed"
+/// alone was read as "nothing waits".
+fn still_on_hold(waiting: usize) -> String {
+    let memories = match waiting {
+        1 => "1 memory on hold still waits".to_string(),
+        n => format!("{n} memories on hold still wait"),
+    };
+    format!(
+        "{memories} for the person's answer: the question was closed or not shown, so nothing \
+         changed. They can answer when you ask again, or run `wenlan memories decide` in their \
+         own terminal."
+    )
+}
+
 fn not_asked_here(too_long: usize) -> Option<String> {
     let memories = match too_long {
         0 => return None,
@@ -517,7 +531,7 @@ impl WenlanMcpServer {
                 .and_then(|v| v.as_str());
             let (Ok(_), Some(choice)) = (source, choice) else {
                 if decided == 0 {
-                    refused.push("Nothing changed.".into());
+                    refused.push(still_on_hold(total - too_long));
                     refused.extend(not_asked_here(too_long));
                     return Ok(result(refused.join("\n")));
                 }

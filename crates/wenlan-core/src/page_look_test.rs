@@ -394,6 +394,7 @@ fn space(name: &str, starred: bool, sort_order: i64, suggested: bool) -> Space {
         entity_count: 0,
         created_at: 0.0,
         updated_at: 0.0,
+        worked_at: None,
     }
 }
 

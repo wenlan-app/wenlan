@@ -26226,7 +26226,8 @@ impl MemoryDB {
                  SELECT s.id, s.name, s.description, s.suggested, s.created_at, s.updated_at,
                         COALESCE(mc.n, 0) as mem_count,
                         CASE WHEN ?2 THEN (SELECT COUNT(*) FROM entity_page_map epm JOIN pages p ON p.id = epm.page_id WHERE p.space = s.name AND p.kind = 'entity' AND p.status = 'active') ELSE 0 END as ent_count,
-                        s.sort_order, s.starred, s.is_default
+                        s.sort_order, s.starred, s.is_default,
+                        CASE WHEN ?2 THEN (SELECT b.last_handoff_at FROM briefs b WHERE b.space_id = s.id) END
                  FROM spaces s
                  LEFT JOIN mem_counts mc ON mc.space = s.name
                  WHERE s.id != ?1
@@ -26254,6 +26255,7 @@ impl MemoryDB {
                 sort_order: row.get::<i64>(8).unwrap_or(0),
                 starred: row.get::<i32>(9).unwrap_or(0) != 0,
                 is_default: row.get::<i32>(10).unwrap_or(0) != 0,
+                worked_at: row.get::<Option<i64>>(11).unwrap_or(None),
             });
         }
         Ok(spaces)
@@ -26281,7 +26283,8 @@ impl MemoryDB {
                 "SELECT s.id, s.name, s.description, s.suggested, s.created_at, s.updated_at,
                         CASE WHEN ?2 THEN (SELECT COUNT(DISTINCT c.source_id) FROM memories c WHERE c.space = s.name AND c.source = 'memory' AND c.pending_revision = 0 AND COALESCE(c.is_recap, 0) = 0 AND c.source_id NOT IN (SELECT supersedes FROM memories WHERE supersedes IS NOT NULL AND pending_revision = 0 AND source = 'memory' GROUP BY supersedes)) ELSE 0 END as mem_count,
                         CASE WHEN ?2 THEN (SELECT COUNT(*) FROM entity_page_map epm JOIN pages p ON p.id = epm.page_id WHERE p.space = s.name AND p.kind = 'entity' AND p.status = 'active') ELSE 0 END as ent_count,
-                        s.sort_order, s.starred, s.is_default
+                        s.sort_order, s.starred, s.is_default,
+                        CASE WHEN ?2 THEN (SELECT b.last_handoff_at FROM briefs b WHERE b.space_id = s.id) END
                  FROM spaces s WHERE s.name = ?1",
                 libsql::params![name, i64::from(include_counts)],
             )
@@ -26305,6 +26308,7 @@ impl MemoryDB {
                 sort_order: row.get::<i64>(8).unwrap_or(0),
                 starred: row.get::<i32>(9).unwrap_or(0) != 0,
                 is_default: row.get::<i32>(10).unwrap_or(0) != 0,
+                worked_at: row.get::<Option<i64>>(11).unwrap_or(None),
             }))
         } else {
             Ok(None)
@@ -26417,6 +26421,7 @@ impl MemoryDB {
             entity_count: 0,
             created_at: now,
             updated_at: now,
+            worked_at: None,
         };
         if matches!(
             space.name.trim().to_ascii_lowercase().as_str(),

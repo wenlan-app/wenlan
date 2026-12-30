@@ -17864,8 +17864,20 @@ async fn test_list_spaces() {
     assert_eq!(listed, [("home".into(), 1), ("work".into(), 1)]);
     let single = db.get_space("home").await.unwrap().unwrap();
     assert_eq!(single.memory_count, 1);
+    db.execute_batch_for_test(
+        "INSERT INTO briefs (space_id, last_handoff_at, updated_at)
+         SELECT id, 7, 9 FROM spaces WHERE name = 'work'",
+    )
+    .await;
+    for space in db.list_spaces().await.unwrap() {
+        let one = db.get_space(&space.name).await.unwrap().unwrap();
+        let expected = (space.name == "work").then_some(7);
+        assert_eq!((space.worked_at, one.worked_at), (expected, expected));
+    }
     let private = db.list_spaces_without_private_counts().await.unwrap();
-    assert!(private.iter().all(|space| space.memory_count == 0));
+    assert!(private
+        .iter()
+        .all(|space| space.memory_count == 0 && space.worked_at.is_none()));
 }
 
 /// M1 honest columns: `set_page_workspace` mirrors the scope onto BOTH
