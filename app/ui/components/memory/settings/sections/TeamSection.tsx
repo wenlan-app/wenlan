@@ -204,7 +204,7 @@ export default function TeamSection() {
   return (
     <>
       {error && <p className="team-error" role="alert">{error}</p>}
-      {unread && <p className="team-off" role="status">{t("team.settings.unread")}</p>}
+      {failing && <p className="team-off" role="status">{t("team.settings.unread")}</p>}
       {joined.map((group) => (
         <JoinedTeam
           key={group.key}

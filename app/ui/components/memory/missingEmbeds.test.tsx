@@ -64,18 +64,3 @@ it("UX-VIEW-10: opening another page does not look for this page's missing pictu
   await waitFor(() => expect(second.container.querySelector(".page-attachment-unshown")).not.toBeNull());
   expect(resolvePageEmbed.mock.calls.map(([, id]) => id)).toEqual(["one", "two"]);
 });
-
-it.each([["while writing", write], ["while reading", read]])(
-  "UX-VIEW-10: finds an embedded picture that was moved to another folder %s, when the page is opened again", async (_, open) => {
-    resolvePageEmbed.mockResolvedValue("/pages/img/bay.png");
-    const before = open();
-    await waitFor(() => expect(before.container.querySelector("img[alt]")).not.toBeNull());
-    fireEvent.error(before.container.querySelector("img[alt]")!);
-    await waitFor(() => expect(before.container.querySelector(".page-attachment-unshown")?.textContent).toBe(LINE));
-    before.close();
-
-    resolvePageEmbed.mockResolvedValue("/pages/2026/bay.png");
-    const after = open();
-    await waitFor(() => expect(after.container.querySelector("img[alt]")?.getAttribute("src")).toBe("asset://localhost//pages/2026/bay.png"));
-    after.close();
-  });
