@@ -11175,8 +11175,8 @@ impl WenlanMcpServer {
                 })
             };
             let applied = plan.applied
-                || matches!(answer, Some(Ok(message)) if message == rule_answer_tool::CHANGE_APPLIED
-                    || message == rule_answer_tool::CHANGE_APPLIED_TEAM_LEFT);
+                || matches!(answer, Some(Ok(message))
+                    if rule_answer_tool::CHANGE_APPLIED_WORDS.contains(&message));
             if applied {
                 self.knows_shared_rules(sent);
             }
