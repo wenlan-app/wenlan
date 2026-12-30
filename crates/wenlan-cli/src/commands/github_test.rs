@@ -173,26 +173,40 @@ fn a_link_the_settings_spell_another_way_is_found() {
 #[tokio::test]
 async fn ux_sign_6_an_ai_tool_cannot_connect_a_folder() {
     let client = WenlanClient::from_env_with_context(Some("codex"), None).unwrap();
-    for command in [
-        GithubCommand::Connect { folder: ".".into() },
-        GithubCommand::Sync { folder: ".".into() },
-        GithubCommand::Stop { folder: ".".into() },
-        GithubCommand::Library {
-            repository: None,
-            stop: false,
-        },
-        GithubCommand::SignIn,
-        GithubCommand::SignOut,
+    let here = || std::path::PathBuf::from(".");
+    let library = |stop| GithubCommand::Library {
+        repository: None,
+        stop,
+    };
+    for (command, starts_something) in [
+        (GithubCommand::Connect { folder: here() }, true),
+        (GithubCommand::Sync { folder: here() }, false),
+        (GithubCommand::Stop { folder: here() }, false),
+        (library(false), true),
+        (library(true), false),
+        (GithubCommand::SignIn, true),
+        (GithubCommand::SignOut, false),
     ] {
         let refusal = run(&client, Some(command), ResolvedFormat::Table, false)
             .await
             .unwrap_err()
             .to_string();
-        assert!(
-            refusal.starts_with("only the person can sign in"),
-            "{refusal}"
-        );
+        // UX-SIGN-17: the person's terminal would not let them in either.
+        let said = if starts_something && !OPEN {
+            NOT_OPEN
+        } else {
+            "only the person can sign in"
+        };
+        assert!(refusal.starts_with(said), "{refusal}");
     }
+}
+
+/// What the terminal takes for live is what the daemon takes for it.
+#[test]
+fn ux_sign_17_the_terminal_and_the_daemon_open_together() {
+    let root = tempfile::tempdir().unwrap();
+    let account = wenlan_core::account::Account::open(root.path()).unwrap();
+    assert_eq!(OPEN, account.status().state != AccountState::Off);
 }
 
 #[test]
