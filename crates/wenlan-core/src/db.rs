@@ -52702,7 +52702,8 @@ impl MemoryDB {
                     OR (source = 'memory' AND COALESCE(?2, space) IS NOT space),
                 space = COALESCE(?2, space),
                 quality = COALESCE(?3, quality),
-                supersede_mode = ?4,
+                supersede_mode = CASE WHEN supersede_mode = 'evicted'
+                    THEN supersede_mode ELSE ?4 END,
                 importance = COALESCE(?6, importance)
              WHERE source_id = ?5",
             libsql::params![
@@ -53292,6 +53293,7 @@ impl MemoryDB {
                    AND {only}
                    AND {not_chat_turn}
                    AND COALESCE(m.pending_revision, 0)=0
+                   AND COALESCE(m.supersede_mode, '') <> 'evicted'
                    AND NOT EXISTS (
                        SELECT 1 FROM memories superseder
                        WHERE superseder.supersedes=m.source_id
@@ -53504,6 +53506,7 @@ impl MemoryDB {
                     "SELECT 1 FROM memories
                      WHERE source_id = ?1 AND chunk_index = 0
                        AND version = ?2 AND COALESCE(pending_revision, 0) = 0
+                       AND COALESCE(supersede_mode, '') <> 'evicted'
                        AND (?3='global' OR (?3='space' AND space=?4)
                          OR (?3='unfiled' AND (space IS NULL OR space=?5)))
                        AND NOT EXISTS (
