@@ -3430,13 +3430,17 @@ async fn ux_ask_10_the_background_leaves_a_plain_fact_to_a_chat() {
     save(&db, "fix", fix, "fact", None).await;
     // A decision saved after it takes the background past it, not the chat.
     let lunch = "Decided: lunch is at noon.";
-    save(&db, "lunch", lunch, "decision", None).await;
+    save_in(&db, "lunch", lunch, "decision", None, None).await;
+    said_yes(&db, "lunch").await;
     let asked_nothing = in_turn(&[]);
     while super::check_next(&db, &asked_nothing, None)
         .await
         .unwrap()
         .is_some()
     {}
+    assert!(asked_nothing.asked.lock().unwrap().is_empty());
+    let passed = super::decision_cursor(&db).await.unwrap().unwrap();
+    assert_eq!(passed.id, "lunch");
     let page = db.get_page("page_store").await.unwrap().unwrap();
     assert!(page.content.contains("Redis"));
     let model = in_turn(&[answer(&[wrong(1, "Redis", Some("Postgres"))])]);
