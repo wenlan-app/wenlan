@@ -365,7 +365,8 @@ impl WenlanMcpServer {
         };
         if let Some(CardNote::Checked(pages)) = note {
             let mut items = Vec::new();
-            for page in &pages {
+            // One it could only leave as it is has no change to show.
+            for page in pages.iter().filter(|p| p.changed + p.suggested > 0) {
                 if let Some(since) = message.checked_since(page) {
                     items.push(self.checked_item(peer, page, since, session).await);
                 }
@@ -464,7 +465,7 @@ impl WenlanMcpServer {
                 id: id.clone(),
                 version: page.version,
                 back_to: since,
-                persons: false,
+                persons: !page.own.is_empty(),
             });
             if let Some(now) = self.page_for_card(id, session).await {
                 let then = self.page_at_version(now.clone(), since, session).await;

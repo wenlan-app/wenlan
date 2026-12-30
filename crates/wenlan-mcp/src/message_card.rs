@@ -363,8 +363,10 @@ mod tests {
                     title: "Plan".into(),
                     changed: 1,
                     suggested: 0,
+                    left: 0,
                     before: *before,
                     version: *version,
+                    own: Vec::new(),
                 })
             });
             told.collect()
