@@ -388,6 +388,7 @@ fn a_reworded_chinese_part_is_the_same_part() {
     let unrelated = "今天公司討論新的預算計畫，工程團隊開始設計產品。";
     assert!(same_text_share(old, edited) >= SAME_PART_SHARE);
     assert!(same_text_share(old, unrelated) < SAME_PART_SHARE);
+}
 
 /// A save without a type, which background AI still has to classify.
 async fn unclassified_memory(db: &MemoryDB) {
