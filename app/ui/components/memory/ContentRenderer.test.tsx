@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach, describe, it, expect } from "vitest";
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import ContentRenderer from "./ContentRenderer";
 import { resetAttachmentsDirForTest } from "../../lib/pageAttachments";
 
@@ -29,6 +29,16 @@ describe("ContentRenderer page attachments", () => {
       "asset://localhost//pages/_attachments/rain.wav",
     ]);
     expect(sounds.every((sound) => sound.controls)).toBe(true);
+  });
+
+  it("UX-VIEW-10: says so where a file is not on this computer", () => {
+    resetAttachmentsDirForTest("/pages/_attachments");
+    const { container } = render(<ContentRenderer content={"![Home](_attachments/home-1.png)\n\n![Film](_attachments/film-1.mp4)"} variant="detail" />);
+    fireEvent.error(screen.getByAltText("Home"));
+    fireEvent.error(container.querySelector("video")!);
+    expect(screen.getByText("Home can't be shown on this computer")).toBeInTheDocument();
+    expect(screen.getByText("Film can't be shown on this computer")).toBeInTheDocument();
+    expect(container.querySelector("img, video")).toBeNull();
   });
 
   it("shows the alt text until the folder is known", () => {

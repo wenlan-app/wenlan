@@ -46,6 +46,17 @@ impl ToolContents {
         )
     }
 
+    /// Whether a tool now has a skill that only another tool had.
+    pub(super) fn gained_skills(&self, now: &Self) -> bool {
+        now.0.iter().any(|(tool, now)| {
+            let had = self.0.get(tool);
+            now.skills.iter().any(|skill| {
+                !had.is_some_and(|had| had.skills.contains(skill))
+                    && self.0.values().any(|other| other.skills.contains(skill))
+            })
+        })
+    }
+
     /// One line for each tool that now has something another tool had, with
     /// what sharing added from `shared`.
     pub(super) fn received(&self, now: &Self, shared: &[SharingTool]) -> Vec<String> {
@@ -152,6 +163,7 @@ mod tests {
         write(home, ".codex/AGENTS.md", "- Small commits.\n");
         let before = ToolContents::read(home);
         assert!(before.received(&before, &[]).is_empty());
+        assert!(!before.gained_skills(&before));
 
         write(
             home,
@@ -160,6 +172,7 @@ mod tests {
         );
         write(home, ".agents/skills/release-notes/SKILL.md", "x");
         let now = ToolContents::read(home);
+        assert!(before.gained_skills(&now));
         assert_eq!(
             before.received(&now, &[]),
             ["Codex follows your 2 Claude Code rules and has your release-notes skill."]

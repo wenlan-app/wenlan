@@ -97,7 +97,7 @@ enum Commands {
     },
     /// Set Wenlan up and connect the AI tools on this computer; optionally a local model or an Anthropic key.
     Setup {
-        /// Set up without asking for a model or API key; saved ones are kept.
+        /// The same as no option: no model or API key is asked for, saved ones are kept.
         #[arg(long)]
         basic: bool,
         /// Download and select a local model, for example qwen3.5-4b.
@@ -1426,7 +1426,9 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
                     yes,
                     details,
                     keep_rule,
-                    person: agent_name.is_none() && session.is_none(),
+                    person: agent_name.is_none()
+                        && session.is_none()
+                        && !commands::page_tools::in_an_ai_tools_shell(),
                     config_only,
                     finish,
                     quiet: cli.quiet,
