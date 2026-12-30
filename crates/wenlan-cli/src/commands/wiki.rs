@@ -186,7 +186,10 @@ impl WikiCommand {
         ensure!(
             !matches!(
                 self,
-                Self::RulesReview { .. } | Self::SharedRulesReview { .. } | Self::RulesTeam { .. }
+                Self::RulesReview { .. }
+                    | Self::SharedRulesPropose { .. }
+                    | Self::SharedRulesReview { .. }
+                    | Self::RulesTeam { .. }
             ) || !in_an_ai_tools_shell(),
             "Only you can review or turn on rules for a repository or a team. Run this in your own terminal.{}",
             opened_by_an_ai_tool()

@@ -706,7 +706,7 @@ fn output<T: serde::Serialize>(
 /// Spaces kept only in its library: `None` when this command was not told
 /// them (an AI tool runs it, or the server is elsewhere).
 async fn library_reach(client: &WenlanClient, status: &TeamStatus) -> Option<TeamLibraryReach> {
-    if status.remote.is_some() || !runs_a_team(status) {
+    if status.remote.is_some() || !runs_a_team(status) || !client.is_the_persons_command() {
         return None;
     }
     client.team_library_reach().await.ok()

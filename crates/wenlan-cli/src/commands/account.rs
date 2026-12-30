@@ -41,7 +41,8 @@ pub async fn run(
             if !client.is_the_persons_command() {
                 anyhow::bail!(
                     "only the person can see their account. `wenlan github` says how their library \
-                     stands"
+                     stands.{}",
+                    super::page_tools::opened_by_an_ai_tool()
                 );
             }
             let account = client.account().await?;

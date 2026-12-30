@@ -196,16 +196,13 @@ impl TeamRulesCmd {
         matches!(self, Self::Offer { .. })
     }
 
-    /// Reading, an offer and a proposal that waits: what a command an AI
-    /// tool runs may do, though it gave no name.
+    /// Reading and an offer: what a command an AI tool runs may do, though
+    /// it gave no name.
     pub fn changes_nothing_yet(&self) -> bool {
         self.open_to_ai_tools()
             || matches!(
                 self,
-                Self::Shared
-                    | Self::Received
-                    | Self::Proposals { command: None }
-                    | Self::Propose { .. }
+                Self::Shared | Self::Received | Self::Proposals { command: None }
             )
     }
 
