@@ -66,9 +66,16 @@ the sources go into that page, which then waits to be brought up to date with th
 some are, release the token and claim the two groups apart. If none is, write them a page of \
 their own under a title that says how it differs.";
 
+/// The whole note for a claim too short for a page of its own.
+pub const JOINS_ONLY_NOTE: &str = "This is too little for a page of its own. Read existing_page \
+first. If it belongs there, commit with action \"attach\" and the token; otherwise commit with \
+action \"release\".";
+
 const NEXT_LIST: &str =
     "Call steep with action \"claim_new\" for one coherent group of related item_ids.";
 const NEXT_ORGANIZE_TASKS: &str = "Call steep with action \"organize_tasks\" and this token; answer the returned tasks, then call action \"organize\".";
+const NEXT_JOIN: &str =
+    "Read existing_page, then call steep with action \"attach\" or \"release\" and this token.";
 const NEXT_LINKS: &str =
     "Call steep with action \"links\" and this token immediately before writing.";
 const NEXT_GROUP: &str =
@@ -85,9 +92,12 @@ pub struct SteepNewListQuery {
     limit: Option<usize>,
     #[serde(default)]
     cursor: Option<String>,
+    /// An AI tool reads the list to write from it.
+    #[serde(default)]
+    run: bool,
 }
 
-/// GET /api/steep/new?space=&limit=&cursor=
+/// GET /api/steep/new?space=&limit=&cursor=&run=
 ///
 /// Material no note uses yet, one item per note, chat, file or capture,
 /// newest first, with the full count. Needs no model.
@@ -115,9 +125,15 @@ pub async fn handle_steep_new_list(
         query.cursor.as_deref(),
     )
     .await?;
+    if query.run {
+        if let Err(error) = wenlan_core::steep_new::read_by_a_run(&db, &list.items).await {
+            tracing::warn!("[steep-new] could not remember what a run read: {error}");
+        }
+    }
     Ok(Json(SteepNewListResponse {
         items: list.items,
         total: u32::try_from(list.total).unwrap_or(u32::MAX),
+        all_left: list.all_left,
         next_cursor: list.next_cursor,
         kinds: list.kinds,
         held: u32::try_from(list.held).unwrap_or(u32::MAX),
@@ -218,13 +234,18 @@ pub async fn handle_steep_new_claim(
     if claim.existing_page.is_some() {
         note = format!("{EXISTING_PAGE_NOTE} {note}");
     }
+    if claim.joins_only {
+        note = JOINS_ONLY_NOTE.to_string();
+    }
     let warnings = claim.thin_group.then(|| {
         format!(
             "Thin group: only {} sources were claimed while plenty of material is still waiting. Continue if they form a real topic; otherwise release and regroup.",
             claim.sources.len()
         )
     });
-    let next_step = if claim.organize.is_some() {
+    let next_step = if claim.joins_only {
+        NEXT_JOIN
+    } else if claim.organize.is_some() {
         NEXT_ORGANIZE_TASKS
     } else {
         NEXT_LINKS
