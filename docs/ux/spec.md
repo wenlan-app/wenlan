@@ -949,7 +949,7 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   When an AI tool has seen the short facts that wait and left them, they start no
   other run until a new or changed fact or page comes, so nobody pays each night
   for the same answer; asked for, the list still shows them. It has seen them once it says it
-  is done with the list, so one that broke off leaves them to the next; one that never
+  is done with the list and no page came since it read it, so one that broke off leaves them to the next; one that never
   says so counts when a second run has read the same. Automatic Steep
   leaves such a fact to the AI tool. Proposed by the agents, not yet confirmed
   by Qi-Xuan. Tests

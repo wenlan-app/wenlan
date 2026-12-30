@@ -6932,8 +6932,10 @@ impl WenlanMcpServer {
                     .map(|claim| serde_json::to_value(&claim).map_err(encode))
             }
             SteepAction::New => {
+                // Only a tool that can write from the list is a run.
                 let mut path = format!(
-                    "/api/steep/new?run=true&limit={}",
+                    "/api/steep/new?run={}&limit={}",
+                    self.transport != TransportMode::Http,
                     params.limit.unwrap_or(STEEP_NEW_DEFAULT_LIMIT)
                 );
                 if let Some(cursor) = params.cursor.as_deref().filter(|c| !c.is_empty()) {

@@ -82,6 +82,7 @@ action \"release\".";
 const NEXT_LIST: &str =
     "Call steep with action \"claim_new\" for one coherent group of related item_ids.";
 const NEXT_LIST_DONE: &str = "When you are done with this list, also when nothing in it fits, call steep with action \"release\" and this list's token: until then another run starts for what you leave.";
+const NEXT_PAGES_CHANGED: &str = "Pages came or changed since you read this list, so what you left may belong on one. Call steep with action \"new\" once more, and release that list's token when you are done with it.";
 const NEXT_ORGANIZE_TASKS: &str = "Call steep with action \"organize_tasks\" and this token; answer the returned tasks, then call action \"organize\".";
 const NEXT_JOIN: &str =
     "Read existing_page, then call steep with action \"attach\" or \"release\" and this token.";
@@ -486,6 +487,7 @@ async fn handle_steep_new_commit_inner(
     };
     let next_step = match done.outcome {
         "attached" | "merged" => NEXT_TOOK_SOURCES,
+        wenlan_core::steep_new::PAGES_CHANGED => NEXT_PAGES_CHANGED,
         _ => NEXT_GROUP,
     };
     Ok(Json(SteepNewCommitResponse {

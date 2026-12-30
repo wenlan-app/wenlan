@@ -598,10 +598,14 @@ async fn ux_hand_15_only_a_run_that_finished_marks_what_it_left() {
     assert_eq!(worth().await, 1, "it died: another may start");
     let done = reads().await;
     assert_eq!(worth().await, 1, "one right after says no more");
-    // It wrote a page, and is done with the rest all the same.
+    // A page came since: what it left may belong there, so it looks once more.
     page(&db, "p_tax", "Tax return").await;
-    release_new_or_list(&db, &done).await.unwrap();
-    assert_eq!(worth().await, 0);
+    let changed = release_new_or_list(&db, &done).await.unwrap();
+    assert_eq!(changed.outcome, PAGES_CHANGED);
+    assert_eq!(worth().await, 1);
+    let done = reads().await;
+    let said = release_new_or_list(&db, &done).await.unwrap();
+    assert_eq!((said.outcome, worth().await), ("released", 0));
     let again = release_new_or_list(&db, &done).await;
     assert!(matches!(again, Err(SteepError::TokenGone)));
 

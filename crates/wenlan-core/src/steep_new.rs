@@ -455,7 +455,7 @@ async fn read_by_runs(db: &MemoryDB) -> Result<ReadByRuns, WenlanError> {
             pages,
             items: HashSet::new(),
             refused: HashSet::new(),
-            // A run that wrote a page still says what it left.
+            // Its run may still say it is done, and hears that they changed.
             open: read.open,
         }
     })
@@ -504,18 +504,23 @@ pub async fn read_by_a_run(
 }
 
 /// The run that read the list under `token` is done with it: what it left
-/// starts no other run until something new comes. `false` when no list has it.
-pub async fn run_is_done(db: &MemoryDB, token: &str) -> Result<bool, WenlanError> {
+/// starts no other run until something new comes. `Some(false)` when the pages
+/// changed since, by its own page too: what it left may have its place there,
+/// so it has to look once more. `None` when no list has the token.
+pub async fn run_is_done(db: &MemoryDB, token: &str) -> Result<Option<bool>, WenlanError> {
     let _guard = READ_BY_RUNS_LOCK.lock().await;
     let mut read = read_by_runs(db).await?;
     let Some(at) = read.open.iter().position(|open| open.token == token) else {
-        return Ok(false);
+        return Ok(None);
     };
     let done = read.open.remove(at);
-    read.items.extend(done.items);
+    let same = done.pages == read.pages;
+    if same {
+        read.items.extend(done.items);
+    }
     db.set_app_metadata(READ_BY_RUNS_KEY, &serde_json::to_string(&read)?)
         .await?;
-    Ok(true)
+    Ok(Some(same))
 }
 
 /// Remember which of these items the page that exists may not take now.
@@ -1939,7 +1944,7 @@ pub async fn organize_new(
 /// What a new-page commit did.
 #[derive(Debug, Clone)]
 pub struct NewPageCommit {
-    /// `created`, `merged`, `attached` or `released`.
+    /// `created`, `merged`, `attached`, `released` or [`PAGES_CHANGED`].
     pub outcome: &'static str,
     pub page_id: Option<String>,
     pub title: Option<String>,
@@ -1955,6 +1960,9 @@ pub fn release_new(token: &str) -> Result<NewPageCommit, SteepError> {
     }
 }
 
+/// The list was given back, but pages came or changed since it was read.
+pub const PAGES_CHANGED: &str = "pages_changed";
+
 fn released() -> NewPageCommit {
     NewPageCommit {
         outcome: "released",
@@ -1968,7 +1976,14 @@ fn released() -> NewPageCommit {
 /// [`release_new`], or the end of the run that read the list under `token`.
 pub async fn release_new_or_list(db: &MemoryDB, token: &str) -> Result<NewPageCommit, SteepError> {
     match release_new(token) {
-        Err(SteepError::TokenGone) if run_is_done(db, token).await? => Ok(released()),
+        Err(SteepError::TokenGone) => match run_is_done(db, token).await? {
+            Some(true) => Ok(released()),
+            Some(false) => Ok(NewPageCommit {
+                outcome: PAGES_CHANGED,
+                ..released()
+            }),
+            None => Err(SteepError::TokenGone),
+        },
         other => other,
     }
 }
