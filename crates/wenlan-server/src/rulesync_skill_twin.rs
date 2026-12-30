@@ -516,8 +516,10 @@ type SkillText = BTreeMap<PathBuf, Vec<u8>>;
 const WORDS_IN_A_QUESTION: usize = 5;
 
 /// Whether `says`, the words listed for each of two texts, are the whole
-/// difference: every other line is the same and in the same place. Markdown
-/// marks, code and moved lines are not in the words, so they make it false.
+/// difference: every other line is the same and in the same place, and where
+/// both have words of their own these stand in the same places, such as under
+/// the same heading. Markdown marks, code and moved lines are not in the
+/// words, so they make it false.
 fn says_it_all(texts: [(&str, &[String]); 2]) -> bool {
     let lines = |at: usize| -> Vec<&str> { texts[at].0.lines().map(str::trim_end).collect() };
     let [first, second] = [lines(0), lines(1)];
@@ -529,7 +531,18 @@ fn says_it_all(texts: [(&str, &[String]); 2]) -> bool {
         let own = own.iter().filter(|line| other.contains(line));
         own.map(|line| line.to_string()).collect()
     };
-    only(&first, &second) == texts[0].1
+    // The other lines, with one gap for each run of own ones.
+    let places = |own: &[&str], other: &[&str]| -> Vec<Option<String>> {
+        let own = own.iter();
+        let mut places: Vec<_> = own
+            .map(|line| other.contains(line).then(|| line.to_string()))
+            .collect();
+        places.dedup_by(|next, last| next.is_none() && last.is_none());
+        places
+    };
+    let one_sided = texts.iter().any(|(_, says)| says.is_empty());
+    (one_sided || places(&first, &second) == places(&second, &first))
+        && only(&first, &second) == texts[0].1
         && only(&second, &first) == texts[1].1
         && same(&first, &second) == same(&second, &first)
 }
@@ -742,6 +755,11 @@ mod tests {
         assert!(!all(
             "Four sentences.\n```\nls\n```",
             "Two drawings.\n```!\nls\n```"
+        ));
+        // Nor is the heading each stands under.
+        assert!(!all(
+            "Allowed\nFour sentences.\nForbidden\nEnd.",
+            "Allowed\nForbidden\nTwo drawings.\nEnd."
         ));
         // Nor is a moved line.
         assert!(!all("A.\nB.\nFour sentences.", "B.\nA.\nTwo drawings."));

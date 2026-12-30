@@ -287,23 +287,30 @@ impl Setup {
         }
     }
 
-    /// The Rules page's record of the change that made the version `id`,
-    /// while it stands.
+    /// The Rules page's record of the change that made the version `id`, or
+    /// `None` when the page keeps none. Refused once that change was undone or
+    /// the person said yes to the same one again: the later yes has its own Undo.
     fn answered_change(&self, id: &str) -> Result<Option<String>> {
         let manifest = self.load_if_present()?.unwrap_or_else(empty_manifest);
         let made = read_version(self, &manifest, id)?.summary;
         if made.answered_via != Some(AnsweredVia::AiTool) {
             return Ok(None);
         }
-        Ok(manifest
-            .auto_changes
-            .iter()
-            .find(|change| {
-                change.state == AutoState::Applied
-                    && matches!(&change.target, AutoTarget::AiRules { card, .. }
-                        if made.plan_id.as_ref() == Some(card))
-            })
-            .map(|change| change.id.clone()))
+        let history = &manifest.personal_rule_history;
+        let later = history.iter().skip_while(|known| *known != id).skip(1);
+        for known in later {
+            let same = read_version(self, &manifest, known)?.summary.plan_id;
+            ensure!(same.is_none() || same != made.plan_id, CHANGED_SINCE);
+        }
+        let mut records = manifest.auto_changes.iter().filter(|change| {
+            matches!(&change.target, AutoTarget::AiRules { card, .. }
+                if made.plan_id.as_ref() == Some(card))
+        });
+        let Some(record) = records.next_back() else {
+            return Ok(None);
+        };
+        ensure!(record.state == AutoState::Applied, CHANGED_SINCE);
+        Ok(Some(record.id.clone()))
     }
 
     /// The change an AI tool made that still stands under `code`.

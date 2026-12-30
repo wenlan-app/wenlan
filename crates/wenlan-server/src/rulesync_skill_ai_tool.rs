@@ -253,6 +253,11 @@ fn asked_wordings(
     if twin.wordings.len() != 2 || !shown.other_versions.is_empty() {
         return Ok(None);
     }
+    // A pick drops every other version of the skill, and Undo brings none back.
+    let other = |(known, other): (&String, &Draft)| known != id && other.name == draft.name;
+    if store.state.parked.iter().any(other) || store.state.proposals.iter().any(other) {
+        return Ok(None);
+    }
     let mut tokens = BTreeMap::new();
     let mut tools = BTreeSet::new();
     for wording in &twin.wordings {

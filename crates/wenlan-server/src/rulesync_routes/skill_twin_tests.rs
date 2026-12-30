@@ -459,6 +459,25 @@ fn ux_skill_53_wordings_that_do_not_say_it_all_wait_in_wenlan() {
     assert!(refused.is_err());
 }
 
+/// A pick drops the skill's other waiting versions, and Undo brings none back.
+#[test]
+fn ux_skill_53_wordings_wait_in_wenlan_while_an_ai_tool_suggests_another() {
+    let f = taken_in(&[(CODEX, "Middle body."), (CLAUDE, "Newer body.")]);
+    for (agent, body) in [("cursor", "One more.\n"), ("muse", "Yet another.\n")] {
+        let suggestion = SaveSkillRequest {
+            name: "eli5".into(),
+            description: "Explain it simply".into(),
+            body: body.into(),
+            files: Vec::new(),
+            scope: SavedSkillScope::Shared,
+        };
+        skills::propose_for_test(&f.setup, agent, &suggestion).unwrap();
+        assert!(asked_in_chat(&f)
+            .iter()
+            .all(|asked| asked.wordings.is_empty()));
+    }
+}
+
 /// A copy Wenlan never saw is shown beside the changed ones: its text would go.
 #[test]
 fn ux_skill_53_a_copy_never_seen_is_a_choice_too() {

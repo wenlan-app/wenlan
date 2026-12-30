@@ -1838,6 +1838,15 @@ fn ux_chat_29_the_card_undoes_a_rule_change_only_while_the_rules_read_as_it_left
         assert_eq!(listed(), 0);
         assert_eq!(shared(&f), before);
         assert!(undo(&first).is_err(), "once");
+        // The same change once more: only its own card takes it back.
+        let again = answer("Say what you changed.");
+        assert!(matches!(
+            undo(&first),
+            Err(crate::error::ServerError::Conflict(_))
+        ));
+        assert_ne!(shared(&f), before);
+        undo(&again).unwrap();
+        assert_eq!(shared(&f), before);
         // What the person undid asks when it comes back.
         let again = ai_apply(&f, &ai_edit(&f, format!("{before}Name the file.\n")));
         assert!(
