@@ -241,7 +241,7 @@ pub(crate) async fn undo(
 const CHANGED_SINCE: &str = "This changed again since, so it was left as it is.";
 
 impl Setup {
-    pub(super) fn undo_from_card(
+    pub(in crate::rulesync_routes) fn undo_from_card(
         &self,
         request: &AiToolUndoRequest,
         generated: &crate::skill_grow::ToolFileLines,
@@ -250,9 +250,12 @@ impl Setup {
     ) -> Result<(), ServerError> {
         let undone = match request {
             AiToolUndoRequest::RuleChange { code } => {
-                self.ai_change_by_code(code).and_then(|id| match id {
-                    Some(id) => self
+                self.change_by_code(code).and_then(|change| match change {
+                    Some(Undoable::Made(id)) => self
                         .undo_applied_blocking(&id, generated, render)
+                        .map(|_| Some(())),
+                    Some(Undoable::Shared(id)) => self
+                        .undo_shared_rule_lines(&id, generated)
                         .map(|_| Some(())),
                     None => Ok(None),
                 })
@@ -331,19 +334,38 @@ impl Setup {
         Ok(Some(record.id.clone()))
     }
 
-    /// The change an AI tool made that still stands under `code`.
-    fn ai_change_by_code(&self, code: &str) -> Result<Option<String>> {
+    /// The change Wenlan or an AI tool made by itself that still stands under
+    /// `code`. None when it was changed since, or when the short code also
+    /// fits another change, undone or not.
+    fn change_by_code(&self, code: &str) -> Result<Option<Undoable>> {
         let manifest = self.load_if_present()?.unwrap_or_else(empty_manifest);
-        Ok(manifest
+        let made = manifest
             .auto_changes
             .iter()
-            .find(|change| {
-                matches!(change.target, AutoTarget::AiRules { .. })
-                    && change.state == AutoState::Applied
-                    && wenlan_types::undo::undo_code("rules", &change.id, 0) == code
-            })
-            .map(|change| change.id.clone()))
+            .filter(|change| super::untold::made_code(change) == code)
+            .map(|change| {
+                let stands = change.state == AutoState::Applied
+                    && !super::untold::moved_on(&manifest, change);
+                stands.then(|| Undoable::Made(change.id.clone()))
+            });
+        let shared = manifest
+            .shared_rule_lines
+            .iter()
+            .filter(|shared| wenlan_types::undo::shared_rule_code(&shared.id, shared.at) == code)
+            .map(|shared| (!shared.gone).then(|| Undoable::Shared(shared.id.clone())));
+        let mut fits = made.chain(shared);
+        Ok(match (fits.next(), fits.next()) {
+            (Some(only), None) => only,
+            _ => None,
+        })
     }
+}
+
+/// A change to the rules, by its id.
+enum Undoable {
+    Made(String),
+    /// A line added in one tool that went to the others.
+    Shared(String),
 }
 
 pub(crate) fn peer_address(peer: Peer) -> Option<SocketAddr> {

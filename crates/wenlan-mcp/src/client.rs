@@ -290,6 +290,19 @@ impl WenlanClient {
     /// and no retry. `None` when the daemon did not answer: the caller keeps
     /// what it knew.
     pub async fn space_names(&self) -> Option<HashSet<String>> {
+        let spaces = self.spaces().await?;
+        Some(spaces.into_iter().map(|space| space.name).collect())
+    }
+
+    /// The registered Spaces, the one worked in last first, then by name.
+    /// Asked like [`Self::space_names`].
+    pub async fn spaces_by_last_work(&self) -> Option<Vec<wenlan_types::Space>> {
+        let mut spaces = self.spaces().await?;
+        spaces.sort_by(|a, b| (b.worked_at, &a.name).cmp(&(a.worked_at, &b.name)));
+        Some(spaces)
+    }
+
+    async fn spaces(&self) -> Option<Vec<wenlan_types::Space>> {
         let response = self
             .attach_common_headers(self.client.get(format!("{}/api/spaces", self.base_url)))
             .timeout(Duration::from_secs(3))
@@ -299,8 +312,7 @@ impl WenlanClient {
         if !response.status().is_success() {
             return None;
         }
-        let spaces: Vec<wenlan_types::Space> = response.json().await.ok()?;
-        Some(spaces.into_iter().map(|space| space.name).collect())
+        response.json().await.ok()
     }
 
     /// The working rules for `space` (or the every-Space ones), asked once

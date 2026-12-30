@@ -49,6 +49,18 @@ A release takes what is on `main`. Merging stays open while it is prepared; the 
 
 Once the last change on the list is in, start these together: the hold, the Linux and Windows run on `main` unless one already covers it (step 2; about an hour), the release stop's check on the Mac, the real chats on that build, and the Release PR's sync and tests as soon as `main` is green (step 2). Ask the maintainer for the OK when the check and the chats have passed, without waiting for that run and the Release PR's tests: say they are still running, and that the release goes out only if they pass. Queue the Release PR when all of them are there.
 
+## Releasing from its own branch
+
+Approved on 2026-12-29 so that merges never wait for a release. **Not used for a real release yet**: rehearse it first, and use the steps below this section until one release went out this way. The checks are the same; only the branch differs, and there is no hold.
+
+1. `python3 scripts/release_branch.py cut` starts `release` at `main`'s newest commit with green CI, or at `--at <sha>`. Many `main` runs are cancelled when the next PR lands; to cut at such a commit, rerun its CI first.
+2. A fix goes to `main` first, then as a second PR based on `release` using `git cherry-pick -x <main-commit>`. The release notes file goes the same way.
+3. Apply the full Linux and Windows coverage check in “Merging the Release PR” step 2 to `release` too. Check the last full run with `gh api "repos/wenlan-app/wenlan/actions/workflows/ci.yml/runs?event=workflow_dispatch&branch=release&status=success&per_page=1" --jq '.workflow_runs[0] | .head_sha, .created_at'`. If the query returns null or a commit that is not on this branch, or any code push since then was cancelled, failed or skipped those tests, run `gh workflow run ci.yml --ref release -f macos=false` and wait for it to pass. Test that branch: `gh workflow run ci.yml --ref release` when it needs new macOS tests, and on the maintainer's Mac `dev-channel.sh release-check release`, in the background.
+4. `python3 scripts/release_branch.py check`, then `gh workflow run "Release PR Maintenance" --ref release`. Queue that Release PR last, after the maintainer's yes. Its tag follows by itself.
+5. Once published, `python3 scripts/release_branch.py return` makes the branch that gives `main` the new version. Open its PR; it changes the version files, so it waits for the maintainer's yes, which the yes to the release should name. Then delete `release`.
+
+A fix that reached both branches appears again in the next changelog; take it out there by hand.
+
 ## Merging the Release PR
 
 Hold other merges for the last part of a release only, without being asked: from when the last change on its list is in until the Release PR has landed and its `v*` tag exists. The release is built from the tag, so later merges cannot change it. The hold is the description of the `merge-hold` label, which every session, also one that never sees your messages, reads before it enqueues (`AGENTS.md`, "Git and release"). The label is never put on a PR.

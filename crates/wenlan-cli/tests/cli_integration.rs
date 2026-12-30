@@ -1853,7 +1853,7 @@ fn ux_cli_6_setup_connects_every_ai_tool_it_finds_and_says_what_is_left() {
             "Connected: Claude Code, Codex.",
         ))
         .stdout(predicate::str::contains(
-            "Restart both to finish. Codex is missing Wenlan's hooks. `wenlan setup --finish --yes` adds them.",
+            "Restart Claude Code and Codex to finish.\nCodex is missing Wenlan's hooks. `wenlan setup --finish --yes` adds them.",
         ))
         // Nobody to ask and Wenlan not running: the folder is named, not asked.
         .stdout(predicate::str::contains(

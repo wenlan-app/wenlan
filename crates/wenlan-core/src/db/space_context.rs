@@ -22,7 +22,8 @@ impl MemoryDB {
                 "SELECT s.id, s.name, s.description, s.suggested, s.created_at, s.updated_at,
                         (SELECT COUNT(DISTINCT c.source_id) FROM memories c WHERE c.space = s.name AND c.source = 'memory' AND c.pending_revision = 0 AND COALESCE(c.is_recap, 0) = 0 AND c.source_id NOT IN (SELECT supersedes FROM memories WHERE supersedes IS NOT NULL AND pending_revision = 0 AND source = 'memory' GROUP BY supersedes)) as mem_count,
                         (SELECT COUNT(*) FROM entity_page_map epm JOIN pages p ON p.id = epm.page_id WHERE p.kind = 'entity' AND p.status = 'active' AND p.space = s.name) as ent_count,
-                        s.sort_order, s.starred, s.is_default
+                        s.sort_order, s.starred, s.is_default,
+                        (SELECT b.last_handoff_at FROM briefs b WHERE b.space_id = s.id)
                  FROM spaces s
                  WHERE s.id = ?1 AND s.id != ?2",
                 libsql::params![id, UNFILED_SPACE_ID],
@@ -50,6 +51,7 @@ impl MemoryDB {
             sort_order: row.get::<i64>(8).unwrap_or(0),
             starred: row.get::<i32>(9).unwrap_or(0) != 0,
             is_default: row.get::<i32>(10).unwrap_or(0) != 0,
+            worked_at: row.get::<Option<i64>>(11).unwrap_or(None),
         }))
     }
 

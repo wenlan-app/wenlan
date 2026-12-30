@@ -59,7 +59,16 @@ pub async fn exchange(db: &MemoryDB, settings_path: &Path) -> Result<(), WenlanE
     if here.mark() > library.mark() {
         let order = spaces.as_library(&here.order, &library.order);
         let text = serde_json::to_string(&Moved { order, ..here })?;
-        write_text(&settings, folder, ORDER_DIR, SIDEBAR, Vec::new(), text)?;
+        let none = Default::default();
+        write_text(
+            &settings,
+            folder,
+            ORDER_DIR,
+            SIDEBAR,
+            Vec::new(),
+            text,
+            none,
+        )?;
         return Ok(());
     }
     let order = spaces.as_here(&library, &here);

@@ -2594,7 +2594,8 @@ fn ux_cli_6_setup_in_a_terminal_asks_two_things_and_says_what_you_got() {
             "Connected: Claude Code, Codex.",
             "Wenlan keeps your 3 rules and 1 skill. An AI tool you add later gets them.",
             "Undo the sharing: wenlan rules restore",
-            "Restart both to finish. In Codex, type /hooks once and trust Wenlan.",
+            "Restart Claude Code and Codex to finish.",
+            "In Codex, type /hooks once and trust Wenlan.",
             "See it: wenlan open",
         ],
         "{text}"

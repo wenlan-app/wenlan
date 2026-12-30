@@ -135,6 +135,20 @@ describe("steady marks", () => {
     expect(show(view)).toBe(after);
   });
 
+  it.each([
+    ["[[Page|a", ["[[Page|]]", "[[Page]]", "[[Pag]]"]],
+    ["[[Page |", ["[[Page ]]", "[[Page]]"]],
+    ["[[Page#H", ["[[Page#]]", "[[Page]]"]],
+  ])("UX-SAVE-6 Backspace takes back %s one letter at a time and keeps the link", (typed, steps) => {
+    const view = edit("|");
+    for (const letter of typed) type(view, letter);
+    expect(view.state.doc.toString()).toBe(`${typed}]]`);
+    for (const step of steps) {
+      press(view, "Backspace");
+      expect(view.state.doc.toString()).toBe(step);
+    }
+  });
+
   it("puts two pasted lines in place of a whole bold", () => {
     const view = edit("ab |**cd ef**| gh");
     view.dispatch(view.state.update(view.state.replaceSelection("pq\nrs"), { userEvent: "input.paste" }));
