@@ -2914,19 +2914,28 @@ async fn ux_hand_17_what_the_first_answer_found_is_not_lost_when_asked_again() {
         assert_eq!(after.stale_reason.is_some(), now.contains("Redis"));
     }
 
-    // Named again with one of its two changes: nobody knows
+    // Named again with one of its two changes, or in other words: nobody knows
     // which answer is right, so the page stays as it is, marked.
-    let (db, _dir) = test_db().await;
     let body = "Redis runs on port 6379.\n\nThe cache is on Redis too.\n";
-    store_page(&db, body).await;
     let mut both = wrong(0, "Redis", Some("Postgres"));
     let port = wrong(0, "6379", Some("5432"))["changes"][0].clone();
     both["changes"].as_array_mut().unwrap().push(port);
-    let again = [first, wrong(1, "Redis", Some("Postgres"))];
-    let answers = [answer(&[both]), answer(&again)];
-    let (_, after) = settle_store(&db, &in_turn(&answers)).await;
-    assert_eq!(after.content, body);
-    assert!(after.stale_reason.is_some());
+    let cache = wrong(1, "Redis", Some("Postgres"));
+    for (first, now) in [
+        (both, "Postgres"),
+        (
+            wrong(0, "Redis", Some("Postgres only")),
+            "Redis with Postgres",
+        ),
+    ] {
+        let (db, _dir) = test_db().await;
+        store_page(&db, body).await;
+        let again = [wrong(0, "Redis", Some(now)), cache.clone()];
+        let answers = [answer(&[first]), answer(&again)];
+        let (_, after) = settle_store(&db, &in_turn(&answers)).await;
+        assert_eq!(after.content, body);
+        assert!(after.stale_reason.is_some());
+    }
 }
 
 /// Numbers in brackets are part of the code, not citations.

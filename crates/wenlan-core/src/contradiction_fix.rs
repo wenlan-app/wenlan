@@ -2637,8 +2637,8 @@ impl<'a> Answer<'a> {
 
     /// The answer to what `first` left to ask. What it raises for the first
     /// time holds its point: nobody is asked a third time. What `first` found
-    /// and this one says nothing about still counts. Where it corrects less of a
-    /// sentence it was not asked about, nobody knows which of the two is right:
+    /// and this one says nothing about still counts. Where it leaves out or
+    /// words differently a change of a sentence it was not asked about, nobody knows which of the two is right:
     /// the point stays open.
     fn after(mut self, first: Answer<'a>) -> Self {
         let asked = &first.again;
@@ -2672,14 +2672,13 @@ impl<'a> Answer<'a> {
             }
             let then = |again: &Again| again.point == point && again.sentences.contains(&idx);
             let now = self.found.iter().find(|now| now.same_as(&item));
-            let left_out = now.is_some_and(|now| {
+            let differs = now.is_some_and(|now| {
                 item.changes.iter().any(|then| {
-                    let near =
-                        |now: &Change| now.was.contains(&then.was) || then.was.contains(&now.was);
-                    !now.changes.iter().any(near)
+                    let same = |now: &Change| now.was == then.was && now.becomes == then.becomes;
+                    !now.changes.iter().any(same)
                 })
             });
-            if left_out && !asked.iter().any(then) {
+            if differs && !asked.iter().any(then) {
                 self.held.insert(point);
             }
         }
