@@ -584,6 +584,23 @@ struct Cut {
     unsure: Vec<String>,
 }
 
+/// A check read what this line cites and backed none of it. It keeps the text
+/// it read as the one the line rests on, so nothing looks changed after it.
+/// A check that backed one of the line's citations settled the line.
+fn not_backed(
+    cites: &[wenlan_types::authorship::SentenceCitation],
+    records: &[wenlan_types::pages::PageCitation],
+) -> bool {
+    let read = |occurrence: u32| {
+        let mut own = records.iter().filter(|r| r.occurrence == occurrence);
+        own.any(|record| record.checked_by.is_some())
+    };
+    cites.iter().all(|cite| cite.status != "verified")
+        && cites
+            .iter()
+            .any(|cite| cite.status == "unverified" || read(cite.occurrence))
+}
+
 /// Only the words are compared. `links` are the page's files and web pages.
 async fn cut_from_sources(
     db: &MemoryDB,
@@ -598,14 +615,7 @@ async fn cut_from_sources(
     // Not every change of a source is recorded (an imported chat that grows),
     // so its text is compared with the one the line was written from, too.
     let may_have_changed = |cite: &wenlan_types::authorship::SentenceCitation| {
-        // A check that does not back the line keeps the text it read as the one
-        // the line rests on, so nothing looks changed after it.
-        let read = page
-            .citations
-            .iter()
-            .any(|record| record.occurrence == cite.occurrence && record.checked_by.is_some());
-        let not_backed = cite.status == "unverified" || (read && cite.status != "verified");
-        not_backed || cite.stale || cite.cited_version.is_none() || changed.contains(&cite.locator)
+        cite.stale || cite.cited_version.is_none() || changed.contains(&cite.locator)
     };
     let ids: Vec<String> = sources.iter().map(|(id, _)| id.clone()).collect();
     let kinds = db.resolve_source_kinds(&ids).await?;
@@ -693,7 +703,7 @@ async fn cut_from_sources(
             && !only_a_mark(&text)
             && cites.iter().all(|cite| readable(&cite.locator, &text))
             && cites.iter().any(|cite| said.contains(&cite.occurrence))
-            && cites.iter().any(may_have_changed)
+            && (cites.iter().any(may_have_changed) || not_backed(cites, &page.citations))
             && !supports(&text, &|id| cites.iter().any(|cite| cite.locator == id))
             && !supports(&text, &|_| true)
     });

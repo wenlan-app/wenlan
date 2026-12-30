@@ -8,7 +8,7 @@
 use axum::{extract::State, http::HeaderMap, response::Json};
 use tokio::sync::Mutex;
 use wenlan_core::db::MemoryDB;
-use wenlan_types::untold::{Told, ToldRequest, UntoldChanges, UntoldSkill};
+use wenlan_types::untold::{Told, ToldRequest, UntoldChanges, UntoldRule, UntoldSkill};
 
 use crate::error::ServerError;
 use crate::route_registry::{get, post, TrackedRouter};
@@ -44,16 +44,24 @@ async fn save(db: &MemoryDB, told: &Told) -> Result<(), ServerError> {
     Ok(db.set_app_metadata(TOLD_KEY, &told).await?)
 }
 
-/// `None` when Wenlan could not read them, so nothing counts as told.
-async fn skills(told: Told) -> Option<Vec<UntoldSkill>> {
+/// Skills, rules, and whether both could be read: if not, nothing counts as told.
+async fn skills_and_rules(told: Told) -> (Vec<UntoldSkill>, Vec<UntoldRule>, bool) {
     let data = wenlan_core::config::data_root().join("rulesync");
-    let read = move || crate::rulesync_registry::untold_skills(&data, &told);
+    let read = move || {
+        let skills = crate::rulesync_registry::untold_skills(&data, &told);
+        let rules = crate::rulesync_routes::personal_rules::untold::untold_rules(&told);
+        if let Err(error) = skills.as_ref().map(|_| ()).and(rules.as_ref().map(|_| ())) {
+            tracing::warn!(?error, "Could not read which skills or rules changed");
+        }
+        let read = skills.is_ok() && rules.is_ok();
+        (skills.unwrap_or_default(), rules.unwrap_or_default(), read)
+    };
     let read = tokio::time::timeout(READ_FOR, tokio::task::spawn_blocking(read)).await;
     match read {
-        Ok(Ok(Ok(skills))) => Some(skills),
+        Ok(Ok(changed)) => changed,
         other => {
-            tracing::warn!(?other, "Could not read which skills changed");
-            None
+            tracing::warn!(?other, "Could not read which skills and rules changed");
+            Default::default()
         }
     }
 }
@@ -99,7 +107,7 @@ pub async fn handle_untold(
         wenlan_core::truth_adapter::filter_page_refs(&db, &view.grant, changed, |(id, _)| id)
             .await?;
     // Beside the pages, since the card waits for both.
-    let skills = tokio::spawn(skills(told.clone()));
+    let changed_files = tokio::spawn(skills_and_rules(told.clone()));
     let started = std::time::Instant::now();
     let mut pages = Vec::new();
     for (id, archived) in changed {
@@ -145,14 +153,15 @@ pub async fn handle_untold(
     }
     pages.sort_by_key(|page| std::cmp::Reverse(page.at));
     // Nothing is told by a card with no line on it.
-    let skills = skills.await.ok().flatten();
-    let until = (skills.is_some()
+    let (skills, rules, read) = changed_files.await.unwrap_or_default();
+    let until = (read
         && matches!(scope, wenlan_core::read_scope::ReadScope::Global)
         && !(pages.is_empty() && more))
         .then_some(now - SETTLE_SECS);
     Ok(Json(UntoldChanges {
         pages,
-        skills: skills.unwrap_or_default(),
+        skills,
+        rules,
         until,
         more,
     }))

@@ -511,10 +511,20 @@ fn files_as_text(files: &[PageFile]) -> String {
                 file.new_files.join(", ")
             ));
         }
-        // The page's own words, unless a card already said the same.
-        let said = file.said.clone().filter(|_| file.dropped.is_none());
-        if let Some(why) = file.dropped_text().or(said) {
-            out.push_str(&format!("{}: {why}\n  {}\n", file.card, file.path));
+        // This page's own words, and another page's reason. Its own card's
+        // `Dropped` line is both, so it is said once.
+        let elsewhere = file.dropped_elsewhere();
+        let here = match elsewhere {
+            Some(_) => file.said.clone(),
+            None => file.dropped_text().or_else(|| file.said.clone()),
+        };
+        let told: Vec<String> = here.into_iter().chain(elsewhere).collect();
+        for why in &told {
+            out.push_str(&format!("{}: {why}\n", file.card));
+        }
+        // Two cards can share a title, so the path stands with the reason.
+        if !told.is_empty() {
+            out.push_str(&format!("  {}\n", file.path));
         }
     }
     out.push_str(&match (fine, out.is_empty()) {
@@ -1477,17 +1487,20 @@ pub async fn memory_is_known(client: &crate::client::WenlanClient, id: &str) -> 
 
 /// After a refused folder delete: `None` when it was not refused for the
 /// pages it holds, otherwise whether the person agrees that they go to
-/// Archived pages. The count is in the daemon's sentence, which an AI tool's
-/// call and the person's own both carry.
+/// Archived pages. The count is in the daemon's sentence.
 fn agreed_to_archive(folder: &str, refused: &anyhow::Error, quiet: bool) -> Result<Option<bool>> {
     let said = format!("{refused:#}");
     let Some(count) = said
         .split_once("holds pages (")
         .and_then(|(_, rest)| rest.split_once(')'))
-        .and_then(|(count, _)| count.parse::<u64>().ok())
+        .and_then(|(count, _)| count.parse().ok())
     else {
         return Ok(None);
     };
+    agreed_to_archive_pages(folder, count, quiet).map(Some)
+}
+
+fn agreed_to_archive_pages(folder: &str, count: usize, quiet: bool) -> Result<bool> {
     let pages = match count {
         1 => "Its 1 page moves".to_string(),
         count => format!("Its {count} pages move"),
@@ -1500,7 +1513,7 @@ fn agreed_to_archive(folder: &str, refused: &anyhow::Error, quiet: bool) -> Resu
     if !agreed && !quiet {
         println!("Nothing deleted.");
     }
-    Ok(Some(agreed))
+    Ok(agreed)
 }
 
 fn folder_deleted(folder: &str, archived: u64) -> String {
@@ -1595,15 +1608,14 @@ async fn delete_folder_as_person(
     quiet: bool,
 ) -> Result<()> {
     let folder = folder.trim_matches('/');
-    let deleted = match client.delete_folder_as_person(folder, false).await {
-        Err(refused) => {
-            if !agreed_to_archive(folder, &refused, quiet)?.ok_or(refused)? {
-                return Ok(());
-            }
-            client.delete_folder_as_person(folder, true).await?
+    let mut deleted = client.delete_folder_as_person(folder, None).await?;
+    let pages = std::mem::take(&mut deleted.ask_about);
+    if !pages.is_empty() {
+        if !agreed_to_archive_pages(folder, pages.len(), quiet)? {
+            return Ok(());
         }
-        Ok(deleted) => deleted,
-    };
+        deleted = client.delete_folder_as_person(folder, Some(pages)).await?;
+    }
     let text = match format {
         ResolvedFormat::Table => folder_deleted(folder, deleted.archived_pages as u64),
         ResolvedFormat::Json => serde_json::to_string(&deleted)?,
@@ -2133,9 +2145,16 @@ pub(crate) mod tests {
             "First try: dropped\n  /f/old.png\n"
         );
         assert_eq!(
-            files_as_text(&[hall]),
+            files_as_text(&[hall.clone()]),
             "Hall: dropped on \"Material library\" for \"Hall\": the tail is cut off\n  /f/hall.png\n\
              Hall is also in: Material library (Hall, first try: Dropped for Hall: the tail is cut off)\n"
+        );
+        // This page's own words stay beside what the other page says.
+        hall.said = Some("Picked: calmer".into());
+        let text = files_as_text(&[hall]);
+        assert!(
+            text.starts_with("Hall: Picked: calmer\nHall: dropped on \"Material library\" for"),
+            "{text}"
         );
     }
 

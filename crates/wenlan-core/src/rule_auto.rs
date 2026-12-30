@@ -152,6 +152,9 @@ pub struct AutoChange {
     pub target: AutoTarget,
     pub lines: Vec<AutoLine>,
     pub state: AutoState,
+    /// The person said yes to it, so it is no news to them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub said_yes: bool,
     /// Tools whose file needed review, so the line reaches them once it is
     /// answered.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -337,6 +340,7 @@ mod tests {
             target: AutoTarget::SpaceLines,
             lines: Vec::new(),
             state: AutoState::Applied,
+            said_yes: false,
             skipped_tools: Vec::new(),
         };
         let mut changes = vec![hold.clone()];
@@ -409,6 +413,7 @@ mod tests {
             target: AutoTarget::Shared,
             lines: vec![backed],
             state: AutoState::Applied,
+            said_yes: false,
             skipped_tools: Vec::new(),
         };
         let (_, memories) = change.remembered();
@@ -495,6 +500,7 @@ mod tests {
             target: AutoTarget::Shared,
             lines: vec![line("One.")],
             state: AutoState::Applied,
+            said_yes: false,
             skipped_tools: Vec::new(),
         };
         assert!(change.shown(1_000 + SHOWN_FOR_SECS - 1));

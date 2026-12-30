@@ -23,8 +23,8 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use super::rules::{read_versions, write_text, RuleVersion};
-use super::version::{head_of, sha256_hex, SKILLS_DIR};
+use super::rules::{and_replaced, read_versions, still_there, write_text, RuleVersion};
+use super::version::{head_of, is_lost, sha256_hex, SKILLS_DIR};
 use super::{share_settings_at, Scope, ShareSettings, LIBRARY_KEY};
 use crate::db::MemoryDB;
 use crate::error::WenlanError;
@@ -48,6 +48,23 @@ struct Seen {
     here: String,
     /// The library's version that is here or was offered.
     there: String,
+    /// The versions `there` replaced, when it was written here. Were it lost
+    /// before it was sent, as in a power cut, these say what changed here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    before: Vec<String>,
+}
+
+impl Seen {
+    /// What was seen before a version that is gone from the folder.
+    fn before_it_was_lost(&self, versions: &[RuleVersion]) -> Option<Self> {
+        let earlier = still_there(versions, &self.before);
+        let last = head_of(&earlier)?.winner;
+        Some(Self {
+            here: sha256_hex(last.file.text.as_bytes()),
+            there: last.sha.clone(),
+            before: and_replaced(versions, &last.file.parents),
+        })
+    }
 }
 
 type AllSeen = BTreeMap<String, Seen>;
@@ -155,8 +172,16 @@ fn pass(
             Some(files) => sha256_hex(serde_json::to_string(files)?.as_bytes()),
             None => String::new(),
         };
-        let before = seen.get(name).cloned();
+        let mut before = seen.get(name).cloned();
+        let lost = before.as_ref().filter(|it| is_lost(versions, &it.there));
+        if let Some(earlier) = lost.and_then(|it| it.before_it_was_lost(versions)) {
+            before = Some(earlier);
+        }
         let changed_here = before.as_ref().is_some_and(|before| before.here != digest);
+        let mut replaced = before
+            .as_ref()
+            .map(|it| it.before.clone())
+            .unwrap_or_default();
         let there = match (here, head) {
             // The same on both sides.
             (Some(here), Some((version, files))) if *here == files => {
@@ -169,6 +194,7 @@ fn pass(
             (None, None) => continue,
             (Some(here), head) if head.is_none() || changed_here => {
                 let parents = versions_replaced(versions);
+                replaced = and_replaced(versions, &parents);
                 let text = serde_json::to_string(here)?;
                 match write_text(settings, folder, SKILLS_DIR, name, parents, text)? {
                     Some(sha) => sha,
@@ -195,11 +221,15 @@ fn pass(
             }
             (Some(_), None) => continue,
         };
+        if let Some(version) = versions.iter().find(|version| version.sha == there) {
+            replaced = and_replaced(versions, &version.file.parents);
+        }
         seen.insert(
             name.clone(),
             Seen {
                 here: digest,
                 there,
+                before: replaced,
             },
         );
     }

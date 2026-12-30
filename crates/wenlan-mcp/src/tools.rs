@@ -3347,6 +3347,9 @@ fn steep_new_compact(list: &wenlan_types::SteepNewListResponse) -> serde_json::V
         "page_titles": list.page_titles,
         "next_step": list.next_step,
     });
+    if let Some(token) = &list.token {
+        out["token"] = serde_json::json!(token);
+    }
     if let Some(cursor) = &list.next_cursor {
         out["next_cursor"] = serde_json::json!(cursor);
     }
@@ -6983,8 +6986,10 @@ impl WenlanMcpServer {
                     .map(|claim| serde_json::to_value(&claim).map_err(encode))
             }
             SteepAction::New => {
+                // Only a tool that can write from the list is a run.
                 let mut path = format!(
-                    "/api/steep/new?run=true&limit={}",
+                    "/api/steep/new?run={}&limit={}",
+                    self.transport != TransportMode::Http,
                     params.limit.unwrap_or(STEEP_NEW_DEFAULT_LIMIT)
                 );
                 if let Some(cursor) = params.cursor.as_deref().filter(|c| !c.is_empty()) {
@@ -8679,6 +8684,7 @@ impl WenlanMcpServer {
             path: params.path.clone(),
             archive_pages: false,
             ask_first: true,
+            shown_pages: None,
             yes: None,
         };
         let (first, pages) = self.send_delete_folder(asking).await?;
@@ -8712,12 +8718,12 @@ impl WenlanMcpServer {
         }
         let yes = wenlan_types::requests::DeleteFolderYes {
             source: wenlan_types::personal_rules::AiToolAnswerSource::HostPrompt,
-            shown_pages: pages,
         };
         let approved = wenlan_types::requests::DeleteKnowledgeFolderRequest {
             path: params.path,
             archive_pages: true,
             ask_first: false,
+            shown_pages: Some(pages),
             yes: Some(yes),
         };
         let (mut deleted, _) = self.send_delete_folder(approved).await?;
@@ -8735,6 +8741,7 @@ impl WenlanMcpServer {
             path: params.path,
             archive_pages: params.archive_pages,
             ask_first: false,
+            shown_pages: None,
             yes: None,
         };
         Ok(self.send_delete_folder(request).await?.0)
@@ -8754,13 +8761,13 @@ impl WenlanMcpServer {
         }
         let (name, value) = crate::plan_answer::AI_TOOL_MARKER;
         let path = "/api/knowledge/folders/delete";
-        let sent = match &request.yes {
-            Some(_) => {
-                self.client
-                    .post_with_header(path, &request, name, value)
-                    .await
-            }
-            None => self.client.post(path, &request).await,
+        // The marker says a question box asks the person.
+        let sent = if request.ask_first || request.yes.is_some() {
+            self.client
+                .post_with_header(path, &request, name, value)
+                .await
+        } else {
+            self.client.post(path, &request).await
         };
         let mut response: wenlan_types::responses::DeleteKnowledgeFolderResponse = match sent {
             Ok(response) => response,
@@ -21447,6 +21454,7 @@ mod tests {
             items,
             total: 9_850,
             all_left: false,
+            token: Some("list-token".into()),
             next_cursor: Some("110".into()),
             kinds: Default::default(),
             held: 1,

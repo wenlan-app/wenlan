@@ -1781,6 +1781,16 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
         VALIDATOR._release_version_policy(json.dumps(base), "0.15.3", "0.15.4")
         with self.assertRaisesRegex(VALIDATOR.CandidateError, "next patch"):
             VALIDATOR._release_version_policy(json.dumps(base), "0.15.3", "9.9.9")
+        VALIDATOR._release_version_policy(
+            json.dumps({**base, "last-release-sha": "a" * 40}), "0.15.3", "0.15.4"
+        )
+        for bad, reason in [
+            ({"last-release-sha": "main"}, "not a commit"),
+            ({"last-release-sha": None}, "not a commit"),
+            ({"bootstrap-sha": "a" * 40}, "not closed"),
+        ]:
+            with self.subTest(bad=bad), self.assertRaisesRegex(VALIDATOR.CandidateError, reason):
+                VALIDATOR._release_version_policy(json.dumps({**base, **bad}), "0.15.3", "0.15.4")
         for mutation in [False, None]:
             with self.subTest(always_update=mutation), self.assertRaisesRegex(
                 VALIDATOR.CandidateError, "closed always-bump-patch"

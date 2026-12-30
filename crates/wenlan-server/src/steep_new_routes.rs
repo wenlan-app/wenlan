@@ -80,7 +80,9 @@ first. If it belongs there, commit with action \"attach\" and the token; otherwi
 action \"release\".";
 
 const NEXT_LIST: &str =
-    "Call steep with action \"claim_new\" for one coherent group of related item_ids. One item under 800 characters makes no page by itself. When nothing fits together, stop here and leave the rest on the list.";
+    "Call steep with action \"claim_new\" for one coherent group of related item_ids. One item under 800 characters makes no page by itself. When nothing fits together, leave the rest on the list.";
+const NEXT_LIST_DONE: &str = "When you are done with this list, also when nothing in it fits, call steep with action \"release\" and this list's token: until then another run starts for what you leave.";
+const NEXT_PAGES_CHANGED: &str = "Pages came or changed since you read this list, so what you left may belong on one. Call steep with action \"new\" once more. If that list has a token, release it when you are done with it.";
 const NEXT_ORGANIZE_TASKS: &str = "Call steep with action \"organize_tasks\" and this token; answer the returned tasks, then call action \"organize\".";
 const NEXT_JOIN: &str =
     "Read existing_page, then call steep with action \"attach\" or \"release\" and this token.";
@@ -133,11 +135,19 @@ pub async fn handle_steep_new_list(
         query.cursor.as_deref(),
     )
     .await?;
+    let mut token = None;
     if query.run {
-        if let Err(error) = wenlan_core::steep_new::read_by_a_run(&db, &list.items).await {
-            tracing::warn!("[steep-new] could not remember what a run read: {error}");
+        match wenlan_core::steep_new::read_by_a_run(&db, &list.items).await {
+            Ok(read) => token = read,
+            Err(error) => {
+                tracing::warn!("[steep-new] could not remember what a run read: {error}")
+            }
         }
     }
+    let next_step = match token {
+        Some(_) => format!("{NEXT_LIST} {NEXT_LIST_DONE}"),
+        None => NEXT_LIST.to_string(),
+    };
     Ok(Json(SteepNewListResponse {
         items: list.items,
         total: u32::try_from(list.total).unwrap_or(u32::MAX),
@@ -146,7 +156,8 @@ pub async fn handle_steep_new_list(
         kinds: list.kinds,
         held: u32::try_from(list.held).unwrap_or(u32::MAX),
         page_titles: list.page_titles,
-        next_step: NEXT_LIST.to_string(),
+        next_step,
+        token,
     }))
 }
 
@@ -392,9 +403,9 @@ async fn handle_steep_new_commit_inner(
         )
     };
     let done = match req.action.as_str() {
-        STEEP_NEW_ACTION_RELEASE => {
-            wenlan_core::steep_new::release_new(&req.token).map_err(steep_error)?
-        }
+        STEEP_NEW_ACTION_RELEASE => wenlan_core::steep_new::release_new_or_list(&db, &req.token)
+            .await
+            .map_err(steep_error)?,
         STEEP_NEW_ACTION_ATTACH => {
             let agent = crate::agent_presence::agent_name_header(&headers)
                 .map(str::trim)
@@ -480,6 +491,7 @@ async fn handle_steep_new_commit_inner(
     };
     let next_step = match done.outcome {
         "attached" | "merged" => NEXT_TOOK_SOURCES,
+        wenlan_core::steep_new::PAGES_CHANGED => NEXT_PAGES_CHANGED,
         _ => NEXT_GROUP,
     };
     Ok(Json(SteepNewCommitResponse {

@@ -1421,17 +1421,21 @@ impl WenlanClient {
             .await
     }
 
+    /// Delete a folder as the person. Without `shown_pages`, one that holds
+    /// pages stays and the answer names them; with them, the person said yes
+    /// to exactly those.
     pub(crate) async fn delete_folder_as_person(
         &self,
         path: &str,
-        archive_pages: bool,
+        shown_pages: Option<Vec<String>>,
     ) -> Result<wenlan_types::responses::DeleteKnowledgeFolderResponse> {
         self.post_url_as_person(
             &format!("{}/api/knowledge/folders/delete", self.base_url),
             &wenlan_types::requests::DeleteKnowledgeFolderRequest {
                 path: path.to_string(),
-                archive_pages,
-                ask_first: false,
+                archive_pages: shown_pages.is_some(),
+                ask_first: shown_pages.is_none(),
+                shown_pages,
                 yes: None,
             },
             None,

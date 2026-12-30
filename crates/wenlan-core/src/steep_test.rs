@@ -2028,6 +2028,23 @@ async fn ux_ask_8_a_short_source_that_stands_keeps_its_sentence() {
     assert!(!claimed.note.contains(long), "{}", claimed.note);
 }
 
+#[test]
+fn ux_ask_8_a_line_one_of_whose_sources_a_check_backed_is_settled() {
+    let cite = |occurrence: u32, status: &str| -> wenlan_types::authorship::SentenceCitation {
+        serde_json::from_value(serde_json::json!({
+            "occurrence": occurrence, "marker": occurrence, "source_kind": "memory",
+            "locator": format!("mem_{occurrence}"), "status": status,
+        }))
+        .unwrap()
+    };
+    assert!(super::not_backed(&[cite(1, "unverified")], &[]));
+    assert!(!super::not_backed(
+        &[cite(1, "unverified"), cite(2, "verified")],
+        &[]
+    ));
+    assert!(!super::not_backed(&[cite(1, "unevaluated")], &[]));
+}
+
 #[tokio::test]
 async fn ux_ask_8_a_short_line_counts_as_gone_only_once_its_note_changed() {
     let cases = [

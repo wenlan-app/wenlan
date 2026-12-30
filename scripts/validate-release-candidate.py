@@ -608,8 +608,12 @@ def _release_version_policy(config_text: str, old_version: str, new_version: str
         config = json.loads(config_text)
     except json.JSONDecodeError as error:
         raise CandidateError("release-please config is not valid JSON") from error
-    if not isinstance(config, dict) or set(config) != {"$schema", "packages"}:
+    if not isinstance(config, dict) or set(config) - {"last-release-sha"} != {"$schema", "packages"}:
         raise CandidateError("release-please config top-level schema is not closed")
+    # Set by `release_branch.py return`: where main's next changelog starts.
+    start = config.get("last-release-sha", "0" * 40)
+    if not isinstance(start, str) or re.fullmatch(r"[0-9a-f]{40}", start) is None:
+        raise CandidateError("release-please last-release-sha is not a commit")
     if not isinstance(config["$schema"], str) or len(config["$schema"]) > 512:
         raise CandidateError("release-please config $schema is invalid")
     packages = config["packages"]
