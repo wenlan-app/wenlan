@@ -216,7 +216,11 @@ impl Said {
         // "Kept `a`, dropped `b`": the words since the last stop or comma lead to
         // this file, not from the last.
         if self.words.trim_end().ends_with(char::is_alphanumeric) {
-            let led = self.words.rfind(STOPS).unwrap_or(0);
+            // The mark in "1.5x" ends nothing.
+            let ends = self.words.rmatch_indices(STOPS).find(|(at, stop)| {
+                !stop.is_ascii() || self.words[at + stop.len()..].starts_with(char::is_whitespace)
+            });
+            let led = ends.map_or(0, |(at, _)| at);
             self.words.truncate(led);
         }
         self.line_ends(files);
