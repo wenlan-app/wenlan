@@ -4435,7 +4435,8 @@ impl WenlanMcpServer {
         };
         let request = SaveSkillRequest {
             name: params.name,
-            description,
+            // The store takes one line; a wrapped one says the same.
+            description: description.split_whitespace().collect::<Vec<_>>().join(" "),
             body,
             files: params
                 .files
@@ -11055,7 +11056,7 @@ impl WenlanMcpServer {
         self.about_you_impl(params).await
     }
     #[tool(
-        description = "Read personal rules by layer: shared, tool or read_when_needed; ask if unspecified. shared also names other rules, skills and open work. Local stdio only.",
+        description = "Read personal rules by layer: shared (the default), tool or read_when_needed. shared also names other rules, skills and open work. Local stdio only.",
         annotations(
             title = "Read personal rules",
             read_only_hint = true,
@@ -12499,9 +12500,6 @@ fn missing_argument_reply(
 ) -> Option<&'static str> {
     let missing = |key: &str| args.is_none_or(|args| !args.contains_key(key));
     match tool {
-        "read_personal_rules" if missing("layer") => Some(
-            "read_personal_rules needs `layer`: `shared`, `read_when_needed`, or a tool name such as `claude-code`.",
-        ),
         "read_page" if missing("page_id") => Some(
             "read_page needs a page ID. Find the page with recall or list_pages, then pass its ID as page_id.",
         ),
@@ -17648,9 +17646,8 @@ mod tests {
     fn a_read_tool_without_its_argument_says_what_to_pass() {
         let empty = serde_json::Map::new();
         for args in [None, Some(&empty)] {
-            assert!(missing_argument_reply("read_personal_rules", args)
-                .unwrap()
-                .starts_with("read_personal_rules needs `layer`"));
+            // Without a layer it reads the shared rules.
+            assert_eq!(missing_argument_reply("read_personal_rules", args), None);
             assert!(missing_argument_reply("read_page", args)
                 .unwrap()
                 .starts_with("read_page needs a page ID"));

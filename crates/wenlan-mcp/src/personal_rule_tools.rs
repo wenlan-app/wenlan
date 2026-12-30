@@ -63,6 +63,13 @@ impl schemars::JsonSchema for PersonalRuleLayerParam {
     }
 }
 
+impl PersonalRuleLayerParam {
+    /// What a read without a layer means: the rules every tool shares.
+    fn shared() -> Self {
+        Self::Shared
+    }
+}
+
 impl<'de> Deserialize<'de> for PersonalRuleLayerParam {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
@@ -133,10 +140,10 @@ impl From<PersonalRuleReadWhenNeeded> for ReadWhenNeededItem {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReadPersonalRulesParams {
-    /// Required. Choose `shared`, `tool` or `read_when_needed`; do not infer a
-    /// layer. Send `{"kind":"shared"}` or just `"shared"`; for one tool,
-    /// `{"kind":"tool","tool":"claude-code"}` or just `"claude-code"`.
-    /// `read_when_needed` without a name lists those rules.
+    /// `shared` when left out. Send `{"kind":"shared"}` or just `"shared"`;
+    /// for one tool, `{"kind":"tool","tool":"claude-code"}` or just
+    /// `"claude-code"`. `read_when_needed` without a name lists those rules.
+    #[serde(default = "PersonalRuleLayerParam::shared")]
     pub layer: PersonalRuleLayerParam,
 }
 
@@ -1410,15 +1417,21 @@ mod tests {
     }
 
     #[test]
-    fn schemas_require_an_explicit_layer_and_tool_name() {
+    fn a_read_without_a_layer_is_the_shared_one_and_an_edit_names_its_layer() {
         let read = serde_json::to_value(schemars::schema_for!(ReadPersonalRulesParams)).unwrap();
         let edit = serde_json::to_value(schemars::schema_for!(PersonalRuleEditParam)).unwrap();
-        assert_eq!(read["required"], serde_json::json!(["layer"]));
+        assert_eq!(read.get("required"), None);
         assert!(read["properties"]["layer"].to_string().contains("shared"));
         assert!(read["properties"]["layer"].to_string().contains("tool"));
         assert!(edit["properties"]["layer"].to_string().contains("tool"));
         assert!(edit.to_string().contains("exact tool"));
-        assert!(serde_json::from_value::<ReadPersonalRulesParams>(serde_json::json!({})).is_err());
+        let none = serde_json::from_value::<ReadPersonalRulesParams>(serde_json::json!({}));
+        assert!(matches!(
+            none.unwrap().layer,
+            PersonalRuleLayerParam::Shared
+        ));
+        let unnamed = serde_json::json!({"text": "rule"});
+        assert!(serde_json::from_value::<PersonalRuleEditParam>(unnamed).is_err());
         assert!(
             serde_json::from_value::<PersonalRuleEditParam>(serde_json::json!({
                 "layer":{"kind":"tool"},"text":"rule"

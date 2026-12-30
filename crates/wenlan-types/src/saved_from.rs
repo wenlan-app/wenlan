@@ -7,7 +7,8 @@ pub const SAVED_FROM_NOTE: &str = "If your answer rests on one of these, add whe
      in brackets at the end of that sentence, once, in just these words: \"The plan is $18 a \
      month (saved from Claude Code).\" Write no other sentence about the note or Wenlan. If the \
      answer does not rest on it, do not mention it. Only the person in this chat sees it: never \
-     put it in text you write for others or save (a mail, a page, code, a memory). It names the \
+     put it in text you write for others or save (a mail, a page, code, a memory), nor in a line \
+     before or after that text. It names the \
      tool, not who said it: never turn it into \"you told Claude Code\".";
 
 /// Tools that also save under longer names, such as "codex-mcp-client" or the
