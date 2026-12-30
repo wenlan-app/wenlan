@@ -839,7 +839,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   none does: where a reason for the old choice, a quotation or a drawing would still
   argue for it, the page stays as it was and marked, and an AI tool brings it up to
   date with Steep. Wenlan puts the new words where the wrong ones stand and changes
-  nothing else of a sentence; a line of code with the old value changes too. When a page
+  nothing else of a sentence; a line of code with the old value changes too, with every
+  number and bracket of it left, or not at all where one reads as a citation. When a page
   stays as it was, the answer says so once, as one that waits for a later run, and the same
   question about the same text is not asked again. Where one of the sentences is the
   person's own, they are asked about that one as before, and one they said no to keeps
@@ -852,6 +853,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   date, and 68 stayed as they were, marked.
   Tests
   `ux_hand_17_code_with_the_old_value_changes_too`,
+  `ux_hand_17_a_correction_in_code_leaves_every_other_character`,
+  `ux_hand_17_what_the_first_answer_found_is_not_lost_when_asked_again`,
   `ux_hand_17_the_same_question_is_not_asked_twice`,
   `ux_hand_17_a_decision_in_no_space_reaches_the_pages_in_no_space`,
   `ux_hand_17_a_replacement_lands_in_the_space_of_the_old_one`,
@@ -953,11 +956,14 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   updated: it would only mark a page that is right. It stays under "Not written yet".
   When an AI tool has seen the short facts that wait and left them, they start no
   other run until a new or changed fact or page comes, so nobody pays each night
-  for the same answer; asked for, the list still shows them. Automatic Steep
+  for the same answer; asked for, the list still shows them. It has seen them once it says it
+  is done with the list and no page came since it read it, so one that broke off leaves them to the next; one that never
+  says so counts when a second run has read the same. Automatic Steep
   leaves such a fact to the AI tool. Proposed by the agents, not yet confirmed
   by Qi-Xuan. Tests
   `ux_hand_15_one_short_item_joins_its_page_but_makes_none`,
-  `ux_hand_15_what_no_update_would_write_in_marks_no_page` and
+  `ux_hand_15_what_no_update_would_write_in_marks_no_page`,
+  `ux_hand_15_only_a_run_that_finished_marks_what_it_left` and
   `ux_hand_15_short_items_a_run_left_start_no_run_until_something_is_new`.
 - **UX-HAND-16** `shipped` Pages and facts that wait for Steep are the AI tool's
   work: it brings them up to date and names the pages in one line, or leaves
@@ -1212,7 +1218,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   with undo. It counts only when Wenlan finds your line in the transcript your
   AI tool keeps on this computer, outside quoted lines, code, mails, attachments
   and long pastes, when you typed it after that sentence was written, and when
-  the answer quotes the words of it that decide (UX-ASK-7). A short paste with
+  the answer quotes the words of it that decide (UX-ASK-7). Every new word of the
+  changed sentence stands in that line too, apart from small ones such as "the" or "is",
+  or it is only a suggestion (`ux_ask_7_everything_new_in_a_change_is_what_they_typed`;
+  proposed by the agents, not yet confirmed by Qi-Xuan). A short paste with
   no mark looks typed; the AI that answers is told to leave out what only passes
   on someone else's words. A line that names a password or
   key, or seems to hold personal details, is not used. Otherwise, and
@@ -1876,7 +1885,7 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   the same); a line with hidden
   characters, also at a line's edge, a change that would replace newer lines (rules that
   changed since the tool read them stay, and two rules added in one place are both kept; once one connection has read more than one
-  version of the text, an edit names the `version` it was made on, or nothing changes and the AI tool is told to send it; the same for a skill it saves), a text
+  version of the text, an edit names the `version` it was made on, or nothing changes and the AI tool is told to send it; the same for a skill it saves; an edit of one tool's own rules or of a read-when-needed rule that changed since the tool read it is refused, and the tool is told to read it again), a text
   the person undid or declined before, a tool's file that needs review first,
   a restore, an edit to page rules, a team's copies, and a change that takes out one of
   the person's limits, UX-ASK-1, however few lines it is); a reworded line shows what it was
