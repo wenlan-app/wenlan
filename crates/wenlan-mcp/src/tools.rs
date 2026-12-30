@@ -3181,7 +3181,7 @@ fn daemon_not_running_message(address: &str, verb: &str, in_terminal: bool) -> S
         } else {
             format!(
                 "Wenlan at {address} did not answer, so the {verb} was not done. \
-                 Check WENLAN_HOST, or that Wenlan is running there."
+                 `wenlan status` says why; WENLAN_HOST sets this address."
             )
         };
     }
@@ -16566,7 +16566,12 @@ mod tests {
             let text = daemon_not_running_message(host, "save", true);
             assert!(!text.contains("tells the person"), "{text}");
             assert!(text.contains("so the save was not done"), "{text}");
-            assert_eq!(text.contains("`wenlan start`"), host.contains("127"));
+            let next = if host.contains("127") {
+                "`wenlan start`"
+            } else {
+                "`wenlan status`"
+            };
+            assert!(text.contains(next), "{text}");
         }
     }
 

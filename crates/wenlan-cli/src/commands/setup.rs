@@ -185,14 +185,14 @@ pub async fn run_setup(client: &WenlanClient, args: SetupArgs) -> anyhow::Result
         let installed = install_model(model_id, args.yes).await?;
         mark_setup_completed()?;
         if installed {
-            print_enrichment_opt_in("on-device");
+            println!("{}", source_ready_lines("on-device"));
         }
     } else if let Some(env_name) = args.anthropic_api_key_env.as_deref() {
         let key = std::env::var(env_name)
             .map_err(|_| anyhow::anyhow!("environment variable {} is not set", env_name))?;
         set_anthropic_key(key).await?;
         mark_setup_completed()?;
-        print_enrichment_opt_in("Anthropic");
+        println!("{}", source_ready_lines("Anthropic"));
     } else {
         // `--basic` says the same as nothing: a model or a key is asked for by
         // its own flag, never by a menu (UX-CLI-6).
@@ -486,7 +486,7 @@ pub async fn run_model(command: ModelCommand) -> anyhow::Result<()> {
         ModelCommand::Install { model_id, yes } => {
             let id = model_id.unwrap_or_else(|| on_device_models::get_default_model().id.into());
             if install_model(&id, yes).await? {
-                print_enrichment_opt_in("on-device");
+                println!("{}", source_ready_lines("on-device"));
             }
             Ok(())
         }
@@ -511,7 +511,7 @@ pub async fn run_key(command: KeyCommand) -> anyhow::Result<()> {
                 None => prompt_secret("Anthropic API key: ")?,
             };
             set_anthropic_key(key).await?;
-            print_enrichment_opt_in("Anthropic");
+            println!("{}", source_ready_lines("Anthropic"));
             Ok(())
         }
         KeyCommand::Clear {
@@ -997,26 +997,11 @@ pub(super) fn steep_is_set_up(cfg: &config::Config) -> bool {
     cfg.background_ai_enabled() && (cfg.everyday_source.is_some() || cfg.synthesis_source.is_some())
 }
 
-/// On, with nothing left to choose. `wenlan models clear` can take one source
-/// away and leave the other.
-fn steep_has_both_sources(cfg: &config::Config) -> bool {
-    cfg.background_ai_enabled() && cfg.everyday_source.is_some() && cfg.synthesis_source.is_some()
-}
-
-fn print_enrichment_opt_in(source: &str) {
-    if steep_has_both_sources(&config::load_config()) {
-        println!("{source} is set up. Your Steep choices were kept.");
-        return;
-    }
-    println!("{}", steep_next_step(source));
-}
-
-/// The command that turns Steep on with the source just set up, ready to run.
-fn steep_next_step(source: &str) -> String {
-    let id = source.to_lowercase();
+/// True whatever Steep is set to, here or on the Wenlan `WENLAN_HOST` names.
+fn source_ready_lines(source: &str) -> String {
     format!(
-        "{source} is set up. To let Wenlan use it in the background, run:\n  \
-         wenlan steep configure --everyday {id} --synthesis {id}"
+        "{source} is set up. What Steep (background upkeep) uses did not change.\n\
+         To choose what it uses, run `wenlan steep configure --help`."
     )
 }
 
@@ -2055,27 +2040,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ux_cli_6_a_new_source_comes_with_a_command_that_runs() {
-        // One source gone: the command is shown, not "your choices were kept".
-        let mut cfg = config::Config {
-            background_ai_enabled: Some(true),
-            synthesis_source: Some("anthropic".into()),
-            ..Default::default()
-        };
-        assert!(!steep_has_both_sources(&cfg));
-        cfg.everyday_source = Some("anthropic".into());
-        assert!(steep_has_both_sources(&cfg));
-        #[derive(clap::Parser)]
-        struct Steep {
-            #[command(subcommand)]
-            _command: EnrichmentCommand,
-        }
+    fn ux_cli_6_a_new_source_does_not_claim_what_steep_does() {
         for source in ["on-device", "Anthropic"] {
-            let text = steep_next_step(source);
+            let text = source_ready_lines(source);
             assert!(text.lines().all(|line| line.len() < 80), "{text}");
-            let command = text.lines().last().unwrap().trim();
-            let words = command.strip_prefix("wenlan ").unwrap().split(' ');
-            assert!(<Steep as clap::Parser>::try_parse_from(words).is_ok());
+            assert!(text.contains("did not change"), "{text}");
         }
     }
 

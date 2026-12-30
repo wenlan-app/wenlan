@@ -6925,7 +6925,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   disable` drop them. A key Anthropic refuses is not saved, and a key it could
   not be asked about is saved and says so, test
   `ux_cli_6_a_key_anthropic_refuses_is_not_saved` and
-  `ux_cli_6_a_new_source_comes_with_a_command_that_runs`. Test
+  `ux_cli_6_a_new_source_does_not_claim_what_steep_does`. Test
   `ux_cli_6_running_setup_again_keeps_saved_settings`. It ends with Wenlan
   running: a stopped one is started, and one still running the version from
   before an update is restarted and says so; after `wenlan stop` it stays off
