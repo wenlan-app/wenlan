@@ -24,7 +24,7 @@ use wenlan_types::{
 use super::*;
 
 /// The agent recorded as the page's maker, as for a "How I work" page.
-const PAGE_MAKER: &str = "wenlan-skills";
+pub(crate) const PAGE_MAKER: &str = "wenlan-skills";
 
 /// Every refusal of these two routes opens with this code and goes on with
 /// a fixed sentence that holds no page text, so an AI tool's connection can

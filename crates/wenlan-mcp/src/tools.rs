@@ -3086,14 +3086,26 @@ fn format_capture_success(resp: &StoreMemoryResponse) -> String {
             msg.push_str(&format!("\n  - {} ({day}): {text}", earlier.source_id));
         }
         msg.push_str(
-            "\nIf the new decision takes the place of one of these, call capture again with \
-             exactly the same arguments plus supersedes set to that id: the copy just saved then replaces it and \
-             nothing is stored twice. If it replaces none, do nothing.",
+            "\nIf the user just changed one of these, or this only repeats it, call capture again now with exactly the \
+             same arguments plus supersedes set to that id: the copy just saved then replaces it and \
+             nothing is stored twice. Settling on a change counts even while the work for it is \
+             still under way, so don't ask the user whether to replace it. If both stay true, or the \
+             user is only considering it, do nothing.",
         );
     }
-    if !resp.warnings.is_empty() {
+    // The like memory shown above already says what to do about it.
+    let shown_above = resp.near_duplicate.as_ref().is_some_and(|near| {
+        let mut earlier = resp.earlier_decisions.iter();
+        earlier.any(|earlier| earlier.source_id == near.source_id)
+    });
+    let warnings: Vec<_> = resp
+        .warnings
+        .iter()
+        .filter(|warning| !(shown_above && warning.starts_with("near_duplicate:")))
+        .collect();
+    if !warnings.is_empty() {
         msg.push_str("\nWarnings:");
-        for warning in &resp.warnings {
+        for warning in warnings {
             msg.push_str(&format!("\n  - {}", warning));
         }
     }
@@ -8025,6 +8037,31 @@ impl WenlanMcpServer {
                         .into(),
                 );
             }
+            if !page.turned_down.is_empty() {
+                let changes: Vec<serde_json::Value> = page
+                    .turned_down
+                    .iter()
+                    .map(|no| {
+                        let mut value = serde_json::json!({
+                            "sentence": no.sentence,
+                            "suggested": no.suggested,
+                        });
+                        if let Some(day) = crate::query_output::updated_day(no.ts) {
+                            value["day"] = day.into();
+                        }
+                        value
+                    })
+                    .collect();
+                object.insert(
+                    "turned_down".into(),
+                    serde_json::json!({
+                        "changes": changes,
+                        "note": "The user said no to these suggestions (an empty one was to take \
+                                 the sentence out). Do not suggest or write the same again \
+                                 unless the user asks or something newer than that day speaks for it.",
+                    }),
+                );
+            }
             if !page.linked_changed.is_empty() {
                 object.insert(
                     "linked_changed".into(),
@@ -8504,7 +8541,7 @@ impl WenlanMcpServer {
             }
             None => self.client.post(path, &request).await,
         };
-        let response: wenlan_types::responses::DeleteKnowledgeFolderResponse = match sent {
+        let mut response: wenlan_types::responses::DeleteKnowledgeFolderResponse = match sent {
             Ok(response) => response,
             // The daemon's sentence already says why and what to do instead.
             Err(WenlanError::Api {
@@ -8522,6 +8559,8 @@ impl WenlanMcpServer {
         };
         crate::updated::note_change(crate::updated::CardNote::FolderDeleted {
             archived: response.archived_pages,
+            // For the card alone.
+            pages: std::mem::take(&mut response.archived),
         });
         let value = serde_json::to_value(response)
             .map_err(|error| McpError::internal_error(error.to_string(), None))?;
@@ -9334,6 +9373,8 @@ mod change_card;
 pub mod message_card;
 #[path = "page_look_tool.rs"]
 mod page_look_tool;
+#[path = "untold_line.rs"]
+mod untold_line;
 pub use page_look_tool::{ReadPageLookParams, SetPageLookParams};
 
 #[path = "thing_map_tool.rs"]
@@ -9461,7 +9502,7 @@ impl WenlanMcpServer {
     // --- Primary Tools ---
 
     #[tool(
-        description = "Capture one durable insight Wenlan should keep for the user.\n\nSTORE PROACTIVELY when the user states a preference or decision, makes a correction, or shares a durable fact about people, projects, or tools they care about.\n\nDO NOT STORE: conversation filler; easily re-derived facts; duplicates (recall first); Tool output or command results; transient task state; general world facts; Your own inferences; or agent operating rules. Store the person's preference, not an 'always' or 'never' command.\n\nQUALITY: Be specific and include why. Name the people, projects, and tools. Atomic: one idea per memory. Declarative, not narrative. Write in the language the user used.\n\nTYPE AND ENTITY: set both on every capture whether Steep runs automatically or on demand. memory_type is identity, preference, decision, lesson, gotcha, or fact. Set memory_type=\"decision\" ONLY when the user gave the alternatives and reasoning; this powers the Decision Log. entity is the main person, project, or tool by its exact full name, with entity_type. A known name links; a new name is created. If a name matches several entities, retry with entity_id or without entity.\n\nOmitting structured_fields beats guessing. Use `supersedes` only for an intended correction.",
+        description = "Capture one durable insight Wenlan should keep for the user.\n\nSTORE PROACTIVELY when the user states a preference or decision, makes a correction, or shares a durable fact about people, projects, or tools they care about.\n\nDO NOT STORE: conversation filler; easily re-derived facts; duplicates (recall first); Tool output or command results; transient task state; general world facts; Your own inferences; or agent operating rules. Store the person's preference, not an 'always' or 'never' command.\n\nQUALITY: Be specific and include why. Name the people, projects, and tools. Atomic: one idea per memory. Declarative, not narrative. Write in the language the user used.\n\nTYPE AND ENTITY: set both on every capture whether Steep runs automatically or on demand. memory_type is identity, preference, decision, lesson, gotcha, or fact. Set memory_type=\"decision\" ONLY when the user gave the alternatives and reasoning; this powers the Decision Log. entity is the main person, project, or tool by its exact full name, with entity_type. A known name links; a new name is created. If a name matches several entities, retry with entity_id or without entity.\n\nOmitting structured_fields beats guessing. Use `supersedes` when the user changed a saved one.",
         annotations(
             title = "Capture",
             read_only_hint = false,
@@ -9997,6 +10038,9 @@ impl WenlanMcpServer {
                 )
                 .await;
                 item.left_out = change_card::left_out(held.0, held.1);
+            }
+            if change != wenlan_types::SavedPageChange::Proposal {
+                item.wrote = version.map(|v| (page_id.clone(), v)).into_iter().collect();
             }
             if let (wenlan_types::SavedPageChange::New, Some(version)) = (change, version) {
                 item.undo = Some(wenlan_types::undo::UndoStep::AddedPage {
@@ -11095,11 +11139,16 @@ impl WenlanMcpServer {
             )]));
         };
         let items = self.still_true(changes.take()).await;
-        let card = if items.is_empty() {
+        let earlier = self.earlier_changes(&items).await;
+        let mut card = if items.is_empty() {
             crate::updated::UpdatedCard::nothing()
         } else {
             crate::updated::UpdatedCard::of_message(items)
         };
+        if card.items.is_empty() && earlier.is_some() {
+            card.headline = None;
+        }
+        card.earlier = earlier;
         let mut result =
             CallToolResult::success(vec![ContentBlock::text(message_card::told(&card))]);
         self.attach_changes(&mut result, card)?;
@@ -16116,6 +16165,29 @@ mod tests {
     }
 
     #[test]
+    fn ux_who_15_a_save_reply_names_what_it_may_replace_once() {
+        let mut resp: StoreMemoryResponse = serde_json::from_value(serde_json::json!({
+            "source_id": "mem_new", "chunks_created": 1, "memory_type": "fact",
+            "entity_id": null, "quality": null, "gated": false,
+            "near_duplicate": {"source_id": "mem_old", "similarity": 0.79},
+            "warnings": ["near_duplicate: 0.79 similar to mem_old", "another"],
+            "earlier_decisions": [
+                {"source_id": "mem_old", "content": "The queue is on Redis.", "saved_at": 0}
+            ],
+        }))
+        .unwrap();
+        let msg = format_capture_success(&resp);
+        assert!(msg.contains("The queue is on Redis."), "{msg}");
+        assert!(msg.contains("supersedes set to that id"), "{msg}");
+        assert!(msg.contains("don't ask the user"), "{msg}");
+        assert!(!msg.contains("0.79 similar to"), "{msg}");
+        assert!(msg.contains("- another"), "{msg}");
+        // Nothing shown above: the warning stays.
+        resp.earlier_decisions.clear();
+        assert!(format_capture_success(&resp).contains("0.79 similar to"));
+    }
+
+    #[test]
     fn capture_success_message_uses_persisted_receipt() {
         let resp = StoreMemoryResponse {
             source_id: "mem_abc".into(),
@@ -19676,7 +19748,12 @@ mod tests {
                 ],
                 "linked_changed": [{"page_id": "page_d", "title": "Roadmap", "version": 5}],
                 "sentences_waiting": ["The launch is in March."],
-                "update_waiting": true
+                "update_waiting": true,
+                "turned_down": [{
+                    "sentence": "The launch is in March.",
+                    "suggested": "The launch is in May.",
+                    "ts": 1_798_000_000
+                }]
             })))
             .mount(&mock)
             .await;
@@ -19704,6 +19781,14 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("out of date"));
+        // UX-WHO-16
+        let no = &value["turned_down"]["changes"][0];
+        assert_eq!(no["suggested"], "The launch is in May.");
+        assert!(no["day"].is_string(), "{no}");
+        assert!(value["turned_down"]["note"]
+            .as_str()
+            .unwrap()
+            .contains("Do not suggest or write the same again"));
     }
 
     /// A page with nothing to report keeps the old shape: no `basis`, no
