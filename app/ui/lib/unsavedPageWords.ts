@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // A closing tab sends one save and never hears the answer. When the page had
-// changed elsewhere that save is refused, so the words are also kept here,
-// in this browser, until a save of them is confirmed.
+// changed elsewhere that save is refused, so the words are also left here, in
+// this browser. Only a window that is really going leaves any, so an open
+// window's words are never taken from it, nor let go and then found again.
 import type { PageEditBaseline, PendingPageSave } from "../components/memory/editor/pageSaveCoordinator";
 
 export interface UnsavedPageWords {
@@ -14,40 +15,39 @@ export interface UnsavedPageWords {
 }
 
 const PREFIX = "wenlan.unsaved-page.v1.";
-/** Each window keeps its own, so two on one page never replace each other's. */
-const WINDOW = crypto.randomUUID();
-const ownKey = (pageId: string) => `${PREFIX}${pageId}.${WINDOW}`;
+const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
+const leftAt = (key: string) => Number(key.split(".").slice(-2)[0]);
 
-/** False when the browser refuses (site data blocked, no room). */
-export function keepUnsavedWords(words: UnsavedPageWords): boolean {
+/** The name the words are left under, or null when the browser refuses. */
+export function leaveUnsavedWords(words: UnsavedPageWords, now = Date.now()): string | null {
   try {
-    localStorage.setItem(ownKey(words.baseline.pageId), JSON.stringify(words));
-    return true;
+    const key = `${PREFIX}${words.baseline.pageId}.${now}.${Math.random().toString(36).slice(2)}`;
+    localStorage.setItem(key, JSON.stringify(words));
+    return key;
   } catch {
-    return false;
+    return null;
   }
 }
 
-export function forgetUnsavedWords(pageId: string): void {
+export function forgetUnsavedWords(key: string): void {
   try {
-    localStorage.removeItem(ownKey(pageId));
-  } catch { /* Nothing was kept where nothing can be read. */ }
+    localStorage.removeItem(key);
+  } catch { /* Nothing was left where nothing can be read. */ }
 }
 
-/** The words an earlier window left on this page, now this window's to save. */
-export function takeUnsavedWords(pageId: string): UnsavedPageWords | null {
+/** Takes the oldest words a closed window left on this page. */
+export function takeUnsavedWords(pageId: string, now = Date.now()): UnsavedPageWords | null {
   try {
-    const key = Object.keys(localStorage).find((name) => name.startsWith(`${PREFIX}${pageId}.`));
+    const keys = Object.keys(localStorage).filter((key) => key.startsWith(PREFIX));
+    for (const key of keys) if (!(now - leftAt(key) < KEEP_MS)) localStorage.removeItem(key);
+    const key = keys
+      .filter((name) => name.startsWith(`${PREFIX}${pageId}.`) && localStorage.getItem(name) !== null)
+      .sort((a, b) => leftAt(a) - leftAt(b))[0];
     if (!key) return null;
     const words = JSON.parse(localStorage.getItem(key) ?? "null") as UnsavedPageWords | null;
-    if (words?.baseline?.pageId !== pageId || typeof words.baseline.content !== "string" ||
-        typeof words.baseline.version !== "number" || typeof words.source !== "string") {
-      localStorage.removeItem(key);
-      return null;
-    }
-    // Kept under this window's name before the old one goes.
-    if (key !== ownKey(pageId) && keepUnsavedWords(words)) localStorage.removeItem(key);
-    return words;
+    localStorage.removeItem(key);
+    return words?.baseline?.pageId === pageId && typeof words.baseline.content === "string" &&
+      typeof words.baseline.version === "number" && typeof words.source === "string" ? words : null;
   } catch {
     return null;
   }

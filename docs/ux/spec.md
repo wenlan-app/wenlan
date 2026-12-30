@@ -925,7 +925,7 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   page's history. When you and an AI tool changed different paragraphs, both
   changes stay without a question; the same paragraph still asks (proposed by
   an agent, 2026-12-29, not yet settled by the maintainer). Words a closing tab
-  could not save are kept in that browser and come back, saved, when the page
+  could not save are kept in that browser for 30 days and come back, saved, when the page
   is opened there again; if the same paragraph changed meanwhile it asks. A
   change from elsewhere never takes the caret out of the text (both proposed
   by an agent, 2026-12-30, not yet settled by the maintainer). Tests:

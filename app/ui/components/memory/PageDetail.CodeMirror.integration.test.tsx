@@ -882,9 +882,8 @@ describe("PageDetail with the real MarkdownEditor and CodeMirror", () => {
       tauriMocks.updatePage.mockImplementation((input: never) => { void send(input); return new Promise(() => {}); });
       act(() => view.dispatch({ changes: { from: 3, insert: typed } }));
       await act(async () => { window.dispatchEvent(new Event("beforeunload", { cancelable: true })); });
-      const left = { ...localStorage };
+      act(() => { window.dispatchEvent(new Event("pagehide")); });
       unmount();
-      for (const [key, value] of Object.entries(left)) localStorage.setItem(key, value as string);
       tauriMocks.updatePage.mockImplementation(save);
     };
     const kept = () => Object.keys(localStorage).filter((key) => key.startsWith("wenlan.unsaved-page."));
@@ -928,6 +927,30 @@ describe("PageDetail with the real MarkdownEditor and CodeMirror", () => {
       expect(view.state.doc.toString()).toContain("One, typed here.");
     });
 
+    it("leaves nothing while the window stays open, and takes it back when the browser brings the window back", async () => {
+      library(start);
+      tauriMocks.updatePage.mockImplementation(() => new Promise(() => {}));
+      open();
+      const view = await editor();
+      act(() => view.dispatch({ changes: { from: 3, insert: ", typed here" } }));
+      await act(async () => { window.dispatchEvent(new Event("beforeunload", { cancelable: true })); });
+      act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+      expect(kept()).toHaveLength(0);
+      act(() => { window.dispatchEvent(new Event("pagehide")); });
+      expect(kept()).toHaveLength(1);
+      act(() => { window.dispatchEvent(new Event("pageshow")); });
+      expect(kept()).toHaveLength(0);
+    });
+
+    it("lets words go after a month", async () => {
+      library(start);
+      const words = { baseline: { pageId: PAGE.id, content: start.content, version: PAGE.version }, source: "Old words.", pending: null };
+      localStorage.setItem(`wenlan.unsaved-page.v1.${PAGE.id}.${Date.now() - 31 * 24 * 60 * 60 * 1000}.a`, JSON.stringify(words));
+      open();
+      expect((await editor()).state.doc.toString()).toBe(start.content);
+      expect(kept()).toHaveLength(0);
+    });
+
     it("leaves nothing behind when the save is confirmed", async () => {
       const shelf = library(start);
       open();
@@ -935,7 +958,9 @@ describe("PageDetail with the real MarkdownEditor and CodeMirror", () => {
       act(() => view.dispatch({ changes: { from: 3, insert: ", typed here" } }));
       await act(async () => { window.dispatchEvent(new Event("beforeunload", { cancelable: true })); });
       await waitFor(() => expect(shelf.page().content).toContain("typed here"));
-      await waitFor(() => expect(kept()).toHaveLength(0));
+      await waitFor(() => expect(screen.getByText("Saved")).toBeInTheDocument());
+      act(() => { window.dispatchEvent(new Event("pagehide")); });
+      expect(kept()).toHaveLength(0);
     });
 
     it("keeps the caret in the text when an AI tool changes another paragraph", async () => {

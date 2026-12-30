@@ -159,7 +159,7 @@ import { NoteReviewNotice, isBlockingRefreshReason, waitsForAiTool } from "./pag
 import { useBasisActions } from "./page/useBasisActions";
 import { headingOf } from "../../lib/materialCards";
 import { useSaveBeforeLeaving } from "../../lib/useSaveBeforeLeaving";
-import { forgetUnsavedWords, keepUnsavedWords, takeUnsavedWords } from "../../lib/unsavedPageWords";
+import { forgetUnsavedWords, leaveUnsavedWords, takeUnsavedWords } from "../../lib/unsavedPageWords";
 import { createMaterialGridStore, PageFiles } from "./page/PageFiles";
 import { useCodeBasisActions } from "./page/useCodeBasisActions";
 import { basisCountLabel } from "./page/format";
@@ -1154,13 +1154,6 @@ export default function PageDetail({
   }, [pageLength, choosePageLength, t, foldedProposals.ai, foldedProposals.short]);
   const pageHasTwoLengths = pageLayerOffsets(page?.content ?? "").sectionStart !== null;
 
-  /** The page whose unsaved words are kept in this browser until a save is confirmed. */
-  const keptWordsRef = useRef<string | null>(null);
-  /** The words are saved, or the person let them go. */
-  const forgetKeptWords = useCallback(() => {
-    if (keptWordsRef.current) forgetUnsavedWords(keptWordsRef.current);
-    keptWordsRef.current = null;
-  }, []);
   /** Words an earlier window left, waiting for the editor to be ready. */
   const resumeWordsRef = useRef(false);
   // Before the opening step below, which now runs in the same layout pass.
@@ -1176,7 +1169,6 @@ export default function PageDetail({
     titleLineRefusedRef.current = false;
     storedActionRef.current = null;
     setStoredActionPending(false);
-    forgetKeptWords();
     autosaveRef.current?.reset(null);
     editorPageRef.current = null;
     autoEditIntentRef.current = null;
@@ -1293,7 +1285,6 @@ export default function PageDetail({
       updateSaveState(snapshot.state);
       setEditBaseline(snapshot.baseline);
       updateEditDirty(snapshot.dirty);
-      if (!snapshot.dirty && keptWordsRef.current === snapshot.baseline?.pageId) forgetKeptWords();
       setEditValidation(snapshot.validation ? t("pageDetail.editor.empty") : null);
       if (snapshot.state.phase === "conflict") {
         setConflictLatest(snapshot.latest
@@ -1301,9 +1292,8 @@ export default function PageDetail({
           : { kind: "error", operationId: snapshot.state.pending.operationId });
       }
     });
-  }, [autosave, forgetKeptWords, t, updateEditDirty, updateSaveState]);
-  // Leaving inside Wenlan saves first, or asks before the words go.
-  useEffect(() => () => { autosave.dispose(); forgetKeptWords(); }, [autosave, forgetKeptWords]);
+  }, [autosave, t, updateEditDirty, updateSaveState]);
+  useEffect(() => () => autosave.dispose(), [autosave]);
 
   const flushEditor = useCallback(() => storedActionRef.current
     ? Promise.resolve(false)
@@ -1586,12 +1576,26 @@ export default function PageDetail({
     onRegisterFlush?.(flushEditor);
     return () => onRegisterFlush?.(null);
   }, [flushEditor, onRegisterFlush, pageId]);
-  useSaveBeforeLeaving(useCallback(() => autosave.snapshot().dirty, [autosave]), useCallback(() => {
-    const saving = flushEditor();
-    const words = autosave.unsaved();
-    if (words && keepUnsavedWords(words)) keptWordsRef.current = words.baseline.pageId;
-    return saving;
-  }, [autosave, flushEditor]));
+  useSaveBeforeLeaving(useCallback(() => autosave.snapshot().dirty, [autosave]), flushEditor);
+  // The window is really going now: what no save is known to have kept is
+  // left for the next one, and taken back if the browser brings this one back.
+  useEffect(() => {
+    let left: string | null = null;
+    const onGone = () => {
+      const words = autosave.unsaved();
+      left = words && leaveUnsavedWords(words);
+    };
+    const onBack = () => {
+      if (left) forgetUnsavedWords(left);
+      left = null;
+    };
+    window.addEventListener("pagehide", onGone);
+    window.addEventListener("pageshow", onBack);
+    return () => {
+      window.removeEventListener("pagehide", onGone);
+      window.removeEventListener("pageshow", onBack);
+    };
+  }, [autosave]);
 
   const fetchConflictLatest = useCallback(
     async (operationId: string): Promise<Page | null> => {
@@ -1850,7 +1854,6 @@ export default function PageDetail({
     canvasSwitchAttemptRef.current += 1;
     canvasSwitchPendingRef.current = false;
     setCanvasSwitchPending(false);
-    forgetKeptWords();
     autosave.reset(null);
     editorPageRef.current = null;
     activeEditorSessionRef.current = null;
@@ -1899,7 +1902,6 @@ export default function PageDetail({
     const left = takeUnsavedWords(sourcePage.id);
     const words = left && left.source !== sourcePage.content && prepareMarkdownSource(left.source).canEditLosslessly ? left : null;
     resumeWordsRef.current = false;
-    keptWordsRef.current = left?.source === sourcePage.content ? sourcePage.id : null;
     autosave.reset(sourcePage);
     editorPageRef.current = sourcePage;
     const prepared = prepareMarkdownSource(words?.source ?? sourcePage.content);
@@ -1958,7 +1960,6 @@ export default function PageDetail({
     setEditGate({ kind: "editor" });
     if (words) {
       resumeWordsRef.current = true;
-      keptWordsRef.current = sourcePage.id;
       autosave.resume(words);
     }
   };
@@ -2158,7 +2159,8 @@ export default function PageDetail({
       }
       // With the caret in the text the change goes in around it: an editor
       // drawn anew would drop the keys, and what is typed next.
-      const writing = Boolean(document.activeElement?.closest(".cm-content"));
+      const focused = document.activeElement;
+      const writing = Boolean(focused?.closest(".cm-content") && pageDetailRootRef.current?.contains(focused));
       if (canonicalPage && autosave.mergeOnto(canonicalPage, writing)) return;
       // Changed in Obsidian or another editor with nothing typed here: show it.
       if (autosave.observeCanonical(canonicalPage) === "adopt" && canonicalPage) {
@@ -2426,7 +2428,6 @@ export default function PageDetail({
     if (resolved?.id !== pageId) return;
     // The existing confirmation authorizes discarding the local draft only.
     // Loading an archived canonical page never restores it or opens an editor.
-    forgetKeptWords();
     if (resolved.status === "archived") closeEditor();
     else if (resolved.status === "active") openPageSourceForEditing(resolved);
   };
