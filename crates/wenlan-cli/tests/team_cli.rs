@@ -669,6 +669,11 @@ fn a_refused_setup_command_writes_no_config() {
             .env("WENLAN_DATA_DIR", data_root.path())
             .env("HOME", data_root.path())
             .env("FIXTURE_KEY", "fixture-new")
+            // Anthropic is not asked about the fixture.
+            .env("HTTPS_PROXY", "http://127.0.0.1:9")
+            .env("https_proxy", "http://127.0.0.1:9")
+            .env("NO_PROXY", "")
+            .env("no_proxy", "")
             .args(args)
             .output()
             .unwrap();
@@ -690,6 +695,28 @@ fn a_refused_setup_command_writes_no_config() {
     let data_root = tempfile::tempdir().unwrap();
     let config = data_root.path().join("config.json");
     std::fs::write(&config, r#"{"anthropic_api_key":"fixture-kept"}"#).unwrap();
+    // A key Anthropic refuses is not saved; one it cannot be asked about is,
+    // and says so.
+    for (key, saved, says) in [
+        ("two\nlines", "fixture-kept", "so it was not saved"),
+        ("fixture-new", "fixture-new", "could not check the key"),
+    ] {
+        let output = cli()
+            .env("WENLAN_HOST", "http://127.0.0.1:9")
+            .env("WENLAN_DATA_DIR", data_root.path())
+            .env("FIXTURE_KEY", key)
+            .env("HTTPS_PROXY", "http://127.0.0.1:9")
+            .env("https_proxy", "http://127.0.0.1:9")
+            .env("NO_PROXY", "")
+            .env("no_proxy", "")
+            .args(["keys", "set", "anthropic", "--env", "FIXTURE_KEY"])
+            .output()
+            .unwrap();
+        let said = format!("{output:?}");
+        assert!(said.contains(says), "{said}");
+        let config = std::fs::read_to_string(&config).unwrap();
+        assert!(config.contains(saved), "{config}");
+    }
     cli()
         .env("WENLAN_HOST", "http://127.0.0.1:9")
         .env("WENLAN_DATA_DIR", data_root.path())
@@ -698,7 +725,7 @@ fn a_refused_setup_command_writes_no_config() {
         .success();
     assert!(!std::fs::read_to_string(&config)
         .unwrap()
-        .contains("fixture-kept"));
+        .contains("fixture-new"));
 
     let (host, _requests) = common::spawn_stub(vec![(
         "DELETE /api/setup/anthropic-key",

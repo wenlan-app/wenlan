@@ -808,6 +808,22 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `ux_hand_14_with_no_brief_the_space_or_the_space_names_come`,
   `ux_hand_14_the_owners_web_app_gets_the_built_in_skill_too` and
   `ux_hand_14_every_skill_is_named_within_the_budget`.
+- **UX-HAND-15** `shipped` One short new fact goes into the page it belongs to:
+  the person's AI tool reads the page and may add the fact to it, by that page's
+  exact title and in the fact's own Space, but never makes a page of it alone.
+  When an AI tool has seen the short facts that wait and left them, they start no
+  other run until a new or changed fact or page comes, so nobody pays each night
+  for the same answer; asked for, the list still shows them. Automatic Steep
+  leaves such a fact to the AI tool. Proposed by the agents, not yet confirmed
+  by Qi-Xuan. Tests
+  `ux_hand_15_one_short_item_joins_its_page_but_makes_none` and
+  `ux_hand_15_short_items_a_run_left_start_no_run_until_something_is_new`.
+- **UX-HAND-16** `shipped` Pages and facts that wait for Steep are the AI tool's
+  work: it brings them up to date and names the pages in one line, or leaves
+  them for a later run and says so only when asked. It never tells the person to
+  run Steep, except in the first steps of a new library. Proposed by the agents,
+  not yet confirmed by Qi-Xuan. Test
+  `ux_hand_16_what_waits_for_steep_is_never_handed_to_the_person`.
 
 ## Home
 
@@ -1022,6 +1038,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   version undoes it. A restore is never refused because sources no longer back
   the old text; those citations are marked as weak. The Lock still holds: a
   locked page still waits as a card.
+  You can delete a page you wrote from its menu in Wenlan or by typing
+  `wenlan pages delete` in your own terminal and answering yes; it goes to
+  Archived pages and can be undone. An AI tool, a pipe or `--yes` cannot. Test
+  `ux_who_2_in_the_persons_terminal_their_own_page_can_be_deleted`.
   A page you set to follow another page is the same standing ask: when that
   page changes, the AI tool brings yours in line, your sentences included,
   and restoring an earlier version undoes it; a locked page waits as a card.
@@ -6327,6 +6347,18 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
   `ux_cloud_8_a_web_app_adds_a_fact_without_the_persons_words`.
   原文：「Yes, stop sending them」（2026-12-29，回答：Stop web AI apps from sending your exact words to Wenlan when they save?）
 
+- **UX-CLOUD-9** `shipped` Saving and deleting from an AI app on the web looks
+  safe, because it is described plainly. Wenlan tells the app in calm words what a
+  save is for, so ChatGPT has less cause to warn about a "Suspicious Instruction".
+  When the person asks to delete a memory, the app is told to show its text first,
+  because the app's own permission box shows only an ID; it asks only when several
+  could be meant. A connection to one Space is told to save only what it is asked
+  to.
+  Test `ux_cloud_9_web_saves_and_deletes_are_described_plainly` (what the app is
+  told; what ChatGPT then shows is checked by hand).
+  Proposed by the agents after the ChatGPT test chats of 2026-12-29, where one of
+  two saves showed the warning; not yet confirmed by Qi-Xuan.
+
 - **UX-CLOUD-5** `planned` Setting up a web tool is easy to find and easy to do,
   and then it just works, with nothing to look after: for example by adding Wenlan
   in the tool's connectors, or by telling the AI tool to do it. It never asks the
@@ -6545,7 +6577,10 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_cli_6_setup_connects_every_ai_tool_it_finds_and_says_what_is_left` and
   `ux_cli_6_setup_in_a_terminal_asks_two_things_and_says_what_you_got`. A tool that already has Wenlan, through its plugin or an earlier
   run, is left as it is. Running it again keeps a saved key, local model and
-  Steep choice, and one line says which; `keys clear`, `models clear` and `steep disable` drop them. Test
+  Steep choice, and one line says which; `keys clear`, `models clear` and `steep
+  disable` drop them. A key Anthropic refuses is not saved, and a key it could
+  not be asked about is saved and says so, test
+  `ux_cli_6_a_key_anthropic_refuses_is_not_saved`. Test
   `ux_cli_6_running_setup_again_keeps_saved_settings`. It ends with Wenlan
   running: a stopped one is started, and one still running the version from
   before an update is restarted and says so; after `wenlan stop` it stays off
