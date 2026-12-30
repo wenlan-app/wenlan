@@ -1,4 +1,4 @@
-<!-- README_SYNC: source=README.md sha256=40252ee44a31575a632229ad4eaf0a708a8a316648d099b1fa8f78d57e9f7486 -->
+<!-- README_SYNC: source=README.md sha256=cb2e36a1c940ff50762674e338f3e95b01c020c92ae6763e1b022c45683fcd52 -->
 
 <p align="center">
   <picture>
@@ -227,7 +227,7 @@ wenlan init
 - **AI 工具自己的笔记。** 文澜会读取 Claude Code 和 Codex 存在这台电脑上的笔记，从不改动它们，并把值得留下的存成私人记忆。开启自动沉淀，并设好上面其中一种时，它的提供商会如上所述收到这些笔记。否则由你下一次的 Claude Code 或 Codex 对话来读，所以那个工具的提供商会收到，包括另一个工具写的笔记。运行 `wenlan sources ai-memory stop` 就会关闭。
 - 你交接工作后，即使自动沉淀已关闭，文澜仍可能把同一段对话后来的消息加进那项工作。
 - 使用统计默认关闭。
-- **网页访问（实验中）** 让 Claude 或 ChatGPT 等网页 AI 应用通过中继服务使用你的图书馆。你开启之前，它都是关闭的。你允许写入的应用，也会把你在对话里定下的决定连同你的原话存下来，用一句话告诉你；你说不要，它就收回。
+- **网页访问（实验中）** 让 Claude 或 ChatGPT 等网页 AI 应用通过中继服务使用你的图书馆。你开启之前，它都是关闭的。你允许写入的应用，也会把你在对话里定下的决定存下来，用一句话告诉你；你说不要，它就收回。
 
 [隐私详情](../PRIVACY.md) · [备份与移除](../setup-and-data.zh-Hans.md#backup-and-removal)
 

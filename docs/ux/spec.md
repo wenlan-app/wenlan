@@ -1091,12 +1091,11 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
 
 - **UX-WHO-12** `shipped` An AI app on the web that you let write in your whole
   library (claude.ai, ChatGPT) saves a decision you settle in the chat without
-  being asked, keeps the line where you settled it, and tells you in one line
-  what it saved and that you can take it back. Taking it back makes the
+  being asked, and tells you in one line what it saved and that you can take it
+  back. It does not send your exact words (UX-CLOUD-8). Taking it back makes the
   earlier decision count again. Something you only weigh, a suggestion you did
   not accept, and anything private or about someone else are not saved.
-  Wenlan refuses an unasked save that is not a decision with your own line, and
-  any into a Space other people read. A connection to one Space, and a team
+  Wenlan refuses an unasked save that is not a decision, and any into a Space other people read. A connection to one Space, and a team
   member's, still save only what they are asked to. Tests
   `ux_who_12_the_owners_web_ai_saves_a_settled_decision_and_says_so` and
   `ux_who_12_an_unasked_save_is_a_settled_decision_and_can_be_taken_back`.
@@ -1129,8 +1128,9 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   opening the whole conversation at that line. When no line says the same
   thing, it says so instead of guessing. Finding the lines is not checking
   them, so they never look verified. A chat Wenlan can't read itself
-  (ChatGPT or Claude on the web) shows the lines the AI tool sent when it
-  saved, at most three; they open nothing further.
+  (ChatGPT or Claude on the web) sends no lines (UX-CLOUD-8); a memory saved
+  from one before that still shows the ones it came with, which open nothing
+  further.
   原文：「可以。3.」（2026-11-06 15:47 PT，回覆：文澜寫出一句「我們決定一次發 0.21」，你點一下，就能看到原對話裡哪幾句這樣說過）；「都可以」（2026-11-09 12:46 PT，回覆：AI 在聊天中途存筆記時，也把那段對話原文存下來，點那句話就看得到）
 - **UX-WHO-7** `shipped` An AI tool's delete never destroys: a page is
   archived with its history and a memory is forgotten; both can be restored,
@@ -2025,6 +2025,34 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `ux_chat_34_a_long_change_is_asked_as_a_summary`.
   原文：Qi-Xuan 2026-12-28（"What u think about the uiux" 附兩張問題框截圖；
   "making our life easier"）。
+- **UX-CHAT-35** `shipped` An AI tool on this computer that deletes a page always asks
+  the person first, whoever wrote the page, and deletes it after their yes. Its own
+  question box names the page and its Space, and says that it can be restored later and
+  that people it is shared with lose it too. Deleting means archiving: the yes archives
+  that page as it was when named, one the person wrote, edited or locked too, and the
+  reply gives the Undo. A page changed meanwhile, no answer, or any other answer deletes
+  nothing. A name the box would cut, or with hidden letters, is not asked there, and the
+  page stays. Deleting a folder with pages in it asks the same way, once, with the
+  number of pages, theirs too; one that got more or fewer pages meanwhile stays. An AI tool without a
+  question box, held to one Space, or on the web cannot delete a page that may be the
+  person's: one they wrote, edited or locked, and one an AI tool wrote for them without
+  enough sources to tell it from theirs. Any other page it may delete there, when the
+  person asks for it in the chat, with Undo. Deleting for good
+  stays in Wenlan. Check: ask an AI tool to delete a page you wrote, answer no, and the
+  page is still there; answer yes, and it is in Archived pages with Undo. Tests
+  `ux_chat_35_archiving_the_persons_page_is_asked_in_the_box`,
+  `ux_chat_35_archiving_a_folders_pages_is_asked_in_the_box`,
+  `ux_chat_35_a_yes_in_the_box_deletes_a_folder_with_the_persons_pages`,
+  `ux_chat_35_a_tool_held_to_one_space_asks_too`,
+  `ux_chat_35_what_cannot_be_deleted_as_asked_stays`,
+  `ux_chat_35_a_page_changed_meanwhile_stays`,
+  `ux_chat_35_a_title_the_box_cannot_show_is_not_asked`,
+  `ux_chat_35_only_a_whole_yes_is_a_yes` and
+  `ux_chat_35_a_yes_in_the_box_archives_only_the_page_it_named`.
+  原文：Qi-Xuan 2026-12-28（"And that includes the skills rule and everything,
+  should be able to be approved here, making our life easier."）、2026-12-29（"If if they
+  wanted to delete it, they should ask me always. But under my approval, they should be
+  able to perform that actions, right?"）。
 - **UX-CHAT-36** `shipped` An answer says where it knew that from: when it rests on
   something another AI tool saved, it names that tool once, inside the sentence:
   "The hosted plan is $18 a month (saved from Claude Code)." No line is added, and
@@ -6274,6 +6302,17 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
   by Qi-Xuan.
   Test: `scripts/gen-directory-plugin.test.mjs` ("UX-CLOUD-7").
 
+- **UX-CLOUD-8** `shipped` An AI app on the web never sends the person's exact
+  words to Wenlan: saving a memory, a fact about them or a page asks only for the
+  thing itself. Words sent anyway with a memory or a fact are dropped; a page
+  write that quotes the person is refused. So a memory saved there has no line
+  from the chat to show, and a preference saved there counts as the AI tool's
+  wording, not the person's, when Wenlan weighs it as a rule (UX-SKILL-51). AI tools on the person's own computer
+  still pass the words, which stay there. Claude's directory refuses a plugin
+  whose tools ask for them (2026-12-29). Tests `ux_cloud_8_no_web_tool_asks_for_the_persons_exact_words` and
+  `ux_cloud_8_a_web_app_adds_a_fact_without_the_persons_words`.
+  原文：「Yes, stop sending them」（2026-12-29，回答：Stop web AI apps from sending your exact words to Wenlan when they save?）
+
 - **UX-CLOUD-5** `planned` Setting up a web tool is easy to find and easy to do,
   and then it just works, with nothing to look after: for example by adding Wenlan
   in the tool's connectors, or by telling the AI tool to do it. It never asks the
@@ -7017,8 +7056,8 @@ written by AI.
   Tests `ux_you_1_facts_are_kept_in_user_md_with_plans_below` and
   `ux_you_1_the_start_read_says_who_the_person_is_as_facts`.
 - **UX-YOU-2** `shipped` When the person says a lasting fact about themself, the
-  AI tool puts it on the page with their words behind it, and says so in one
-  line. A new fact takes the old one's place, a plan drops off after its last
+  AI tool puts it on the page with their words behind it (an app on the web sends
+  only the fact, UX-CLOUD-8), and says so in one line. A new fact takes the old one's place, a plan drops off after its last
   day, and "undo" takes a change back without losing what came after it.
   Tests `ux_you_2_a_new_fact_takes_the_old_ones_place_and_undo_puts_it_back` and
   `ux_you_2_a_fact_said_in_a_chat_is_added_with_the_persons_words`.

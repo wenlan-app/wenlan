@@ -63,6 +63,9 @@ pub struct AboutYouChangeRequest {
     /// Lines to take off, as they stand on the page.
     #[serde(default)]
     pub remove: Vec<String>,
+    /// From an app on the web, which never sends the person's exact words.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub without_words: bool,
 }
 
 /// One fact to put on the page.
@@ -71,7 +74,8 @@ pub struct AboutYouChangeRequest {
 pub struct AboutYouFact {
     /// One short sentence.
     pub fact: String,
-    /// The person's own words it comes from.
+    /// The person's own words it comes from. Blank only from a web app.
+    #[serde(default)]
     pub said: String,
     /// The line on the page this takes the place of.
     #[serde(default, skip_serializing_if = "Option::is_none")]

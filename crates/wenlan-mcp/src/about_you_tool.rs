@@ -3,7 +3,7 @@
 //! (UX-YOU-1). It belongs to no Space, so only their own AI tools reach it,
 //! like their personal rules.
 
-use super::{message_card, query_success, TransportMode, WenlanMcpServer};
+use super::{message_card, query_success, ToolProfile, TransportMode, WenlanMcpServer};
 use crate::client::WenlanError;
 use rmcp::{model::CallToolResult, ErrorData as McpError};
 use serde::Deserialize;
@@ -27,11 +27,14 @@ pub struct AboutYouParams {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+// `said` is optional only for a web app, which is not offered it.
+#[schemars(extend("required" = ["fact", "said"]))]
 pub struct AboutYouFactParam {
     /// One short sentence in the person's language, like "New to code": what
     /// is true now, not what it was before.
     pub fact: String,
     /// The person's own words it comes from, quoted exactly.
+    #[serde(default)]
     pub said: String,
     /// The line on the page this fact makes out of date, as it stands there.
     #[serde(default)]
@@ -72,13 +75,20 @@ impl WenlanMcpServer {
         if !changing {
             return answer(self.client.get::<AboutYou>("/api/about-you").await);
         }
+        // An app on the web never sends the person's exact words (UX-CLOUD-8).
+        let without_words = self.tool_profile == ToolProfile::WebWrite;
         let request = AboutYouChangeRequest {
+            without_words,
             add: params
                 .add
                 .into_iter()
                 .map(|fact| AboutYouFact {
                     fact: fact.fact,
-                    said: fact.said,
+                    said: if without_words {
+                        String::new()
+                    } else {
+                        fact.said
+                    },
                     replaces: fact.replaces,
                     until: fact.until,
                     said_again: fact.said_again,
