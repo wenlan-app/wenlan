@@ -6468,7 +6468,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   In the AI tool's chat the same question comes up in its own question box when the
   person asks what waits (UX-CHAT-23): both wordings, every tool the pick goes to (how many,
   when their names do not fit), "Use the one in …" for each, "Keep each tool's own" and "Leave it waiting", which is picked
-  beforehand. It is asked there only when the words say every difference, the box shows
+  beforehand. It is asked there only when the words say every difference
+  (a list mark that both wordings have on the same line is none), the box shows
   them whole, the answer writes nothing but that skill's `SKILL.md` and it has Undo;
   else the chat says that it waits and gives the link. An answer to words that changed
   since is refused.
