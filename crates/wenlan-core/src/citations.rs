@@ -739,8 +739,12 @@ pub(crate) fn retain_unchanged_manual_references(
     let new_numbers = marker_numbers(new_body);
     let by_words = |index: usize| {
         let (words, number) = (*new_words.get(index)?, *new_numbers.get(index)?);
+        // Two that read the same now: nothing says which is which.
+        let twice = new_words.iter().zip(&new_numbers);
+        let twice = twice.filter(|&(w, n)| (*w, *n) == (words, number)).count() > 1;
         let mut same = (0..old_words.len()).filter(|&at| {
-            !words.is_empty()
+            !twice
+                && !words.is_empty()
                 && old_words[at] == words
                 && old_markers[at].as_str() == format!("[{number}]")
         });
@@ -3239,6 +3243,8 @@ mod tests {
         );
         let swapped = "Tickets are free [1]. Launch comes in April [1]. Tea is hot [1].";
         assert!(kept(swapped).is_none(), "nor when both were reworded too");
+        let alike = "Launch is in April [1]. Tea is hot [1]. Tea is hot [1].";
+        assert!(kept(alike).is_none(), "nor which of two alike is which");
     }
 
     #[test]

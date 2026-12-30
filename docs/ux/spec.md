@@ -1367,8 +1367,9 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   as replaced, and its pages catch up as in UX-HAND-7.
   If the tool names none and at least half the main words of the new decision or of
   an earlier one are in the other, the page check asks once whether the new one
-  replaces it. Main words are those of four letters or more, or pairs of Chinese or
-  Japanese characters, and there have to be two.
+  replaces it. Main words are words and numbers of four characters or more,
+  without common ones such as "this", or pairs of Chinese, Japanese or Korean
+  characters. There have to be two.
   It links at most one, only when the answer quotes what changed in both
   decisions, and never one you confirmed. Similar words alone never link them.
   Once a decision replaces another, the saving tool, or the conversation that

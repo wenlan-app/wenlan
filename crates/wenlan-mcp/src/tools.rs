@@ -12732,7 +12732,7 @@ impl ServerHandler for WenlanMcpServer {
              - capture feeds it: one durable insight per call (a preference, decision, correction, fact), \
                with the why. What to store and what to skip is spelled out in the capture tool description.\n\
              - brief carries work across sessions: read it when resuming project work or when the user asks to \
-               catch up. handoff writes it for the next session, only when asked (交接), for Brief lines a reply names, or at ~80% context.\n\
+               catch up. handoff writes it for the next session, when asked (交接) or at ~80% context.\n\
              - recall finds one specific thing (\"what's Alice's role?\", \"our auth decision\").\n\
              - get_page_sources shows what a page rests on.\n\
              - Before your first task, call read_personal_rules (shared: the user, rules, work) \
