@@ -3642,6 +3642,9 @@ pub struct DeleteKnowledgeFolderResponse {
     /// Each page this archived, and the version that left it at.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub archived: Vec<(String, i64)>,
+    /// Nothing was deleted: these pages are in it, and the person is asked first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ask_about: Vec<String>,
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub struct MovePageResponse {

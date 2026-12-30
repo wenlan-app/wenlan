@@ -2314,7 +2314,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   reply gives the Undo. A page changed meanwhile, no answer, or any other answer deletes
   nothing. A name the box would cut, or with hidden letters, is not asked there, and the
   page stays. Deleting a folder with pages in it asks the same way, once, with the
-  number of pages, theirs too; one that got more or fewer pages meanwhile stays. An AI tool without a
+  number of pages, theirs too; the yes covers only the
+  pages that were in it then, and a folder with any other page stays. An AI tool without a
   question box, held to one Space, or on the web cannot delete a page that may be the
   person's: one they wrote, edited or locked, and one an AI tool wrote for them without
   enough sources to tell it from theirs. Any other page it may delete there, when the
@@ -7510,9 +7511,11 @@ written by AI.
   taken off does not come back from an old chat, and an older chat does not
   replace a newer line. A fact that a newer one replaced comes back only when
   the person said later that it is true again. Health, money and family stay
-  out unless the person asks an AI tool to add them. The next AI tool tells the
+  out unless the person asks an AI tool to add them; what the night's answer
+  marks private, or does not say the kind of, is dropped. The next AI tool tells the
   person once, with undo.
   Tests `ux_you_3_a_night_adds_only_what_the_person_typed_themself`,
+  `ux_you_3_a_private_or_unlabeled_fact_stays_off_the_page`,
   `ux_you_3_a_line_taken_off_is_shown_as_never_again_and_refused` and
   `ux_you_3_what_was_true_before_can_be_true_again`.
 - **UX-YOU-4** `shipped` "About you" is the first row under Pages. It looks and

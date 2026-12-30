@@ -1637,6 +1637,10 @@ pub struct DeleteKnowledgeFolderRequest {
     pub path: String,
     #[serde(default)]
     pub archive_pages: bool,
+    /// Delete an empty folder, and for one with pages change nothing and answer
+    /// which pages the person must be asked about.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ask_first: bool,
     /// The person's yes in their AI tool's box: the folder may go with pages
     /// they wrote in it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1646,8 +1650,9 @@ pub struct DeleteKnowledgeFolderRequest {
 #[serde(deny_unknown_fields)]
 pub struct DeleteFolderYes {
     pub source: crate::personal_rules::AiToolAnswerSource,
-    /// How many pages the box said would go.
-    pub shown_pages: usize,
+    /// The pages the box asked about, as the daemon named them. The yes covers
+    /// these and no other.
+    pub shown_pages: Vec<String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MovePageRequest {

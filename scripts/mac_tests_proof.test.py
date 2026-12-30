@@ -5,10 +5,12 @@ import sys
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
+import mac_tests_proof  # noqa: E402
 from mac_tests_proof import MAC_JOBS, MAC_PATH, decide, mac_changes, verdict  # noqa: E402
 
 NOW = datetime(2027, 1, 10, 18, 0, tzinfo=timezone.utc)
@@ -35,6 +37,12 @@ def ask(*nights, outside=(), changed=()):
 
 
 class MacTestsProof(unittest.TestCase):
+    def test_runs_on_the_release_branch_are_read_too(self):
+        asked = []
+        with mock.patch.object(mac_tests_proof, "gh", lambda path, query: asked.append(path) or []):
+            self.assertEqual(mac_tests_proof.main(["--base", "HEAD"]), 1)
+        self.assertEqual([re.search(r"branch=(\w+)", path)[1] for path in asked], ["main", "release"])
+
     def test_a_recent_green_night_is_enough(self):
         self.assertTrue(ask((14, jobs()))[0])
 
