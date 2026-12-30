@@ -239,6 +239,14 @@ pub struct TurnedDownChange {
     pub ts: i64,
 }
 
+/// A sentence put back on the page and the decision it still contradicts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UndoneChange {
+    pub sentence: String,
+    pub memory_id: String,
+    pub decision: String,
+}
+
 /// `GET /api/pages/{id}/sentences`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PageSentencesResponse {
