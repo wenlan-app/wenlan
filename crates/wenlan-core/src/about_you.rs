@@ -474,11 +474,9 @@ impl Store {
         Ok(page)
     }
 
-    /// The person has been told of all a chat was asked to pass on. What
-    /// Wenlan changed since then still waits.
-    pub fn mark_told(&mut self) -> Result<AboutYou, WenlanError> {
-        let asked = &self.record.asked;
-        self.record.untold.retain(|id| !asked.contains_key(id));
+    /// The person has been told of these. Any other still waits.
+    pub fn mark_told(&mut self, ids: &[&str]) -> Result<AboutYou, WenlanError> {
+        self.record.untold.retain(|id| !ids.contains(&id.as_str()));
         self.drop_told()?;
         Ok(self.page())
     }

@@ -24,9 +24,9 @@ pub struct AboutYouParams {
     /// The id of a change to take back, or `last`.
     #[serde(default)]
     pub undo: Option<String>,
-    /// True when your answer tells the person what `tell_the_person` says.
+    /// The ids in `tell_the_person` whose line you have told the person.
     #[serde(default)]
-    pub told: bool,
+    pub told: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -84,11 +84,8 @@ impl WenlanMcpServer {
                 None,
             ));
         }
-        if params.told {
-            let page = self
-                .client
-                .get::<AboutYou>("/api/about-you?told=true")
-                .await;
+        if !params.told.is_empty() {
+            let page = self.client.get::<AboutYou>(&told_path(&params.told)).await;
             if page.is_err() || (!changing && params.undo.is_none()) {
                 return answer(page.map(PageRead::from));
             }
@@ -153,6 +150,15 @@ impl WenlanMcpServer {
         }
         Ok(reply)
     }
+}
+
+/// Only what an id is made of goes into the address.
+fn told_path(ids: &[String]) -> String {
+    let ids: Vec<String> = ids
+        .iter()
+        .map(|id| id.chars().filter(char::is_ascii_alphanumeric).collect())
+        .collect();
+    format!("/api/about-you?told={}", ids.join(","))
 }
 
 fn answer<T: serde::Serialize>(result: Result<T, WenlanError>) -> Result<CallToolResult, McpError> {

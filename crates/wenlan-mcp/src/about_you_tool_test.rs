@@ -133,7 +133,7 @@ async fn ux_you_5_nobody_elses_tool_reads_or_changes_the_page() {
             },
             AboutYouParams {
                 undo: Some("last".into()),
-                told: false,
+                told: Vec::new(),
                 ..Default::default()
             },
         ] {
@@ -149,7 +149,7 @@ async fn a_change_and_an_undo_in_one_call_are_refused() {
     let both = AboutYouParams {
         add: vec![fact("New to code", "I am new to code")],
         undo: Some("last".into()),
-        told: false,
+        told: Vec::new(),
         ..Default::default()
     };
     assert!(server(&mock, TransportMode::Stdio, ToolProfile::Standard)
@@ -217,7 +217,7 @@ async fn ux_you_3_a_tool_that_told_the_person_reports_it() {
     let mock = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/api/about-you"))
-        .and(wiremock::matchers::query_param("told", "true"))
+        .and(wiremock::matchers::query_param("told", "c7,c8x"))
         .respond_with(ResponseTemplate::new(200).set_body_json(
             serde_json::json!({"text": "", "lines": ["Lives in Lyon"], "version": "v1"}),
         ))
@@ -226,7 +226,7 @@ async fn ux_you_3_a_tool_that_told_the_person_reports_it() {
         .await;
     let result = server(&mock, TransportMode::Stdio, ToolProfile::Standard)
         .about_you_impl(AboutYouParams {
-            told: true,
+            told: vec!["c7".into(), "c8&x".into()],
             ..Default::default()
         })
         .await

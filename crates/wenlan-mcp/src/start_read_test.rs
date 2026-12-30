@@ -242,7 +242,7 @@ async fn ux_you_1_the_start_read_says_who_the_person_is_as_facts() {
     assert_eq!(about.facts, ["New to code", "Lives in Lisbon"]);
     assert_eq!(about.tell_the_person.len(), 1);
     assert!(about.tell_the_person[0].contains("Lives in Lisbon"));
-    assert!(about.tell_the_person[0].contains("undo \"c7\""));
+    assert!(about.tell_the_person[0].contains("id is \"c7\""));
 }
 
 #[tokio::test]
@@ -281,5 +281,5 @@ async fn ux_you_3_what_a_night_added_is_told_in_the_first_answer() {
         line.starts_with("Your About you page now says “Lives in Lyon”."),
         "{line}"
     );
-    assert!(line.contains("“forget that”") && line.contains("undo \"c8\""));
+    assert!(line.contains("“forget that”") && line.contains("id is \"c8\""));
 }

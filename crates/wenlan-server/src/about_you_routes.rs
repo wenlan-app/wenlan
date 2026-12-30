@@ -58,9 +58,9 @@ pub struct ReadQuery {
     /// is in `untold`.
     #[serde(default)]
     pub start: bool,
-    /// The AI tool has passed it on.
+    /// The ids of the changes the AI tool has passed on, with commas between.
     #[serde(default)]
-    pub told: bool,
+    pub told: String,
 }
 
 /// GET /api/about-you
@@ -70,10 +70,14 @@ pub async fn handle_read(
 ) -> Result<Json<AboutYou>, ServerError> {
     require_owner(&headers)?;
     let tool = !is_person(&headers);
-    with_page(move |store| match query {
-        ReadQuery { told: true, .. } if tool => store.mark_told(),
-        ReadQuery { start: true, .. } if tool => store.ask_to_tell(),
-        _ => Ok(store.page()),
+    with_page(move |store| {
+        if tool && !query.told.is_empty() {
+            store.mark_told(&query.told.split(',').collect::<Vec<_>>())
+        } else if tool && query.start {
+            store.ask_to_tell()
+        } else {
+            Ok(store.page())
+        }
     })
     .await
 }

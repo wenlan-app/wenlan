@@ -203,9 +203,10 @@ fn ux_you_5_a_change_made_in_the_night_is_told_once() {
     let untold = store.page().untold;
     assert_eq!(untold[0].added, ["New to code"]);
     assert_eq!(store.ask_to_tell().unwrap().untold, untold);
-    // Changed after the chat was asked: it still waits.
+    // Another chat is asked to tell this one too: it still waits.
     store.change(&[fact("Lives in Lyon")], &[], WENLAN).unwrap();
-    let left = store.mark_told().unwrap().untold;
+    assert_eq!(store.ask_to_tell().unwrap().untold.len(), 2);
+    let left = store.mark_told(&[&untold[0].id]).unwrap().untold;
     assert_eq!(left[0].added, ["Lives in Lyon"]);
     assert_eq!(left.len(), 1);
 }
