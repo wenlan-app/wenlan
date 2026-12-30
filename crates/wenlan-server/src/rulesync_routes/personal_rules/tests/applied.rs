@@ -32,6 +32,7 @@ fn rulesync_manifest_loads_more_than_fifty_active_holds() {
             target: AutoTarget::SpaceLines,
             lines: Vec::new(),
             state: AutoState::Applied,
+            said_yes: false,
             skipped_tools: Vec::new(),
         })
         .collect();
@@ -1877,6 +1878,140 @@ fn ux_chat_29_the_card_undoes_a_rule_change_only_while_the_rules_read_as_it_left
     assert_eq!(shared(&f), before);
 }
 
+/// A rule an AI tool changed is told with its words until a card showed it,
+/// and an older change under a newer one offers no Undo.
+#[test]
+fn ux_ask_5_a_rule_changed_elsewhere_is_told_until_a_card_showed_it() {
+    use super::super::untold::untold_in;
+    use wenlan_types::untold::{Told, ToldRequest, UntoldRuleKind};
+    let f = adopted_fixture();
+    let untold = |told: &Told| untold_in(&f.setup.load().unwrap().unwrap(), told);
+    let mut told = Told::default();
+    assert_eq!(untold(&told), []);
+    let before = shared(&f);
+    for line in ["Say what you changed.", "Name the file."] {
+        ai_apply(&f, &ai_edit(&f, format!("{}{line}\n", shared(&f))));
+    }
+    let found = untold(&told);
+    assert_eq!(found.len(), 2, "{found:?}");
+    let of = |words: &str| {
+        let has = |rule: &&_| {
+            let rule: &wenlan_types::untold::UntoldRule = rule;
+            rule.text.shown[0].new.as_deref() == Some(words)
+        };
+        found.iter().find(has).unwrap()
+    };
+    let (first, second) = (of("Say what you changed."), of("Name the file."));
+    assert_eq!(first.kind, UntoldRuleKind::Changed);
+    assert!(first.moved_on && !second.moved_on, "{found:?}");
+
+    let shown = ToldRequest {
+        until: None,
+        codes: vec![second.code.clone()],
+    };
+    told.tell(shown, second.at);
+    let left = untold(&told);
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].code, first.code);
+
+    // Undone, it is no news, and the one under it can be taken back again.
+    let undo = |code: &str| {
+        f.setup.undo_from_card(
+            &wenlan_types::personal_rules::AiToolUndoRequest::RuleChange { code: code.into() },
+            &crate::skill_grow::tfl(&[]),
+            &fixture_rule_renderer,
+            &|_, _| unreachable!("no skill here"),
+        )
+    };
+    undo(&second.code).unwrap();
+    let left = untold(&Told::default());
+    assert_eq!((left.len(), left[0].moved_on), (1, false));
+    undo(&first.code).unwrap();
+    assert_eq!(shared(&f), before);
+    assert_eq!(untold(&Told::default()), []);
+
+    // Two yeses take a rule out and put it back: it is the person's now, and
+    // the older change has no Undo, on the card or by its code.
+    let with_it = format!("{before}Use short words.\n");
+    ai_apply(&f, &ai_edit(&f, with_it.clone()));
+    let older = untold(&Told::default()).remove(0);
+    assert!(!older.moved_on);
+    for text in ["Only this.\n", &with_it] {
+        super::apply(&f, &ai_edit(&f, text.into())).unwrap();
+    }
+    assert_eq!(shared(&f), with_it);
+    let left = untold(&Told::default());
+    assert_eq!((left.len(), left[0].moved_on), (1, true), "{left:?}");
+    assert!(undo(&older.code).is_err());
+    assert_eq!(shared(&f), with_it);
+}
+
+/// Lines kept off the tools join one record, so a line that joins after a
+/// card showed the record is told with it again.
+#[test]
+fn ux_ask_9_a_line_that_joins_a_told_change_is_told() {
+    use super::super::untold::untold_in;
+    use wenlan_types::untold::{Told, ToldRequest, UntoldRuleKind};
+    let f = page_rules_moved_fixture();
+    let hold = |text: &str| {
+        let line = auto_line(&page_rule(text, "reading", 2), &Evidence::default());
+        assert!(f.setup.hold_back_blocking(vec![line]).unwrap());
+    };
+    hold("Read widely.");
+    let untold = |told: &Told| untold_in(&manifest(&f), told);
+    let first = untold(&Told::default());
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].kind, UntoldRuleKind::TakenOut);
+    let mut told = Told::default();
+    let shown = ToldRequest {
+        until: None,
+        codes: vec![first[0].code.clone()],
+    };
+    // The next line joins within the second.
+    told.tell(shown, i64::MAX);
+    hold("Take notes.");
+    let found = untold(&told);
+    assert_eq!((found.len(), found[0].text.count), (1, 2));
+    let undo = |code: &str| {
+        f.setup.undo_from_card(
+            &wenlan_types::personal_rules::AiToolUndoRequest::RuleChange { code: code.into() },
+            &crate::skill_grow::tfl(&[]),
+            &fixture_rule_renderer,
+            &|_, _| unreachable!("no skill here"),
+        )
+    };
+    // The first card showed one line, so it can't take back two.
+    assert!(matches!(
+        undo(&first[0].code),
+        Err(crate::error::ServerError::Conflict(_))
+    ));
+    assert_eq!(untold(&told).len(), 1);
+    let shown = ToldRequest {
+        until: None,
+        codes: vec![found[0].code.clone()],
+    };
+    told.tell(shown, i64::MAX);
+    assert_eq!(untold(&told), []);
+    undo(&found[0].code).unwrap();
+    assert_eq!(untold(&Told::default()), []);
+}
+
+/// Rules only put in another order are told as that.
+#[test]
+fn ux_ask_5_a_new_order_of_the_rules_is_told() {
+    let f = adopted_fixture();
+    ai_apply(&f, &ai_edit(&f, format!("{}First.\nSecond.\n", shared(&f))));
+    let turned = shared(&f).replace("First.\nSecond.\n", "Second.\nFirst.\n");
+    ai_apply(&f, &ai_edit(&f, turned));
+    let found = super::super::untold::untold_in(&manifest(&f), &Default::default());
+    let orders = found.iter().filter_map(|rule| rule.text.counts.as_deref());
+    assert_eq!(
+        orders.collect::<Vec<_>>(),
+        ["Your rules were put in a new order."],
+        "{found:?}"
+    );
+}
+
 /// UX-CHAT-19: a line with a tab in it, or a very long one, that an AI tool
 /// adds never leaves saved rules Wenlan can't read again.
 #[test]
@@ -2100,6 +2235,65 @@ fn a_full_list_of_turned_down_changes_drops_only_old_ai_ones() {
     assert!(!undone.contains("ai-rules:00001"));
 }
 
+/// UX-CHAT-19: an edit of one tool's rules, or of a read-when-needed rule, made
+/// on a text another tool changed since is refused, not put over the newer one.
+#[test]
+fn ux_chat_19_an_edit_of_an_older_rule_for_one_tool_is_refused() {
+    use wenlan_types::personal_rules::{PersonalRuleEdit, PersonalRuleLayer};
+    let f = adopted_fixture();
+    let edit = |layer: &PersonalRuleLayer, text: &str| PersonalRuleEdit {
+        layer: layer.clone(),
+        text: text.into(),
+        remove: false,
+    };
+    for (layer, first) in [
+        (
+            PersonalRuleLayer::Tool {
+                tool: "claudecode".into(),
+            },
+            "- Use tabs.\n",
+        ),
+        (
+            PersonalRuleLayer::ReadWhenNeeded {
+                name: "commits".into(),
+            },
+            "When: Before a commit\n\n- Use tabs.\n",
+        ),
+    ] {
+        super::apply(&f, &super::propose(&f, vec![edit(&layer, first)])).unwrap();
+        let read = |text: &str| vec![edit(&layer, text)];
+        let shown = super::super::show_for_setup(&f.setup, &layer).unwrap().text;
+        let newer = format!("{first}- From another tool.\n");
+        super::apply(&f, &super::propose(&f, vec![edit(&layer, &newer)])).unwrap();
+        // Made on the first text, it would take the other tool's line out.
+        let stale = super::propose(&f, vec![edit(&layer, &format!("{first}- Mine.\n"))]);
+        assert!(super::super::newer_than_read(&stale, &read(&shown)));
+        let now = super::super::show_for_setup(&f.setup, &layer).unwrap().text;
+        assert!(now.contains("From another tool"), "{now}");
+        assert!(!super::super::newer_than_read(&stale, &read(&now)));
+        assert!(!super::super::newer_than_read(
+            &stale,
+            &read(now.trim_end())
+        ));
+        // Taken out since: the older text would bring it back.
+        let gone = PersonalRuleEdit {
+            remove: matches!(layer, PersonalRuleLayer::ReadWhenNeeded { .. }),
+            ..edit(&layer, "")
+        };
+        super::apply(&f, &super::propose(&f, vec![gone])).unwrap();
+        let back = super::propose(&f, vec![edit(&layer, &format!("{newer}- Mine.\n"))]);
+        assert!(super::super::newer_than_read(&back, &read(&now)));
+        assert!(!super::super::newer_than_read(&back, &[]));
+    }
+    // Every name of a tool means the same rules.
+    for target in wenlan_core::rulesync_personal::PERSONAL_TARGETS {
+        for name in [target.id, target.agent, target.tool.display_name()] {
+            use wenlan_types::personal_rules::{rule_tool_key, tool_name_key};
+            assert_eq!(rule_tool_key(name), tool_name_key(target.id), "{name}");
+        }
+    }
+}
+
 /// UX-CHAT-19: an AI tool sends the whole text back. What changed since it
 /// read the rules stays; where both touch the same rule, the person decides.
 #[test]
@@ -2207,6 +2401,9 @@ fn ux_chat_19_a_change_the_person_said_yes_to_can_be_undone() {
     let lines = applied::changes_of(&manifest(&f)).changes;
     assert_eq!(lines.len(), 1);
     assert_eq!(lines[0].kind, AppliedChangeKind::Changed);
+    // They said yes, so a card tells it as no news (UX-ASK-5).
+    let told = wenlan_types::untold::Told::default();
+    assert_eq!(super::super::untold::untold_in(&manifest(&f), &told), []);
     // The person said yes, so the new line is theirs, not Wenlan's.
     let origins = &manifest(&f).personal_rule_origins;
     let line = origins

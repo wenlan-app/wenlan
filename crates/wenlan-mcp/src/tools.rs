@@ -418,6 +418,7 @@ pub const DAILY_TOOL_NAMES: &[&str] = &[
     "read_personal_rules",
     "propose_personal_rules",
     "ask_to_sync_rules",
+    "ask_to_change_team",
     // The card's own link; every tool that shows a card is in this list.
     "card_click",
     "card_undo",
@@ -1097,7 +1098,7 @@ pub struct BriefParams {
     #[schemars(
         description = "Optional Brief item id. When present, that item's AI-facing details are returned; other items remain one-line only."
     )]
-    #[serde(default)]
+    #[serde(default, alias = "item_id")]
     pub item: Option<String>,
     #[schemars(
         description = "Work items are listed newest first and the list is cut to keep the reply readable whole; the reply says how many were not shown. Pass that count's offset (items to skip) to read the next ones. Default 0."
@@ -3158,11 +3159,25 @@ fn daemon_setup_hint(address: &str) -> String {
     )
 }
 
+/// The `wenlan` command runs this server and prints its replies as they are, so
+/// they hold nothing meant only for an AI tool.
+fn shown_in_terminal() -> bool {
+    std::env::var_os("WENLAN_MCP_IN_TERMINAL").is_some()
+}
+
 /// The reply for a daemon that did not answer, for the AI tool to pass on.
-fn daemon_not_running_message(address: &str, verb: &str) -> String {
+/// The terminal shows it too, where there is no one to pass it on to.
+fn daemon_not_running_message(address: &str, verb: &str, in_terminal: bool) -> String {
+    let tell = if in_terminal {
+        "Try again once it is running."
+    } else {
+        "Unless the person asked otherwise, your answer also tells them, in one short \
+         line of its own, that Wenlan did not answer and the first step below. Try again once it \
+         is running."
+    };
     format!(
         "Wenlan is not running at {address} (retried 3x over ~6s). The {verb} was NOT done, so \
-         nothing was saved. Tell the person, and try again once it is running.\n\n{}",
+         nothing was saved. {tell}\n\n{}",
         daemon_setup_hint(address)
     )
 }
@@ -3347,6 +3362,9 @@ fn steep_new_compact(list: &wenlan_types::SteepNewListResponse) -> serde_json::V
         "page_titles": list.page_titles,
         "next_step": list.next_step,
     });
+    if let Some(token) = &list.token {
+        out["token"] = serde_json::json!(token);
+    }
     if let Some(cursor) = &list.next_cursor {
         out["next_cursor"] = serde_json::json!(cursor);
     }
@@ -3693,20 +3711,6 @@ fn page_removal_refused_result(error: &WenlanError) -> Option<CallToolResult> {
     Some(CallToolResult::error(vec![ContentBlock::text(text)]))
 }
 
-/// How many pages are in a folder the daemon kept only because of them. A yes
-/// covers the person's own as well.
-fn pages_in_the_way(refused: &CallToolResult) -> Option<usize> {
-    let text = &refused.content.first()?.as_text()?.text;
-    let count = match text.split_once("” holds pages (") {
-        Some((_, count)) => count,
-        None => {
-            let (_, own) = text.split_once("” holds pages with the person's own writing")?;
-            own.split_once(" of ")?.1
-        }
-    };
-    count.split_once(')')?.0.parse().ok()
-}
-
 /// The box could not show the question whole, or got no answer: a deletion
 /// never goes on without the person's yes (UX-CHAT-35).
 fn not_asked_to_delete(what: &str) -> CallToolResult {
@@ -3823,7 +3827,11 @@ fn tool_error(e: WenlanError, verb: &str) -> CallToolResult {
         crate::updated::note_change(crate::updated::CardNote::Unsure);
     }
     let msg = match &e {
-        WenlanError::Unreachable(address) => daemon_not_running_message(address, verb),
+        WenlanError::Unreachable(address) => daemon_not_running_message(
+            address,
+            verb,
+            shown_in_terminal(),
+        ),
         WenlanError::Api {
             reason: Some(reason),
             ..
@@ -4490,7 +4498,8 @@ impl WenlanMcpServer {
         };
         let request = SaveSkillRequest {
             name: params.name,
-            description,
+            // The store takes one line; a wrapped one says the same.
+            description: description.split_whitespace().collect::<Vec<_>>().join(" "),
             body,
             files: params
                 .files
@@ -5376,25 +5385,25 @@ impl WenlanMcpServer {
         Some(found.results)
     }
 
-    /// The person's Space names, sorted. Empty for a locked or team
+    /// The person's Space names, the one worked in last first. Empty for a locked or team
     /// connection, which may not see every Space, and when the read fails.
     async fn names_of_spaces(&self) -> Vec<String> {
+        let spaces = self.spaces_to_name().await;
+        spaces.into_iter().map(|space| space.name).collect()
+    }
+
+    /// The Spaces behind [`Self::names_of_spaces`], the one worked in last first.
+    async fn spaces_to_name(&self) -> Vec<wenlan_types::Space> {
         if self.transport != TransportMode::Stdio
             || crate::lock_state::is_locked()
             || self.agent_identity.team_member().is_some()
         {
             return Vec::new();
         }
-        let mut names: Vec<String> = self
-            .client
-            .space_names()
-            .await
-            .into_iter()
-            .flatten()
-            .filter(|name| !name.contains(char::is_control))
-            .collect();
-        names.sort_unstable();
-        names
+        let spaces = self.client.spaces_by_last_work().await;
+        let mut spaces = spaces.unwrap_or_default();
+        spaces.retain(|space| !space.name.contains(char::is_control));
+        spaces
     }
 
     async fn space_read_error(
@@ -5464,12 +5473,17 @@ impl WenlanMcpServer {
             wenlan_types::BriefReadState::SpaceNotResolved => {
                 // A new install has no Space yet: say that nothing is wrong
                 // and what makes one, so the tool does not report a failure.
-                let names = self.names_of_spaces().await;
+                let spaces = self.spaces_to_name().await;
+                let last = spaces.first().filter(|space| space.worked_at.is_some());
+                let last = last.map_or_else(String::new, |space| {
+                    format!(" The one worked in last is {}.", space.name)
+                });
+                let names: Vec<_> = spaces.iter().map(|space| space.name.as_str()).collect();
                 let next = if names.is_empty() {
                     "The first save from a repository of theirs makes one; pass `space` to read another Space's Brief.".to_string()
                 } else {
                     format!(
-                        "The user's Spaces: {}. If this chat is about one of them, call brief again with `space` set to it, and pass the same `space` when you save.",
+                        "The user's Spaces: {}.{last} If this chat is about one of them, call brief again with `space` set to it, and pass the same `space` when you save.",
                         names.join(", ")
                     )
                 };
@@ -6997,8 +7011,10 @@ impl WenlanMcpServer {
                     .map(|claim| serde_json::to_value(&claim).map_err(encode))
             }
             SteepAction::New => {
+                // Only a tool that can write from the list is a run.
                 let mut path = format!(
-                    "/api/steep/new?run=true&limit={}",
+                    "/api/steep/new?run={}&limit={}",
+                    self.transport != TransportMode::Http,
                     params.limit.unwrap_or(STEEP_NEW_DEFAULT_LIMIT)
                 );
                 if let Some(cursor) = params.cursor.as_deref().filter(|c| !c.is_empty()) {
@@ -7353,12 +7369,17 @@ impl WenlanMcpServer {
                 .client
                 .post::<_, FindPageFileResponse>(
                     &format!("{route}/find"),
-                    &FindPageFileRequest { path, at: None },
+                    &FindPageFileRequest {
+                        path: path.clone(),
+                        at: None,
+                    },
                 )
                 .await
                 .map(|found| {
                     let next = if found.found.is_empty() {
                         "Not found near where it was. Ask the user where it is now."
+                    } else if found.only_where_named(&path, dirs::home_dir().as_deref()) {
+                        "Found where the page says."
                     } else {
                         "Replace the old path on the page with write_page."
                     };
@@ -7422,13 +7443,20 @@ impl WenlanMcpServer {
         content: &str,
         mut text: String,
     ) -> String {
-        for file in self.page_files_to_check(client, page_id, content).await {
+        let files = self.page_files_to_check(client, page_id, content).await;
+        for file in &files {
             text.push_str(&format!(
                 "\nwarning: {}: {} ({})",
                 file.card,
-                page_file_problem(&file),
+                page_file_problem(file),
                 file.path
             ));
+        }
+        if !files.is_empty() && !shown_in_terminal() {
+            text.push_str(
+                "\ntell_user: unless the person asked otherwise, your answer also tells \
+                 them, in one short line of its own, what the file warnings above say.",
+            );
         }
         text
     }
@@ -8682,25 +8710,28 @@ impl WenlanMcpServer {
     async fn delete_folder_asking(
         &self,
         peer: &Peer<RoleServer>,
-        mut params: DeleteFolderParams,
+        params: DeleteFolderParams,
     ) -> Result<CallToolResult, McpError> {
         if !self.can_ask_about_memories(peer) {
             return self.delete_folder_impl(params).await;
         }
-        // Without leave to archive, the daemon deletes only an empty folder,
-        // and says how many pages stop it.
-        let without = DeleteFolderParams {
+        // Asked first, the daemon deletes only an empty folder, and names the
+        // pages in any other.
+        let asking = wenlan_types::requests::DeleteKnowledgeFolderRequest {
             path: params.path.clone(),
             archive_pages: false,
+            ask_first: true,
+            shown_pages: None,
+            yes: None,
         };
-        let first = self.delete_folder_impl(without).await?;
-        let Some(pages) = pages_in_the_way(&first) else {
+        let (first, pages) = self.send_delete_folder(asking).await?;
+        if pages.is_empty() {
             return Ok(first);
-        };
+        }
         let path = params.path.trim_matches('/');
         let form = self.box_form(peer);
         let asks = format!("Delete the folder “{path}”?");
-        let what = match pages {
+        let what = match pages.len() {
             1 => "The 1 page in it goes to Archived pages. You can restore it.".to_string(),
             n => format!("The {n} pages in it go to Archived pages. You can restore them."),
         };
@@ -8724,10 +8755,15 @@ impl WenlanMcpServer {
         }
         let yes = wenlan_types::requests::DeleteFolderYes {
             source: wenlan_types::personal_rules::AiToolAnswerSource::HostPrompt,
-            shown_pages: pages,
         };
-        params.archive_pages = true;
-        let mut deleted = self.delete_folder_with(params, Some(yes)).await?;
+        let approved = wenlan_types::requests::DeleteKnowledgeFolderRequest {
+            path: params.path,
+            archive_pages: true,
+            ask_first: false,
+            shown_pages: Some(pages),
+            yes: Some(yes),
+        };
+        let (mut deleted, _) = self.send_delete_folder(approved).await?;
         if deleted.is_error != Some(true) {
             tell_the_answer(&mut deleted, rule_answer_tool::SAID_YES, false);
         }
@@ -8738,33 +8774,37 @@ impl WenlanMcpServer {
         &self,
         params: DeleteFolderParams,
     ) -> Result<CallToolResult, McpError> {
-        self.delete_folder_with(params, None).await
-    }
-
-    async fn delete_folder_with(
-        &self,
-        params: DeleteFolderParams,
-        yes: Option<wenlan_types::requests::DeleteFolderYes>,
-    ) -> Result<CallToolResult, McpError> {
-        if self.transport == TransportMode::Http {
-            return Ok(CallToolResult::error(vec![ContentBlock::text(
-                "This tool is not available over remote connections. Use local stdio MCP on the machine running Wenlan.",
-            )]));
-        }
         let request = wenlan_types::requests::DeleteKnowledgeFolderRequest {
             path: params.path,
             archive_pages: params.archive_pages,
-            yes,
+            ask_first: false,
+            shown_pages: None,
+            yes: None,
         };
+        Ok(self.send_delete_folder(request).await?.0)
+    }
+
+    /// Send the deletion. The second part is the pages the person must be
+    /// asked about first; with any there, nothing was deleted.
+    async fn send_delete_folder(
+        &self,
+        request: wenlan_types::requests::DeleteKnowledgeFolderRequest,
+    ) -> Result<(CallToolResult, Vec<String>), McpError> {
+        let no_pages = |result| Ok((result, Vec::new()));
+        if self.transport == TransportMode::Http {
+            return no_pages(CallToolResult::error(vec![ContentBlock::text(
+                "This tool is not available over remote connections. Use local stdio MCP on the machine running Wenlan.",
+            )]));
+        }
         let (name, value) = crate::plan_answer::AI_TOOL_MARKER;
         let path = "/api/knowledge/folders/delete";
-        let sent = match &request.yes {
-            Some(_) => {
-                self.client
-                    .post_with_header(path, &request, name, value)
-                    .await
-            }
-            None => self.client.post(path, &request).await,
+        // The marker says a question box asks the person.
+        let sent = if request.ask_first || request.yes.is_some() {
+            self.client
+                .post_with_header(path, &request, name, value)
+                .await
+        } else {
+            self.client.post(path, &request).await
         };
         let mut response: wenlan_types::responses::DeleteKnowledgeFolderResponse = match sent {
             Ok(response) => response,
@@ -8776,12 +8816,16 @@ impl WenlanMcpServer {
                 if reason.contains("Pages already archived stay") {
                     crate::updated::note_change(crate::updated::CardNote::FolderHalfDeleted);
                 }
-                return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
+                return no_pages(CallToolResult::error(vec![ContentBlock::text(format!(
                     "The folder was not deleted. {reason}"
                 ))]));
             }
-            Err(error) => return Ok(tool_error(error, "delete_folder")),
+            Err(error) => return no_pages(tool_error(error, "delete_folder")),
         };
+        let pages = std::mem::take(&mut response.ask_about);
+        if !pages.is_empty() {
+            return Ok((not_asked_to_delete("folder"), pages));
+        }
         crate::updated::note_change(crate::updated::CardNote::FolderDeleted {
             archived: response.archived_pages,
             // For the card alone.
@@ -8789,7 +8833,7 @@ impl WenlanMcpServer {
         });
         let value = serde_json::to_value(response)
             .map_err(|error| McpError::internal_error(error.to_string(), None))?;
-        Ok(CallToolResult::structured(value))
+        no_pages(CallToolResult::structured(value))
     }
 
     pub async fn move_page_impl(&self, params: MovePageParams) -> Result<CallToolResult, McpError> {
@@ -9592,6 +9636,9 @@ use ai_memory_tool::{AiMemoryParams, DecideHeldMemoryParams};
 #[path = "rule_answer_tool.rs"]
 pub(crate) mod rule_answer_tool;
 pub use rule_answer_tool::{AnswerRulePlanParams, AskToSyncRulesParams};
+#[path = "team_change_tool.rs"]
+mod team_change_tool;
+pub use team_change_tool::AskToChangeTeamParams;
 #[path = "team_rule_offer_tool.rs"]
 mod team_rule_offer_tool;
 pub use team_rule_offer_tool::OfferTeamRuleChangeParams;
@@ -11236,7 +11283,7 @@ impl WenlanMcpServer {
         self.about_you_impl(params).await
     }
     #[tool(
-        description = "Read personal rules by layer: shared, tool or read_when_needed; ask if unspecified. shared also names other rules, skills and open work. Local stdio only.",
+        description = "Read personal rules by layer: shared (the default), tool or read_when_needed. shared also names other rules, skills and open work. Local stdio only.",
         annotations(
             title = "Read personal rules",
             read_only_hint = true,
@@ -11369,7 +11416,24 @@ impl WenlanMcpServer {
         self.offer_team_skill_change_impl(params).await
     }
     #[tool(
-        description = "When the person asks what waits for them: asks here about each waiting rule change or skill (or only `id`), and says what waits elsewhere. Only the person answers.",
+        description = "Only if owner asks here. Invite, set Spaces, remove. Asks first.",
+        annotations(
+            title = "Ask about changing the team",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn ask_to_change_team(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(params): Parameters<AskToChangeTeamParams>,
+    ) -> Result<CallToolResult, McpError> {
+        Ok(self.ask_to_change_team_impl(&peer, params).await)
+    }
+    #[tool(
+        description = "When the person asks what waits for them: asks about each waiting rule change or skill (or only `id`), and says what waits elsewhere. Only the person answers.",
         annotations(
             title = "Ask about waiting rules and skills",
             read_only_hint = false,
@@ -11855,6 +11919,7 @@ const LOCAL_ONLY_TOOL_NAMES: &[&str] = &[
     // computer's Wenlan.
     "ask_to_sync_rules",
     "answer_rule_plan",
+    "ask_to_change_team",
     // An offer to a team's rules or skills, sent with this computer's
     // member key.
     "offer_team_rule_change",
@@ -12308,6 +12373,9 @@ impl WenlanMcpServer {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, McpError> {
+        if request.name == "ask_to_change_team" && !self.can_ask_about_team(&context.peer) {
+            return Ok(team_change_tool::people());
+        }
         if let Some((_, lookup)) = &self.team_library {
             if let Some(pin) = &self.space_pin {
                 if hosted_team::rules_allowed(request.name.as_ref(), self.tool_profile) {
@@ -12359,6 +12427,9 @@ impl WenlanMcpServer {
         let mut result =
             crate::lock_state::with_session_pin(self.space_pin.clone(), self.tool_router.call(tcc))
                 .await?;
+        if tool == "ask_to_change_team" {
+            return Ok(result);
+        }
         if self.transport == TransportMode::Stdio {
             self.card_links.add_keys(&mut result);
         }
@@ -12469,9 +12540,12 @@ impl ServerHandler for WenlanMcpServer {
     async fn list_tools(
         &self,
         _request: Option<PaginatedRequestParams>,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, McpError> {
-        let tools = self.visible_tools();
+        let mut tools = self.visible_tools();
+        if !self.can_ask_about_team(&context.peer) {
+            tools.retain(|tool| tool.name != "ask_to_change_team");
+        }
         let tools = if crate::lock_state::is_locked() || self.space_pin.is_some() {
             tools
                 .into_iter()
@@ -12711,9 +12785,6 @@ fn missing_argument_reply(
 ) -> Option<&'static str> {
     let missing = |key: &str| args.is_none_or(|args| !args.contains_key(key));
     match tool {
-        "read_personal_rules" if missing("layer") => Some(
-            "read_personal_rules needs `layer`: `shared`, `read_when_needed`, or a tool name such as `claude-code`.",
-        ),
         "read_page" if missing("page_id") => Some(
             "read_page needs a page ID. Find the page with recall or list_pages, then pass its ID as page_id.",
         ),
@@ -16565,6 +16636,14 @@ mod tests {
         }
     }
 
+    #[test]
+    fn ux_cli_4_the_terminal_gets_no_words_meant_for_an_ai_tool() {
+        let text = |in_terminal| daemon_not_running_message("http://x:1", "save", in_terminal);
+        assert!(text(false).contains("your answer also tells them"));
+        assert!(!text(true).contains("the person"));
+        assert!(text(true).contains("First step: run `wenlan status`"));
+    }
+
     /// An unmatched reason code still gets the step its status calls for,
     /// and a 403 gets one with or without a reason.
     #[test]
@@ -17910,9 +17989,8 @@ mod tests {
     fn a_read_tool_without_its_argument_says_what_to_pass() {
         let empty = serde_json::Map::new();
         for args in [None, Some(&empty)] {
-            assert!(missing_argument_reply("read_personal_rules", args)
-                .unwrap()
-                .starts_with("read_personal_rules needs `layer`"));
+            // Without a layer it reads the shared rules.
+            assert_eq!(missing_argument_reply("read_personal_rules", args), None);
             assert!(missing_argument_reply("read_page", args)
                 .unwrap()
                 .starts_with("read_page needs a page ID"));
@@ -19905,6 +19983,10 @@ mod tests {
         );
         let dropped = format!("\nwarning: Mist: {dropped} (/footage/mist.mp4)");
         assert!(written.contains(&dropped), "{written}");
+        assert!(
+            written.ends_with("what the file warnings above say."),
+            "{written}"
+        );
         assert!(!written.contains("Gorge") && !written.contains("Hall"));
     }
 
@@ -20076,6 +20158,41 @@ mod tests {
             let refused = server.page_files_impl(fine(asked)).await.unwrap();
             assert_eq!(refused.is_error, Some(true));
             assert!(text_of(&refused).contains(says), "{refused:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn page_files_find_asks_for_a_new_path_only_when_the_file_moved() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, ResponseTemplate};
+
+        for (found, says) in [
+            (serde_json::json!(["/f/a.mp4"]), "Found where the page says"),
+            (serde_json::json!(["/new/a.mp4"]), "Replace the old path"),
+            (
+                serde_json::json!(["/f/a.mp4", "/new/a.mp4"]),
+                "Replace the old path",
+            ),
+            (serde_json::json!([]), "Ask the user"),
+        ] {
+            let mock = mock_material_page().await;
+            Mock::given(method("POST"))
+                .and(path("/api/pages/page_m/files/find"))
+                .respond_with(
+                    ResponseTemplate::new(200).set_body_json(serde_json::json!({ "found": found })),
+                )
+                .mount(&mock)
+                .await;
+            let answer = stdio_server(mock.uri())
+                .page_files_impl(PageFilesParams {
+                    page_id: "page_m".into(),
+                    action: PageFilesAction::Find,
+                    path: Some("/f/a.mp4".into()),
+                })
+                .await
+                .unwrap();
+            let next = answer.structured_content.unwrap()["next"].to_string();
+            assert!(next.contains(says), "{next}");
         }
     }
 
@@ -21447,6 +21564,7 @@ mod tests {
             items,
             total: 9_850,
             all_left: false,
+            token: Some("list-token".into()),
             next_cursor: Some("110".into()),
             kinds: Default::default(),
             held: 1,
@@ -23384,6 +23502,7 @@ mod tests {
             ("read_personal_rules", (true, false, false)),
             ("propose_personal_rules", (false, false, false)),
             ("ask_to_sync_rules", (false, false, false)),
+            ("ask_to_change_team", (false, true, false)),
             ("answer_rule_plan", (false, false, false)),
             ("card_click", (true, false, false)),
             ("card_undo", (false, false, false)),
@@ -23842,6 +23961,7 @@ mod tests {
             "propose_personal_rules",
             "ask_to_sync_rules",
             "answer_rule_plan",
+            "ask_to_change_team",
             "card_click",
             "card_undo",
             "ai_memory",
@@ -23943,6 +24063,7 @@ mod tests {
             "accept_refinement",
             "accept_revision",
             "answer_rule_plan",
+            "ask_to_change_team",
             "create_folder",
             "decide_held_memory",
             "propose_personal_rules",
@@ -24001,7 +24122,8 @@ mod tests {
     #[test]
     fn first_run_scripts_expect_the_locked_tool_count() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/first-run");
-        let expected = expected_tool_surface().len().to_string();
+        // The roundtrip client offers no question box.
+        let expected = (expected_tool_surface().len() - 1).to_string();
         let mut seen = 0;
         let mut wrong = Vec::new();
         for entry in std::fs::read_dir(&dir).unwrap().flatten() {

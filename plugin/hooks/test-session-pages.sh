@@ -74,6 +74,11 @@ case "$out" in
     *) got="$out" ;;
 esac
 check "On demand with waiting material asks for at most three pages" yes "$got"
+case "$out" in
+    *"If you wrote no new page, say nothing about this step or why"*) got=yes ;;
+    *) got="$out" ;;
+esac
+check "silent when no page was written" "yes" "$got"
 # A helper reports after the answer, so its report would be the last thing the person reads.
 case "$out" in *"only your answer is left to write"*"Do all its tasks yourself"*"start a helper or background agent"*"answer their request in full"*) got=yes ;; *) got="$out" ;; esac
 check "the answer comes last and is not held up" yes "$got"

@@ -218,6 +218,7 @@ async fn run_read_when_needed(
                 .propose_personal_rules(&wenlan_types::personal_rules::PersonalRuleProposeRequest {
                     edits: vec![edit],
                     shared_read: None,
+                    other_reads: Vec::new(),
                 })
                 .await?;
             show_proposed(&plan, json, client.base_url())?;
@@ -350,6 +351,7 @@ async fn run_personal_layer(
                 .propose_personal_rules(&wenlan_types::personal_rules::PersonalRuleProposeRequest {
                     edits,
                     shared_read: None,
+                    other_reads: Vec::new(),
                 })
                 .await?;
             show_proposed(&plan, json, client.base_url())?;

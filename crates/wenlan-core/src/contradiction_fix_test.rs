@@ -2729,7 +2729,18 @@ async fn ux_hand_17_a_private_decision_is_not_put_to_a_shared_page() {
 struct InTurn<'a> {
     answers: Mutex<Vec<String>>,
     asked: Mutex<Vec<String>>,
-    meanwhile: Option<(&'a MemoryDB, &'static str)>,
+    meanwhile: Option<(&'a MemoryDB, Meanwhile)>,
+    claimed: Mutex<Option<String>>,
+}
+
+/// What happens while the model is first asked.
+#[derive(Clone, Copy)]
+enum Meanwhile {
+    Decided(&'static str),
+    /// An AI tool claims the page and writes on, or saves its rewrite.
+    Claimed {
+        saved: bool,
+    },
 }
 
 fn in_turn(answers: &[String]) -> InTurn<'static> {
@@ -2737,6 +2748,7 @@ fn in_turn(answers: &[String]) -> InTurn<'static> {
         answers: Mutex::new(answers.iter().rev().cloned().collect()),
         asked: Mutex::default(),
         meanwhile: None,
+        claimed: Mutex::default(),
     }
 }
 
@@ -2745,8 +2757,25 @@ impl LlmProvider for InTurn<'_> {
     async fn generate(&self, request: LlmRequest) -> Result<String, LlmError> {
         let first = self.asked.lock().unwrap().is_empty();
         self.asked.lock().unwrap().push(request.user_prompt);
-        if let Some((db, decision)) = self.meanwhile.filter(|_| first) {
-            super::put_first(db, decision).await.unwrap();
+        match self.meanwhile.filter(|_| first) {
+            None => {}
+            Some((db, Meanwhile::Decided(decision))) => {
+                super::put_first(db, decision).await.unwrap();
+            }
+            Some((db, Meanwhile::Claimed { saved })) => {
+                let claim = crate::steep::claim(
+                    db,
+                    "page_store",
+                    &crate::read_scope::ReadScope::Global,
+                    None,
+                )
+                .await;
+                let token = claim.unwrap().token.unwrap();
+                if saved {
+                    rewrite_store(db, &token).await;
+                }
+                *self.claimed.lock().unwrap() = Some(token);
+            }
         }
         let answer = self.answers.lock().unwrap().pop();
         answer.ok_or(LlmError::NotAvailable)
@@ -2763,6 +2792,16 @@ impl LlmProvider for InTurn<'_> {
     fn corrects_sentences(&self) -> bool {
         true
     }
+}
+
+const REWRITTEN: &str =
+    "We use Postgres for the queue [1]. It was picked because it keeps all in memory.\n";
+
+async fn rewrite_store(db: &MemoryDB, token: &str) {
+    let action = wenlan_types::steep::STEEP_ACTION_REWRITE;
+    crate::steep::commit(db, token, action, Some(REWRITTEN), &[], None, None)
+        .await
+        .unwrap();
 }
 
 /// The store is Postgres now; `page_store` says and argues for the old one.
@@ -2875,6 +2914,53 @@ async fn ux_hand_17_a_quotation_that_still_says_the_old_thing_keeps_the_page_as_
     }
 }
 
+/// An AI tool asked to rewrite the page goes ahead of a check nobody answered
+/// yet, and a late answer has no say over what it writes.
+#[tokio::test]
+async fn ux_hand_17_a_check_nobody_answers_blocks_no_rewrite() {
+    for saved in [true, false] {
+        let (db, _dir) = test_db().await;
+        store_page(&db, STORE).await;
+        let mut model = in_turn(&[answer(&[wrong(0, "Redis", Some("Postgres"))])]);
+        model.meanwhile = Some((&db, Meanwhile::Claimed { saved }));
+        let check = crate::steep::hold_for_check(&db, "page_store").unwrap();
+        let (report, after) = settle_store(&db, &model).await;
+        drop(check);
+        assert_eq!((report.changed, report.left), (0, 0));
+        if !saved {
+            assert_eq!(after.content, STORE);
+            assert!(crate::steep::hold_for_check(&db, "page_store").is_none());
+            let token = model.claimed.lock().unwrap().take().unwrap();
+            rewrite_store(&db, &token).await;
+        }
+        let after = db.get_page("page_store").await.unwrap().unwrap();
+        assert_eq!(after.content.trim_end(), REWRITTEN.trim_end());
+        assert_eq!(
+            (after.stale_reason, after.refresh_blocked_reason),
+            (None, None)
+        );
+        // It is checked against the decision once more, in a while.
+        let waits = super::all_unfinished(&db).await.unwrap();
+        assert_eq!(waits["page_store"].points, ["db_new"]);
+    }
+
+    // Claimed between the check's reservation and its first look at the page.
+    let (db, _dir) = test_db().await;
+    store_page(&db, STORE).await;
+    let _check = crate::steep::hold_for_check(&db, "page_store").unwrap();
+    crate::steep::claim(
+        &db,
+        "page_store",
+        &crate::read_scope::ReadScope::Global,
+        None,
+    )
+    .await
+    .unwrap();
+    let model = in_turn(&[answer(&[wrong(0, "Redis", Some("Postgres"))])]);
+    let (report, after) = settle_store(&db, &model).await;
+    assert_eq!((report.changed, after.content.as_str()), (0, STORE));
+}
+
 /// A line of code changes with the sentence beside it, and stays code.
 #[tokio::test]
 async fn ux_hand_17_code_with_the_old_value_changes_too() {
@@ -2888,6 +2974,113 @@ async fn ux_hand_17_code_with_the_old_value_changes_too() {
     let code = "```js\n{ store: \"Postgres\", every: \"day\" }\n```";
     assert!(after.content.contains(code), "{}", after.content);
     assert_eq!(after.stale_reason, None);
+}
+
+/// The second answer may name only what it was asked about: what the first one
+/// put right still changes, unless the second calls it right after all.
+#[tokio::test]
+async fn ux_hand_17_what_the_first_answer_found_is_not_lost_when_asked_again() {
+    let body = "We use Redis for the queue.\n\nThe cache is on Redis too.\n";
+    let first = wrong(0, "Redis", Some("Postgres"));
+    let second = wrong(1, "Redis", Some("Postgres"));
+    for (again, now) in [
+        (vec![second.clone()], body.replace("Redis", "Postgres")),
+        (vec![right(1)], body.replacen("Redis", "Postgres", 1)),
+        (
+            vec![right(0), second],
+            body.replace("on Redis", "on Postgres"),
+        ),
+    ] {
+        let (db, _dir) = test_db().await;
+        store_page(&db, body).await;
+        let answers = [answer(std::slice::from_ref(&first)), answer(&again)];
+        let (_, after) = settle_store(&db, &in_turn(&answers)).await;
+        assert_eq!(after.content, now, "{again:?}");
+        // A line its source took back keeps the mark, right or not (UX-ASK-8).
+        assert_eq!(after.stale_reason.is_some(), now.contains("Redis"));
+    }
+
+    // Named again with one of its two changes, or in other words: nobody knows
+    // which answer is right, so the page stays as it is, marked.
+    let body = "Redis runs on port 6379.\n\nThe cache is on Redis too.\n";
+    let mut both = wrong(0, "Redis", Some("Postgres"));
+    let port = wrong(0, "6379", Some("5432"))["changes"][0].clone();
+    both["changes"].as_array_mut().unwrap().push(port);
+    let cache = wrong(1, "Redis", Some("Postgres"));
+    for (first, now) in [
+        (both, "Postgres"),
+        (
+            wrong(0, "Redis", Some("Postgres only")),
+            "Redis with Postgres",
+        ),
+    ] {
+        let (db, _dir) = test_db().await;
+        store_page(&db, body).await;
+        let again = [wrong(0, "Redis", Some(now)), cache.clone()];
+        let answers = [answer(&[first]), answer(&again)];
+        let (_, after) = settle_store(&db, &in_turn(&answers)).await;
+        assert_eq!(after.content, body);
+        assert!(after.stale_reason.is_some());
+    }
+}
+
+/// Numbers in brackets are part of the code, not citations.
+#[tokio::test]
+async fn ux_hand_17_a_correction_in_code_leaves_every_other_character() {
+    let (db, _dir) = test_db().await;
+    let body = "We use Redis [1].\n\n```yaml\n{ store: Redis, ports: [80, 443] }\n```\n";
+    store_page(&db, body).await;
+    let both = [
+        wrong(0, "Redis", Some("Postgres")),
+        wrong(2, "Redis", Some("Postgres")),
+    ];
+    let (report, after) = settle_store(&db, &in_turn(&[answer(&both)])).await;
+    assert_eq!(report.changed, 2);
+    let code = "```yaml\n{ store: Postgres, ports: [80, 443] }\n```";
+    assert!(after.content.contains(code), "{}", after.content);
+
+    // `[0]` reads as a citation where a page is saved: refused, left as it is.
+    let (db, _dir) = test_db().await;
+    let body = "Notes.\n\n```js\nstores[0] = \"Redis\"\n```\n";
+    store_page(&db, body).await;
+    let one = answer(&[wrong(2, "Redis", Some("Postgres"))]);
+    let (report, after) = settle_store(&db, &in_turn(&[one])).await;
+    assert_eq!(report.changed, 0);
+    assert_eq!(after.content, body);
+    assert!(after.stale_reason.is_some());
+
+    // Numbers only: no page is called right with the old ones on it. And a
+    // sentence that ends inside a stretch of code is left as it is.
+    for (body, idx, was, becomes) in [
+        (
+            "Notes.\n\n```js\nports = [80] // Redis\n```\n",
+            2,
+            "80",
+            "443",
+        ),
+        (
+            "Use `log(\"Cache. Redis\", [80, 443])`.\n",
+            1,
+            "Redis",
+            "Postgres",
+        ),
+    ] {
+        let (db, _dir) = test_db().await;
+        store_page(&db, body).await;
+        let one = answer(&[wrong(idx, was, Some(becomes))]);
+        let (report, after) = settle_store(&db, &in_turn(&[one])).await;
+        assert_eq!((report.changed, after.content.as_str()), (0, body));
+        assert!(after.stale_reason.is_some(), "{body}");
+    }
+}
+
+#[test]
+fn numbers_in_code_are_no_citations() {
+    let body = "Open `[80, 443]` [1].\n\n```\nports: [80, 443]\n```\nDone [1, 2].";
+    assert_eq!(
+        crate::steep::drop_markers(body),
+        "Open `[80, 443]`.\n\n```\nports: [80, 443]\n```\nDone."
+    );
 }
 
 /// What a check could not change is not asked again, whoever asks: not by the
@@ -3227,7 +3420,8 @@ async fn ux_hand_17_a_decision_saved_during_a_check_still_waits() {
         let model = InTurn {
             answers: Mutex::new(answers),
             asked: Mutex::default(),
-            meanwhile: Some((&db, "later")),
+            meanwhile: Some((&db, Meanwhile::Decided("later"))),
+            claimed: Mutex::default(),
         };
         let _ = super::settle_first_page(&db, "page_a", &model, None).await;
         let waits = super::waiting_for(&db, "later").await.unwrap();

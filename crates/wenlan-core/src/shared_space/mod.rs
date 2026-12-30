@@ -968,13 +968,7 @@ pub fn shares_at(path: &Path) -> Result<Vec<(Scope, ShareSettings)>, WenlanError
     Ok(read_settings(path)?.all())
 }
 
-/// Takes the settings file, changes it under its lock with `change`, and
-/// writes it back when `change` returns true.
-fn change_settings<T>(
-    path: &Path,
-    change: impl FnOnce(&mut SettingsStore) -> (bool, T),
-) -> Result<T, WenlanError> {
-    use std::io::Write;
+pub(crate) fn lock_settings(path: &Path) -> Result<std::fs::File, WenlanError> {
     let parent = path
         .parent()
         .ok_or_else(|| WenlanError::Validation(format!("no folder for {}", path.display())))?;
@@ -986,6 +980,18 @@ fn change_settings<T>(
         .write(true)
         .open(path.with_extension("lock"))?;
     fs2::FileExt::lock_exclusive(&lock)?;
+    Ok(lock)
+}
+
+/// Takes the settings file, changes it under its lock with `change`, and
+/// writes it back when `change` returns true.
+fn change_settings<T>(
+    path: &Path,
+    change: impl FnOnce(&mut SettingsStore) -> (bool, T),
+) -> Result<T, WenlanError> {
+    use std::io::Write;
+    let _lock = lock_settings(path)?;
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
     let mut store = read_settings(path)?;
     let (changed, out) = change(&mut store);
     if changed {
@@ -5304,6 +5310,12 @@ fn pick<'a>(base: &str, ours: &'a str, theirs: &'a str) -> Option<&'a str> {
 /// The nearest version both `a` and `b` come from (one of the two when the
 /// other comes from it): no other such version comes after it.
 fn common_base<'a, T: version::Versioned>(versions: &'a [T], a: &'a T, b: &'a T) -> Option<&'a T> {
+    common_bases(versions, a, b).into_iter().next()
+}
+
+/// Every such version: more than one when both sides already put the same
+/// versions together.
+fn common_bases<'a, T: version::Versioned>(versions: &'a [T], a: &'a T, b: &'a T) -> Vec<&'a T> {
     let by_sha: HashMap<&str, &T> = versions
         .iter()
         .map(|version| (version.sha(), version))
@@ -5333,8 +5345,9 @@ fn common_base<'a, T: version::Versioned>(versions: &'a [T], a: &'a T, b: &'a T)
         .collect();
     common
         .into_iter()
-        .find(|sha| !earlier.contains(sha))
-        .and_then(|sha| by_sha.get(sha).copied())
+        .filter(|sha| !earlier.contains(sha))
+        .filter_map(|sha| by_sha.get(sha).copied())
+        .collect()
 }
 
 fn base_of<'a>(

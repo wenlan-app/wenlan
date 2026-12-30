@@ -202,9 +202,82 @@ fn ux_you_5_a_change_made_in_the_night_is_told_once() {
     store.change(&[fact("New to code")], &[], WENLAN).unwrap();
     let untold = store.page().untold;
     assert_eq!(untold[0].added, ["New to code"]);
-    store.mark_told(&[untold[0].id.clone()]).unwrap();
+    assert_eq!(store.ask_to_tell().unwrap().untold, untold);
+    store.change(&[fact("Lives in Lyon")], &[], WENLAN).unwrap();
+    // One a chat, the oldest first; only the one reported is told.
+    assert_eq!(store.ask_to_tell().unwrap().untold, untold);
+    let left = store.mark_told(&[&untold[0].id]).unwrap().untold;
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].added, ["Lives in Lyon"]);
+    assert_eq!(store.ask_to_tell().unwrap().untold, left);
+}
+
+#[test]
+fn ux_you_3_a_line_taken_off_before_a_chat_is_not_told() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open_at(dir.path(), 1);
+    store
+        .change(&[fact("Lives in Porto")], &[], "codex")
+        .unwrap();
+    let night = [fact("Lives in Lyon"), fact("New to code")];
+    let off = ["Lives in Porto".to_owned()];
+    store.change(&night, &off, WENLAN).unwrap();
+    let text = store.page().text;
+    store
+        .save(
+            &text
+                .replace("- Lives in Lyon\n", "")
+                .replace("to code", "to Code!"),
+            &text,
+        )
+        .unwrap();
+    let page = store.ask_to_tell().unwrap();
+    // The other is told in the page's own words, and not as if it stood in
+    // the replaced one's place.
+    for change in page.untold.iter().chain(&page.last_change) {
+        assert_eq!(change.added, ["New to Code!"]);
+        assert!(change.removed.is_empty());
+    }
+    assert!(page.start_text.contains("now says “New to Code!”."));
+}
+
+#[test]
+fn ux_you_3_a_line_much_like_the_new_one_is_not_told_in_its_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open_at(dir.path(), 1);
+    let night = [fact("Writes as alex_smith")];
+    store.change(&night, &[], WENLAN).unwrap();
+    let text = store.page().text;
+    let line = "- Writes as alex_smith";
+    let both = text.replace(line, &format!("- Writes as alex.smith\n{line}"));
+    store.save(&both, &text).unwrap();
+    let page = store.page();
+    assert_eq!(page.lines.len(), 2, "{}", page.text);
+    assert_eq!(page.untold[0].added, ["Writes as alex_smith"]);
+}
+
+#[test]
+fn ux_you_3_a_change_no_chat_passed_on_is_asked_for_in_three_chats() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open_at(dir.path(), 1);
+    store.change(&[fact("New to code")], &[], WENLAN).unwrap();
     drop(store);
-    assert!(open_at(dir.path(), 2).page().untold.is_empty());
+    // Two reads as one chat starts count once, and the next change waits.
+    for (at, asked) in [
+        (100, "New to code"),
+        (200, "New to code"),
+        (900, "New to code"),
+        (1800, "New to code"),
+        (2700, "Lives in Lyon"),
+    ] {
+        let mut store = open_at(dir.path(), at);
+        if at == 900 {
+            store.change(&[fact("Lives in Lyon")], &[], WENLAN).unwrap();
+        }
+        let page = store.ask_to_tell().unwrap();
+        assert_eq!(page.untold[0].added, [asked], "{at}");
+        assert!(page.start_text.contains(&format!("now says “{asked}”")));
+    }
 }
 
 #[test]
@@ -323,6 +396,181 @@ fn ux_you_2_undo_is_not_spent_on_a_plan_that_ended() {
 }
 
 #[test]
+fn ux_you_2_a_plan_undo_brings_back_still_ends() {
+    let plan = AboutYouFact {
+        until: Some("2027-01-10".into()),
+        ..fact("At a fair in Berlin")
+    };
+    let instead = AboutYouFact {
+        replaces: Some("At a fair in Berlin".into()),
+        ..fact("Likes tea")
+    };
+    // Taken off, replaced by a fact, reworded, and typed on before it went.
+    for how in 0..4 {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = open_at(dir.path(), 1);
+        store
+            .change(std::slice::from_ref(&plan), &[], "codex")
+            .unwrap();
+        let page = store.page().text;
+        match how {
+            0 => store.change(&[], &["At a fair in Berlin".into()], "codex"),
+            1 => store.change(std::slice::from_ref(&instead), &[], "codex"),
+            2 => store.save(&page.replace("a fair", "two fairs"), &page),
+            _ => store.save(&format!("{page}\n- Likes tea"), &page),
+        }
+        .unwrap();
+        if how == 3 {
+            // Taken off by a second save soon after, kept as one change.
+            let page = store.page().text;
+            store.save("", &page).unwrap();
+        }
+        let back = store.undo(None, None).unwrap().page;
+        assert_eq!(back.lines, ["At a fair in Berlin"], "{how}");
+        drop(store);
+        let store = Store::open_in(dir.path(), 2, day("2027-01-10")).unwrap();
+        assert_eq!(store.page().lines, ["At a fair in Berlin"], "{how}");
+        drop(store);
+        let store = Store::open_in(dir.path(), 3, day("2027-01-11")).unwrap();
+        assert!(store.page().lines.is_empty(), "{how}");
+    }
+}
+
+#[test]
+fn ux_you_2_undo_gives_a_plan_the_last_day_it_had_when_it_went() {
+    let until = |last: &str| AboutYouFact {
+        until: Some(last.into()),
+        ..fact("At a fair in Berlin")
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open_at(dir.path(), 1);
+    store.change(&[until("2027-01-10")], &[], "codex").unwrap();
+    // A longer plan, told between two saves that count as one change.
+    let page = store.page().text;
+    store.save(&format!("{page}\n- Likes tea"), &page).unwrap();
+    store.change(&[until("2027-01-31")], &[], "codex").unwrap();
+    store.save("- Likes tea", &store.page().text).unwrap();
+    store.undo(None, None).unwrap();
+    drop(store);
+    let store = Store::open_in(dir.path(), 2, day("2027-01-31")).unwrap();
+    assert_eq!(store.page().lines, ["At a fair in Berlin"]);
+    drop(store);
+    let store = Store::open_in(dir.path(), 3, day("2027-02-01")).unwrap();
+    assert!(store.page().lines.is_empty());
+}
+
+#[test]
+fn ux_you_2_a_fact_undo_brings_back_gets_no_last_day() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open_at(dir.path(), 1);
+    store
+        .change(&[fact("Works in Berlin")], &[], "codex")
+        .unwrap();
+    // One change that gives the fact a last day and then replaces it.
+    let soon = AboutYouFact {
+        until: Some("2027-01-31".into()),
+        ..fact("Works in Berlin")
+    };
+    let instead = AboutYouFact {
+        replaces: Some("Works in Berlin".into()),
+        ..fact("Works in Paris")
+    };
+    store.change(&[soon, instead], &[], "codex").unwrap();
+    // Nothing on disk says otherwise, wherever the write stopped.
+    assert!(store
+        .record
+        .history
+        .iter()
+        .all(|step| step.until.is_empty()));
+    store.undo(None, None).unwrap();
+    drop(store);
+    let store = Store::open_in(dir.path(), 2, day("2027-02-01")).unwrap();
+    assert_eq!(store.page().lines, ["Works in Berlin"]);
+}
+
+#[test]
+fn ux_you_2_a_fact_that_was_a_plan_once_stays() {
+    let plan = AboutYouFact {
+        until: Some("2027-01-10".into()),
+        said_again: true,
+        ..fact("Works in Berlin")
+    };
+    let gone = ["Works in Berlin".to_owned()];
+    // The person types a plan back as a fact.
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open_at(dir.path(), 1);
+    store
+        .change(std::slice::from_ref(&plan), &[], "codex")
+        .unwrap();
+    store.change(&[], &gone, "codex").unwrap();
+    store.save("## You\n\n- Works in Berlin", "").unwrap();
+    drop(store);
+    let store = Store::open_in(dir.path(), 2, day("2027-01-11")).unwrap();
+    assert_eq!(store.page().lines, gone);
+    drop(store);
+
+    // A fact is taken off, added as a plan, and both are taken back.
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open_at(dir.path(), 1);
+    store.change(&[fact(&gone[0])], &[], "codex").unwrap();
+    store.change(&[], &gone, "codex").unwrap();
+    store.change(&[plan], &[], "codex").unwrap();
+    store.undo(None, None).unwrap();
+    store.undo(None, None).unwrap();
+    drop(store);
+    let store = Store::open_in(dir.path(), 2, day("2027-01-11")).unwrap();
+    assert_eq!(store.page().lines, gone);
+}
+
+#[test]
+fn ux_you_2_a_fact_typed_back_loses_the_last_day_it_had() {
+    let soon = AboutYouFact {
+        until: Some("2027-01-10".into()),
+        ..fact("Works in Berlin")
+    };
+    let both = "## You\n\n- Works in Berlin\n- Likes tea";
+    // Taken off, typed back and taken off again, all as one change.
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open_at(dir.path(), 1);
+    store
+        .change(&[fact("Works in Berlin")], &[], "codex")
+        .unwrap();
+    store.save(both, &store.page().text).unwrap();
+    store
+        .change(std::slice::from_ref(&soon), &[], "codex")
+        .unwrap();
+    for text in ["- Likes tea", both, "- Likes tea"] {
+        store.save(text, &store.page().text).unwrap();
+    }
+    store.undo(None, None).unwrap();
+    drop(store);
+    let store = Store::open_in(dir.path(), 2, day("2027-01-11")).unwrap();
+    assert_eq!(store.page().lines, ["Works in Berlin"]);
+    drop(store);
+
+    // Typing that ends where it began leaves the change before it alone.
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open_at(dir.path(), 1);
+    store
+        .change(&[fact("Works in Berlin")], &[], "codex")
+        .unwrap();
+    let off = store
+        .change(&[], &["Works in Berlin".into()], "codex")
+        .unwrap();
+    store.save("## You\n\n- Works in Berlin", "").unwrap();
+    let again = AboutYouFact {
+        said_again: true,
+        ..soon
+    };
+    store.change(&[again], &[], "codex").unwrap();
+    store.save("", &store.page().text).unwrap();
+    store.undo(Some(&off.change.unwrap().id), None).unwrap();
+    drop(store);
+    let store = Store::open_in(dir.path(), 2, day("2027-01-11")).unwrap();
+    assert_eq!(store.page().lines, ["Works in Berlin"]);
+}
+
+#[test]
 fn ux_you_2_a_plan_already_over_is_refused_and_not_told_as_added() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = open_at(dir.path(), 1);
@@ -408,7 +656,9 @@ fn a_plan_the_person_reworded_no_longer_ends() {
     let opened = store.page().text;
     let typed = opened.replace("At a fair in Berlin", "Works in Berlin");
     store.save(&typed, &opened).unwrap();
-    assert!(store.record.until.is_empty());
+    drop(store);
+    let store = Store::open_in(dir.path(), 2, day("2027-01-21")).unwrap();
+    assert_eq!(store.page().lines, ["Works in Berlin"]);
 }
 
 #[test]

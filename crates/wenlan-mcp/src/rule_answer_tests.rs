@@ -2614,6 +2614,42 @@ async fn ux_mem_7_only_the_host_sees_and_decides_the_two_versions() {
     daemon.verify().await;
 }
 
+/// A box that was closed or never shown must not read as "nothing waits".
+#[tokio::test]
+async fn ux_chat_33_a_closed_box_says_the_held_memory_still_waits() {
+    let daemon = MockServer::start().await;
+    let mut held = waiting_memory("mem_held", "The launch is on 3 March.");
+    held["on_hold"] = "Codex remembers it differently: The launch is on 7 April.".into();
+    Mock::given(method("POST"))
+        .and(path("/api/memory/list"))
+        .and(body_partial_json(json!({"held": true})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"memories": [held]})))
+        .mount(&daemon)
+        .await;
+    nothing_else_waits(&daemon).await;
+    let (mut client, _, _task) = McpTestClient::connect_with(
+        server(daemon.uri()),
+        client_info(),
+        json!({"elicitation": {}}),
+    )
+    .await;
+    let call = json!({"name": "decide_held_memory", "arguments": {}});
+    let reply = client
+        .request_answering("tools/call", call, |_| Some(answered("cancel")))
+        .await;
+    let said = text_of(&reply);
+    assert!(said.contains("1 memory on hold still waits"), "{said}");
+    assert!(said.contains("wenlan memories decide"), "{said}");
+    // A no to answering now is a choice: it is not asked again.
+    let call = json!({"name": "decide_held_memory", "arguments": {}});
+    let reply = client
+        .request_answering("tools/call", call, |_| Some(answered("decline")))
+        .await;
+    let said = text_of(&reply);
+    assert!(said.contains("chose not to answer now"), "{said}");
+    assert!(said.contains("stays on hold"), "{said}");
+}
+
 /// Every other list of memories the tool asks for is empty.
 async fn nothing_else_waits(daemon: &MockServer) {
     Mock::given(method("POST"))
@@ -3404,14 +3440,18 @@ async fn ux_chat_35_a_title_the_box_cannot_show_is_not_asked() {
 /// and how many go.
 #[tokio::test]
 async fn ux_chat_35_archiving_a_folders_pages_is_asked_in_the_box() {
+    // Another test may name a Space, and a tool held to one is not asked.
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
     for (answer, sent) in [("decline", 0), ("accept", 1)] {
         let daemon = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/api/knowledge/folders/delete"))
-            .and(body_partial_json(json!({"archive_pages": false})))
-            .respond_with(ResponseTemplate::new(409).set_body_json(json!({
-                "code": "folder_has_persons_pages",
-                "error": "“Work/Trips” holds pages with the person's own writing or locked for their review (1 of 2), so only they can delete it."
+            .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
+            .and(body_partial_json(
+                json!({"archive_pages": false, "ask_first": true}),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "path": "Work/Trips", "archived_pages": 0, "ask_about": ["page_a", "page_b"]
             })))
             .mount(&daemon)
             .await;
@@ -3419,7 +3459,8 @@ async fn ux_chat_35_archiving_a_folders_pages_is_asked_in_the_box() {
             .and(path("/api/knowledge/folders/delete"))
             .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
             .and(body_partial_json(json!({
-                "archive_pages": true, "yes": {"source": "host_prompt", "shown_pages": 2}
+                "archive_pages": true, "shown_pages": ["page_a", "page_b"],
+                "yes": {"source": "host_prompt"}
             })))
             .respond_with(
                 ResponseTemplate::new(200)

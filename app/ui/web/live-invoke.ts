@@ -751,7 +751,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   knowledge_folder_rename: (a) =>
     post("/api/knowledge/folders/rename", { path: a.path, name: a.name }),
   knowledge_folder_delete: (a) =>
-    post("/api/knowledge/folders/delete", { path: a.path, archive_pages: a.archivePages }, AS_PERSON),
+    post("/api/knowledge/folders/delete", { path: a.path, ask_first: !a.shownPages, archive_pages: !!a.shownPages, shown_pages: a.shownPages }, AS_PERSON),
   // --- pages (mirrors search.rs exactly) ---
   get_page: (a) => getPageVia(a),
   // M5 truth axes: same lookup, marked as a human-initiated wiki browse so

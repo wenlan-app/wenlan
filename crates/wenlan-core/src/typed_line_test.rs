@@ -130,6 +130,87 @@ fn ux_ask_7_the_words_that_decide_are_whole_and_new() {
     ));
 }
 
+/// One word of theirs does not make the rest of a change theirs.
+#[test]
+fn ux_ask_7_everything_new_in_a_change_is_what_they_typed() {
+    for (line, words, before, after, theirs) in [
+        (
+            "Move launch to April",
+            "April",
+            "Launch is in March.",
+            "Launch is in April.",
+            true,
+        ),
+        (
+            "Move launch to April",
+            "April",
+            "Launch is in March.",
+            "Launch is in April in Berlin.",
+            false,
+        ),
+        (
+            "we go with plan B",
+            "plan B",
+            "We go with plan A.",
+            "We go with plan C, plan B later.",
+            false,
+        ),
+        (
+            "make it 5 days",
+            "5 days",
+            "It takes 3 days.",
+            "It takes 5 days and costs $9.",
+            false,
+        ),
+        ("發布改到四月", "四月", "三月發布。", "四月發布。", true),
+        (
+            "發布改到四月",
+            "四月",
+            "三月發布。",
+            "四月在柏林發布。",
+            false,
+        ),
+        (
+            "四月去上海和南京。",
+            "四月",
+            "三月去東京。",
+            "四月去海南。",
+            false,
+        ),
+        (
+            "四月去上海和南京。",
+            "四月",
+            "三月去東京。",
+            "四月去東京。",
+            true,
+        ),
+        ("改去北海。", "北海", "三月去北京。", "三月去北海。", true),
+        (
+            "改到四月。",
+            "四月",
+            "三月費用是10元5角。",
+            "四月費用是105元。",
+            false,
+        ),
+        (
+            "Move the fee to April",
+            "April",
+            "The March fee is $10.",
+            "The April fee is $10.10.",
+            false,
+        ),
+        (
+            "Move the fee to April",
+            "April",
+            "The March fee is $10.",
+            "The April fee is €10.",
+            false,
+        ),
+    ] {
+        assert_eq!(decides(line, words, before, after), theirs, "{after}");
+    }
+}
+
 #[test]
 fn ux_ask_7_a_conversation_someone_else_ran_says_nothing_for_the_person() {
     let dir = tempfile::tempdir().unwrap();

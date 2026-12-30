@@ -287,6 +287,45 @@ describe("material cards", () => {
     await waitFor(() => expect(api.settlePageFile).toHaveBeenCalledWith("page_m", "/f/water glints.mp4", "fine"));
   });
 
+  it("UX-MATERIAL-6 says right after a file's name in the text which other page dropped it, unless this page speaks for itself", async () => {
+    const on = { page_id: "page_l", title: "Library", card: "Rain" };
+    const dropped = { reason: "too busy", picked: "Storm", on };
+    api.listPageFiles.mockResolvedValue([
+      file("rain.wav", "/f/rain.wav", "ok", { kind: "audio", dropped }),
+      file("boat.wav", "/f/boat.wav", "missing", { kind: "audio", dropped: { reason: "", on } }),
+      file("wind.wav", "/f/wind.wav", "ok", { kind: "audio", dropped, said: "Picked: calmer" }),
+      file("sea.wav", "/f/sea.wav", "ok", { kind: "audio", dropped: { reason: "cut off" }, said: "Dropped: cut off" }),
+    ]);
+    const onOpenCard = vi.fn();
+    const text = "- Opens on `/f/rain.wav`\n- Boat `/f/boat.wav`\n- `/f/wind.wav` Picked: calmer\n- `/f/sea.wav` Dropped: cut off";
+    render(<QueryClientProvider client={client}><PageFiles page={{ ...page, content: text }} onOpenCard={onOpenCard}>
+      <ContentRenderer content={text} variant="detail" preserveMarkdown />
+    </PageFiles></QueryClientProvider>);
+    const [rain, boat, wind, sea] = await screen.findAllByRole("listitem");
+    expect(await within(rain).findByText(/Dropped in Library: too busy/)).toBeInTheDocument();
+    expect(boat.querySelector('[data-state="missing"]')).not.toBeNull();
+    expect(boat.querySelector('[data-state="dropped"]')!.textContent).toBe("Dropped in Library");
+    expect(wind.textContent).toBe("/f/wind.wav Picked: calmer");
+    expect(sea.textContent).toBe("/f/sea.wav Dropped: cut off");
+    fireEvent.click(within(rain).getByRole("button", { name: "See the one picked" }));
+    expect(onOpenCard).toHaveBeenCalledWith("page_l", "Storm");
+  });
+
+  it("opens the picked card only, when the file's name stands in a link", async () => {
+    const on = { page_id: "page_l", title: "Library", card: "Rain" };
+    api.listPageFiles.mockResolvedValue([file("rain.wav", "/f/rain.wav", "ok", { kind: "audio", dropped: { reason: "", picked: "Storm", on } })]);
+    const onOpenCard = vi.fn();
+    const linked = vi.fn();
+    const text = "- [`/f/rain.wav`](https://example.com)";
+    render(<QueryClientProvider client={client}><PageFiles page={{ ...page, content: text }} onOpenCard={onOpenCard}>
+      <div onClick={linked}><ContentRenderer content={text} variant="detail" preserveMarkdown /></div>
+    </PageFiles></QueryClientProvider>);
+    const press = await screen.findByRole("button", { name: "See the one picked" });
+    expect(fireEvent.click(press)).toBe(false);
+    expect(onOpenCard).toHaveBeenCalledTimes(1);
+    expect(linked).not.toHaveBeenCalled();
+  });
+
   it("follows a stopped file again and asks nothing for a page without cards", async () => {
     api.listPageFiles.mockResolvedValue([file("Hall", "/f/hall.png", "stopped")]);
     const { unmount } = show(() => {});

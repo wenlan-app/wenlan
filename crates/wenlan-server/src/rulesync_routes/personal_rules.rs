@@ -8,6 +8,7 @@ pub(crate) mod library;
 mod pages;
 #[cfg(test)]
 pub(super) mod tests;
+pub(crate) mod untold;
 pub(crate) use pages::{
     merged_page_rules, page_change_ready, page_rules_merged, page_rules_unanswered, PageRule,
     PageRuleSnapshot, PageRulesState,
@@ -206,19 +207,10 @@ fn canonical_layer(layer: PersonalRuleLayer) -> Result<PersonalRuleLayer> {
         }
         PersonalRuleLayer::Tool { tool } => tool,
     };
-    let key = wenlan_types::personal_rules::tool_name_key(&tool);
-    let alias = match key.as_str() {
-        "claude" => "claudecode",
-        "codex" => "codexcli",
-        "gemini" => "geminicli",
-        other => other,
-    };
+    let key = wenlan_types::personal_rules::rule_tool_key(&tool);
     let target = PERSONAL_TARGETS
         .iter()
-        .find(|target| {
-            let is = |name: &str| wenlan_types::personal_rules::tool_name_key(name) == alias;
-            is(target.id) || is(target.agent) || is(target.tool.display_name())
-        })
+        .find(|target| wenlan_types::personal_rules::tool_name_key(target.id) == key)
         .context(refusal::UNKNOWN_TOOL)?;
     Ok(PersonalRuleLayer::Tool {
         tool: target.id.to_owned(),
@@ -329,7 +321,7 @@ fn show_layer_text(
         PersonalRuleLayer::ReadWhenNeeded { name } => master
             .read_when_needed
             .get(name)
-            .context("That read-when-needed rule does not exist.")?
+            .context(refusal::NO_SUCH_RULE)?
             .document(),
     };
     let origins = origin_lines(manifest, layer, &text)?;
@@ -1508,8 +1500,10 @@ pub(super) async fn propose(
         let result = rendering_setup()
             .and_then(|setup| {
                 let edits = keep_last_line_break(&setup, canonical_edits(request.edits)?)?;
+                let other_reads = canonical_edits(request.other_reads)?;
                 let build = || {
-                    build_plan(
+                    let waiting = waiting_plan_ids(&setup)?;
+                    let plan = build_plan(
                         &setup,
                         edits.clone(),
                         request.shared_read.as_deref(),
@@ -1517,7 +1511,15 @@ pub(super) async fn propose(
                         tool.clone(),
                         None,
                         also,
-                    )
+                    )?;
+                    if newer_than_read(&plan, &other_reads) {
+                        // The same change may already wait from another chat.
+                        if !waiting.contains(&plan.id) {
+                            discard_plan(&setup, &plan.id)?;
+                        }
+                        bail!(refusal::RULE_CHANGED_SINCE_READ);
+                    }
+                    Ok(plan)
                 };
                 let mut shared = (None, None);
                 if by_ai {
@@ -2833,6 +2835,23 @@ fn onto_todays_rules(today: &str, read: &str, edits: &mut Vec<PersonalRuleEdit>)
     })
 }
 
+/// Whether the plan replaces a text that is not the one its AI tool read. One
+/// tool's own rules and a read-when-needed rule are short, so the tool is sent
+/// back to read instead of having its edit merged.
+fn newer_than_read(plan: &PersonalRulePlan, reads: &[PersonalRuleEdit]) -> bool {
+    let same = |one: &str, other: &str| {
+        one.trim_end()
+            .lines()
+            .map(str::trim_end)
+            .eq(other.trim_end().lines().map(str::trim_end))
+    };
+    plan.changes.iter().any(|change| {
+        reads
+            .iter()
+            .any(|read| read.layer == change.layer && !same(&read.text, &change.before))
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_plan_with_render(
     setup: &Setup,
@@ -3389,7 +3408,8 @@ pub(super) struct RulePlanUpdate {
 
 impl RulePlanUpdate {
     pub(super) fn commit(self, manifest: &mut Manifest) {
-        manifest.master = self.master;
+        let before = std::mem::replace(&mut manifest.master, self.master);
+        rule_line_share::forget_gone_lines(manifest, &before.shared);
         manifest.personal_rule_origins = self.origins;
         manifest.personal_rule_history = self.history;
         manifest.personal_rule_journal = None;
@@ -3830,6 +3850,7 @@ fn checkpoint_master_change_inner(
         update.commit(&mut next);
     }
     restore_rules::forget_replaced_shared(&mut next, &manifest.master);
+    rule_line_share::forget_gone_lines(&mut next, &manifest.master.shared);
     *manifest = next;
     if let Err(error) = save_rule_checkpoint(setup, manifest) {
         recover_unconfirmed_checkpoint(setup)?;

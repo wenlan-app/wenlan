@@ -409,7 +409,7 @@ pub async fn check_next(
 ///
 /// Once all of it is checked the page counts as up to date, fenced on the
 /// sources it was checked against: one that changes meanwhile keeps the page
-/// waiting. The caller holds the page (`steep::hold_for_automatic`).
+/// waiting. The caller holds the page (`steep::hold_for_check`).
 pub async fn settle_page(
     db: &MemoryDB,
     page_id: &str,
@@ -486,6 +486,7 @@ async fn settle(
     all_changes: bool,
     asked: bool,
 ) -> Result<Option<FixReport>, WenlanError> {
+    let claims = db.steep_leases().claims_at_check(page_id);
     let Some(mut fence) = db.try_get_page_fence(page_id).await? else {
         return Ok(None);
     };
@@ -595,7 +596,19 @@ async fn settle(
     // check starts another.
     let mut revision = fence.source_revision;
     let so_far = unfinished.so_far.clone();
-    let checked = check_page(db, &page, &points, so_far, model, knowledge_path).await;
+    let checked = check_page(db, &page, &points, so_far, model, knowledge_path, claims).await;
+    if db.steep_leases().claims_of(page_id) != claims {
+        // An AI tool rewrites it, or did: nothing here says how the page is
+        // now. It is checked against the points in a while, as if for the
+        // first time: nothing failed.
+        let again = Unfinished {
+            revision,
+            points: ids,
+            ..Unfinished::default()
+        };
+        try_again(db, page_id, again).await?;
+        return Ok(Some(checked.unwrap_or_default()));
+    }
     let report = match checked {
         Ok(mut report) => {
             report.left += known;
@@ -1458,7 +1471,7 @@ pub async fn settle_next_replaced_page(
         if !only_replaced(db, &page).await? {
             continue;
         }
-        let Some(_hold) = crate::steep::hold_for_automatic(db, &page.id) else {
+        let Some(_hold) = crate::steep::hold_for_check(db, &page.id) else {
             continue;
         };
         if let Some(report) =
@@ -1485,7 +1498,7 @@ pub async fn settle_next_unfinished_page(
     let waiting = unfinished_pages(db).await?;
     let all = all_unfinished(db).await?;
     for id in &waiting {
-        let Some(_hold) = crate::steep::hold_for_automatic(db, id) else {
+        let Some(_hold) = crate::steep::hold_for_check(db, id) else {
             continue;
         };
         match Box::pin(settle_page(db, id, &[], model, knowledge_path)).await? {
@@ -1724,7 +1737,7 @@ async fn fix_closest_pages(
     let pages = closest_pages(db, &space_facts().await?, &memory).await?;
     let points = [point(db, memory).await?];
     for page in pages {
-        let Some(_hold) = crate::steep::hold_for_automatic(db, &page.id) else {
+        let Some(_hold) = crate::steep::hold_for_check(db, &page.id) else {
             // Someone is writing it just now.
             wait_for(db, &page.id, decision, false).await?;
             continue;
@@ -1803,7 +1816,7 @@ pub async fn settle_first_page(
     if !model.corrects_sentences() || !waits(&all_unfinished(db).await?) {
         return Ok(None);
     }
-    let Some(_hold) = crate::steep::hold_for_automatic(db, page_id) else {
+    let Some(_hold) = crate::steep::hold_for_check(db, page_id) else {
         return Ok(None);
     };
     begin(db, page_id).await?;
@@ -1983,10 +1996,12 @@ pub async fn fix_page(
     if !model.corrects_sentences() {
         return Ok(FixReport::default());
     }
-    check_page(db, page, points, None, model, knowledge_path).await
+    let claims = db.steep_leases().claims_of(&page.id);
+    check_page(db, page, points, None, model, knowledge_path, claims).await
 }
 
-/// [`fix_page`], going on from where an earlier check of this page stopped.
+/// [`fix_page`], going on from where an earlier check of this page stopped. It
+/// writes nothing once an AI tool claimed the page more than `claims` times.
 async fn check_page(
     db: &MemoryDB,
     page: &Page,
@@ -1994,7 +2009,9 @@ async fn check_page(
     so_far: Option<SoFar>,
     model: &dyn LlmProvider,
     knowledge_path: Option<&std::path::Path>,
+    claims: u64,
 ) -> Result<FixReport, WenlanError> {
+    let taken = || db.steep_leases().claims_of(&page.id) != claims;
     let sentences = crate::sentences::page_sentences(db, &page.id).await?;
     // Every line, headings too: what is left out may still say the old thing,
     // and the page would count as up to date.
@@ -2095,6 +2112,9 @@ async fn check_page(
                     break 'points;
                 }
             };
+            if taken() {
+                return Ok(FixReport::default());
+            }
             asked = true;
             held.extend(answer.held);
             so_far.silent.extend(answer.silent);
@@ -2300,6 +2320,9 @@ async fn check_page(
     let mut own = Vec::new();
     let mut failed = None;
     'writes: for (group, said) in in_place {
+        if taken() {
+            break;
+        }
         // Shared while the model answered: it waits, and is a suggestion then.
         if said.is_some() && !only_theirs(page).await.unwrap_or(false) {
             continue;
@@ -2354,7 +2377,10 @@ async fn check_page(
                     }
                     let hash = units
                         .iter()
-                        .find(|unit| crate::steep::drop_markers(&unit.text).trim() == text)
+                        .find(|unit| {
+                            let code = fixed.code.contains(&sentence.idx);
+                            without_marks(&unit.text, code).trim() == text
+                        })
                         .map_or(hash, |unit| unit.hash.clone());
                     reads.insert(sentence.idx, (hash, text));
                     // The count from the end no longer holds.
@@ -2463,7 +2489,7 @@ async fn check_page(
     if let Some(error) = failed {
         return Err(error);
     }
-    if report.changed > 0 {
+    if report.changed > 0 && !taken() {
         // A sentence changed is not the page brought up to date: one that
         // waited for a source, or waits now, still does.
         let now = db
@@ -2624,7 +2650,7 @@ struct Again {
     what: String,
 }
 
-impl Answer<'_> {
+impl<'a> Answer<'a> {
     /// Without an answer to what was asked again, nothing of it is used.
     fn unanswered(mut self) -> Self {
         self.held
@@ -2632,14 +2658,21 @@ impl Answer<'_> {
         self
     }
 
-    /// The answer to `asked`. What it raises for the first time holds its
-    /// point: nobody is asked a third time.
-    fn after(mut self, asked: &[Again]) -> Self {
+    /// The answer to what `first` left to ask. What it raises for the first
+    /// time holds its point: nobody is asked a third time. What `first` found
+    /// and this one says nothing about still counts. Where it leaves out or
+    /// words differently a change of a sentence it was not asked about, nobody knows which of the two is right:
+    /// the point stays open.
+    fn after(mut self, first: Answer<'a>) -> Self {
+        let asked = &first.again;
         let known = |now: &Again| {
             now.sentences.iter().all(|idx| {
-                asked
-                    .iter()
-                    .any(|then| then.point == now.point && then.sentences.contains(idx))
+                let left_out =
+                    !now.called_wrong && first.named.contains(&(*idx, now.point.clone()));
+                left_out
+                    || asked
+                        .iter()
+                        .any(|then| then.point == now.point && then.sentences.contains(idx))
             })
         };
         let new = self.again.drain(..).filter(|now| !known(now));
@@ -2651,6 +2684,25 @@ impl Answer<'_> {
                 self.held.insert(then.point.clone());
             } else if open > 0 {
                 self.silent.insert(then.point.clone());
+            }
+        }
+        for item in first.found {
+            let point = point_key(item.point);
+            let idx = item.sentence.idx;
+            if !self.named.contains(&(idx, point.clone())) {
+                self.found.push(item);
+                continue;
+            }
+            let then = |again: &Again| again.point == point && again.sentences.contains(&idx);
+            let now = self.found.iter().find(|now| now.same_as(&item));
+            let differs = now.is_some_and(|now| {
+                item.changes.iter().any(|then| {
+                    let same = |now: &Change| now.was == then.was && now.becomes == then.becomes;
+                    !now.changes.iter().any(same)
+                })
+            });
+            if differs && !asked.iter().any(then) {
+                self.held.insert(point);
             }
         }
         self
@@ -2697,8 +2749,8 @@ async fn ask<'a>(
         let Some(read) = parse(&answer, shown, points, typed, fixed) else {
             continue;
         };
-        if let Some(first) = &first {
-            return Ok(read.after(&first.again));
+        if let Some(first) = first.take() {
+            return Ok(read.after(first));
         }
         if read.again.is_empty() {
             return Ok(read);
@@ -2825,16 +2877,10 @@ async fn change_in_place(
     }
     .map_err(|e| e.to_string())?;
     if result.wrote {
-        let now = db
-            .get_page(page_id)
-            .await
-            .map_err(|e| e.to_string())?
-            .map_or(expected_version + 1, |page| page.version);
+        // Its own version, not one somebody wrote right after it.
+        let now = expected_version + 1;
         // The change stands either way; only its history says less.
-        if let Err(error) = db
-            .note_page_decision(page_id, expected_version + 1, memory_id)
-            .await
-        {
+        if let Err(error) = db.note_page_decision(page_id, now, memory_id).await {
             log::warn!("[contradiction-fix] page {page_id}: {error}");
         }
         return Ok(InPlace::Wrote(now));
@@ -2918,7 +2964,8 @@ fn prompt(
             "Under some points stands the line the user typed. Where that line itself decides \
              what the sentence should now say, add `typed`: the words of the line that do, \
              copied exactly. Leave `typed` out when the line only asks, considers or passes on \
-             what someone else said, or is about something else.\n\n",
+             what someone else said, or is about something else. Say nothing in `becomes` \
+             the line does not: a sentence of theirs takes only words they typed.\n\n",
         );
     }
     out.push_str("New points:\n");
@@ -3096,7 +3143,17 @@ fn values_changed(change: &Change) -> Vec<&str> {
     out
 }
 
-/// `sentence` with each `was` put right, and without citation marks. `None`
+/// `text` without citation marks. In code `[80]` and `[80, 443]` are numbers.
+fn without_marks(text: &str, code: bool) -> String {
+    if code {
+        text.to_string()
+    } else {
+        crate::steep::drop_markers(text)
+    }
+}
+
+/// `sentence` with each `was` put right, and without citation marks, unless it is
+/// a line of `code`. `None`
 /// when one of them does not stand there as words of its own exactly once, so
 /// that nothing shows which place is meant, stands in a link, has nothing to
 /// put in its place, or when two overlap, or when a heading would be none or
@@ -3106,14 +3163,19 @@ fn with_changes(sentence: &str, changes: &[Change], code: bool) -> Option<String
         regex::Regex::new(r"\]\([^)]*\)|\[\[[^\]]*\]\]|https?://\S+").unwrap()
     });
     let joins = |c: char| c.is_alphanumeric() && u32::from(c) < 0x2E80;
-    let sentence = crate::steep::drop_markers(sentence);
+    let whole = without_marks(sentence, code);
+    // Cut inside a stretch of code: no telling a citation from its numbers.
+    if whole != sentence && sentence.matches('`').count() % 2 == 1 {
+        return None;
+    }
+    let sentence = whole;
     // An address in code is code, and its version changes like any.
     let links = LINK.find_iter(&sentence);
     let links = links.filter(|link| !code || !link.as_str().starts_with("http"));
     let links: Vec<_> = links.map(|link| link.range()).collect();
     let mut spans: Vec<(usize, usize, &str)> = Vec::new();
     for change in changes {
-        let was = crate::steep::drop_markers(&change.was);
+        let was = without_marks(&change.was, code);
         let mut places = sentence.match_indices(was.as_str()).filter(|(at, _)| {
             let end = at + was.len();
             let cut_left = was.starts_with(joins) && sentence[..*at].ends_with(joins);
@@ -3198,17 +3260,17 @@ fn parse<'a>(
             out.named.insert((sentence.idx, point_key(point)));
             continue;
         }
+        let code = fixed.code.contains(&sentence.idx);
         let mut changes = item.changes;
         for change in &mut changes {
             // An empty place is no answer: a sentence loses nothing here.
             change.becomes = change
                 .becomes
                 .take()
-                .map(|text| crate::steep::drop_markers(&text))
+                .map(|text| without_marks(&text, code))
                 .filter(|text| text.contains(char::is_alphanumeric) && !text.contains('\n'))
                 .filter(|_| !fixed.quoted.contains(&sentence.idx));
         }
-        let code = fixed.code.contains(&sentence.idx);
         // Whether each `was` stands there, whatever is to take its place.
         let there: Vec<Change> = changes
             .iter()
@@ -3245,10 +3307,10 @@ fn parse<'a>(
         }
         let after = with_changes(&sentence.text, &changes, code);
         if after.as_deref().is_some_and(|after| {
-            crate::authorship::normalize_sentence(after)
-                == crate::authorship::normalize_sentence(&crate::steep::drop_markers(
-                    &sentence.text,
-                ))
+            let before = without_marks(&sentence.text, code);
+            let same = |text| crate::authorship::normalize_sentence(text);
+            // That leaves numbers in brackets out, and in code they count.
+            after == before || (!code && same(after) == same(&before))
         }) {
             continue;
         }
@@ -3271,7 +3333,8 @@ fn parse<'a>(
             .zip(typed.lines.get(&point.memory_id))
             .zip(after.as_deref())
             .is_some_and(|((words, line), after)| {
-                crate::typed_line::decides(&line.text, &words, &sentence.text, after)
+                let before = without_marks(&sentence.text, code);
+                crate::typed_line::decides(&line.text, &words, &before, after)
             });
         let item = Contradiction {
             sentence,

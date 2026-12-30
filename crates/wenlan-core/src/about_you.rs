@@ -34,6 +34,12 @@ const KEPT_STEPS: usize = 50;
 const KEPT_SAVES: usize = 8;
 /// The person's saves while they type are one change.
 const TYPING_SECS: i64 = 600;
+/// An AI tool can leave a change unsaid, or say it and not report that, so
+/// this many chats are asked to pass it on.
+const TELLING_CHATS: u8 = 3;
+/// A chat can read the page more than once as it starts, so reads this close
+/// together count as one chat.
+const ONE_START_SECS: i64 = 600;
 
 /// One writer at a time in the daemon, which owns the file.
 static WRITER: Mutex<()> = Mutex::new(());
@@ -48,6 +54,9 @@ struct Record {
     /// Changes made in the night that no AI tool has passed on yet.
     #[serde(default)]
     untold: BTreeSet<String>,
+    /// How many chats were asked to pass each of `untold` on, and when last.
+    #[serde(default)]
+    asked: BTreeMap<String, (u8, i64)>,
     /// Lines taken off by changes no longer in `history`, by [`key`].
     #[serde(default)]
     off: BTreeMap<String, String>,
@@ -70,12 +79,23 @@ struct Step {
     /// Lines a newer fact took the place of, by [`key`].
     #[serde(default)]
     replaced: Vec<String>,
+    /// The last day of each plan this took off the page, by [`key`], for Undo.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    until: BTreeMap<String, NaiveDate>,
     /// Undo took it back, or it is itself an Undo.
     #[serde(default)]
     settled: bool,
 }
 
 impl Step {
+    /// Keep the last day of each plan that is on the page now, by `live`, and
+    /// not after this.
+    fn keep_last_days(&mut self, live: &BTreeMap<String, NaiveDate>) {
+        let on: BTreeSet<String> = facts(&self.after).iter().map(|line| key(line)).collect();
+        self.until.extend(live.clone());
+        self.until.retain(|line, _| !on.contains(line));
+    }
+
     fn change(&self) -> AboutYouChange {
         let (before, after) = (facts(&self.before), facts(&self.after));
         AboutYouChange {
@@ -192,8 +212,29 @@ impl Store {
     }
 
     pub fn page(&self) -> AboutYou {
+        let lines = facts(&self.text);
+        // Only what is still true of the page, in the words it has now: the
+        // person may have changed or taken off one of a change's lines since.
+        // What a line now gone replaced is not known, so the replaced lines
+        // are then left out too.
+        let still_true = |step: &Step| {
+            let mut change = step.change();
+            let now = |line: &String| {
+                let same = lines.iter().find(|now| *now == line);
+                same.or_else(|| lines.iter().find(|now| key(now) == key(line)))
+                    .cloned()
+            };
+            let added: Vec<String> = change.added.iter().filter_map(now).collect();
+            if added.len() == change.added.len() {
+                change.removed.retain(|line| now(line).is_none());
+            } else {
+                change.removed.clear();
+            }
+            change.added = added;
+            change
+        };
         AboutYou {
-            lines: facts(&self.text),
+            lines: lines.clone(),
             version: version(&self.text),
             last_change: self
                 .record
@@ -201,15 +242,16 @@ impl Store {
                 .iter()
                 .rev()
                 .find(|step| step.by.is_some() && self.stands(step))
-                .map(Step::change),
+                .map(still_true),
             untold: self
                 .record
                 .history
                 .iter()
                 .filter(|step| self.record.untold.contains(&step.id) && self.stands(step))
-                .map(Step::change)
+                .map(still_true)
                 .collect(),
             text: self.text.clone(),
+            start_text: String::new(),
         }
     }
 
@@ -313,6 +355,7 @@ impl Store {
             step.after = text.clone();
             step.at = self.now;
             if step.after != step.before {
+                step.keep_last_days(&self.record.until);
                 self.record.history.push(step);
             }
             self.write(text)?;
@@ -353,7 +396,9 @@ impl Store {
             .filter(|fact| !no_words(fact))
             .map(|fact| fact.said.trim().to_owned())
             .collect();
-        for (line, day) in until {
+        // Only for lines that stay: one this takes off keeps the day it had.
+        let on: BTreeSet<String> = facts(&text).iter().map(|line| key(line)).collect();
+        for (line, day) in until.into_iter().filter(|(line, _)| on.contains(line)) {
             match day {
                 Some(day) => self.record.until.insert(line, day),
                 None => self.record.until.remove(&line),
@@ -447,19 +492,54 @@ impl Store {
         }
         self.record.history[at].settled = true;
         self.record.untold.remove(&step.id);
+        for line in not_in(&facts(&text), &facts(&self.text)) {
+            if let Some(day) = step.until.get(&key(&line)) {
+                self.record.until.insert(key(&line), *day);
+            }
+        }
         let change = self.step(tidy(&text), by.map(str::to_owned), Vec::new(), true)?;
         self.write_record()?;
         Ok(self.changed(change))
     }
 
-    /// The person has been told of these.
-    pub fn mark_told(&mut self, ids: &[String]) -> Result<(), WenlanError> {
-        let before = self.record.untold.len();
-        self.record.untold.retain(|id| !ids.contains(id));
-        if self.record.untold.len() != before {
-            self.write_record()?;
+    /// A chat starts and is asked to pass on the oldest change in `untold`:
+    /// one a chat, so "forget that" is always about one.
+    pub fn ask_to_tell(&mut self) -> Result<AboutYou, WenlanError> {
+        let now = self.now;
+        let same_start = |at: i64| now - at < ONE_START_SECS;
+        let asked = &self.record.asked;
+        self.record.untold.retain(|id| {
+            asked
+                .get(id)
+                .is_none_or(|(chats, at)| *chats < TELLING_CHATS || same_start(*at))
+        });
+        let mut page = self.page();
+        page.untold.truncate(1);
+        if let Some(change) = page.untold.first() {
+            let (chats, at) = self.record.asked.entry(change.id.clone()).or_default();
+            if *chats == 0 || !same_start(*at) {
+                *chats += 1;
+                *at = now;
+            }
         }
-        Ok(())
+        if !self.record.asked.is_empty() {
+            self.drop_told()?;
+        }
+        page.start_text = wenlan_types::about_you::start_text(&page);
+        Ok(page)
+    }
+
+    /// The person has been told of these. Any other still waits.
+    pub fn mark_told(&mut self, ids: &[&str]) -> Result<AboutYou, WenlanError> {
+        self.record.untold.retain(|id| !ids.contains(&id.as_str()));
+        self.drop_told()?;
+        Ok(self.page())
+    }
+
+    fn drop_told(&mut self) -> Result<(), WenlanError> {
+        let untold = &self.record.untold;
+        self.record.asked.retain(|id, _| untold.contains(id));
+        self.write_record()
     }
 
     fn changed(&self, change: Option<AboutYouChange>) -> AboutYouChanged {
@@ -484,7 +564,7 @@ impl Store {
             return Ok(None);
         }
         fits(&after)?;
-        let step = Step {
+        let mut step = Step {
             id: uuid::Uuid::new_v4().simple().to_string()[..12].to_owned(),
             at: self.now,
             by,
@@ -492,8 +572,10 @@ impl Store {
             after: after.clone(),
             said,
             replaced: Vec::new(),
+            until: BTreeMap::new(),
             settled,
         };
+        step.keep_last_days(&self.record.until);
         let change = step.change();
         self.record.history.push(step);
         while self.record.history.len() > KEPT_STEPS {
