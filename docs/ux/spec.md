@@ -2367,6 +2367,17 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `ux_find_11_a_merge_of_two_open_questions_stays_open`,
   `ux_find_11_open_points_from_older_versions_are_marked_once` and
   `ux_find_11_a_title_says_it_is_only_a_question`.
+- **UX-FIND-12** `shipped` While the search model is missing (its first
+  download is still running, or the network blocks it), Wenlan searches by
+  words and says so, for your own library, in your AI tools, `wenlan recall`, `wenlan status` and
+  `wenlan doctor`, so nobody takes "nothing found" for "never saved". A page
+  that has some of the words still comes back, the best match first. A word in
+  a script written without spaces (公寓) is found inside a sentence, with the
+  model and without it. Proposed by the agents, not yet confirmed by Qi-Xuan. Tests
+  `ux_find_12_without_the_model_a_page_with_some_of_the_words_is_found`,
+  `ux_find_12_a_chinese_word_inside_a_sentence_is_found`,
+  `ux_find_12_a_search_by_words_only_says_so` and
+  `ux_find_12_status_says_the_search_model_is_missing`.
 
 ## Activity
 

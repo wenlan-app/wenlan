@@ -351,3 +351,157 @@ async fn a_library_with_an_entity_saved_without_the_model_opens_again() {
     assert_eq!(db.backfill_page_embeddings().await.unwrap(), 1);
     assert_eq!(without_vector(&db).await, 0);
 }
+
+/// Without the model, words are all search has: a page with some of them is
+/// kept, best match first, instead of being dropped as too weak a hit.
+#[tokio::test]
+async fn ux_find_12_without_the_model_a_page_with_some_of_the_words_is_found() {
+    use crate::read_scope::ReadScope;
+    let dir = tempfile::tempdir().unwrap();
+    let db = MemoryDB::new_with_embedding_recovery(
+        dir.path(),
+        std::sync::Arc::new(crate::events::NoopEmitter),
+        super::MemoryEmbeddingRecovery::Deferred,
+    )
+    .await
+    .unwrap();
+    assert!(!db.embedder_ready());
+    // The better match has the later id, so an order by id would show.
+    for (id, content) in [
+        ("page_a", "Parking rules for visitors at the front gate."),
+        (
+            "page_b",
+            "Wind limit rules: children stay ashore from force 3.",
+        ),
+    ] {
+        db.insert_page(
+            id,
+            id,
+            None,
+            content,
+            None,
+            None,
+            &[],
+            "2026-12-28T00:00:00Z",
+        )
+        .await
+        .unwrap();
+    }
+    let none = std::collections::HashSet::new();
+    // Every Space at once and one Space search along different paths.
+    for scope in [ReadScope::Global, ReadScope::Uncategorized] {
+        let found = db
+            .search_pages_scoped("wind limit rules for toddlers", 10, None, &scope)
+            .await
+            .unwrap();
+        let shown = db
+            .select_visible_pages_scoped(found, &scope, &none, "full", 3)
+            .await;
+        let ids: Vec<&str> = shown.iter().map(|page| page.id.as_str()).collect();
+        assert_eq!(ids, ["page_b", "page_a"], "{scope:?}");
+    }
+}
+
+/// Chinese puts no space between words, and the index takes a whole run as one
+/// word: a search for 公寓 found no memory and no page that says 找新公寓.
+#[tokio::test]
+async fn ux_find_12_a_chinese_word_inside_a_sentence_is_found() {
+    use crate::read_scope::ReadScope;
+    let dir = tempfile::tempdir().unwrap();
+    let db = MemoryDB::new_with_embedding_recovery(
+        dir.path(),
+        std::sync::Arc::new(crate::events::NoopEmitter),
+        super::MemoryEmbeddingRecovery::Deferred,
+    )
+    .await
+    .unwrap();
+    let memory = |id: &str, content: &str| crate::sources::RawDocument {
+        source: "memory".into(),
+        source_id: id.into(),
+        title: id.into(),
+        content: content.into(),
+        last_modified: 1_798_450_000,
+        memory_type: Some("fact".into()),
+        ..Default::default()
+    };
+    db.upsert_documents(vec![
+        memory("mem_flat", "幫媽媽找新公寓，要有電梯，離醫院近。"),
+        memory("mem_choir", "合唱團星期二晚上在社區中心練習。"),
+        memory("mem_lift", "The lift in Oostplein is broken."),
+    ])
+    .await
+    .unwrap();
+    for (id, content) in [
+        ("page_choir", "合唱團星期二晚上練習。"),
+        ("page_flat", "媽媽正在找新公寓，要有電梯。"),
+    ] {
+        db.insert_page(
+            id,
+            id,
+            None,
+            content,
+            None,
+            None,
+            &[],
+            "2026-12-28T00:00:00Z",
+        )
+        .await
+        .unwrap();
+    }
+    for (query, wanted) in [
+        ("公寓", "flat"),
+        ("公寓 電梯 一樓", "flat"),
+        ("媽媽的公寓在哪裡？", "flat"),
+        ("星期二練習", "choir"),
+        ("what is 公寓", "flat"),
+    ] {
+        let found = db
+            .search_memory(query, 5, None, &ReadScope::Global, None, None, None, None)
+            .await
+            .unwrap();
+        let ids: Vec<&str> = found.iter().map(|hit| hit.source_id.as_str()).collect();
+        assert_eq!(ids, [format!("mem_{wanted}")], "{query}");
+        for scope in [ReadScope::Global, ReadScope::Uncategorized] {
+            let pages = db
+                .search_pages_scoped(query, 5, None, &scope)
+                .await
+                .unwrap();
+            let ids: Vec<&str> = pages.iter().map(|page| page.id.as_str()).collect();
+            assert_eq!(ids, [format!("page_{wanted}")], "{query} {scope:?}");
+        }
+    }
+    // Only a page with every word may pass for a good match by words alone.
+    let conn = db.conn.lock().await;
+    for (query, every) in [("公寓 電梯", true), ("公寓 飛機", false)] {
+        let rows = crate::retrieval::ranking::unspaced_page_rows(&conn, query)
+            .await
+            .unwrap();
+        assert_eq!((rows[0] != "[]", rows[1] != "[]"), (every, true), "{query}");
+    }
+    // A word nobody saved weakens the match, inside a question too.
+    let share = |query: &'static str| {
+        let conn = &conn;
+        async move {
+            let hits = crate::retrieval::ranking::rows_by_word_rarity(conn, query).await;
+            hits.unwrap()[0].share
+        }
+    };
+    assert!(share("公寓 電梯").await > 0.99);
+    assert!(share("公寓 飛機").await < 0.7);
+    assert!(share("公寓飛機晚點").await < 0.7);
+    drop(conn);
+    let nothing = db
+        .search_memory(
+            "飛機票",
+            5,
+            None,
+            &ReadScope::Global,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(nothing.is_empty(), "{nothing:?}");
+}
