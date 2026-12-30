@@ -44,20 +44,24 @@ async fn save(db: &MemoryDB, told: &Told) -> Result<(), ServerError> {
     Ok(db.set_app_metadata(TOLD_KEY, &told).await?)
 }
 
-/// `None` when Wenlan could not read them, so nothing counts as told.
-async fn skills_and_rules(told: Told) -> Option<(Vec<UntoldSkill>, Vec<UntoldRule>)> {
+/// Skills, rules, and whether both could be read: if not, nothing counts as told.
+async fn skills_and_rules(told: Told) -> (Vec<UntoldSkill>, Vec<UntoldRule>, bool) {
     let data = wenlan_core::config::data_root().join("rulesync");
     let read = move || {
-        let skills = crate::rulesync_registry::untold_skills(&data, &told)?;
-        let rules = crate::rulesync_routes::personal_rules::untold::untold_rules(&told)?;
-        anyhow::Ok((skills, rules))
+        let skills = crate::rulesync_registry::untold_skills(&data, &told);
+        let rules = crate::rulesync_routes::personal_rules::untold::untold_rules(&told);
+        if let Err(error) = skills.as_ref().map(|_| ()).and(rules.as_ref().map(|_| ())) {
+            tracing::warn!(?error, "Could not read which skills or rules changed");
+        }
+        let read = skills.is_ok() && rules.is_ok();
+        (skills.unwrap_or_default(), rules.unwrap_or_default(), read)
     };
     let read = tokio::time::timeout(READ_FOR, tokio::task::spawn_blocking(read)).await;
     match read {
-        Ok(Ok(Ok(changed))) => Some(changed),
+        Ok(Ok(changed)) => changed,
         other => {
             tracing::warn!(?other, "Could not read which skills and rules changed");
-            None
+            Default::default()
         }
     }
 }
@@ -149,12 +153,11 @@ pub async fn handle_untold(
     }
     pages.sort_by_key(|page| std::cmp::Reverse(page.at));
     // Nothing is told by a card with no line on it.
-    let changed_files = changed_files.await.ok().flatten();
-    let until = (changed_files.is_some()
+    let (skills, rules, read) = changed_files.await.unwrap_or_default();
+    let until = (read
         && matches!(scope, wenlan_core::read_scope::ReadScope::Global)
         && !(pages.is_empty() && more))
         .then_some(now - SETTLE_SECS);
-    let (skills, rules) = changed_files.unwrap_or_default();
     Ok(Json(UntoldChanges {
         pages,
         skills,

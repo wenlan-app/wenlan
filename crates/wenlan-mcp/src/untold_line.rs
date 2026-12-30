@@ -73,26 +73,22 @@ fn rule_note(rule: &UntoldRule) -> Option<String> {
             from => format!("{}.", from.weekly_line()?),
         }),
         UntoldRuleKind::TakenOut => {
-            Some("Not your own words, so Wenlan stopped sending it to your tools.".into())
+            Some("Not your own words, so it does not go to your tools.".into())
         }
         UntoldRuleKind::Changed => rule.by.as_ref().map(|by| format!("Changed by {by}.")),
         UntoldRuleKind::Shared => {
+            // Said as it was then: the tools' files are not read again here.
             let mut said = Vec::new();
             if let Some(tool) = &rule.by {
                 said.push(format!("Added in {tool}."));
             }
             if !rule.tools.is_empty() {
-                said.push(format!("Now also in {}.", names(&rule.tools)));
+                said.push(format!("Wenlan shared it with {}.", names(&rule.tools)));
             }
             if !rule.waiting.is_empty() {
-                let need = if rule.waiting.len() == 1 {
-                    "needs"
-                } else {
-                    "need"
-                };
+                let whose = names(&rule.waiting);
                 said.push(format!(
-                    "{} {need} your review first.",
-                    names(&rule.waiting)
+                    "Not with {whose}: an edit there waited for your review."
                 ));
             }
             Some(said.join(" ")).filter(|said| !said.is_empty())

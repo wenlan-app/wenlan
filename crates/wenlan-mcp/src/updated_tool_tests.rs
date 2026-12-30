@@ -2064,7 +2064,7 @@ async fn ux_ask_5_a_rule_changed_elsewhere_stands_on_the_card_with_its_own_undo(
     );
     assert_eq!(
         card.apart[0].note.as_deref(),
-        Some("Added in Codex. Now also in Claude Code and Cursor.")
+        Some("Added in Codex. Wenlan shared it with Claude Code and Cursor.")
     );
     assert_eq!(card.apart[1].note.as_deref(), Some("Changed by cursor."));
     assert_eq!(card.earlier.unwrap().line, "Meanwhile: 1 rule removed");

@@ -273,7 +273,9 @@ impl WenlanMcpServer {
         attach_card(result, &card)?;
         self.offer_undo(result, CARD_UNDO_KEY_META_KEY, &card.items);
         if let Some(earlier) = &card.earlier {
-            self.offer_undo(result, EARLIER_UNDO_KEY_META_KEY, &earlier.items);
+            // The last one is undone first, and this list starts with the newest.
+            let items: Vec<_> = earlier.items.iter().rev().cloned().collect();
+            self.offer_undo(result, EARLIER_UNDO_KEY_META_KEY, &items);
         }
         for (place, item) in card.apart.iter().enumerate() {
             let key = format!("{APART_UNDO_KEY_META_KEY}{place}");

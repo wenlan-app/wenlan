@@ -2,7 +2,7 @@
 //! Rule changes nobody asked the person about and no card showed yet, for the
 //! one card of a chat (UX-ASK-5, UX-ASK-9).
 
-use wenlan_core::rule_auto::{AutoChange, AutoOp, AutoTarget};
+use wenlan_core::rule_auto::{AutoChange, AutoOp, AutoState, AutoTarget};
 use wenlan_core::skill_registry::printable;
 use wenlan_types::personal_rules::line_diff;
 use wenlan_types::rulesync::RuleLinesSharedLine;
@@ -10,7 +10,7 @@ use wenlan_types::text_change::{signed_line_changes, TextChanges};
 use wenlan_types::undo::undo_code;
 use wenlan_types::untold::{Told, UntoldRule, UntoldRuleKind};
 
-use super::applied::{from_of, layer_text};
+use super::applied::{from_of, layer_text, NEW_ORDER};
 use super::pages::data_only_setup;
 use super::*;
 
@@ -29,7 +29,7 @@ pub(in crate::rulesync_routes) fn untold_in(manifest: &Manifest, told: &Told) ->
     let made = manifest
         .auto_changes
         .iter()
-        .filter(|change| change.shown(now))
+        .filter(|change| change.shown(now) && !told.covers(change.at, &code_of(&change.id)))
         .filter_map(|change| made_by_itself(manifest, change));
     let shared = super::super::rule_line_share::shared_lines_waiting(manifest, None);
     let mut rules: Vec<_> = made
@@ -88,14 +88,30 @@ fn made_by_itself(manifest: &Manifest, change: &AutoChange) -> Option<UntoldRule
     }
     lines.append(&mut added);
     lines.append(&mut removed);
-    rule.text = signed_line_changes(&lines)?;
+    rule.text = signed_line_changes(&lines).unwrap_or_else(|| TextChanges {
+        count: 1,
+        counts: Some(NEW_ORDER.into()),
+        ..TextChanges::default()
+    });
     rule.layers = layers.iter().map(|layer| layer.layer.clone()).collect();
-    rule.moved_on = layers
-        .iter()
-        // A tool's own lines can also stand in its file only.
-        .filter(|layer| !matches!(layer.layer, PersonalRuleLayer::Tool { .. }))
-        .any(|layer| layer_text(&manifest.master, &layer.layer) != layer.after);
+    rule.moved_on = layers.iter().any(|layer| match layer.layer {
+        // A tool's own lines can also stand in its file only, so only a later
+        // change on record tells.
+        PersonalRuleLayer::Tool { .. } => changed_after(manifest, change, &layer.layer),
+        _ => layer_text(&manifest.master, &layer.layer) != layer.after,
+    });
     Some(rule)
+}
+
+fn changed_after(manifest: &Manifest, change: &AutoChange, layer: &PersonalRuleLayer) -> bool {
+    let made = manifest.auto_changes.iter();
+    made.skip_while(|other| other.id != change.id)
+        .skip(1)
+        .filter(|other| other.state == AutoState::Applied)
+        .any(|other| {
+            matches!(&other.target, AutoTarget::AiRules { layers, .. }
+                if layers.iter().any(|changed| changed.layer == *layer))
+        })
 }
 
 fn shared_by_itself(line: RuleLinesSharedLine) -> Option<UntoldRule> {

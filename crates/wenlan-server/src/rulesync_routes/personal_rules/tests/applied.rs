@@ -1890,6 +1890,52 @@ fn ux_ask_5_a_rule_changed_elsewhere_is_told_until_a_card_showed_it() {
     assert_eq!(untold(&Told::default()), []);
 }
 
+/// Lines kept off the tools join one record, so a line that joins after a
+/// card showed the record is told with it again.
+#[test]
+fn ux_ask_9_a_line_that_joins_a_told_change_is_told() {
+    use super::super::untold::untold_in;
+    use wenlan_types::untold::{Told, ToldRequest, UntoldRuleKind};
+    let f = page_rules_moved_fixture();
+    let hold = |text: &str| {
+        let line = auto_line(&page_rule(text, "reading", 2), &Evidence::default());
+        assert!(f.setup.hold_back_blocking(vec![line]).unwrap());
+    };
+    hold("Read widely.");
+    let untold = |told: &Told| untold_in(&manifest(&f), told);
+    let first = untold(&Told::default());
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].kind, UntoldRuleKind::TakenOut);
+    let mut told = Told::default();
+    let shown = ToldRequest {
+        until: None,
+        codes: vec![first[0].code.clone()],
+    };
+    // A card showed it a second before the next line joined.
+    told.tell(shown.clone(), first[0].at - 1);
+    hold("Take notes.");
+    let found = untold(&told);
+    assert_eq!((found.len(), found[0].text.count), (1, 2));
+    told.tell(shown, found[0].at);
+    assert_eq!(untold(&told), []);
+}
+
+/// Rules only put in another order are told as that.
+#[test]
+fn ux_ask_5_a_new_order_of_the_rules_is_told() {
+    let f = adopted_fixture();
+    ai_apply(&f, &ai_edit(&f, format!("{}First.\nSecond.\n", shared(&f))));
+    let turned = shared(&f).replace("First.\nSecond.\n", "Second.\nFirst.\n");
+    ai_apply(&f, &ai_edit(&f, turned));
+    let found = super::super::untold::untold_in(&manifest(&f), &Default::default());
+    let orders = found.iter().filter_map(|rule| rule.text.counts.as_deref());
+    assert_eq!(
+        orders.collect::<Vec<_>>(),
+        ["Your rules were put in a new order."],
+        "{found:?}"
+    );
+}
+
 /// UX-CHAT-19: a line with a tab in it, or a very long one, that an AI tool
 /// adds never leaves saved rules Wenlan can't read again.
 #[test]

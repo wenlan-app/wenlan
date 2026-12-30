@@ -511,7 +511,7 @@ says otherwise, build to these.
   how often it changed before. After Undo it names the tool that keeps its own edit.
   An answer the person gave on a skill's question is not told. A rule stands there the same way:
   one an AI tool changed ("Changed by Codex."), one added in a tool's own file that went to the
-  others ("Added in Claude Code. Now also in Codex."), one from the person's pages, and one Wenlan
+  others ("Added in Claude Code. Wenlan shared it with Codex."), one from the person's pages, and one Wenlan
   stopped sending. The two newest of rules and skills stand there, the rest are on the line. A rule
   the person said yes to is not told, and one changed again since has no Undo, as it would take the
   newer change back too. Not yet on the card: a command or a subagent changed outside the chat,

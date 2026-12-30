@@ -1239,11 +1239,13 @@ pub struct AiToolAnswerReply {
 }
 
 /// The person's press on Undo on Wenlan's card in their AI tool, for one
-/// change that chat made to their rules or skills.
+/// change to their rules or skills the card shows: that chat's own, or one made
+/// outside it that nobody asked them about.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AiToolUndoRequest {
-    /// A plain change Wenlan let through, by [`PersonalRulePlan::undo_code`].
+    /// A plain change Wenlan let through or made itself, by
+    /// [`PersonalRulePlan::undo_code`] or [`crate::untold::UntoldRule::code`].
     RuleChange { code: String },
     /// The history version a yes in the AI tool's question box made.
     RuleVersion { id: String },

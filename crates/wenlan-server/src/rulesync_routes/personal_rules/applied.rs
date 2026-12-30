@@ -1042,6 +1042,8 @@ impl AiPlanOutcome {
     }
 }
 
+pub(super) const NEW_ORDER: &str = "Your rules were put in a new order.";
+
 pub(super) fn layer_text(master: &PersonalMaster, layer: &PersonalRuleLayer) -> String {
     match layer {
         PersonalRuleLayer::Shared => master.shared.clone(),
@@ -1279,7 +1281,7 @@ fn changed_lines(plan: &PersonalRulePlan) -> Vec<String> {
         let what = if plan.lines_taken_out() > 0 {
             TOOK_OUT_ONLY
         } else {
-            "Your rules were put in a new order."
+            NEW_ORDER
         };
         put_in.push(what.into());
     }
@@ -1735,7 +1737,8 @@ pub(in crate::rulesync_routes) async fn list(
 }
 
 /// Undo is the person's alone: an AI tool cannot take back what Wenlan did
-/// for the person, nor put it back.
+/// for the person, nor put it back. Their press on the card in a chat comes
+/// through `ai_tool::undo`.
 pub(in crate::rulesync_routes) async fn undo(
     State(state): State<SharedState>,
     headers: HeaderMap,
