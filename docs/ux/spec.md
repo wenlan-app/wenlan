@@ -7399,7 +7399,11 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   with the library, and so does a change to one. A plain skill goes to the AI
   tools on the other computer by itself, listed with Undo, and one that can run
   something asks there first, the same as when an AI tool saves it
-  (UX-SKILL-50). The newest change wins, and Undo takes back one change. Two different skills that already had
+  (UX-SKILL-50). Undo takes back one change. Changes made on
+  both computers come together. Where they touch the same lines of a file, the
+  newest is used and the library keeps the other text, with the computer it
+  came from, until the person says which one stays; the AI tools get only the
+  one in use. A text the person let go does not come back. Two different skills that already had
   the same name both stay until one of them is changed, and a skill taken out on
   one computer stays on the others and comes back only when it changes there.
   原文：「Yes, but I mean, pages/skills/rules, if they sync the gdrive, how is it different than wenlan's account」（2026-12-27 16:44Z）；「We'll still need to handle the integration of accounts and metadata and logic beyond pages/memories/and all the data」（2026-12-27 16:59Z）
