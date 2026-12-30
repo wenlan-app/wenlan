@@ -80,6 +80,7 @@ import { LinkedVaultKept } from "./sources/LinkedVaultKept";
 import { folderSection, pageSection, spaceLayout, type PageSection } from "./pages/pageSections";
 import { SPACE_FOLDERS_QUERY_KEY } from "./pages/SpaceFoldersPrompt";
 import { listAllActivePages } from "./pages/listAllPages";
+import { SHELL_PAGES_QUERY_KEY } from "../../lib/pagesKeepUp";
 import { openPageMapOnVisit } from "./page/usePageInspectorSession";
 import { WikiWorkspace } from "./pages/WikiWorkspace";
 import { WIKI_DIRECTORY_ID, WikiDirectory, type WikiInventoryMode } from "./pages/WikiDirectory";
@@ -247,8 +248,6 @@ const INTRO_TABS: Partial<Record<View["kind"], IntroTab>> = {
  *  header's start: the home's tab strip begins after them, never under them,
  *  when the sidebar is narrower than they are. */
 const HEADER_TOOLS_WIDTH = 32 + 12 + 66;
-/** The list of pages the sidebar, the open tabs and the Pages row share. */
-const SHELL_PAGES_QUERY_KEY = ["pages", "inventory", "passive", "active"] as const;
 
 /** What one side of the library had open, set aside while another side shows. */
 interface ParkedSide {

@@ -253,8 +253,8 @@ The JSON lists what Wenlan holds back under `waiting` (`text`, `files`, `folder`
 Configure Wenlan's runtime mode.
 
 ```bash
-wenlan setup                  # interactive
-wenlan setup --basic          # local memory, no local model or API key needed; keeps saved ones
+wenlan setup                  # local memory, no local model or API key needed; keeps saved ones
+wenlan setup --basic          # the same
 wenlan setup --model qwen3.5-4b # download/select a local model
 wenlan setup --anthropic-api-key-env ANTHROPIC_API_KEY
 ```
@@ -1094,7 +1094,7 @@ wenlan setup [OPTIONS]
 
 Options:
 
-- `--basic`: Set up without asking for a model or API key; saved ones are kept.
+- `--basic`: The same as no option: no model or API key is asked for, saved ones are kept.
 - `--model <MODEL_ID>`: Download and select a local model, for example qwen3.5-4b.
 - `--anthropic-api-key-env <ENV_VAR>`: Read an Anthropic key from this environment variable.
 - `-y, --yes`: Skip confirmation prompts where possible.

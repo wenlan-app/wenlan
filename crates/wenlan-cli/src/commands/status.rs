@@ -33,6 +33,13 @@ pub async fn run(client: &WenlanClient, format: ResolvedFormat, quiet: bool) -> 
                 if !checked {
                     status["waiting_unknown"] = true.into();
                 }
+                if let Some(line) = client
+                    .embedding_model()
+                    .await
+                    .and_then(|m| m.missing_line())
+                {
+                    status["search_model"] = line.into();
+                }
                 print_json(&status)?
             }
             Err(err) => {
@@ -52,6 +59,13 @@ pub async fn run(client: &WenlanClient, format: ResolvedFormat, quiet: bool) -> 
             if let Err(error) = service::print_status().await {
                 super::backup::print_status_line();
                 return Err(error);
+            }
+            if let Some(line) = client
+                .embedding_model()
+                .await
+                .and_then(|m| m.missing_line())
+            {
+                println!("{line} If this goes on, `wenlan doctor` shows why.");
             }
             setup::print_steep_summary().await;
             super::ai_memory::print_status_line(client).await;

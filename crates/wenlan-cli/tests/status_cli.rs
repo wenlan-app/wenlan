@@ -59,3 +59,26 @@ fn json_status_lists_what_waits_and_says_when_it_could_not_check() {
     assert_eq!(refused["waiting"][0]["folder"], "/v");
     assert_eq!(refused["waiting_unknown"], true);
 }
+
+#[test]
+fn ux_find_12_status_says_the_search_model_is_missing() {
+    let with = |daemon: Value| {
+        status(vec![
+            ("GET /api/health", HEALTH.into()),
+            (
+                "GET /api/linked-vaults",
+                json!({"notes_added": 0, "vaults": []}).to_string(),
+            ),
+            ("GET /api/sources", "[]".into()),
+            ("GET /api/status", daemon.to_string()),
+        ])
+    };
+    let missing =
+        with(json!({"embedding_model": {"state": "unavailable", "reason": "no network"}}));
+    assert_eq!(
+        missing["search_model"],
+        "Search model: not loaded. Until then search matches words, not meaning."
+    );
+    let ready = with(json!({"embedding_model": {"state": "ready"}}));
+    assert_eq!(ready.get("search_model"), None);
+}
