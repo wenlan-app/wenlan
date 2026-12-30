@@ -167,7 +167,10 @@ fn whole_thoughts(line: &str) -> Vec<String> {
 
 /// Whether `words` stand in `line` as whole words, and one of them is new in
 /// `after` compared with `before`: a "yes" or a word both have decides nothing.
+/// Nor does a line that leaves out anything new in `after`: "in April" is not
+/// "in April in Berlin".
 pub(crate) fn decides(line: &str, words: &str, before: &str, after: &str) -> bool {
+    let all_typed = all_theirs(line, before, after);
     let (line, words) = (plain(line), plain(words));
     let whole = !words.is_empty()
         && line.match_indices(&words).any(|(at, found)| {
@@ -181,10 +184,79 @@ pub(crate) fn decides(line: &str, words: &str, before: &str, after: &str) -> boo
         });
     let (before, after) = (terms(before), terms(after));
     whole
+        && all_typed
         && terms(&words).iter().any(|word| {
             after.contains(word) && !before.contains(word) && !COMMON.contains(&word.as_str())
         })
 }
+
+/// Whether everything new in `after` stands in `line`: each word as often as it
+/// comes on top of `before`, numbers whole (`10.10` is not `10`), money and
+/// other signs too. A script written without spaces has no words to compare, so
+/// there each run has to be put together from pieces of `before` and `line`,
+/// and a piece of `line` has more than one character: `海南` is not in
+/// `上海和南京`.
+fn all_theirs(line: &str, before: &str, after: &str) -> bool {
+    let (line_words, line_runs) = units(line);
+    let (mut old_words, old_runs) = units(before);
+    let (new_words, new_runs) = units(after);
+    new_words.iter().all(|word| {
+        let known = old_words.iter().position(|old| old == word);
+        known.map(|at| old_words.swap_remove(at)).is_some()
+            || line_words.contains(word)
+            || LINKING.contains(&word.as_str())
+    }) && new_runs
+        .iter()
+        .all(|run| made_of(run, &line_runs, &old_runs))
+}
+
+/// The words of `text` with its numbers and signs, and its runs of a script
+/// written without spaces.
+fn units(text: &str) -> (Vec<String>, Vec<String>) {
+    let chars: Vec<char> = text.chars().flat_map(char::to_lowercase).collect();
+    let (mut words, mut runs) = (String::new(), String::new());
+    for (at, c) in chars.iter().copied().enumerate() {
+        let digit = |at: Option<usize>| {
+            at.and_then(|at| chars.get(at))
+                .is_some_and(char::is_ascii_digit)
+        };
+        let cjk = crate::retrieval::integrity::is_cjk(c);
+        runs.push(if cjk { c } else { ' ' });
+        let in_number =
+            matches!(c, '.' | ',' | ':') && digit(at.checked_sub(1)) && digit(Some(at + 1));
+        if !cjk && (c.is_alphanumeric() || in_number) {
+            words.push(c);
+        } else if "$€£¥₩₹%°+=<>".contains(c) {
+            words.extend([' ', c, ' ']);
+        } else {
+            words.push(' ');
+        }
+    }
+    let split = |text: String| text.split_whitespace().map(str::to_string).collect();
+    (split(words), split(runs))
+}
+
+/// Whether `run` can be put together from pieces of `old` and `line`.
+fn made_of(run: &str, line: &[String], old: &[String]) -> bool {
+    let stands = |piece: &str, runs: &[String]| runs.iter().any(|run| run.contains(piece));
+    let mut reached = vec![0];
+    for end in run.char_indices().map(|(at, c)| at + c.len_utf8()) {
+        let fits = reached.iter().any(|start| {
+            let piece = &run[*start..end];
+            stands(piece, old)
+                || (stands(piece, line) && (piece.chars().count() > 1 || piece == run))
+        });
+        if fits {
+            reached.push(end);
+        }
+    }
+    reached.last() == Some(&run.len())
+}
+
+/// Words a sentence may need to read well that change nothing it says.
+const LINKING: &[&str] = &[
+    "a", "an", "the", "this", "that", "is", "are", "be", "it", "its", "we", "our",
+];
 
 /// Words that stand in any sentence and decide nothing.
 const COMMON: &[&str] = &[

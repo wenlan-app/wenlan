@@ -76,6 +76,7 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
 | 34 | Alex puts a picture in a page on the laptop | The page shows it on the desktop too | test `ux_sign_9_a_page_brings_its_pictures` |
 | 36 | Alex opens Wenlan before accounts work | The bottom row is Settings, Settings has Sync, and nothing asks Alex to sign in | test `ux_sign_17_settings_has_sync_and_no_sign_in_before_accounts_work` |
 | 38 | Alex drags Recipes above Work on the laptop | The desktop's sidebar shows the same order | test `ux_sign_16_an_order_made_on_one_computer_shows_on_the_other` |
+| 39 | Alex removes a rule, and the power goes out before it is sent | The rule stays removed, on both computers | test `ux_sign_12_a_removed_rule_stays_removed_when_the_removal_was_lost` |
 
 ## Where it falls short today
 

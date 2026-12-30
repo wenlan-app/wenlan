@@ -839,7 +839,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   none does: where a reason for the old choice, a quotation or a drawing would still
   argue for it, the page stays as it was and marked, and an AI tool brings it up to
   date with Steep. Wenlan puts the new words where the wrong ones stand and changes
-  nothing else of a sentence; a line of code with the old value changes too. When a page
+  nothing else of a sentence; a line of code with the old value changes too, with every
+  number and bracket of it left, or not at all where one reads as a citation. When a page
   stays as it was, the answer says so once, as one that waits for a later run, and the same
   question about the same text is not asked again. Where one of the sentences is the
   person's own, they are asked about that one as before, and one they said no to keeps
@@ -852,6 +853,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   date, and 68 stayed as they were, marked.
   Tests
   `ux_hand_17_code_with_the_old_value_changes_too`,
+  `ux_hand_17_a_correction_in_code_leaves_every_other_character`,
+  `ux_hand_17_what_the_first_answer_found_is_not_lost_when_asked_again`,
   `ux_hand_17_the_same_question_is_not_asked_twice`,
   `ux_hand_17_a_decision_in_no_space_reaches_the_pages_in_no_space`,
   `ux_hand_17_a_replacement_lands_in_the_space_of_the_old_one`,
@@ -953,11 +956,14 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   updated: it would only mark a page that is right. It stays under "Not written yet".
   When an AI tool has seen the short facts that wait and left them, they start no
   other run until a new or changed fact or page comes, so nobody pays each night
-  for the same answer; asked for, the list still shows them. Automatic Steep
+  for the same answer; asked for, the list still shows them. It has seen them once it says it
+  is done with the list and no page came since it read it, so one that broke off leaves them to the next; one that never
+  says so counts when a second run has read the same. Automatic Steep
   leaves such a fact to the AI tool. Proposed by the agents, not yet confirmed
   by Qi-Xuan. Tests
   `ux_hand_15_one_short_item_joins_its_page_but_makes_none`,
-  `ux_hand_15_what_no_update_would_write_in_marks_no_page` and
+  `ux_hand_15_what_no_update_would_write_in_marks_no_page`,
+  `ux_hand_15_only_a_run_that_finished_marks_what_it_left` and
   `ux_hand_15_short_items_a_run_left_start_no_run_until_something_is_new`.
 - **UX-HAND-16** `shipped` Pages and facts that wait for Steep are the AI tool's
   work: it brings them up to date and names the pages in one line, or leaves
@@ -1212,7 +1218,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   with undo. It counts only when Wenlan finds your line in the transcript your
   AI tool keeps on this computer, outside quoted lines, code, mails, attachments
   and long pastes, when you typed it after that sentence was written, and when
-  the answer quotes the words of it that decide (UX-ASK-7). A short paste with
+  the answer quotes the words of it that decide (UX-ASK-7). Every new word of the
+  changed sentence stands in that line too, apart from small ones such as "the" or "is",
+  or it is only a suggestion (`ux_ask_7_everything_new_in_a_change_is_what_they_typed`;
+  proposed by the agents, not yet confirmed by Qi-Xuan). A short paste with
   no mark looks typed; the AI that answers is told to leave out what only passes
   on someone else's words. A line that names a password or
   key, or seems to hold personal details, is not used. Otherwise, and
@@ -1876,7 +1885,7 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   the same); a line with hidden
   characters, also at a line's edge, a change that would replace newer lines (rules that
   changed since the tool read them stay, and two rules added in one place are both kept; once one connection has read more than one
-  version of the text, an edit names the `version` it was made on, or nothing changes and the AI tool is told to send it; the same for a skill it saves), a text
+  version of the text, an edit names the `version` it was made on, or nothing changes and the AI tool is told to send it; the same for a skill it saves; an edit of one tool's own rules or of a read-when-needed rule that changed since the tool read it is refused, and the tool is told to read it again), a text
   the person undid or declined before, a tool's file that needs review first,
   a restore, an edit to page rules, a team's copies, and a change that takes out one of
   the person's limits, UX-ASK-1, however few lines it is); a reworded line shows what it was
@@ -2292,7 +2301,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   reply gives the Undo. A page changed meanwhile, no answer, or any other answer deletes
   nothing. A name the box would cut, or with hidden letters, is not asked there, and the
   page stays. Deleting a folder with pages in it asks the same way, once, with the
-  number of pages, theirs too; one that got more or fewer pages meanwhile stays. An AI tool without a
+  number of pages, theirs too; the yes covers only the
+  pages that were in it then, and a folder with any other page stays. An AI tool without a
   question box, held to one Space, or on the web cannot delete a page that may be the
   person's: one they wrote, edited or locked, and one an AI tool wrote for them without
   enough sources to tell it from theirs. Any other page it may delete there, when the
@@ -2702,7 +2712,9 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   a file with a card of its own.
 - **UX-MATERIAL-6** `shipped` A card line `Dropped: why`, or `Dropped for
   <picked card on the same page>: why`, fades that card. Any other page that still uses the file
-  says it was dropped and why, with one button to the one picked.
+  says it was dropped and why, with one button to the one picked. Where that page
+  names it in its text, it says in which page, right after the name; a page that
+  says for itself what came of the file shows only its own words.
 - **UX-MATERIAL-7** `shipped` A card for several files shows each one's name. A
   press on the name of a picture, video or sound shows or plays that one in the
   card; a file that is gone is crossed out.
@@ -2733,7 +2745,8 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   page's current text; changing the text never needs the AI. The page opens on
   its look every time, and the look draws the page's title itself, in the
   place the text's title takes. Only a page that has a look has the pencil (UX-LOOK-2);
-  a page without one is unchanged.
+  a page without one is unchanged. The desktop app draws looks; the web version
+  shows the page's text.
   原文：跟你的 AI 說「把這頁做成 OO 的樣子」，AI 畫一份「樣子」；文瀾打開這頁時把最新內容填進去。改字不用叫 AI，換長相才叫。（2026-11-12）「只有做了樣子的頁才有 `樣子｜文字` 切換」；上下排（樣子+文字）被否決：同一內容出現兩次、不符 UI/UX（2026-11-12 01:43Z）
 - **UX-LOOK-2** `shipped` The text is one click away: a pencil in the page's
   top bar, beside its other tools (tooltip "Edit page", 編輯這頁, 编辑这页).
@@ -7501,7 +7514,13 @@ written by AI.
   AI tool puts it on the page with their words behind it (an app on the web sends
   only the fact, UX-CLOUD-8), and says so in one line. A new fact takes the old one's place, a plan drops off after its last
   day, one already over is refused rather than told as added, and "undo" takes a change back without losing what came after it.
+  A plan that undo brings back still has its last day.
   Tests `ux_you_2_a_plan_already_over_is_refused_and_not_told_as_added`,
+  `ux_you_2_a_plan_undo_brings_back_still_ends`,
+  `ux_you_2_undo_gives_a_plan_the_last_day_it_had_when_it_went`,
+  `ux_you_2_a_fact_undo_brings_back_gets_no_last_day`,
+  `ux_you_2_a_fact_that_was_a_plan_once_stays`,
+  `ux_you_2_a_fact_typed_back_loses_the_last_day_it_had`,
   `ux_you_2_a_new_fact_takes_the_old_ones_place_and_undo_puts_it_back` and
   `ux_you_2_a_fact_said_in_a_chat_is_added_with_the_persons_words`.
 - **UX-YOU-3** `shipped` At night Wenlan adds what the person typed about
@@ -7510,9 +7529,11 @@ written by AI.
   taken off does not come back from an old chat, and an older chat does not
   replace a newer line. A fact that a newer one replaced comes back only when
   the person said later that it is true again. Health, money and family stay
-  out unless the person asks an AI tool to add them. The next AI tool tells the
+  out unless the person asks an AI tool to add them; what the night's answer
+  marks private, or does not say the kind of, is dropped. The next AI tool tells the
   person once, with undo.
   Tests `ux_you_3_a_night_adds_only_what_the_person_typed_themself`,
+  `ux_you_3_a_private_or_unlabeled_fact_stays_off_the_page`,
   `ux_you_3_a_line_taken_off_is_shown_as_never_again_and_refused` and
   `ux_you_3_what_was_true_before_can_be_true_again`.
 - **UX-YOU-4** `shipped` "About you" is the first row under Pages. It looks and

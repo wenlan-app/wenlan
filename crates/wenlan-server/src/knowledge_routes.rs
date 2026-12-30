@@ -890,6 +890,7 @@ pub async fn handle_delete_knowledge_folder(
     Json(req): Json<wenlan_types::requests::DeleteKnowledgeFolderRequest>,
 ) -> Result<Json<wenlan_types::responses::DeleteKnowledgeFolderResponse>, ServerError> {
     use axum::http::StatusCode;
+    use std::collections::BTreeSet;
     use wenlan_core::{export::knowledge, space_folders, WenlanError};
     let (db, root) = {
         let s = state.read().await;
@@ -966,7 +967,11 @@ pub async fn handle_delete_knowledge_folder(
         )
     };
     let count = contents.pages.len();
-    if req.yes.as_ref().is_some_and(|yes| yes.shown_pages != count) {
+    // The same number of pages is not enough: one may have left as another came.
+    if req.yes.as_ref().is_some_and(|yes| {
+        let shown: BTreeSet<&String> = yes.shown_pages.iter().collect();
+        shown != contents.pages.iter().collect()
+    }) {
         return Err(folder_error(
             StatusCode::CONFLICT,
             "folder_changed",
@@ -983,6 +988,16 @@ pub async fn handle_delete_knowledge_folder(
             Some(crate::page_routes::FolderPageKept::Persons) => {}
             None => {}
         }
+    }
+    if count > 0 && req.ask_first {
+        return Ok(Json(
+            wenlan_types::responses::DeleteKnowledgeFolderResponse {
+                path: folder,
+                archived_pages: 0,
+                archived: Vec::new(),
+                ask_about: contents.pages,
+            },
+        ));
     }
     if persons > 0 {
         return Err(folder_error(
@@ -1066,6 +1081,7 @@ pub async fn handle_delete_knowledge_folder(
             path: folder,
             archived_pages,
             archived,
+            ask_about: Vec::new(),
         },
     ))
 }

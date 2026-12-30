@@ -1904,6 +1904,7 @@ carrying the authority of agreement.
 | `core/steep_new.rs::organize_new` | `pub` | no | **yes** | `server/steep_new_routes.rs::handle_steep_new_organize` | `core/steep_new.rs::existing_page`, `core/steep_new.rs::link_targets` |
 | `core/steep_new.rs::read_by_a_run` | `pub` | no | **yes** | `server/steep_new_routes.rs::handle_steep_new_list` | `core/steep_new.rs::read_by_runs` |
 | `core/steep_new.rs::refused_to_a_run` | `private` | no | no | — | `core/steep_new.rs::read_by_runs` |
+| `core/steep_new.rs::run_is_done` | `pub` | no | no | — | `core/steep_new.rs::read_by_runs` |
 | `core/steep_new.rs::unused_link_targets` | `pub` | no | **yes** | `server/page_routes.rs::link_targets_from_sources`, `server/steep_routes.rs::handle_steep_commit` | `core/steep_new.rs::link_targets`, `core/synthesis/wikilinks.rs::resolve_against_pages` |
 | `core/steep_new.rs::vault_linked_notes` | `private` | no | no | — | `core/db/steep_new.rs::notes_citing_sources_with`, `core/db/steep_new.rs::notes_citing_text_with` |
 | `core/steep_new_automatic.rs::write_one_new_page` | `pub` | no | no | — | `core/steep_new_automatic.rs::recent_titles` |
@@ -2135,6 +2136,7 @@ carrying the authority of agreement.
 | `core/steep_new.rs::attach_sources` | `private` | no | no | — | `core/db.rs::get_page`, `core/steep_new.rs::unused_link_targets` |
 | `core/steep_new.rs::claim_new_on` | `pub` | no | **yes** | `server/steep_new_routes.rs::handle_steep_new_claim` | `core/steep_new.rs::claim_items` |
 | `core/steep_new.rs::claim_unattended` | `pub(crate)` | no | no | — | `core/steep_new.rs::claim_items` |
+| `core/steep_new.rs::release_new_or_list` | `pub` | no | **yes** | `server/steep_new_routes.rs::handle_steep_new_commit_inner` | `core/steep_new.rs::run_is_done` |
 | `core/steep_new.rs::worth_a_run` | `pub` | no | **yes** | `server/steep_routes.rs::handle_steep_worklist` | `core/steep_new.rs::all_left` |
 | `core/steep_new_automatic.rs::land` | `private` | yes | no | — | `core/steep_new.rs::commit_new` |
 | `core/steep_new_automatic.rs::that_belong` | `private` | no | no | — | `core/db.rs::get_page` |

@@ -566,3 +566,66 @@ fn a_second_folder_google_drive_made_of_the_rules_is_read_too() {
     pc.sync();
     assert_eq!(pc.shared(), "- Be brief.\n");
 }
+
+/// The versions in the folder that came after `before`, gone before they were
+/// sent, as after a power cut.
+fn lose_all_but(folder: &Path, before: &[std::path::PathBuf]) {
+    for file in all_files(folder) {
+        if !before.contains(&file) {
+            std::fs::remove_file(folder.join(file)).unwrap();
+        }
+    }
+}
+
+#[test]
+fn ux_sign_12_a_removed_rule_stays_removed_when_the_removal_was_lost() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut mac = Computer::new(dir.path(), "mac").with("- One\n- Two\n- Three\n");
+    mac.set(when("release"), "When: Before a release\n\nAsk first.\n");
+    let mut pc = Computer::new(dir.path(), "pc");
+    settle(&mut mac, &mut pc);
+    let sent = all_files(dir.path());
+
+    // Two changes in a row, neither sent.
+    mac.set(SHARED, "- One\n- Two\n");
+    mac.set(when("release"), "");
+    mac.sync();
+    mac.set(SHARED, "- One, in full\n");
+    mac.sync();
+    lose_all_but(dir.path(), &sent);
+    // What the other computer adds meanwhile still arrives.
+    pc.set(SHARED, "- One\n- Two\n- Three\n- Four\n");
+    pc.sync();
+    settle(&mut mac, &mut pc);
+    assert_eq!(mac.shared(), "- One, in full\n- Four\n");
+    assert_eq!(mac.rules[&when("release")], "");
+}
+
+#[test]
+fn a_removal_lost_right_after_two_versions_came_together_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut mac = Computer::new(dir.path(), "mac").with("- One\n");
+    let mut pc = Computer::new(dir.path(), "pc");
+    settle(&mut mac, &mut pc);
+    let first = all_files(dir.path());
+    mac.set(SHARED, "- One\n- Mac\n");
+    mac.sync();
+    let both: Vec<_> = all_files(dir.path());
+    let of_mac = both.iter().find(|file| !first.contains(file)).unwrap();
+    let bytes = std::fs::read(dir.path().join(of_mac)).unwrap();
+    std::fs::remove_file(dir.path().join(of_mac)).unwrap();
+    pc.set(SHARED, "- One\n- PC\n");
+    pc.sync();
+    std::fs::write(dir.path().join(of_mac), bytes).unwrap();
+    let sent = all_files(dir.path());
+
+    // The daemon looks again as soon as it has taken what arrived.
+    mac.sync();
+    mac.sync();
+    assert_eq!(mac.shared().lines().count(), 3);
+    mac.set(SHARED, "- One\n- Mac\n");
+    mac.sync();
+    lose_all_but(dir.path(), &sent);
+    settle(&mut mac, &mut pc);
+    assert_eq!(pc.shared(), "- One\n- Mac\n");
+}

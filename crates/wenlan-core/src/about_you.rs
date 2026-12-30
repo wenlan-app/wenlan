@@ -70,12 +70,23 @@ struct Step {
     /// Lines a newer fact took the place of, by [`key`].
     #[serde(default)]
     replaced: Vec<String>,
+    /// The last day of each plan this took off the page, by [`key`], for Undo.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    until: BTreeMap<String, NaiveDate>,
     /// Undo took it back, or it is itself an Undo.
     #[serde(default)]
     settled: bool,
 }
 
 impl Step {
+    /// Keep the last day of each plan that is on the page now, by `live`, and
+    /// not after this.
+    fn keep_last_days(&mut self, live: &BTreeMap<String, NaiveDate>) {
+        let on: BTreeSet<String> = facts(&self.after).iter().map(|line| key(line)).collect();
+        self.until.extend(live.clone());
+        self.until.retain(|line, _| !on.contains(line));
+    }
+
     fn change(&self) -> AboutYouChange {
         let (before, after) = (facts(&self.before), facts(&self.after));
         AboutYouChange {
@@ -313,6 +324,7 @@ impl Store {
             step.after = text.clone();
             step.at = self.now;
             if step.after != step.before {
+                step.keep_last_days(&self.record.until);
                 self.record.history.push(step);
             }
             self.write(text)?;
@@ -353,7 +365,9 @@ impl Store {
             .filter(|fact| !no_words(fact))
             .map(|fact| fact.said.trim().to_owned())
             .collect();
-        for (line, day) in until {
+        // Only for lines that stay: one this takes off keeps the day it had.
+        let on: BTreeSet<String> = facts(&text).iter().map(|line| key(line)).collect();
+        for (line, day) in until.into_iter().filter(|(line, _)| on.contains(line)) {
             match day {
                 Some(day) => self.record.until.insert(line, day),
                 None => self.record.until.remove(&line),
@@ -447,6 +461,11 @@ impl Store {
         }
         self.record.history[at].settled = true;
         self.record.untold.remove(&step.id);
+        for line in not_in(&facts(&text), &facts(&self.text)) {
+            if let Some(day) = step.until.get(&key(&line)) {
+                self.record.until.insert(key(&line), *day);
+            }
+        }
         let change = self.step(tidy(&text), by.map(str::to_owned), Vec::new(), true)?;
         self.write_record()?;
         Ok(self.changed(change))
@@ -484,7 +503,7 @@ impl Store {
             return Ok(None);
         }
         fits(&after)?;
-        let step = Step {
+        let mut step = Step {
             id: uuid::Uuid::new_v4().simple().to_string()[..12].to_owned(),
             at: self.now,
             by,
@@ -492,8 +511,10 @@ impl Store {
             after: after.clone(),
             said,
             replaced: Vec::new(),
+            until: BTreeMap::new(),
             settled,
         };
+        step.keep_last_days(&self.record.until);
         let change = step.change();
         self.record.history.push(step);
         while self.record.history.len() > KEPT_STEPS {

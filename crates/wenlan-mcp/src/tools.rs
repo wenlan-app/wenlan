@@ -3348,6 +3348,9 @@ fn steep_new_compact(list: &wenlan_types::SteepNewListResponse) -> serde_json::V
         "page_titles": list.page_titles,
         "next_step": list.next_step,
     });
+    if let Some(token) = &list.token {
+        out["token"] = serde_json::json!(token);
+    }
     if let Some(cursor) = &list.next_cursor {
         out["next_cursor"] = serde_json::json!(cursor);
     }
@@ -3692,20 +3695,6 @@ fn page_removal_refused_result(error: &WenlanError) -> Option<CallToolResult> {
         _ => return None,
     };
     Some(CallToolResult::error(vec![ContentBlock::text(text)]))
-}
-
-/// How many pages are in a folder the daemon kept only because of them. A yes
-/// covers the person's own as well.
-fn pages_in_the_way(refused: &CallToolResult) -> Option<usize> {
-    let text = &refused.content.first()?.as_text()?.text;
-    let count = match text.split_once("” holds pages (") {
-        Some((_, count)) => count,
-        None => {
-            let (_, own) = text.split_once("” holds pages with the person's own writing")?;
-            own.split_once(" of ")?.1
-        }
-    };
-    count.split_once(')')?.0.parse().ok()
 }
 
 /// The box could not show the question whole, or got no answer: a deletion
@@ -6998,8 +6987,10 @@ impl WenlanMcpServer {
                     .map(|claim| serde_json::to_value(&claim).map_err(encode))
             }
             SteepAction::New => {
+                // Only a tool that can write from the list is a run.
                 let mut path = format!(
-                    "/api/steep/new?run=true&limit={}",
+                    "/api/steep/new?run={}&limit={}",
+                    self.transport != TransportMode::Http,
                     params.limit.unwrap_or(STEEP_NEW_DEFAULT_LIMIT)
                 );
                 if let Some(cursor) = params.cursor.as_deref().filter(|c| !c.is_empty()) {
@@ -8683,25 +8674,27 @@ impl WenlanMcpServer {
     async fn delete_folder_asking(
         &self,
         peer: &Peer<RoleServer>,
-        mut params: DeleteFolderParams,
+        params: DeleteFolderParams,
     ) -> Result<CallToolResult, McpError> {
         if !self.can_ask_about_memories(peer) {
             return self.delete_folder_impl(params).await;
         }
-        // Without leave to archive, the daemon deletes only an empty folder,
-        // and says how many pages stop it.
-        let without = DeleteFolderParams {
+        // Asked first, the daemon deletes only an empty folder, and names the
+        // pages in any other.
+        let asking = wenlan_types::requests::DeleteKnowledgeFolderRequest {
             path: params.path.clone(),
             archive_pages: false,
+            ask_first: true,
+            yes: None,
         };
-        let first = self.delete_folder_impl(without).await?;
-        let Some(pages) = pages_in_the_way(&first) else {
+        let (first, pages) = self.send_delete_folder(asking).await?;
+        if pages.is_empty() {
             return Ok(first);
-        };
+        }
         let path = params.path.trim_matches('/');
         let form = self.box_form(peer);
         let asks = format!("Delete the folder “{path}”?");
-        let what = match pages {
+        let what = match pages.len() {
             1 => "The 1 page in it goes to Archived pages. You can restore it.".to_string(),
             n => format!("The {n} pages in it go to Archived pages. You can restore them."),
         };
@@ -8727,8 +8720,13 @@ impl WenlanMcpServer {
             source: wenlan_types::personal_rules::AiToolAnswerSource::HostPrompt,
             shown_pages: pages,
         };
-        params.archive_pages = true;
-        let mut deleted = self.delete_folder_with(params, Some(yes)).await?;
+        let approved = wenlan_types::requests::DeleteKnowledgeFolderRequest {
+            path: params.path,
+            archive_pages: true,
+            ask_first: false,
+            yes: Some(yes),
+        };
+        let (mut deleted, _) = self.send_delete_folder(approved).await?;
         if deleted.is_error != Some(true) {
             tell_the_answer(&mut deleted, rule_answer_tool::SAID_YES, false);
         }
@@ -8739,24 +8737,27 @@ impl WenlanMcpServer {
         &self,
         params: DeleteFolderParams,
     ) -> Result<CallToolResult, McpError> {
-        self.delete_folder_with(params, None).await
-    }
-
-    async fn delete_folder_with(
-        &self,
-        params: DeleteFolderParams,
-        yes: Option<wenlan_types::requests::DeleteFolderYes>,
-    ) -> Result<CallToolResult, McpError> {
-        if self.transport == TransportMode::Http {
-            return Ok(CallToolResult::error(vec![ContentBlock::text(
-                "This tool is not available over remote connections. Use local stdio MCP on the machine running Wenlan.",
-            )]));
-        }
         let request = wenlan_types::requests::DeleteKnowledgeFolderRequest {
             path: params.path,
             archive_pages: params.archive_pages,
-            yes,
+            ask_first: false,
+            yes: None,
         };
+        Ok(self.send_delete_folder(request).await?.0)
+    }
+
+    /// Send the deletion. The second part is the pages the person must be
+    /// asked about first; with any there, nothing was deleted.
+    async fn send_delete_folder(
+        &self,
+        request: wenlan_types::requests::DeleteKnowledgeFolderRequest,
+    ) -> Result<(CallToolResult, Vec<String>), McpError> {
+        let no_pages = |result| Ok((result, Vec::new()));
+        if self.transport == TransportMode::Http {
+            return no_pages(CallToolResult::error(vec![ContentBlock::text(
+                "This tool is not available over remote connections. Use local stdio MCP on the machine running Wenlan.",
+            )]));
+        }
         let (name, value) = crate::plan_answer::AI_TOOL_MARKER;
         let path = "/api/knowledge/folders/delete";
         let sent = match &request.yes {
@@ -8777,12 +8778,16 @@ impl WenlanMcpServer {
                 if reason.contains("Pages already archived stay") {
                     crate::updated::note_change(crate::updated::CardNote::FolderHalfDeleted);
                 }
-                return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
+                return no_pages(CallToolResult::error(vec![ContentBlock::text(format!(
                     "The folder was not deleted. {reason}"
                 ))]));
             }
-            Err(error) => return Ok(tool_error(error, "delete_folder")),
+            Err(error) => return no_pages(tool_error(error, "delete_folder")),
         };
+        let pages = std::mem::take(&mut response.ask_about);
+        if !pages.is_empty() {
+            return Ok((not_asked_to_delete("folder"), pages));
+        }
         crate::updated::note_change(crate::updated::CardNote::FolderDeleted {
             archived: response.archived_pages,
             // For the card alone.
@@ -8790,7 +8795,7 @@ impl WenlanMcpServer {
         });
         let value = serde_json::to_value(response)
             .map_err(|error| McpError::internal_error(error.to_string(), None))?;
-        Ok(CallToolResult::structured(value))
+        no_pages(CallToolResult::structured(value))
     }
 
     pub async fn move_page_impl(&self, params: MovePageParams) -> Result<CallToolResult, McpError> {
@@ -21478,6 +21483,7 @@ mod tests {
             items,
             total: 9_850,
             all_left: false,
+            token: Some("list-token".into()),
             next_cursor: Some("110".into()),
             kinds: Default::default(),
             held: 1,
