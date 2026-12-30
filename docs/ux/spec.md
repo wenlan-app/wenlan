@@ -1120,6 +1120,15 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   load the window again. What is being typed in an open page is never touched.
   Proposed by an agent (2026-12-30), not yet settled by the maintainer. Test
   `UX-SAVE-4 an open window lists a page that arrived, drops one deleted elsewhere, and leaves the open page alone`.
+- **UX-SAVE-5** `shipped` A new page counts as a normal page as soon as it has a
+  name and some text, while the person goes on writing in it. AI tools find it,
+  it reaches their other computers, it can be moved to a folder, and a second
+  window with it saves too; the cursor, the undo steps and every typed letter
+  stay. Without a name or without text, in a shared Space, or in a Rules or
+  Skills folder it stays unfinished until they leave it, so nobody else gets
+  half a sentence as a rule.
+  原文：選擇卡「Should a new page count as a normal page once it has a name and some text?」→「Yes」（2026-12-30 07:45Z）。 The three exceptions are proposed by an agent, not yet settled by the maintainer. Test
+  `UX-SAVE-5 makes a named page with text an ordinary page in a pause, with the caret and undo steps`.
 - **UX-VIEW-3** `shipped` The first screen is only for people; the details for
   AI are one collapsed section.
   原文：第一屏只有給人看的，給 AI 的細節是一個收起來的展開。
@@ -2549,7 +2558,12 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   told which sentence, or that the whole page waits. AI tools are told to trust
   a memory that disagrees with such a page, whichever day is later. A page that
   follows another page or code says so in its own way, and a team member's
-  connection shows no mark yet. Tests
+  connection shows no mark yet. Proposed by the agents, not yet confirmed by Qi-Xuan:
+  if you undo Wenlan's correction, an AI tool reading the page sees the sentence
+  you put back and the newer decision it contradicts while that decision still stands.
+  Tests
+  `ux_find_10_an_undone_correction_names_the_decision_that_still_stands`,
+  `ux_find_10_read_page_explains_undone_corrections_only_when_present`,
   `ux_find_10_a_hit_says_its_day_and_whether_the_page_waits`,
   `ux_find_10_a_title_carries_its_day_and_says_when_the_page_waits`,
   `ux_find_10_a_page_waits_until_its_suggestion_is_answered`,
@@ -2578,6 +2592,11 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `ux_find_12_a_chinese_word_inside_a_sentence_is_found`,
   `ux_find_12_a_search_by_words_only_says_so` and
   `ux_find_12_status_says_the_search_model_is_missing`.
+- **UX-FIND-13** `shipped` When a page is corrected, its line in the page list,
+  the one an AI tool reads first, says the new answer right away, on every
+  computer the page reaches. A summary someone wrote separately stays as it is.
+  Proposed by the agents, not yet confirmed by Qi-Xuan. Test
+  `ux_find_13_a_correction_reaches_the_page_list_without_a_restart`.
 
 ## Activity
 
@@ -2717,7 +2736,8 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   原文：樣子只存在這台電腦，不隨共享 Space 分享。不寫 frontmatter，vault 和頁面檔案一個位元組都不變。
 - **UX-LOOK-7** `shipped` Ticking or unticking a checklist item in a look
   changes that line of the page's text, saved as your own edit with Undo. Never
-  over text you are still typing; if it cannot be saved, it says so.
+  over text you are still typing; if it cannot be saved, it says so. Not in a
+  look that shows an original picture (UX-LOOK-11).
   原文：「123 都要」：在樣子裡直接勾清單，寫回頁面文字，算你自己的修改、可以復原（2026-11-12）。
 - **UX-LOOK-8** `shipped` A look shows the page's pictures that are kept in
   the pages folder, in their places. The app hands them in; the look still
@@ -2729,6 +2749,13 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
   sent there. Allow lets only those sites in, for that page, and is
   remembered; Not now keeps it offline.
   原文：「123 都要」：1 連網＝每個樣子自己列要連的網站，你允許一次，不會全開（2026-11-12）。放進 0.22：「一起放進 0.22」。
+- **UX-LOOK-11** `shipped` A look can show the original pictures, videos and
+  sounds the page names, laid out however the person asked: each one's name,
+  whether it changed or is gone, and what the page says was picked or dropped.
+  A picture can be shown; a video or sound is named, not played. A look that
+  names sites (UX-LOOK-9) is told nothing about these files. While it shows
+  such a picture, its error message is left out and it cannot tick a checklist
+  item (it says to tick it in the text), so no picture gets out that way.
 - **UX-LOOK-10** `shipped` Home can have an HTML view too: the AI draws it
   from your Spaces and pages (newest first, never their text), and Private
   home opens on it. The night line stays above it. The view is part of the
@@ -2836,7 +2863,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   can decide it from any AI tool or the terminal by saying which is true,
   and wherever the memory is shown or looked up it says it is on hold and
   why. Until then it adds nothing to a page: the page keeps its text and
-  waits. A tool merely dropping
+  waits. When the model names a contradiction but leaves out one of the two
+  sentences, it is asked once more before the memory is saved as news.
+  (Proposed by the agents, not yet confirmed by Qi-Xuan.)
+  A tool merely dropping
   its note changes nothing (2026-11-21 D10: a copy dropping a line is not a
   decision that it no longer holds).
   原文：brief v3「A corrected or deleted fact can live on and keep spreading」；Astra "Prove stale facts stop spreading before proving more facts spread."（2026-12-10）。
@@ -4254,7 +4284,11 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   agent or Gemini CLI opens a terminal of its own. Saving, sharing, accepting
   or no longer sharing a skill, changing or restoring personal rules or the tool setup
   (UX-CLI-11), reviewing a repository's rule change and going back to a
-  backup stop there too. Reading what waits, a preview and `--confirm <plan id>`
+  backup stop there too. So do starting, joining, leaving or changing a team,
+  what it is given and its rules, and signing in to or out of GitHub or a Wenlan
+  account (`ux_skill_13_a_terminal_an_ai_tool_opened_changes_no_team_or_sign_in`).
+  An offer to a team goes out from there as the AI tool's, never as the person's
+  (`ux_skill_share_4_an_offer_from_an_ai_tools_shell_is_the_ai_tools`). Reading what waits, a preview and `--confirm <plan id>`
   after the person's yes stay open to it. `wenlan rules add`
   and `rules remove` follow UX-CLI-1. Tests
   `ux_skill_13_a_terminal_an_ai_tool_opened_answers_no_rule_or_skill` and
@@ -7398,10 +7432,14 @@ written by AI.
 
 - **UX-YOU-1** `shipped` Every connected AI tool of the person's gets the page in
   the one read that starts a chat (UX-HAND-14), marked as facts and not as
-  instructions, to use only when they help. The page is one Markdown file,
+  instructions, to use only when they help. What the person says in the chat
+  comes first, then this page, then a saved memory that says otherwise about
+  them (Qi-Xuan 2026-12-28: "user preference/identity as the higher priority"). A
+  choice saved for one project still stands. The page is one Markdown file,
   `USER.md`, in Wenlan's folder; an edit made to it in any editor stands. It has
   two sections: who the person is, and what is on right now.
-  Tests `ux_you_1_facts_are_kept_in_user_md_with_plans_below` and
+  Tests `ux_you_1_facts_are_kept_in_user_md_with_plans_below`,
+  `ux_you_1_the_page_comes_before_a_saved_memory` and
   `ux_you_1_the_start_read_says_who_the_person_is_as_facts`.
 - **UX-YOU-2** `shipped` When the person says a lasting fact about themself, the
   AI tool puts it on the page with their words behind it (an app on the web sends

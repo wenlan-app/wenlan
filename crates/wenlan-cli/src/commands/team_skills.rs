@@ -21,6 +21,7 @@ use wenlan_types::team::{
 };
 
 use crate::client::WenlanClient;
+use crate::commands::page_tools::opened_by_an_ai_tool;
 use crate::commands::skills::{one_line, person_says_yes, NEEDS_A_TERMINAL};
 use crate::output::{print_json, ResolvedFormat};
 use wenlan_core::skill_registry::printable;
@@ -102,6 +103,12 @@ impl TeamSkillsCmd {
         matches!(self, Self::Offer { .. })
     }
 
+    /// The list and an offer: what a command an AI tool runs may do, though
+    /// it gave no name.
+    pub fn changes_nothing_yet(&self) -> bool {
+        self.open_to_ai_tools() || matches!(self, Self::Shared)
+    }
+
     /// Preflight before the CLI contacts the daemon.
     pub fn require_person(&self, is_ai_caller: bool) -> Result<()> {
         if self.open_to_ai_tools() {
@@ -109,7 +116,8 @@ impl TeamSkillsCmd {
         }
         ensure!(
             !is_ai_caller,
-            "Only you can share skills with the team. Run this from your own terminal outside an AI session."
+            "Only you can share skills with the team. Run this from your own terminal outside an AI session.{}",
+            opened_by_an_ai_tool()
         );
         ensure!(
             matches!(self, Self::Shared)
