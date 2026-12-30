@@ -11,6 +11,7 @@ use std::collections::HashSet;
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use wenlan_core::repo_wiki::{self, PublishTarget};
+use wenlan_core::rulesync_settings::parse_jsonc_value;
 use wenlan_types::folder_space::{self, FolderSpaceHint};
 use wenlan_types::repo_wiki::{
     BindRepoWikiRequest, RepoWikiAgent, RepoWikiBinding, RepoWikiDaily, RepoWikiRunner,
@@ -134,30 +135,24 @@ fn settings_file(tool: Tool, home: Option<&Path>, codex_home: Option<&Path>) -> 
     }
 }
 
-/// Whether a tool's settings hold a `wenlan` entry. In settings that do not
-/// read as plain JSON (Gemini allows comments) the name alone counts:
-/// connecting again could replace an entry the person changed.
+/// Whether a tool's settings hold a `wenlan` entry. Settings that do not
+/// parse count as holding one: connecting again could replace an entry the
+/// person changed.
 fn names_wenlan(tool: Tool, settings: &str) -> bool {
+    if settings.trim().is_empty() {
+        return false;
+    }
     if matches!(tool.client, McpClient::Codex) {
-        return settings.lines().any(|line| {
-            let line = line.split('#').next().unwrap_or("");
-            let line = line.replace([' ', '\t', '"', '\''], "");
-            let key = line.trim_start_matches('[');
-            // A table, or the same entry written on one line.
-            [
-                "mcp_servers.wenlan]",
-                "mcp_servers.wenlan.",
-                "mcp_servers.wenlan=",
-                "wenlan={",
-            ]
-            .iter()
-            .any(|entry| key.starts_with(entry))
-        });
+        return settings
+            .parse::<toml_edit::DocumentMut>()
+            .map_or(true, |doc| {
+                doc.get("mcp_servers")
+                    .and_then(|servers| servers.get("wenlan"))
+                    .is_some()
+            });
     }
-    match serde_json::from_str::<serde_json::Value>(settings) {
-        Ok(value) => !value["mcpServers"]["wenlan"].is_null(),
-        Err(_) => settings.contains("\"wenlan\""),
-    }
+    parse_jsonc_value(settings.as_bytes())
+        .map_or(true, |value| !value["mcpServers"]["wenlan"].is_null())
 }
 
 /// Whether the tool's settings no longer name Wenlan. The daemon remembers a
@@ -864,24 +859,27 @@ mod tests {
             assert!(!names_wenlan(tool, other));
             assert!(!names_wenlan(tool, "{}"));
             assert!(!names_wenlan(tool, ""));
-            // With a comment, the name alone decides.
             assert!(names_wenlan(tool, &format!("// mine\n{json}")));
-            assert!(!names_wenlan(tool, "// mine\n{}"));
+            assert!(!names_wenlan(tool, "// removed \"wenlan\"\n{}"));
+            // Settings that do not parse are left as they are.
+            assert!(names_wenlan(tool, "{"));
         }
-        assert!(names_wenlan(CODEX, "[mcp_servers.wenlan]\n"));
-        assert!(names_wenlan(CODEX, "[ mcp_servers.\"wenlan\" ] # mine\n"));
-        assert!(names_wenlan(
-            CODEX,
-            "mcp_servers.wenlan = { command = \"x\" }\n"
-        ));
-        assert!(names_wenlan(
-            CODEX,
-            "[mcp_servers]\nwenlan = { command = \"x\" }\n"
-        ));
-        assert!(!names_wenlan(
-            CODEX,
-            "# [mcp_servers.wenlan]\n[mcp_servers.wenlan-backup]\ncommand = \"wenlan\"\n"
-        ));
+        for with in [
+            "[mcp_servers.wenlan]\ncommand = \"x\"\n",
+            "mcp_servers.wenlan = { command = \"x\" }\n",
+            "[mcp_servers]\nwenlan = { command = \"x\" }\n",
+            "[mcp_servers",
+        ] {
+            assert!(names_wenlan(CODEX, with), "{with}");
+        }
+        for without in [
+            "",
+            "# [mcp_servers.wenlan]\n",
+            "[mcp_servers.wenlan-backup]\ncommand = \"wenlan\"\n",
+            "[profiles]\nwenlan = { model = \"x\" }\n",
+        ] {
+            assert!(!names_wenlan(CODEX, without), "{without}");
+        }
 
         let dir = tempfile::tempdir().unwrap();
         let config = dir.path().join("config.toml");
