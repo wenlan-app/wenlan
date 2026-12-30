@@ -24,7 +24,7 @@ import { useRemovedNote } from "../skills/SkillsNeedYou";
 import { localSkillsByName, SkillsList } from "../skills/SkillsList";
 import { notHeldSkillEntries, offerSkillEntries, receivedSkillEntries, useHostTeamSkills } from "../skills/TeamSkills";
 import { sameTeamServer } from "../team/TeamPage";
-import { overviewHasRules, receivedHasRules, RulesStoreList, rulesStoreReadable, rulesTotal, teamHasRules, useHostTeamRules, useReceivedTeamRules, useRulesOverview } from "../skills/RulesStoreList";
+import { overviewHasRules, RulesStoreList, rulesStoreReadable, rulesTotal, useReceivedTeamRules, useRulesOverview, useShownTeamRules, useTeamRulesSide } from "../skills/RulesStoreList";
 import { reviewItemTools } from "../skills/RulesSetupReviews";
 import { targetAgentId } from "../skills/RulesToolsHeader";
 import { readHealth, useRulesSetup, useRulesSetupOffer, useRulesSetupRead, useRulesSetupReview } from "../skills/useRulesSetup";
@@ -155,8 +155,10 @@ export function SectionListPage({
   // Unreadable saved rules already say so above; the store has nothing to list.
   const showStore = section === "rules" && rulesStoreReadable(rulesSetup);
   const overview = useRulesOverview(showStore);
-  const teamRules = useHostTeamRules(showStore);
-  const { received: receivedRules } = useReceivedTeamRules(showStore);
+  // On a team's side, Rules lists that team's (UX-FIND-4), whatever the setup here.
+  const teamRulesSide = useTeamRulesSide();
+  const rulesSide = section === "rules" && !member ? teamRulesSide : null;
+  const teamRules = useShownTeamRules(showStore, rulesSide);
   const waitingReview = useRulesSetupReview(showStore || (section === "skills" && !!rulesSetup));
   const waitingSpaces = useSpaceRulesWaiting(section === "rules");
   const waitingReviewKeys = new Map<string, string>();
@@ -175,9 +177,9 @@ export function SectionListPage({
   // A busy refresh keeps the last overview; one that failed otherwise is out of date.
   const overviewData = showStore && readHealth(overview) === "failed" ? undefined : overview.data;
   // The team's rules this computer hosts, or received from its teams, show as tiles too.
-  const storeHasRules = showStore && (overviewHasRules(overviewData) || teamHasRules(teamRules) || receivedHasRules(receivedRules));
+  const storeHasRules = (showStore && overviewHasRules(overviewData)) || teamRules.holds;
   // "No rules yet" waits for the overview, and never sits beside its load error.
-  const storeSettledEmpty = !rulesSetupUnknown && (!showStore || (overviewData !== undefined && !storeHasRules));
+  const storeSettledEmpty = !rulesSetupUnknown && !storeHasRules && (rulesSide ? teamRules.none : !showStore || overviewData !== undefined);
   const pinnedPages = usePinnedPages();
   const sections = useSectionPages(true);
   const folders = useKnowledgeFolders();
@@ -481,7 +483,7 @@ export function SectionListPage({
     describe: (name: string) => heldRows.find((skill) => skill.name === name)?.description ?? localLeft.find((skill) => skill.name === name)?.description,
   } : undefined;
   // The Rules header and chips count each rule once.
-  const ruleCount = section === "rules" && sections.settled && (!showStore || overview.data !== undefined)
+  const ruleCount = section === "rules" && !rulesSide && sections.settled && (!showStore || overview.data !== undefined)
     ? rulesTotal(showStore ? overviewData : undefined, sections.bySection.rules) : null;
   // The total shows once: on the "All" chip when the store's chips are there, else in the header.
   const title = folderName ?? (ruleCount && !showStore ? t("sections.titleCount", { title: sectionTitle, count: ruleCount }) : sectionTitle);
@@ -495,12 +497,14 @@ export function SectionListPage({
   // A team's side whose skills couldn't be read says so, with Retry, never "No skills yet":
   // the hosted team's from the held skills and what it shares, a joined team's from what it sent.
   const heldFailed = heldSkills.isError && heldSkills.data === undefined;
-  const teamFailed = teamSkillsShown && teamSide && (hostedSide ? heldFailed || hostSkills.failed : receivedFailed);
-  const retryTeamSkills = () => { if (!hostedSide) { retryReceived(); return; } if (heldFailed) void heldSkills.refetch(); if (hostSkills.failed) hostSkills.retry(); };
+  const teamFailed = rulesSide ? teamRules.failed
+    : teamSkillsShown && teamSide && (hostedSide ? heldFailed || hostSkills.failed : receivedFailed);
+  const retryTeam = () => { if (rulesSide) { teamRules.retry(); return; } if (!hostedSide) { retryReceived(); return; } if (heldFailed) void heldSkills.refetch(); if (hostSkills.failed) hostSkills.retry(); };
   // A joined team whose server can't be reached and that sent nothing yet.
   // A joined team with no tiles here: its link ended, it was not asked yet
   // (still loading), or its server was not reached.
-  const quietTeams = teamSide && !hostedSide && teamSkillTiles.length === 0 ? receivedSkills?.teams ?? [] : [];
+  const quietTeams = (teamSide && !hostedSide && teamSkillTiles.length === 0 ? receivedSkills?.teams
+    : rulesSide && !rulesSide.hosted && !teamRules.holds ? teamRules.received?.teams : undefined) ?? [];
   const linkEndedTeam = quietTeams.find((team) => team.link_ended);
   const notAskedYet = !linkEndedTeam && quietTeams.some((team) => team.not_asked);
   const unreachableTeam = linkEndedTeam || notAskedYet ? undefined : quietTeams.find((team) => !team.reachable);
@@ -625,7 +629,7 @@ export function SectionListPage({
         onOpenSkills={onOpenSkills} openChange={openChange} onChangeOpened={onChangeOpened} />}
       {section === "rules" && !rulesRead.refused && <RulesReadState health={rulesRead.health} retry={rulesRead.retry} className="section-list-state"
         failed={t(rulesRead.hasData ? "rulesSetup.statusStale" : "rulesSetup.statusReadFailed")} />}
-      {section === "rules" && rulesRead.loading && rulesRead.health === "ok" && !sections.pending
+      {section === "rules" && (rulesSide ? teamRules.loading && !notAskedYet : rulesRead.loading && rulesRead.health === "ok") && !sections.pending
         && <p className="section-list-state" role="status">{t("rulesSetup.loadingRules")}</p>}
       {/* The Spaces don't need the setup: only a busy setup read holds them back. */}
       {section === "rules" && !rulesSetup && !(rulesSetupUnknown && rulesRead.health !== "failed") && <SpaceRulesWaiting onOpenPage={onOpenPageId} />}
@@ -646,15 +650,15 @@ export function SectionListPage({
       {/* The directory is independent of the library pages that follow it. */}
       {teamFailed ? (
         <div role="alert" className="section-list-state">
-          <p>{t(hostedSide ? "rulesSetup.teamSkillsFailed" : "rulesSetup.teamReceivedSkillsFailed")}</p>
-          <button type="button" onClick={retryTeamSkills}>{t("pageDetail.retry")}</button>
+          <p>{t(rulesSide ? "rulesSetup.teamRulesFailed" : hostedSide ? "rulesSetup.teamSkillsFailed" : "rulesSetup.teamReceivedSkillsFailed")}</p>
+          <button type="button" onClick={retryTeam}>{t("pageDetail.retry")}</button>
         </div>
       ) : linkEndedTeam ? (
         <p role="status" className="section-list-state">{t("team.joinedLinkEnded", { team: linkEndedTeam.team?.trim() || t("rulesSetup.store.teamReceived.theTeam") })}</p>
       ) : notAskedYet ? (
-        <p role="status" className="section-list-state">{t("rulesSetup.loadingSkills")}</p>
+        <p role="status" className="section-list-state">{t(rulesSide ? "rulesSetup.loadingRules" : "rulesSetup.loadingSkills")}</p>
       ) : unreachableTeam ? (
-        <p role="status" className="section-list-state">{t("rulesSetup.store.teamSkill.unreachableNone", { team: unreachableTeam.team?.trim() || t("rulesSetup.store.teamReceived.theTeam") })}</p>
+        <p role="status" className="section-list-state">{t(rulesSide ? "rulesSetup.store.teamReceived.unreachableNone" : "rulesSetup.store.teamSkill.unreachableNone", { team: unreachableTeam.team?.trim() || t("rulesSetup.store.teamReceived.theTeam") })}</p>
       ) : showSkillList && <SkillsList pluginSkills={pluginSkills} onOpenPlugin={showPlugin} listState={skillListState} onOpen={(name) => onOpenSkill?.(name)} held={heldRows} local={localLeft} shareable={localHeld} toolIds={rulesSetup?.tools?.map((tool) => tool.id)} sharedCount={heldSkills.data?.sharedCount} autoShared={heldSkills.data?.autoShared} canUse={rulesRead.hasData && (!rulesSetup || rulesSetup.adopted)} reviewEnabled={!!rulesSetup && !teamSide} teamOnly={teamSide}
         team={{ name: hostSkills.team, shared: hostSkills.rows, tiles: teamSkillTiles, received: receivedSkills }} />}
       {sections.pending ? (
@@ -722,6 +726,7 @@ export function SectionListPage({
           {teamDocs && <JoinedTeamPages variant="docs" onOpenPage={onOpenTeamPage} />}
           {empty && <p className="section-list-state section-list-empty">{t(folder !== null ? "pages.folders.empty" : `sections.empty.${section}`)}</p>}
           {empty && teamSide && sideTeam && <p className="section-list-state">{t(sideTeam.hosted ? "sections.teamSkillsHow.hosted" : "sections.teamSkillsHow.joined")}</p>}
+          {empty && rulesSide && <p className="section-list-state">{t(rulesSide.hosted ? "sections.teamRulesHow.hosted" : "sections.teamRulesHow.joined")}</p>}
           {empty && section === "docs" && folder === null && onAddSource && !archived.isPending && !hasArchivedPages && (
             <p className="section-list-state section-list-first-step">
               {t("sections.firstStep")}

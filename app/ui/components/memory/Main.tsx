@@ -2749,6 +2749,7 @@ export default function Main({
             <ActivityFeed
               onOpenReview={(reviewItemId) => navigateTo({ kind: "distill-review", reviewItemId })}
               onOpenPage={(pageId) => navigateTo({ kind: "page", pageId })}
+              onOpenTeamPage={(teamId, pageId) => navigateTo({ kind: "team-page", teamId, pageId })}
               onOpenSkill={openSkillTile}
               onOpenRules={() => navigateSection("rules")}
               onNavigateMemory={(sid) => navigateTo({ kind: "memory", sourceId: sid })}
