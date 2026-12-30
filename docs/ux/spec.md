@@ -937,7 +937,7 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `UX-SAVE-3 keeps the caret in the title after a refused rename, so Escape only cancels it`.
 - **UX-SAVE-4** `shipped` An open window keeps its lists of pages up to date by
   itself. A page an AI tool wrote, or one that arrived from another computer,
-  is there within seconds (up to 20 while many arrive, longer in a very large
+  is there within seconds (up to 30 while many arrive, longer in a very large
   library), and one an AI tool or another computer deleted goes; nobody has to
   load the window again. What is being typed in an open page is never touched.
   Proposed by an agent (2026-12-30), not yet settled by the maintainer. Test

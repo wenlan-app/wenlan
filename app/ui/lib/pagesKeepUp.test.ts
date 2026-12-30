@@ -126,8 +126,9 @@ it("UX-SAVE-4 an older read of the Pages list that ends late does not hide the n
   const { client, wenlan, inPages, end } = await open([page("soup")]);
   wenlan.pages = [page("stew"), page("soup")];
   await vi.advanceTimersByTimeAsync(5_000);
+  await vi.advanceTimersByTimeAsync(1_000);
   client.setQueryData(["pages", "active"], [page("soup")]);
-  await vi.advanceTimersByTimeAsync(5_000);
+  await vi.advanceTimersByTimeAsync(20_000);
   expect(inPages()).toEqual(["soup", "stew"]);
   end();
 });
@@ -138,5 +139,27 @@ it("UX-SAVE-4 a draft published and then deleted in another window does not come
   wenlan.archived = [page("stew", 3, "archived")];
   await vi.advanceTimersByTimeAsync(5_000);
   expect(inDrafts()).toEqual(["plan"]);
+  end();
+});
+
+it("UX-SAVE-4 a page put back elsewhere stays in a Pages list read since", async () => {
+  const { client, wenlan, shown, inPages, end } = await open([page("soup"), page("stew")]);
+  wenlan.pages = [page("soup")];
+  wenlan.archived = [page("stew", 2, "archived")];
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(inPages()).toEqual(["soup"]);
+
+  wenlan.archived = [];
+  wenlan.pages = [page("stew", 3), page("soup")];
+  await vi.advanceTimersByTimeAsync(1_000);
+  await client.refetchQueries({ queryKey: ["pages", "active"] });
+  for (let second = 0; second < 25; second += 1) {
+    expect(inPages()).toEqual(["soup", "stew"]);
+    await vi.advanceTimersByTimeAsync(1_000);
+  }
+  expect(shown()).toEqual(["stew", "soup"]);
+  const { reads } = wenlan;
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(wenlan.reads).toBe(reads);
   end();
 });
