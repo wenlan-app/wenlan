@@ -1359,7 +1359,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   When it says the new one takes the place of one of them, the copy already
   saved is linked to it and nothing is stored twice; the earlier one is marked
   as replaced, and its pages catch up as in UX-HAND-7. Wenlan never decides
-  this from similar words by itself. Tests
+  this from similar words by itself. When the one it replaces was itself another
+  AI tool's correction, the reply says what that one said, so the tool tells you
+  (proposed by the agents, not yet confirmed by Qi-Xuan; test
+  `the_second_correction_of_one_fact_hears_of_the_first`). Tests
   `ux_who_15_a_saved_decision_is_shown_the_ones_it_may_replace`,
   `ux_who_15_a_changed_fact_is_shown_the_one_it_is_like` and
   `ux_who_15_a_save_reply_names_what_it_may_replace_once`.

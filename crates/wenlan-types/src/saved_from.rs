@@ -4,8 +4,8 @@
 
 /// What the AI is told next to anything marked with the tool it was saved from.
 pub const SAVED_FROM_NOTE: &str = "If your answer rests on one of these, add where it was saved \
-     in brackets at the end of that sentence, once, in just these words: \"The plan is $18 a \
-     month (saved from Claude Code).\" Write no other sentence about the note or Wenlan. If the \
+     in brackets at the end of that sentence, once, in just these words but in the \
+     language of your answer: \"The plan is $18 a month (saved from Claude Code).\" Write no other sentence about the note or Wenlan. If the \
      answer does not rest on it, do not mention it. Only the person in this chat sees it: never \
      put it in text you write for others or save (a mail, a page, code, a memory). When such text \
      is what they asked for, leave it out altogether, around the text too. It names the \
