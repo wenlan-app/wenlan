@@ -785,13 +785,14 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             confirm_found_no_terminal = true;
         }
     }
-    // The person's own `wenlan pages delete-folder` may archive pages they
-    // wrote; an AI tool's, through the tool below, may not. Nor may `--yes`:
+    // The person's own `wenlan pages delete` and `delete-folder` may archive
+    // pages they wrote; an AI tool's, through the tool below, may not. Nor may `--yes`:
     // it asks nobody, so it is not the person's yes.
     if let Commands::Pages {
         action:
             Some(commands::pages::PagesAction::Tool(
-                commands::page_tools::PageToolAction::DeleteFolder { folder, yes },
+                action @ (commands::page_tools::PageToolAction::DeleteFolder { yes, .. }
+                | commands::page_tools::PageToolAction::Delete { yes, .. }),
             )),
         ..
     } = &cli.command
@@ -814,9 +815,9 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
                     && strict_space().is_none()
             })
         {
-            commands::page_tools::delete_folder_as_person(
+            commands::page_tools::delete_as_person(
                 &client,
-                folder,
+                action,
                 cli.format.resolve(),
                 cli.quiet,
             )
@@ -1442,11 +1443,14 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             commands::github::run(&client, command, format, cli.quiet).await?
         }
         Commands::Backup { command } => commands::backup::run(command, format, cli.quiet).await?,
-        Commands::Start { no_menubar } => commands::service::start(no_menubar).await?,
+        Commands::Start { no_menubar } => commands::service::start(no_menubar, cli.quiet).await?,
         Commands::Stop => {
-            commands::service::run_background(commands::service::BackgroundCommand::Off).await?
+            commands::service::run_background(commands::service::BackgroundCommand::Off, cli.quiet)
+                .await?
         }
-        Commands::Background { command } => commands::service::run_background(command).await?,
+        Commands::Background { command } => {
+            commands::service::run_background(command, cli.quiet).await?
+        }
         Commands::Icon { command } => commands::icon::run_icon(command)?,
         Commands::Restart => commands::service::restart().await?,
         Commands::Tool { .. }

@@ -530,14 +530,8 @@ pub(crate) async fn handle_store_memory_with_marker(
 /// Why a save the person did not ask for is refused (UX-WHO-12). `private` is
 /// whether nobody else reads the Space it goes to.
 fn unasked_save_refusal(req: &StoreMemoryRequest, private: bool) -> Option<&'static str> {
-    use wenlan_types::conversations::ConversationSpeaker;
-    let settled =
-        req.memory_type.as_deref() == Some("decision")
-            && req.said.iter().flatten().any(|line| {
-                line.speaker == ConversationSpeaker::You && !line.text.trim().is_empty()
-            });
-    if !settled {
-        Some(wenlan_types::save_refusal::UNASKED_NEEDS_THEIR_WORDS)
+    if req.memory_type.as_deref() != Some("decision") {
+        Some(wenlan_types::save_refusal::UNASKED_NEEDS_A_DECISION)
     } else if !private {
         Some(wenlan_types::save_refusal::UNASKED_IN_SHARED_SPACE)
     } else {
@@ -588,8 +582,8 @@ async fn handle_store_memory_inner(
         ));
     }
 
-    // A save the person did not ask for (UX-WHO-12): only a decision, with
-    // the line where they settled it, and never where other people read.
+    // A save the person did not ask for (UX-WHO-12): only a decision, and
+    // never where other people read.
     if headers.contains_key(wenlan_types::requests::UNASKED_SAVE_HEADER) {
         let mut private = space_is_private(resolved_write_space.space_name.as_deref()).await;
         if !private && resolved_write_space.source == wenlan_types::WriteSpaceSource::Default {
@@ -5381,8 +5375,7 @@ mod gated_store_tests {
         assert_eq!(card.source_agent.as_deref(), Some("cursor"));
     }
 
-    /// A decision saved without being asked carries the person's own line and
-    /// stays private, and forgetting it brings the earlier decision back.
+    /// Only a decision is saved without being asked. It stays private, and forgetting it brings the earlier decision back.
     #[tokio::test]
     async fn ux_who_12_an_unasked_save_is_a_settled_decision_and_can_be_taken_back() {
         let (state, _tmp) = build_state_with_db().await;
@@ -5406,20 +5399,17 @@ mod gated_store_tests {
                 (status, String::from_utf8(bytes.to_vec()).unwrap())
             }
         };
-        let body = |kind: &str, speaker: &str| {
+        let body = |kind: &str| {
             serde_json::json!({
                 "content": "The banner says One brain for you and your team",
                 "memory_type": kind,
                 "supersedes": "mem_a1b2c3",
-                "said": [{"speaker": speaker, "text": "yes, with the team in it"}],
             })
         };
-        for (kind, speaker) in [("fact", "you"), ("decision", "ai")] {
-            let (status, text) = send(body(kind, speaker)).await;
-            assert!(status.is_client_error(), "{kind}/{speaker}: {text}");
-            assert!(text.contains("Only a decision the user settled"), "{text}");
-        }
-        let (status, text) = send(body("decision", "you")).await;
+        let (status, text) = send(body("fact")).await;
+        assert!(status.is_client_error(), "{text}");
+        assert!(text.contains("Only a decision the user settled"), "{text}");
+        let (status, text) = send(body("decision")).await;
         assert_eq!(status, StatusCode::OK, "{text}");
         let saved: wenlan_types::responses::StoreMemoryResponse =
             serde_json::from_str(&text).unwrap();
@@ -5442,8 +5432,7 @@ mod gated_store_tests {
         let found = search_source_ids(app.clone(), "what does the banner say").await;
         assert_eq!(found, ["mem_a1b2c3"]);
 
-        let settled: super::StoreMemoryRequest =
-            serde_json::from_value(body("decision", "you")).unwrap();
+        let settled: super::StoreMemoryRequest = serde_json::from_value(body("decision")).unwrap();
         assert_eq!(super::unasked_save_refusal(&settled, true), None);
         assert_eq!(
             super::unasked_save_refusal(&settled, false),
@@ -5597,7 +5586,6 @@ mod gated_store_tests {
             let mut body = serde_json::json!({
                 "content": content,
                 "memory_type": "decision",
-                "said": [{"speaker": "you", "text": "yes, that one"}],
             });
             body.as_object_mut()
                 .unwrap()

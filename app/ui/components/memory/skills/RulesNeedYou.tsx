@@ -513,9 +513,9 @@ function skillBlockedLines(t: TFunction, language: string | undefined, blocked: 
   return [t("rulesSetup.need.skillBlocked", { count: tools.length, tools: list, button }), t("rulesSetup.need.skillBlockedShort", { count: tools.length, tools: list })];
 }
 
-/** One skill several tools each keep as their own, different copy (UX-SKILL-53): one plain line
- *  on who is newer, See changes between the newer and the next copy, and two answers. Nothing is greyed:
- *  the newer copy goes to the tools that already hold the skill. */
+/** One skill several tools each keep as their own, different copy (UX-SKILL-53): each wording with the
+ *  words only it has and its own button, and Keep each tool's own. Nothing is greyed: the picked text goes
+ *  to the tools that already hold the skill. Without the wordings (a copy changed since) it says who is newer. */
 function TwinSkillRow({ rowKey, item, open, onToggle, onNote }: {
   readonly rowKey: string; readonly item: RulesReviewItem & { kind: "skill_proposal" };
   readonly open: boolean; readonly onToggle: () => void; readonly onNote: (note: ReviewNote) => void;
@@ -529,13 +529,17 @@ function TwinSkillRow({ rowKey, item, open, onToggle, onNote }: {
   const name = humanName(proposal.name);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
-  const scope = { kind: "tool" as const, tool: twin.newer };
-  async function answer(keep: boolean) {
+  const wordings = (twin.wordings?.length ?? 0) > 1 ? twin.wordings! : [];
+  /** The wordings already show every difference, so there is nothing more to open. */
+  const allSaid = wordings.length > 0 && !!twin.all_said;
+  /** The tool whose text every holder gets, or null to keep each tool's own. */
+  async function answer(tool: string | null) {
     setBusy(true);
     setFailed(null);
     try {
-      if (keep) await reviewRulesSkill({ id: proposal.id, action: "dismiss" });
+      if (tool === null) await reviewRulesSkill({ id: proposal.id, action: "dismiss" });
       else {
+        const scope = { kind: "tool" as const, tool };
         const result = await reviewRulesSkill({ id: proposal.id, action: "preview", scope });
         if (!isSkillPreview(result) || result.delivery.blocked.length) throw new Error("Skill review is blocked");
         await reviewRulesSkill({ id: proposal.id, action: "accept", scope, token: result.delivery.token });
@@ -543,7 +547,13 @@ function TwinSkillRow({ rowKey, item, open, onToggle, onNote }: {
       await client.cancelQueries({ queryKey: [...SKILL_PREVIEW_KEY, proposal.id] });
       client.removeQueries({ queryKey: [...SKILL_PREVIEW_KEY, proposal.id] });
       await dropAnswered(client, (other) => other.id === item.id);
-      onNote({ failed: false, message: keep ? t("rulesSetup.need.skillTwinKept", { name }) : t("rulesSetup.need.skillTwinUsed", { name, tools: toolList(language, [twin.newer, ...twin.older].map(savedToolName)) }) });
+      if (tool === null) onNote({ failed: false, message: t("rulesSetup.need.skillTwinKept", { name }) });
+      else {
+        // The line with See what changed and Undo says it; a note only where there is no such line.
+        await refreshRulesSetup(client, true);
+        const told = client.getQueryData<RulesReviewList>(RULES_REVIEW_QUERY_KEY)?.sent?.some((line) => line.id === `sent:skill:${proposal.id}`);
+        if (!told) onNote({ failed: false, message: t("rulesSetup.need.skillTwinUsed", { name, tools: toolList(language, [twin.newer, ...twin.older].map(savedToolName)) }) });
+      }
     } catch (error) {
       setFailed(t(isRulesBusy(error) ? "rulesSetup.busyNothingChanged" : isSkillReviewStale(error) ? "rulesSetup.need.skillChanged" : "rulesSetup.changeFailed"));
     } finally {
@@ -552,15 +562,28 @@ function TwinSkillRow({ rowKey, item, open, onToggle, onNote }: {
     }
   }
   const actions = <>
-    <Button type="button" size="sm" variant="primary" disabled={busy} onClick={() => void answer(false)}>{t("rulesSetup.need.skillTwinUseNewer")}</Button>
-    <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void answer(true)}>{t("rulesSetup.need.skillTwinKeep")}</Button>
+    {!wordings.length && <Button type="button" size="sm" variant="primary" disabled={busy} onClick={() => void answer(twin.newer)}>{t("rulesSetup.need.skillTwinUseNewer")}</Button>}
+    <Button type="button" size="sm" variant={wordings.length ? "secondary" : "ghost"} disabled={busy} onClick={() => void answer(null)}>{t("rulesSetup.need.skillTwinKeep")}</Button>
   </>;
   return (
     <Row rowKey={rowKey} titleId={titleId} title={skillProposalTitle(t, proposal, savedToolName)} open={open}
       extra={<>
-        <p className="rules-need-sub rules-need-why">{t("rulesSetup.need.skillTwinNewer", { tool: savedToolName(twin.newer) })}</p>
-        <button type="button" className="rules-need-link" aria-expanded={open} onClick={onToggle}>
-          {t(open ? "rulesSetup.need.hideChanges" : "rulesSetup.need.seeChanges")}</button>
+        {!wordings.length && <p className="rules-need-sub rules-need-why">{t("rulesSetup.need.skillTwinNewer", { tool: savedToolName(twin.newer) })}</p>}
+        {wordings.map((wording, at) => {
+          const tools = toolList(language, wording.tools.map(savedToolName));
+          return <div key={wording.tools[0]} className="rules-need-wording" role="group" aria-label={tools}>
+            <div>
+              <p className="rules-need-wording-from">{at === 0 ? t("rulesSetup.need.wordingNewer", { tools }) : tools}</p>
+              {wording.says?.map((text, line) => <p key={line}>{text}</p>)}
+              {wording.lacks?.map((text, line) => <p key={line}>{t("rulesSetup.need.wordingLacks", { text })}</p>)}
+              {!!wording.more && <p className="rules-need-sub">{t("rulesSetup.skillList.moreSentences", { count: wording.more })}</p>}
+              {!!wording.other_files?.length && <p className="rules-need-sub">{t("rulesSetup.need.wordingFiles", { files: wording.other_files.join(", ") })}</p>}
+            </div>
+            <Button type="button" size="sm" variant="secondary" disabled={busy} aria-label={t("rulesSetup.need.wordingUseNamed", { tools })} onClick={() => void answer(wording.tools[0])}>{t("rulesSetup.need.wordingUse")}</Button>
+          </div>;
+        })}
+        {!allSaid && <button type="button" className="rules-need-link" aria-expanded={open} onClick={onToggle}>
+          {t(open ? "rulesSetup.need.hideChanges" : "rulesSetup.need.seeChanges")}</button>}
         {failed && <p className="rules-setup-note" role="alert">{failed}</p>}
       </>}
       actions={actions} narrowActions={actions}>

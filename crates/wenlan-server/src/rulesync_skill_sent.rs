@@ -13,9 +13,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use wenlan_core::rulesync_skill::same_skill_reading;
 use wenlan_types::personal_rules::WebSuggestionStatus;
-use wenlan_types::rulesync::{SkillUpdateTaken, ToolChangeSentLine};
+use wenlan_types::rulesync::{
+    LeftOutReason, SkillUpdateTaken, ToolChangeSentLine, ToolLeftOut, MOST_WORDS_SHOWN,
+};
+
 use wenlan_types::rulesync_skill::{SaveSkillResult, SkillHold};
+use wenlan_types::text_change::{changes_from_each, TextChange, TextChanges};
 
 use super::*;
 
@@ -47,6 +52,23 @@ pub(super) struct SentEdit<Content = Vec<u8>> {
     /// text, and Undo gives each of `tools` its own copy back.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub twin: bool,
+    /// With `twin`: the exact copy each of `tools` had, for Undo. Empty in a
+    /// record from before each tool's was kept; `before` is then every tool's.
+    #[serde(default = "BTreeMap::new", skip_serializing_if = "BTreeMap::is_empty")]
+    pub own: BTreeMap<SavedSkillTool, OwnText<Content>>,
+    /// The connected tools it did not go to. `None` in a record from before
+    /// they were noted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_out: Option<Vec<ToolLeftOut>>,
+}
+
+/// One tool's copy of a skill as it was.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(bound(deserialize = "Content: Deserialize<'de>"))]
+pub(super) struct OwnText<Content = Vec<u8>> {
+    pub folder: PathBuf,
+    pub files: BTreeMap<PathBuf, Content>,
+    pub modes: SkillModes,
 }
 
 /// An AI tool's save of a skill Wenlan sent on by itself (UX-SKILL-50). One
@@ -131,6 +153,8 @@ pub(super) fn saved_as(data: &Path, code: &str) -> Result<Option<String>> {
 const ID: &str = "sent:skill:";
 /// How long a sent edit stays listed.
 pub(super) const LISTED_FOR: u64 = wenlan_types::rulesync::UNDO_KEPT_SECS;
+/// The edits of one skill that can be undone one after the other.
+const MOST_UNDOS: usize = 5;
 const NOT_UNDOABLE: &str = "This change can no longer be undone";
 const MOST_REFUSED: usize = 256;
 static LAST_ANSWER_AT: AtomicU64 = AtomicU64::new(0);
@@ -344,20 +368,28 @@ pub(crate) fn sent_edit_lines(data: &Path) -> Result<Vec<ToolChangeSentLine>> {
     } else {
         None
     };
+    // Of one skill only the newest change that still holds: undoing it brings
+    // the one before back.
+    let mut told = BTreeSet::new();
     Ok(state
         .sent
         .iter()
         .rev()
         .filter(|sent| now.saturating_sub(sent.at) < LISTED_FOR)
         .filter(|sent| {
-            let same = |kept: &_, after: &_| same_stored_files(&root, kept, after);
             if sent.twin {
-                still_holds_newer(&state, sent, same)
+                still_holds_newer(&state, sent, |kept, after| {
+                    same_stored_reading(&root, kept, after)
+                })
             } else {
-                still_holds(&state, &sent.name, &sent.after, same)
+                still_holds(&state, &sent.name, &sent.after, |kept, after| {
+                    same_stored_files(&root, kept, after)
+                })
             }
         })
-        .map(|sent| ToolChangeSentLine {
+        .filter(|sent| told.insert(&sent.name))
+        .map(|sent| (sent, changed_words(&root, &replaced(sent), &sent.after)))
+        .map(|(sent, (changes, all_changes))| ToolChangeSentLine {
             id: sent.id.clone(),
             name: sent.name.clone(),
             tool: sent.tool.display_name().to_owned(),
@@ -366,6 +398,19 @@ pub(crate) fn sent_edit_lines(data: &Path) -> Result<Vec<ToolChangeSentLine>> {
             from_library: false,
             added: false,
             answer: None,
+            changes,
+            all_changes,
+            other_files: replaced(sent)
+                .into_iter()
+                .flat_map(|before| other_files(before, &sent.after))
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect(),
+            left_out: sent.left_out.clone(),
+            earlier: sent.twin
+                && !tool_holds(&state, &sent.name, sent.tool, &sent.after, |kept, after| {
+                    same_stored_reading(&root, kept, after)
+                }),
             at: sent.at,
         })
         .chain(
@@ -389,7 +434,13 @@ pub(crate) fn sent_edit_lines(data: &Path) -> Result<Vec<ToolChangeSentLine>> {
                         same_stored_files(&root, kept, after)
                     })
                 })
-                .map(|flowed| ToolChangeSentLine {
+                .map(|flowed| {
+                    (
+                        flowed,
+                        changed_words(&root, &[&flowed.before], &flowed.after),
+                    )
+                })
+                .map(|(flowed, (changes, all_changes))| ToolChangeSentLine {
                     id: flowed.id.clone(),
                     name: flowed.name.clone(),
                     tool: String::new(),
@@ -407,10 +458,126 @@ pub(crate) fn sent_edit_lines(data: &Path) -> Result<Vec<ToolChangeSentLine>> {
                         }
                         .to_owned()
                     }),
+                    changes,
+                    all_changes,
+                    other_files: other_files(&flowed.before, &flowed.after),
+                    left_out: None,
+                    earlier: false,
                     at: flowed.at,
                 }),
         )
         .collect())
+}
+
+/// Every copy `sent` replaced.
+fn replaced(sent: &SentEdit<SkillBlobHash>) -> Vec<&BTreeMap<PathBuf, SkillBlobHash>> {
+    if sent.own.is_empty() {
+        return vec![&sent.before];
+    }
+    sent.own.values().map(|own| &own.files).collect()
+}
+
+/// The old words of every copy in `before` and the new ones of a skill's own
+/// text. Nothing for a new skill, or when a copy cannot be read: the line then
+/// only says it changed.
+fn changed_words(
+    root: &FileRoot,
+    before: &[&BTreeMap<PathBuf, SkillBlobHash>],
+    after: &BTreeMap<PathBuf, SkillBlobHash>,
+) -> (Option<TextChanges>, Vec<TextChange>) {
+    let read = |files: &BTreeMap<PathBuf, SkillBlobHash>| {
+        let path = files.get(Path::new("SKILL.md"))?.path().ok()?;
+        match root.read_private(&path, None) {
+            Ok(Snapshot::File { bytes, .. }) => {
+                String::from_utf8(bytes).ok().map(|text| words_of(&text))
+            }
+            _ => None,
+        }
+    };
+    let before: Option<BTreeSet<String>> = before.iter().map(|files| read(files)).collect();
+    let (Some(before), Some(after)) = (before, read(after)) else {
+        return (None, Vec::new());
+    };
+    let before: Vec<String> = before.into_iter().collect();
+    changes_from_each(&before, &after, MOST_WORDS_SHOWN)
+}
+
+/// The files beside SKILL.md that differ.
+fn other_files(
+    before: &BTreeMap<PathBuf, SkillBlobHash>,
+    after: &BTreeMap<PathBuf, SkillBlobHash>,
+) -> Vec<String> {
+    let paths: BTreeSet<&PathBuf> = before.keys().chain(after.keys()).collect();
+    paths
+        .into_iter()
+        .filter(|path| path.as_path() != Path::new("SKILL.md"))
+        .filter(|path| !before.is_empty() && before.get(*path) != after.get(*path))
+        .map(|path| path.to_string_lossy().replace('\\', "/"))
+        .collect()
+}
+
+/// What a person reads in a SKILL.md: its description on one line, however
+/// the header wraps it, the header's other lines, and the text under it.
+pub(super) fn words_of(skill_md: &str) -> String {
+    let Some(front) = skill_registry::front_matter_text(skill_md) else {
+        return skill_md.to_owned();
+    };
+    let description =
+        skill_registry::front_matter_field(skill_md, "description").unwrap_or_default();
+    let mut words = description.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut in_description = false;
+    for line in front.lines() {
+        if !line.starts_with(char::is_whitespace) && !line.is_empty() {
+            in_description = line.starts_with("description:");
+        }
+        if !in_description {
+            words.push('\n');
+            words.push_str(line);
+        }
+    }
+    let body = skill_md
+        .split_once(front)
+        .map_or(skill_md, |(_, rest)| rest);
+    words.push('\n');
+    words.push_str(body);
+    words
+}
+
+/// The connected tools that did not get `after`: those without the skill and
+/// those that keep another version. One whose folder cannot be read counts as
+/// keeping its own, so the line never says it has the newest text.
+fn left_out(
+    setup: &Setup,
+    name: &str,
+    after: &BTreeMap<PathBuf, Vec<u8>>,
+    got_it: &BTreeSet<SavedSkillTool>,
+) -> Result<Vec<ToolLeftOut>> {
+    let enrolled = setup.enrolled_target_ids()?;
+    let home = SkillHome::open(&setup.home)?;
+    let mut out = Vec::new();
+    for target in rulesync_personal::PERSONAL_TARGETS {
+        if !enrolled.contains(target.id) || got_it.contains(&target.tool) {
+            continue;
+        }
+        let mut why = Some(LeftOutReason::NotThere);
+        for root in target.skill_roots() {
+            match home.package(&Path::new(root).join(name), target.tool) {
+                Ok(None) => {}
+                Ok(Some(copy)) if same_skill_reading(&copy.files(), after) => {
+                    why = None;
+                }
+                Ok(Some(_)) | Err(_) => {
+                    why = Some(LeftOutReason::OwnVersion);
+                    break;
+                }
+            }
+        }
+        out.extend(why.map(|why| ToolLeftOut {
+            tool: target.tool.display_name().to_owned(),
+            why,
+        }));
+    }
+    Ok(out)
 }
 
 /// Two saved copies, by blob hash, are the same skill.
@@ -425,6 +592,28 @@ fn same_stored_files(
                 hash == other
                     || path == Path::new("SKILL.md")
                         && same_but_blank_lines(root, path, hash, other)
+            })
+        })
+}
+
+/// Two saved copies, by blob hash, read the same: a tool's header may be laid
+/// out its own way. One that cannot be read is a different one.
+fn same_stored_reading(
+    root: &FileRoot,
+    kept: &BTreeMap<PathBuf, SkillBlobHash>,
+    after: &BTreeMap<PathBuf, SkillBlobHash>,
+) -> bool {
+    let read =
+        |path: &PathBuf, hash: &SkillBlobHash| match root.read_private(&hash.path().ok()?, None) {
+            Ok(Snapshot::File { bytes, .. }) => Some(BTreeMap::from([(path.clone(), bytes)])),
+            _ => None,
+        };
+    kept.len() == after.len()
+        && kept.iter().all(|(path, hash)| {
+            after.get(path).is_some_and(|other| {
+                hash == other
+                    || matches!((read(path, hash), read(path, other)), (Some(first), Some(second))
+                        if same_skill_reading(&first, &second))
             })
         })
 }
@@ -471,23 +660,38 @@ fn still_holds<Content>(
         })
 }
 
-/// Every tool the newest copy went to, and the tool it came from, still
-/// keeps it as Wenlan wrote it (UX-SKILL-53).
+/// Every tool the newest copy went to still keeps it as Wenlan wrote it
+/// (UX-SKILL-53). The tool it came from may have moved on: Undo leaves its
+/// copy alone.
 fn still_holds_newer<Content>(
     state: &SkillState<Content>,
     sent: &SentEdit<Content>,
     same: impl Fn(&BTreeMap<PathBuf, Content>, &BTreeMap<PathBuf, Content>) -> bool,
 ) -> bool {
     !state.review_holds.contains_key(&sent.name)
-        && state.kept.get(&sent.name).is_some_and(|skill| {
-            skill.shared.is_none()
-                && std::iter::once(&sent.tool).chain(&sent.tools).all(|tool| {
-                    skill
-                        .tools
-                        .get(tool)
-                        .is_some_and(|kept| same(kept, &sent.after))
-                })
-        })
+        && state
+            .kept
+            .get(&sent.name)
+            .is_some_and(|skill| skill.shared.is_none())
+        && sent
+            .tools
+            .iter()
+            .all(|&tool| tool_holds(state, &sent.name, tool, &sent.after, &same))
+}
+
+/// `tool` keeps `after` as its own copy of the skill.
+fn tool_holds<Content>(
+    state: &SkillState<Content>,
+    name: &str,
+    tool: SavedSkillTool,
+    after: &BTreeMap<PathBuf, Content>,
+    same: impl Fn(&BTreeMap<PathBuf, Content>, &BTreeMap<PathBuf, Content>) -> bool,
+) -> bool {
+    state
+        .kept
+        .get(name)
+        .and_then(|skill| skill.tools.get(&tool))
+        .is_some_and(|kept| same(kept, after))
 }
 
 /// Send every plain skill edit on, retaining the files the review wrote.
@@ -667,6 +871,8 @@ fn send(
     // With nothing sent there is nothing to list or undo.
     if !tools.is_empty() {
         let at = now();
+        let got_it = tools.iter().copied().chain([tool]).collect();
+        let left_out = left_out(setup, &name, &after, &got_it)?;
         store
             .state
             .sent
@@ -684,6 +890,8 @@ fn send(
             after_modes,
             at,
             twin: false,
+            own: BTreeMap::new(),
+            left_out: Some(left_out),
         });
     }
     let token = prepared.preview.token.clone();
@@ -700,8 +908,8 @@ fn send(
 /// Copies of one skill that tools keep as their own differ (UX-SKILL-53):
 /// the newest is used in every tool that holds the skill, the Rules page
 /// says so once, and Undo gives each tool its own copy back. It stays a
-/// question when the copies could run something, the older copies differ
-/// from each other, or a tool would get a file it did not have.
+/// question when the copies could run something, two tools changed the skill
+/// differently, or a tool would get a file it did not have.
 fn use_the_newest(
     setup: &Setup,
     card: &str,
@@ -716,7 +924,7 @@ fn use_the_newest(
         .context("this skill proposal is no longer current")?;
     let (
         Some(twin),
-        SavedSkillScope::Tool { tool },
+        SavedSkillScope::Tool { .. },
         Candidate::Tool {
             snapshot,
             changes: None,
@@ -727,12 +935,37 @@ fn use_the_newest(
         bail!("not copies of one skill");
     };
     let name = draft.name.clone();
+    ensure!(!twin.asks, "the person says which text every tool gets");
     ensure!(
         draft.web.is_none() && !store.state.review_holds.contains_key(&name),
         "this skill is under review"
     );
+    // An AI tool's different version of it waits too: the person picks.
+    ensure!(
+        !store
+            .state
+            .proposals
+            .values()
+            .chain(store.state.parked.values())
+            .any(|other| other.name == name && matches!(other.source, Candidate::Agent { .. })),
+        "another suggestion for this skill is waiting"
+    );
     let after = snapshot.files();
     let after_modes = snapshot.modes();
+    let keys = [
+        text_key(&name, &after)?,
+        text_key(&name, &as_suggested(&after))?,
+    ];
+    ensure!(
+        !store
+            .state
+            .declined
+            .iter()
+            .any(|old| old.name == name && keys.contains(&old.key)),
+        "the person left this text out before"
+    );
+    let one_edit = twin.one_edit;
+    let sent = one_text(setup, card, draft)?;
     let differing: BTreeSet<&Path> = twin
         .copies
         .iter()
@@ -747,9 +980,10 @@ fn use_the_newest(
     let first = older.first().context("no copy differs")?;
     let (before, before_modes) = (first.files(), first.modes());
     ensure!(
-        older
-            .iter()
-            .all(|copy| copy.files() == before && copy.modes() == before_modes),
+        one_edit
+            || older
+                .iter()
+                .all(|copy| copy.files() == before && copy.modes() == before_modes),
         "the older copies differ from each other"
     );
     let runs = |files: &BTreeMap<PathBuf, Vec<u8>>, modes: &SkillModes| {
@@ -760,11 +994,13 @@ fn use_the_newest(
     };
     ensure!(
         !runs(&after, &after_modes)
-            && !runs(&before, &before_modes)
-            && !crate::rulesync_routes::skill_text_adds_a_command(&before, &after),
+            && older.iter().all(|copy| {
+                let files = copy.files();
+                !runs(&files, &copy.modes())
+                    && !crate::rulesync_routes::skill_text_adds_a_command(&files, &after)
+            }),
         "a copy can run something"
     );
-    let tools: Vec<SavedSkillTool> = older.iter().map(|copy| copy.tool).collect();
     let prepared = prepare_skill_review(setup, &mut store, card, None, |_| Ok(()), &render, None)?;
     ensure!(
         prepared.preview.blocked.is_empty() && prepared.preview.cleared_overrides.is_empty(),
@@ -774,25 +1010,7 @@ fn use_the_newest(
         only_replaces_plain_files(&prepared.preview.files),
         "a tool would get a file it did not have, or one it can run"
     );
-    let at = now();
-    store
-        .state
-        .sent
-        .retain(|old| old.name != name && at.saturating_sub(old.at) < LISTED_FOR);
-    store.state.sent.push(SentEdit {
-        id: format!("{ID}{card}"),
-        name,
-        tool,
-        tools,
-        before,
-        before_modes,
-        before_by: None,
-        reviewed: BTreeSet::new(),
-        after,
-        after_modes,
-        at,
-        twin: true,
-    });
+    store.state.tell_sent(sent);
     let token = prepared.preview.token.clone();
     let result = accept_skill_review(setup, store, prepared, Some(&token))
         .map_err(|error| anyhow::anyhow!("{error:?}"))?;
@@ -804,6 +1022,111 @@ fn use_the_newest(
     })
 }
 
+/// What Undo and See what changed need once every copy of `draft`'s skill
+/// takes its text: each copy that is not already that text byte for byte is
+/// kept as it was.
+fn one_text(setup: &Setup, card: &str, draft: &Draft) -> Result<SentEdit> {
+    let (Some(twin), SavedSkillScope::Tool { tool }, Candidate::Tool { snapshot, .. }) =
+        (&draft.twin, draft.scope, &draft.source)
+    else {
+        bail!("not copies of one skill");
+    };
+    let after = snapshot.files();
+    let copies = twin::unchanged_copies(&setup.home, twin)?;
+    let (_, first) = copies
+        .iter()
+        .zip(&twin.copies)
+        .find(|(_, copy)| copy.differs)
+        .context("no copy differs")?
+        .0;
+    let (before, before_modes) = (first.files(), first.modes());
+    let own: BTreeMap<SavedSkillTool, OwnText> = copies
+        .iter()
+        .filter(|(_, copy)| copy.files() != after)
+        .map(|(folder, copy)| {
+            let own = OwnText {
+                folder: folder.clone(),
+                files: copy.files(),
+                modes: copy.modes(),
+            };
+            (copy.tool, own)
+        })
+        .collect();
+    let tools: Vec<SavedSkillTool> = own.keys().copied().collect();
+    let got_it = tools.iter().copied().chain([tool]).collect();
+    let left_out = left_out(setup, &draft.name, &after, &got_it)?;
+    Ok(SentEdit {
+        id: format!("{ID}{card}"),
+        name: draft.name.clone(),
+        tool,
+        tools,
+        before,
+        before_modes,
+        before_by: None,
+        reviewed: BTreeSet::new(),
+        after,
+        after_modes: snapshot.modes(),
+        at: now(),
+        twin: true,
+        own,
+        left_out: Some(left_out),
+    })
+}
+
+/// The same for the text the person picked among copies that differ, so it is
+/// told with Undo like one Wenlan sent. `None` for any other card, for an
+/// answer that finishes an interrupted one (the old copies are partly gone),
+/// for a skill every tool is given, and when a tool gets or loses a file: Undo
+/// does not put those back, Restore does.
+pub(super) fn picked_text(
+    setup: &Setup,
+    state: &SkillState,
+    card: &str,
+    scope: Option<SavedSkillScope>,
+) -> Result<Option<SentEdit>> {
+    let Some(draft) = state
+        .proposals
+        .get(card)
+        .filter(|draft| draft.twin.is_some() && !state.review_holds.contains_key(&draft.name))
+        .filter(|draft| {
+            let kept = state.kept.get(&draft.name);
+            kept.is_none_or(|kept| kept.shared.is_none())
+        })
+    else {
+        return Ok(None);
+    };
+    let picked = match scope {
+        Some(SavedSkillScope::Tool { tool }) => twin::picked(&setup.home, draft, tool)?,
+        _ => None,
+    };
+    let sent = one_text(setup, card, picked.as_ref().unwrap_or(draft))?;
+    let same_files = sent
+        .own
+        .values()
+        .all(|own| own.files.keys().eq(sent.after.keys()));
+    Ok(same_files.then_some(sent))
+}
+
+impl SkillState {
+    /// List `sent` among what Wenlan told. The skill's last few earlier ones
+    /// stay, for Undo after Undo.
+    pub(super) fn tell_sent(&mut self, sent: SentEdit) {
+        self.sent.retain(|old| {
+            old.id != sent.id
+                && (old.name != sent.name || old.twin && sent.twin)
+                && sent.at.saturating_sub(old.at) < LISTED_FOR
+        });
+        let of_it = self.sent.iter().filter(|old| old.name == sent.name).count();
+        let mut too_many = (of_it + 1).saturating_sub(MOST_UNDOS);
+        self.sent.retain(|old| {
+            let drop = too_many > 0 && old.name == sent.name;
+            too_many -= usize::from(drop);
+            !drop
+        });
+        self.sent.push(sent);
+    }
+}
+
 /// Give each tool the newest copy replaced its own copy back (UX-SKILL-53).
 fn undo_newest(
     setup: &Setup,
@@ -812,19 +1135,21 @@ fn undo_newest(
     render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
 ) -> Result<SkillUpdateTaken> {
     ensure!(
-        still_holds_newer(
-            &store.state,
-            &sent,
-            crate::rulesync_routes::skill_files_equal_ignoring_blank_lines
-        ),
+        still_holds_newer(&store.state, &sent, same_skill_reading),
         "The skill changed since, so {NOT_UNDOABLE}"
     );
     for &tool in &sent.tools {
+        let (files, modes) = sent
+            .own
+            .get(&tool)
+            .map_or((&sent.before, &sent.before_modes), |own| {
+                (&own.files, &own.modes)
+            });
         store.state.keep(
             &sent.name,
             SavedSkillScope::Tool { tool },
-            sent.before.clone(),
-            sent.before_modes.clone(),
+            files.clone(),
+            modes.clone(),
         );
     }
     let sources = rulesync_personal::PERSONAL_TARGETS
@@ -837,12 +1162,23 @@ fn undo_newest(
             )
         })
         .collect();
-    let delivery = setup.plan_skill_review(
+    let mut delivery = setup.plan_skill_review(
         &sources,
         &store.state.approved_local,
         &BTreeSet::new(),
         render,
     )?;
+    delivery.write_exactly(
+        &sent
+            .own
+            .values()
+            .flat_map(|own| {
+                let file =
+                    |(path, bytes): (&PathBuf, &Vec<u8>)| (own.folder.join(path), bytes.clone());
+                own.files.iter().map(file)
+            })
+            .collect(),
+    );
     ensure!(
         delivery.report.blocked.is_empty(),
         "A tool changed its copy since, so {NOT_UNDOABLE} ({})",
@@ -858,6 +1194,13 @@ fn undo_newest(
             .mark_reviewed(&sent.name, SavedSkillScope::Tool { tool }, BTreeSet::new());
     }
     setup.apply_skill_review(delivery)?;
+    // Each copy is the person's again, down to how its header is laid out.
+    let home = SkillHome::open(&setup.home)?;
+    for (&tool, own) in &sent.own {
+        if let Some(copy) = home.package(&own.folder, tool)? {
+            store.state.approved_local.insert(own.folder.clone(), copy);
+        }
+    }
     store.save()?;
     Ok(SkillUpdateTaken {
         name: sent.name,
@@ -1225,6 +1568,29 @@ fn only_creates_plain_files(files: &[SkillDeliveryChange]) -> bool {
         file.renamed_from.is_none()
             && matches!((&file.before, &file.after), (None, after) if directory(after) || plain(after))
     })
+}
+
+/// The files with the description in quotes, the way `uploaded_files` writes a
+/// suggestion, so a tool's own copy of it is known as the same text.
+fn as_suggested(files: &BTreeMap<PathBuf, Vec<u8>>) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut files = files.clone();
+    if let Some(bytes) = files.get_mut(Path::new("SKILL.md")) {
+        if let Ok(text) = std::str::from_utf8(bytes) {
+            let mut quoted = false;
+            let lines: Vec<String> = text
+                .lines()
+                .map(|line| match line.strip_prefix("description: ") {
+                    Some(says) if !quoted && !says.starts_with(['"', '\'', '|', '>']) => {
+                        quoted = true;
+                        format!("description: {}", serde_json::json!(says.trim_end()))
+                    }
+                    _ => line.to_owned(),
+                })
+                .collect();
+            *bytes = lines.join("\n").into_bytes();
+        }
+    }
+    files
 }
 
 /// Which saved copy of a skill an AI tool's text is, for "undone before": a
@@ -2231,4 +2597,20 @@ pub(crate) fn undo_sent_edit(
         tools: names(&sent.tools),
         waiting: Vec::new(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// See what changed leaves no part out: a header line other than the
+    /// description counts, and a wrapped description does not.
+    #[test]
+    fn ux_skill_53_what_changed_covers_the_whole_header() {
+        let before = "---\nname: eli5\ndescription: Explain it simply\nmodel: small\n---\nBody.\n";
+        let wrapped = before.replace("Explain it simply", ">-\n  Explain it\n  simply");
+        assert_eq!(words_of(before), words_of(&wrapped));
+        let other = before.replace("model: small", "model: large");
+        assert_ne!(words_of(before), words_of(&other));
+    }
 }

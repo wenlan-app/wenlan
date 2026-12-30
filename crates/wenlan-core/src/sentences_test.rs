@@ -227,6 +227,56 @@ async fn a_version_checked_agent_write_lands_only_on_the_ais_sentences() {
 }
 
 #[tokio::test]
+async fn ux_who_16_a_suggestion_the_person_said_no_to_is_told_until_the_sentence_changes() {
+    let (db, _dir) = test_db().await;
+    let page = page_with_my_unsupported_line(&db, "p").await;
+    let line = "I prefer the current-thread runtime.[1]";
+    let hash = page_sentences(&db, "p").await.unwrap().sentences[2]
+        .hash
+        .clone();
+    let suggest = |text: &str| SentenceProposeRequest {
+        sentence_hash: hash.clone(),
+        text: text.into(),
+        why: None,
+        reason: Some(WeakReason::Unsupported),
+        expected_version: Some(page.version),
+    };
+    let told = |changes: Vec<TurnedDownChange>| -> Vec<(String, String)> {
+        let tell = |c: TurnedDownChange| (c.sentence, c.suggested);
+        changes.into_iter().map(tell).collect()
+    };
+
+    let first = propose_sentence(&db, "p", &suggest("I like both."), "codex")
+        .await
+        .unwrap();
+    assert!(turned_down(&db, "p").await.unwrap().is_empty(), "it waits");
+    reject_sentence_proposal(&db, "p", &first.id, None)
+        .await
+        .unwrap();
+    // A second one, and the first one again: each is told once, newest first.
+    for text in ["", "I like both."] {
+        let next = propose_sentence(&db, "p", &suggest(text), "claude-code")
+            .await
+            .unwrap();
+        reject_sentence_proposal(&db, "p", &next.id, None)
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        told(turned_down(&db, "p").await.unwrap()),
+        [
+            (line.into(), "I like both.".into()),
+            (line.into(), String::new()),
+        ]
+    );
+
+    // The person rewrites the sentence: the no was about words that are gone.
+    let mine = format!("{AI_BODY} I prefer one thread.");
+    assert!(write(&db, "p", &mine, "manual_edit", None).await.wrote);
+    assert!(turned_down(&db, "p").await.unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn a_machine_rewrite_keeps_the_citations_on_the_persons_sentence() {
     let (db, _dir) = test_db().await;
     ai_page(&db, "p", None).await;
@@ -1198,20 +1248,11 @@ async fn authored_page(db: &MemoryDB, id: &str, actor: &str) -> Page {
     db.get_page(id).await.unwrap().unwrap()
 }
 
-/// Whether an AI's request to archive `id` is refused (UX-WHO-7).
-async fn only_the_person_may_remove(db: &MemoryDB, id: &str) -> bool {
-    let page = db.get_page(id).await.unwrap().unwrap();
-    crate::post_write::page_holds_persons_work(db, &page)
-        .await
-        .unwrap()
-}
-
 #[tokio::test]
 async fn ux_who_2_a_forced_rebuild_of_an_authored_page_waits_only_when_the_person_wrote_it() {
     let (db, _dir) = test_db().await;
     seed_memory(&db, "mem-tokio", "Tokio runs async tasks").await;
     authored_page(&db, "codex_note", "codex").await;
-    assert!(!only_the_person_may_remove(&db, "codex_note").await);
     let result = forced_rebuild(&db, "codex_note", REBUILT).await;
     assert!(
         result.wrote && result.revision_card_id.is_none(),
@@ -1258,7 +1299,6 @@ async fn ux_who_2_a_forced_rebuild_of_an_authored_page_waits_only_when_the_perso
     ] {
         authored_page(&db, id, actor).await;
         db.execute_batch_for_test(sql).await;
-        assert!(only_the_person_may_remove(&db, id).await, "{id}");
         let result = forced_rebuild(&db, id, REBUILT).await;
         assert!(
             !result.wrote && result.revision_card_id.is_some(),

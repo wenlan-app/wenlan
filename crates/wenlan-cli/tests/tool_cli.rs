@@ -337,6 +337,34 @@ fn pages_delete_without_a_terminal_refuses_unless_yes() {
     assert_eq!(calls(dir.path())[1]["name"], "delete_page");
 }
 
+/// `--yes` or a Space goes as an AI tool does, which may not delete a page the
+/// person wrote: the refusal says which one to leave out.
+#[test]
+fn a_page_the_person_wrote_says_how_to_delete_it() {
+    let page = text(&json!({ "page": { "id": "page_a", "title": "Install notes", "version": 1 }, "sources": [] }).to_string());
+    let mut theirs = text("The page may hold the person's writing, so only they can remove it.");
+    theirs["isError"] = json!(true);
+    for (space, without) in [
+        (None, "Run it again without `--yes`, in your own terminal."),
+        (
+            Some("work"),
+            "without `--yes` and without a Space (`--space` or WENLAN_SPACE), in your own terminal.",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mcp = stand_in(dir.path(), &[page.clone(), theirs.clone()]);
+        let mut command = cli(&mcp);
+        if let Some(space) = space {
+            command.args(["--space", space]);
+        }
+        command
+            .args(["pages", "delete", "page_a", "--yes"])
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains(without));
+    }
+}
+
 #[test]
 fn pages_move_makes_the_missing_folder_first() {
     let dir = tempfile::tempdir().unwrap();
