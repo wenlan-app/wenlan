@@ -773,6 +773,22 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `ux_hand_14_with_no_brief_the_space_or_the_space_names_come`,
   `ux_hand_14_the_owners_web_app_gets_the_built_in_skill_too` and
   `ux_hand_14_every_skill_is_named_within_the_budget`.
+- **UX-HAND-15** `shipped` One short new fact goes into the page it belongs to:
+  the person's AI tool reads the page and may add the fact to it, by that page's
+  exact title and in the fact's own Space, but never makes a page of it alone.
+  When an AI tool has seen the short facts that wait and left them, they start no
+  other run until a new or changed fact or page comes, so nobody pays each night
+  for the same answer; asked for, the list still shows them. Automatic Steep
+  leaves such a fact to the AI tool. Proposed by the agents, not yet confirmed
+  by Qi-Xuan. Tests
+  `ux_hand_15_one_short_item_joins_its_page_but_makes_none` and
+  `ux_hand_15_short_items_a_run_left_start_no_run_until_something_is_new`.
+- **UX-HAND-16** `shipped` Pages and facts that wait for Steep are the AI tool's
+  work: it brings them up to date and names the pages in one line, or leaves
+  them for a later run and says so only when asked. It never tells the person to
+  run Steep, except in the first steps of a new library. Proposed by the agents,
+  not yet confirmed by Qi-Xuan. Test
+  `ux_hand_16_what_waits_for_steep_is_never_handed_to_the_person`.
 
 ## Home
 
