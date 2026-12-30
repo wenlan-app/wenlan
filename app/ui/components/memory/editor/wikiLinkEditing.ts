@@ -218,6 +218,17 @@ function parseWikiLinks(source: string, targets: ReadonlyMap<string, string>, ba
   return matches;
 }
 
+/**
+ * Where the hidden end of a link starts. What stands between the name and `]]`
+ * (a space, `|`, `#heading`) shows while the caret is in it. Hidden, it would
+ * push the caret out of a link still being typed: `[[Packing list` became
+ * `[[Packing ]]list`.
+ */
+function closingMarksFrom(range: ParsedWikiLink, caret: number | null): number {
+  const brackets = range.tokenTo - 2;
+  return caret !== null && caret > range.to && caret <= brackets ? brackets : range.to;
+}
+
 function overlap(a: { from: number; to: number }, b: { from: number; to: number }): boolean {
   return a.from < b.to && b.from < a.to;
 }
@@ -417,6 +428,7 @@ export function createWikiLinkEditing(
       const decorations: Array<Range<Decoration>> = [];
       const atomic: Array<Range<Decoration>> = [];
       const isEditing = this.view.contentDOM === this.view.dom.ownerDocument.activeElement;
+      const caret = isEditing ? state.selection.main.head : null;
       for (const range of visibleLinks) {
         const editingToken = isEditing && markIsRevealed(state, range.tokenFrom, range.tokenTo);
         const target = range.target;
@@ -474,7 +486,7 @@ export function createWikiLinkEditing(
           atomic.push(concealed);
         }
         if (range.to < range.tokenTo) {
-          const concealed = Decoration.replace({}).range(range.to, range.tokenTo);
+          const concealed = Decoration.replace({}).range(closingMarksFrom(range, caret), range.tokenTo);
           decorations.push(concealed);
           atomic.push(concealed);
         }
@@ -495,7 +507,7 @@ export function createWikiLinkEditing(
         ).range(range.from, range.to));
         const editingToken = isEditing && markIsRevealed(state, range.tokenFrom, range.tokenTo);
         if (editingToken) continue;
-        for (const [from, to] of [[range.tokenFrom, range.from], [range.to, range.tokenTo]] as const) {
+        for (const [from, to] of [[range.tokenFrom, range.from], [closingMarksFrom(range, caret), range.tokenTo]] as const) {
           if (from >= to) continue;
           const concealed = Decoration.replace({}).range(from, to);
           decorations.push(concealed);
