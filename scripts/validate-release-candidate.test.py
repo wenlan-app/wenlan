@@ -828,6 +828,12 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
             )
             self.assertEqual(receipt["status"], "passed")
             self.assertEqual(receipt["pr_state"], "open")
+            crossed = json.loads(json.dumps(event))
+            crossed["workflow_run"]["head_branch"] = pr_branch(other_line())
+            with self.assertRaisesRegex(
+                VALIDATOR.CandidateError, "control-plane identity mismatch"
+            ):
+                VALIDATOR.validate_candidate(crossed, api, "wenlan-app/wenlan", root)
             pr["base"]["ref"] = other_line()
             pr["head"]["ref"] = pr_branch(other_line())
             with self.assertRaisesRegex(
@@ -1866,17 +1872,23 @@ class ValidateReleaseCandidateTests(unittest.TestCase):
                     repository_id=2,
                     head_sha=HEAD_SHA,
                 )
-        mutated = json.loads(json.dumps(artifact))
-        mutated["workflow_run"]["head_repository_id"] = 99
-        with self.assertRaisesRegex(VALIDATOR.CandidateError, "identity mismatch"):
-            VALIDATOR._validate_artifact_record(
-                mutated,
-                head_branch=pr_branch(LINE),
-                expected_name=name,
-                run_id=1,
-                repository_id=2,
-                head_sha=HEAD_SHA,
-            )
+        for field, value in (
+            ("head_repository_id", 99),
+            ("head_branch", pr_branch(other_line())),
+        ):
+            mutated = json.loads(json.dumps(artifact))
+            mutated["workflow_run"][field] = value
+            with self.subTest(field=field), self.assertRaisesRegex(
+                VALIDATOR.CandidateError, "identity mismatch"
+            ):
+                VALIDATOR._validate_artifact_record(
+                    mutated,
+                    expected_name=name,
+                    run_id=1,
+                    repository_id=2,
+                    head_branch=pr_branch(LINE),
+                    head_sha=HEAD_SHA,
+                )
 
     def make_outer_artifact(
         self,
