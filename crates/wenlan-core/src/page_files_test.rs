@@ -150,9 +150,14 @@ fn ux_material_10_a_page_says_what_came_of_a_file_in_any_layout() {
         "保留 `/f/a.mp4`；棄用：舊版，檔名為 `/f/b.mp4`。",
         "Kept `/f/a.mp4`\nDropped: the noisy take, saved as `/f/b.mp4`.",
         "The volume in `/f/a.mp4` dropped, so I boosted it to match `/f/b.mp4`.",
+        "The sound of `/f/a.mp4` dropped for a second at 0:12, so I checked `/f/b.mp4`.",
     ] {
         assert_eq!(said(either), [None, None], "{either}");
     }
+    assert_eq!(
+        said("`/f/old.mp4` → `/f/new.mp4` Picked: calm, over `/f/c.wav`"),
+        [None, None, None]
+    );
     // Any item under a file's own, a new line in a cell, never a code block.
     assert_eq!(
         said("- Boat `/f/c.mp4`\n  - 4 s\n  - Dropped: dull\n- Mist `/f/d.mp4`\n\n  ```\n  Dropped: x\n  ```\n"),

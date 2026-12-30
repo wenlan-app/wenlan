@@ -189,7 +189,11 @@ fn before_the_next(words: &str) -> &str {
     sentence
         .or_else(comma)
         .map(|(at, _)| &words[..at])
-        .filter(|before| before.contains(COLONS))
+        .filter(|before| {
+            before
+                .split_once(COLONS)
+                .is_some_and(|(word, _)| !word.trim().contains(' '))
+        })
         .unwrap_or("")
 }
 
@@ -235,7 +239,8 @@ impl Said {
         // `b`", is about it up to there.
         let words = self.words.trim();
         if words.ends_with(char::is_alphanumeric) {
-            let right_after = !self.ended && words.starts_with(char::is_alphanumeric);
+            let one = self.about.len() == 1;
+            let right_after = one && !self.ended && words.starts_with(char::is_alphanumeric);
             self.words = match right_after {
                 true => before_the_next(words).to_owned(),
                 false => String::new(),
