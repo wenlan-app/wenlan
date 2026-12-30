@@ -987,6 +987,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   version undoes it. A restore is never refused because sources no longer back
   the old text; those citations are marked as weak. The Lock still holds: a
   locked page still waits as a card.
+  You can delete a page you wrote from its menu in Wenlan or by typing
+  `wenlan pages delete` in your own terminal and answering yes; it goes to
+  Archived pages and can be undone. An AI tool, a pipe or `--yes` cannot. Test
+  `ux_who_2_in_the_persons_terminal_their_own_page_can_be_deleted`.
   A page you set to follow another page is the same standing ask: when that
   page changes, the AI tool brings yours in line, your sentences included,
   and restoring an earlier version undoes it; a locked page waits as a card.
@@ -6519,7 +6523,10 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_cli_6_setup_connects_every_ai_tool_it_finds_and_says_what_is_left` and
   `ux_cli_6_setup_in_a_terminal_asks_two_things_and_says_what_you_got`. A tool that already has Wenlan, through its plugin or an earlier
   run, is left as it is. Running it again keeps a saved key, local model and
-  Steep choice, and one line says which; `keys clear`, `models clear` and `steep disable` drop them. Test
+  Steep choice, and one line says which; `keys clear`, `models clear` and `steep
+  disable` drop them. A key Anthropic refuses is not saved, and a key it could
+  not be asked about is saved and says so, test
+  `ux_cli_6_a_key_anthropic_refuses_is_not_saved`. Test
   `ux_cli_6_running_setup_again_keeps_saved_settings`. It ends with Wenlan
   running: a stopped one is started, and one still running the version from
   before an update is restarted and says so; after `wenlan stop` it stays off
