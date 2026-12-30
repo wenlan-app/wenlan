@@ -1429,11 +1429,32 @@ impl WenlanClient {
             &wenlan_types::requests::DeleteKnowledgeFolderRequest {
                 path: path.to_string(),
                 archive_pages,
+                yes: None,
             },
             None,
             true,
         )
         .await
+    }
+
+    /// Archive a page as the person, who may archive pages they wrote.
+    pub(crate) async fn delete_page_as_person(
+        &self,
+        id: &str,
+    ) -> Result<wenlan_types::responses::PageRemovalResponse> {
+        let path = format!("/api/pages/{}", page_id_in_path(id)?);
+        let request = self
+            .person_request_here(reqwest::Method::DELETE, &path)
+            .await?;
+        let url = format!("{}{path}", self.base_url);
+        ensure_ok(
+            self.send(request, &format!("DELETE {url} failed")).await?,
+            &url,
+        )
+        .await?
+        .json()
+        .await
+        .context("parsing page removal response")
     }
 
     /// A request the person makes from their own terminal, such as

@@ -3120,3 +3120,297 @@ async fn ux_chat_19_a_hand_edit_of_one_rule_fits_the_box() {
         None
     );
 }
+
+/// A daemon that keeps the page for the person, and shows it titled `title`.
+/// Nothing may be deleted without the box: a plain delete is never sent.
+async fn daemon_with_the_persons_page(title: &str) -> MockServer {
+    let daemon = MockServer::start().await;
+    Mock::given(method("DELETE"))
+        .and(path("/api/pages/page_mine"))
+        .respond_with(ResponseTemplate::new(403).set_body_json(json!({
+            "code": "page_is_the_persons",
+            "error": "page_is_the_persons: this page holds the person's own writing"
+        })))
+        .expect(0)
+        .mount(&daemon)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/pages/page_mine"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"page": {
+            "id": "page_mine", "title": title, "summary": null, "content": "body",
+            "entity_id": null, "source_memory_ids": [], "version": 3, "status": "active",
+            "created_at": "2026-10-01T00:00:00Z", "last_compiled": "2026-10-01T00:00:00Z",
+            "last_modified": "2026-10-01T00:00:00Z", "sources_updated_count": 0,
+            "stale_reason": null, "user_edited": true, "creation_kind": "authored"
+        }})))
+        .mount(&daemon)
+        .await;
+    daemon
+}
+
+async fn archive_answered(daemon: &MockServer, answer: Option<&'static str>) -> String {
+    let (mut client, _, _task) = McpTestClient::connect_with(
+        server(daemon.uri()),
+        client_info(),
+        json!({"elicitation": {}}),
+    )
+    .await;
+    let reply = client
+        .request_answering(
+            "tools/call",
+            json!({"name": "delete_page", "arguments": {"page_id": "page_mine"}}),
+            |request| {
+                let answer = answer.expect("this page is not asked about here");
+                let shown = request["params"]["message"].as_str().unwrap();
+                assert!(
+                    shown.starts_with("Delete the page “Trip plan”?")
+                        && shown.contains("may hold your own writing")
+                        && shown.contains("share it with lose it too"),
+                    "{shown}"
+                );
+                Some(answered(answer))
+            },
+        )
+        .await;
+    text_of(&reply)
+}
+
+#[tokio::test]
+async fn ux_chat_35_archiving_the_persons_page_is_asked_in_the_box() {
+    let daemon = daemon_with_the_persons_page("Trip plan").await;
+    Mock::given(method("POST"))
+        .and(path("/api/pages/page_mine/archive"))
+        .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
+        .and(body_partial_json(json!({
+            "source": "host_prompt", "shown_title": "Trip plan", "shown_version": 3
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "status": "archived", "restorable": true, "version": 4
+        })))
+        .expect(1)
+        .mount(&daemon)
+        .await;
+    let said = archive_answered(&daemon, Some("decline")).await;
+    assert!(said.contains("the page stays"), "{said}");
+    let said = archive_answered(&daemon, Some("accept")).await;
+    assert!(said.contains("archive"), "{said}");
+    assert!(!said.contains("the page stays"), "{said}");
+    daemon.verify().await;
+}
+
+/// A page changed while the person looked stays, and the AI tool is told to
+/// ask again.
+#[tokio::test]
+async fn ux_chat_35_a_page_changed_meanwhile_stays() {
+    let daemon = daemon_with_the_persons_page("Trip plan").await;
+    Mock::given(method("POST"))
+        .and(path("/api/pages/page_mine/archive"))
+        .respond_with(ResponseTemplate::new(422).set_body_json(json!({
+            "error": "page_changed: page page_mine changed while it was being archived; read it again"
+        })))
+        .expect(1)
+        .mount(&daemon)
+        .await;
+    let said = archive_answered(&daemon, Some("accept")).await;
+    assert!(said.contains("Nothing was archived; ask again"), "{said}");
+    daemon.verify().await;
+}
+
+/// A title the box would cut or that hides letters is not asked there: the
+/// person archives that page in Wenlan.
+#[tokio::test]
+async fn ux_chat_35_a_title_the_box_cannot_show_is_not_asked() {
+    for title in [
+        "Trip \u{200b}plan".to_string(),
+        "Trip plan”? Nothing is lost. “".to_string(),
+        "Trip plan ".repeat(60),
+    ] {
+        let daemon = daemon_with_the_persons_page(&title).await;
+        let said = archive_answered(&daemon, None).await;
+        assert!(said.contains("nothing was deleted"), "{said}");
+        daemon.verify().await;
+    }
+}
+
+/// A folder's pages go only after a yes in the box, which names the whole path
+/// and how many go.
+#[tokio::test]
+async fn ux_chat_35_archiving_a_folders_pages_is_asked_in_the_box() {
+    for (answer, sent) in [("decline", 0), ("accept", 1)] {
+        let daemon = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/knowledge/folders/delete"))
+            .and(body_partial_json(json!({"archive_pages": false})))
+            .respond_with(ResponseTemplate::new(409).set_body_json(json!({
+                "code": "folder_has_persons_pages",
+                "error": "“Work/Trips” holds pages with the person's own writing or locked for their review (1 of 2), so only they can delete it."
+            })))
+            .mount(&daemon)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/knowledge/folders/delete"))
+            .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
+            .and(body_partial_json(json!({
+                "archive_pages": true, "yes": {"source": "host_prompt", "shown_pages": 2}
+            })))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"path": "Work/Trips", "archived_pages": 2})),
+            )
+            .expect(sent)
+            .mount(&daemon)
+            .await;
+        let (mut client, _, _task) = McpTestClient::connect_with(
+            server(daemon.uri()),
+            client_info(),
+            json!({"elicitation": {}}),
+        )
+        .await;
+        let reply = client
+            .request_answering(
+                "tools/call",
+                json!({"name": "delete_folder", "arguments": {"path": "Work/Trips"}}),
+                |request| {
+                    let shown = request["params"]["message"].as_str().unwrap();
+                    assert!(
+                        shown.starts_with("Delete the folder “Work/Trips”?")
+                            && shown.contains("The 2 pages in it")
+                            && shown.contains("your own writing"),
+                        "{shown}"
+                    );
+                    Some(answered(answer))
+                },
+            )
+            .await;
+        let said = text_of(&reply);
+        assert_eq!(said.contains("the folder stays"), sent == 0, "{said}");
+        assert_eq!(said.contains("The person said yes"), sent == 1, "{said}");
+        // Claude Code and Codex hand the model only this part.
+        let told = reply["result"]["structuredContent"]["told"].as_str();
+        assert_eq!(told.is_some(), sent == 1, "{reply}");
+        daemon.verify().await;
+    }
+}
+
+/// A tool held to one Space asks as well. The daemon takes no yes from it, so
+/// the person's own page is refused with no question.
+#[tokio::test]
+async fn ux_chat_35_a_tool_held_to_one_space_asks_too() {
+    for (edited, answer, sent) in [
+        (false, Some("decline"), 0),
+        (false, Some("accept"), 1),
+        (true, None, 1),
+    ] {
+        let daemon = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/pages/page_ai"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"page": {
+                "id": "page_ai", "title": "Trip plan", "summary": null, "content": "body",
+                "entity_id": null, "source_memory_ids": [], "version": 3, "status": "active",
+                "created_at": "2026-10-01T00:00:00Z", "last_compiled": "2026-10-01T00:00:00Z",
+                "last_modified": "2026-10-01T00:00:00Z", "sources_updated_count": 0,
+                "stale_reason": null, "user_edited": edited, "creation_kind": "distilled"
+            }})))
+            .mount(&daemon)
+            .await;
+        let reply = if edited {
+            ResponseTemplate::new(403).set_body_json(json!({
+                "code": "page_is_the_persons",
+                "error": "page_is_the_persons: this page holds the person's own writing"
+            }))
+        } else {
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"status": "archived", "restorable": true, "version": 4}))
+        };
+        Mock::given(method("DELETE"))
+            .and(path("/api/pages/page_ai"))
+            .respond_with(reply)
+            .expect(sent)
+            .mount(&daemon)
+            .await;
+        let (mut client, _, _task) = McpTestClient::connect_with(
+            server(daemon.uri()).with_space_pin("Work".into()),
+            client_info(),
+            json!({"elicitation": {}}),
+        )
+        .await;
+        let reply = client
+            .request_answering(
+                "tools/call",
+                json!({"name": "delete_page", "arguments": {"page_id": "page_ai"}}),
+                |_| Some(answered(answer.expect("nothing to ask"))),
+            )
+            .await;
+        let said = text_of(&reply);
+        assert_eq!(said.contains("the page stays"), sent == 0, "{said}");
+        assert_eq!(said.contains("only they can remove it"), edited, "{said}");
+        daemon.verify().await;
+    }
+}
+
+/// Nothing is deleted, and nobody is asked, when the page can't be read or the
+/// daemon would keep the folder.
+#[tokio::test]
+async fn ux_chat_35_what_cannot_be_deleted_as_asked_stays() {
+    let daemon = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/pages/page_gone"))
+        .respond_with(ResponseTemplate::new(404).set_body_json(json!({"error": "not found"})))
+        .mount(&daemon)
+        .await;
+    Mock::given(method("DELETE"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&daemon)
+        .await;
+    Mock::given(method("POST"))
+        .and(body_partial_json(json!({"archive_pages": true})))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&daemon)
+        .await;
+    let folder_says = |folder: &str, code: &str, error: &str| {
+        Mock::given(method("POST"))
+            .and(path("/api/knowledge/folders/delete"))
+            .and(body_partial_json(json!({"path": folder})))
+            .respond_with(
+                ResponseTemplate::new(409).set_body_json(json!({"code": code, "error": error})),
+            )
+    };
+    folder_says(
+        "Mine",
+        "folder_is_section",
+        "“Mine” is read as rules, so it stays.",
+    )
+    .mount(&daemon)
+    .await;
+    let (mut client, _, _task) = McpTestClient::connect_with(
+        server(daemon.uri()),
+        client_info(),
+        json!({"elicitation": {}}),
+    )
+    .await;
+    for (call, asked, says) in [
+        (
+            json!({"name": "delete_page", "arguments": {"page_id": "page_gone"}}),
+            0,
+            "",
+        ),
+        (
+            json!({"name": "delete_folder", "arguments": {"path": "Mine", "archive_pages": true}}),
+            0,
+            "it stays",
+        ),
+    ] {
+        let mut boxes = 0;
+        let reply = client
+            .request_answering("tools/call", call, |_| {
+                boxes += 1;
+                Some(answered("accept"))
+            })
+            .await;
+        assert_eq!(boxes, asked, "{says}");
+        assert!(text_of(&reply).contains(says), "{}", text_of(&reply));
+    }
+    daemon.verify().await;
+}
