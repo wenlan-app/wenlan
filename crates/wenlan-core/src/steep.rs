@@ -111,6 +111,9 @@ impl SteepHolder {
 pub struct SteepSources {
     pub numbered: usize,
     pub attached: Vec<(String, String)>,
+    /// How many the claim showed beside them, which the rewrite makes sources.
+    #[serde(default)]
+    pub beside: usize,
 }
 
 /// What an on-demand claim saw, so its commit can prove nothing moved.
@@ -129,6 +132,10 @@ struct Snapshot {
     scope: ReadScope,
     /// The note's own `stale_reason` at the claim; `None` for code work.
     page_stale_reason: Option<String>,
+    /// What the sentence check left open and the claim showed.
+    open: Vec<String>,
+    /// Those of them that are no source of the page.
+    beside: Vec<String>,
     /// For `code_changed` and `code_check`: the code bases the claim is
     /// about, in the order the claim numbered them.
     code: Vec<CodeSnap>,
@@ -1084,10 +1091,22 @@ async fn claim_as(
         stale_reason
     };
 
-    let sources = match rewrite_sources(db, &page, &fence, scope, false).await? {
+    let mut sources = match rewrite_sources(db, &page, &fence, scope, false).await? {
         Ok(sources) => sources,
         Err(user) => return Ok(user),
     };
+    // What the sentence check found and could not put right belongs to what
+    // the page is read against. A rewrite makes it a source; until then it is
+    // only shown.
+    let mut open = Vec::new();
+    if stale_reason != STEEP_REASON_BASIS_CHANGED {
+        open = crate::contradiction_fix::open_points(db, &page).await?;
+        let mut all = ids.clone();
+        all.extend(open.iter().filter(|id| !ids.contains(id)).cloned());
+        if all.len() > ids.len() {
+            sources = surviving_sources(db, &all).await?;
+        }
+    }
     let (bases, basis_snap) = match claim_bases(db, &page, scope).await? {
         Ok(bases) => bases,
         Err(user) => return Ok(user),
@@ -1115,6 +1134,12 @@ async fn claim_as(
         attached_links: typed_links(db.get_page_evidence(page_id).await?),
         scope: scope.clone(),
         page_stale_reason: page.stale_reason.clone(),
+        open: open.clone(),
+        beside: open
+            .iter()
+            .filter(|id| !ids.contains(id) && sources.iter().any(|(shown, _)| shown == *id))
+            .cloned()
+            .collect(),
         code: Vec::new(),
         source_check: None,
         bases: basis_snap,
@@ -1199,6 +1224,19 @@ async fn claim_as(
                 shown(&cut.unsure)
             ));
         }
+    }
+    let open: Vec<String> = sources
+        .iter()
+        .enumerate()
+        .filter(|(_, (id, _))| open.contains(id))
+        .map(|(i, _)| format!("[{}]", i + 1))
+        .collect();
+    if !basis_work && !open.is_empty() {
+        note.push_str(&format!(
+            " Wenlan checked this page before, and it still said otherwise than {}, or may: put every \
+             sentence that does right.",
+            open.join(" and ")
+        ));
     }
     if human_owned && basis_work {
         note.push_str(
@@ -1525,6 +1563,8 @@ async fn claim_code(
                 attached_links: typed_links(db.get_page_evidence(&page.id).await?),
                 scope: scope.clone(),
                 page_stale_reason: page.stale_reason.clone(),
+                open: Vec::new(),
+                beside: Vec::new(),
                 code: snaps,
                 source_check: None,
                 bases: Vec::new(),
@@ -1640,6 +1680,8 @@ async fn claim_code(
             attached_links: Vec::new(),
             scope: scope.clone(),
             page_stale_reason: page.stale_reason.clone(),
+            open: Vec::new(),
+            beside: Vec::new(),
             code: snaps,
             source_check: None,
             bases: Vec::new(),
@@ -1695,6 +1737,8 @@ async fn claim_source_check(
             attached_links: Vec::new(),
             scope: scope.clone(),
             page_stale_reason: page.stale_reason.clone(),
+            open: Vec::new(),
+            beside: Vec::new(),
             code: Vec::new(),
             source_check: Some(asked),
             bases: Vec::new(),
@@ -2396,7 +2440,13 @@ pub async fn commit_saying(
     } else {
         &ids
     };
-    if surviving_sources(db, check_ids).await? != snapshot.sources {
+    let mut check_ids = check_ids.clone();
+    for id in &snapshot.beside {
+        if !check_ids.contains(id) {
+            check_ids.push(id.clone());
+        }
+    }
+    if surviving_sources(db, &check_ids).await? != snapshot.sources {
         release();
         return Err(SteepError::Changed(CHANGED.into()));
     }
@@ -2563,6 +2613,7 @@ pub async fn commit_saying(
         if !acknowledged {
             return Err(SteepError::Changed(CHANGED.into()));
         }
+        nothing_open(db, &page_id, &snapshot).await;
         return Ok(SteepCommit {
             page_id,
             outcome: "still_accurate",
@@ -2762,6 +2813,7 @@ pub async fn commit_saying(
         Some(SteepSources {
             numbered: numbered.len(),
             attached: snapshot.attached_links.clone(),
+            beside: snapshot.beside.len(),
         }),
         left_out,
     )
@@ -2813,6 +2865,9 @@ pub async fn commit_saying(
     } else {
         return Err(SteepError::Changed(CHANGED.into()));
     };
+    if !result.gated {
+        nothing_open(db, &page_id, &snapshot).await;
+    }
     Ok(SteepCommit {
         page_id,
         outcome,
@@ -2822,6 +2877,14 @@ pub async fn commit_saying(
         replayed: false,
         edits_not_applied: result.edits_not_applied,
     })
+}
+
+/// The whole page was read against what the sentence check had left open.
+async fn nothing_open(db: &MemoryDB, page_id: &str, snapshot: &Snapshot) {
+    let read = snapshot.open.iter().cloned().collect();
+    if let Err(error) = crate::contradiction_fix::set_open(db, page_id, &[], &read, None).await {
+        log::warn!("[steep] {page_id} is done; it is still checked again: {error}");
+    }
 }
 
 #[path = "steep_automatic.rs"]

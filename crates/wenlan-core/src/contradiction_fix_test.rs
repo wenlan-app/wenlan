@@ -1503,6 +1503,34 @@ async fn an_edit_during_a_long_check_starts_it_over() {
     assert!(after.content.contains("Line three says"));
 }
 
+/// What an earlier turn asked about and got no answer to still counts when a
+/// later one finishes the page.
+#[tokio::test]
+async fn a_line_without_an_answer_counts_over_several_turns() {
+    let (db, _dir) = test_db().await;
+    long_page(&db).await;
+    let mut all = super::AllUnfinished::default();
+    while !all.contains_key("page_long") {
+        turns(&db, 1).await;
+        all = super::all_unfinished(&db).await.unwrap();
+        all.retain(|_, waits| waits.so_far.is_some());
+    }
+    let waits = all.get_mut("page_long").unwrap();
+    let begun = waits.so_far.as_mut().unwrap();
+    begun.silent = begun.points.iter().cloned().collect();
+    db.set_app_metadata(super::UNFINISHED_KEY, &serde_json::to_string(&all).unwrap())
+        .await
+        .unwrap();
+
+    turns(&db, 12).await;
+
+    let after = db.get_page("page_long").await.unwrap().unwrap();
+    assert!(!after.content.contains(BANNER));
+    assert!(after.stale_reason.is_some());
+    let open = super::open_points(&db, &after).await.unwrap();
+    assert_eq!(open, ["new"]);
+}
+
 #[tokio::test]
 async fn ux_hand_7_a_page_that_could_not_be_checked_is_tried_again_and_never_rewritten() {
     let (db, _dir) = test_db().await;
@@ -2896,26 +2924,32 @@ async fn ux_hand_17_a_sentence_it_did_not_name_is_asked_about() {
     const BODY: &str = "We use Redis. Backups copy Redis at night.\n";
     let one = wrong(0, "Redis", Some("Postgres"));
     let both = answer(&[one.clone(), wrong(1, "Redis", Some("Postgres"))]);
+    let stays = answer(&[one.clone(), right(1)]);
     let one = answer(&[one]);
-    for (answers, now) in [
+    let half = "We use Postgres. Backups copy Redis at night.\n";
+    for (answers, now, marked) in [
         (
             vec![one.clone(), both],
             "We use Postgres. Backups copy Postgres at night.\n",
+            false,
         ),
         // It says the other stays true.
-        (
-            vec![one.clone(), one.clone()],
-            "We use Postgres. Backups copy Redis at night.\n",
-        ),
-        (vec![one.clone(), "Sorry?".into()], BODY),
+        (vec![one.clone(), stays], half, false),
+        // It says nothing about the other: Wenlan can't tell.
+        (vec![one.clone(), one.clone()], half, true),
+        (vec![one.clone(), "Sorry?".into()], BODY, true),
         // Only its second answer brings the other one up.
-        (vec![answer(&[wrong(0, "Rediss", Some("x"))]), one], BODY),
+        (
+            vec![answer(&[wrong(0, "Rediss", Some("x"))]), one],
+            BODY,
+            true,
+        ),
     ] {
         let (db, _dir) = test_db().await;
         store_page(&db, BODY).await;
         let (_, after) = settle_store(&db, &in_turn(&answers)).await;
         assert_eq!(after.content, now, "{answers:?}");
-        assert_eq!(after.stale_reason.is_some(), now == BODY);
+        assert_eq!(after.stale_reason.is_some(), marked);
     }
 }
 
@@ -2929,7 +2963,7 @@ fn ux_ask_8_a_correction_keeps_the_rest_of_the_sentence_word_for_word() {
                 becomes: Some(becomes.to_string()),
             })
             .collect();
-        super::with_changes(sentence, &changes)
+        super::with_changes(sentence, &changes, false)
     };
     for (sentence, changes, now) in [
         (
@@ -3013,7 +3047,7 @@ async fn ux_hand_17_a_no_on_their_own_sentence_keeps_the_page_marked() {
     let mine = wrong(1, "Redis", Some("Postgres"));
     let model = in_turn(&[
         answer(std::slice::from_ref(&mine)),
-        answer(std::slice::from_ref(&mine)),
+        answer(&[mine.clone(), right(0), right(2)]),
     ]);
     let (report, after) = settle_store(&db, &model).await;
     assert_eq!((report.proposed, after.stale_reason), (1, None));
@@ -3508,4 +3542,243 @@ async fn ux_ask_10_a_fact_that_changed_nothing_keeps_the_mark() {
     let after = db.get_page("page_store").await.unwrap().unwrap();
     assert!(after.content.contains("Postgres"));
     assert!(after.stale_reason.is_some());
+}
+
+fn right(sentence: u32) -> serde_json::Value {
+    serde_json::json!({ "sentence": sentence, "point": 0, "right": true })
+}
+
+/// The old value stands in another sentence too, in other words. The model is
+/// asked about that one, and the page is up to date only once it said.
+#[tokio::test]
+async fn ux_hand_17_the_old_value_in_other_words_is_asked_about() {
+    let body = "The newest Lamp (2.0 at the time of writing) is meant [1].\n\n\
+                The default Lamp version is 2.0 [1].\n";
+    let change = |sentence, was: &str, becomes: &str| {
+        serde_json::json!({
+            "sentence": sentence, "point": 0, "now": "2.1",
+            "changes": [{ "was": was, "becomes": becomes }]
+        })
+    };
+    let first = change(1, "version is 2.0", "version is 2.1");
+    for (second, says, marked) in [
+        (vec![first.clone(), change(0, "2.0", "2.1")], 0, false),
+        (vec![first.clone(), right(0)], 1, false),
+        (vec![first.clone()], 1, true),
+    ] {
+        let (db, _dir) = test_db().await;
+        old_store_page(&db, body).await;
+        let new = "The default Lamp version is 2.1.";
+        save(&db, "db_new", new, "decision", Some("db_old")).await;
+        let model = in_turn(&[answer(std::slice::from_ref(&first)), answer(&second)]);
+        let (_, after) = settle_store(&db, &model).await;
+        assert_eq!(after.content.matches("2.0").count(), says);
+        assert_eq!(after.stale_reason.is_some(), marked);
+    }
+}
+
+/// A place it named and could not quote stays open when it leaves that out the
+/// second time, and Steep is shown the decision with the page's sources.
+#[tokio::test]
+async fn ux_hand_17_a_place_called_wrong_once_stays_open() {
+    for (taken_back, locked) in [(false, false), (false, true), (true, false)] {
+        let (db, _dir) = test_db().await;
+        old_store_page(
+            &db,
+            "We use Redis for the queue [1].\n\nSee [it](https://redis.example).\n",
+        )
+        .await;
+        check_all(&db, &in_turn(&[])).await;
+        save(
+            &db,
+            "db_new",
+            "We use Postgres for the queue.",
+            "fact",
+            None,
+        )
+        .await;
+        let line = wrong(0, "Redis", Some("Postgres"));
+        let link = wrong(1, "https://redis.example", Some("https://postgres.example"));
+        let mut second = vec![line.clone()];
+        if taken_back {
+            second.push(right(1));
+        }
+        check_all(&db, &in_turn(&[answer(&[line, link]), answer(&second)])).await;
+        let after = db.get_page("page_store").await.unwrap().unwrap();
+        assert_eq!(after.content.contains("Postgres"), taken_back);
+        assert_eq!(after.stale_reason.is_none(), taken_back);
+        if taken_back {
+            continue;
+        }
+        // Another fact is checked meanwhile, and it stays open.
+        save(
+            &db,
+            "db_more",
+            "We use a queue in Rome since May.",
+            "fact",
+            None,
+        )
+        .await;
+        check_all(&db, &in_turn(&[answer(&[])])).await;
+        // Nor does a check that never got an answer close it.
+        save(
+            &db,
+            "db_last",
+            "We use a queue in Oslo since June.",
+            "fact",
+            None,
+        )
+        .await;
+        for _ in 0..10 {
+            check_all(
+                &db,
+                &in_turn(&["no answer".to_string(), "none".to_string()]),
+            )
+            .await;
+            retry_now(&db).await;
+        }
+        if locked {
+            db.test_primary_session()
+                .await
+                .execute("UPDATE pages SET user_edited = 1", ())
+                .await
+                .unwrap();
+        }
+        let scope = crate::read_scope::ReadScope::Global;
+        let claim = crate::steep::claim(&db, "page_store", &scope, None)
+            .await
+            .unwrap();
+        assert!(claim
+            .sources
+            .iter()
+            .any(|source| source.text.contains("Postgres")));
+        assert!(
+            claim.note.contains("still said otherwise than [2]"),
+            "{}",
+            claim.note
+        );
+        // Only shown: nothing ties it to the page before the rewrite does.
+        let page = db.get_page("page_store").await.unwrap().unwrap();
+        assert_eq!(page.source_memory_ids, ["db_old"]);
+        let body = "We use Postgres for the queue [2].\n\nSee [it](https://redis.example).\n";
+        let token = claim.token.unwrap();
+        let done = crate::steep::commit(&db, &token, "rewrite", Some(body), &[], None, None)
+            .await
+            .unwrap();
+        assert_eq!(done.revision_card_id.is_some(), locked);
+        if let Some(card) = done.revision_card_id {
+            // While it waits, the page is not offered for another rewrite.
+            check_all(&db, &in_turn(&[])).await;
+            let other = db.get_memory_detail("db_more").await.unwrap().unwrap();
+            let other = super::point(&db, other).await.unwrap();
+            let model = in_turn(&[answer(&[])]);
+            super::settle(&db, "page_store", &[other], &model, None, false, false)
+                .await
+                .unwrap();
+            let asked = model.asked.lock().unwrap().clone();
+            assert!(asked.len() == 1 && !asked[0].contains("Postgres"));
+            let waits = db.get_page("page_store").await.unwrap().unwrap();
+            assert!(waits.stale_reason.is_none());
+            crate::post_write::accept_pending_revision(&db, &card, "person")
+                .await
+                .unwrap();
+        }
+        let after = db.get_page("page_store").await.unwrap().unwrap();
+        assert!(after.content.contains("Postgres"));
+        assert!(after.source_memory_ids.contains(&"db_new".to_string()));
+        assert!(after.stale_reason.is_none());
+        let open = super::open_points(&db, &after).await.unwrap();
+        assert_eq!(open.len(), usize::from(locked));
+        // It is asked about again, and does not mark the page for good.
+        save(
+            &db,
+            "db_end",
+            "We use a queue in Bern since July.",
+            "decision",
+            None,
+        )
+        .await;
+        check_all(&db, &in_turn(&[answer(&[])])).await;
+        let after = db.get_page("page_store").await.unwrap().unwrap();
+        assert!(after.stale_reason.is_none());
+        assert!(super::open_points(&db, &after).await.unwrap().is_empty());
+    }
+}
+
+/// What is open is not lost with the ordinary update of the page, and what the
+/// person undid is not open.
+#[tokio::test]
+async fn what_is_open_is_checked_after_the_update_and_not_once_undone() {
+    let (db, _dir) = test_db().await;
+    old_store_page(&db, "We use Redis for the queue [1].\n").await;
+    check_all(&db, &in_turn(&[])).await;
+    let now = "We use Postgres for the queue.";
+    save(&db, "db_new", now, "fact", None).await;
+    check_all(&db, &in_turn(&[answer(&[])])).await;
+    let line = wrong(0, "Redis", Some("Postgres"));
+    let open = ["db_new".to_string()];
+    super::set_open(&db, "page_store", &open, &Default::default(), None)
+        .await
+        .unwrap();
+    super::finished(&db, "page_store").await.unwrap();
+    let revision = db.get_page_source_revision("page_store").await.unwrap();
+    // Without an answer about a line it is asked about once for this text, and
+    // the page is marked.
+    let other = in_turn(&[]);
+    super::set_open(
+        &db,
+        "page_store",
+        &open,
+        &Default::default(),
+        Some(revision),
+    )
+    .await
+    .unwrap();
+    check_all(&db, &other).await;
+    assert!(other.asked.lock().unwrap().is_empty());
+    let marked = db.get_page("page_store").await.unwrap().unwrap();
+    assert!(marked.stale_reason.is_some());
+    // The person's own press asks about it again.
+    let model = in_turn(&[answer(&[line])]);
+    super::settle(&db, "page_store", &[], &model, None, true, true)
+        .await
+        .unwrap();
+    let after = db.get_page("page_store").await.unwrap().unwrap();
+    assert!(after.content.contains("Postgres"));
+    assert!(super::open_points(&db, &after).await.unwrap().is_empty());
+
+    hand_edit_page(&db, "page_store", "We use Redis for the queue [1].\n").await;
+    super::set_open(&db, "page_store", &open, &Default::default(), None)
+        .await
+        .unwrap();
+    save(
+        &db,
+        "db_end",
+        "We use a queue in Bern since July.",
+        "decision",
+        None,
+    )
+    .await;
+    check_all(&db, &in_turn(&[answer(&[])])).await;
+    let after = db.get_page("page_store").await.unwrap().unwrap();
+    assert!(super::open_points(&db, &after).await.unwrap().is_empty());
+}
+
+#[test]
+fn an_address_in_code_changes_and_a_link_does_not() {
+    let change = [super::Change {
+        was: "@2".into(),
+        becomes: Some("@3".into()),
+    }];
+    let code = "import {glow} from 'https://cdn.example/lamp-kit@2?small'";
+    let now = super::with_changes(code, &change, true).unwrap();
+    assert!(now.ends_with("@3?small'"));
+    for link in [
+        "See https://cdn.example/lamp-kit@2 for it.",
+        "[\"Lamp\"](https://cdn.example/lamp-kit@2) is it.",
+        "\"[[Lamp @2]]\" is it.",
+        "See \"https://cdn.example/lamp-kit@2\" for it.",
+    ] {
+        assert!(super::with_changes(link, &change, false).is_none());
+    }
 }

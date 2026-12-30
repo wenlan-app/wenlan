@@ -58185,7 +58185,7 @@ impl MemoryDB {
                 let active = Self::get_page_evidence_on(&conn, id).await?;
                 let links = crate::steep::typed_links(active);
                 if links != steep.attached
-                    || (!links.is_empty() && links.len() != source_memory_ids.len())
+                    || (!links.is_empty() && links.len() + steep.beside != source_memory_ids.len())
                 {
                     return Err(WenlanError::Conflict(
                         "The page's sources changed. Refresh it again.".into(),

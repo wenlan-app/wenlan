@@ -489,10 +489,14 @@ says otherwise, build to these.
   same thing is not asked about an older fact. Every fact and decision saved is looked
   at, in order, and what is not yet looked at counts as still to check. A check is shown
   every line of a page, headings too, and a page with a line that was not shown is
-  marked; so is one whose title still says the old thing. In Steep, what the user
-  decided is never called unverified, and the old statement does not stay beside the new
-  one. How Wenlan reads "simple" here is proposed by the agents, not yet confirmed by
-  Qi-Xuan. Each other case opens after its own test and their yes.
+  marked; so is one whose title still says the old thing. A line the AI called wrong
+  stays open until it is changed or the AI says it is right after all, and a line that
+  has the old value too is asked about; without an answer the page keeps its mark. What
+  a check could not put right is shown with the page's sources to whoever reads the page
+  next, so the mark does not go unseen. In Steep, what the user decided is never called
+  unverified, and the old statement does not stay beside the new one. How Wenlan reads
+  "simple" here is proposed by the agents, not yet confirmed by Qi-Xuan. Each other case
+  opens after its own test and their yes.
 
 What waits today for safety still waits, such as hidden characters, text that looks
 like a key, a change that would replace newer lines, a tool's file under review, and a

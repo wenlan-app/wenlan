@@ -226,6 +226,9 @@ async fn turn(
         && !news.refused
         && !changed.incomplete()
         && !db.page_has_basis(page_id).await?
+        && crate::contradiction_fix::open_points(db, &page)
+            .await?
+            .is_empty()
         && (corrects || !changed.edited)
         && !crate::steep::says_what_was_cut(db, page_id).await?;
     if settled {
