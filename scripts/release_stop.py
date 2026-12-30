@@ -23,7 +23,7 @@ import tempfile
 MARK = "product-check/release"
 YES = "product-check/release-exception"
 NOT_RUN = "the check did not run at all"
-RUN_IT = "Run it on the maintainer's Mac: ~/.wenlan-dev/dev-channel.sh release-check"
+RUN_IT = "Run it on the maintainer's Mac: ~/.wenlan-dev/dev-channel.sh release-check (or: release-check release)"
 
 
 def git(*args):
