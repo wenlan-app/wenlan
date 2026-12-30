@@ -445,6 +445,7 @@ impl Store {
         if clash || !self.stands(&step) {
             return Err(WenlanError::Conflict(refusal::CHANGED_AGAIN.into()));
         }
+        let text = without_added(&self.text, &step).unwrap_or(text);
         self.record.history[at].settled = true;
         self.record.untold.remove(&step.id);
         let change = self.step(tidy(&text), by.map(str::to_owned), Vec::new(), true)?;
@@ -764,6 +765,20 @@ fn replace_line(text: &str, old: &str, new: Option<&str>) -> Option<String> {
         }
     }
     Some(lines.join("\n"))
+}
+
+/// `text` without the lines `step` added, for a step that only added some and
+/// was followed by others: a heading stays while facts stand under it, and goes
+/// with the last one. `None` for any other step.
+fn without_added(text: &str, step: &Step) -> Option<String> {
+    let (before, after) = (facts(&step.before), facts(&step.after));
+    let added = not_in(&after, &before);
+    if text == step.after || added.is_empty() || !not_in(&before, &after).is_empty() {
+        return None;
+    }
+    added.iter().try_fold(text.to_owned(), |text, line| {
+        replace_line(&text, line, None)
+    })
 }
 
 const YOU: [&str; 2] = ["You", "你"];

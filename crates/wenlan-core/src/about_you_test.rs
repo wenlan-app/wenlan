@@ -286,6 +286,25 @@ fn ux_you_2_undo_keeps_what_came_after_it() {
 }
 
 #[test]
+fn ux_you_2_undo_of_the_first_fact_keeps_the_heading_of_the_others() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open_at(dir.path(), 1);
+    let plan = AboutYouFact {
+        until: Some("2027-01-31".into()),
+        ..fact("On a trip to Oslo")
+    };
+    store.change(&[plan], &[], "codex").unwrap();
+    let mut add = |line| store.change(&[fact(line)], &[], "codex").unwrap();
+    let first = add("Lives in Porto").change.unwrap().id;
+    let second = add("Paints birds").change.unwrap().id;
+    let page = store.undo(Some(&first), None).unwrap().page;
+    let plans = "## Right now\n\n- On a trip to Oslo";
+    assert_eq!(page.text, format!("## You\n\n- Paints birds\n\n{plans}"));
+    let page = store.undo(Some(&second), None).unwrap().page;
+    assert_eq!(page.text, plans);
+}
+
+#[test]
 fn ux_you_2_undo_takes_back_only_what_still_stands() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = open_at(dir.path(), 1);
