@@ -515,6 +515,74 @@ type SkillText = BTreeMap<PathBuf, Vec<u8>>;
 /// Sentences of one text a question lists; the rest are counted.
 const WORDS_IN_A_QUESTION: usize = 5;
 
+/// What stands before a list item's words: "- ", "* ", "+ ", "1. " or "1) ",
+/// with up to three spaces before it. `None` on any other line, and where so
+/// many spaces follow that the words are code.
+fn list_mark(line: &str) -> Option<&str> {
+    let item = line.trim_start_matches(' ');
+    let numbered = item.trim_start_matches(|c: char| c.is_ascii_digit());
+    let after = match item.chars().next()? {
+        '-' | '*' | '+' => &item[1..],
+        c if c.is_ascii_digit() && numbered.starts_with(['.', ')']) => &numbered[1..],
+        _ => return None,
+    };
+    let words = after.trim_start_matches(' ');
+    let spaces = after.len() - words.len();
+    let is_item = line.len() - item.len() < 4 && !words.is_empty() && (1..5).contains(&spaces);
+    is_item.then(|| &line[..line.len() - words.len()])
+}
+
+/// [`says_it_all`] for two texts that differ only in the words of list items:
+/// character for character the same but for items with the same mark on the
+/// same line, whose sentences stand in the same places. Never for a text with
+/// a code block, whose words are no sentences, or a change in the header.
+fn items_say_it_all(texts: [(&str, &[String]); 2]) -> bool {
+    let bodies = [header_and_body(texts[0].0), header_and_body(texts[1].0)];
+    let [Some((above, first)), Some((other_above, second))] = bodies else {
+        return false;
+    };
+    let fenced = |body: &str| body.contains("```") || body.contains("~~~");
+    let [one, two] = [first, second].map(|body| body.split('\n').collect::<Vec<_>>());
+    if above != other_above || fenced(first) || fenced(second) || one.len() != two.len() {
+        return false;
+    }
+    // The sentences of an item, or `None` when they leave something out.
+    let sentences = |item: &str, mark: &str| -> Option<Vec<String>> {
+        let words = &item[mark.len()..];
+        let said: Vec<String> = all_text_changes("", words, usize::MAX)
+            .into_iter()
+            .filter_map(|change| change.new)
+            .collect();
+        (said.join(" ") == words).then_some(said)
+    };
+    let mut own = [Vec::new(), Vec::new()];
+    for (one, two) in one.into_iter().zip(two).filter(|(one, two)| one != two) {
+        let Some(mark) = list_mark(one).filter(|mark| list_mark(two) == Some(*mark)) else {
+            return false;
+        };
+        let (Some(one), Some(two)) = (sentences(one, mark), sentences(two, mark)) else {
+            return false;
+        };
+        if one.len() != two.len() {
+            return false;
+        }
+        for (one, two) in one.into_iter().zip(two).filter(|(one, two)| one != two) {
+            own[0].push(one);
+            own[1].push(two);
+        }
+    }
+    own[0] == texts[0].1 && own[1] == texts[1].1
+}
+
+/// Everything down to the line that ends a `SKILL.md`'s header, and the text
+/// under it. `None` without a plain header.
+fn header_and_body(skill_md: &str) -> Option<(&str, &str)> {
+    let front = skill_md.strip_prefix("---\n")?;
+    let ends = "\n---\n";
+    let body = 4 + front.find(ends)? + ends.len();
+    Some(skill_md.split_at(body))
+}
+
 /// Whether `says`, the words listed for each of two texts, are the whole
 /// difference: every other line is the same and in the same place, and where
 /// both have words of their own these stand in the same places, such as under
@@ -634,11 +702,20 @@ fn wordings(home: &Path, draft: &Draft, twin: &TwinInfo) -> Result<(Vec<SkillWor
     if !each_says {
         return Ok((Vec::new(), false));
     }
+    let whole = |files: &SkillText| -> String {
+        let file = files.get(Path::new("SKILL.md"));
+        file.map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+            .unwrap_or_default()
+    };
     let complete = match (texts.as_slice(), wordings.as_slice()) {
         ([(_, one), (_, two)], [first, second]) => {
             let bare = |one: &SkillWording| one.more == 0 && one.other_files.is_empty();
+            let raw = (whole(one), whole(two));
             let (one, two) = (words(one), words(two));
-            bare(first) && bare(second) && says_it_all([(&one, &first.says), (&two, &second.says)])
+            bare(first)
+                && bare(second)
+                && (says_it_all([(&one, &first.says), (&two, &second.says)])
+                    || items_say_it_all([(&raw.0, &first.says), (&raw.1, &second.says)]))
         }
         _ => false,
     };
@@ -784,5 +861,96 @@ mod tests {
         ]));
         // Nor is a moved line.
         assert!(!all("A.\nB.\nFour sentences.", "B.\nA.\nTwo drawings."));
+    }
+
+    #[test]
+    fn ux_skill_53_words_of_list_items_say_it_all_only_line_for_line() {
+        let all = |first: &str, one: &str, second: &str, two: &str| {
+            let lines = |text: &str| -> Vec<String> {
+                let lines = text.split('|').filter(|line| !line.is_empty());
+                lines.map(str::to_owned).collect()
+            };
+            let (one, two) = (lines(one), lines(two));
+            let [first, second] = [first, second].map(|body| format!("---\nname: a\n---\n{body}"));
+            super::items_say_it_all([(&first, &one), (&second, &two)])
+        };
+        let now = |first: &str, second: &str| all(first, "Send now.", second, "Send later.");
+        assert!(now("1. Send now.\n2. End.", "1. Send later.\n2. End."));
+        assert!(now("- Read. Send now.", "- Read. Send later."));
+        assert!(all("- A.\n  - B.\n", "A.|B.", "- C.\n  - D.\n", "C.|D."));
+        for (first, second) in [
+            // Another kind of line, or another depth.
+            ("- Send now.", "# Send later."),
+            ("- Send now.", "  - Send later."),
+            ("Send now.", "Send later."),
+            // Marks inside the words.
+            ("- **Send** now.", "- Send later."),
+            // A sentence both have is somewhere else.
+            ("- Read. Send now.", "- Send later. Read."),
+            (
+                "- Allow. Read.\n  - Send now.",
+                "- Allow.\n  - Read. Send later.",
+            ),
+            (
+                "- Allow.\n- Upload. Send now.",
+                "- Allow. Upload. Send later.",
+            ),
+            (
+                "- Read.\n- Read.\n- Send now.",
+                "- Read.\n- Read. Send later.",
+            ),
+            // Code, also behind a blank line.
+            ("```\n- Send now.\n```", "```\n- Send later.\n```"),
+            (
+                "````\n```\n- Send now.\n````",
+                "````\n```\n- Send later.\n````",
+            ),
+            (
+                "- ~~~diff\n  - Send now.\n  ~~~",
+                "- ~~~diff\n  - Send later.\n  ~~~",
+            ),
+            ("-     Send now.", "-     Send later."),
+            // The end of a line can break it.
+            ("- Send now.\nRead.  \nEnd.", "- Send later.\nRead.\nEnd."),
+            ("A.\n\n    - Send now.", "A.\n\n    - Send later."),
+            ("- Send now.\n\n\tLog.", "- Send later.\n\tLog."),
+        ] {
+            assert!(!now(first, second), "{first} {second}");
+        }
+        // An item only one has can change what stands below it.
+        assert!(!all(
+            "- Allow.\n- Deny.\n  - Up.",
+            "Deny.",
+            "- Allow.\n  - Up.",
+            ""
+        ));
+        // Words that are not all said.
+        assert!(!all("- A.\n- B.", "A.", "- C.\n- D.", "C."));
+    }
+
+    #[test]
+    fn ux_skill_53_a_list_in_the_header_is_never_said_as_words() {
+        let said = |text: &str| vec![text.to_owned()];
+        let (one, two) = (said("Read."), said("Bash."));
+        let all =
+            |first: &str, second: &str| super::items_say_it_all([(first, &one), (second, &two)]);
+        assert!(all(
+            "---\nname: a\n---\n- Read.",
+            "---\nname: a\n---\n- Bash."
+        ));
+        for (first, second) in [
+            (
+                "---\ntools:\n- Read.\n---\nB.",
+                "---\ntools:\n- Bash.\n---\nB.",
+            ),
+            (
+                "--- # a\ntools:\n- Read.\n---\nB.",
+                "--- # a\ntools:\n- Bash.\n---\nB.",
+            ),
+            ("---\na: b\n---\n- Read.", "\n---\na: b\n---\n- Bash."),
+            ("- Read.", "- Bash."),
+        ] {
+            assert!(!all(first, second), "{first} {second}");
+        }
     }
 }
