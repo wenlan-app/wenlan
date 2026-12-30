@@ -76,6 +76,12 @@ class RealUse(unittest.TestCase):
         for said in ("`UX-YOU-1` kept,\n  goal is kept", "UX-YOU-1: met, the goal was kept"):
             self.assertEqual(status(real.replace("`UX-YOU-1` kept, goal kept", said))[1], [], said)
 
+    def test_one_computers_pass_never_hides_anothers_failure(self):
+        old = "- Codex: passed, v0.24.8, a new chat knew the fact Claude Code saved\n"
+        two = ["- Codex (Windows): failed, v0.24.8, the fact was gone in a new chat\n", "- Codex (Mac): passed, v0.24.8, a new chat knew the fact\n"]
+        for lines in (two, two[::-1]):
+            self.assertEqual(status(GOOD.replace(old, "".join(lines)))[0], "failed in real use")
+
     def test_less_than_kept_is_a_failure(self):
         for said in ("goal is not kept", "goal isn't kept", "goal not met", "goal partly kept", "goal kept only on Mac", "goal kept, goal not kept"):
             self.assertEqual(status(GOOD.replace("goal kept", said))[0], "failed in real use", said)

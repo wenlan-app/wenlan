@@ -69,11 +69,16 @@ def record(body):
             out["nobody"] = m[1]
         elif m := RESULT.match(line):
             result = m[2].lower()
-            name = re.sub(r"\s*\(.*?\)|`", "", m[1]).strip()
+            # "Codex (Mac)" and "Codex (Windows)" each count; only a line for the same name is replaced.
+            name = m[1].replace("`", "").strip()
             out["places"][name.lower()] = (name, "could not try" if result.startswith("could") else result, m[3].strip())
         else:
             out["unread"].append(line)
     return out
+
+
+def tool(name):
+    return re.sub(r"\s*\(.*?\)", "", name).strip().lower()
 
 
 def verdicts(name, checked):
@@ -93,8 +98,9 @@ def judge(body, names, title="feat", other=None):
     # Its own lines win: a shared try can still have failed for this one.
     places = {**(record(other)["places"] if other else {}), **rec["places"]}
     if not places and not rec["checked"] and not rec["unread"]:
-        wanted = [n for g in groups for n in g] or ['each place it reaches (or "Nobody sees this: why")']
-        return OPEN, ["nothing written under Real use; it needs a line for " + ", ".join(wanted) + " and Checked by"], []
+        wanted = [n for g in groups for n in g] or ["each place it reaches"]
+        nobody = "" if groups or ids else ', or "Nobody sees this: why"'
+        return OPEN, ["nothing written under Real use; it needs a line for " + ", ".join(wanted) + " and Checked by" + nobody], []
     missing, untried = [f"line not understood: {line}" for line in rec["unread"]], []
     for name, result, detail in places.values():
         words = len(re.findall(r"\w+", detail))
@@ -104,16 +110,17 @@ def judge(body, names, title="feat", other=None):
             missing.append(f"{name}: not tried yet")
         elif result == "passed" and not (BUILD.search(detail) and words >= 6):
             missing.append(f"{name}: passed, but not on which build or what was seen")
-        elif result == "not needed" and name.lower() in [n.lower() for n in AI_TOOLS]:
+        elif result == "not needed" and tool(name) in [n.lower() for n in AI_TOOLS]:
             missing.append(f"{name}: each AI tool is tried by itself; one never stands for another")
         elif result in ("could not try", "not needed"):
             if words < 3:
                 missing.append(f"{name}: {result}, but not why")
             else:
                 untried.append(f"{name}: {result}, {detail}")
-    passed = {key for key, (_, result, _) in places.items() if result == "passed"}
+    named = {tool(name) for name, _, _ in places.values()}
+    passed = {tool(name) for name, result, _ in places.values() if result == "passed"}
     for group in groups:
-        missing += [f"{name}: no line" for name in group if name.lower() not in places]
+        missing += [f"{name}: no line" for name in group if name.lower() not in named]
         if not passed & {name.lower() for name in group}:
             missing.append(f"none of {', '.join(group)} passed")
     if not groups and not passed:
