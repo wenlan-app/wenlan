@@ -14,7 +14,7 @@ const labels = resources.en.translation.slashEditing;
 const OPTION_LABELS = [
   labels.heading1, labels.heading2, labels.heading3, labels.bulletList,
   labels.numberedList, labels.taskList, labels.pageLink, labels.blockquote,
-  labels.callout, labels.table, labels.fencedCode,
+  labels.callout, labels.materialCard, labels.table, labels.fencedCode,
 ];
 const AUTOSAVE_TIMEOUT = { timeout: 10_000 };
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -145,7 +145,7 @@ async function typedMenu(page: Page, editor: Locator): Promise<Locator> {
 
 test("keyboard slash selection replaces one slash and autosaves on the confirmed CAS version", async ({ page }) => {
   const { controller, editor } = await openEditor(page);
-  // Keep the parked pointer away from the popup: pointerenter intentionally
+  // Keep the parked pointer away from the popup: a moving pointer intentionally
   // changes the active item, while this scenario exercises keyboard selection.
   await page.mouse.move(0, 0);
   const menu = await typedMenu(page, editor);
@@ -322,7 +322,7 @@ test("mouse code-block selection replaces only slash and keeps the caret ready f
 });
 
 test("a dark slash popup at the bottom of a long document fits a 375px viewport", async ({ page }, testInfo) => {
-  await page.setViewportSize({ width: 375, height: 812 });
+  await page.setViewportSize({ width: 375, height: 480 });
   const source = [
     `# ${PAGE_TITLE}`, "",
     ...Array.from({ length: 120 }, (_, index) => `Paragraph ${index + 1} has enough text to wrap naturally on a narrow screen.`),
@@ -339,7 +339,7 @@ test("a dark slash popup at the bottom of a long document fits a 375px viewport"
   await expect.poll(async () => {
     const box = await menu.boundingBox();
     return !!box && box.width > 0 && box.height > 0 && box.x >= 0 && box.y >= 60
-      && box.x + box.width <= 375 && box.y + box.height <= 812;
+      && box.x + box.width <= 375 && box.y + box.height <= 480;
   }).toBe(true);
   await expect(menu.getByRole("option", { name: labels.fencedCode, exact: true })).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);

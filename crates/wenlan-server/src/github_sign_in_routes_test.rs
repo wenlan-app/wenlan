@@ -19,6 +19,11 @@ const ROUTES: [(&str, &str); 4] = [
 
 /// A daemon whose GitHub is a local stand-in that says yes to everything.
 pub(crate) async fn daemon(root: &std::path::Path) -> SharedState {
+    daemon_of(root, "alex").await
+}
+
+/// The same, where `login` is who signs in. No repository is open to Wenlan.
+pub(crate) async fn daemon_of(root: &std::path::Path, login: &'static str) -> SharedState {
     let github = axum::Router::new()
         .route(
             "/device",
@@ -38,7 +43,7 @@ pub(crate) async fn daemon(root: &std::path::Path) -> SharedState {
         )
         .route(
             "/user",
-            routing::get(|| async { Json(json!({"login": "alex"})) }),
+            routing::get(move || async move { Json(json!({ "login": login })) }),
         );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());

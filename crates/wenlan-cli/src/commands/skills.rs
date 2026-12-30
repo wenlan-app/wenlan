@@ -1890,6 +1890,12 @@ fn local_for_a_person(found: &LocalSkillsResponse) -> String {
         if let Some(description) = skill.description.as_deref() {
             out.push_str(&format!("  {}\n", one_line(description)));
         }
+        if skill.too_large {
+            out.push_str("  It is too large for Wenlan to take in, so it stays in that tool.\n");
+        }
+    }
+    if found.skills.iter().all(|skill| skill.too_large) {
+        return out;
     }
     out.push_str(
         "\nTake them into Wenlan to use them in every AI tool: wenlan skills import\n\
@@ -2117,6 +2123,22 @@ async fn install(
     })
 }
 
+/// Leaves out what the take-in would refuse for its size, so the person is
+/// never asked about it, and says so by name.
+fn leave_out_too_large(found: &mut LocalSkillsResponse) -> String {
+    let mut said = String::new();
+    found.skills.retain(|skill| {
+        if skill.too_large {
+            said.push_str(&format!(
+                "{} is too large for Wenlan to take in, so it stays in that tool.\n",
+                one_line(&skill.name)
+            ));
+        }
+        !skill.too_large
+    });
+    said
+}
+
 async fn import(
     client: &WenlanClient,
     format: ResolvedFormat,
@@ -2142,6 +2164,11 @@ async fn import(
     }
     if found.skills.is_empty() {
         print!("{}", local_for_a_person(&found));
+        return Ok(());
+    }
+    print!("{}", leave_out_too_large(&mut found));
+    if found.skills.is_empty() {
+        println!("Nothing was taken in.");
         return Ok(());
     }
     println!("Wenlan would take in:\n");
@@ -4422,6 +4449,31 @@ mod tests {
                 "Undo wenlan undo {code} (with WENLAN_HOST set to http://127.0.0.1:8790)"
             ))
         );
+    }
+
+    #[test]
+    fn ux_skill_42_a_too_large_skill_is_never_offered_by_scan_or_import() {
+        let skill = |name: &str, too_large| LocalSkill {
+            name: name.into(),
+            path: format!("/home/me/.claude/skills/{name}"),
+            description: None,
+            tool: Some("claudecode".into()),
+            too_large,
+        };
+        let mut found = LocalSkillsResponse {
+            skills: vec![skill("long", true)],
+        };
+        let said = local_for_a_person(&found);
+        assert!(said.contains("too large for Wenlan"), "{said}");
+        assert!(!said.contains("skills import"), "{said}");
+        found.skills.push(skill("short", false));
+        let said = local_for_a_person(&found);
+        assert!(said.contains("wenlan skills import"), "{said}");
+        assert_eq!(
+            leave_out_too_large(&mut found),
+            "long is too large for Wenlan to take in, so it stays in that tool.\n"
+        );
+        assert_eq!(found.skills, vec![skill("short", false)]);
     }
 
     #[test]
