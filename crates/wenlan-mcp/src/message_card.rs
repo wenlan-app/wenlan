@@ -60,8 +60,8 @@ pub fn is_terminal(entrypoint: Option<&str>) -> bool {
 #[derive(Clone, Default)]
 pub(super) struct MessageChanges(
     Arc<Mutex<Vec<UpdatedItem>>>,
-    /// The version of each page Steep's check told last.
-    Arc<Mutex<HashMap<String, i64>>>,
+    /// The version Steep's check told last, by page and the version it started from.
+    Arc<Mutex<HashMap<(String, i64), i64>>>,
 );
 
 impl MessageChanges {
@@ -79,11 +79,12 @@ impl MessageChanges {
     /// Every reply of Steep's check lists all it changed so far: the version
     /// to tell `page` from, or `None` when nothing is new.
     pub(super) fn checked_since(&self, page: &CheckedPage) -> Option<i64> {
+        // A page somebody wrote on in between is listed again from there.
+        let entry = (page.page_id.clone(), page.before);
         let mut told = self.1.lock().unwrap_or_else(PoisonError::into_inner);
-        match told.insert(page.page_id.clone(), page.version) {
-            Some(last) if last >= page.version => None,
-            Some(last) if last > page.before => Some(last),
-            _ => Some(page.before),
+        match told.insert(entry, page.version) {
+            Some(last) => (last < page.version).then_some(last),
+            None => Some(page.before),
         }
     }
 
@@ -335,6 +336,29 @@ mod tests {
             "We launch on Monday.",
         )]);
         assert!(changes.take().is_empty());
+    }
+
+    #[test]
+    fn ux_chat_30_a_check_that_lists_a_page_twice_is_still_told_once() {
+        let changes = MessageChanges::default();
+        let reply = |entries: &[(i64, i64)]| -> Vec<_> {
+            let told = entries.iter().map(|(before, version)| {
+                changes.checked_since(&CheckedPage {
+                    page_id: "p".into(),
+                    title: "Plan".into(),
+                    changed: 1,
+                    suggested: 0,
+                    before: *before,
+                    version: *version,
+                })
+            });
+            told.collect()
+        };
+        assert_eq!(reply(&[(1, 2)]), [Some(1)]);
+        assert_eq!(reply(&[(1, 3)]), [Some(2)]);
+        // The person wrote version 4.
+        assert_eq!(reply(&[(1, 3), (4, 5)]), [None, Some(4)]);
+        assert_eq!(reply(&[(1, 3), (4, 5)]), [None, None]);
     }
 
     #[test]
