@@ -584,9 +584,10 @@ fn shortened(text: &str) -> String {
     short
 }
 
-/// What to say when the memory being replaced is a correction another AI tool
-/// saved: the person may not know of it. Nothing when they threw it away or its
-/// text was edited since, so that no tool is credited with words not its own.
+/// What to say when the memory being replaced is a correction made outside this
+/// AI tool: the person may not know of it. It names no tool, since the person or
+/// Wenlan may have changed the words since. Nothing when it was thrown away, or
+/// is a preference or lesson, which waits for the person's yes.
 async fn others_correction(
     db: &wenlan_core::db::MemoryDB,
     target: &str,
@@ -598,15 +599,18 @@ async fn others_correction(
         .await
         .ok()
         .flatten()?;
-    if old.supersedes.is_none() || old.supersede_mode == "evicted" || old.version > 1 {
+    let waits_for_a_yes = old.memory_type.as_deref().is_some_and(|kind| {
+        wenlan_core::conversation_intake::WorkingKind::from_memory_type(kind).is_some()
+    });
+    if old.supersedes.is_none() || old.supersede_mode == "evicted" || waits_for_a_yes {
         return None;
     }
     let by = wenlan_types::saved_from::ai_tool_name(old.source_agent.as_deref()?)?;
     let me = wenlan_types::saved_from::ai_tool_name(agent)?;
     (by != me).then(|| {
         format!(
-            "This took the place of a correction {by} had saved (\"{}\"). Tell the person in one \
-             short line what it said, so they notice if that one was right.",
+            "This took the place of a correction made outside this AI tool: \"{}\". Tell the \
+             person in one short line what it said, so they notice if that one was right.",
             shortened(&old.content)
         )
     })
@@ -5817,9 +5821,10 @@ mod gated_store_tests {
         assert!(!told(&next), "{:?}", next.warnings);
         // One's own correction is no news, another AI tool's is.
         let took = |saved: &wenlan_types::responses::StoreMemoryResponse| {
-            saved.warnings.join("\n").contains(
-                "took the place of a correction Codex had saved (\"From May the hall is free\")",
-            )
+            saved
+                .warnings
+                .join("\n")
+                .contains("a correction made outside this AI tool: \"From May the hall is free\"")
         };
         assert!(!took(&next), "{:?}", next.warnings);
         let other = send(
@@ -5835,31 +5840,25 @@ mod gated_store_tests {
         let linked = send("codex", words, Some(&other.source_id)).await;
         let said = linked.warnings.join("\n");
         assert!(
-            said.contains("a correction Claude Code had saved"),
+            said.contains("a correction made outside this AI tool"),
             "{said}"
         );
-        // Nothing is credited to a tool once the text was edited, or repeated
-        // once it was thrown away.
+        // Not repeated once it was thrown away.
         let db = state.read().await.db.clone().unwrap();
-        let edited = send(
+        let gone = send(
             "codex",
             "The choir pays 9 euro for the hall in winter",
             Some(&linked.source_id),
         )
         .await;
-        let text = "The choir pays 9 euro and 50 cent for the hall in winter";
-        db.update_memory(&edited.source_id, text).await.unwrap();
-        let after = send(
-            "claude-code",
-            "The choir gets the hall free from January onwards",
-            Some(&edited.source_id),
-        )
-        .await;
-        assert!(
-            !after.warnings.join("\n").contains("took the place"),
-            "{:?}",
-            after.warnings
-        );
+        db.forget_memory(&gone.source_id, "person", "test")
+            .await
+            .unwrap();
+        let scope = wenlan_core::read_scope::ReadScope::Global;
+        let told =
+            crate::memory_routes::others_correction(&db, &gone.source_id, &scope, "claude-code")
+                .await;
+        assert_eq!(told, None);
         // A fact nobody had corrected is an ordinary change.
         let plain = send(
             "codex",

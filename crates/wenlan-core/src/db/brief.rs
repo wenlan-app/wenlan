@@ -960,15 +960,19 @@ impl MemoryDB {
             }
         }
 
-        // Background AI closing a finished item is not a session of the person's.
-        let at_night = request.caller_id == crate::brief_plain::NIGHT_CALLER;
+        // Background AI is not a session of the person's.
+        let by_wenlan = [
+            crate::brief_plain::NIGHT_CALLER,
+            crate::brief_plain::IDLE_FILL_CALLER,
+        ]
+        .contains(&request.caller_id.as_str());
         let final_brief_version = if changed && !created_brief {
             tx.execute(
                 "UPDATE briefs
                     SET version=version+1, updated_at=?1,
                         last_handoff_at=CASE WHEN ?3 THEN last_handoff_at ELSE ?1 END
                   WHERE space_id=?2",
-                libsql::params![now, space_id.as_str(), i64::from(at_night)],
+                libsql::params![now, space_id.as_str(), i64::from(by_wenlan)],
             )
             .await
             .map_err(|error| WenlanError::VectorDb(format!("brief version bump: {error}")))?;
@@ -1207,7 +1211,7 @@ impl MemoryDB {
             }
             let request = wenlan_types::BriefUpdateRequest {
                 space,
-                caller_id: "wenlan-idle-fill".into(),
+                caller_id: crate::brief_plain::IDLE_FILL_CALLER.into(),
                 operation_id: format!(
                     "idle-{}-{}-{}",
                     conversation.tool, conversation.external_id, conversation.last_at
@@ -1226,6 +1230,17 @@ impl MemoryDB {
                 .into_receipt();
             if !receipt.applied.is_empty() {
                 filled += 1;
+                // The work was done when that conversation ended, not now.
+                self.conn
+                    .lock()
+                    .await
+                    .execute(
+                        "UPDATE briefs SET last_handoff_at = MAX(COALESCE(last_handoff_at, 0), ?1)
+                          WHERE space_id = (SELECT id FROM spaces WHERE name = ?2)",
+                        libsql::params![conversation.last_at, receipt.space.as_str()],
+                    )
+                    .await
+                    .map_err(|error| WenlanError::VectorDb(format!("brief idle date: {error}")))?;
             }
         }
         Ok(filled)

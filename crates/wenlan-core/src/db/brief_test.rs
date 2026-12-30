@@ -884,12 +884,11 @@ async fn idle_fill_uses_model_for_line_and_details_without_copying_raw_transcrip
         .unwrap(),
         1
     );
-    let item = &db
-        .get_brief_by_space_name("model-work")
-        .await
-        .unwrap()
-        .unwrap()
-        .active[0];
+    let brief = db.get_brief_by_space_name("model-work").await.unwrap();
+    let brief = brief.unwrap();
+    // The day of the work, not of the write-up.
+    assert_eq!(brief.last_handoff_at, Some(handed_at + 1));
+    let item = &brief.active[0];
     assert_eq!(item.text, "Importer verification is ready");
     assert_eq!(
         item.details.as_deref(),
