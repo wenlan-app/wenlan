@@ -31,7 +31,7 @@ export function why(problem: GithubFolderProblem, t: TFunction, library = false)
   const known = REASONS.find((reason) => reason === problem.why) ?? "other";
   const reason = problem.why === "many_gone"
     ? problem.on_github ? "many_goneOnGithub" : "many_goneHere"
-    : library && (known === "moved" || known === "other") ? `${known}Library` as const : known;
+    : library && (known === "moved" || known === "taken_back_on_github" || known === "other") ? `${known}Library` as const : known;
   return t(`githubFolder.why.${reason}`, {
     count: problem.count ?? 0,
     files: listed(problem.files ?? (problem.file ? [problem.file] : []), t),
