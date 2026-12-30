@@ -509,6 +509,7 @@ says otherwise, build to these.
   where Show has their words. It is told once (UX-ASK-9), and the Skills page still lists it.
   When a skill changed again before a card showed it, the newest words stand there and the card says
   how often it changed before. After Undo it names the tool that keeps its own edit.
+  When this chat changed the same skill too, one Undo would take back both, so it stands there without one.
   An answer the person gave on a skill's question is not told. Not yet on the card: a rule, a
   command or a subagent changed outside the chat, and a skill updated by its author. Checked by
   `ux_ask_5_a_skill_changed_elsewhere_stands_on_the_card_with_its_own_undo`,
