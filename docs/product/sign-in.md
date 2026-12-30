@@ -77,6 +77,7 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
 | 36 | Alex opens Wenlan before accounts work | The bottom row is Settings, Settings has Sync, and nothing asks Alex to sign in | test `ux_sign_17_settings_has_sync_and_no_sign_in_before_accounts_work` |
 | 38 | Alex drags Recipes above Work on the laptop | The desktop's sidebar shows the same order | test `ux_sign_16_an_order_made_on_one_computer_shows_on_the_other` |
 | 39 | Alex removes a rule, and the power goes out before it is sent | The rule stays removed, on both computers | test `ux_sign_12_a_removed_rule_stays_removed_when_the_removal_was_lost` |
+| 40 | Alex changes the same line of a skill on both computers | The newest is used on both, and the other text is kept until Alex says which one stays | test `ux_sign_13_the_same_line_changed_on_both_computers_keeps_both_versions` |
 
 ## Where it falls short today
 
@@ -119,8 +120,8 @@ Alex keeps the notes folder `journal` in the private repository `alex/journal`.
   when it changes there.
 - A library that ever held more than 500 skills, or 500 sets of rules, stops
   taking them along.
-- When two computers changed the same skill, the change that reached the library
-  last stays, also when it was made earlier on a computer that was offline.
+- When two computers changed the same line of a skill, the text not in use is
+  kept in the library, but Wenlan does not ask which one stays yet.
 - Rules and skills come along only where Wenlan writes your AI tools' rules (`wenlan rules
   on`). A tool that keeps its own version of its rules is left out.
 - Rules from another computer wait while a tool's rule file here has an edit you

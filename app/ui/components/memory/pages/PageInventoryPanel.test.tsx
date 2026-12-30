@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { Toaster } from "sonner";
 import { i18n } from "../../../i18n";
 import { archivePage, deletePage, discardPageDraft, getPage, knowledgeFoldersList, knowledgeFolderCreate, knowledgeFolderRename, knowledgeFolderDelete, pageMove, pageSetSpace, type KnowledgeFolder, type Page, type SharedStatus } from "../../../lib/tauri";
 import { PageInventoryPanel, clearTreePlaces } from "./PageInventoryPanel";
@@ -263,10 +264,10 @@ describe("page deletion",()=>{
   };
   vi.mocked(knowledgeFolderDelete).mockReset().mockResolvedValue({ path: "Empty", archived_pages: 0 });
   await remove("Empty");
-  expect(vi.mocked(knowledgeFolderDelete).mock.calls).toEqual([["Empty", false]]);
+  expect(vi.mocked(knowledgeFolderDelete).mock.calls).toEqual([["Empty"]]);
 
-  const holds = new Error('409: {"error":"no","code":"folder_has_pages","pages":2}');
-  vi.mocked(knowledgeFolderDelete).mockReset().mockRejectedValueOnce(holds).mockRejectedValueOnce(holds).mockRejectedValueOnce(holds).mockResolvedValue({ path: "Work", archived_pages: 2 });
+  const holds = { path: "Work", archived_pages: 0, ask_about: ["a", "b"] };
+  vi.mocked(knowledgeFolderDelete).mockReset().mockResolvedValueOnce(holds).mockResolvedValueOnce(holds).mockResolvedValueOnce(holds).mockResolvedValue({ path: "Work", archived_pages: 2 });
   const ask = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
   await remove("Work");
   await waitFor(() => expect(ask).toHaveBeenCalledExactlyOnceWith("Delete “Work”? Its 2 pages move to Archived pages, where you can restore them."));
@@ -277,7 +278,22 @@ describe("page deletion",()=>{
   await waitFor(() => expect(onSaveOpenPages).toHaveBeenCalledTimes(1));
   expect(knowledgeFolderDelete).toHaveBeenCalledTimes(2);
   await remove("Work");
-  await waitFor(() => expect(vi.mocked(knowledgeFolderDelete).mock.calls).toEqual([["Work", false], ["Work", false], ["Work", false], ["Work", true]]));
+  await waitFor(() => expect(vi.mocked(knowledgeFolderDelete).mock.calls).toEqual([["Work"], ["Work"], ["Work"], ["Work", ["a", "b"]]]));
+  ask.mockRestore();
+ });
+ it("ux_find_4 a yes to deleting a folder covers only the pages asked about", async () => {
+  setup({ fileTree: true });
+  const user = userEvent.setup();
+  render(<Toaster />);
+  vi.mocked(knowledgeFolderDelete).mockReset()
+   .mockResolvedValueOnce({ path: "Work", archived_pages: 0, ask_about: ["a", "b"] })
+   .mockRejectedValueOnce(new Error('409: {"error":"no","code":"folder_changed"}'));
+  const ask = vi.spyOn(window, "confirm").mockReturnValue(true);
+  fireEvent.contextMenu(await screen.findByRole("button", { name: "Work" }));
+  await user.click(screen.getByRole("menuitem", { name: "Delete folder" }));
+  expect(await screen.findByText("The pages in “Work” changed while you were asked, so nothing was deleted. Try again.")).toBeInTheDocument();
+  expect(vi.mocked(knowledgeFolderDelete).mock.calls).toEqual([["Work"], ["Work", ["a", "b"]]]);
+  expect(screen.getByRole("button", { name: "Work" })).toBeInTheDocument();
   ask.mockRestore();
  });
  it("offers no rename or delete on a folder that belongs to a Space", async () => {

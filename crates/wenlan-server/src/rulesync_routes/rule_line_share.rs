@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use anyhow::{Context, Result};
+use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
 use wenlan_core::{rulesync_personal::personal_target, rulesync_team::rule_groups};
@@ -48,6 +48,10 @@ pub(super) struct Shared {
     /// a tool's heading; Undo takes exactly that one line out.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub set_off: bool,
+    /// The lines left the shared rules since. If they are there again someone
+    /// put them back, and this share no longer has an Undo.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gone: bool,
 }
 
 const ID: &str = "sent:rule:";
@@ -222,6 +226,7 @@ fn sendable(card: &Card, drafts: &[Draft], manifest: &Manifest) -> Option<(Share
             at: now(),
             kept: BTreeMap::new(),
             set_off: false,
+            gone: false,
         },
         target.clone(),
     ))
@@ -288,6 +293,7 @@ pub(super) fn shared_lines_waiting(
         .iter()
         .rev()
         .filter(|shared| now.saturating_sub(shared.at) < super::tool_change::LISTED_FOR)
+        .filter(|shared| !shared.gone)
         .filter(|shared| without_lines(&manifest.master.shared, shared).is_some())
         .map(|shared| {
             let (tools, waiting) = match state {
@@ -357,6 +363,16 @@ fn without_lines(text: &str, shared: &Shared) -> Option<String> {
         }
     }
     Some(next)
+}
+
+/// Marks each share whose lines were in `before`, the shared rules until this
+/// change, and are not there now.
+pub(super) fn forget_gone_lines(manifest: &mut Manifest, before: &str) {
+    let now = &manifest.master.shared;
+    for shared in &mut manifest.shared_rule_lines {
+        shared.gone |=
+            without_lines(before, shared).is_some() && without_lines(now, shared).is_none();
+    }
 }
 
 /// A tool's edited text without the new lines Wenlan already shared by
@@ -749,6 +765,9 @@ impl Setup {
             manifest
                 .shared_rule_lines
                 .retain(|old| now.saturating_sub(old.at) < super::tool_change::LISTED_FOR);
+            manifest
+                .shared_rule_lines
+                .retain(|old| !old.gone || old.id != shared.id);
             // The same card shared twice by two callers keeps one record.
             if manifest
                 .shared_rule_lines
@@ -857,6 +876,7 @@ impl Setup {
             .position(|shared| shared.id == id)
             .ok_or(NoLongerListed)?;
         let shared = manifest.shared_rule_lines[at].clone();
+        ensure!(!shared.gone, CHANGED_SINCE);
         let held_before = held_by(&shared, &tool_state(self, &root, &manifest)?);
         let next = without_lines(&manifest.master.shared, &shared).context(CHANGED_SINCE)?;
         // Past the days it is listed for, Undo is not offered either.
@@ -1292,6 +1312,87 @@ mod tests {
             manifest.shared_rule_lines.len(),
             usize::from(manifest.master.shared.contains("- Use yarn, not npm.\n"))
         );
+    }
+
+    /// The card names the tool the line was added in and the ones that got it.
+    #[test]
+    fn ux_ask_5_a_rule_shared_from_one_tool_is_told_and_undone_from_a_card() {
+        use super::super::personal_rules::untold::untold_in;
+        use wenlan_types::personal_rules::AiToolUndoRequest;
+        use wenlan_types::untold::{Told, UntoldRuleKind};
+        let f = Fixture::new();
+        f.write(super::super::tests::SHARED_RULES, "A\n");
+        f.write(CODEX, "A\nCodex only.\n");
+        f.adopt_from_plan();
+        let before = f.setup.load().unwrap().unwrap().master.shared;
+        f.write(CLAUDE, &format!("{}- Use pnpm.\n", f.text(CLAUDE)));
+        assert!(share(&f).answered);
+        let untold = || untold_in(&f.setup.load().unwrap().unwrap(), &Told::default());
+        let found = untold();
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].kind, UntoldRuleKind::Shared);
+        assert_eq!(found[0].by.as_deref(), Some("Claude Code"));
+        assert!(found[0].tools.contains(&"Codex".to_owned()), "{found:?}");
+        let words = found[0].text.shown[0].new.as_deref();
+        assert_eq!(words, Some("Use pnpm."));
+
+        let request = AiToolUndoRequest::RuleChange {
+            code: found[0].code.clone(),
+        };
+        let undo = || {
+            f.setup.undo_from_card(
+                &request,
+                &crate::skill_grow::tfl(&[]),
+                &|_, _| unreachable!("no tool's own rule here"),
+                &|_, _| unreachable!("no skill here"),
+            )
+        };
+        // A change to other rules leaves the line its Undo.
+        let with_it = f.setup.load().unwrap().unwrap().master.shared;
+        person_writes(&f, &format!("Another.\n{with_it}"));
+        person_writes(&f, &with_it);
+        assert_eq!(untold(), found);
+        // The files follow in a real sync, as after Undo on the Rules page.
+        undo().unwrap();
+        assert_eq!(f.setup.load().unwrap().unwrap().master.shared, before);
+        assert_eq!(untold(), []);
+        assert!(undo().is_err(), "once");
+    }
+
+    /// Taken out and put back, the line is the person's: no older Undo takes
+    /// it, on the card or on the Rules page.
+    #[test]
+    fn ux_ask_5_a_shared_rule_put_back_later_has_no_undo_from_the_share() {
+        use super::super::personal_rules::untold::untold_in;
+        let f = Fixture::new();
+        f.adopt_from_plan();
+        f.write(CLAUDE, &format!("{}- Use pnpm.\n", f.text(CLAUDE)));
+        assert!(share(&f).answered);
+        let shared = || f.setup.load().unwrap().unwrap().shared_rule_lines;
+        let with_it = f.setup.load().unwrap().unwrap().master.shared;
+        let id = shared()[0].id.clone();
+        person_writes(&f, &with_it.replace("- Use pnpm.\n", ""));
+        person_writes(&f, &with_it);
+        let manifest = f.setup.load().unwrap().unwrap();
+        assert_eq!(shared_lines(&manifest), []);
+        assert_eq!(untold_in(&manifest, &Default::default()), []);
+        let error = undo(&f, &id).unwrap_err().to_string();
+        assert_eq!(error, CHANGED_SINCE);
+        assert_eq!(f.setup.load().unwrap().unwrap().master.shared, with_it);
+    }
+
+    /// The person's own edit of the shared rules in Wenlan.
+    fn person_writes(f: &Fixture, text: &str) {
+        let mut manifest = f.setup.load().unwrap().unwrap();
+        let before = manifest.clone();
+        manifest.master.shared = text.into();
+        super::super::personal_rules::checkpoint_master_change(
+            &f.setup,
+            &mut manifest,
+            before,
+            true,
+        )
+        .unwrap();
     }
 
     /// Undo gives back exactly the shared text there was: a blank line the

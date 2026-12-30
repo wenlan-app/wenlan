@@ -9814,7 +9814,7 @@ pub async fn knowledge_folder_rename(
 pub async fn knowledge_folder_delete(
     state: tauri::State<'_, State>,
     path: String,
-    archive_pages: bool,
+    shown_pages: Option<Vec<String>>,
 ) -> Result<responses::DeleteKnowledgeFolderResponse, String> {
     let client = state.read().await.client.clone();
     client
@@ -9822,8 +9822,9 @@ pub async fn knowledge_folder_delete(
             "/api/knowledge/folders/delete",
             &requests::DeleteKnowledgeFolderRequest {
                 path,
-                archive_pages,
-                ask_first: false,
+                archive_pages: shown_pages.is_some(),
+                ask_first: shown_pages.is_none(),
+                shown_pages,
                 yes: None,
             },
         )
