@@ -17,18 +17,21 @@ import re
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 
 from person_agent_check import COPY, NOT_SHIPPED, RULE, SPEC_LINE, kind
 from pr_body_check import section
 
 REPO = "wenlan-app/wenlan"
 AI_TOOLS = ("Claude Code", "Claude desktop app", "Codex", "ChatGPT desktop app")
+OPEN = "merged, not yet checked in real use"
 SCREENS = ("Wenlan web", "Wenlan app")
 # A PR that says one of these touches what an AI tool does, whatever files it changed.
 TOOL_LINES = re.compile(r"\b(every-tool|spreads)\b")
-RESULT = re.compile(r"^\s*[-*]\s*([^:\n]+):\s*(passed|failed|not yet|could not try|not needed)\b[,.:;]?\s*(.*)$", re.I)
-CHECKED = re.compile(r"^\s*[-*]\s*Checked by:\s*(.+)$", re.I | re.M)
-SAME = re.compile(r"^\s*[-*]\s*Same try as:\s*#(\d+)", re.I | re.M)
+RESULT = re.compile(r"^([^:,]+?)\s*(?::|,|\s-|–|—)\s*(passed|failed|not yet|could not try|couldn't try|could not be tried|not needed)\b[\W_]*(.*)$", re.I)
+CHECKED = re.compile(r"^Checked by\s*:\s*(.*)$", re.I)
+SAME = re.compile(r"^Same try as\s*:\s*#(\d+)", re.I)
+NOBODY = re.compile(r"^Nobody sees this\s*[:,]\s*(.+)$", re.I)
 BUILD = re.compile(r"\bv?\d+\.\d+\.\d+\b|\b(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b")
 
 
@@ -50,22 +53,50 @@ def surfaces(body, names):
     return out
 
 
-def judge(body, names):
-    """(status, what is missing, what stays untried)."""
-    groups, ids = surfaces(body, names), rules(body)
-    if not groups and not ids:
-        return "nothing a person sees", [], []
-    # A comment is a note to the writer, never a result.
-    text = section(body, "Real use") or ""
-    if not text:
-        return "merged, not yet checked in real use", ["nothing written under Real use; it needs a line for " + ", ".join([n for g in groups for n in g] or ["each place it reaches"])
-                                                              + " and Checked by"], []
-    found, missing, untried = {}, [], []
+def record(body):
+    """The bullets under "Real use", each as one line, however it was wrapped."""
+    text = re.sub(r"\n(?!\s*[-*]\s|\s*\n)\s*", " ", section(body, "Real use") or "")
+    out = {"places": {}, "checked": [], "same": None, "nobody": None, "unread": []}
     for line in text.splitlines():
-        m = RESULT.match(line)
-        if m:
-            found[m[1].strip().strip("`*").lower()] = (m[1].strip(), m[2].lower(), m[3].strip())
-    for name, result, detail in found.values():
+        line = re.sub(r"^\s*[-*]\s+|\*\*", "", line).strip()
+        if not line:
+            continue
+        if m := CHECKED.match(line):
+            out["checked"].append(m[1])
+        elif m := SAME.match(line):
+            out["same"] = int(m[1])
+        elif m := NOBODY.match(line):
+            out["nobody"] = m[1]
+        elif m := RESULT.match(line):
+            result = m[2].lower()
+            name = re.sub(r"\s*\(.*?\)|`", "", m[1]).strip()
+            out["places"][name.lower()] = (name, "could not try" if result.startswith("could") else result, m[3].strip())
+        else:
+            out["unread"].append(line)
+    return out
+
+
+def verdicts(name, checked):
+    """True for each "kept" said of this rule or the goal, False for anything less."""
+    found = re.findall(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])`?\s*:?\s*((?:(?:is|was|isn't|wasn't|not|only|partly)\s+)*)(?:kept|met)\b(\s+only)?",
+                       " ; ".join(checked), re.I)
+    return [not (re.search(r"n't|not|only|partly", before, re.I) or only) for before, only in found]
+
+
+def judge(body, names, title="feat", other=None):
+    """(status, what is missing, what stays untried). `other` is the body "Same try as" names."""
+    groups, ids, rec = surfaces(body, names), rules(body), record(body)
+    if not groups and not ids:
+        # The files can't tell for the daemon, the core and the native app, so the PR says it.
+        if not re.match(r"(feat|fix|perf)\b", title) or len(re.findall(r"\w+", rec["nobody"] or "")) >= 3:
+            return "nothing a person sees", [], []
+    # Its own lines win: a shared try can still have failed for this one.
+    places = {**(record(other)["places"] if other else {}), **rec["places"]}
+    if not places and not rec["checked"] and not rec["unread"]:
+        wanted = [n for g in groups for n in g] or ['each place it reaches (or "Nobody sees this: why")']
+        return OPEN, ["nothing written under Real use; it needs a line for " + ", ".join(wanted) + " and Checked by"], []
+    missing, untried = [f"line not understood: {line}" for line in rec["unread"]], []
+    for name, result, detail in places.values():
         words = len(re.findall(r"\w+", detail))
         if result == "failed":
             missing.append(f"{name} failed: {detail}")
@@ -73,30 +104,36 @@ def judge(body, names):
             missing.append(f"{name}: not tried yet")
         elif result == "passed" and not (BUILD.search(detail) and words >= 6):
             missing.append(f"{name}: passed, but not on which build or what was seen")
-        elif result in ("could not try", "not needed") and words < 3:
-            missing.append(f"{name}: {result}, but not why")
-        elif result == "could not try":
-            untried.append(f"{name} ({detail})")
+        elif result == "not needed" and name.lower() in [n.lower() for n in AI_TOOLS]:
+            missing.append(f"{name}: each AI tool is tried by itself; one never stands for another")
+        elif result in ("could not try", "not needed"):
+            if words < 3:
+                missing.append(f"{name}: {result}, but not why")
+            else:
+                untried.append(f"{name}: {result}, {detail}")
+    passed = {key for key, (_, result, _) in places.items() if result == "passed"}
     for group in groups:
-        missing += [f"{name}: no line" for name in group if name.lower() not in found]
-        if not any(found.get(name.lower(), ("", ""))[1] == "passed" for name in group):
+        missing += [f"{name}: no line" for name in group if name.lower() not in places]
+        if not passed & {name.lower() for name in group}:
             missing.append(f"none of {', '.join(group)} passed")
-    if not groups and not any(result == "passed" for _, result, _ in found.values()):
+    if not groups and not passed:
         missing.append("nothing was tried and passed")
-    checked = CHECKED.search(text)
-    if not checked:
-        missing.append("no Checked by line: someone who did not build it compares the result with the rule and the goal")
+    bad = []
+    if not any(re.match(r"(?!`?UX-|(?:the )?goal\b)\w", who, re.I) for who in rec["checked"]):
+        missing.append("no Checked by line saying who, not the builder, compared the result with the rule and the goal")
     else:
         for name in [*ids, "goal"]:
-            verdict = re.search(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])`?\s+(not kept|kept)\b", checked[1], re.I)
-            if not verdict:
+            said = verdicts(name, rec["checked"])
+            if not said:
                 missing.append(f"Checked by does not say whether {name} is kept")
-            elif verdict[1].lower() == "not kept":
-                missing.append(f"{name} is not kept")
+            elif not all(said):
+                bad.append(f"{name} is not kept")
+    if bad or any(result == "failed" for _, result, _ in places.values()):
+        return "failed in real use", missing + bad, untried
     if missing:
-        failed = any(result == "failed" for _, result, _ in found.values()) or any(m.endswith("is not kept") for m in missing)
-        return "failed in real use" if failed else "merged, not yet checked in real use", missing, untried
-    return ("checked in real use, except what could not be tried" if untried else "done"), [], untried
+        return OPEN, missing, untried
+    skipped = any(result == "could not try" for _, result, _ in places.values())
+    return "checked in real use, except what could not be tried" if skipped else "done", [], untried
 
 
 def api(path):
@@ -119,14 +156,11 @@ def look(number):
     title = f"#{number} {pr['title']}"
     if not pr["merged_at"]:
         return title, "not merged", [], []
-    same = SAME.search(section(body, "Real use") or "")
-    if not same:
-        return (title, *judge(body, names_of(number)))
-    # The other PR's try has to cover this one's places and rules too.
-    other = api(f"repos/{REPO}/pulls/{same[1]}")
-    body = re.sub(r"^##\s+Real use\b.*?(?=^##\s|\Z)", "", body, flags=re.M | re.S | re.I)
-    body += "\n## Real use\n" + (section(other["body"] or "", "Real use") or "")
-    return (title, *judge(body, names_of(number)))
+    same = record(body)["same"]
+    other = api(f"repos/{REPO}/pulls/{same}") if same else None
+    if other and not other["merged_at"]:
+        return title, OPEN, [f"Same try as #{same}, which is not merged"], []
+    return (title, *judge(body, names_of(number), pr["title"], other and (other["body"] or "")))
 
 
 def features_since(day):
@@ -142,7 +176,7 @@ def features_since(day):
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("prs", nargs="*", type=int)
-    parser.add_argument("--since", metavar="YYYY-MM-DD")
+    parser.add_argument("--since", metavar="YYYY-MM-DD", type=lambda s: date.fromisoformat(s).isoformat())
     args = parser.parse_args(argv[1:])
     if bool(args.prs) == bool(args.since):
         parser.error("name the PRs, or give --since")
@@ -155,7 +189,7 @@ def main(argv):
         for m in missing:
             print(f"  - {m}")
         for u in untried:
-            print(f"  - could not try: {u}")
+            print(f"  - {u}")
         open_ += bool(missing) or status == "not merged"
     print(f"{open_} of {len(results)} not finished.")
     if open_:

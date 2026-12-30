@@ -32,7 +32,8 @@ while `python3 scripts/real_use.py <this PR>` says it isn't. One line for each p
   - Codex: not yet
   - Checked by: <who, not the builder>: `UX-AREA-0` kept, goal kept
 Places: Claude Code, Claude desktop app, Codex, ChatGPT desktop app, Wenlan CLI, Wenlan web, Wenlan app.
-Results: passed, failed, not yet, could not try, not needed. Tried together with another PR: "- Same try as: #2201". -->
+Results: passed, failed, not yet, could not try, not needed. Tried together with another PR: "- Same try as: #2201" and its own
+Checked by. Nothing to try: "- Nobody sees this: <why>". -->
 
 ## Overlaps checked
 <!-- PRs merged since you branched that touched the same files:

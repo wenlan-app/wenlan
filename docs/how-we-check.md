@@ -29,14 +29,16 @@ yet checked in real use", in the thread, the project's notes and every report.
    the spec and with the goal in the person's own words. Give it the results, not
    your verdict.
 3. Write both under "Real use" in the PR description. The template shows the
-   lines. Several PRs tried together name the one that holds the record.
+   lines. PRs tried together name the one that holds the results, and each keeps
+   its own "Checked by".
 4. Run `python3 scripts/real_use.py <PR> ...` for every PR of the work. While it
    fails, keep the thread open, or fix what failed. When it passes, report the
    status it prints, with what could not be tried and why.
 
 "Could not try" needs a real attempt and a reason, and never counts as passed.
-The daily product check runs it with `--since` for every merged feature, so
-one closed too early is found the next morning.
+The morning review runs it with `--since` for every merged feature, so one closed
+too early is found the next day. Fixes are not in that list: their own thread
+runs it, and the nightly check repeats the main journeys.
 
 ## A miss becomes a check the same day
 
