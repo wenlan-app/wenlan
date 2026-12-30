@@ -5129,6 +5129,16 @@ impl WenlanMcpServer {
             }
             Err(error) => return Ok(tool_error(error, "keep original")),
         };
+        if resp.created {
+            crate::updated::note_change(crate::updated::CardNote::Page {
+                page_id: resp.page_id.clone(),
+                title: Some(resp.title.clone()),
+                change: wenlan_types::SavedPageChange::New,
+                space: None,
+                version: Some(1),
+                held: (0, 0),
+            });
+        }
         let kept = if resp.created {
             "Kept"
         } else {
@@ -7139,6 +7149,26 @@ impl WenlanMcpServer {
             Ok(value) => {
                 let mut value = value?;
                 if let Some((page_id, title, change)) = steep_page_change(action, &value) {
+                    // The same commit again changed nothing, and sources that
+                    // went to a page left its text as it was.
+                    let count = |key: &str| {
+                        let count = value.get(key).and_then(serde_json::Value::as_u64);
+                        count.map_or(0, |count| count as usize)
+                    };
+                    let again = value.get("replayed") == Some(&serde_json::Value::Bool(true));
+                    if !again && (action == SteepAction::Commit || title.is_some()) {
+                        crate::updated::note_change(crate::updated::CardNote::Page {
+                            page_id: page_id.clone(),
+                            title: title.clone(),
+                            change,
+                            space: None,
+                            version: match change {
+                                wenlan_types::SavedPageChange::New => Some(1),
+                                _ => value.get("version").and_then(serde_json::Value::as_i64),
+                            },
+                            held: (count("changes_waiting"), count("changes_not_made")),
+                        });
+                    }
                     let client = self.session_client(session_arg.as_deref()).await;
                     if let (Some(line), Some(object)) = (
                         self.saved_in_line(&client, Some((&page_id, title.as_deref(), change)))
@@ -9792,9 +9822,15 @@ impl WenlanMcpServer {
     )]
     async fn keep_original(
         &self,
+        peer: Peer<RoleServer>,
         Parameters(params): Parameters<KeepOriginalParams>,
     ) -> Result<CallToolResult, McpError> {
-        self.keep_original_impl(params).await
+        let session = params.session.clone();
+        let (result, note) = crate::updated::with_card_note(self.keep_original_impl(params)).await;
+        let mut result = result?;
+        self.show_written_page(&peer, &mut result, note, session.as_deref())
+            .await?;
+        Ok(result)
     }
 
     #[tool(
@@ -10283,9 +10319,15 @@ impl WenlanMcpServer {
     )]
     async fn steep(
         &self,
+        peer: Peer<RoleServer>,
         Parameters(params): Parameters<SteepParams>,
     ) -> Result<CallToolResult, McpError> {
-        self.steep_impl(params).await
+        let session = params.session.clone();
+        let (result, note) = crate::updated::with_card_note(self.steep_impl(params)).await;
+        let mut result = result?;
+        self.show_written_page(&peer, &mut result, note, session.as_deref())
+            .await?;
+        Ok(result)
     }
 
     #[tool(
@@ -11180,8 +11222,8 @@ impl WenlanMcpServer {
                 })
             };
             let applied = plan.applied
-                || matches!(answer, Some(Ok(message)) if message == rule_answer_tool::CHANGE_APPLIED
-                    || message == rule_answer_tool::CHANGE_APPLIED_TEAM_LEFT);
+                || matches!(answer, Some(Ok(message))
+                    if rule_answer_tool::CHANGE_APPLIED_WORDS.contains(&message));
             if applied {
                 self.knows_shared_rules(sent);
             }

@@ -24,6 +24,8 @@ pub enum AccountCommand {
     Delete,
 }
 
+/// Whether Wenlan's account service is live, for who may not ask the daemon.
+pub(super) const OPEN: bool = false;
 /// Said while Wenlan's account service is not live (UX-SIGN-17).
 pub(super) const NOT_OPEN: &str =
     "Signing in to Wenlan is not open yet. It comes in a later version.";
