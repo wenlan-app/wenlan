@@ -541,9 +541,13 @@ fn items_say_it_all(texts: [(&str, &[String]); 2]) -> bool {
     let [Some((above, first)), Some((other_above, second))] = bodies else {
         return false;
     };
-    let fenced = |body: &str| body.contains("```") || body.contains("~~~");
+    // Code marks anywhere, or Windows line ends that would move the header.
+    let unsure = |text: &str| ["```", "~~~", "\r"].iter().any(|mark| text.contains(mark));
+    if texts.iter().any(|(text, _)| unsure(text)) {
+        return false;
+    }
     let [one, two] = [first, second].map(|body| body.split('\n').collect::<Vec<_>>());
-    if above != other_above || fenced(first) || fenced(second) || one.len() != two.len() {
+    if above != other_above || one.len() != two.len() {
         return false;
     }
     // The sentences of an item, or `None` when they leave something out.
@@ -949,6 +953,15 @@ mod tests {
             ),
             ("---\na: b\n---\n- Read.", "\n---\na: b\n---\n- Bash."),
             ("- Read.", "- Bash."),
+            // Another line end hides where the header stops.
+            (
+                "---\nname: a\n---\r\n~~~diff\n---\n- Read.",
+                "---\nname: a\n---\r\n~~~diff\n---\n- Bash.",
+            ),
+            (
+                "---\nname: a\n---\r\n---\n- Read.",
+                "---\nname: a\n---\r\n---\n- Bash.",
+            ),
         ] {
             assert!(!all(first, second), "{first} {second}");
         }
