@@ -6546,11 +6546,14 @@ impl WenlanMcpServer {
                         Some(req.create.title.clone()),
                         Some(wenlan_types::SavedPageChange::New),
                     ),
+                    Some(wenlan_types::WriteOutcome::AttachedExisting) => {
+                        (None, Some(wenlan_types::SavedPageChange::Updated))
+                    }
+                    // Nothing was written: no line says that a page changed.
                     Some(
                         wenlan_types::WriteOutcome::ResolvedExisting
-                        | wenlan_types::WriteOutcome::AttachedExisting,
-                    ) => (None, Some(wenlan_types::SavedPageChange::Updated)),
-                    Some(wenlan_types::WriteOutcome::Unknown) => (None, None),
+                        | wenlan_types::WriteOutcome::Unknown,
+                    ) => (None, None),
                 };
                 // Only a new page is a sure change: a write that landed on a page
                 // already there may have changed nothing, and the reply cannot tell.
@@ -9837,7 +9840,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Steep on demand: write pages from unpaged material, then update out-of-date pages. `check` first: asks which sentences newer decisions contradict. `new`: items for a small model to group by topic. `claim_new` (item_ids, title=topic), all at once: text as [1]..[n], token. `links` (token): fresh link_targets before writing. `write` (token, title, content): the page, cited [n]; or `attach` (token) when the claim has existing_page. `list`: pages waiting, new_total. `claim` (page_id): page, sources [1]..[n], token, plan: rewrite; review_card (your rewrite becomes a card); judge (a small model answers code_checks); needs_you (tell the user). `commit` (token, content): the rewrite, cited [n]. `still_accurate` (token). `judge` (token, answers). `release` (token). Your main model writes; a small one only groups and judges. Remote: `new` and `list` only.",
+        description = "Steep on demand: write pages from unpaged material, then update out-of-date pages. `check` first: asks which sentences newer decisions contradict. `new`: items for a small model to group by topic. `claim_new` (item_ids, title=topic), all at once: text as [1]..[n], token. `links` (token): fresh link_targets before writing. `write` (token, title, content): the page, cited [n]; or `attach` (token), decisions only, to existing_page. `list`: pages waiting, new_total. `claim` (page_id): page, sources [1]..[n], token, plan: rewrite; review_card (your rewrite becomes a card); judge (a small model answers code_checks); needs_you (tell the user). `commit` (token, content): the rewrite, cited [n]. `still_accurate` (token). `judge` (token, answers). `release` (token). Your main model writes; a small one only groups and judges. Remote: `new` and `list` only.",
         annotations(
             title = "Steep",
             read_only_hint = false,

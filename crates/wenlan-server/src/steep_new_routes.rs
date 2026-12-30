@@ -69,8 +69,9 @@ their own under a title that says how it differs.";
 /// In its place while the page may not take these sources (UX-ASK-10).
 pub const PAGE_STAYS_NOTE: &str = "A page of this name already exists: existing_page. It was \
 found by its name alone, so read it with read_page first. For now Wenlan adds only saved \
-decisions to a page that exists, so these can't go into it. If they are about its subject, commit \
-with action \"release\" and the token, and leave them on the list. Only if none is, write them a \
+decisions to a page that exists, so these can't all go into it. If they are about its subject, commit \
+with action \"release\" and the token, claim the decisions among them on their own, and leave \
+the rest on the list. Only if none is, write them a \
 page of their own under a title that says how it differs.";
 
 /// The whole note for a claim too short for a page of its own.

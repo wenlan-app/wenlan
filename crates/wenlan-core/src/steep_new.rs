@@ -455,11 +455,19 @@ pub async fn read_by_a_run(db: &MemoryDB, items: &[SteepNewItem]) -> Result<(), 
         .await
 }
 
-/// Remember that a page that exists may not take these now.
-async fn refused_to_a_run(db: &MemoryDB, item_ids: &[String]) -> Result<(), WenlanError> {
-    let waiting = new_material(db, &ReadScope::Global).await?.into_iter();
-    let refused = waiting.filter(|m| item_ids.contains(&m.item.item_id));
+/// Remember which of these items the page that exists may not take now.
+async fn refused_to_a_run(
+    db: &MemoryDB,
+    page_id: &str,
+    item_ids: &[String],
+) -> Result<(), WenlanError> {
+    let mut refused = new_material(db, &ReadScope::Global).await?;
+    refused.retain(|m| item_ids.contains(&m.item.item_id));
+    let ids: Vec<String> = refused.iter().flat_map(|m| m.source_ids.clone()).collect();
+    let may = crate::page_waits::that_may_grow(db, page_id, &ids).await?;
+    refused.retain(|m| !m.source_ids.iter().all(|id| may.contains(id)));
     let refused: Vec<_> = refused
+        .into_iter()
         .map(|m| (m.item.item_id, m.item.last_modified))
         .collect();
     let _guard = READ_BY_RUNS_LOCK.lock().await;
@@ -927,10 +935,10 @@ async fn claim_items(
             .is_err(),
         None => false,
     };
-    if page_stays {
+    if let Some(page) = existing_page.as_ref().filter(|_| page_stays) {
         // Left there, they start no run of their own.
         let items = holds().by_token.get(&token).map(|c| c.item_ids.clone());
-        refused_to_a_run(db, &items.unwrap_or_default()).await?;
+        refused_to_a_run(db, &page.page_id, &items.unwrap_or_default()).await?;
     }
     let link_targets = link_targets(
         db,
@@ -2325,7 +2333,7 @@ async fn write_claimed(
     holds().drop_token(token);
     let result = result?;
     if !result.wrote {
-        refused_to_a_run(db, &claim.item_ids).await?;
+        refused_to_a_run(db, &result.id, &claim.item_ids).await?;
         let page = db.get_page(&result.id).await?;
         return Err(SteepError::PageExists(
             page.map_or(result.id, |page| page.title),
