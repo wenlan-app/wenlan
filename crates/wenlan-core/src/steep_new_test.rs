@@ -270,6 +270,30 @@ async fn claim_then_write_creates_a_cited_note_and_the_items_leave_the_list() {
     ));
 }
 
+/// An AI tool that got no answer sends the same page again, sometimes while the
+/// first save still runs: one page, and the first answer both times.
+#[tokio::test]
+async fn the_same_page_sent_again_is_saved_once() {
+    let (db, _dir) = test_db().await;
+    capture(&db, "w_a", BREAD_1).await;
+    capture(&db, "w_b", BREAD_2).await;
+    let items = ["w_a".into(), "w_b".into()];
+    let claim = claim_new(&db, &ReadScope::Global, &items, None)
+        .await
+        .unwrap();
+    let send = || commit_new(&db, &claim.token, "Bread", BODY, "claude-code", None);
+
+    let (first, second) = tokio::join!(send(), send());
+    let later = send().await.unwrap();
+    let first = first.unwrap();
+    assert_eq!(first.outcome, "created");
+    for again in [second.unwrap(), later] {
+        assert_eq!(again.outcome, "created");
+        assert_eq!(again.page_id, first.page_id);
+    }
+    assert_eq!(db.list_pages("active", 10, 0).await.unwrap().len(), 1);
+}
+
 #[tokio::test]
 async fn a_new_note_refuses_citations_that_would_be_historical_on_arrival() {
     let (db, _dir) = test_db().await;
@@ -425,6 +449,84 @@ async fn one_short_item_is_too_little_for_a_note_but_one_long_one_is_enough() {
     assert!(claim_new(&db, &ReadScope::Global, &["t_long".into()], None)
         .await
         .is_ok());
+}
+
+async fn page(db: &MemoryDB, id: &str, title: &str) {
+    let now = chrono::Utc::now().to_rfc3339();
+    db.insert_page(id, title, None, "A page.", None, None, &[], &now)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn ux_hand_15_one_short_item_joins_its_page_but_makes_none() {
+    let (db, _dir) = test_db().await;
+    page(&db, "p_bread", "Sourdough starter").await;
+    let conn = db.test_primary_session().await;
+    conn.execute("UPDATE pages SET space = 'test', workspace = 'test'", ())
+        .await
+        .unwrap();
+    drop(conn);
+    capture(&db, "j_a", BREAD_1).await;
+    let item = ["j_a".to_string()];
+    let unattended = claim_unattended(&db, &ReadScope::Global, &item, Some("Sourdough starter"));
+    assert!(
+        unattended.await.is_err(),
+        "Automatic leaves it to an AI tool"
+    );
+    let claim = claim_new_on(
+        &db,
+        &ReadScope::Global,
+        &item,
+        None,
+        Some("Sourdough starter"),
+    )
+    .await
+    .unwrap();
+    assert!(claim.joins_only);
+    let near = claim_new_on(
+        &db,
+        &ReadScope::Global,
+        &item,
+        None,
+        Some("Sourdough starters and bread"),
+    );
+    assert!(near.await.is_err(), "only the exact title");
+    let own = commit_new(&db, &claim.token, "Feeding times", BODY, "test", None).await;
+    assert!(matches!(own, Err(SteepError::Invalid(_))));
+    attach_new(&db, &claim.token, "test").await.unwrap();
+    let saved = db.get_page("p_bread").await.unwrap().unwrap();
+    assert!(saved.source_memory_ids.contains(&item[0]));
+}
+
+#[tokio::test]
+async fn ux_hand_15_short_items_a_run_left_start_no_run_until_something_is_new() {
+    let (db, _dir) = test_db().await;
+    let scope = ReadScope::Global;
+    let worth = || async { worth_a_run(&db, &scope).await.unwrap() };
+    let run_reads_list = || async {
+        let list = list_new(&db, &scope, 50, None).await.unwrap();
+        assert!(list.total > 0, "asked for, the list always shows them");
+        read_by_a_run(&db, &list.items).await.unwrap();
+    };
+    capture(&db, "r_a", BREAD_1).await;
+    list_new(&db, &scope, 50, None).await.unwrap();
+    assert_eq!(worth().await, 1, "a person looking at the list is no run");
+    run_reads_list().await;
+    assert_eq!(worth().await, 0);
+    assert!(list_new(&db, &scope, 1, None).await.unwrap().all_left);
+    let space = ReadScope::Space("test".into());
+    assert_eq!(worth_a_run(&db, &space).await.unwrap(), 0, "in every scope");
+    page(&db, "p_tax", "Tax return").await;
+    assert_eq!(worth().await, 1, "a new page may be where it belongs");
+    run_reads_list().await;
+    capture(&db, "r_b", BREAD_2).await;
+    assert_eq!(worth().await, 2, "a new item may go with it");
+    run_reads_list().await;
+    assert_eq!(worth().await, 0);
+    capture(&db, "r_long", &BREAD_1.repeat(20)).await;
+    run_reads_list().await;
+    assert_eq!(worth().await, 3, "a long one can stand alone");
 }
 
 #[tokio::test]
