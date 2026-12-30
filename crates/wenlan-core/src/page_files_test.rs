@@ -117,12 +117,20 @@ fn ux_material_10_a_page_says_what_came_of_a_file_in_any_layout() {
         [words("Picked: calmer than the storm"), None]
     );
     assert_eq!(
-        said("用 `/f/a.mp4` Picked: 比較平靜，配上 `/f/b.mp3`。"),
-        [words("Picked: 比較平靜"), None]
+        said("用 `/f/a.mp4` 選用：較安靜,配上 `/f/b.mp3`。"),
+        [words("選用：較安靜"), None]
     );
     assert_eq!(
         said("Opens on `/f/a.mp4` Picked: calmer, at 1.5x under `/f/b.mp3`."),
         [words("Picked: calmer"), None]
+    );
+    assert_eq!(
+        said("`/f/a.mp4` Picked: calm, Dropped: `/f/b.mp4`"),
+        [words("Picked: calm"), None]
+    );
+    assert_eq!(
+        said("`/f/a.mp4` Picked: calm. As for `/f/b.mp4`, Dropped: noisy."),
+        [words("Picked: calm"), words("Dropped: noisy")]
     );
     // Any item under a file's own, a new line in a cell, never a code block.
     assert_eq!(

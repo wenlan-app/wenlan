@@ -176,6 +176,17 @@ fn decision(text: &str) -> Option<String> {
 /// Where one part of a sentence ends.
 const STOPS: &[char] = &['.', '。', ',', '，', ';', '；'];
 
+/// Where the last part of a sentence starts, at the mark before it. The one in
+/// "1.5x" ends nothing.
+fn last_part(words: &str) -> usize {
+    words
+        .rmatch_indices(STOPS)
+        .find(|(at, stop)| {
+            !words[at + stop.len()..].starts_with(|next: char| next.is_ascii_alphanumeric())
+        })
+        .map_or(0, |(at, _)| at)
+}
+
 /// Reads what the text says about the files it names: the words after a path, up
 /// to the end of its list item, table row or paragraph. `a`, `b` side by side
 /// share them.
@@ -209,19 +220,16 @@ impl Said {
         !self.about.is_empty()
             && words.trim_end().ends_with(" for")
             && decision(&format!("{words} it")).is_some()
+            && decision(&format!("{} it", &words[last_part(words)..])).is_some()
     }
 
     fn names(&mut self, at: usize, files: &mut [NamedFile]) {
         let apart = self.ended || self.words.chars().any(char::is_alphanumeric);
-        // "Kept `a`, dropped `b`": the words since the last stop or comma lead to
-        // this file, not from the last.
-        if self.words.trim_end().ends_with(char::is_alphanumeric) {
-            // The mark in "1.5x" ends nothing.
-            let ends = self.words.rmatch_indices(STOPS).find(|(at, stop)| {
-                !stop.is_ascii() || self.words[at + stop.len()..].starts_with(char::is_whitespace)
-            });
-            let led = ends.map_or(0, |(at, _)| at);
-            self.words.truncate(led);
+        // "Kept `a`, dropped `b`" or "Dropped: `b`": the last part leads to this
+        // file and is not about the last one.
+        let words = self.words.trim_end();
+        if words.ends_with(char::is_alphanumeric) || words.ends_with(COLONS) {
+            self.words.truncate(last_part(&self.words));
         }
         self.line_ends(files);
         if apart {
