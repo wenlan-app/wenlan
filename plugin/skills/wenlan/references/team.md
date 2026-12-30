@@ -1,15 +1,29 @@
 # Team
 
 A team is one Wenlan that stays on and hosts some Spaces for several people.
-Everything here runs through the `wenlan` command on this computer. Resolve it
-once:
+When the owner asks in this chat to invite someone, change their Spaces or
+remove them, call `ask_to_change_team` once. Give the person's name as
+`person` and use one of these actions.
+
+| Request | Action | Spaces |
+|---|---|---|
+| Invite Amy to Design | `invite` | `[{"space":"Design","access":"read"}]` |
+| Let Amy edit Design and read Sales | `change_spaces` | `[{"space":"Design","access":"edit"},{"space":"Sales","access":"read"}]` |
+| Remove Amy | `remove` | Leave out `spaces` |
+
+For an invite or access change, give the full list. Ask for any missing names
+or unclear permissions. Use `[]` only for an explicit whole-team invitation
+or to take away all Spaces. Only the person's yes in the question box counts.
+Give Wenlan's reply once. If the tool is missing or can't ask here, point to
+Wenlan's **People** screen. Never use the terminal to answer for them.
+
+For other requests, resolve the command once:
 
 ```bash
 W="$(command -v wenlan || echo "$HOME/.wenlan/bin/wenlan")"
 ```
 
-You run `status`. The rest changes who can reach what, so only the person can
-do it: on the Team page in Wenlan, or with the one full command below in their
+You run `status`. The person does the rest in Wenlan or with the full command below in their
 own terminal, filled in with the names they gave. Check with `status`
 afterwards. Wenlan refuses these commands from an AI tool.
 
@@ -18,21 +32,20 @@ afterwards. Wenlan refuses these commands from an AI tool.
 | See the team here, or the teams this computer joined | You run `"$W" team status` |
 | Start a team on this computer | They run `wenlan team start "<team name>"` (add `--as "<their name>"` when the command asks for it) |
 | Help a person share a page with the team | Tell the person to use the app's **Share → With <team>** flow, or, in their own terminal, run `wenlan team create-space "<name>"` and then `wenlan team publish page "<ID>" --space-id "<SPACE ID>"`. The terminal publish shows a review and requires the person to type `yes`; do not run it on their behalf. |
-| Invite someone | They run `wenlan team invite "<name>"` (add `--access "<Space>"` or `--access "<Space>:read"` only when the user named a Space for them) |
 | A new link for someone who lost theirs | They run `wenlan team new-key "<name>"` |
 | Join a team with an invite link | Only the person can join. Tell them to open the link, or to run `wenlan team join "<link>"` in their own terminal. |
 | Leave a team | They run `wenlan team leave` (add the team's name when this computer is on more than one) |
-| Remove someone | They run `wenlan team remove "<name>"` |
 | Stop letting the team reach this computer | They run `wenlan team stop` |
 
 ## Rules
 
-- Ask for what is missing (the team's name, the person's name, the link)
-  instead of making one up.
-- **An invite link is that person's key.** The command prints it once in the
-  user's terminal; tell them to send it privately and not to paste it here. If
-  they do, never put it in a memory, a page, a Brief or a session log, and never
-  repeat it.
+- Ask for a missing team or person's name. To join, the person needs the
+  link they were sent. They open it themselves.
+- **An invite link is that person's key.** Wenlan copies it to the owner's
+  clipboard after their yes. Tell them to send it privately. If copying fails,
+  point to **New invite link** under **People** in Wenlan. Never ask for the
+  link in chat or repeat it. Keep it out of memory, pages, Briefs, Activity
+  and logs.
 - **Remove, leave and stop change who can reach what.** Say in one line what
   will happen with the command. "Who is on the team?" is `status`, never
   `remove`.

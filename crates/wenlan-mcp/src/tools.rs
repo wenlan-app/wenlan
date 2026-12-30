@@ -418,6 +418,7 @@ pub const DAILY_TOOL_NAMES: &[&str] = &[
     "read_personal_rules",
     "propose_personal_rules",
     "ask_to_sync_rules",
+    "ask_to_change_team",
     // The card's own link; every tool that shows a card is in this list.
     "card_click",
     "card_undo",
@@ -9605,6 +9606,9 @@ use ai_memory_tool::{AiMemoryParams, DecideHeldMemoryParams};
 #[path = "rule_answer_tool.rs"]
 pub(crate) mod rule_answer_tool;
 pub use rule_answer_tool::{AnswerRulePlanParams, AskToSyncRulesParams};
+#[path = "team_change_tool.rs"]
+mod team_change_tool;
+pub use team_change_tool::AskToChangeTeamParams;
 #[path = "team_rule_offer_tool.rs"]
 mod team_rule_offer_tool;
 pub use team_rule_offer_tool::OfferTeamRuleChangeParams;
@@ -11382,7 +11386,24 @@ impl WenlanMcpServer {
         self.offer_team_skill_change_impl(params).await
     }
     #[tool(
-        description = "When the person asks what waits for them: asks here about each waiting rule change or skill (or only `id`), and says what waits elsewhere. Only the person answers.",
+        description = "Only if owner asks here. Invite, set Spaces, remove. Asks first.",
+        annotations(
+            title = "Ask about changing the team",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn ask_to_change_team(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(params): Parameters<AskToChangeTeamParams>,
+    ) -> Result<CallToolResult, McpError> {
+        Ok(self.ask_to_change_team_impl(&peer, params).await)
+    }
+    #[tool(
+        description = "When the person asks what waits for them: asks about each waiting rule change or skill (or only `id`), and says what waits elsewhere. Only the person answers.",
         annotations(
             title = "Ask about waiting rules and skills",
             read_only_hint = false,
@@ -11868,6 +11889,7 @@ const LOCAL_ONLY_TOOL_NAMES: &[&str] = &[
     // computer's Wenlan.
     "ask_to_sync_rules",
     "answer_rule_plan",
+    "ask_to_change_team",
     // An offer to a team's rules or skills, sent with this computer's
     // member key.
     "offer_team_rule_change",
@@ -12321,6 +12343,9 @@ impl WenlanMcpServer {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, McpError> {
+        if request.name == "ask_to_change_team" && !self.can_ask_about_team(&context.peer) {
+            return Ok(team_change_tool::people());
+        }
         if let Some((_, lookup)) = &self.team_library {
             if let Some(pin) = &self.space_pin {
                 if hosted_team::rules_allowed(request.name.as_ref(), self.tool_profile) {
@@ -12372,6 +12397,9 @@ impl WenlanMcpServer {
         let mut result =
             crate::lock_state::with_session_pin(self.space_pin.clone(), self.tool_router.call(tcc))
                 .await?;
+        if tool == "ask_to_change_team" {
+            return Ok(result);
+        }
         if self.transport == TransportMode::Stdio {
             self.card_links.add_keys(&mut result);
         }
@@ -12482,9 +12510,12 @@ impl ServerHandler for WenlanMcpServer {
     async fn list_tools(
         &self,
         _request: Option<PaginatedRequestParams>,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, McpError> {
-        let tools = self.visible_tools();
+        let mut tools = self.visible_tools();
+        if !self.can_ask_about_team(&context.peer) {
+            tools.retain(|tool| tool.name != "ask_to_change_team");
+        }
         let tools = if crate::lock_state::is_locked() || self.space_pin.is_some() {
             tools
                 .into_iter()
@@ -23394,6 +23425,7 @@ mod tests {
             ("read_personal_rules", (true, false, false)),
             ("propose_personal_rules", (false, false, false)),
             ("ask_to_sync_rules", (false, false, false)),
+            ("ask_to_change_team", (false, true, false)),
             ("answer_rule_plan", (false, false, false)),
             ("card_click", (true, false, false)),
             ("card_undo", (false, false, false)),
@@ -23852,6 +23884,7 @@ mod tests {
             "propose_personal_rules",
             "ask_to_sync_rules",
             "answer_rule_plan",
+            "ask_to_change_team",
             "card_click",
             "card_undo",
             "ai_memory",
@@ -23953,6 +23986,7 @@ mod tests {
             "accept_refinement",
             "accept_revision",
             "answer_rule_plan",
+            "ask_to_change_team",
             "create_folder",
             "decide_held_memory",
             "propose_personal_rules",
@@ -24011,7 +24045,8 @@ mod tests {
     #[test]
     fn first_run_scripts_expect_the_locked_tool_count() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/first-run");
-        let expected = expected_tool_surface().len().to_string();
+        // The roundtrip client offers no question box.
+        let expected = (expected_tool_surface().len() - 1).to_string();
         let mut seen = 0;
         let mut wrong = Vec::new();
         for entry in std::fs::read_dir(&dir).unwrap().flatten() {
