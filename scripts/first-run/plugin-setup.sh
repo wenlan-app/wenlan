@@ -106,8 +106,7 @@ check_output skill-pin-matches-release "wenlan@$VERSION setup" -- grep -oE "$BOO
 [ "$IS_LATEST" = true ] || info pinned-mode "the pinned npm package installs the latest stable runtime, not this tag's; run verbatim anyway"
 GAUNTLET_TIMEOUT=900 check skill-bootstrap -- bash -c "$BOOTSTRAP"
 BOOTSTRAP_LOG="$GAUNTLET_OUT/checks/skill-bootstrap.log"
-check_output bootstrap-setup-line "Wenlan is set up for local memory." -- grep -F "Wenlan is set up for local memory." "$BOOTSTRAP_LOG"
-check_output bootstrap-running-line "Wenlan is running at http" -- grep -F "Wenlan is running at http" "$BOOTSTRAP_LOG"
+check_output bootstrap-last-line "See it: wenlan open" -- grep -F "See it: wenlan open" "$BOOTSTRAP_LOG"
 export PATH="$HOME/.wenlan/bin:$PATH"
 info path-export 'export PATH="$HOME/.wenlan/bin:$PATH"'
 if [ "$OS" = Linux ]; then
