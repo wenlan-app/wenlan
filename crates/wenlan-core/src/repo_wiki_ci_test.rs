@@ -194,8 +194,13 @@ fn every_tool_may_edit_pages_and_read_history_in_a_refresh() {
             "--skip-git-repo-check",
             "--sandbox",
             "workspace-write",
+            "--ignore-rules",
             "-c",
             "features.apps=false",
+            "-c",
+            "features.remote_plugin=false",
+            "-c",
+            "features.tool_suggest=false",
             "fix"
         ]
     );

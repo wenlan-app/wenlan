@@ -634,16 +634,13 @@ pub fn refresh_agent_args(
             args.extend(CLAUDE_REFRESH_TOOLS.iter().map(|tool| (*tool).to_owned()));
             args
         }
-        RepoWikiAgent::Codex => vec![
-            "exec".into(),
-            "--skip-git-repo-check".into(),
-            "--sandbox".into(),
-            "workspace-write".into(),
-            // The sandbox does not cover the apps connected to a ChatGPT account.
-            "-c".into(),
-            "features.apps=false".into(),
-            prompt.to_owned(),
-        ],
+        RepoWikiAgent::Codex => {
+            let mut args = vec!["exec".to_owned(), "--skip-git-repo-check".to_owned()];
+            args.extend(["--sandbox".to_owned(), "workspace-write".to_owned()]);
+            args.extend(crate::repo_wiki::CODEX_KEPT_IN.map(str::to_owned));
+            args.push(prompt.to_owned());
+            args
+        }
         // `--force` lets Cursor write files and run commands; in print mode
         // it would otherwise only propose the edits.
         RepoWikiAgent::Cursor => vec![

@@ -3227,11 +3227,24 @@ const CLAUDE_DAILY_TOOLS: &[&str] = &[
     "mcp__plugin_wenlan_wenlan__*",
 ];
 
+/// What Codex's sandbox does not stop: the person's saved rules that let a
+/// command run outside it, and the apps and plugins that come with their
+/// ChatGPT account, such as Gmail. Plugins installed on this computer stay:
+/// Wenlan's own is one.
+pub(crate) const CODEX_KEPT_IN: [&str; 7] = [
+    "--ignore-rules",
+    "-c",
+    "features.apps=false",
+    "-c",
+    "features.remote_plugin=false",
+    "-c",
+    "features.tool_suggest=false",
+];
+
 /// Program arguments for one daily step (`verb` is `steep` or `wiki`) of
 /// `agent` on `space`. The run is non-interactive and writes only through
 /// Wenlan: Claude Code gets only the read-only tools above, Codex runs in its
-/// read-only sandbox without the apps connected to the person's ChatGPT account
-/// (the sandbox does not cover those), Copilot may only read and call Wenlan, Cursor runs
+/// read-only sandbox with [`CODEX_KEPT_IN`], Copilot may only read and call Wenlan, Cursor runs
 /// without `--force` (it proposes file changes but makes none).
 pub fn daily_agent_args(agent: RepoWikiAgent, space: &str, verb: &str) -> Vec<String> {
     let prompt = format!("Use the wenlan skill to run Wenlan: /wenlan {verb} space:{space}");
@@ -3245,15 +3258,13 @@ pub fn daily_agent_args(agent: RepoWikiAgent, space: &str, verb: &str) -> Vec<St
             args.extend(CLAUDE_DAILY_TOOLS.iter().map(|tool| (*tool).to_owned()));
             args
         }
-        RepoWikiAgent::Codex => vec![
-            "exec".into(),
-            "--skip-git-repo-check".into(),
-            "--sandbox".into(),
-            "read-only".into(),
-            "-c".into(),
-            "features.apps=false".into(),
-            format!("$wenlan {verb} space:{space}"),
-        ],
+        RepoWikiAgent::Codex => {
+            let mut args = vec!["exec".to_owned(), "--skip-git-repo-check".to_owned()];
+            args.extend(["--sandbox".to_owned(), "read-only".to_owned()]);
+            args.extend(CODEX_KEPT_IN.map(str::to_owned));
+            args.push(format!("$wenlan {verb} space:{space}"));
+            args
+        }
         RepoWikiAgent::Cursor => vec![
             "-p".into(),
             prompt,
