@@ -111,6 +111,11 @@ fn ux_material_10_a_page_says_what_came_of_a_file_in_any_layout() {
     ] {
         assert_eq!(said(led), [None, None], "{led}");
     }
+    // The part before them still is.
+    assert_eq!(
+        said("Opens on `/f/a.mp4` Picked: calmer than the storm, over `/f/b.mp3`."),
+        [words("Picked: calmer than the storm"), None]
+    );
     // Any item under a file's own, a new line in a cell, never a code block.
     assert_eq!(
         said("- Boat `/f/c.mp4`\n  - 4 s\n  - Dropped: dull\n- Mist `/f/d.mp4`\n\n  ```\n  Dropped: x\n  ```\n"),

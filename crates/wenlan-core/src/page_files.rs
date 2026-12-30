@@ -173,6 +173,9 @@ fn decision(text: &str) -> Option<String> {
         .then(|| line.chars().take(SAID_CHARS).collect())
 }
 
+/// Where one part of a sentence ends.
+const STOPS: &[char] = &['.', '。', ',', '，', ';', '；'];
+
 /// Reads what the text says about the files it names: the words after a path, up
 /// to the end of its list item, table row or paragraph. `a`, `b` side by side
 /// share them.
@@ -210,9 +213,11 @@ impl Said {
 
     fn names(&mut self, at: usize, files: &mut [NamedFile]) {
         let apart = self.ended || self.words.chars().any(char::is_alphanumeric);
-        // "Kept `a`, dropped `b`": these words lead to this file, not from the last.
+        // "Kept `a`, dropped `b`": the words since the last stop or comma lead to
+        // this file, not from the last.
         if self.words.trim_end().ends_with(char::is_alphanumeric) {
-            self.words.clear();
+            let led = self.words.rfind(STOPS).unwrap_or(0);
+            self.words.truncate(led);
         }
         self.line_ends(files);
         if apart {
