@@ -333,7 +333,7 @@ Cloudflare account and is bound by Cloudflare's own terms as a customer.
 
 ### The cloud AI providers Wenlan offers
 
-None of these is contacted unless you save a key and choose that provider for enrichment, except Anthropic, which your installed Claude Code can also reach, and OpenAI, which your installed Codex can also reach, as described above. Wenlan ships a preset for each one, so each one's published privacy policy is named here.
+None of these is contacted unless you save a key and choose that provider for enrichment, except Anthropic, which your installed Claude Code can also reach, and OpenAI, which your installed Codex can also reach, as described above. When you set an Anthropic key in the terminal, Wenlan first sends that key to Anthropic, and nothing else, to check that Anthropic accepts it; a refused key is not saved. Wenlan ships a preset for each one, so each one's published privacy policy is named here.
 
 **Read one thing before relying on the table.** Wenlan talks to these providers through their APIs, and several of them state in the very policies below that the policy does not cover content submitted through an API by a business or developer customer. Anthropic, OpenAI and Groq each say a version of this and point to a separate customer or API agreement instead; xAI states the exclusion without naming the document that replaces it. Whichever agreement applies is what actually governs the text Wenlan sends, and it was accepted by whoever created the key -- you, or the organization that issued it to you. Find it on the same provider's legal page; we deliberately do not guess which version applies to your account.
 
