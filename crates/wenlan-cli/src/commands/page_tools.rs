@@ -474,7 +474,7 @@ fn found_as_text(path: &str, found: &FindPageFileResponse, home: Option<&Path>) 
     }
     // With another place beside it, the person sees both and decides.
     if found.only_where_named(path, home) {
-        return format!("Found where the page says:\n  {path}");
+        return format!("Found where the page says:\n  {}", found.found[0]);
     }
     format!(
         "Found here. Replace the old path on the page with:\n  {}",
@@ -2127,7 +2127,7 @@ pub(crate) mod tests {
         for (path, found) in [(at, at), ("~/f/a.mp4", "/home/ann/f/a.mp4"), ("/f/", "/f/")] {
             assert_eq!(
                 text(path, &[found]),
-                format!("Found where the page says:\n  {path}")
+                format!("Found where the page says:\n  {found}")
             );
         }
         assert!(text("~/f/a.mp4", &["/old/f/a.mp4"]).starts_with("Found here."));
