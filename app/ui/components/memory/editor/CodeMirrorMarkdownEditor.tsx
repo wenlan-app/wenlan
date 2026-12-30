@@ -57,6 +57,7 @@ import { fixNow, fixNowAction, fixNowBusy, setFixNow } from "./fixNow";
 import { aiChangeMarks, setAiChangeMarks } from "./aiChangeMarks";
 import { sentenceAuthorship, setSentenceAuthorship } from "./sentenceAuthorship";
 import { headingKey } from "../../../lib/pageSection";
+import { changedWords } from "./changedWords";
 
 type ExternalEdits = Parameters<MarkdownEditorHandle["applyExternalEdits"]>[0];
 
@@ -186,16 +187,7 @@ export const CodeMirrorMarkdownEditor = forwardRef<
     const changes = edits(view.state.doc.toString());
     if (changes.length === 0) return;
     view.dispatch({
-      // Only the words that differ, so a caret elsewhere on the line stays put.
-      changes: changes.map(({ from, to, insert }) => {
-        const old = view.state.sliceDoc(from, to);
-        const shorter = Math.min(old.length, insert.length);
-        let start = 0;
-        while (start < shorter && old[start] === insert[start]) start += 1;
-        let end = 0;
-        while (end < shorter - start && old[old.length - 1 - end] === insert[insert.length - 1 - end]) end += 1;
-        return { from: from + start, to: to - end, insert: insert.slice(start, insert.length - end) };
-      }),
+      changes: changes.flatMap(({ from, to, insert }) => changedWords(view.state.sliceDoc(from, to), insert, from)),
       annotations: [Transaction.addToHistory.of(false), Transaction.remote.of(true)],
     });
   };
