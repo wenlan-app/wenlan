@@ -74,7 +74,7 @@ print(
     "request, when only your answer is left to write, and only one if that request was "
     "short. Do all its tasks yourself, also where the workflow or a tool reply says to "
     "start a helper or background agent: its report would come after your answer. "
-    "Then answer their request in full, with which pages you wrote in one short line under it instead of the workflow’s report. If you wrote no page, say nothing about pages, this step or why. Skip it if the user asks you not to."
+    "Then answer their request in full, with which pages you wrote in one short line under it instead of the workflow’s report. If you wrote no new page, say nothing about this step or why. Skip it if the user asks you not to."
 )
 ' 2>/dev/null
 exit 0

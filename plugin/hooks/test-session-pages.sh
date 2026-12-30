@@ -75,7 +75,7 @@ case "$out" in
 esac
 check "On demand with waiting material asks for at most three pages" yes "$got"
 case "$out" in
-    *"If you wrote no page, say nothing about pages"*) got=yes ;;
+    *"If you wrote no new page, say nothing about this step or why"*) got=yes ;;
     *) got="$out" ;;
 esac
 check "silent when no page was written" "yes" "$got"
