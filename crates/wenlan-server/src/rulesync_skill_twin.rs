@@ -515,14 +515,83 @@ type SkillText = BTreeMap<PathBuf, Vec<u8>>;
 /// Sentences of one text a question lists; the rest are counted.
 const WORDS_IN_A_QUESTION: usize = 5;
 
+/// What stands before a list item's words: "- ", "* ", "+ ", "1. " or "1) ",
+/// with its indentation. Empty on any other line.
+fn list_mark(line: &str) -> &str {
+    let item = line.trim_start();
+    let digits = item.trim_start_matches(|c: char| c.is_ascii_digit());
+    let after = match item.chars().next() {
+        Some('-' | '*' | '+') => &item[1..],
+        Some(c) if c.is_ascii_digit() && digits.starts_with(['.', ')']) => &digits[1..],
+        _ => return "",
+    };
+    let words = after.trim_start();
+    if words.is_empty() || words.len() == after.len() {
+        return "";
+    }
+    &line[..line.len() - words.len()]
+}
+
+/// The sentences of one line as a question says them, or the line itself when
+/// they leave something of it out.
+fn said_parts(line: &str) -> Vec<String> {
+    let words = &line[list_mark(line).len()..];
+    let parts: Vec<String> = all_text_changes("", words, usize::MAX)
+        .into_iter()
+        .filter_map(|change| change.new)
+        .collect();
+    if parts.join(" ") == words {
+        parts
+    } else {
+        vec![line.to_owned()]
+    }
+}
+
+/// Whether the lines only one of two texts has are the same kind of line in
+/// both: the same list marks in the same order, or one mark for all of them.
+/// Where only one text has such lines, a mark further in could belong to
+/// another item, so it must stand at the edge.
+fn same_marks(first: &[&str], second: &[&str]) -> bool {
+    fn marks<'a>(own: &[&'a str]) -> Vec<&'a str> {
+        own.iter().map(|line| list_mark(line)).collect()
+    }
+    let (first, second) = (marks(first), marks(second));
+    if first.is_empty() || second.is_empty() {
+        let mut only = first.iter().chain(&second);
+        return only.all(|mark| !mark.starts_with(char::is_whitespace));
+    }
+    let mut all = first.iter().chain(&second);
+    first == second || all.all(|mark| *mark == first[0])
+}
+
 /// Whether `says`, the words listed for each of two texts, are the whole
 /// difference: every other line is the same and in the same place, and where
 /// both have words of their own these stand in the same places, such as under
-/// the same heading. Markdown marks, code and moved lines are not in the
-/// words, so they make it false.
+/// the same heading. Code, moved lines and Markdown marks are not in the
+/// words, so they make it false, but for a list mark both texts have there.
 fn says_it_all(texts: [(&str, &[String]); 2]) -> bool {
     let lines = |at: usize| -> Vec<&str> { texts[at].0.lines().map(str::trim_end).collect() };
-    let [first, second] = [lines(0), lines(1)];
+    let whole = [lines(0), lines(1)];
+    let own = |at: usize| -> Vec<&str> {
+        let own = whole[at].iter().copied();
+        own.filter(|line| !whole[1 - at].contains(line)).collect()
+    };
+    if !same_marks(&own(0), &own(1)) {
+        return false;
+    }
+    // A line both have stays whole, one of its own is read by its sentences.
+    let read = |at: usize| -> Vec<String> {
+        let lines = whole[at].iter();
+        lines
+            .flat_map(|line| match whole[1 - at].contains(line) {
+                true => vec![line.to_string()],
+                false => said_parts(line),
+            })
+            .collect()
+    };
+    let read = [read(0), read(1)];
+    let parts = |at: usize| -> Vec<&str> { read[at].iter().map(String::as_str).collect() };
+    let [first, second] = [parts(0), parts(1)];
     let only = |own: &[&str], other: &[&str]| -> Vec<String> {
         let own = own.iter().filter(|line| !other.contains(line));
         own.map(|line| line.to_string()).collect()
@@ -782,6 +851,25 @@ mod tests {
             ("Allowed\nRead.\nWrite.", &own[0]),
             ("Allowed\nView.", &own[1]),
         ]));
+        // A list's mark is the same in both, and a sentence beside it too.
+        assert!(all(
+            "1. Four sentences.\n2. End.",
+            "1. Two drawings.\n2. End."
+        ));
+        assert!(all("- Four sentences. End.", "- Two drawings. End."));
+        for (first, second) in [
+            ("- Four sentences.", "# Two drawings."),
+            ("- Four sentences.", "  - Two drawings."),
+            ("- Four sentences. End.", "- End. Two drawings."),
+            ("- **Four** sentences.", "- Two drawings."),
+        ] {
+            assert!(!all(first, second), "{first} {second}");
+        }
+        let (more, none) = (said("Four sentences."), Vec::new());
+        let added = |text: &str| says_it_all([(text, &more), ("- End.", &none)]);
+        assert!(added("- End.\n- Four sentences."));
+        assert!(!added("- End.\n  - Four sentences."));
+        assert!(!added("- End.\n# Four sentences."));
         // Nor is a moved line.
         assert!(!all("A.\nB.\nFour sentences.", "B.\nA.\nTwo drawings."));
     }
