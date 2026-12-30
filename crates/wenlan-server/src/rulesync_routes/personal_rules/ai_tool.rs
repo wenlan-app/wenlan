@@ -336,23 +336,26 @@ impl Setup {
 
     /// The change Wenlan or an AI tool made by itself that still stands under
     /// `code`. None when it was changed since, or when the short code also
-    /// fits another change.
+    /// fits another change, undone or not.
     fn change_by_code(&self, code: &str) -> Result<Option<Undoable>> {
         let manifest = self.load_if_present()?.unwrap_or_else(empty_manifest);
         let made = manifest
             .auto_changes
             .iter()
-            .filter(|change| change.state == AutoState::Applied)
             .filter(|change| super::untold::made_code(change) == code)
             .map(|change| {
-                let moved_on = super::untold::moved_on(&manifest, change);
-                (!moved_on).then(|| Undoable::Made(change.id.clone()))
+                let stands = change.state == AutoState::Applied
+                    && !super::untold::moved_on(&manifest, change);
+                stands.then(|| Undoable::Made(change.id.clone()))
             });
         let shared = manifest
             .shared_rule_lines
             .iter()
             .filter(|shared| super::untold::code_of(&shared.id) == code)
-            .map(|shared| Some(Undoable::Shared(shared.id.clone())));
+            .map(|shared| {
+                let out = super::untold::taken_out_since(&manifest, shared.at, &shared.lines);
+                (!out).then(|| Undoable::Shared(shared.id.clone()))
+            });
         let mut fits = made.chain(shared);
         Ok(match (fits.next(), fits.next()) {
             (Some(only), None) => only,

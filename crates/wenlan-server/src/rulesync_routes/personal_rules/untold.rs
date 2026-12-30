@@ -47,7 +47,10 @@ pub(in crate::rulesync_routes) fn untold_in(manifest: &Manifest, told: &Told) ->
         .filter_map(|change| made_by_itself(manifest, change));
     let shared = super::super::rule_line_share::shared_lines_waiting(manifest, None);
     let mut rules: Vec<_> = made
-        .chain(shared.into_iter().filter_map(shared_by_itself))
+        .chain(shared.into_iter().filter_map(|line| {
+            let moved_on = taken_out_since(manifest, line.at, &line.lines);
+            shared_by_itself(line, moved_on)
+        }))
         .filter(|rule| !told.covers(rule.at, &rule.code))
         .collect();
     rules.sort_by_key(|rule| std::cmp::Reverse(rule.at));
@@ -138,7 +141,29 @@ fn changed_after(manifest: &Manifest, change: &AutoChange, layer: &PersonalRuleL
         })
 }
 
-fn shared_by_itself(line: RuleLinesSharedLine) -> Option<UntoldRule> {
+/// Whether a change on record took one of the shared `lines` out after `at`.
+/// Where it stands again, someone put it back, and it is no longer the share's.
+pub(super) fn taken_out_since(manifest: &Manifest, at: u64, lines: &[String]) -> bool {
+    let has = |text: &str, line: &String| text.lines().any(|of| of.trim() == line.trim());
+    manifest
+        .auto_changes
+        .iter()
+        .filter(|change| change.state == AutoState::Applied)
+        .filter(|change| u64::try_from(change.at).is_ok_and(|then| then >= at))
+        .filter_map(|change| match &change.target {
+            AutoTarget::AiRules { layers, .. } => Some(layers),
+            _ => None,
+        })
+        .flatten()
+        .filter(|layer| layer.layer == PersonalRuleLayer::Shared)
+        .any(|layer| {
+            lines
+                .iter()
+                .any(|line| has(&layer.before, line) && !has(&layer.after, line))
+        })
+}
+
+fn shared_by_itself(line: RuleLinesSharedLine, moved_on: bool) -> Option<UntoldRule> {
     let lines = line.lines.iter().map(String::as_str);
     Some(UntoldRule {
         code: code_of(&line.id),
@@ -149,7 +174,7 @@ fn shared_by_itself(line: RuleLinesSharedLine) -> Option<UntoldRule> {
         tools: line.tools,
         waiting: line.waiting,
         text: signed_line_changes(&signed('+', lines))?,
-        moved_on: false,
+        moved_on,
         at: i64::try_from(line.at).unwrap_or(i64::MAX),
     })
 }
