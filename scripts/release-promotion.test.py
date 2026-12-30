@@ -30,6 +30,10 @@ REPOSITORY = "wenlan-app/wenlan"
 HEAD_SHA = "1" * 40
 
 
+def other_line() -> str:
+    return next(line for line in LINES if line != LINE)
+
+
 class FakeApi:
     def __init__(self, responses: dict[tuple[str, tuple], object]) -> None:
         self.responses = responses
@@ -185,9 +189,8 @@ class ReleasePromotionTests(unittest.TestCase):
         self.assertIn("inventory is incomplete", result.reason)
 
     def test_release_queue_never_lands_one_lines_release_on_the_other(self):
-        other = next(line for line in LINES if line != LINE)
         api, event, pr = self._queue_fixture()
-        pr["head"]["ref"] = pr_branch(other)
+        pr["head"]["ref"] = pr_branch(other_line())
         result, candidate, main, receipt = self._queue_proof(api, event)
         self.assertEqual(result.state, "blocked")
         self.assertIn("belongs to the other line", result.reason)
@@ -208,6 +211,7 @@ class ReleasePromotionTests(unittest.TestCase):
             ("base", "queue base differs"),
             ("ref", "queue ref does not identify"),
             ("base_ref", "queue base ref is not a release line"),
+            ("ref line", "queue ref does not identify"),
         ]:
             with self.subTest(mutation=mutation):
                 api, event, pr = self._queue_fixture()
@@ -218,6 +222,10 @@ class ReleasePromotionTests(unittest.TestCase):
                     pr["base"]["sha"] = "5" * 40
                 elif mutation == "ref":
                     event["merge_group"]["head_ref"] = "refs/heads/feature/release"
+                elif mutation == "ref line":
+                    event["merge_group"]["head_ref"] = (
+                        f"refs/heads/gh-readonly-queue/{other_line()}/pr-1020-{'2' * 40}"
+                    )
                 else:
                     event["merge_group"]["base_ref"] = "refs/heads/other"
                 result, _, _, receipt = self._queue_proof(api, event)
@@ -708,17 +716,40 @@ class ReleasePromotionTests(unittest.TestCase):
         ):
             PROMOTION._release_context(api, REPOSITORY, main_sha, LINE)
 
-    def test_release_title_of_the_other_line_is_refused(self) -> None:
-        other = next(line for line in LINES if line != LINE)
+    def test_release_context_refuses_a_pr_that_crosses_the_lines(self) -> None:
+        main_sha = "2" * 40
+        pulls = (f"/repos/{REPOSITORY}/commits/{main_sha}/pulls", (("per_page", 100),))
+        commit = (f"/repos/{REPOSITORY}/git/commits/{main_sha}", ())
+        title = {"message": f"chore({LINE}): release 0.15.4 (#430)"}
+        for base, head in [(other_line(), LINE), (LINE, other_line())]:
+            pr = {
+                "number": 430,
+                "base": {"ref": base},
+                "head": {"ref": pr_branch(head), "sha": HEAD_SHA},
+            }
+            for associated in ([pr], []):
+                with self.subTest(base=base, head=head, associated=bool(associated)):
+                    api = FakeApi({
+                        pulls: associated,
+                        commit: title,
+                        (f"/repos/{REPOSITORY}/pulls/430", ()): pr,
+                    })
+                    with self.assertRaisesRegex(
+                        PROMOTION.PromotionError, "wrong base branch|does not resolve"
+                    ):
+                        PROMOTION._release_context(api, REPOSITORY, main_sha, LINE)
+
+    def test_release_title_of_the_other_line_is_no_release_here(self) -> None:
         main_sha = "2" * 40
         api = FakeApi({
             (f"/repos/{REPOSITORY}/commits/{main_sha}/pulls", (("per_page", 100),)): [],
             (f"/repos/{REPOSITORY}/git/commits/{main_sha}", ()): {
-                "message": f"chore({other}): release 0.15.4 (#430)",
+                "message": f"chore({other_line()}): release 0.15.4 (#430)",
             },
         })
-        with self.assertRaisesRegex(PROMOTION.PromotionError, "another line"):
-            PROMOTION._release_context(api, REPOSITORY, main_sha, LINE)
+        self.assertEqual(
+            PROMOTION._release_context(api, REPOSITORY, main_sha, LINE), (None, None)
+        )
 
     def test_release_context_rejects_an_old_release_pr_from_the_title(self) -> None:
         main_sha = "2" * 40
@@ -788,6 +819,10 @@ class ReleasePromotionTests(unittest.TestCase):
         )
 
         self.assertEqual(resolved["id"], 7)
+
+        exact["head_branch"] = pr_branch(other_line())
+        with self.assertRaisesRegex(PROMOTION.PromotionError, "invalid identity"):
+            PROMOTION._source_run(api, REPOSITORY, 2, HEAD_SHA, 11, LINE)
 
     def test_source_run_never_falls_back_to_workflow_name(self) -> None:
         path = f"/repos/{REPOSITORY}/actions/workflows/{PROMOTION.CI_WORKFLOW_FILE}/runs"
@@ -1560,6 +1595,14 @@ class ReleasePromotionTests(unittest.TestCase):
         )
         self.assertEqual(discovered["run_attempt"], 3)
 
+        run["head_branch"] = other_line()
+        with self.assertRaisesRegex(PROMOTION.PromotionError, "identity mismatch"):
+            PROMOTION._main_ci_run(api, REPOSITORY, 2, "3" * 40, 100, 3, LINE)
+        with self.assertRaisesRegex(PROMOTION.PromotionError, "found 0"):
+            PROMOTION._main_ci_run(
+                discovery_api, REPOSITORY, 2, "3" * 40, None, None, LINE
+            )
+
     def test_verify_main_ci_waits_for_the_exact_run_then_succeeds(self) -> None:
         main_sha = "3" * 40
         list_path = (
@@ -1600,6 +1643,7 @@ class ReleasePromotionTests(unittest.TestCase):
                 self.assertEqual(
                     params,
                     {
+                        "branch": LINE,
                         "event": "push",
                         "head_sha": main_sha,
                         "per_page": 100,
@@ -1696,7 +1740,7 @@ class ReleasePromotionTests(unittest.TestCase):
                 (f"/repos/{REPOSITORY}", ()): {"id": 2, "full_name": REPOSITORY},
                 (
                     f"/repos/{REPOSITORY}/actions/workflows/{PROMOTION.CI_WORKFLOW_FILE}/runs",
-                    (("event", "push"), ("head_sha", main_sha), ("per_page", 100)),
+                    (("branch", LINE), ("event", "push"), ("head_sha", main_sha), ("per_page", 100)),
                 ): {"total_count": 1, "workflow_runs": [{"id": 100}]},
                 (f"/repos/{REPOSITORY}/actions/runs/100", ()): run,
                 (f"/repos/{REPOSITORY}/actions/workflows/9", ()): {
@@ -1723,7 +1767,7 @@ class ReleasePromotionTests(unittest.TestCase):
             f"/repos/{REPOSITORY}/actions/workflows/"
             f"{PROMOTION.CI_WORKFLOW_FILE}/runs"
         )
-        params = {"event": "push", "head_sha": main_sha, "per_page": 100}
+        params = {"branch": LINE, "event": "push", "head_sha": main_sha, "per_page": 100}
         ambiguous = FakeApi(
             {
                 (f"/repos/{REPOSITORY}", ()): {
@@ -1783,7 +1827,7 @@ class ReleasePromotionTests(unittest.TestCase):
             f"/repos/{REPOSITORY}/actions/workflows/"
             f"{PROMOTION.CI_WORKFLOW_FILE}/runs"
         )
-        params = {"event": "push", "head_sha": main_sha, "per_page": 100}
+        params = {"branch": LINE, "event": "push", "head_sha": main_sha, "per_page": 100}
         run = {
             "id": 100,
             "run_attempt": 1,
@@ -1813,6 +1857,12 @@ class ReleasePromotionTests(unittest.TestCase):
                 {**run, "head_repository": {"id": 3, "full_name": REPOSITORY, "fork": False}},
                 {"id": 9, "path": PROMOTION.CI_WORKFLOW_PATH, "state": "active"},
                 "main CI head repository differs",
+            ),
+            (
+                "line",
+                {**run, "head_branch": other_line()},
+                {"id": 9, "path": PROMOTION.CI_WORKFLOW_PATH, "state": "active"},
+                "control-plane identity mismatch",
             ),
             (
                 "workflow",

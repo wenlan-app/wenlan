@@ -177,10 +177,10 @@ def _release_context(
             raise PromotionError(f"Git commit {main_sha} has no message")
         title = message.splitlines()[0] if message.splitlines() else ""
         match = RELEASE_MERGE_TITLE_RE.fullmatch(title)
-        if match is None:
+        # A title of the other line is no release here: a release branch may start on
+        # main's last release commit.
+        if match is None or match.group(1) != line:
             return None, None
-        if match.group(1) != line:
-            raise PromotionError(f"release title names another line than {line}")
         pr_number = int(match.group(2))
         fallback = _mapping(
             proof_pr_api.get_json(f"/repos/{repository}/pulls/{pr_number}"),
@@ -995,7 +995,8 @@ def _main_ci_run_for_sha(
 ) -> dict:
     """The one identity-checked push CI run on `line` for a SHA, in any state."""
     path = f"/repos/{repository}/actions/workflows/{CI_WORKFLOW_FILE}/runs"
-    params = {"event": "push", "head_sha": main_sha, "per_page": 100}
+    # A release branch starts on a main commit, so one commit can have a run on each line.
+    params = {"branch": line, "event": "push", "head_sha": main_sha, "per_page": 100}
     payload = _mapping(
         api.get_json(path, params=params),
         "main CI workflow runs",

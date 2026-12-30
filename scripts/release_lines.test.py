@@ -10,6 +10,8 @@ from release_lines import LINES, is_release_pr, line_of, pr_branch
 class ReleaseLinesTests(unittest.TestCase):
     def test_only_main_and_release_can_release(self) -> None:
         self.assertEqual(LINES, ("main", "release"))
+        self.assertEqual(pr_branch("main"), "release-please--branches--main")
+        self.assertEqual(pr_branch("release"), "release-please--branches--release")
         for branch in ("topic", "release/0.25", "refs/heads/release", ""):
             with self.assertRaises(ValueError):
                 pr_branch(branch)

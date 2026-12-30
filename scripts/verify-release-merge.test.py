@@ -235,6 +235,16 @@ class VerifyReleaseMergeTests(unittest.TestCase):
         self.assertTrue(proof.verified, proof.reason)
         self.assertNotIn(self.paths["pulls"], [path for path, _query in api.calls])
 
+    def test_refuses_a_release_pr_that_crosses_the_lines(self) -> None:
+        other = next(line for line in LINES if line != LINE)
+        for where in ("pulls", "pr"):
+            for side, ref in (("base", other), ("head", pr_branch(other))):
+                with self.subTest(where=where, side=side):
+                    self.setUp()
+                    record = self.responses[self.paths[where]]
+                    (record[0] if where == "pulls" else record)[side]["ref"] = ref
+                    self.assertFalse(self.verify().verified)
+
     def test_direct_main_push_falls_back_without_an_associated_pr(self) -> None:
         self.responses[self.paths["pulls"]] = []
 
