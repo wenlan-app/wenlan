@@ -125,14 +125,31 @@ pub async fn run(
 ) -> Result<()> {
     let rules = WenlanClient::for_local_rules_with_identity(caller.agent_name.as_deref(), session);
     let Found {
-        changes: found,
+        changes: mut found,
         mut not_read,
         ..
     } = changes(client, rules.as_ref().ok()).await?;
-    let person = caller.agent_name.is_none() && session.is_none();
+    let person = caller.agent_name.is_none()
+        && session.is_none()
+        && !super::page_tools::in_an_ai_tools_shell();
     if !person {
         // The daemon answers an AI tool with an empty list, not a refusal.
-        not_read.push("rules and skills: only you can undo those, from your own terminal outside an AI session".into());
+        // It cannot see that an AI tool opened this terminal, so its rows go here.
+        found.retain(|change| {
+            matches!(
+                change.change,
+                Change::Page { .. }
+                    | Change::PageSettled { .. }
+                    | Change::ArchivedPage { .. }
+                    | Change::Memory { .. }
+            )
+        });
+        let why = format!(
+            "rules and skills: only you can undo those, from your own terminal outside an AI session.{}",
+            super::page_tools::opened_by_an_ai_tool()
+        );
+        // The line it goes into ends with its own full stop.
+        not_read.push(why.trim_end_matches('.').to_string());
     }
     let Some(code) = code else {
         if !quiet {
@@ -155,8 +172,9 @@ pub async fn run(
     }
     ensure!(
         person || matches!(candidate.change, Change::Page { .. }),
-        "Only you can undo this change. Run `wenlan undo {}` from your own terminal outside an AI session.",
-        candidate.code
+        "Only you can undo this change. Run `wenlan undo {}` from your own terminal outside an AI session.{}",
+        candidate.code,
+        super::page_tools::opened_by_an_ai_tool()
     );
     let Some((item, said)) = undo(client, rules, caller, candidate)
         .await
@@ -191,7 +209,10 @@ fn confirm_undo_person(person: bool, input: bool, output: bool, code: &str) -> R
         if person {
             bail!("This undo works only when you run it in a terminal. Run `wenlan undo {code}` again without a pipe or redirect.");
         }
-        bail!("Only you can undo this change. Run `wenlan undo {code}` from your own terminal outside an AI session.");
+        bail!(
+            "Only you can undo this change. Run `wenlan undo {code}` from your own terminal outside an AI session.{}",
+            super::page_tools::opened_by_an_ai_tool()
+        );
     }
     Ok(())
 }
@@ -821,7 +842,7 @@ mod tests {
     #[test]
     fn undo_refusal_names_the_cause() {
         assert_eq!(confirm_undo_person(true, false, true, "abc").unwrap_err().to_string(), "This undo works only when you run it in a terminal. Run `wenlan undo abc` again without a pipe or redirect.");
-        assert_eq!(confirm_undo_person(false, true, true, "abc").unwrap_err().to_string(), "Only you can undo this change. Run `wenlan undo abc` from your own terminal outside an AI session.");
+        assert!(confirm_undo_person(false, true, true, "abc").unwrap_err().to_string().starts_with("Only you can undo this change. Run `wenlan undo abc` from your own terminal outside an AI session."));
     }
 
     fn item(version: i64, kind: &str, text: bool, from: Option<i64>) -> PageHistoryItem {

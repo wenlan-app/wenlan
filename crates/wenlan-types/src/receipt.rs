@@ -98,6 +98,9 @@ pub struct UpdatedItem {
     /// The rest of the change, which waits for the person or stayed out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub left_out: Option<String>,
+    /// What the change means for the person, in a sentence or two.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     /// Why it did not happen. `action` then names what was asked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_done: Option<String>,
@@ -106,6 +109,12 @@ pub struct UpdatedItem {
     pub undo: Option<UndoStep>,
     #[serde(skip)]
     pub page: Option<ChangedPage>,
+    /// Each page version this change left behind, by page.
+    #[serde(skip)]
+    pub wrote: Vec<(String, i64)>,
+    /// The code of each skill save this is.
+    #[serde(skip)]
+    pub saved_as: Vec<String>,
     /// The waiting change this is, so that its answer is told in its place.
     #[serde(skip)]
     pub waits_as: Option<String>,
@@ -121,6 +130,63 @@ pub struct UpdatedCard {
     /// A rule change waiting for the person's answer, which the card asks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting_plan: Option<WaitingPlanQuestion>,
+    /// What changed outside this chat and was on no card yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub earlier: Option<EarlierChanges>,
+    /// Of what changed outside this chat, what is never only counted: each
+    /// with its old and new words and an Undo of its own (UX-ASK-5).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub apart: Vec<UpdatedItem>,
+}
+
+/// One line for all of it, and each change for a person who asks (UX-ASK-6).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EarlierChanges {
+    /// "Meanwhile: 6 pages updated".
+    pub line: String,
+    pub items: Vec<UpdatedItem>,
+}
+
+impl EarlierChanges {
+    /// `more`: not all that changed is in `items`.
+    pub fn new(items: Vec<UpdatedItem>, more: bool) -> Option<Self> {
+        if items.is_empty() {
+            return None;
+        }
+        // "3 pages updated, 1 added, 1 rule changed": a bare count of changes
+        // would not say what Wenlan did.
+        let mut counts: Vec<(&UpdatedItem, usize)> = Vec::new();
+        for item in &items {
+            let alike = |known: &&mut (&UpdatedItem, usize)| {
+                known.0.kind == item.kind && known.0.verb() == item.verb()
+            };
+            match counts.iter_mut().find(alike) {
+                Some((_, count)) => *count += 1,
+                None => counts.push((item, 1)),
+            }
+        }
+        counts.sort_by_key(|(item, count)| (item.kind.label(), std::cmp::Reverse(*count)));
+        let mut last = None;
+        let what: Vec<_> = counts
+            .into_iter()
+            .map(|(item, count)| {
+                let said_already = last.replace(item.kind) == Some(item.kind);
+                match (said_already, count) {
+                    (true, _) => format!("{count} {}", item.verb()),
+                    (_, 1) => format!("1 {} {}", item.kind.label().to_lowercase(), item.verb()),
+                    _ => format!("{count} {} {}", item.kind.plural(), item.verb()),
+                }
+            })
+            .collect();
+        Some(Self {
+            line: format!(
+                "Meanwhile: {}{}",
+                what.join(", "),
+                if more { ", and more" } else { "" }
+            ),
+            items: UpdatedCard::of_message(items).items,
+        })
+    }
 }
 
 /// What the card needs to ask about a waiting rule change. Only `question`
@@ -155,9 +221,12 @@ impl UpdatedItem {
             said: None,
             text: None,
             left_out: None,
+            note: None,
             not_done: None,
             undo: None,
             page: None,
+            wrote: Vec::new(),
+            saved_as: Vec::new(),
             waits_as: None,
         }
     }
@@ -196,6 +265,11 @@ impl UpdatedItem {
 }
 
 impl UpdatedCard {
+    /// It also shows what changed outside this chat.
+    pub fn tells_of_others(&self) -> bool {
+        self.earlier.is_some() || !self.apart.is_empty()
+    }
+
     /// The card for one call. A call whose changes wait is drawn whole, with
     /// every line the person decides on, and so has no headline.
     pub fn new(items: Vec<UpdatedItem>) -> Self {
@@ -226,6 +300,8 @@ impl UpdatedCard {
             headline: headline(&items),
             items,
             waiting_plan: None,
+            earlier: None,
+            apart: Vec::new(),
         }
     }
 
@@ -237,6 +313,8 @@ impl UpdatedCard {
             headline: Some("No change to show".into()),
             items: Vec::new(),
             waiting_plan: None,
+            earlier: None,
+            apart: Vec::new(),
         }
     }
 }
@@ -1065,5 +1143,33 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn ux_ask_6_the_line_says_what_was_done_by_kind() {
+        let item = |kind, action: &str| {
+            let mut item = UpdatedItem::new(kind, "Plan", "Codex");
+            item.action = Some(action.into());
+            item
+        };
+        let line = |items| EarlierChanges::new(items, false).map(|earlier| earlier.line);
+        let page = |action| item(UpdatedKind::Page, action);
+        assert_eq!(
+            line(vec![
+                page("created"),
+                item(UpdatedKind::Rule, "updated"),
+                page("updated"),
+                page("updated"),
+            ])
+            .as_deref(),
+            Some("Meanwhile: 2 pages updated, 1 added, 1 rule updated")
+        );
+        assert_eq!(line(vec![]), None);
+        assert_eq!(
+            EarlierChanges::new(vec![page("updated")], true)
+                .unwrap()
+                .line,
+            "Meanwhile: 1 page updated, and more"
+        );
     }
 }

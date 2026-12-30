@@ -761,3 +761,17 @@ fn a_note_page_is_locked_until_the_person_lets_the_ai_in() {
     s.link.ai_edits = Some(true);
     assert!(!note_needs_lock(&vaults(&s), "second-brain/收件匣.md"));
 }
+
+/// With one note, "none left" is not yet a sign of a lost folder.
+#[test]
+fn ux_cli_4_a_deleted_pages_folder_leaves_a_vaults_only_note_alone() {
+    let s = setup();
+    s.put_vault("only.md", "The only note.\n");
+    assert_eq!(s.pass().to_wiki, 1);
+    std::fs::remove_dir_all(&s.pages).unwrap();
+    std::fs::create_dir(&s.pages).unwrap();
+    for _ in 0..2 {
+        assert_eq!(s.pass().moved_to_trash, 0);
+        assert!(s.vault.join("only.md").exists());
+    }
+}

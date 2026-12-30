@@ -1010,6 +1010,22 @@ async fn hosted_identical_refresh_does_not_acknowledge_pending_private_updates()
         Some("source_updated"),
         "an identical hosted refresh acknowledged a pending local source update"
     );
+    // Nor does one that changes the text: its date still says when the page was
+    // last checked against its sources.
+    let before = db.get_page(id).await.unwrap().unwrap();
+    let (status, _) = request(
+        &app,
+        Method::PUT,
+        &format!("/api/pages/{id}"),
+        json!({"content": "Design review starts on Tuesday.", "expected_version": version}),
+        true,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let after = db.get_page(id).await.unwrap().unwrap();
+    assert_ne!(after.content, before.content);
+    assert_eq!(after.last_compiled, before.last_compiled);
+    assert_eq!(after.stale_reason.as_deref(), Some("source_updated"));
 }
 
 #[tokio::test]

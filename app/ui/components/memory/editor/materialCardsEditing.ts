@@ -2,6 +2,7 @@
 import { type EditorState, type Extension, Facet, type Range, StateField } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, WidgetType } from "@codemirror/view";
 import { searchPanelOpen } from "@codemirror/search";
+import { isFullPath, typedPath } from "../../../lib/materialCards";
 import { editorFocused } from "./markdownBlocks";
 
 /**
@@ -142,10 +143,18 @@ const drawnCards = StateField.define<Drawn>({
   provide: (field) => EditorView.decorations.from(field, (value) => value.decorations),
 });
 
+/** Windows copies a path in quotes, and a path in quotes between backticks is not followed. */
+export function pastedPath(text: string, state: EditorState): string {
+  const { from, to } = state.selection.main;
+  const path = typedPath(text);
+  return isFullPath(path) && state.sliceDoc(Math.max(0, from - 1), from) === "`" && state.sliceDoc(to, to + 1) === "`" ? path : text;
+}
+
 export function materialCardsEditing(host: MaterialGrids | null | undefined): Extension {
   return host ? [
     grids.of(host),
     drawnCards,
+    EditorView.clipboardInputFilter.of(pastedPath),
     EditorView.theme({
       // Padding, not margin, which CodeMirror does not count.
       ".cm-material-cards": { padding: "6px 0 14px", whiteSpace: "normal", cursor: "default" },

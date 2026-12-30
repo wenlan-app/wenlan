@@ -59,8 +59,8 @@ describe("ActivitySetAside", () => {
     expect(sections[0]).toHaveTextContent("Too little to write a page from");
     expect(sections[1]).toHaveTextContent("The page did not match its sources");
     expect(sections[2]).toHaveTextContent("Writing stopped before the page was done");
-    // Trying again cannot help: an AI tool adds it.
-    expect(sections[3]).toHaveTextContent("A page on this already exists. Ask your AI tool to add it");
+    // Trying again cannot help, and nothing is asked of the person.
+    expect(sections[3]).toHaveTextContent("A page on this already exists. It waits here for now");
     expect(within(sections[3]).queryByRole("button")).toBeNull();
   });
 

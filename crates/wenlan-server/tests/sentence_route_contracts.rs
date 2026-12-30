@@ -319,6 +319,11 @@ async fn an_agent_refresh_lands_on_the_ais_sentences_and_drops_a_rewording_of_th
     let rejected: SentenceProposalResponse = typed(body);
     assert_eq!(rejected.proposal.status, SentenceProposalStatus::Rejected);
     assert!(sentences(&router, &id).await.proposals.is_empty());
+    // UX-WHO-16: the next AI that reads the page is told of the no.
+    let read = format!("/api/pages/{id}?read=true");
+    let (status, page) = call(&router, Method::GET, &read, None, Caller::Reader).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page["turned_down"][0]["suggested"], "Tokio runs tasks.");
     assert!(db
         .get_page(&id)
         .await
