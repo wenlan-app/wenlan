@@ -116,7 +116,7 @@ fn page_files_path(page_id: &str) -> String {
     )
 }
 
-/// The original files a page's material cards name, looked at now.
+/// The original files a page names, looked at now.
 #[tauri::command]
 pub async fn list_page_files(
     state: tauri::State<'_, State>,
@@ -162,8 +162,8 @@ pub async fn find_page_file(
         .await
 }
 
-/// Let the webview load one original a page's card names (or, with `name`, one
-/// file of a folder it names). `None` when the daemon says no card names it, or
+/// Let the webview load one original a page names (or, with `name`, one file of
+/// a folder it names). `None` when the daemon says the page does not name it, or
 /// it is not a picture, a video or a sound.
 #[tauri::command]
 pub async fn show_page_file(

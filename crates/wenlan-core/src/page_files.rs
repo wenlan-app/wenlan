@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The original files a page's material cards name, and whether they are still
-//! what the card describes.
+//! The original files a page names, and whether they are still what it describes.
 //!
-//! A card is a `> [!material] Title` callout. Each full path in backticks inside
-//! it is one original: a file or a folder that stays where it is and is never
+//! A picture, video or sound counts wherever the page names it: any full path in
+//! backticks, in a list, a table or a sentence. On a material card, a `> [!material]
+//! Title` callout, any other file or folder counts too: elsewhere those are mostly
+//! code, which changes all the time. An original stays where it is and is never
 //! copied. `db/page_files.rs` keeps what each original looked like when it was
 //! first seen or last said to be fine; everything else is worked out when asked.
 //!
@@ -24,8 +25,8 @@ use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
 pub use wenlan_types::page_files::media_type;
 use wenlan_types::page_files::{
-    is_full_path, PageFile, PageFileAction, PageFileDropped, PageFileKind, PageFileState,
-    PageFileUse,
+    is_followed_anywhere, is_full_path, names_originals, PageFile, PageFileAction, PageFileDropped,
+    PageFileKind, PageFileState, PageFileUse,
 };
 
 const BLOCK: u64 = 64 * 1024;
@@ -40,15 +41,20 @@ const FIND_TIME: Duration = Duration::from_secs(5);
 /// cannot take every worker thread.
 static LOOKS: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(4)));
 
-/// An original as one card names it.
+/// An original as one card, or the page's own text, names it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NamedFile {
+    /// The card's title, or the file's own name in the text.
     pub card: String,
+    pub in_text: bool,
     pub path: String,
+    /// Only a card's line drops the material for every page; the text's own
+    /// words stay in `said`.
     pub dropped: Option<PageFileDropped>,
+    pub said: Option<String>,
 }
 
-/// A page with material cards, to compare another page's originals with.
+/// Another page that names originals, to compare another page's originals with.
 #[derive(Debug, Clone)]
 pub struct CardPage {
     pub id: String,
@@ -135,6 +141,104 @@ fn dropped_line(line: &str) -> Option<DroppedLine> {
     })
 }
 
+/// Longest thing a page can say about a file that is passed on.
+const SAID_CHARS: usize = 300;
+
+/// What a page says came of a file, when `text` starts with it: `Picked` or
+/// `Dropped`, alone, with `for ...`, or with a reason after a colon. With nothing
+/// after its colon it is a label for what comes next.
+fn decision(text: &str) -> Option<String> {
+    const ENDS: &[char] = &['.', '。', ',', '，', ';', ' '];
+    let start = text.trim_start_matches(|c: char| !c.is_alphanumeric());
+    let before = &text[..text.len() - start.len()];
+    let mut line = start.trim().trim_end_matches(ENDS);
+    if before.contains(['(', '（']) {
+        line = line.trim_end_matches([')', '）']).trim_end_matches(ENDS);
+    }
+    if line.ends_with(COLONS) {
+        return None;
+    }
+    let picked = || {
+        let rest = ["Picked", "选用", "選用", "选了", "選了"]
+            .iter()
+            .find_map(|word| {
+                line.get(..word.len())
+                    .filter(|start| start.eq_ignore_ascii_case(word))
+                    .map(|_| &line[word.len()..])
+            })?;
+        let head = rest.split_once(COLONS).map_or(rest, |(head, _)| head);
+        (head.trim().is_empty() || head.starts_with(" for ")).then_some(())
+    };
+    (dropped_line(line).is_some() || picked().is_some())
+        .then(|| line.chars().take(SAID_CHARS).collect())
+}
+
+/// Reads what the text says about the files it names: the words after a path, up
+/// to the end of its list item, table row or paragraph. `a`, `b` side by side
+/// share them.
+#[derive(Default)]
+struct Said {
+    /// The files the words are about, by their place in the list.
+    about: Vec<usize>,
+    words: String,
+    /// The line of the last path has ended.
+    ended: bool,
+    /// What the list items around this one are about.
+    around: Vec<Vec<usize>>,
+}
+
+impl Said {
+    fn line_ends(&mut self, files: &mut [NamedFile]) {
+        if let Some(said) = decision(&self.words) {
+            for at in &self.about {
+                files[*at].said.get_or_insert_with(|| said.clone());
+            }
+        }
+        self.words.clear();
+        self.ended = true;
+    }
+
+    /// `Dropped for` waits for the name of what was picked instead.
+    fn wants_a_name(&self) -> bool {
+        let words = self
+            .words
+            .trim_start_matches(|c: char| !c.is_alphanumeric());
+        !self.about.is_empty()
+            && words.trim_end().ends_with(" for")
+            && decision(&format!("{words} it")).is_some()
+    }
+
+    fn names(&mut self, at: usize, files: &mut [NamedFile]) {
+        let apart = self.ended || self.words.chars().any(char::is_alphanumeric);
+        // "Kept `a`, dropped `b`": these words lead to this file, not from the last.
+        if self.words.trim_end().ends_with(char::is_alphanumeric) {
+            self.words.clear();
+        }
+        self.line_ends(files);
+        if apart {
+            self.about.clear();
+        }
+        self.about.push(at);
+        self.ended = false;
+    }
+
+    fn item_starts(&mut self, files: &mut [NamedFile]) {
+        self.line_ends(files);
+        self.around.push(self.about.clone());
+    }
+
+    /// The items under a file's own go on about that file.
+    fn item_ends(&mut self, files: &mut [NamedFile]) {
+        self.line_ends(files);
+        self.about = self.around.pop().unwrap_or_default();
+    }
+
+    fn block_ends(&mut self, files: &mut [NamedFile]) {
+        self.line_ends(files);
+        self.about.clear();
+    }
+}
+
 impl DroppedLine {
     /// The card picked instead goes by the name it has on its page, which may
     /// hold a colon of its own.
@@ -163,14 +267,17 @@ impl DroppedLine {
     }
 }
 
-/// The originals the material cards of `content` name, each once per page, in
-/// page order.
+/// The originals `content` names, each once: those of its material cards, then
+/// those only its text names, both in page order.
 pub fn named_files(content: &str) -> Vec<NamedFile> {
-    use pulldown_cmark::{Event, Parser, Tag, TagEnd, TextMergeStream};
-    if !content.to_ascii_lowercase().contains("[!material]") {
+    use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd, TextMergeStream};
+    if !names_originals(content) {
         return Vec::new();
     }
     let mut files: Vec<NamedFile> = Vec::new();
+    let mut in_text: Vec<NamedFile> = Vec::new();
+    let mut said = Said::default();
+    let mut in_code = false;
     let mut quotes = 0usize;
     // The title of the card being read; empty until its first line is known.
     let mut card: Option<String> = None;
@@ -178,9 +285,32 @@ pub fn named_files(content: &str) -> Vec<NamedFile> {
     // The card's current line, its `Dropped` line, and that of every file.
     let mut line = String::new();
     let mut dropped: Option<DroppedLine> = None;
-    let mut lines: Vec<Option<DroppedLine>> = Vec::new();
+    let mut card_said: Option<String> = None;
+    let mut lines: Vec<(Option<DroppedLine>, Option<String>)> = Vec::new();
     let mut titles: Vec<String> = Vec::new();
-    for event in TextMergeStream::new(Parser::new(content)) {
+    for event in TextMergeStream::new(Parser::new_ext(content, Options::ENABLE_TABLES)) {
+        if card.is_none() {
+            match &event {
+                Event::Start(Tag::CodeBlock(_)) => in_code = true,
+                Event::End(TagEnd::CodeBlock) => in_code = false,
+                Event::Text(text) if !in_code => said.words.push_str(text),
+                Event::InlineHtml(tag) if tag.starts_with("<br") => said.line_ends(&mut in_text),
+                Event::Start(Tag::Item) => said.item_starts(&mut in_text),
+                Event::End(TagEnd::Item) => said.item_ends(&mut in_text),
+                Event::End(TagEnd::Paragraph) if said.around.is_empty() => {
+                    said.block_ends(&mut in_text);
+                }
+                Event::End(TagEnd::TableRow | TagEnd::TableHead | TagEnd::Heading(_)) => {
+                    said.block_ends(&mut in_text);
+                }
+                Event::SoftBreak
+                | Event::HardBreak
+                | Event::End(TagEnd::Paragraph | TagEnd::TableCell) => {
+                    said.line_ends(&mut in_text);
+                }
+                _ => {}
+            }
+        }
         match event {
             Event::Start(Tag::BlockQuote(_)) => {
                 quotes += 1;
@@ -190,7 +320,7 @@ pub fn named_files(content: &str) -> Vec<NamedFile> {
                 quotes = quotes.saturating_sub(1);
                 if quotes == 0 {
                     titles.extend(card.take().map(|title| title.trim().to_owned()));
-                    lines.resize(files.len(), dropped.take());
+                    lines.resize(files.len(), (dropped.take(), card_said.take()));
                 }
             }
             Event::Text(text) if first_line => {
@@ -213,8 +343,11 @@ pub fn named_files(content: &str) -> Vec<NamedFile> {
             | Event::End(TagEnd::Paragraph | TagEnd::Item | TagEnd::Heading(_)) => {
                 first_line = false;
                 dropped = dropped.or_else(|| dropped_line(&line));
+                card_said = card_said.or_else(|| decision(&line));
                 line.clear();
             }
+            // A cell is no line of its own: "Dropped" may be a column's name.
+            Event::End(TagEnd::TableCell) => line.clear(),
             Event::Code(code) => {
                 if let Some(title) = &card {
                     let path = code.trim();
@@ -224,20 +357,46 @@ pub fn named_files(content: &str) -> Vec<NamedFile> {
                     if is_full_path(path) && !files.iter().any(|file| file.path == path) {
                         files.push(NamedFile {
                             card: title.trim().to_owned(),
+                            in_text: false,
                             path: path.to_owned(),
                             dropped: None,
+                            said: None,
                         });
                     }
-                }
-                if card.is_none() {
+                } else {
                     first_line = false;
+                    let path = code.trim();
+                    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+                    let instead = said.wants_a_name();
+                    if instead || !is_followed_anywhere(path) {
+                        said.words.push_str(name);
+                    }
+                    if is_followed_anywhere(path) {
+                        if !instead {
+                            said.names(in_text.len(), &mut in_text);
+                        }
+                        in_text.push(NamedFile {
+                            card: name.to_owned(),
+                            in_text: true,
+                            path: path.to_owned(),
+                            dropped: None,
+                            said: None,
+                        });
+                    }
                 }
             }
             _ => {}
         }
     }
-    for (file, line) in files.iter_mut().zip(lines) {
+    for (file, (line, words)) in files.iter_mut().zip(lines) {
         file.dropped = line.map(|line| line.among(&titles));
+        file.said = words;
+    }
+    for file in in_text {
+        match files.iter_mut().find(|named| named.path == file.path) {
+            Some(named) => named.said = named.said.take().or(file.said),
+            None => files.push(file),
+        }
     }
     files
 }
@@ -270,7 +429,7 @@ fn nearest<'a>(path: &[String], cards: impl IntoIterator<Item = &'a Vec<String>>
         .map(|(at, _)| at)
 }
 
-/// Say for each of a page's originals which `others` have a card for it too,
+/// Say for each of a page's originals which `others` name it too,
 /// and why one of them dropped it. A card for a folder is also for its files,
 /// except one that has a nearer card on the folder's page: a film that uses the
 /// sound of a folder does not use the clips beside it.
@@ -288,6 +447,7 @@ pub fn compare_with_pages(files: &mut [PageFile], others: &[CardPage]) {
             page_id: page.id.clone(),
             title: page.title.clone(),
             card: theirs.card.clone(),
+            said: theirs.said.clone(),
         };
         for (file, mine) in files.iter_mut().zip(&own) {
             // Their card for this very file, else for the nearest folder it is in.
@@ -425,6 +585,7 @@ impl Seen {
 struct Look {
     state: PageFileState,
     changed_files: Vec<String>,
+    new_files: Vec<String>,
     /// How many files of a very big folder are past those that are followed.
     not_checked: usize,
     /// What to remember instead of what was remembered.
@@ -436,6 +597,7 @@ impl Look {
         Self {
             state,
             changed_files: Vec::new(),
+            new_files: Vec::new(),
             not_checked: 0,
             remember: None,
         }
@@ -506,6 +668,17 @@ fn look(path: &str, before: Option<&Seen>) -> Look {
         ) => {
             let is_now: HashMap<&(String, u64), i64> =
                 is.iter().zip(is_dates.iter().copied()).collect();
+            let known: HashSet<&String> = then.iter().map(|(name, _)| name).collect();
+            // Of a very big folder only the first files were remembered.
+            let new_files = if then.len() < FOLDER_ENTRIES {
+                is.iter()
+                    .map(|(name, _)| name)
+                    .filter(|name| !known.contains(name))
+                    .cloned()
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let changed: Vec<String> = then
                 .iter()
                 .enumerate()
@@ -518,7 +691,6 @@ fn look(path: &str, before: Option<&Seen>) -> Look {
             let not_checked = if is.len() <= FOLDER_ENTRIES {
                 0
             } else {
-                let known: HashSet<&String> = then.iter().map(|(name, _)| name).collect();
                 is.iter().filter(|(name, _)| !known.contains(name)).count()
             };
             let dates_missing = then_dates.is_empty() && !then.is_empty();
@@ -533,6 +705,7 @@ fn look(path: &str, before: Option<&Seen>) -> Look {
                     PageFileState::Changed
                 },
                 changed_files: changed,
+                new_files,
                 not_checked,
             }
         }
@@ -561,8 +734,9 @@ async fn off_thread<T: Send + 'static>(
     .flatten()
 }
 
-/// Look at every original the page's cards name. A file seen for the first time
-/// is remembered as it is now.
+/// Look at every original the page names. A file seen for the first time is
+/// remembered as it is now. One only the text names that was never seen is left
+/// out: the page may speak of another computer, and nobody made a card for it.
 pub async fn look_at_page_files(
     db: &MemoryDB,
     page_id: &str,
@@ -608,6 +782,7 @@ pub async fn look_at_page_files(
             PageFileState::Unreadable
         }));
     }
+    let places: HashSet<Vec<String>> = named.iter().map(|file| steps(&file.path)).collect();
     let mut files = Vec::with_capacity(named.len());
     for ((file, (_, seen, _)), look) in named.into_iter().zip(asked).zip(looks) {
         let kind = kind_of(&file.path, look.remember.as_ref().or(seen.as_ref()));
@@ -615,14 +790,29 @@ pub async fn look_at_page_files(
             db.remember_page_file(page_id, &file.path, seen.as_ref(), now)
                 .await?;
         }
+        let never_seen = seen.is_none()
+            && matches!(
+                look.state,
+                PageFileState::NotHere | PageFileState::Unreadable
+            );
+        if file.in_text && never_seen {
+            continue;
+        }
+        let new_files = look
+            .new_files
+            .into_iter()
+            .filter(|name| !places.contains(&steps(&format!("{}/{name}", file.path))))
+            .collect();
         files.push(PageFile {
             card: file.card,
             path: file.path,
             kind,
             state: look.state,
+            new_files,
             changed_files: look.changed_files,
             also_in: Vec::new(),
             dropped: file.dropped,
+            said: file.said,
             not_checked: look.not_checked,
         });
     }
@@ -630,7 +820,7 @@ pub async fn look_at_page_files(
 }
 
 fn not_named() -> WenlanError {
-    WenlanError::NotFound("no material card on this page names that file".into())
+    WenlanError::NotFound("this page does not name that file".into())
 }
 
 /// Say the card holds for the file as it is now, or stop following it.
@@ -651,14 +841,26 @@ pub async fn settle_page_file(
         kind,
         state,
         changed_files: Vec::new(),
+        new_files: Vec::new(),
         also_in: Vec::new(),
         dropped: file.dropped.clone(),
+        said: file.said.clone(),
         not_checked: 0,
     };
     if action == PageFileAction::Stop {
         db.stop_page_file(page_id, path).await?;
         return Ok(answer(kind_of(path, None), PageFileState::Stopped));
     }
+    // What came into a folder is accepted with it, so the answer names it.
+    let rows = db.page_file_rows(page_id).await?;
+    let seen = rows.get(path).and_then(|row| row.seen.as_ref());
+    let new_files = if matches!(seen, Some(Seen::Folder { .. })) {
+        let files = look_at_page_files(db, page_id, content).await?;
+        let mine = files.into_iter().find(|file| file.path == path);
+        mine.map(|file| file.new_files).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     let asked = path.to_owned();
     let look = off_thread(LOOK_TIMEOUT, move || look(&asked, None)).await;
     let not_checked = look.as_ref().map_or(0, |look| look.not_checked);
@@ -666,6 +868,7 @@ pub async fn settle_page_file(
         Some(now) => {
             db.settle_page_file_as(page_id, path, &now).await?;
             Ok(PageFile {
+                new_files,
                 not_checked,
                 ..answer(kind_of(path, Some(&now)), PageFileState::Ok)
             })
@@ -822,3 +1025,22 @@ pub fn shown_file(path: &str, name: Option<&str>) -> Option<(PathBuf, &'static s
 #[cfg(test)]
 #[path = "page_files_test.rs"]
 mod tests;
+
+// Here, not with the other tests: CI checks this file on every system.
+#[cfg(all(test, unix))]
+mod unreadable_tests {
+    use super::{tests::states, PageFileState};
+
+    #[tokio::test]
+    async fn a_file_only_the_text_names_that_never_could_be_read_is_left_out() {
+        let (db, _tmp) = crate::db::tests::test_db().await;
+        let dir = tempfile::tempdir().unwrap();
+        // A link to itself: there, and never readable, for any user.
+        let file = dir.path().join("loop.mp4");
+        std::os::unix::fs::symlink(&file, &file).unwrap();
+        let path = file.display();
+        assert!(states(&db, &format!("See `{path}`.")).await.is_empty());
+        let card = format!("> [!material] Loop\n> `{path}`");
+        assert_eq!(states(&db, &card).await[0].0, PageFileState::Unreadable);
+    }
+}

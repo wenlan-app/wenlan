@@ -13,10 +13,11 @@ import { CITATION_ANCHOR_PREFIX } from "../../lib/pageCitations";
 import { ReferenceLink } from "./links/ReferenceLink";
 import { referenceTargetFromHref } from "./links/referenceTypes";
 import { displayUrl, isBareUrlLink } from "../../lib/displayUrl";
+import { isFollowedAnywhere } from "../../lib/materialCards";
 import MermaidDiagram from "./MermaidDiagram";
 import { remarkReadingWikilinks, type ResolvedReadingWikilink } from "../../lib/readingWikilinks";
-import { attachmentKind, attachmentName, attachmentUrl, mediaEmbedUrl, parseMediaEmbed, soundName, useAttachmentsDir, videoSource } from "../../lib/pageAttachments";
-import { MaterialCard, MaterialFile } from "./page/MaterialCard";
+import { attachmentKind, attachmentName, attachmentUrl, lookAgainForMissingEmbeds, mediaEmbedIsMissing, mediaEmbedUrl, parseMediaEmbed, soundName, useAttachmentsDir, useEmbedAnswers, videoSource } from "../../lib/pageAttachments";
+import { MaterialCard, MaterialFile, TextFileState } from "./page/MaterialCard";
 import { remarkCallouts, remarkObsidianEmbeds } from "../../lib/readingObsidian";
 
 interface ContentRendererProps {
@@ -98,20 +99,28 @@ function AttachmentMedia({ src, name, alt }: { src: string; name: string; alt: s
 export const EmbedPageContext = createContext<string | null>(null);
 
 function EmbedMedia({ inner, alt, width }: { inner: string; alt: string; width?: number }) {
+  const { t } = useTranslation();
   useAttachmentsDir();
+  useEmbedAnswers();
   const pageId = useContext(EmbedPageContext);
-  const [failed, setFailed] = useState(false);
   const embed = parseMediaEmbed(inner);
-  const url = embed && !failed ? mediaEmbedUrl(embed, pageId) : null;
+  const [failed, setFailed] = useState<string | null>(() => {
+    if (embed) lookAgainForMissingEmbeds(pageId, embed);
+    return null;
+  });
+  const url = embed ? mediaEmbedUrl(embed, pageId) : null;
+  if (embed && (url ? url === failed : mediaEmbedIsMissing(embed, pageId))) {
+    return <span className="page-attachment-unshown">{t("pageAttachments.unshown", { name: soundName(embed.alt, embed.name) })}</span>;
+  }
   if (!embed || !url) return <span className="page-attachment-pending">{`![[${inner}]]`}</span>;
   const style = width ? { width: `${width}px` } : undefined;
   if (embed.kind === "audio") {
-    return <PageSound url={url} name={soundName(embed.alt, embed.name)} onError={() => setFailed(true)} />;
+    return <PageSound url={url} name={soundName(embed.alt, embed.name)} onError={() => setFailed(url)} />;
   }
   return embed.kind === "video" ? (
-    <video className="page-attachment page-attachment-video" src={videoSource(url)} controls preload="metadata" aria-label={alt} style={style} onError={() => setFailed(true)} />
+    <video className="page-attachment page-attachment-video" src={videoSource(url)} controls preload="metadata" aria-label={alt} style={style} onError={() => setFailed(url)} />
   ) : (
-    <img className="page-attachment" src={url} alt={alt} loading="lazy" decoding="async" style={style} onError={() => setFailed(true)} />
+    <img className="page-attachment" src={url} alt={alt} loading="lazy" decoding="async" style={style} onError={() => setFailed(url)} />
   );
 }
 
@@ -258,7 +267,9 @@ export const markdownComponents = {
     const file = node?.properties?.dataMaterialFile;
     if (typeof file === "string") return <MaterialFile path={file}>{children}</MaterialFile>;
     if (!className) {
-      return (
+      // A code block ends its text with a new line, and names no file.
+      const path = typeof children === "string" && !children.endsWith("\n") ? children.trim() : "";
+      return <>
         <code
           style={{
             fontFamily: "var(--mem-font-mono)",
@@ -270,7 +281,8 @@ export const markdownComponents = {
         >
           {children}
         </code>
-      );
+        {isFollowedAnywhere(path) && <TextFileState path={path} />}
+      </>;
     }
     return (
       <code

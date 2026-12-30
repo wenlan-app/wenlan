@@ -107,7 +107,7 @@ async fn a_page_tells_when_an_original_changed_or_left_and_serves_only_what_its_
             Some(json!({
                 "title": "Material library",
                 "content": format!(
-                    "Footage to reuse.\n\n> [!material] Water glints\n> 4 s, 24 fps\n> `{clip_path}`\n\nNot a card: `{}`",
+                    "Footage to reuse.\n\n> [!material] Water glints\n> 4 s, 24 fps\n> `{clip_path}`\n\nNot in backticks: {}",
                     secret.display()
                 ),
                 "creation_kind": "authored",
@@ -224,6 +224,27 @@ async fn a_page_tells_when_an_original_changed_or_left_and_serves_only_what_its_
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // One a sentence names in backticks is served too, to who may read the page.
+    let trip: Value = typed(
+        call(
+            &router,
+            Method::POST,
+            "/api/pages",
+            Some(json!({
+                "title": "Trip",
+                "content": format!("The boat is in `{}`.", secret.display()),
+                "creation_kind": "authored",
+            })),
+            None,
+        )
+        .await,
+    );
+    let shown_there = show(secret.to_str().unwrap()).replace(id, trip["id"].as_str().unwrap());
+    let shown = call(&router, Method::GET, &shown_there, None, None).await;
+    assert_eq!(shown, (StatusCode::OK, b"not on the page".to_vec()));
+    let (status, _) = call(&router, Method::GET, &shown_there, None, Some("work")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "a caller held to one Space");
 
     // A page that is not there.
     let missing = "/api/pages/page_none/files";

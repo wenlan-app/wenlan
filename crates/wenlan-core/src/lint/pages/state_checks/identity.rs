@@ -73,6 +73,7 @@ pub(super) fn evaluate_identity(scan: &PageScan, pages: &[DbPage], selected: boo
     for page in pages {
         let present = state_ids.contains(page.id.as_str());
         match (page.status.as_str(), present) {
+            ("active", false) if page.from_a_file => result.push(Level::Pass, true),
             ("active", false) => result.push(Level::Warning, false),
             ("archived", false) => result.push(Level::Pass, true),
             _ => result.push(Level::Pass, false),

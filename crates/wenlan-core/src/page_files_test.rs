@@ -10,7 +10,7 @@ fn card(title: &str, paths: &[&Path]) -> String {
     text
 }
 
-async fn states(db: &MemoryDB, content: &str) -> Vec<(PageFileState, Vec<String>)> {
+pub(super) async fn states(db: &MemoryDB, content: &str) -> Vec<(PageFileState, Vec<String>)> {
     look_at_page_files(db, "page_1", content)
         .await
         .unwrap()
@@ -20,7 +20,7 @@ async fn states(db: &MemoryDB, content: &str) -> Vec<(PageFileState, Vec<String>
 }
 
 #[test]
-fn only_full_paths_inside_a_material_card_are_originals() {
+fn a_card_names_any_full_path_and_the_text_only_media() {
     let content = "Run `/usr/bin/env`.\n\n> [!note] Not a card\n> `/a/note.mp4`\n\n\
         > [!Material] Water **glints**\n> 30 s video\n> ![Water](_attachments/w.jpg)\n\
         > `/films/water one.mp4` and `h.mp4`, `~/clips/`, `//server/x.mp4`\n>\n\
@@ -36,9 +36,150 @@ fn only_full_paths_inside_a_material_card_are_originals() {
         [
             of("/films/water one.mp4"),
             of("~/clips/"),
-            of("C:\\films\\a.mov")
+            of("C:\\films\\a.mov"),
+            ("note.mp4".to_owned(), "/a/note.mp4".to_owned()),
+            ("quote.mp4".to_owned(), "/a/quote.mp4".to_owned()),
         ]
     );
+}
+
+#[test]
+fn a_list_a_table_and_a_sentence_name_media_and_code_stays_code() {
+    let content = "- Glints `/f/water glints.mp4`\n- [ ] Mist `~/f/mist.PNG`\n\n\
+        | Shot | File |\n| --- | --- |\n| Boat | `C:\\f\\boat.mov` |\n\n\
+        Hear `/f/rain.wav`, again `/f/rain.wav`. Call `/api/pages`, see `~/code/main.rs`, \
+        `/f/clips/` and `mist.png`.\n\n```\n`/f/fenced.mp4`\n```\n";
+    let found: Vec<String> = named_files(content).into_iter().map(|f| f.path).collect();
+    assert_eq!(
+        found,
+        [
+            "/f/water glints.mp4",
+            "~/f/mist.PNG",
+            "C:\\f\\boat.mov",
+            "/f/rain.wav"
+        ]
+    );
+    // In a table a `|` in a name is written `\|`; a folder is not a video.
+    let odd = named_files("| A |\n| --- |\n| `/f/a\\|b.mp4` |\n\nIn `/f/clip.mp4/`.");
+    assert_eq!((odd.len(), odd[0].path.as_str()), (1, "/f/a|b.mp4"));
+    // A column called "Dropped" drops nothing.
+    let table = "> [!material] A\n> `/f/a.wav`\n>\n> | Dropped | b |\n> | --- | --- |\n> | c | d |";
+    assert!(named_files(table)[0].dropped.is_none());
+    // A card for the same file speaks for it.
+    let both = named_files("See `/f/a.mp4`.\n\n> [!material] A\n> Dropped: dull\n> `/f/a.mp4`");
+    assert_eq!((both.len(), both[0].card.as_str()), (1, "A"));
+    assert!(both[0].dropped.is_some());
+}
+
+#[test]
+fn ux_material_10_a_page_says_what_came_of_a_file_in_any_layout() {
+    let said = |content: &str| -> Vec<Option<String>> {
+        named_files(content).into_iter().map(|f| f.said).collect()
+    };
+    let words = |text: &str| Some(text.to_owned());
+    // On the same line, on the next, in a list under it, in the next cells.
+    assert_eq!(
+        said(
+            "- Glints `/f/a.mp4`, picked: calmer\n- Mist `/f/b.mp4`\n  Dropped for Glints: too dark\n\
+             - Boat `/f/c.mp4`\n  - Dropped\n- Rain `/f/d.wav`\n"
+        ),
+        [
+            words("picked: calmer"),
+            words("Dropped for Glints: too dark"),
+            words("Dropped"),
+            None
+        ]
+    );
+    assert_eq!(
+        said("| File | Notes | What |\n| --- | --- | --- |\n| `/f/a.mp4` | 4 s | Picked: calm |\n| `/f/b.mp4` | 2 s | |"),
+        [words("Picked: calm"), None]
+    );
+    // Two side by side share the words; the one picked instead does not.
+    assert_eq!(
+        said("Tried `/f/a.mp4`, `/f/b.mp4`: dropped for `/f/c.mp4`: flat."),
+        [
+            words("dropped for c.mp4: flat"),
+            words("dropped for c.mp4: flat"),
+            None
+        ]
+    );
+    // Words that lead to the next file are not about the last one.
+    for led in [
+        "Picked: `/f/a.mp4`. Dropped: `/f/b.mp4`",
+        "Picked:\n`/f/a.mp4`\nDropped:\n`/f/b.mp4`",
+        "Kept `/f/a.mp4`, dropped `/f/b.mp4`.",
+    ] {
+        assert_eq!(said(led), [None, None], "{led}");
+    }
+    // Any item under a file's own, a new line in a cell, never a code block.
+    assert_eq!(
+        said("- Boat `/f/c.mp4`\n  - 4 s\n  - Dropped: dull\n- Mist `/f/d.mp4`\n\n  ```\n  Dropped: x\n  ```\n"),
+        [words("Dropped: dull"), None]
+    );
+    assert_eq!(
+        said("| File |\n| --- |\n| `/f/a.mp4` 4 s<br>Dropped: dull |"),
+        [words("Dropped: dull")]
+    );
+    // Said of the next file, or of something else.
+    assert_eq!(
+        said("See `/f/a.mp4` and `/f/b.mp4` (dropped).\n\nDropped: the plan."),
+        [None, words("dropped")]
+    );
+    assert_eq!(
+        said("`/f/a.mp4` dropped frames: none\n\n`/f/b.mp4` picked up on set"),
+        [None, None]
+    );
+    assert_eq!(
+        said("> [!material] A\n> Picked: calm\n> `/f/a.mp4`"),
+        [words("Picked: calm")]
+    );
+}
+
+#[tokio::test]
+async fn a_file_only_the_text_names_is_followed_once_it_was_here() {
+    let (db, _tmp) = test_db().await;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("glints.mp4");
+    let page = format!("- Water glints `{}`", file.display());
+    assert!(states(&db, &page).await.is_empty(), "never here: silent");
+    std::fs::write(&file, b"one").unwrap();
+    assert_eq!(states(&db, &page).await[0].0, PageFileState::Ok);
+    std::fs::write(&file, b"another").unwrap();
+    assert_eq!(states(&db, &page).await[0].0, PageFileState::Changed);
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(states(&db, &page).await[0].0, PageFileState::Missing);
+}
+
+#[tokio::test]
+async fn a_page_that_names_the_file_in_its_text_uses_it_too() {
+    let (db, _tmp) = test_db().await;
+    let add = |id: &'static str, content: &'static str| {
+        let db = &db;
+        async move {
+            db.execute_batch_for_test(&format!(
+                "INSERT INTO pages (id, title, content, status, created_at, last_compiled, last_modified)
+                 VALUES ('{id}', '{id}', '{content}', 'active', '2026-01-01', '2026-01-01', '2026-01-01')"
+            ))
+            .await;
+        }
+    };
+    add("film", "Tried `/f/clips/a.mp4`. Dropped: too dark").await;
+    add("code", "Run `/usr/bin/env`.").await;
+    let mut files = look_at_page_files(&db, "lib", "> [!material] Clips\n> `/f/clips/`")
+        .await
+        .unwrap();
+    let others = db.other_card_pages("lib", &files).await.unwrap();
+    // `/usr/bin/env` names neither the folder nor anything in it.
+    assert_eq!(others.len(), 1);
+    compare_with_pages(&mut files, &others);
+    assert_eq!(files[0].also_in[0].title, "film");
+    assert_eq!(files[0].also_in[0].card, "a.mp4");
+    // One film's words are that film's; they drop nothing for the library.
+    assert_eq!(
+        files[0].also_in[0].said.as_deref(),
+        Some("Dropped: too dark")
+    );
+    assert_eq!(files[0].dropped, None);
 }
 
 #[tokio::test]
@@ -110,7 +251,7 @@ async fn a_file_that_was_here_goes_missing_and_one_never_seen_is_only_not_here()
 }
 
 #[tokio::test]
-async fn a_folder_names_the_files_that_changed_or_left_and_ignores_new_ones() {
+async fn a_folder_names_the_files_that_changed_or_left_and_the_new_ones() {
     let (db, _dir) = test_db().await;
     let folder = tempfile::tempdir().unwrap();
     for name in ["1.png", "2.png", "3.png"] {
@@ -121,7 +262,32 @@ async fn a_folder_names_the_files_that_changed_or_left_and_ignores_new_ones() {
     assert_eq!(first[0].kind, PageFileKind::Folder);
     std::fs::write(folder.path().join("4.png"), "new").unwrap();
     std::fs::write(folder.path().join(".DS_Store"), "x").unwrap();
-    assert_eq!(states(&db, &page).await[0].0, PageFileState::Ok);
+    let look = |page: String| {
+        let db = &db;
+        async move {
+            look_at_page_files(db, "page_1", &page)
+                .await
+                .unwrap()
+                .remove(0)
+        }
+    };
+    let now = look(page.clone()).await;
+    assert_eq!(
+        (now.state, now.new_files),
+        (PageFileState::Ok, vec!["4.png".to_owned()])
+    );
+    // One the page names already is not news.
+    let named = format!(
+        "{page}\n\nAlso `{}`.",
+        folder.path().join("4.png").display()
+    );
+    assert!(look(named).await.new_files.is_empty());
+    let path = folder.path().to_str().unwrap();
+    let settled = settle_page_file(&db, "page_1", &page, path, PageFileAction::Fine)
+        .await
+        .unwrap();
+    assert_eq!(settled.new_files, ["4.png"], "what was accepted is told");
+    assert!(look(page.clone()).await.new_files.is_empty());
     std::fs::write(folder.path().join("1.png"), "painted over").unwrap();
     std::fs::remove_file(folder.path().join("3.png")).unwrap();
     assert_eq!(
@@ -293,6 +459,28 @@ async fn a_new_file_in_a_very_big_folder_pushes_no_remembered_one_out() {
     );
     std::fs::remove_file(folder.path().join("f04999.png")).unwrap();
     assert_eq!(states(&db, &page).await[0].0, PageFileState::Changed);
+}
+
+#[tokio::test]
+async fn ux_material_11_a_folder_that_grew_very_big_names_all_that_came() {
+    let (db, _dir) = test_db().await;
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("a.png"), "").unwrap();
+    let page = card("Frames", &[folder.path()]);
+    assert_eq!(states(&db, &page).await[0].0, PageFileState::Ok);
+    for frame in 0..FOLDER_ENTRIES + 10 {
+        std::fs::write(folder.path().join(format!("f{frame:05}.png")), "").unwrap();
+    }
+    let grown = look_at_page_files(&db, "page_1", &page).await.unwrap();
+    assert_eq!(grown[0].new_files.len(), FOLDER_ENTRIES + 10);
+    assert_eq!(grown[0].not_checked, FOLDER_ENTRIES + 10);
+    let path = folder.path().to_str().unwrap();
+    let fine = settle_page_file(&db, "page_1", &page, path, PageFileAction::Fine)
+        .await
+        .unwrap();
+    assert_eq!(fine.new_files.len(), FOLDER_ENTRIES + 10);
+    let next = look_at_page_files(&db, "page_1", &page).await.unwrap();
+    assert_eq!((fine.not_checked, next[0].not_checked), (11, 11));
 }
 
 #[tokio::test]

@@ -14,7 +14,9 @@ use wenlan_types::undo::{undo_code, ChangedPage, UndoStep};
 use wenlan_types::untold::ToldRequest;
 
 use super::{held_changes, message_card, url_encode_simple, TransportMode, WenlanMcpServer};
-use crate::card_click::{CARD_UNDO_KEY_META_KEY, EARLIER_UNDO_KEY_META_KEY};
+use crate::card_click::{
+    APART_UNDO_KEY_META_KEY, CARD_UNDO_KEY_META_KEY, EARLIER_UNDO_KEY_META_KEY,
+};
 use crate::client::WenlanError;
 use crate::updated::{attach_card, CardNote, UpdatedCard};
 
@@ -67,6 +69,12 @@ fn not_done(item: &mut UpdatedItem, note: Option<&CardNote>) {
         item.said = None;
         item.not_done = Some("Nothing changed. Your AI tool can say why".into());
     }
+}
+
+/// The person said yes to `item`, and Wenlan never said whether it went on.
+pub(super) fn may_have_happened(item: &mut UpdatedItem) {
+    item.waiting = false;
+    not_done(item, Some(&CardNote::Unsure));
 }
 
 /// What a page's history says the person asked, where Undo needs their word.
@@ -172,8 +180,13 @@ impl WenlanMcpServer {
         if items.is_empty() {
             return Ok(());
         }
-        let text = wenlan_types::receipt::format_updated_text(&UpdatedCard::new(items.clone()));
-        result.content.push(rmcp::model::ContentBlock::text(text));
+        // The reply already says what is not known to have happened.
+        let mut told = items.clone();
+        told.retain(|item| item.not_done.is_none());
+        if !told.is_empty() {
+            let text = wenlan_types::receipt::format_updated_text(&UpdatedCard::new(told));
+            result.content.push(rmcp::model::ContentBlock::text(text));
+        }
         self.show_on_card(result, items)
     }
 
@@ -246,10 +259,12 @@ impl WenlanMcpServer {
         if let Some(file) = skill.files.iter().find(|file| !file.before.is_empty()) {
             item.text = text_changes(&file.before, &file.after);
         }
+        item.saved_as = undo.iter().map(|undo| undo.code.clone()).collect();
         item.undo = undo.map(|undo| UndoStep::Skill {
             code: undo.code,
             saves: undo.saves,
             shown: 1,
+            stays_in: None,
         });
         item
     }
@@ -263,6 +278,10 @@ impl WenlanMcpServer {
         self.offer_undo(result, CARD_UNDO_KEY_META_KEY, &card.items);
         if let Some(earlier) = &card.earlier {
             self.offer_undo(result, EARLIER_UNDO_KEY_META_KEY, &earlier.items);
+        }
+        for (place, item) in card.apart.iter().enumerate() {
+            let key = format!("{APART_UNDO_KEY_META_KEY}{place}");
+            self.offer_undo(result, &key, std::slice::from_ref(item));
         }
         Ok(())
     }
@@ -581,7 +600,17 @@ impl WenlanMcpServer {
             let _ = tokio::time::timeout(CARD_READ_DEADLINE, self.tell(told)).await;
         }
         if left.is_empty() {
-            return CallToolResult::success(vec![ContentBlock::text("Undone.")]);
+            let said = match &tried[..] {
+                [(
+                    UndoStep::Skill {
+                        stays_in: Some(tool),
+                        ..
+                    },
+                    _,
+                )] => format!("Undone. {tool} keeps its own edit."),
+                _ => "Undone.".to_owned(),
+            };
+            return CallToolResult::success(vec![ContentBlock::text(said)]);
         }
         let (title, why) = &left[0];
         let title = wenlan_types::receipt::short_first_line(title, 40);
