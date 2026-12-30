@@ -153,6 +153,19 @@ impl UndoStep {
                 id: id.clone(),
                 version: *newest,
             }),
+            // Its new title or Space goes with the page.
+            (
+                Self::AddedPage { id, version },
+                Self::PageTitle {
+                    version: newest, ..
+                }
+                | Self::PageSpace {
+                    version: newest, ..
+                },
+            ) if version + 1 == *newest => Some(Self::AddedPage {
+                id: id.clone(),
+                version: *newest,
+            }),
             (Self::AddedPage { .. }, Self::MovedPage { .. }) => Some(self.clone()),
             (
                 Self::Skill { saves, shown, .. },
@@ -229,6 +242,19 @@ mod tests {
         assert_eq!(added(1).then(&text(1, 2, false)), Some(added(2)));
         assert_eq!(added(1).then(&text(1, 2, true)), None);
         assert_eq!(added(1).then(&text(2, 3, false)), None);
+        let renamed = |version| UndoStep::PageTitle {
+            id: "p".into(),
+            version,
+            title: "Plan".into(),
+        };
+        let moved = UndoStep::PageSpace {
+            id: "p".into(),
+            version: 3,
+            space: None,
+        };
+        assert_eq!(added(1).then(&renamed(2)), Some(added(2)));
+        assert_eq!(added(1).then(&renamed(3)), None);
+        assert_eq!(added(2).then(&moved), Some(added(3)));
 
         let skill = |code: &str, saves, shown| UndoStep::Skill {
             code: code.into(),

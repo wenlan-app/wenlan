@@ -590,9 +590,13 @@ pub fn say_once_no_space() {
 /// Why the repository at `cwd` got no Space by itself. Whose it is only counts
 /// where a project can live.
 fn why_no_space(cwd: &Path, home: Option<&Path>) -> &'static str {
-    match wenlan_types::folder_space::project(cwd, home) {
-        Some(_) => "this repository does not look like yours",
-        None => "a repository in a temporary folder, or one that holds your home folder, gets none by itself",
+    use wenlan_types::folder_space::{holds_home, project};
+    if project(cwd, home).is_some() {
+        "this repository does not look like yours"
+    } else if holds_home(cwd, home) {
+        "this repository holds your home folder"
+    } else {
+        "this repository is in a temporary folder"
     }
 }
 
@@ -723,7 +727,15 @@ mod tests {
             .status()
             .unwrap();
         assert!(made.success());
-        assert!(why_no_space(dir.path(), None).contains("temporary folder"));
+        let top = dir.path();
+        assert_eq!(
+            why_no_space(top, None),
+            "this repository is in a temporary folder"
+        );
+        assert_eq!(
+            why_no_space(top, Some(&top.join("me"))),
+            "this repository holds your home folder"
+        );
     }
 
     #[test]

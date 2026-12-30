@@ -36,7 +36,7 @@ impl Member {
         db
     }
 
-    fn settings(&self) -> PathBuf {
+    pub(super) fn settings(&self) -> PathBuf {
         self.dir.path().join(SETTINGS_FILE)
     }
 

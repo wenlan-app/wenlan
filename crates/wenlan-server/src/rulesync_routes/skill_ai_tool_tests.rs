@@ -65,6 +65,7 @@ fn answer(
             id: id.into(),
             token: token.into(),
             source,
+            pick: None,
         },
         |_| Ok(()),
         fixture_skill_renderer,

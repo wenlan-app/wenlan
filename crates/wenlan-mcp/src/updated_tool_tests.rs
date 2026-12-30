@@ -1683,6 +1683,155 @@ async fn ux_chat_30_one_card_tells_all_of_a_message_and_no_other_chat() {
     other_task.abort();
 }
 
+/// Steep and `keep_original` write pages too, so the chat's own card tells them.
+#[tokio::test]
+async fn ux_chat_30_a_page_steep_wrote_or_that_was_kept_is_on_this_chats_card() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let mock = MockServer::start().await;
+    let pages = [
+        ("page_1", 5, "Budget", "authored"),
+        ("page_2", 1, "Launch", "distilled"),
+        ("page_3", 1, "Drawing", "original"),
+    ];
+    for (id, version, title, made) in pages {
+        let page = json!({
+            "id": id, "title": title, "creation_kind": made,
+            "content": "We launch on April 14.\n\nAnna writes it.",
+        });
+        Mock::given(method("GET"))
+            .and(path(format!("/api/pages/{id}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(page_body(version, page)))
+            .mount(&mock)
+            .await;
+    }
+    Mock::given(method("GET"))
+        .and(path("/api/pages/page_1/revisions"))
+        .and(wiremock::matchers::query_param("version", "4"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "version": 4, "text": "We launch on March 3.\n\nAnna writes it."
+        })))
+        .mount(&mock)
+        .await;
+    for (at, reply) in [
+        (
+            "/api/steep/commit",
+            json!({"page_id": "page_1", "outcome": "written", "version": 5, "changes_waiting": 1}),
+        ),
+        (
+            "/api/steep/new/commit",
+            json!({"page_id": "page_2", "outcome": "created", "title": "Launch"}),
+        ),
+        (
+            "/api/originals",
+            json!({"page_id": "page_3", "title": "Drawing", "created": true}),
+        ),
+    ] {
+        Mock::given(method("POST"))
+            .and(path(at))
+            .respond_with(ResponseTemplate::new(200).set_body_json(reply))
+            .mount(&mock)
+            .await;
+    }
+    let calls = [
+        (
+            "steep",
+            json!({"action": "commit", "token": "a", "content": "We launch on April 14. [1]"}),
+        ),
+        (
+            "steep",
+            json!({"action": "write", "token": "b", "title": "Launch", "content": "x [1]"}),
+        ),
+        (
+            "keep_original",
+            json!({"title": "Drawing", "content": "<svg/>", "format": "svg"}),
+        ),
+    ];
+    let (mut client, _, task) = McpTestClient::connect(
+        server(mock.uri()).with_entrypoint(Some("claude-desktop")),
+        json!({"name": "claude-code", "version": "1.0"}),
+    )
+    .await;
+    for (tool, call) in &calls {
+        let reply = client.call_tool(tool, call.clone()).await;
+        let read = reply["result"]["content"].to_string();
+        assert!(read.contains("call show_changes once"), "{reply}");
+        // Claude Code hands the model only this part where there is one.
+        let only = &reply["result"]["structuredContent"];
+        assert_eq!(only.is_object(), *tool == "steep", "{reply}");
+        assert_eq!(only["show_changes"].is_string(), *tool == "steep");
+    }
+    // The AI sends a save again, before the card and after it.
+    client.call_tool("steep", calls[1].1.clone()).await;
+    let shown = client.call_tool("show_changes", json!({})).await;
+    let items = card_of(&shown).items;
+    let told: Vec<_> = items
+        .iter()
+        .map(|item| (item.title.as_str(), item.said.as_deref().unwrap()))
+        .collect();
+    assert_eq!(
+        told,
+        [
+            ("Budget", "Page updated"),
+            ("Launch", "Page added"),
+            ("Drawing", "Page added")
+        ]
+    );
+    let text = items[0].text.as_ref().unwrap();
+    assert_eq!(text.shown[0].old.as_deref(), Some("We launch on March 3."));
+    assert_eq!(text.shown[0].new.as_deref(), Some("We launch on April 14."));
+    assert_eq!(
+        items[0].left_out.as_deref(),
+        Some("1 change waits for your OK")
+    );
+    // The card says which one Undo leaves: a kept page is the person's to remove.
+    let offer = &shown["result"]["_meta"]["wenlan/card-undo"];
+    assert!(offer["key"].is_string(), "{shown}");
+    assert!(offer.to_string().contains("Drawing"), "{offer}");
+    assert_eq!(offer["count"], 2, "{offer}");
+    assert!(!offer.to_string().contains("Budget"), "{offer}");
+    client.call_tool("steep", calls[1].1.clone()).await;
+    let again = client.call_tool("show_changes", json!({})).await;
+    assert!(!again.to_string().contains("Page added"), "{again}");
+    task.abort();
+
+    // Where each call draws its own card, these two still have none.
+    let (mut other, other_task) = claude_code(&mock).await;
+    for (tool, call) in calls {
+        let reply = other.call_tool(tool, call).await;
+        assert!(reply["result"].get("_meta").is_none(), "{reply}");
+    }
+    other_task.abort();
+}
+
+/// A page that couldn't be read after the save may be a kept one, whose Undo
+/// Wenlan refuses, so the card offers none.
+#[tokio::test]
+async fn ux_chat_30_a_kept_page_that_could_not_be_read_has_no_undo() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let mock = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/originals"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"page_id": "page_3", "title": "Drawing", "created": true})),
+        )
+        .mount(&mock)
+        .await;
+    let (mut client, _, task) = McpTestClient::connect(
+        server(mock.uri()).with_entrypoint(Some("claude-desktop")),
+        json!({"name": "claude-code", "version": "1.0"}),
+    )
+    .await;
+    let kept = json!({"title": "Drawing", "content": "<svg/>", "format": "svg"});
+    client.call_tool("keep_original", kept).await;
+    let shown = client.call_tool("show_changes", json!({})).await;
+    assert_eq!(card_of(&shown).items[0].title, "Drawing");
+    let offer = &shown["result"]["_meta"]["wenlan/card-undo"];
+    assert_eq!(offer["count"], 0, "{offer}");
+    assert!(offer["key"].is_null(), "{offer}");
+    task.abort();
+}
+
 /// What no card showed yet is one line, with an Undo of its own, and is told
 /// only once the card is made.
 #[tokio::test]
@@ -2367,5 +2516,78 @@ async fn ux_chat_31_what_did_not_happen_is_never_told_as_done() {
         assert_eq!(told, why, "{tool}: {reply}");
         assert_eq!(card.items.len(), usize::from(why.is_some()), "{tool}");
     }
+    task.abort();
+}
+
+/// A page put in a folder goes back to the one it came from, and what the card
+/// cannot take back it names.
+#[tokio::test]
+async fn ux_chat_29_a_folder_move_is_undone_and_a_saved_source_says_it_has_no_undo() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let mock = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/pages/page_1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(page_body(4, json!({}))))
+        .mount(&mock)
+        .await;
+    for (from, to, now) in [
+        ("Money/budget.md", "Old", "Old/budget.md"),
+        ("Old/budget.md", "Money", "Money/budget.md"),
+    ] {
+        Mock::given(method("POST"))
+            .and(path("/api/pages/page_1/move"))
+            .and(wiremock::matchers::body_partial_json(
+                json!({"expected_storage_path": from, "folder_path": to}),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"storage_path": now})))
+            .expect(1)
+            .mount(&mock)
+            .await;
+    }
+    Mock::given(method("POST"))
+        .and(path("/api/ingest/webpage"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"chunks_created": 1, "document_id": "doc_1"})),
+        )
+        .mount(&mock)
+        .await;
+    let (mut client, _, task) = McpTestClient::connect(
+        server(mock.uri()).with_entrypoint(Some("claude-desktop")),
+        json!({"name": "claude-code", "version": "1.0"}),
+    )
+    .await;
+    client
+        .call_tool(
+            "move_page",
+            json!({"page_id": "page_1", "expected_storage_path": "Money/budget.md",
+                   "folder_path": "Old", "operation_id": "op_1"}),
+        )
+        .await;
+    client
+        .call_tool(
+            "save_source",
+            json!({"url": "https://example.com/a", "title": "Press note", "content": "We moved."}),
+        )
+        .await;
+    let shown = client.call_tool("show_changes", json!({})).await;
+    let told: Vec<_> = card_of(&shown)
+        .items
+        .into_iter()
+        .map(|item| (item.title, item.said.unwrap()))
+        .collect();
+    let line = |title: &str, said: &str| (title.to_owned(), said.to_owned());
+    assert_eq!(
+        told,
+        [
+            line("Budget", "Moved to Old"),
+            line("Press note", "Source saved")
+        ]
+    );
+    let offer = &shown["result"]["_meta"]["wenlan/card-undo"];
+    assert_eq!(offer["stay"], json!(["Press note"]), "{offer}");
+    let key = undo_key(&shown);
+    let undone = client.call_tool("card_undo", json!({"key": key})).await;
+    assert_eq!(said(&undone), "Undone.", "{undone}");
     task.abort();
 }

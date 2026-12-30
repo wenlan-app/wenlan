@@ -810,10 +810,10 @@ pub fn run_pages(
                     let found: FindPageFileResponse =
                         serde_json::from_value(super::tool::json_in(&text)?)?;
                     if found.found.is_empty() {
-                        "Not found near where it was. If you know where it is, put the new path in the card.".to_owned()
+                        "Not found near where it was. If you know where it is, replace the old path on the page.".to_owned()
                     } else {
                         format!(
-                            "Found here. Put the new path in the card:\n  {}",
+                            "Found here. Replace the old path on the page with:\n  {}",
                             found.found.join("\n  ")
                         )
                     }
