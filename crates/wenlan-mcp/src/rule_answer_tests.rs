@@ -3263,14 +3263,17 @@ async fn ux_chat_35_a_title_the_box_cannot_show_is_not_asked() {
 /// and how many go.
 #[tokio::test]
 async fn ux_chat_35_archiving_a_folders_pages_is_asked_in_the_box() {
+    // Another test may name a Space, and a tool held to one is not asked.
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
     for (answer, sent) in [("decline", 0), ("accept", 1)] {
         let daemon = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/api/knowledge/folders/delete"))
-            .and(body_partial_json(json!({"archive_pages": false})))
-            .respond_with(ResponseTemplate::new(409).set_body_json(json!({
-                "code": "folder_has_persons_pages",
-                "error": "“Work/Trips” holds pages with the person's own writing or locked for their review (1 of 2), so only they can delete it."
+            .and(body_partial_json(
+                json!({"archive_pages": false, "ask_first": true}),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "path": "Work/Trips", "archived_pages": 0, "ask_about": ["page_a", "page_b"]
             })))
             .mount(&daemon)
             .await;
@@ -3278,7 +3281,9 @@ async fn ux_chat_35_archiving_a_folders_pages_is_asked_in_the_box() {
             .and(path("/api/knowledge/folders/delete"))
             .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
             .and(body_partial_json(json!({
-                "archive_pages": true, "yes": {"source": "host_prompt", "shown_pages": 2}
+                "archive_pages": true, "yes": {
+                    "source": "host_prompt", "shown_pages": ["page_a", "page_b"]
+                }
             })))
             .respond_with(
                 ResponseTemplate::new(200)

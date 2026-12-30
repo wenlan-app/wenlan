@@ -9823,6 +9823,7 @@ pub async fn knowledge_folder_delete(
             &requests::DeleteKnowledgeFolderRequest {
                 path,
                 archive_pages,
+                ask_first: false,
                 yes: None,
             },
         )

@@ -2276,7 +2276,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   reply gives the Undo. A page changed meanwhile, no answer, or any other answer deletes
   nothing. A name the box would cut, or with hidden letters, is not asked there, and the
   page stays. Deleting a folder with pages in it asks the same way, once, with the
-  number of pages, theirs too; one that got more or fewer pages meanwhile stays. An AI tool without a
+  number of pages, theirs too; the yes covers only the
+  pages that were in it then, and a folder with any other page stays. An AI tool without a
   question box, held to one Space, or on the web cannot delete a page that may be the
   person's: one they wrote, edited or locked, and one an AI tool wrote for them without
   enough sources to tell it from theirs. Any other page it may delete there, when the
