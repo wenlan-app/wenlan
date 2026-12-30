@@ -2595,7 +2595,7 @@ def codex_model():
     except OSError:
         return ""
     top = re.split(r"^\s*\[", text, maxsplit=1, flags=re.M)[0]
-    m = re.search(r'^model\s*=\s*"([^"]+)"', top, re.M)
+    m = re.search(r'''^\s*model\s*=\s*["']([^"']+)["']''', top, re.M)
     return m.group(1) if m else ""
 
 
@@ -2629,6 +2629,7 @@ def judge_body(args, model):
     # rules that let a command run outside it.
     cmd = [codex, "exec", "--disable", "apps", "--disable", "plugins", "--disable", "remote_plugin",
            "--disable", "tool_suggest", "--ignore-user-config", "--ignore-rules",
+           "-c", 'model_reasoning_effort="high"',
            "--sandbox", "read-only", "--skip-git-repo-check", "-C", args.out,
            "--output-last-message", answer]
     model = model or codex_model()  # their config, which names it, is not read

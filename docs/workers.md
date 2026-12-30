@@ -32,7 +32,8 @@ thread.
   `--disable apps --disable plugins --disable remote_plugin --disable tool_suggest
   --ignore-user-config --ignore-rules -c 'web_search="disabled"' -c 'approval_policy="never"'
   --sandbox read-only -m <model>`; build with the same and `--sandbox workspace-write`, in
-  its own worktree. A test that needs a plugin or the config drops only that option.
+  its own worktree. A test that needs the config drops `--ignore-user-config`, and one that
+  needs a plugin also `--disable plugins`; the rest stays.
   Afterwards check the log for calls to a connected app.
 - The lead owns a worker's result (Codex often over-tests and over-engineers): it gives
   a narrow brief and cuts tests, unused abstractions and scope beyond what the brief,
