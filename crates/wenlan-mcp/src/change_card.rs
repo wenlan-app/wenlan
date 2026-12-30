@@ -345,6 +345,9 @@ impl WenlanMcpServer {
         before: Option<Page>,
         note: Option<CardNote>,
     ) -> Result<(), McpError> {
+        if matches!(note, Some(CardNote::SaidNo)) {
+            return Ok(());
+        }
         let title = before
             .as_ref()
             .map_or_else(|| "A page".into(), |page| page.title.clone());
@@ -492,6 +495,9 @@ impl WenlanMcpServer {
         was: Option<&str>,
         note: Option<CardNote>,
     ) -> Result<(), McpError> {
+        if matches!(note, Some(CardNote::SaidNo)) {
+            return Ok(());
+        }
         let mut item = UpdatedItem::new(UpdatedKind::Folder, name, self.updated_from(peer));
         item.action = Some(action.into());
         item.said = was.map(|was| format!("Renamed from {was}"));
@@ -758,6 +764,7 @@ impl WenlanMcpServer {
                 let request = DeleteKnowledgeFolderRequest {
                     path: path.clone(),
                     archive_pages: false,
+                    yes: None,
                 };
                 match client.post("/api/knowledge/folders/delete", &request).await {
                     Err(WenlanError::Api { status: 409, .. }) => {

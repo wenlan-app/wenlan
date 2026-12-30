@@ -119,6 +119,8 @@ pub enum CardNote {
     },
     /// Refused, since the page may hold the person's work.
     NotArchived,
+    /// The person was asked and did not say yes: they know, so no card.
+    SaidNo,
     Forgotten {
         version: Option<i64>,
     },

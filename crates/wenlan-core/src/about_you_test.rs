@@ -186,6 +186,13 @@ fn ux_you_1_only_one_plain_sentence_in_the_persons_words_goes_on() {
         .change(&[fact("Likes tea")], &["Not there".into()], "codex")
         .is_err());
     assert!(!dir.path().join(FILE_NAME).exists());
+    // An app on the web never sends the person's exact words.
+    let web = AboutYouFact {
+        said: String::new(),
+        ..fact("Likes tea")
+    };
+    let page = store.change_without_words(&[web], &[], "claude.ai");
+    assert_eq!(page.unwrap().page.lines, ["Likes tea"]);
 }
 
 #[test]

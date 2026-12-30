@@ -368,9 +368,31 @@ async fn prompt_via_overlay(app: &AppHandle, version: &str) -> bool {
     accepted
 }
 
+/// Signing the Windows installer needs a person's approval, so a release can be
+/// out before its Windows installer is. Until `latest.json` lists one, there is
+/// nothing to offer. A missing macOS or Linux entry stays an error: those are
+/// always published with the release.
+fn windows_installer_not_out_yet(error: &tauri_plugin_updater::Error, on_windows: bool) -> bool {
+    on_windows && matches!(error, tauri_plugin_updater::Error::TargetsNotFound(_))
+}
+
+async fn check_for_update(
+    updater: &tauri_plugin_updater::Updater,
+) -> Result<Option<tauri_plugin_updater::Update>, String> {
+    match updater.check().await {
+        Err(error) if windows_installer_not_out_yet(&error, cfg!(windows)) => {
+            log::warn!("the latest release has no Windows installer yet");
+            Ok(None)
+        }
+        result => result.map_err(|error| error.to_string()),
+    }
+}
+
 /// Resolve the release again after consent, immediately before downloading.
 /// The manifest points at one immutable release, so an offer held open while a
-/// newer release is published must not keep the older asset alive.
+/// newer release is published must not keep the older asset alive. Every failure
+/// stays an error here, a missing Windows installer included: the person has just
+/// asked to install, so the offer must not vanish without a word.
 async fn refresh_update(
     updater: &tauri_plugin_updater::Updater,
 ) -> Result<Option<tauri_plugin_updater::Update>, String> {
@@ -586,15 +608,14 @@ async fn check_once_after_begin(
         }
     };
 
-    let update = match updater.check().await {
+    let update = match check_for_update(&updater).await {
         Ok(Some(update)) => update,
         Ok(None) => {
             set_status(app, state, KnownStatus::current());
             set_phase(state, LifecyclePhase::Idle);
             return;
         }
-        Err(error) => {
-            let message = error.to_string();
+        Err(message) => {
             log::warn!("update check failed: {message}");
             set_status(app, state, KnownStatus::error(message));
             set_phase(state, LifecyclePhase::Idle);
@@ -996,6 +1017,18 @@ mod tests {
         done_rx.await.unwrap();
     }
     use crate::test_env::EnvGuard;
+
+    #[test]
+    fn only_a_missing_windows_installer_counts_as_no_update() {
+        use tauri_plugin_updater::Error;
+        let missing = Error::TargetsNotFound(vec!["windows-x86_64".into()]);
+        assert!(windows_installer_not_out_yet(&missing, true));
+        assert!(!windows_installer_not_out_yet(&missing, false));
+        assert!(!windows_installer_not_out_yet(
+            &Error::ReleaseNotFound,
+            true
+        ));
+    }
 
     #[test]
     fn manual_checks_are_accepted_only_when_idle() {

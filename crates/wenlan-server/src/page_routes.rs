@@ -768,7 +768,9 @@ pub async fn handle_archive_page(
     headers: HeaderMap,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     crate::team_actor::TeamActor(member): crate::team_actor::TeamActor,
+    peer: crate::rulesync_routes::personal_rules::ai_tool::Peer,
     Path(id): Path<String>,
+    body: axum::body::Bytes,
 ) -> Result<PageResponse<PageRemovalResponse, MemberRemoval>, ServerError> {
     let _rules = crate::skill_grow::RulesPageWrite::begin(&state, Some(&id)).await;
     let (db, page_root) = {
@@ -779,12 +781,37 @@ pub async fn handle_archive_page(
         )
     };
     let agent = extract_agent_name(&headers, None);
-    let (remover, actor) = match &member {
-        Some(member) => {
+    // The person's yes in their AI tool's question box (UX-CHAT-35) is their
+    // own archive, of the page the box named and no later version of it.
+    let yes = boxed_yes(&body)?;
+    let said_yes_to = yes.as_ref().map(|yes| yes.shown_version);
+    if let Some(yes) = yes {
+        crate::ai_memory_import::require_memory_answer(&headers, peer, yes.source)?;
+        let as_shown = match db.get_page(&id).await? {
+            Some(page) => {
+                page.title == yes.shown_title
+                    && page.space == yes.shown_space
+                    && page.version == yes.shown_version
+            }
+            None => false,
+        };
+        if member.is_some() || !as_shown {
+            return Err(ServerError::Conflict(
+                "This page changed. Ask again to see it as it is now.".into(),
+            ));
+        }
+    }
+    let (remover, actor) = match (&member, said_yes_to) {
+        (None, Some(version)) => {
+            let remover = wenlan_core::post_write::PageRemover::PersonAt(version);
+            let actor = remover_actor(&remover);
+            (Some(remover), actor)
+        }
+        (Some(member), _) => {
             member_page_in_pinned_space(&db, &id, header_space.as_deref()).await?;
             (None, member.edited_by())
         }
-        None => {
+        (None, None) => {
             let remover = page_remover(&headers, &agent);
             let actor = remover_actor(&remover);
             (Some(remover), actor)
@@ -812,10 +839,22 @@ pub async fn handle_archive_page(
     })
 }
 
+/// The yes in the request, when it carries one. This route took no body before,
+/// so a caller that sends an empty one archives as it always did.
+fn boxed_yes(body: &[u8]) -> Result<Option<wenlan_types::requests::ArchivePageYes>, ServerError> {
+    if body.trim_ascii().is_empty() || body.trim_ascii() == b"{}" {
+        return Ok(None);
+    }
+    serde_json::from_slice(body).map(Some).map_err(|_| {
+        ServerError::ValidationError("This is not an answer to archive a page.".into())
+    })
+}
+
 /// Who an archive or restore is recorded as (`page_history.actor`).
 fn remover_actor(remover: &wenlan_core::post_write::PageRemover<'_>) -> String {
     match remover {
-        wenlan_core::post_write::PageRemover::Person => {
+        wenlan_core::post_write::PageRemover::Person
+        | wenlan_core::post_write::PageRemover::PersonAt(_) => {
             wenlan_core::db::page_history_actor::PERSON_ACTOR.to_string()
         }
         wenlan_core::post_write::PageRemover::Member(actor) => (*actor).to_string(),
@@ -902,10 +941,15 @@ pub(crate) async fn archive_folder_page(
     root: &std::path::Path,
     headers: &HeaderMap,
     id: &str,
+    said_yes: bool,
 ) -> Result<(bool, Option<i64>), ServerError> {
     let _rules = crate::skill_grow::RulesPageWrite::begin(state, Some(id)).await;
     let agent = extract_agent_name(headers, None);
-    let remover = page_remover(headers, &agent);
+    let remover = if said_yes {
+        wenlan_core::post_write::PageRemover::Person
+    } else {
+        page_remover(headers, &agent)
+    };
     let actor = remover_actor(&remover);
     let session = crate::session_routes::extract_session_ref(headers);
     let root = root.to_path_buf();

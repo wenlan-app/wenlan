@@ -598,7 +598,7 @@ const OWNER_ONLY_WEB_TOOL_NAMES: &[&str] = &[
 /// then by `about_you`'s (599), less what the start read saved (7).
 /// Tools only the card calls do not count: the model is not shown them.
 #[cfg(test)]
-const DESCRIPTION_BUDGET_CHARS: usize = 26604;
+const DESCRIPTION_BUDGET_CHARS: usize = 26672;
 const QUERY_ONLY_REFUSAL_MESSAGE: &str =
     "This tool is not available in the query-only profile. Allowed tools: brief, recall, get_page_sources, read_space_rules.";
 const WEB_WRITE_REFUSAL_MESSAGE: &str =
@@ -989,7 +989,7 @@ pub struct CaptureParams {
     #[serde(default)]
     pub said: Option<Vec<SaidLineParam>>,
     #[schemars(
-        description = "true when the user did not ask you to save this: a decision they clearly settled in this chat. Needs memory_type \"decision\" and their own line in `said`."
+        description = "true when the user did not ask you to save this: a decision they clearly settled in this chat. Needs memory_type \"decision\"."
     )]
     #[serde(default)]
     pub unasked: Option<bool>,
@@ -2457,7 +2457,7 @@ pub struct DeleteFolderParams {
     #[schemars(description = "The folder's current path, as list_folders shows it.")]
     pub path: String,
     #[schemars(
-        description = "Leave out on the first call. True only after the person agreed that the folder's pages move to Archived pages."
+        description = "Leave out on the first call: Wenlan asks the person where it can. Else true only after they agreed that the folder's pages move to Archived pages."
     )]
     #[serde(default)]
     pub archive_pages: bool,
@@ -3566,6 +3566,14 @@ fn held_changes(resp: &wenlan_types::responses::PageWriteResponse) -> (usize, us
     (resp.sentence_proposals.len(), dropped)
 }
 
+/// The page is no longer as the question named it, seen before or during the
+/// archive.
+fn page_changed_meanwhile(error: &WenlanError) -> bool {
+    matches!(error, WenlanError::Api { status, reason, .. }
+        if *status == 409
+            || reason.as_deref().is_some_and(|reason| reason.starts_with("page_changed")))
+}
+
 /// `delete_page` refused because the page holds the person's work, or the
 /// removal is the person's alone: a plain sentence, no code, and the one
 /// place the person can do it (the page's "Archive page" menu item).
@@ -3592,6 +3600,36 @@ fn page_removal_refused_result(error: &WenlanError) -> Option<CallToolResult> {
         _ => return None,
     };
     Some(CallToolResult::error(vec![ContentBlock::text(text)]))
+}
+
+/// How many pages are in a folder the daemon kept only because of them. A yes
+/// covers the person's own as well.
+fn pages_in_the_way(refused: &CallToolResult) -> Option<usize> {
+    let text = &refused.content.first()?.as_text()?.text;
+    let count = match text.split_once("” holds pages (") {
+        Some((_, count)) => count,
+        None => {
+            let (_, own) = text.split_once("” holds pages with the person's own writing")?;
+            own.split_once(" of ")?.1
+        }
+    };
+    count.split_once(')')?.0.parse().ok()
+}
+
+/// The box could not show the question whole, or got no answer: a deletion
+/// never goes on without the person's yes (UX-CHAT-35).
+fn not_asked_to_delete(what: &str) -> CallToolResult {
+    let (menu, command) = match what {
+        "folder" => ("the folder's menu", "wenlan pages delete-folder"),
+        _ => (
+            "the page's \u{22EF} menu (Archive page)",
+            "wenlan pages delete",
+        ),
+    };
+    CallToolResult::error(vec![ContentBlock::text(format!(
+        "Wenlan could not ask the person here, so nothing was deleted. They can delete the {what} \
+         in Wenlan from {menu}, or by running `{command}` in their own terminal."
+    ))])
 }
 
 /// The one next step for a refusal the daemon explained with a code, or with
@@ -4664,6 +4702,10 @@ impl WenlanMcpServer {
     ) -> Result<CallToolResult, McpError> {
         // Some AI tools fill in every field: a blank id counts as left out.
         params.supersedes = params.supersedes.filter(|id| !id.trim().is_empty());
+        if self.tool_profile == ToolProfile::WebWrite {
+            // Not offered there; an app that remembers the old tool still sends it.
+            params.said = None;
+        }
         // Tool was renamed `remember -> capture` in v0.4. The HTTP request
         // body shape (StoreMemoryRequest) is unchanged; only the MCP-facing
         // tool name shifted.
@@ -7532,6 +7574,17 @@ impl WenlanMcpServer {
     }
 
     pub async fn delete_page_impl(&self, page_id: &str) -> Result<CallToolResult, McpError> {
+        self.delete_page_asking(page_id, None).await
+    }
+
+    /// Archive the page, after a yes in the question box of `peer` when there
+    /// is one (UX-CHAT-35). Without a box, one only the person may archive is
+    /// refused by the daemon.
+    async fn delete_page_asking(
+        &self,
+        page_id: &str,
+        peer: Option<&Peer<RoleServer>>,
+    ) -> Result<CallToolResult, McpError> {
         if self.remote_write_blocked() {
             return Ok(CallToolResult::error(vec![ContentBlock::text(
                 "Delete operations are not available over remote connections. \
@@ -7562,15 +7615,24 @@ impl WenlanMcpServer {
         // the query the card's Undo uses.
         let path = format!("/api/pages/{}", url_encode_simple(page_id));
         let client = self.session_client(None).await;
-        let resp: PageRemovalResponse = match client.delete(&path).await {
-            Ok(resp) => resp,
-            Err(error) => {
-                let Some(refused) = page_removal_refused_result(&error) else {
-                    return Ok(tool_error(error, "delete_page"));
-                };
-                crate::updated::note_change(crate::updated::CardNote::NotArchived);
-                return Ok(refused);
-            }
+        let asked = match peer {
+            Some(peer) => self.ask_to_archive(peer, page_id).await,
+            None => None,
+        };
+        let said_yes = asked.is_some();
+        let resp: PageRemovalResponse = match asked {
+            Some(Ok(resp)) => resp,
+            Some(Err(told)) => return Ok(told),
+            None => match client.delete(&path).await {
+                Ok(resp) => resp,
+                Err(error) => {
+                    let Some(refused) = page_removal_refused_result(&error) else {
+                        return Ok(tool_error(error, "delete_page"));
+                    };
+                    crate::updated::note_change(crate::updated::CardNote::NotArchived);
+                    return Ok(refused);
+                }
+            },
         };
         let mut text = match (resp.status, resp.restorable) {
             (PageRemovalStatus::Archived, true) => format!(
@@ -7595,7 +7657,115 @@ impl WenlanMcpServer {
                 text.push_str(&format!("\n{line}"));
             }
         }
+        if said_yes {
+            text = format!("{} {text}", rule_answer_tool::SAID_YES);
+        }
         Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
+    }
+
+    /// Ask the person to archive the page, whoever wrote it, and archive it on
+    /// their yes. `None` when there is no box here, or no such active page;
+    /// `Err` is what to tell the AI tool when nothing was archived.
+    async fn ask_to_archive(
+        &self,
+        peer: &Peer<RoleServer>,
+        page_id: &str,
+    ) -> Option<Result<PageRemovalResponse, CallToolResult>> {
+        if !self.host_prompt_reaches_the_person(peer) {
+            return None;
+        }
+        let client = self.session_client(None).await;
+        let path = format!("/api/pages/{}", url_encode_simple(page_id));
+        let read = client.get::<wenlan_types::responses::PageReadResponse>(&path);
+        let page = match read.await {
+            Ok(read) => read.page.page,
+            Err(error) => return Some(Err(tool_error(error, "delete_page"))),
+        };
+        if page.status != "active" {
+            return None;
+        }
+        // From a tool held to one Space the daemon takes no yes for the
+        // person's own page: it refuses, so there is nothing to ask.
+        let whole_library = self.can_ask_about_memories(peer);
+        if !whole_library
+            && (page.user_edited || page.review_required || page.creation_kind == "authored")
+        {
+            return None;
+        }
+        // Two Spaces can hold a page of this name.
+        let space = page
+            .space
+            .as_deref()
+            .filter(|space| !space.is_empty() && *space != wenlan_types::memory::UNFILED_SPACE_ID);
+        if page.title.trim().is_empty()
+            || ai_memory_tool::cannot_be_quoted(&page.title)
+            || space.is_some_and(ai_memory_tool::cannot_be_quoted)
+        {
+            return Some(Err(not_asked_to_delete("page")));
+        }
+        let form = self.box_form(peer);
+        let asks = format!(
+            "Delete the page “{}”{}?",
+            page.title,
+            space.map_or(String::new(), |space| format!(" in “{space}”")),
+        );
+        let Some(question) = form.lay_out(
+            &[
+                &asks,
+                "It goes to Archived pages. You can restore it there.",
+                "It may hold your own writing. People you share it with lose it too.",
+            ],
+            "deletes it",
+        ) else {
+            return Some(Err(not_asked_to_delete("page")));
+        };
+        let Some(answer) = form.ask(peer, question).await else {
+            return Some(Err(not_asked_to_delete("page")));
+        };
+        if answer != crate::plan_answer::HostAnswer::Accept {
+            crate::updated::note_change(crate::updated::CardNote::SaidNo);
+            let left = "The person did not say yes, so the page stays. Nothing was changed.";
+            return Some(Err(CallToolResult::success(vec![ContentBlock::text(left)])));
+        }
+        let changed = || {
+            CallToolResult::error(vec![ContentBlock::text(
+                "The page changed while the person was asked. Nothing was archived; ask again.",
+            )])
+        };
+        if !whole_library {
+            let now = client.get::<wenlan_types::responses::PageReadResponse>(&path);
+            match now.await {
+                Ok(now) if now.page.page.version == page.version => {}
+                Ok(_) => return Some(Err(changed())),
+                Err(error) => return Some(Err(tool_error(error, "delete_page"))),
+            }
+            return Some(client.delete(&path).await.map_err(|error| {
+                if page_removal_refused_result(&error).is_none() {
+                    return tool_error(error, "delete_page");
+                }
+                crate::updated::note_change(crate::updated::CardNote::NotArchived);
+                CallToolResult::error(vec![ContentBlock::text(
+                    "The person said yes, but the page holds their own work, and this connection \
+                     is held to one Space, so Wenlan can't take the yes from it. They can delete \
+                     the page in Wenlan from its \u{22EF} menu (Archive page), or by running \
+                     `wenlan pages delete` in their own terminal. Nothing was changed.",
+                )])
+            }));
+        }
+        let yes = wenlan_types::requests::ArchivePageYes {
+            source: wenlan_types::personal_rules::AiToolAnswerSource::HostPrompt,
+            shown_title: page.title,
+            shown_space: page.space,
+            shown_version: page.version,
+        };
+        let (name, value) = crate::plan_answer::AI_TOOL_MARKER;
+        let archived = client
+            .post_with_header(&format!("{path}/archive"), &yes, name, value)
+            .await;
+        Some(archived.map_err(|error| match error {
+            error if page_changed_meanwhile(&error) => changed(),
+            error => tool_error(error, "delete_page"),
+        }))
     }
 
     fn page_sources_path(&self, page_id: &str) -> String {
@@ -8195,9 +8365,74 @@ impl WenlanMcpServer {
         Ok(CallToolResult::structured(value))
     }
 
+    /// Delete the folder; that its pages are archived is asked in the box of
+    /// `peer`, when there is one, once the daemon would do it.
+    async fn delete_folder_asking(
+        &self,
+        peer: &Peer<RoleServer>,
+        mut params: DeleteFolderParams,
+    ) -> Result<CallToolResult, McpError> {
+        if !self.can_ask_about_memories(peer) {
+            return self.delete_folder_impl(params).await;
+        }
+        // Without leave to archive, the daemon deletes only an empty folder,
+        // and says how many pages stop it.
+        let without = DeleteFolderParams {
+            path: params.path.clone(),
+            archive_pages: false,
+        };
+        let first = self.delete_folder_impl(without).await?;
+        let Some(pages) = pages_in_the_way(&first) else {
+            return Ok(first);
+        };
+        let path = params.path.trim_matches('/');
+        let form = self.box_form(peer);
+        let asks = format!("Delete the folder “{path}”?");
+        let what = match pages {
+            1 => "The 1 page in it goes to Archived pages. You can restore it.".to_string(),
+            n => format!("The {n} pages in it go to Archived pages. You can restore them."),
+        };
+        let theirs = "Some may hold your own writing. People you share them with lose them.";
+        let question = (!ai_memory_tool::cannot_be_quoted(path))
+            .then(|| form.lay_out(&[&asks, &what, theirs], "deletes it"))
+            .flatten();
+        let answer = match question {
+            Some(question) => form.ask(peer, question).await,
+            None => None,
+        };
+        match answer {
+            Some(crate::plan_answer::HostAnswer::Accept) => {}
+            Some(_) => {
+                crate::updated::note_change(crate::updated::CardNote::SaidNo);
+                return Ok(CallToolResult::success(vec![ContentBlock::text(
+                    "The person did not say yes, so the folder stays. Nothing was changed.",
+                )]));
+            }
+            None => return Ok(not_asked_to_delete("folder")),
+        }
+        let yes = wenlan_types::requests::DeleteFolderYes {
+            source: wenlan_types::personal_rules::AiToolAnswerSource::HostPrompt,
+            shown_pages: pages,
+        };
+        params.archive_pages = true;
+        let mut deleted = self.delete_folder_with(params, Some(yes)).await?;
+        if deleted.is_error != Some(true) {
+            tell_the_answer(&mut deleted, rule_answer_tool::SAID_YES, false);
+        }
+        Ok(deleted)
+    }
+
     pub async fn delete_folder_impl(
         &self,
         params: DeleteFolderParams,
+    ) -> Result<CallToolResult, McpError> {
+        self.delete_folder_with(params, None).await
+    }
+
+    async fn delete_folder_with(
+        &self,
+        params: DeleteFolderParams,
+        yes: Option<wenlan_types::requests::DeleteFolderYes>,
     ) -> Result<CallToolResult, McpError> {
         if self.transport == TransportMode::Http {
             return Ok(CallToolResult::error(vec![ContentBlock::text(
@@ -8207,12 +8442,19 @@ impl WenlanMcpServer {
         let request = wenlan_types::requests::DeleteKnowledgeFolderRequest {
             path: params.path,
             archive_pages: params.archive_pages,
+            yes,
         };
-        let mut response: wenlan_types::responses::DeleteKnowledgeFolderResponse = match self
-            .client
-            .post("/api/knowledge/folders/delete", &request)
-            .await
-        {
+        let (name, value) = crate::plan_answer::AI_TOOL_MARKER;
+        let path = "/api/knowledge/folders/delete";
+        let sent = match &request.yes {
+            Some(_) => {
+                self.client
+                    .post_with_header(path, &request, name, value)
+                    .await
+            }
+            None => self.client.post(path, &request).await,
+        };
+        let mut response: wenlan_types::responses::DeleteKnowledgeFolderResponse = match sent {
             Ok(response) => response,
             // The daemon's sentence already says why and what to do instead.
             Err(WenlanError::Api {
@@ -9870,7 +10112,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Remove a page by id only when the user explicitly asks. It is archived with its history, so the user can restore it; a page the user wrote, edited or review-locked is refused. To refresh an existing page while preserving its page_id and version history, use write_page.",
+        description = "Remove a page by id only when the user explicitly asks. It is archived with its history, so the user can restore it; Wenlan asks them first where it can. To refresh an existing page while preserving its page_id and version history, use write_page.",
         annotations(
             title = "Delete page",
             read_only_hint = false,
@@ -9886,7 +10128,8 @@ impl WenlanMcpServer {
     ) -> Result<CallToolResult, McpError> {
         let id = params.page_id;
         let before = self.page_for_card(&id, None).await;
-        let (result, note) = crate::updated::with_card_note(self.delete_page_impl(&id)).await;
+        let (result, note) =
+            crate::updated::with_card_note(self.delete_page_asking(&id, Some(&peer))).await;
         let mut result = result?;
         self.show_page_call(&peer, &mut result, &id, "archived", before, note)
             .await?;
@@ -10403,7 +10646,7 @@ impl WenlanMcpServer {
     }
 
     #[tool(
-        description = "Delete a page folder, only when the person asks. One with pages is refused with their number: ask, then pass archive_pages. Local stdio only.",
+        description = "Delete a page folder, only when the person asks. Wenlan asks them about its pages where it can; else it says their number: ask, then pass archive_pages. Local stdio only.",
         annotations(
             title = "Delete folder",
             read_only_hint = false,
@@ -10418,7 +10661,8 @@ impl WenlanMcpServer {
         Parameters(params): Parameters<DeleteFolderParams>,
     ) -> Result<CallToolResult, McpError> {
         let name = folder_name(&params.path).to_owned();
-        let (result, note) = crate::updated::with_card_note(self.delete_folder_impl(params)).await;
+        let (result, note) =
+            crate::updated::with_card_note(self.delete_folder_asking(&peer, params)).await;
         let mut result = result?;
         self.show_folder(&peer, &mut result, &name, "removed", None, note)?;
         Ok(result)
@@ -10610,7 +10854,7 @@ impl WenlanMcpServer {
         self.read_research_dispute_impl(params).await
     }
     #[tool(
-        description = "The person's \"About you\" page: facts on who they are, given to all their AI tools at chat start. No arguments: read it. When they say something lasting about themself that would help in almost any chat (what they do, where they live, languages, what they are good at or new to, a plan on now), add it without asking, then say the reply's `told` in one line. A fact that makes a line out of date `replaces` it. If two lines disagree, ask. Only their own words, never a guess or joke. How you should work is a rule, not this. Leave out health, money, family and one project's details, unless they ask.",
+        description = "The person's \"About you\" page: facts on who they are, given to all their AI tools at chat start. No arguments: read it. When they say something lasting about themself that would help in almost any chat (what they do, where they live, languages, what they are good at or new to, a plan on now), add it without asking, then say the reply's `told` in one line. A fact that makes a line out of date `replaces` it. If two lines disagree, ask. Only what they said, never a guess or joke. How you should work is a rule, not this. Leave out health, money, family and one project's details, unless they ask.",
         annotations(
             title = "About you",
             read_only_hint = false,
@@ -11102,6 +11346,35 @@ fn strip_space_from_tool_schema(mut tool: Tool) -> Tool {
     tool
 }
 
+/// The person's exact words are asked for only by the AI tools on their own
+/// computer. An app on the web never sends them (UX-CLOUD-8): Claude's
+/// directory refuses a tool that asks for them, and the chat stays there.
+fn without_exact_words(tool: &mut Tool) {
+    let field = match tool.name.as_ref() {
+        "capture" | "about_you" => "said",
+        "write_page" => "person_asked",
+        _ => return,
+    };
+    let mut schema = (*tool.input_schema).clone();
+    let drop_from = |object: &mut serde_json::Map<String, serde_json::Value>| {
+        if let Some(properties) = object.get_mut("properties").and_then(|v| v.as_object_mut()) {
+            properties.remove(field);
+        }
+        if let Some(required) = object.get_mut("required").and_then(|v| v.as_array_mut()) {
+            required.retain(|name| name.as_str() != Some(field));
+        }
+    };
+    drop_from(&mut schema);
+    if let Some(defs) = schema.get_mut("$defs").and_then(|v| v.as_object_mut()) {
+        defs.remove("SaidLineParam");
+        defs.remove("SaidSpeakerParam");
+        defs.values_mut()
+            .filter_map(|def| def.as_object_mut())
+            .for_each(drop_from);
+    }
+    tool.input_schema = std::sync::Arc::new(schema);
+}
+
 /// What the person answered in the question box. Claude Code and Codex hand the
 /// model only the structured part, so it is said there too, in place of "this
 /// waits for the person".
@@ -11388,6 +11661,9 @@ impl WenlanMcpServer {
             }
         }
         tools.extend(show_changes);
+        if self.tool_profile == ToolProfile::WebWrite {
+            tools.iter_mut().for_each(without_exact_words);
+        }
         tools
     }
 
@@ -11520,7 +11796,7 @@ const OWNER_SAVES_SETTLED: [(&str, &str); 2] = [
     ("Save, write, change", "Otherwise save, write, change"),
 ];
 /// The owner's `capture`, in place of the start of the general description.
-const OWNER_WEB_CAPTURE: &str = "Save one thing Wenlan should keep for the user: what they ask you to keep, and, without being asked, a decision they settle in this chat.\n\nSETTLED DECISIONS: when the user clearly settles something that will still matter in a later chat (\"let's go with B\", \"yes, do that\"), save it once with unasked=true, memory_type=\"decision\" and, in `said`, the line where they settled it. Recall first: if it replaces an earlier decision, pass that one's id in `supersedes`; if it is already saved, do nothing. Never save an option still being weighed, a suggestion of yours they did not accept, or something private, sensitive or about another person. After saving, tell the user in one line what you saved and that they can take it back. If they ask you to stop, stop.";
+const OWNER_WEB_CAPTURE: &str = "Save one thing Wenlan should keep for the user: what they ask you to keep, and, without being asked, a decision they settle in this chat.\n\nSETTLED DECISIONS: when the user clearly settles something that will still matter in a later chat (\"let's go with B\", \"yes, do that\"), save it once with unasked=true and memory_type=\"decision\", in your own words and not theirs. Recall first: if it replaces an earlier decision, pass that one's id in `supersedes`; if it is already saved, do nothing. Never save an option still being weighed, a suggestion of yours they did not accept, or something private, sensitive or about another person. After saving, tell the user in one line what you saved and that they can take it back. If they ask you to stop, stop.";
 /// The owner's pointer to the rules tool, used when there is nothing to
 /// follow yet (the person has no shared rules), and the tool guidance.
 const OWNER_RULES_POINTER: &str =
@@ -14299,6 +14575,7 @@ mod tests {
         let params = serde_json::from_value(serde_json::json!({
             "content": "The banner says One brain for you and your team",
             "memory_type": "decision",
+            // An app that remembers the tool as it was: not passed on.
             "said": [{"speaker": "you", "text": "yes, with the team in it"}],
             "unasked": true,
         }))
@@ -14306,6 +14583,8 @@ mod tests {
         let reply = text_of(&owner.capture_impl(params).await.unwrap());
         assert!(reply.contains("tell_user: in one line"), "{reply}");
         assert!(reply.contains("takes it back"), "{reply}");
+        let sent = &mock.received_requests().await.unwrap()[0].body;
+        assert!(!String::from_utf8_lossy(sent).contains("with the team in it"));
 
         let capture = |server: &WenlanMcpServer| {
             let tool = server
@@ -14329,6 +14608,36 @@ mod tests {
         let instructions = pinned.get_info().instructions.unwrap();
         assert!(instructions.contains("capture (only what the user asked to keep)"));
         assert!(!capture(&pinned).1.contains("unasked"));
+    }
+
+    #[test]
+    fn ux_cloud_8_no_web_tool_asks_for_the_persons_exact_words() {
+        let _env = crate::lock_state::ENV_LOCK.blocking_lock();
+        let local =
+            make_server_with_profile(TransportMode::Stdio, "x", None, ToolProfile::Standard);
+        let of = |tools: &[Tool], name: &str| {
+            let tool = tools.iter().find(|tool| tool.name == name).unwrap();
+            serde_json::to_string(tool).unwrap()
+        };
+        let local = local.visible_tools();
+        assert!(of(&local, "capture").contains("\"said\""));
+        assert!(of(&local, "about_you").contains(r#""required":["fact","said"]"#));
+        for transport in [TransportMode::Stdio, TransportMode::Http] {
+            for tool in visible_web_write_tools(transport) {
+                let text = serde_json::to_string(&tool).unwrap();
+                for asked in [
+                    "\"said\"",
+                    "`said`",
+                    "person_asked",
+                    "word for word",
+                    "words exactly",
+                    "quoted exactly",
+                    "SaidLine",
+                ] {
+                    assert!(!text.contains(asked), "{}: {asked}", tool.name);
+                }
+            }
+        }
     }
 
     #[tokio::test]
