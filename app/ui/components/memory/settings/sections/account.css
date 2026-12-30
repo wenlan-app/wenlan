@@ -10,7 +10,7 @@
 .account-row > svg { flex:none; }
 .account-row-copy { flex:1;min-width:0;font-family:var(--mem-font-body); }
 .account-row-copy span { display:block;overflow:hidden;color:var(--mem-text);font-size:var(--mem-text-md);font-weight:500;text-overflow:ellipsis;white-space:nowrap; }
-.account-row-copy p { display:flex;gap:10px;margin:2px 0 0;font-size:var(--mem-text-sm); }
+.account-row-copy p { display:flex;flex-wrap:wrap;gap:0 10px;margin:2px 0 0;font-size:var(--mem-text-sm); }
 .account-row-note { flex:none;font-size:var(--mem-text-sm);white-space:nowrap; }
 .account-head[hidden] { display:none; }
 .account-failed { margin:0;padding-inline:4px;color:var(--mem-status-danger-text);font-size:var(--mem-text-sm);overflow-wrap:anywhere; }
