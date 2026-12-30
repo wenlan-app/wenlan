@@ -218,7 +218,8 @@ fn ux_chat_29_the_card_undoes_the_skill_save_it_shows() {
     let untold = |shown: &[&String]| {
         let mut told = wenlan_types::untold::Told::default();
         let codes = shown.iter().map(|code| code.to_string()).collect();
-        told.tell(wenlan_types::untold::ToldRequest { until: None, codes }, 1);
+        let shown = wenlan_types::untold::ToldRequest { until: None, codes };
+        told.tell(shown, i64::MAX);
         crate::rulesync_registry::untold_skills(&fixture.setup.data, &told).unwrap()
     };
     let found = untold(&[&second.code]);
