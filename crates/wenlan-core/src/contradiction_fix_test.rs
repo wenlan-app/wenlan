@@ -2913,6 +2913,19 @@ async fn ux_hand_17_what_the_first_answer_found_is_not_lost_when_asked_again() {
         // A line its source took back keeps the mark, right or not (UX-ASK-8).
         assert_eq!(after.stale_reason.is_some(), now.contains("Redis"));
     }
+
+    // Named again with one of its two changes: the other still counts.
+    let (db, _dir) = test_db().await;
+    let body = "Redis runs on port 6379.\n\nThe cache is on Redis too.\n";
+    store_page(&db, body).await;
+    let mut both = wrong(0, "Redis", Some("Postgres"));
+    let port = wrong(0, "6379", Some("5432"))["changes"][0].clone();
+    both["changes"].as_array_mut().unwrap().push(port);
+    let again = [first, wrong(1, "Redis", Some("Postgres"))];
+    let answers = [answer(&[both]), answer(&again)];
+    let (_, after) = settle_store(&db, &in_turn(&answers)).await;
+    let now = body.replace("Redis", "Postgres").replace("6379", "5432");
+    assert_eq!(after.content, now);
 }
 
 /// Numbers in brackets are part of the code, not citations.
@@ -2939,6 +2952,30 @@ async fn ux_hand_17_a_correction_in_code_leaves_every_other_character() {
     assert_eq!(report.changed, 0);
     assert_eq!(after.content, body);
     assert!(after.stale_reason.is_some());
+
+    // Numbers only: no page is called right with the old ones on it. And a
+    // sentence that ends inside a stretch of code is left as it is.
+    for (body, idx, was, becomes) in [
+        (
+            "Notes.\n\n```js\nports = [80] // Redis\n```\n",
+            2,
+            "80",
+            "443",
+        ),
+        (
+            "Use `log(\"Cache. Redis\", [80, 443])`.\n",
+            1,
+            "Redis",
+            "Postgres",
+        ),
+    ] {
+        let (db, _dir) = test_db().await;
+        store_page(&db, body).await;
+        let one = answer(&[wrong(idx, was, Some(becomes))]);
+        let (report, after) = settle_store(&db, &in_turn(&[one])).await;
+        assert_eq!((report.changed, after.content.as_str()), (0, body));
+        assert!(after.stale_reason.is_some(), "{body}");
+    }
 }
 
 #[test]

@@ -2637,7 +2637,8 @@ impl<'a> Answer<'a> {
 
     /// The answer to what `first` left to ask. What it raises for the first
     /// time holds its point: nobody is asked a third time. What `first` found
-    /// and this one says nothing about still counts.
+    /// and this one says nothing about still counts, and so does each change of
+    /// a sentence it was not asked about and calls wrong again.
     fn after(mut self, first: Answer<'a>) -> Self {
         let asked = &first.again;
         let known = |now: &Again| {
@@ -2661,12 +2662,26 @@ impl<'a> Answer<'a> {
                 self.silent.insert(then.point.clone());
             }
         }
-        for item in first.found {
-            if !self
-                .named
-                .contains(&(item.sentence.idx, point_key(item.point)))
-            {
+        for mut item in first.found {
+            let point = point_key(item.point);
+            let idx = item.sentence.idx;
+            if !self.named.contains(&(idx, point.clone())) {
                 self.found.push(item);
+            } else if !asked
+                .iter()
+                .any(|then| then.point == point && then.sentences.contains(&idx))
+            {
+                if let Some(known) = self.found.iter_mut().find(|known| known.same_as(&item)) {
+                    // The same place in other words: the second answer has it.
+                    item.changes.retain(|then| {
+                        let near = |now: &Change| {
+                            now.was != then.was
+                                && (now.was.contains(&then.was) || then.was.contains(&now.was))
+                        };
+                        !known.changes.iter().any(near)
+                    });
+                    known.join(item);
+                }
             }
         }
         self
@@ -3133,7 +3148,12 @@ fn with_changes(sentence: &str, changes: &[Change], code: bool) -> Option<String
         regex::Regex::new(r"\]\([^)]*\)|\[\[[^\]]*\]\]|https?://\S+").unwrap()
     });
     let joins = |c: char| c.is_alphanumeric() && u32::from(c) < 0x2E80;
-    let sentence = without_marks(sentence, code);
+    let whole = without_marks(sentence, code);
+    // Cut inside a stretch of code: no telling a citation from its numbers.
+    if whole != sentence && sentence.matches('`').count() % 2 == 1 {
+        return None;
+    }
+    let sentence = whole;
     // An address in code is code, and its version changes like any.
     let links = LINK.find_iter(&sentence);
     let links = links.filter(|link| !code || !link.as_str().starts_with("http"));
@@ -3272,8 +3292,10 @@ fn parse<'a>(
         }
         let after = with_changes(&sentence.text, &changes, code);
         if after.as_deref().is_some_and(|after| {
-            crate::authorship::normalize_sentence(after)
-                == crate::authorship::normalize_sentence(&without_marks(&sentence.text, code))
+            let before = without_marks(&sentence.text, code);
+            let same = |text| crate::authorship::normalize_sentence(text);
+            // That leaves numbers in brackets out, and in code they count.
+            after == before || (!code && same(after) == same(&before))
         }) {
             continue;
         }

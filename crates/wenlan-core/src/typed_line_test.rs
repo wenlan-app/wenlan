@@ -170,6 +170,34 @@ fn ux_ask_7_everything_new_in_a_change_is_what_they_typed() {
             "四月在柏林發布。",
             false,
         ),
+        (
+            "四月去上海和南京。",
+            "四月",
+            "三月去東京。",
+            "四月去海南。",
+            false,
+        ),
+        (
+            "四月去上海和南京。",
+            "四月",
+            "三月去東京。",
+            "四月去東京。",
+            true,
+        ),
+        (
+            "Move the fee to April",
+            "April",
+            "The March fee is $10.",
+            "The April fee is $10.10.",
+            false,
+        ),
+        (
+            "Move the fee to April",
+            "April",
+            "The March fee is $10.",
+            "The April fee is €10.",
+            false,
+        ),
     ] {
         assert_eq!(decides(line, words, before, after), theirs, "{after}");
     }
