@@ -1,4 +1,4 @@
-<!-- README_SYNC: source=README.md sha256=40252ee44a31575a632229ad4eaf0a708a8a316648d099b1fa8f78d57e9f7486 -->
+<!-- README_SYNC: source=README.md sha256=cb2e36a1c940ff50762674e338f3e95b01c020c92ae6763e1b022c45683fcd52 -->
 
 <p align="center">
   <picture>
@@ -226,7 +226,7 @@ Tu herramienta de IA escribe un resumen general y una página por cada parte, y 
 - **Las notas propias de tus herramientas de IA.** Wenlan lee las notas que Claude Code y Codex guardan en este ordenador, nunca las cambia, y guarda lo que vale la pena como memorias privadas. Con Steep automático activado y una de esas opciones configurada, su proveedor las recibe como se explica arriba. Si no, las lee tu próxima conversación con Claude Code o Codex, así que las recibe el proveedor de esa herramienta, incluidas las notas que escribió la otra. `wenlan sources ai-memory stop` lo desactiva.
 - Cuando traspasas un trabajo, Wenlan puede añadirle mensajes posteriores de esa conversación, incluso con Steep automático desactivado.
 - Las estadísticas de uso están desactivadas por defecto.
-- **Web access (experimental)** permite que apps web de IA como Claude o ChatGPT usen tu biblioteca a través de un servicio de retransmisión. Está desactivado hasta que lo actives. Una app a la que permites escribir también guarda una decisión que tomas en su chat, con tus palabras, te lo dice en una línea y la retira si se lo pides.
+- **Web access (experimental)** permite que apps web de IA como Claude o ChatGPT usen tu biblioteca a través de un servicio de retransmisión. Está desactivado hasta que lo actives. Una app a la que permites escribir también guarda una decisión que tomas en su chat, te lo dice en una línea y la retira si se lo pides.
 
 [Detalles de privacidad](../PRIVACY.md) · [Copias de seguridad y desinstalación](../setup-and-data.es-ES.md#backup-and-removal)
 

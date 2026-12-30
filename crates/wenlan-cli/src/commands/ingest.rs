@@ -485,23 +485,34 @@ fn chats_line(result: &wenlan_types::import::ImportChatExportResponse) -> String
 /// Best effort: a failed count prints no hint, never an error.
 async fn print_next_step(client: &WenlanClient) {
     let waiting = client.new_material_total().await.ok();
-    let background = wenlan_core::config::load_config().background_ai_enabled();
+    // Allowed is not enough: with no model chosen nothing runs in the background.
+    let background = super::setup::steep_is_set_up(&wenlan_core::config::load_config());
     if let Some(line) = next_step_line(background, waiting) {
         println!("{line}");
     }
 }
 
-pub async fn run(
-    client: &WenlanClient,
-    format: ResolvedFormat,
-    quiet: bool,
-    path: PathBuf,
-    source_type: SourceKind,
-) -> Result<()> {
-    run_in_space(client, client, format, quiet, path, source_type, None).await
+/// The folder named during `wenlan setup`: one line when all of it was read,
+/// the full counts otherwise.
+pub(super) async fn bring_in_during_setup(client: &WenlanClient, folder: PathBuf) -> Result<()> {
+    let name = folder.file_name().unwrap_or(folder.as_os_str());
+    let name = name.to_string_lossy().into_owned();
+    let source_type = SourceKind::Directory;
+    let (id, stats) = register_and_sync(client, client, folder, source_type, None).await?;
+    if stats.ingested > 0 && stats.ingested == stats.files_found && stats.left_out.unwrap_or(0) == 0
+    {
+        let s = if stats.ingested == 1 { "" } else { "s" };
+        println!("Brought in {} file{s} from {name}.", stats.ingested);
+    } else {
+        print!("{}", format_stats(&id, &stats));
+    }
+    if stats.ingested > 0 || stats.queued_files.is_some_and(|queued| queued > 0) {
+        print_next_step(client).await;
+    }
+    Ok(())
 }
 
-/// [`run`] for a client that sends `space` as its Space header, so a
+/// For a client that sends `space` as its Space header, so a
 /// source added before under another Space gets one line saying where its
 /// pages stay.
 async fn run_in_space(
@@ -513,18 +524,7 @@ async fn run_in_space(
     source_type: SourceKind,
     space: Option<&str>,
 ) -> Result<()> {
-    // Resolve to an absolute, canonical path so the daemon stores a stable key
-    // and an idempotent re-run matches the existing registration.
-    let abs = full_path(&path)?;
-    let abs_str = plain_path(abs.to_string_lossy().into_owned());
-
-    let source = register_source(client, registered, source_type, &abs_str).await?;
-    if let Some(line) = earlier_space_line(space, source.space.as_deref()) {
-        eprintln!("wenlan: {line}");
-    }
-    let id = source.id;
-    let stats = registered.sync_source(&id).await?;
-
+    let (id, stats) = register_and_sync(client, registered, path, source_type, space).await?;
     if quiet {
         return Ok(());
     }
@@ -538,6 +538,27 @@ async fn run_in_space(
         }
     }
     Ok(())
+}
+
+async fn register_and_sync(
+    client: &WenlanClient,
+    registered: &WenlanClient,
+    path: PathBuf,
+    source_type: SourceKind,
+    space: Option<&str>,
+) -> Result<(String, SyncStats)> {
+    // Resolve to an absolute, canonical path so the daemon stores a stable key
+    // and an idempotent re-run matches the existing registration.
+    let abs = full_path(&path)?;
+    let abs_str = plain_path(abs.to_string_lossy().into_owned());
+
+    let source = register_source(client, registered, source_type, &abs_str).await?;
+    if let Some(line) = earlier_space_line(space, source.space.as_deref()) {
+        eprintln!("wenlan: {line}");
+    }
+    let id = source.id;
+    let stats = registered.sync_source(&id).await?;
+    Ok((id, stats))
 }
 
 /// The step after an import that left material no page uses yet, for the

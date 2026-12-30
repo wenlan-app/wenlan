@@ -76,6 +76,7 @@ pub async fn run(
                     until,
                 }],
                 remove: Vec::new(),
+                without_words: false,
             };
             client.change_about_you(&request).await?
         }
@@ -83,6 +84,7 @@ pub async fn run(
             let request = AboutYouChangeRequest {
                 add: Vec::new(),
                 remove: vec![line],
+                without_words: false,
             };
             client.change_about_you(&request).await?
         }
