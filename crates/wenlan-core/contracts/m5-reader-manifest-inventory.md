@@ -733,7 +733,7 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `GET` | `/api/pages/{id}/files` | main | **yes** | automatic | `none` | `handle_page_files` | PageFile.also_in, PageFile.dropped: titles, card names and one line of other pages, after visible_ids; the page itself is checked visible first |
 | `POST` | `/api/pages/{id}/files` | main | no | not_applicable | `none` | — | receipt only: the card title, path and state of one original file |
 | `POST` | `/api/pages/{id}/files/find` | main | no | not_applicable | `none` | — | file paths only: where a missing original is now |
-| `GET` | `/api/pages/{id}/files/show` | main | no | not_applicable | `none` | — | one picture, video or sound a material card names, no prose; the page is checked visible first |
+| `GET` | `/api/pages/{id}/files/show` | main | no | not_applicable | `none` | — | one picture, video or sound the page names, no prose; the page is checked visible first |
 | `GET` | `/api/steep/worklist` | main | yes | automatic | `none` | `handle_steep_worklist` | SteepWorkItem.title: visible_ids filter on the waiting notes before list and count |
 | `POST` | `/api/steep/claim` | main | yes | automatic | `none` | `handle_steep_claim` | SteepClaimResponse.current_content, SteepSource.text: visible_ids on the one note before the claim reads it |
 | `GET` | `/api/steep/sentences` | main | no | not_applicable | `none` | — | SentenceCheck: a state and two counts only, no memory or page text |
@@ -1839,6 +1839,7 @@ carrying the authority of agreement.
 | `core/eval/shared.rs::enrich_db_for_eval_local` | `pub` | no | no | — | `core/post_ingest.rs::run_post_ingest_enrichment` |
 | `core/eval/shared.rs::enrich_post_ingest_batched` | `pub(crate)` | no | no | — | `core/post_ingest.rs::run_post_ingest_enrichment` |
 | `core/export/knowledge.rs::plan_truth_cutover` | `pub` | no | **yes** | `server/cmd_cutover.rs::run` | `core/db/truth_exposure.rs::page_truth_states` |
+| `core/export/knowledge.rs::write_pages_without_a_file` | `pub` | no | **yes** | `server/main/startup.rs::prepare_startup_state` | `core/db.rs::list_pages` |
 | `core/importer.rs::resolve_entity_bulk` | `pub(crate)` | no | no | — | `core/db.rs::resolve_or_create_entity` |
 | `core/ingest.rs::run_canonical_enrichment` | `pub` | no | no | — | `core/post_ingest.rs::run_post_ingest_enrichment` |
 | `core/kg/reweave.rs::reweave_entity_links` | `pub` | no | no | — | `core/db.rs::search_entities_by_vector` |
@@ -2123,6 +2124,7 @@ carrying the authority of agreement.
 | `core/sources/page_watcher.rs::create_adopted_page` | `pub(crate)` | no | no | — | `core/db.rs::get_page` |
 | `core/sources/page_watcher.rs::finish_pending_adoptions` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/sources/page_watcher.rs::sync_one_file` | `private` | no | no | — | `core/db.rs::get_page` |
+| `core/sources/page_watcher.rs::sync_pass` | `private` | no | no | — | `core/export/knowledge.rs::write_pages_without_a_file` |
 | `core/sources/page_watcher.rs::take_in_older_edit` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/space_folders.rs::arrange` | `pub` | no | no | — | `core/db.rs::get_page` |
 | `core/steep_new.rs::attach_new` | `pub` | no | **yes** | `server/steep_new_routes.rs::handle_steep_new_commit_inner` | `core/steep_new.rs::attach_claimed` |

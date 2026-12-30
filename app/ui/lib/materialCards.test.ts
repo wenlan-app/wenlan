@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from "vitest";
-import { cardSection, cardSectionOf, coverOf, fileNames, headingOf, isFullPath, materialCard, typedPath, withNewPath } from "./materialCards";
+import { cardSection, cardSectionOf, coverOf, fileNames, headingOf, isFullPath, materialCard, namesFiles, typedPath, withNewPath } from "./materialCards";
 
 describe("materialCards", () => {
   it("reads the same full paths the daemon does", () => {
@@ -28,7 +28,21 @@ describe("materialCards", () => {
     expect(withNewPath(text, "/f/a", "a.mp4")).toBeNull();
     expect(withNewPath(text, "/f/none", "/g/a")).toBeNull();
     const around = "See `/f/a`.\r\n\r\n> [!material] A\r\n> `/f/a`\r\n\r\n> [!note] N\r\n> `/f/a`";
-    expect(withNewPath(around, "/f/a", "/g/a")).toBe(around.replace("A\r\n> `/f/a`", "A\r\n> `/g/a`"));
+    expect(withNewPath(around, "/f/a", "/g/a")).toBe(around.split("`/f/a`").join("`/g/a`"));
+    const code = "```\n`/f/a`\n```\n- `/f/a`";
+    expect(withNewPath(code, "/f/a", "/g/a")).toBe("```\n`/f/a`\n```\n- `/g/a`");
+    // Code blocks of any shape stay, and nothing below them is missed.
+    for (const block of ["- ```sh\n  `/f/a`\n  ```", "```x``` and more", "````md\n```js\n`/f/a`\n````", "    `/f/a`"]) {
+      expect(withNewPath(`${block}\n\nSee \`/f/a\`.`, "/f/a", "/g/a")).toBe(`${block}\n\nSee \`/g/a\`.`);
+    }
+    expect(withNewPath("See `/f/a\nb`.", "/f/a b", "/g/a")).toBe("See `/g/a`.");
+    const table = "| A |\n| --- |\n| `/f/a\\|b` |\n\nIn `/f/a|b`.";
+    expect(withNewPath(table, "/f/a|b", "/g/c|d")).toBe("| A |\n| --- |\n| `/g/c\\|d` |\n\nIn `/g/c|d`.");
+  });
+
+  it("asks about a page's files only when it may name one", () => {
+    for (const text of ["> [!material] A", "- Glints `/f/water glints.mp4`", "| Boat | `C:\\f\\boat.MOV` |"]) expect(namesFiles(text)).toBe(true);
+    for (const text of ["Call `/api/pages`", "`a.mp4`", "See /f/a.mp4", "`~/code/main.rs`"]) expect(namesFiles(text)).toBe(false);
   });
 
   it("reads the same dropped lines the daemon does", () => {
