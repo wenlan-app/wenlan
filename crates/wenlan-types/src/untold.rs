@@ -6,8 +6,9 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::personal_rules::PersonalRuleLayer;
 use crate::responses::{PageHistoryItem, PageHistoryKind};
-use crate::rulesync::ToolChangeSentLine;
+use crate::rulesync::{AppliedChangeFrom, ToolChangeSentLine};
 use crate::rulesync_skill::SkillUndo;
 use crate::text_change::{text_changes, TextChanges};
 use crate::undo::undo_code;
@@ -35,6 +36,9 @@ pub struct UntoldChanges {
     /// Skills whose newest text Wenlan gave to the person's tools, newest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skills: Vec<UntoldSkill>,
+    /// Rules Wenlan or an AI tool changed by itself, newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<UntoldRule>,
     /// Unix seconds: a card that shows this list tells everything up to here.
     /// Absent for a chat held to one Space, which tells only what it lists.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -68,6 +72,47 @@ pub struct UntoldSkill {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
     pub line: ToolChangeSentLine,
+}
+
+/// One change to the person's rules that nobody asked them about.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UntoldRule {
+    /// Names it for [`Told::codes`] and for the Undo of a card.
+    pub code: String,
+    pub kind: UntoldRuleKind,
+    #[serde(default, skip_serializing_if = "AppliedChangeFrom::is_pages")]
+    pub from: AppliedChangeFrom,
+    /// The AI tool that made it, when one did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    /// The rules it changed, for [`UntoldRuleKind::Changed`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layers: Vec<PersonalRuleLayer>,
+    /// The other tools that got it, for [`UntoldRuleKind::Shared`], and those
+    /// that wait for the person's review first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting: Vec<String>,
+    pub text: TextChanges,
+    /// The rules read differently since, so Undo would take that back too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub moved_on: bool,
+    /// Unix seconds.
+    pub at: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UntoldRuleKind {
+    /// The person's own words on their pages became rules.
+    Added,
+    /// Wenlan stopped sending lines that were not the person's words.
+    TakenOut,
+    /// An AI tool's plain change.
+    Changed,
+    /// A line added in one tool's own file went to the others.
+    Shared,
 }
 
 /// One page, however often it changed since.

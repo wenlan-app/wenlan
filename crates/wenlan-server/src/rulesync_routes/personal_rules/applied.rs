@@ -1042,7 +1042,7 @@ impl AiPlanOutcome {
     }
 }
 
-fn layer_text(master: &PersonalMaster, layer: &PersonalRuleLayer) -> String {
+pub(super) fn layer_text(master: &PersonalMaster, layer: &PersonalRuleLayer) -> String {
     match layer {
         PersonalRuleLayer::Shared => master.shared.clone(),
         PersonalRuleLayer::Tool { tool } => master.overlays.get(tool).cloned().unwrap_or_default(),
@@ -1654,7 +1654,7 @@ fn kind_of(change: &AutoChange) -> AppliedChangeKind {
     }
 }
 
-fn from_of(change: &AutoChange) -> AppliedChangeFrom {
+pub(super) fn from_of(change: &AutoChange) -> AppliedChangeFrom {
     match (change.caller, &change.target) {
         (AutoCaller::WeeklyRetro, AutoTarget::ReadWhenNeeded { .. }) => {
             AppliedChangeFrom::WeeklyLessons

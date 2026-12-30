@@ -1837,6 +1837,59 @@ fn ux_chat_29_the_card_undoes_a_rule_change_only_while_the_rules_read_as_it_left
     }
 }
 
+/// A rule an AI tool changed is told with its words until a card showed it,
+/// and an older change under a newer one offers no Undo.
+#[test]
+fn ux_ask_5_a_rule_changed_elsewhere_is_told_until_a_card_showed_it() {
+    use super::super::untold::untold_in;
+    use wenlan_types::untold::{Told, ToldRequest, UntoldRuleKind};
+    let f = adopted_fixture();
+    let untold = |told: &Told| untold_in(&f.setup.load().unwrap().unwrap(), told);
+    let mut told = Told::default();
+    assert_eq!(untold(&told), []);
+    let before = shared(&f);
+    for line in ["Say what you changed.", "Name the file."] {
+        ai_apply(&f, &ai_edit(&f, format!("{}{line}\n", shared(&f))));
+    }
+    let found = untold(&told);
+    assert_eq!(found.len(), 2, "{found:?}");
+    let of = |words: &str| {
+        let has = |rule: &&_| {
+            let rule: &wenlan_types::untold::UntoldRule = rule;
+            rule.text.shown[0].new.as_deref() == Some(words)
+        };
+        found.iter().find(has).unwrap()
+    };
+    let (first, second) = (of("Say what you changed."), of("Name the file."));
+    assert_eq!(first.kind, UntoldRuleKind::Changed);
+    assert!(first.moved_on && !second.moved_on, "{found:?}");
+
+    let shown = ToldRequest {
+        until: None,
+        codes: vec![second.code.clone()],
+    };
+    told.tell(shown, second.at);
+    let left = untold(&told);
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].code, first.code);
+
+    // Undone, it is no news, and the one under it can be taken back again.
+    let undo = |code: &str| {
+        f.setup.undo_from_card(
+            &wenlan_types::personal_rules::AiToolUndoRequest::RuleChange { code: code.into() },
+            &crate::skill_grow::tfl(&[]),
+            &fixture_rule_renderer,
+            &|_, _| unreachable!("no skill here"),
+        )
+    };
+    undo(&second.code).unwrap();
+    let left = untold(&Told::default());
+    assert_eq!((left.len(), left[0].moved_on), (1, false));
+    undo(&first.code).unwrap();
+    assert_eq!(shared(&f), before);
+    assert_eq!(untold(&Told::default()), []);
+}
+
 /// UX-CHAT-19: a line with a tab in it, or a very long one, that an AI tool
 /// adds never leaves saved rules Wenlan can't read again.
 #[test]

@@ -1,18 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What another chat, another AI tool or Wenlan itself changed since the
-//! person last saw a card: one line under this chat's own changes (UX-ASK-6).
+//! person last saw a card: one line under this chat's own changes (UX-ASK-6),
+//! and beside it the skills and rules, with their words (UX-ASK-5).
 
+use wenlan_types::personal_rules::{AiToolUndoRequest, PersonalRuleLayer};
 use wenlan_types::receipt::{skill_saved, EarlierChanges, OpenItem, UpdatedItem, UpdatedKind};
-use wenlan_types::rulesync::{LeftOutReason, ToolChangeSentLine};
+use wenlan_types::rulesync::{AppliedChangeFrom, LeftOutReason, ToolChangeSentLine};
 use wenlan_types::undo::{undo_code, UndoStep};
-use wenlan_types::untold::{Told, ToldRequest, UntoldChanges, UntoldPage, UntoldSkill};
+use wenlan_types::untold::{
+    Told, ToldRequest, UntoldChanges, UntoldPage, UntoldRule, UntoldRuleKind, UntoldSkill,
+};
 
 use super::change_card::CARD_READ_DEADLINE;
 use super::WenlanMcpServer;
 use crate::plan_answer::AI_TOOL_MARKER;
 
-/// Skills shown with their words; more of them are counted on the line, where
-/// Show has the words.
+/// Skills and rules shown with their words; more of them are counted on the
+/// line, where Show has the words.
 const APART: usize = 2;
 
 /// `Codex`, `Codex and Cursor`, `Codex, Cursor and Gemini CLI`.
@@ -60,7 +64,43 @@ fn where_now(line: &ToolChangeSentLine) -> String {
     said.trim_start().to_owned()
 }
 
-/// The page versions `item` is the card for, as the daemon names them.
+/// What else there is to say of a rule change: where it came from or went.
+fn rule_note(rule: &UntoldRule) -> Option<String> {
+    let names = |tools: &[String]| joined(&tools.iter().map(String::as_str).collect::<Vec<_>>());
+    match rule.kind {
+        UntoldRuleKind::Added => Some(match rule.from {
+            AppliedChangeFrom::Pages => "From what you wrote on your pages.".into(),
+            from => format!("{}.", from.weekly_line()?),
+        }),
+        UntoldRuleKind::TakenOut => {
+            Some("Not your own words, so Wenlan stopped sending it to your tools.".into())
+        }
+        UntoldRuleKind::Changed => rule.by.as_ref().map(|by| format!("Changed by {by}.")),
+        UntoldRuleKind::Shared => {
+            let mut said = Vec::new();
+            if let Some(tool) = &rule.by {
+                said.push(format!("Added in {tool}."));
+            }
+            if !rule.tools.is_empty() {
+                said.push(format!("Now also in {}.", names(&rule.tools)));
+            }
+            if !rule.waiting.is_empty() {
+                let need = if rule.waiting.len() == 1 {
+                    "needs"
+                } else {
+                    "need"
+                };
+                said.push(format!(
+                    "{} {need} your review first.",
+                    names(&rule.waiting)
+                ));
+            }
+            Some(said.join(" ")).filter(|said| !said.is_empty())
+        }
+    }
+}
+
+/// The changes `item` is the card for, as the daemon names them.
 fn codes(item: &UpdatedItem) -> Vec<String> {
     let taken_back = match &item.undo {
         Some(UndoStep::PageText {
@@ -79,6 +119,10 @@ fn codes(item: &UpdatedItem) -> Vec<String> {
         .chain(item.wrote.iter().map(|(id, version)| (id, *version)))
         .map(|(id, version)| undo_code("page", id, version))
         .chain(item.saved_as.iter().cloned())
+        .chain(match &item.undo {
+            Some(UndoStep::Rules(AiToolUndoRequest::RuleChange { code })) => Some(code.clone()),
+            _ => None,
+        })
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
         .collect()
@@ -103,29 +147,41 @@ impl WenlanMcpServer {
                 .iter()
                 .flat_map(|page| page.codes.clone())
                 .chain(untold.skills.iter().flat_map(|skill| skill.codes.clone()))
+                .chain(untold.rules.iter().map(|rule| rule.code.clone()))
                 .collect(),
         };
         // Without a clear answer the line stays on the card: told twice is
         // better than never.
         let _ = tokio::time::timeout(CARD_READ_DEADLINE, self.tell(shown)).await;
-        let mut skills = untold
-            .skills
-            .into_iter()
-            .map(|skill| self.earlier_skill(skill));
-        let mut apart: Vec<_> = skills.by_ref().take(APART).collect();
+        let skills = untold.skills.into_iter().map(|skill| {
+            let at = i64::try_from(skill.line.at).unwrap_or(i64::MAX);
+            (at, self.earlier_skill(skill))
+        });
+        let rules = untold.rules.into_iter();
+        let mut words: Vec<_> = skills
+            .chain(rules.map(|rule| (rule.at, self.earlier_rule(rule))))
+            .collect();
+        words.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+        let mut words = words.into_iter().map(|(_, item)| item);
+        let mut apart: Vec<_> = words.by_ref().take(APART).collect();
         for item in &mut apart {
-            let what = if item.action.as_deref() == Some("created") {
-                "added"
-            } else {
-                "updated"
+            let what = match item.action.as_deref() {
+                Some("created") => "added",
+                Some("removed") => "removed",
+                _ => "updated",
             };
-            item.said = Some(format!("Skill {what} meanwhile"));
+            let several = item.text.as_ref().is_some_and(|text| text.count > 1);
+            let kind = match (item.kind, several) {
+                (UpdatedKind::Rule, true) => "Rules",
+                (kind, _) => kind.label(),
+            };
+            item.said = Some(format!("{kind} {what} meanwhile"));
         }
         let items = untold
             .pages
             .into_iter()
             .map(|page| self.earlier_page(page))
-            .chain(skills);
+            .chain(words);
         (EarlierChanges::new(items.collect(), untold.more), apart)
     }
 
@@ -156,6 +212,36 @@ impl WenlanMcpServer {
             shown: undo.saves,
             stays_in: Some(line.tool).filter(|tool| !tool.is_empty()),
         });
+        item
+    }
+
+    fn earlier_rule(&self, rule: UntoldRule) -> UpdatedItem {
+        let note = rule_note(&rule);
+        let title = match rule.layers.as_slice() {
+            [layer] => crate::updated::personal_rule_layer_title(layer),
+            _ => "Your rules".into(),
+        };
+        let from = rule.by.unwrap_or_else(|| "Wenlan".into());
+        let mut item = UpdatedItem::new(UpdatedKind::Rule, title, from);
+        let action = match rule.kind {
+            UntoldRuleKind::Added | UntoldRuleKind::Shared => "created",
+            UntoldRuleKind::TakenOut => "removed",
+            UntoldRuleKind::Changed => "updated",
+        };
+        item.action = Some(action.into());
+        let open = match rule.layers.as_slice() {
+            [PersonalRuleLayer::Tool { tool }] => Some(format!("tool-{tool}")),
+            [PersonalRuleLayer::ReadWhenNeeded { name }] => Some(format!("read-{name}")),
+            _ => None,
+        };
+        if let Some(open) = open {
+            (item.open_url, item.open_line) = self.client.open_parts(&OpenItem::Rule(&open));
+        }
+        item.note = note;
+        item.text = Some(rule.text);
+        item.undo = (!rule.moved_on)
+            .then_some(AiToolUndoRequest::RuleChange { code: rule.code })
+            .map(UndoStep::Rules);
         item
     }
 

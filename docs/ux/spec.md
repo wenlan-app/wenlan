@@ -509,8 +509,16 @@ says otherwise, build to these.
   where Show has their words. It is told once (UX-ASK-9), and the Skills page still lists it.
   When a skill changed again before a card showed it, the newest words stand there and the card says
   how often it changed before. After Undo it names the tool that keeps its own edit.
-  An answer the person gave on a skill's question is not told. Not yet on the card: a rule, a
-  command or a subagent changed outside the chat, and a skill updated by its author. Checked by
+  An answer the person gave on a skill's question is not told. A rule stands there the same way:
+  one an AI tool changed ("Changed by Codex."), one added in a tool's own file that went to the
+  others ("Added in Claude Code. Now also in Codex."), one from the person's pages, and one Wenlan
+  stopped sending. The two newest of rules and skills stand there, the rest are on the line. A rule
+  the person said yes to is not told, and one changed again since has no Undo, as it would take the
+  newer change back too. Not yet on the card: a command or a subagent changed outside the chat,
+  and a skill updated by its author. Checked by
+  `ux_ask_5_a_rule_changed_elsewhere_stands_on_the_card_with_its_own_undo`,
+  `ux_ask_5_a_rule_changed_elsewhere_is_told_until_a_card_showed_it`,
+  `ux_ask_5_a_rule_shared_from_one_tool_is_told_and_undone_from_a_card`,
   `ux_ask_5_a_skill_changed_elsewhere_stands_on_the_card_with_its_own_undo`,
   `ux_ask_5_a_sent_skill_edit_is_told_until_a_card_showed_it_with_its_undo`,
   `ux_chat_29_the_card_undoes_the_skill_save_it_shows` and
@@ -526,7 +534,7 @@ says otherwise, build to these.
   listed later. A page an AI tool archived is on it too, without
   what it changed there just before; one Wenlan archived by itself, or with no
   name recorded, is not.
-  Skills stand on their own (UX-ASK-5). Not yet on it: memories, rules, About you (told in
+  Skills and rules stand on their own (UX-ASK-5). Not yet on it: memories, About you (told in
   its own line, UX-YOU-2), and a page's new name, Space or folder, since a page's history
   does not say who changed those.
   Checked by `ux_ask_6_several_updates_of_a_page_are_one_change_with_one_undo`,
@@ -5982,8 +5990,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   your tools" brings it back with its Undo, and the terminal and
   `read_personal_rules` keep it until Undo or 7 days. A change that
   still waits for a tool's rule file shows Undo too (UX-SKILL-55). Only the person
-  can Undo (the app or `wenlan rules review <id> undo`; an AI tool is
-  refused). Undo puts everything back at once and sticks: the words and the
+  can Undo (the app, `wenlan rules review <id> undo`, or a press on the card in
+  the chat, UX-ASK-5; an AI tool is refused). Undo puts everything back at once and sticks: the words and the
   memories of what was undone are remembered, so no later pass adds that line
   back or proposes that preference again; it changes no memory. Lines Wenlan moved
   from pages before this bar are judged by it once. Wenlan never

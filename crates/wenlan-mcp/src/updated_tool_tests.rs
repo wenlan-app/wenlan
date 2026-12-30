@@ -2001,6 +2001,81 @@ async fn ux_ask_5_a_skill_changed_elsewhere_stands_on_the_card_with_its_own_undo
     task.abort();
 }
 
+/// A rule stands on the card with its words; the newest two of rules and
+/// skills do, and the rest are on the line.
+#[tokio::test]
+async fn ux_ask_5_a_rule_changed_elsewhere_stands_on_the_card_with_its_own_undo() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let mock = MockServer::start().await;
+    let rule = |code: &str, kind: &str, at: i64, more: Value| {
+        let mut rule = json!({"code": code, "kind": kind, "at": at,
+            "text": {"count": 1, "shown": [{"new": "Use pnpm, not npm."}]}});
+        let more = more.as_object().unwrap().clone();
+        rule.as_object_mut().unwrap().extend(more);
+        rule
+    };
+    Mock::given(method("GET"))
+        .and(path("/api/changes/untold"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "until": 90, "pages": [], "rules": [
+                rule("aaaaaa", "shared", 80, json!({"by": "Codex", "tools": ["Claude Code", "Cursor"]})),
+                rule("bbbbbb", "changed", 70, json!({"by": "cursor", "layers": [{"kind": "shared"}], "moved_on": true})),
+                rule("cccccc", "taken_out", 60, json!({})),
+            ]
+        })))
+        .mount(&mock)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/changes/told"))
+        .and(wiremock::matchers::body_json(
+            json!({"until": 90, "codes": ["aaaaaa", "bbbbbb", "cccccc"]}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"until": 90})))
+        .expect(1)
+        .mount(&mock)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/rules/personal/ai-tool/undo"))
+        .and(wiremock::matchers::body_partial_json(
+            json!({"code": "aaaaaa"}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"undone": true})))
+        .expect(1)
+        .mount(&mock)
+        .await;
+    let (mut client, _, task) = McpTestClient::connect(
+        server(mock.uri()).with_entrypoint(Some("claude-desktop")),
+        json!({"name": "claude-code", "version": "1.0"}),
+    )
+    .await;
+    let shown = client.call_tool("show_changes", json!({})).await;
+    let card = card_of(&shown);
+    let told: Vec<_> = card
+        .apart
+        .iter()
+        .map(|item| (item.title.as_str(), item.said.as_deref().unwrap()))
+        .collect();
+    assert_eq!(
+        told,
+        [
+            ("Your rules", "Rule added meanwhile"),
+            ("Shared rules", "Rule updated meanwhile")
+        ]
+    );
+    assert_eq!(
+        card.apart[0].note.as_deref(),
+        Some("Added in Codex. Now also in Claude Code and Cursor.")
+    );
+    assert_eq!(card.apart[1].note.as_deref(), Some("Changed by cursor."));
+    assert_eq!(card.earlier.unwrap().line, "Meanwhile: 1 rule removed");
+    let meta = &shown["result"]["_meta"];
+    assert!(meta["wenlan/card-undo-apart-1"]["key"].is_null(), "{shown}");
+    let key = &meta["wenlan/card-undo-apart-0"]["key"];
+    let undone = client.call_tool("card_undo", json!({"key": key})).await;
+    assert!(said(&undone).starts_with("Undone."), "{undone}");
+    task.abort();
+}
+
 /// This chat tried the same page and was refused: what another tool did to it
 /// is still told, and not as this chat's.
 #[tokio::test]

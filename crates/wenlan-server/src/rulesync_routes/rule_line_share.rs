@@ -1294,6 +1294,46 @@ mod tests {
         );
     }
 
+    /// The card names the tool the line was added in and the ones that got it.
+    #[test]
+    fn ux_ask_5_a_rule_shared_from_one_tool_is_told_and_undone_from_a_card() {
+        use super::super::personal_rules::untold::untold_in;
+        use wenlan_types::personal_rules::AiToolUndoRequest;
+        use wenlan_types::untold::{Told, UntoldRuleKind};
+        let f = Fixture::new();
+        f.write(super::super::tests::SHARED_RULES, "A\n");
+        f.write(CODEX, "A\nCodex only.\n");
+        f.adopt_from_plan();
+        let before = f.setup.load().unwrap().unwrap().master.shared;
+        f.write(CLAUDE, &format!("{}- Use pnpm.\n", f.text(CLAUDE)));
+        assert!(share(&f).answered);
+        let untold = || untold_in(&f.setup.load().unwrap().unwrap(), &Told::default());
+        let found = untold();
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].kind, UntoldRuleKind::Shared);
+        assert_eq!(found[0].by.as_deref(), Some("Claude Code"));
+        assert!(found[0].tools.contains(&"Codex".to_owned()), "{found:?}");
+        let words = found[0].text.shown[0].new.as_deref();
+        assert_eq!(words, Some("Use pnpm."));
+
+        let request = AiToolUndoRequest::RuleChange {
+            code: found[0].code.clone(),
+        };
+        let undo = || {
+            f.setup.undo_from_card(
+                &request,
+                &crate::skill_grow::tfl(&[]),
+                &|_, _| unreachable!("no tool's own rule here"),
+                &|_, _| unreachable!("no skill here"),
+            )
+        };
+        // The files follow in a real sync, as after Undo on the Rules page.
+        undo().unwrap();
+        assert_eq!(f.setup.load().unwrap().unwrap().master.shared, before);
+        assert_eq!(untold(), []);
+        assert!(undo().is_err(), "once");
+    }
+
     /// Undo gives back exactly the shared text there was: a blank line the
     /// person wrote stays, one Wenlan added goes.
     #[test]
