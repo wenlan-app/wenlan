@@ -1560,8 +1560,17 @@ pub(crate) async fn preference_rule_on_confirm(
     let Some(memory) = db.get_memory_detail(source_id).await? else {
         return Ok(None);
     };
-    // A rule is made only from the words the person said yes to.
-    if boxed.is_some_and(|yes| !crate::memory_routes::as_shown(&memory, yes)) {
+    // A rule is made only from the words the person said yes to, and not from
+    // words a newer memory replaced meanwhile.
+    let changed = match boxed {
+        Some(yes) => {
+            !crate::memory_routes::as_shown(&memory, yes)
+                || memory.is_archived
+                || db.memory_is_replaced(source_id).await?
+        }
+        None => false,
+    };
+    if changed {
         return Err(ServerError::Conflict(
             wenlan_types::requests::WAITING_MEMORY_CHANGED.into(),
         ));
