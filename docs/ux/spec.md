@@ -2592,6 +2592,11 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `ux_find_12_a_chinese_word_inside_a_sentence_is_found`,
   `ux_find_12_a_search_by_words_only_says_so` and
   `ux_find_12_status_says_the_search_model_is_missing`.
+- **UX-FIND-13** `shipped` When a page is corrected, its line in the page list,
+  the one an AI tool reads first, says the new answer right away, on every
+  computer the page reaches. A summary someone wrote separately stays as it is.
+  Proposed by the agents, not yet confirmed by Qi-Xuan. Test
+  `ux_find_13_a_correction_reaches_the_page_list_without_a_restart`.
 
 ## Activity
 
