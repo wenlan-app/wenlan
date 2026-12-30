@@ -1347,6 +1347,7 @@ pub mod refusal {
 
     // What is wrong with an edit as it was sent. The sender can fix each of
     // these alone, so they name no text of the edit and reach AI tools.
+    pub const NO_SUCH_RULE: &str = "That read-when-needed rule does not exist.";
     pub const UNKNOWN_TOOL: &str =
         "Unknown AI tool. Use claude-code, codex, gemini-cli, antigravity, copilot-cli, cursor, opencode or muse-code.";
     pub const LAYER_TWICE: &str = "Each layer can appear only once in a plan.";
@@ -1467,6 +1468,7 @@ pub mod refusal {
         reason == SETUP_WRITE_PENDING
             || reason == RULES_CHANGED_SINCE_READ
             || reason == RULE_CHANGED_SINCE_READ
+            || reason == NO_SUCH_RULE
             || reason == RULES_BUSY
             || reason == RENDER_TOO_SLOW
             || reason == RULES_ALREADY_SAY_THIS

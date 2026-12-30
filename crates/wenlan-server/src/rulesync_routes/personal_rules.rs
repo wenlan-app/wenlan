@@ -320,7 +320,7 @@ fn show_layer_text(
         PersonalRuleLayer::ReadWhenNeeded { name } => master
             .read_when_needed
             .get(name)
-            .context("That read-when-needed rule does not exist.")?
+            .context(refusal::NO_SUCH_RULE)?
             .document(),
     };
     let origins = origin_lines(manifest, layer, &text)?;
@@ -2844,12 +2844,7 @@ fn newer_than_read(plan: &PersonalRulePlan, reads: &[PersonalRuleEdit]) -> bool 
             .map(str::trim_end)
             .eq(other.trim_end().lines().map(str::trim_end))
     };
-    // A rule that is gone has no newer text to lose.
-    let mut changes = plan
-        .changes
-        .iter()
-        .filter(|change| !change.before.is_empty());
-    changes.any(|change| {
+    plan.changes.iter().any(|change| {
         reads
             .iter()
             .any(|read| read.layer == change.layer && !same(&read.text, &change.before))

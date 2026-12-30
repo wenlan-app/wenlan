@@ -2100,6 +2100,15 @@ fn ux_chat_19_an_edit_of_an_older_rule_for_one_tool_is_refused() {
             &stale,
             &read(now.trim_end())
         ));
+        // Taken out since: the older text would bring it back.
+        let gone = PersonalRuleEdit {
+            remove: matches!(layer, PersonalRuleLayer::ReadWhenNeeded { .. }),
+            ..edit(&layer, "")
+        };
+        super::apply(&f, &super::propose(&f, vec![gone])).unwrap();
+        let back = super::propose(&f, vec![edit(&layer, &format!("{newer}- Mine.\n"))]);
+        assert!(super::super::newer_than_read(&back, &read(&now)));
+        assert!(!super::super::newer_than_read(&back, &[]));
     }
     // Every name of a tool means the same rules.
     for target in wenlan_core::rulesync_personal::PERSONAL_TARGETS {

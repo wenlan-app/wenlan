@@ -395,12 +395,19 @@ impl WenlanMcpServer {
             }
             // Avoid relaying daemon response text, which could contain rule
             // contents or credential-shaped text.
-            Err(error) => Ok(CallToolResult::error(vec![
-                rmcp::model::ContentBlock::text(safe_daemon_error(
+            Err(error) => {
+                let told = safe_daemon_error(
                     error,
                     "Wenlan could not read that personal-rules layer. No rule text was returned.",
-                )),
-            ])),
+                );
+                if told == wenlan_types::personal_rules::refusal::NO_SUCH_RULE {
+                    // Gone: it can be made again, on no older text.
+                    self.last_reads.not_shown(&rule_name(&request.layer));
+                }
+                Ok(CallToolResult::error(vec![
+                    rmcp::model::ContentBlock::text(told),
+                ]))
+            }
         }
     }
 
@@ -1231,6 +1238,25 @@ mod tests {
                 .collect();
             assert_eq!(sent.len(), 1);
             assert_eq!(sent[0]["other_reads"][0]["text"], "- a\n");
+            // Another tool deleted it: once a read says so, it can be made again.
+            Mock::given(method("POST"))
+                .and(path("/api/rules/personal/show"))
+                .respond_with(ResponseTemplate::new(409).set_body_json(serde_json::json!({
+                    "error": wenlan_types::personal_rules::refusal::NO_SUCH_RULE
+                })))
+                .mount(&mock)
+                .await;
+            let read = serde_json::from_value(serde_json::json!({ "layer": layer })).unwrap();
+            let gone = server.read_personal_rules_impl(read).await.unwrap();
+            assert!(format!("{:?}", gone.content).contains("does not exist"));
+            for version in [None, Some("v1")] {
+                let params = serde_json::from_value(serde_json::json!({
+                    "edits": [{"layer": edited, "text": "- c\n"}], "base_version": version,
+                }))
+                .unwrap();
+                let answer = server.propose_personal_rules_impl(params).await.unwrap();
+                assert_ne!(answer.is_error, Some(true), "{:?}", answer.content);
+            }
         }
     }
 
