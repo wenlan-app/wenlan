@@ -17,10 +17,11 @@ use wenlan_core::rulesync_skill::{self as skills, same_skill_reading};
 use wenlan_core::skill_registry;
 use wenlan_types::rulesync::RulesSetupCode as Code;
 use wenlan_types::rulesync_skill::{
-    SavedSkillScope, SavedSkillTool, SkillProposal, SkillTwin, PENDING_SKILLS_COMMAND,
+    SavedSkillScope, SavedSkillTool, SkillProposal, SkillTwin, SkillWording, PENDING_SKILLS_COMMAND,
 };
+use wenlan_types::text_change::all_text_changes;
 
-use super::{Candidate, Draft, ManagedSkill, SkillHome, SkillState, MAX_AGENT_PROPOSALS};
+use super::{sent, Candidate, Draft, ManagedSkill, SkillHome, SkillState, MAX_AGENT_PROPOSALS};
 
 /// A tool's own copy of the skill, as another tool's draft sees it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -40,6 +41,18 @@ pub(super) struct TwinInfo {
     pub key: String,
     /// The other tools' copies, newest first.
     pub copies: Vec<TwinCopy>,
+    /// The person says which text every tool gets: two tools changed the
+    /// skill differently, or they chose to keep each tool's own before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub asks: bool,
+    /// One tool changed the skill since Wenlan last saw each copy, so its
+    /// text replaces the older ones even where those differ.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub one_edit: bool,
+    /// The tools whose copy changed since Wenlan last saw it, or that it never
+    /// saw. Empty when it never took any of the copies in.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub edited: BTreeSet<SavedSkillTool>,
 }
 
 impl TwinInfo {
@@ -80,6 +93,234 @@ pub(super) enum Settled {
     /// Not one card: each copy is taken the way a lone copy is, and the
     /// copies that were not settled come back.
     Alone(Vec<OwnCopy>),
+}
+
+/// What "Keep each tool's own" remembers of these copies.
+fn kept_key(name: &str, copies: &[(u64, OwnCopy)]) -> Result<String> {
+    let mut texts = Vec::new();
+    for (_, copy) in copies {
+        texts.push((&copy.folder, fingerprint(&copy.current.files())?));
+    }
+    texts.sort();
+    fingerprint(&(name, texts))
+}
+
+/// What "Keep each tool's own" remembers of the skill itself: a later change
+/// to a copy asks, and is never sent on by itself.
+pub(super) fn keeps_own_key(name: &str) -> Result<String> {
+    fingerprint(&("keeps each tool's own", name))
+}
+
+/// Whether something in this copy can run on the person's computer.
+fn runs(copy: &ManagedSkill) -> bool {
+    copy.files()
+        .iter()
+        .any(|(path, bytes)| skill_registry::is_runnable(&path.to_string_lossy(), bytes))
+        || copy.modes().files.values().any(|mode| mode.can_run())
+}
+
+/// The skills taken in from the tools' folders.
+#[derive(Default)]
+pub(crate) struct TakenIn {
+    /// Those with an author's page to follow.
+    pub authored: BTreeSet<String>,
+    /// The text each folder held when it was taken in.
+    pub texts: BTreeMap<PathBuf, BTreeMap<PathBuf, Vec<u8>>>,
+}
+
+/// Edits of one skill in more than one copy that Wenlan cannot send on or ask
+/// about one by one: each was a card of its own, and a yes to any one was
+/// refused by the other copies. They are one draft, the newest copy's
+/// (UX-SKILL-53): sent on by itself when one tool changed the skill, a
+/// question when two changed it differently. A skill Wenlan holds from an
+/// author (`theirs`) is not touched here.
+pub(super) fn settle_taken_in(
+    state: &mut SkillState,
+    home: &Path,
+    managed: &BTreeMap<PathBuf, ManagedSkill>,
+    taken_in: &TakenIn,
+    theirs: &BTreeSet<String>,
+    blocked: &mut BTreeMap<PathBuf, (Code, String)>,
+    covered: &mut BTreeSet<PathBuf>,
+) -> Result<()> {
+    let names: BTreeSet<String> = state
+        .proposals
+        .iter()
+        .filter(|(id, draft)| {
+            let is_edit =
+                matches!(&draft.source, Candidate::Tool { changes, .. } if changes.is_some());
+            is_edit
+                && draft.twin.is_none()
+                && !state.quiet.contains(*id)
+                && !state.review_holds.contains_key(&draft.name)
+                && !theirs.contains(&draft.name)
+                && !taken_in.authored.contains(&draft.name)
+        })
+        .map(|(_, draft)| draft.name.clone())
+        .collect();
+    if names.is_empty() {
+        return Ok(());
+    }
+    let scanning = SkillHome::open(home)?;
+    'skills: for name in names {
+        let kept = state.kept.get(&name);
+        let shared = kept.is_some_and(|kept| kept.shared.is_some());
+        // A tool given its own version, or the only one with the skill.
+        if kept.is_some_and(|kept| {
+            if shared {
+                !kept.tools.is_empty()
+            } else {
+                kept.tools.len() < 2
+            }
+        }) {
+            continue;
+        }
+        let kept_for_each = kept.is_some() && !shared;
+        let mut folders: BTreeMap<PathBuf, SavedSkillTool> = managed
+            .iter()
+            .filter(|(folder, _)| folder.file_name().is_some_and(|leaf| *leaf == *name))
+            .map(|(folder, skill)| (folder.clone(), skill.tool))
+            .collect();
+        // Each copy as Wenlan last saw it: what it wrote there, or else what
+        // it took in. A copy it never took in has none.
+        let seen: BTreeMap<PathBuf, BTreeMap<PathBuf, Vec<u8>>> = folders
+            .keys()
+            .filter_map(|folder| {
+                let written = managed.get(folder).map(ManagedSkill::files);
+                let text = written
+                    .filter(|files| files.contains_key(Path::new("SKILL.md")))
+                    .or_else(|| taken_in.texts.get(folder).cloned())?;
+                Some((folder.clone(), text))
+            })
+            .collect();
+        let mut drafts = Vec::new();
+        for (id, draft) in &state.proposals {
+            if let (
+                true,
+                Candidate::Tool {
+                    folder, snapshot, ..
+                },
+            ) = (draft.name == name, &draft.source)
+            {
+                drafts.push(id.clone());
+                folders.insert(folder.clone(), snapshot.tool);
+            }
+        }
+        // One this cannot settle whole keeps a card for each copy, as before:
+        // a copy that can't be read or can run, one with a file the others
+        // lack, or a tool with two folders.
+        let mut copies = Vec::new();
+        let mut tools = BTreeSet::new();
+        for (folder, tool) in folders {
+            let current = match scanning.package(&folder, tool) {
+                Ok(Some(current)) => current,
+                // The person took it out of this tool.
+                Ok(None) => continue,
+                Err(_) => continue 'skills,
+            };
+            // The person left this tool's copy as it is.
+            if state.ignored.get(&folder) == Some(&fingerprint(&current)?) {
+                continue;
+            }
+            if runs(&current) || !tools.insert(tool) {
+                continue 'skills;
+            }
+            copies.push((
+                0,
+                OwnCopy {
+                    folder,
+                    tool,
+                    current,
+                },
+            ));
+        }
+        // A file only some copies have would stay behind and ask again.
+        let names = |copy: &OwnCopy| copy.current.files().into_keys().collect::<Vec<_>>();
+        if copies.len() < 2
+            || copies
+                .windows(2)
+                .any(|pair| names(&pair[0].1) != names(&pair[1].1))
+        {
+            continue;
+        }
+        let keeps_own = state.kept_twins.contains(&kept_key(&name, &copies)?);
+        let copies: Vec<OwnCopy> = copies.into_iter().map(|(_, copy)| copy).collect();
+        let all_same = copies
+            .windows(2)
+            .all(|pair| same_skill_reading(&pair[0].current.files(), &pair[1].current.files()));
+        // The copies changed since, and those Wenlan never took in.
+        let mut edited: Vec<&OwnCopy> = Vec::new();
+        let mut never_seen: Vec<&OwnCopy> = Vec::new();
+        for copy in &copies {
+            match seen.get(&copy.folder) {
+                Some(seen) if same_skill_reading(seen, &copy.current.files()) => {}
+                Some(_) => edited.push(copy),
+                None => never_seen.push(copy),
+            }
+        }
+        let one_text = |copies: &[&OwnCopy]| {
+            copies
+                .windows(2)
+                .all(|pair| same_skill_reading(&pair[0].current.files(), &pair[1].current.files()))
+        };
+        let one_way = one_text(&edited);
+        // A copy left out, or gone, says nothing about the others.
+        let texts: Vec<_> = copies
+            .iter()
+            .filter_map(|copy| seen.get(&copy.folder))
+            .collect();
+        let was_one = texts
+            .windows(2)
+            .all(|pair| same_skill_reading(pair[0], pair[1]));
+        if one_way && (shared || kept.is_none() && was_one && never_seen.is_empty()) {
+            // One skill the tools share: an edit of it goes on as in UX-SKILL-45.
+            continue;
+        }
+        let editors: BTreeSet<SavedSkillTool> = edited.iter().map(|copy| copy.tool).collect();
+        let unseen: BTreeSet<SavedSkillTool> = never_seen.iter().map(|copy| copy.tool).collect();
+        let one_edit = one_way
+            && !edited.is_empty()
+            && one_text(&never_seen)
+            && (was_one || !kept_for_each)
+            && !state.kept_twins.contains(&keeps_own_key(&name)?);
+        let before: Vec<(String, Draft)> = drafts
+            .into_iter()
+            .filter_map(|id| state.proposals.remove(&id).map(|draft| (id, draft)))
+            .collect();
+        if keeps_own || all_same || edited.is_empty() && never_seen.is_empty() {
+            // The person chose to keep each tool's own, made them all the
+            // same, or only laid one out another way: nothing to ask. Delivery
+            // still leaves the folders alone.
+            covered.extend(copies.into_iter().map(|copy| copy.folder));
+            continue;
+        }
+        settle(state, home, &name, copies, blocked, covered)?;
+        let mut one_card = false;
+        let own: Vec<String> = state
+            .proposals
+            .iter()
+            .filter(|(_, draft)| draft.name == name && draft.twin.is_some())
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in own {
+            let Some(mut draft) = state.proposals.remove(&id) else {
+                continue;
+            };
+            let from_an_editor =
+                matches!(draft.scope, SavedSkillScope::Tool { tool } if editors.contains(&tool));
+            if let Some(twin) = &mut draft.twin {
+                twin.one_edit = one_edit && from_an_editor;
+                twin.asks = !twin.one_edit;
+                twin.edited = editors.union(&unseen).copied().collect();
+                one_card = true;
+            }
+            state.proposals.insert(fingerprint(&draft)?, draft);
+        }
+        if !one_card {
+            state.proposals.extend(before);
+        }
+    }
+    Ok(())
 }
 
 /// Settle the copies of `name` that tools hold as their own.
@@ -143,23 +384,11 @@ pub(super) fn settle(
         // One skill, already in sync: nothing to ask, nothing to write.
         return Ok(Settled::Alone(spare));
     }
-    let mut texts = Vec::new();
-    for (_, copy) in &ranked {
-        texts.push((&copy.folder, fingerprint(&copy.current.files())?));
-    }
-    texts.sort();
-    let key = fingerprint(&(name, texts))?;
+    let key = kept_key(name, &ranked)?;
     if state.kept_twins.contains(&key) {
         return Ok(Settled::Alone(spare));
     }
     // When any copy runs something, each is asked about the way a lone copy is.
-    let runs = |snapshot: &ManagedSkill| {
-        snapshot
-            .files()
-            .iter()
-            .any(|(path, bytes)| skill_registry::is_runnable(&path.to_string_lossy(), bytes))
-            || snapshot.modes().files.values().any(|mode| mode.can_run())
-    };
     if ranked.iter().any(|(_, copy)| runs(&copy.current))
         || skills::preview(name, &newest_files).is_err()
     {
@@ -222,6 +451,9 @@ pub(super) fn settle(
         twin: Some(TwinInfo {
             key,
             copies: others,
+            asks: state.kept_twins.contains(&keeps_own_key(name)?),
+            one_edit: false,
+            edited: BTreeSet::new(),
         }),
         same: Vec::new(),
     };
@@ -238,11 +470,14 @@ pub(super) fn show(setup_home: &Path, draft: &Draft, proposal: &mut SkillProposa
     let Candidate::Tool { .. } = &draft.source else {
         return;
     };
+    let (wordings, all_said) = wordings(setup_home, draft, twin).unwrap_or_default();
     proposal.twin = Some(SkillTwin {
         newer: tool,
         // Every other tool that holds the skill, copies that read the same
         // as the newer one included: the card is about all of them.
         older: twin.copies.iter().map(|copy| copy.tool).collect(),
+        wordings,
+        all_said,
     });
     // What the newer copy changes against the next different one, when that
     // copy is still as it was read.
@@ -275,12 +510,195 @@ pub(super) fn show(setup_home: &Path, draft: &Draft, proposal: &mut SkillProposa
     }
 }
 
+type SkillText = BTreeMap<PathBuf, Vec<u8>>;
+
+/// Sentences of one text a question lists; the rest are counted.
+const WORDS_IN_A_QUESTION: usize = 5;
+
+/// Whether `says`, the words listed for each of two texts, are the whole
+/// difference: every other line is the same and in the same place. Markdown
+/// marks, code and moved lines are not in the words, so they make it false.
+fn says_it_all(texts: [(&str, &[String]); 2]) -> bool {
+    let lines = |at: usize| -> Vec<&str> { texts[at].0.lines().map(str::trim_end).collect() };
+    let [first, second] = [lines(0), lines(1)];
+    let only = |own: &[&str], other: &[&str]| -> Vec<String> {
+        let own = own.iter().filter(|line| !other.contains(line));
+        own.map(|line| line.to_string()).collect()
+    };
+    let same = |own: &[&str], other: &[&str]| -> Vec<String> {
+        let own = own.iter().filter(|line| other.contains(line));
+        own.map(|line| line.to_string()).collect()
+    };
+    only(&first, &second) == texts[0].1
+        && only(&second, &first) == texts[1].1
+        && same(&first, &second) == same(&second, &first)
+}
+
+/// Every different text of the skill in its own words, the newest first. When
+/// two tools changed theirs, only those: a copy nobody touched is no choice.
+/// Nothing when a text differs only in ways these words do not show. The flag
+/// is [`SkillTwin::all_said`].
+fn wordings(home: &Path, draft: &Draft, twin: &TwinInfo) -> Result<(Vec<SkillWording>, bool)> {
+    let Candidate::Tool { snapshot, .. } = &draft.source else {
+        return Ok((Vec::new(), false));
+    };
+    let mut texts: Vec<(Vec<SavedSkillTool>, SkillText)> =
+        vec![(vec![snapshot.tool], snapshot.files())];
+    for (_, copy) in unchanged_copies(home, twin)? {
+        let files = copy.files();
+        match texts
+            .iter_mut()
+            .find(|(_, known)| same_skill_reading(known, &files))
+        {
+            Some((tools, _)) => tools.push(copy.tool),
+            None => texts.push((vec![copy.tool], files)),
+        }
+    }
+    let edited = |(tools, _): &(Vec<SavedSkillTool>, SkillText)| {
+        tools.iter().any(|tool| twin.edited.contains(tool))
+    };
+    if texts.iter().filter(|text| edited(text)).count() > 1 {
+        texts.retain(edited);
+    }
+    if texts.len() < 2 {
+        return Ok((Vec::new(), false));
+    }
+    let words = |files: &SkillText| {
+        files
+            .get(Path::new("SKILL.md"))
+            .map(|bytes| sent::words_of(&String::from_utf8_lossy(bytes)))
+            .unwrap_or_default()
+    };
+    let wordings: Vec<SkillWording> = texts
+        .iter()
+        .enumerate()
+        .map(|(at, (tools, files))| {
+            // The newest text against the next one, each other against the newest.
+            let against = &texts[usize::from(at == 0)].1;
+            let changes = all_text_changes(&words(against), &words(files), usize::MAX);
+            let printable = |text: &String| skill_registry::printable(text);
+            let mut says: Vec<String> = changes
+                .iter()
+                .filter_map(|change| change.new.as_ref().map(printable))
+                .collect();
+            let mut lacks: Vec<String> = Vec::new();
+            if says.is_empty() {
+                lacks = changes
+                    .iter()
+                    .filter_map(|change| change.old.as_ref().map(printable))
+                    .collect();
+            }
+            let more = (says.len() + lacks.len()).saturating_sub(WORDS_IN_A_QUESTION);
+            says.truncate(WORDS_IN_A_QUESTION);
+            lacks.truncate(WORDS_IN_A_QUESTION);
+            let paths: BTreeSet<&PathBuf> = files.keys().chain(against.keys()).collect();
+            SkillWording {
+                tools: tools.clone(),
+                says,
+                lacks,
+                more,
+                other_files: paths
+                    .into_iter()
+                    .filter(|path| path.as_path() != Path::new("SKILL.md"))
+                    .filter(|path| files.get(*path) != against.get(*path))
+                    .map(|path| {
+                        skill_registry::printable(&path.to_string_lossy().replace('\\', "/"))
+                    })
+                    .collect(),
+            }
+        })
+        .collect();
+    let each_says = wordings
+        .iter()
+        .all(|one| !(one.says.is_empty() && one.lacks.is_empty() && one.other_files.is_empty()));
+    if !each_says {
+        return Ok((Vec::new(), false));
+    }
+    let complete = match (texts.as_slice(), wordings.as_slice()) {
+        ([(_, one), (_, two)], [first, second]) => {
+            let bare = |one: &SkillWording| one.more == 0 && one.other_files.is_empty();
+            let (one, two) = (words(one), words(two));
+            bare(first) && bare(second) && says_it_all([(&one, &first.says), (&two, &second.says)])
+        }
+        _ => false,
+    };
+    Ok((wordings, complete))
+}
+
+/// The same question with `tool`'s copy as the text every holder gets. `None`
+/// when `tool` is not one of the other copies.
+pub(super) fn picked(home: &Path, draft: &Draft, tool: SavedSkillTool) -> Result<Option<Draft>> {
+    let (
+        Some(twin),
+        Candidate::Tool {
+            folder, snapshot, ..
+        },
+    ) = (&draft.twin, &draft.source)
+    else {
+        return Ok(None);
+    };
+    let Some(at) = twin.copies.iter().position(|copy| copy.tool == tool) else {
+        return Ok(None);
+    };
+    let (picked_folder, current) =
+        unchanged_same(home, std::slice::from_ref(&twin.copies[at]))?.remove(0);
+    let files = current.files();
+    let mut twin = twin.clone();
+    twin.copies[at] = TwinCopy {
+        tool: snapshot.tool,
+        folder: folder.clone(),
+        hash: fingerprint(snapshot)?,
+        differs: true,
+    };
+    let scanning = SkillHome::open(home)?;
+    for copy in &mut twin.copies {
+        copy.differs = scanning
+            .package(&copy.folder, copy.tool)?
+            .is_none_or(|held| !same_skill_reading(&files, &held.files()));
+    }
+    Ok(Some(Draft {
+        scope: SavedSkillScope::Tool { tool },
+        source: Candidate::Tool {
+            folder: picked_folder,
+            snapshot: current,
+            changes: None,
+        },
+        twin: Some(twin),
+        ..draft.clone()
+    }))
+}
+
 /// The copies' own folders must still read as they did when the card was made.
 pub(super) fn unchanged_copies(
     home: &Path,
     twin: &TwinInfo,
 ) -> Result<Vec<(PathBuf, ManagedSkill)>> {
     unchanged_same(home, &twin.copies)
+}
+
+/// The copies of an answer that was cut off: each as it was when the card was
+/// made, or already holding `picked`. Any other text is a new edit.
+pub(super) fn unfinished_copies(
+    home: &Path,
+    twin: &TwinInfo,
+    picked: &ManagedSkill,
+) -> Result<Vec<(PathBuf, ManagedSkill)>> {
+    let scanning = SkillHome::open(home)?;
+    let picked = picked.files();
+    let mut read = Vec::new();
+    for copy in &twin.copies {
+        let current = scanning.package(&copy.folder, copy.tool)?;
+        let Some(current) = current.filter(|current| {
+            same_skill_reading(&picked, &current.files())
+                || fingerprint(current).ok().as_deref() == Some(copy.hash.as_str())
+        }) else {
+            anyhow::bail!(
+                "a tool's copy changed while the answer was being written. Run `wenlan rules restore` to undo the setup, then set it up again"
+            );
+        };
+        read.push((copy.folder.clone(), current));
+    }
+    Ok(read)
 }
 
 /// These copies' folders must still read as they did when the card was made.
@@ -305,4 +723,27 @@ pub(super) fn unchanged_same(
         read.push((copy.folder.clone(), current));
     }
     Ok(read)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::says_it_all;
+
+    #[test]
+    fn ux_skill_53_words_say_it_all_only_when_every_other_line_is_the_same() {
+        let said = |text: &str| vec![text.to_owned()];
+        let (one, two) = (said("Four sentences."), said("Two drawings."));
+        let all = |first: &str, second: &str| says_it_all([(first, &one), (second, &two)]);
+        assert!(all(
+            "Top.\nFour sentences.\nEnd.",
+            "Top.\nTwo drawings.\nEnd."
+        ));
+        // A fence that runs its code is not in the words.
+        assert!(!all(
+            "Four sentences.\n```\nls\n```",
+            "Two drawings.\n```!\nls\n```"
+        ));
+        // Nor is a moved line.
+        assert!(!all("A.\nB.\nFour sentences.", "B.\nA.\nTwo drawings."));
+    }
 }

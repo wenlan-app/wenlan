@@ -1394,6 +1394,16 @@ export interface AdoptedSkillUpdate {
 }
 
 export type SavedSkillScope = { kind: "shared" } | { kind: "tool"; tool: string };
+/** One text of a skill whose copies differ, in the words only it has (UX-SKILL-53). */
+export interface SkillWording {
+  tools: string[];
+  says?: string[];
+  /** Set when `says` is empty: the sentences this text does without. */
+  lacks?: string[];
+  more?: number;
+  other_files?: string[];
+}
+
 export interface RulesSkillProposal {
   id: string;
   name: string;
@@ -1419,7 +1429,7 @@ export interface RulesSkillProposal {
   /** Why an AI tool's save asks instead of going on by itself: the check that stopped it (UX-SKILL-50). */
   hold?: RulesSkillHold;
   /** Several tools keep their own, different copy of this new skill: one card, the newest copy as its text (UX-SKILL-53). */
-  twin?: { newer: string; older: string[] };
+  twin?: { newer: string; older: string[]; wordings?: SkillWording[]; /** The wordings say every difference. */ all_said?: boolean };
 }
 
 export type RulesSkillHold = "runs_command" | "looks_like_key" | "hidden_text" | "file_added_or_removed" | "other_version"
@@ -1567,7 +1577,26 @@ export interface ToolChangeSentLine {
   from_ai_tool?: boolean;
   added?: boolean;
   answer?: "accepted" | "added" | "dismissed";
+  /** The old and the new words of the skill's text (UX-ASK-5). */
+  changes?: TextChanges;
+  /** The same changes in whole sentences, up to a limit. */
+  all_changes?: { old?: string; new?: string }[];
+  /** The skill's other files that changed with it. */
+  other_files?: string[];
+  /** The person's other tools that did not get it, and why. Absent when Wenlan did not note them. */
+  left_out?: ToolLeftOut[];
+  /** The tool it was made in has moved on since, so it is only in `tools`. */
+  earlier?: boolean;
   at: number;
+}
+export interface TextChanges {
+  count: number;
+  /** The first changes; without `old` one was added, without `new` it was taken out. Empty when most of the text is new. */
+  shown?: { old?: string; new?: string }[];
+}
+export interface ToolLeftOut {
+  tool: string;
+  why: "not_there" | "own_version";
 }
 export interface SkillUpdatedLine {
   /** Names this update for Undo. */
