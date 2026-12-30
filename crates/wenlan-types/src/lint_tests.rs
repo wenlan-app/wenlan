@@ -833,7 +833,7 @@ fn every_summary_and_recommendation_code_carries_its_own_plain_sentence() {
     );
     assert!(LintActionCode::ChooseModelSource
         .action()
-        .contains("model source"));
+        .contains("wenlan steep configure"));
 }
 
 /// The fresh-store shape: a passing, expected-empty check that still has one
@@ -1004,8 +1004,7 @@ fn the_model_source_checks_render_with_a_plain_sentence_and_no_findings() {
     assert!(
         rendered.contains(
             "    There was nothing here to check, which is the expected state right now. \
-             Run `wenlan setup` and choose a model source so Wenlan can build this in the \
-             background.\n"
+             To have a model build this in the background, run `wenlan steep configure --help`.\n"
         ),
         "{rendered}"
     );

@@ -6832,8 +6832,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   tool started there or by `wenlan capture`, Wenlan makes a Space named after
   the repository's folder and saves it there. The reply says so in one line
   (the AI tool is asked to pass it on, so the person sees it in the chat),
-  with how many earlier saves came along and the command that takes the Space
-  back. Activity shows the same, with Undo for a week while the Space is there. From then on the terminal and every AI tool started in that folder use
+  with how many earlier saves came along, when any did, and the command that
+  takes the Space back. Activity shows the same, with Undo for a week while the Space is there. From then on the terminal and every AI tool started in that folder use
   that Space without being told, and `wenlan status` shows which Space the
   folder uses.
   A repository counts as yours when it has no `origin`, when one of its latest
@@ -6925,9 +6925,8 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_cli_6_setup_starts_wenlan_unless_it_was_turned_off`. It works the same
   outside a repository and inside one, where it ties nothing and
   asks for nothing: a project gets its Space at the first save (UX-CLI-5). `--config-only` connects nothing
-  and asks nothing. Codex hooks are summarized by the hooks actually added,
-  or as script updates when already installed; `--details` shows the full
-  JSON. The hook question takes Enter, `y` or `yes` as a yes; a closed input is
+  and asks nothing. Before the hook question, one line names the hooks that will
+  be added, or says their scripts will be updated; `--details` shows the full JSON. The hook question takes Enter, `y` or `yes` as a yes; a closed input is
   a no, and with nobody to ask they are left out and the command that adds them
   is named. The usual setup text uses
   short lines that fit within 80 columns. Test
