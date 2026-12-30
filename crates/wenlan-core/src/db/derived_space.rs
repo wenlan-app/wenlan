@@ -102,6 +102,15 @@ impl SpaceFacts {
         }
     }
 
+    /// Every Space counts as shared, and no page is shared by itself.
+    #[cfg(test)]
+    pub fn spaces_unreadable() -> Self {
+        Self {
+            pages_set_up_to_share: Some(BTreeSet::new()),
+            ..Self::default()
+        }
+    }
+
     /// Whether `space` is shared with other people; `None` when that cannot
     /// be told (the settings were unreadable).
     pub fn is_shared(&self, space: &str) -> Option<bool> {

@@ -110,6 +110,11 @@ const NOT_TURNED_ON: &str =
     "Wenlan could not turn it on, so nothing changed. Answer it on the Rules screen in the \
      Wenlan app, or in a terminal with `wenlan rules review`.";
 const NOT_REACHED: &str = "Wenlan could not be reached, so nothing changed.";
+/// The yes was sent, and nothing says whether it went through.
+pub(crate) const MAY_HAVE_CHANGED: &str =
+    "Wenlan stopped answering after the person said yes, so the change may or may not be in \
+     place. Check with read_personal_rules or read_skill before you say which, and before you \
+     propose it again.";
 /// Without it an AI tool that never saw the box takes the change for one
 /// nobody approved, and tells the person so.
 pub(crate) const SAID_YES: &str =
@@ -356,6 +361,41 @@ fn review_not_asked(waiting: &AiToolRuleReviews) -> String {
 
 /// Why the box did not come up. `scripts/product_check.py` looks for it.
 const TOO_LONG_HERE: &str = "This question can't be shown whole here.";
+
+/// Why a yes did not go through: `refused` when Wenlan said no to it.
+fn yes_failed(error: &WenlanError, refused: &'static str) -> &'static str {
+    match error {
+        WenlanError::Unreachable(_) => NOT_REACHED,
+        WenlanError::NoAnswer | WenlanError::Deserialize | WenlanError::ResponseTooLarge => {
+            MAY_HAVE_CHANGED
+        }
+        _ => refused,
+    }
+}
+
+/// The AI tool never sees the box, so it is told what the question was and
+/// that it is a choice, not a yes: else it makes one up for the person.
+fn review_left_waiting(card: &AiToolRuleReview) -> String {
+    let choices: Vec<String> = review_choices(card)
+        .into_iter()
+        .map(|(label, _)| format!("“{label}”"))
+        .collect();
+    let elsewhere = if card.only_changed_lines {
+        format!(" {PUT_BACK_ELSEWHERE}")
+    } else {
+        String::new()
+    };
+    CHANGE_LEFT_WAITING.replacen(
+        "Nothing changed.",
+        &format!(
+            "Nothing changed. The question: {} Only the person can \
+             answer, and picks {}.{elsewhere}",
+            card.reason,
+            choices.join(" or ")
+        ),
+        1,
+    )
+}
 
 /// Picked beforehand, so Enter alone changes nothing.
 const LEAVE_IT: &str = "Leave it waiting";
@@ -690,7 +730,10 @@ impl Asked {
     fn told(self) -> Told {
         let refused = matches!(self, Asked::Refused(_) | Asked::NotReached);
         let stops = matches!(self, Asked::Closed | Asked::NoAnswer);
-        let waits = !matches!(self, Asked::Done(..) | Asked::Refused(GONE | OUT_OF_DATE));
+        let waits = !matches!(
+            self,
+            Asked::Done(..) | Asked::Refused(GONE | OUT_OF_DATE | MAY_HAVE_CHANGED)
+        );
         let (words, made) = match self.said() {
             Ok(said) => said,
             Err(words) => (words, None),
@@ -819,7 +862,7 @@ impl WenlanMcpServer {
                 },
                 Err(_) => NOT_TURNED_ON,
             }),
-            Err(_) => Err(NOT_TURNED_ON),
+            Err(error) => Err(yes_failed(&error, NOT_TURNED_ON)),
         }
     }
 
@@ -955,7 +998,7 @@ impl WenlanMcpServer {
                 status: 404 | 422, ..
             }) => Asked::Refused(GONE),
             Err(WenlanError::Api { status: 409, .. }) => Asked::Refused(CHANGED),
-            Err(_) => Asked::Refused(SKILL_NOT_SAVED),
+            Err(error) => Asked::Refused(yes_failed(&error, SKILL_NOT_SAVED)),
         })
     }
 
@@ -1243,7 +1286,9 @@ impl WenlanMcpServer {
             Err(_) => (LEFT_WAITING_HERE.to_string(), false),
         };
         Some(Told {
-            waits: words != GONE && (refused || answer != Some(HostAnswer::Accept)),
+            waits: words != GONE
+                && words != MAY_HAVE_CHANGED
+                && (refused || answer != Some(HostAnswer::Accept)),
             words,
             refused,
             stops: matches!(answer, None | Some(HostAnswer::Cancel)),
@@ -1269,7 +1314,7 @@ impl WenlanMcpServer {
             _ => return Some((self.review_waits(&waiting), false)),
         };
         let Some(choice) = ask_review(peer, card).await else {
-            let mut words = CHANGE_LEFT_WAITING.to_string();
+            let mut words = review_left_waiting(card);
             if waiting.count > 1 {
                 words = format!("{words}\n{}", self.review_waits(&waiting));
             }
@@ -1297,7 +1342,7 @@ impl WenlanMcpServer {
                 false,
             ),
             Ok(_) => ("Answered. Your rule review was applied.", false),
-            Err(_) => (NOT_CHANGED, true),
+            Err(error) => (yes_failed(&error, NOT_CHANGED), true),
         };
         let now = self.waiting_reviews().await;
         let words = match &now {

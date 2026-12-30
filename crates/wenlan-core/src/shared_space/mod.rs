@@ -185,6 +185,12 @@ impl Scope {
     }
 }
 
+/// Whether this writer's version came from another computer, whoever wrote it.
+pub(crate) fn came_by_sync(edited_by: &str) -> bool {
+    let own = [OWN_DEVICE_PERSON, OWN_DEVICE_AI, OWN_DEVICE_UNKNOWN];
+    own.contains(&edited_by) || shared_writer(edited_by).is_some()
+}
+
 /// Who wrote a version that came from another member, from its
 /// `page_history.edited_by`: `shared_person:<member>` or
 /// `shared_ai:<member>`. `None` for every other writer.

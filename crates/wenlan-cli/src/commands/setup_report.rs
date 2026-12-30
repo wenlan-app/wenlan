@@ -12,6 +12,8 @@ use wenlan_types::rulesync::SharingTool;
 struct Contents {
     rules: BTreeSet<String>,
     skills: BTreeSet<String>,
+    /// The file has Wenlan's own section on looking up earlier facts.
+    pointer: bool,
 }
 
 /// The same for every AI tool, by its name.
@@ -20,23 +22,27 @@ pub(super) struct ToolContents(BTreeMap<&'static str, Contents>);
 
 impl ToolContents {
     pub(super) fn read(home: &Path) -> Self {
-        let read = |target: &wenlan_core::rulesync_personal::PersonalTarget| Contents {
+        let read = |target: &wenlan_core::rulesync_personal::PersonalTarget| {
+            let file =
+                std::fs::read_to_string(home.join(target.rules.destination)).unwrap_or_default();
             // The pointer Wenlan writes into every file is not the person's rule.
-            rules: wenlan_core::skill_grow::without_memory_pointer(
-                &std::fs::read_to_string(home.join(target.rules.destination)).unwrap_or_default(),
-            )
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty() && !line.starts_with('#'))
-            .map(str::to_string)
-            .collect(),
-            skills: target
-                .skill_roots()
-                .filter_map(|root| std::fs::read_dir(home.join(root)).ok())
-                .flat_map(|folder| folder.flatten())
-                .filter(|skill| skill.path().join("SKILL.md").is_file())
-                .filter_map(|skill| skill.file_name().into_string().ok())
-                .collect(),
+            let own = wenlan_core::skill_grow::without_memory_pointer(&file);
+            Contents {
+                pointer: file.contains(wenlan_core::skill_grow::MEMORY_POINTER_LINE),
+                rules: own
+                    .lines()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty() && !line.starts_with('#'))
+                    .map(str::to_string)
+                    .collect(),
+                skills: target
+                    .skill_roots()
+                    .filter_map(|root| std::fs::read_dir(home.join(root)).ok())
+                    .flat_map(|folder| folder.flatten())
+                    .filter(|skill| skill.path().join("SKILL.md").is_file())
+                    .filter_map(|skill| skill.file_name().into_string().ok())
+                    .collect(),
+            }
         };
         Self(
             PERSONAL_TARGETS
@@ -44,6 +50,17 @@ impl ToolContents {
                 .map(|target| (target.tool.display_name(), read(target)))
                 .collect(),
         )
+    }
+
+    /// What Wenlan itself added to the tools' rule files, the person's own file
+    /// included: never added without a word (UX-CLI-8).
+    pub(super) fn pointer_line(&self, now: &Self) -> Option<&'static str> {
+        now.0
+            .iter()
+            .any(|(tool, now)| now.pointer && !self.0.get(tool).is_some_and(|had| had.pointer))
+            .then_some(
+                "Your AI tools' rule files now also say to look up facts from earlier work in Wenlan.",
+            )
     }
 
     /// Whether a tool now has a skill that only another tool had.
@@ -198,7 +215,10 @@ mod tests {
         write(home, ".claude/CLAUDE.md", &pointer);
         let before = ToolContents::read(home);
         write(home, ".codex/AGENTS.md", &pointer);
-        assert!(before.received(&ToolContents::read(home), &[]).is_empty());
+        let now = ToolContents::read(home);
+        assert!(before.received(&now, &[]).is_empty());
+        assert!(before.pointer_line(&now).is_some());
+        assert_eq!(now.pointer_line(&now), None, "said once");
 
         write(
             home,

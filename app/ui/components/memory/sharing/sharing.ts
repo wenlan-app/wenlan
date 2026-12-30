@@ -19,6 +19,14 @@ export function useShares() {
   });
 }
 
+/** Whether something is still being read or could not be, and nothing once it
+ *  was read. Not `isPending`: a read that failed is pending again on every new
+ *  try, and the words on the screen would jump between the two. */
+export function notRead(read: { readonly data: unknown; readonly errorUpdateCount: number }): "loading" | "unavailable" | undefined {
+  if (read.data !== undefined) return undefined;
+  return read.errorUpdateCount > 0 ? "unavailable" : "loading";
+}
+
 export function spaceShare(shares: readonly SharedStatus[] | undefined, space: string): SharedStatus | undefined {
   return shares?.find((share) => share.kind === "space" && share.target === space);
 }

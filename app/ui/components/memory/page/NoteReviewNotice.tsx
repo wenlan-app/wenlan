@@ -117,6 +117,12 @@ export function waitsForAiTool(reason: string | null | undefined): boolean {
   return reason === "waits_for_ai_tool" || reason === "some sentences are not checked yet";
 }
 
+/** Most waiting pages are ones Wenlan leaves as they are, so an AI tool may not
+ *  update them either: only say that they may be out of date (UX-ASK-10). */
+export function waitingMessage(reason: string | null | undefined): "waitsForAiTool" | "mayBeOutOfDate" {
+  return reason === "waits_for_ai_tool" ? "waitsForAiTool" : "mayBeOutOfDate";
+}
+
 export function NoteReviewNotice({ page, onReview, onShowSources, disabled = false, basis, codeBasis }: NoteReviewNoticeProps) {
   const { t } = useTranslation();
   const modelAvailable = useEverydayModelAvailable();
@@ -161,7 +167,7 @@ export function NoteReviewNotice({ page, onReview, onShowSources, disabled = fal
     : refreshBlocked
       ? "updateBlocked"
       : (page.stale_reason === "source_removed" || waitsForAiTool(page.refresh_blocked_reason) && page.stale_reason) && !pageRevisionPending
-        ? "waitsForAiTool"
+        ? waitingMessage(page.refresh_blocked_reason)
       : page.stale_reason === "source_updated" && !pageRevisionPending
         ? "sourceUpdated"
         : null;

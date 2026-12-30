@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Page, UpdatePageInput, UpdatePageOutcome } from "../../../lib/tauri";
+import type { UnsavedPageWords } from "../../../lib/unsavedPageWords";
 import {
   beginPageSave,
   settlePageSave,
@@ -97,6 +98,34 @@ export class PageAutosave {
     this.composing = false;
     this.dirtySince = null;
     this.failedAttempts = 0;
+    this.emit();
+  }
+
+  /** What is typed and not known to be saved, to keep when the window closes. */
+  unsaved(): UnsavedPageWords | null {
+    if (!this.baseline || !this.snapshot().dirty) return null;
+    return {
+      baseline: this.baseline,
+      source: this.source,
+      pending: this.awaitingCanonical ?? (this.state.phase === "pending" || this.state.phase === "retryable" ? this.state.pending : null),
+    };
+  }
+
+  /**
+   * Carries on with words an earlier window could not save. Its last save may
+   * have gone through unheard, so that same one is asked about first.
+   */
+  resume(words: UnsavedPageWords): void {
+    if (!this.baseline || this.readOnly || words.baseline.pageId !== this.baseline.pageId) return;
+    this.baseline = words.baseline;
+    this.source = words.source;
+    this.observedVersion = words.baseline.version;
+    this.state = words.pending
+      ? { phase: "retryable", pending: words.pending, failure: { outcome: "transport" } }
+      : { phase: "idle" };
+    // The caller saves once its editor is ready to take in a newer page.
+    this.dirtySince = Date.now();
+    this.retryAt = Date.now() + MAX_WAIT_MS;
     this.emit();
   }
 
@@ -242,14 +271,16 @@ export class PageAutosave {
   /**
    * Takes in a page changed elsewhere while text here waits to be saved, when
    * the two changed different paragraphs. Returns false, changing nothing,
-   * otherwise; the caller then goes on to `observeCanonical`.
+   * otherwise; the caller then goes on to `observeCanonical`. `keepOpen` takes
+   * it in with nothing typed too, so a caret resting in the text stays there.
    */
-  mergeOnto(page: Page): boolean {
+  mergeOnto(page: Page, keepOpen = false): boolean {
     if (
       page.version < this.observedVersion || this.state.phase !== "idle" ||
       this.running !== null || this.awaitingCanonical !== null ||
-      this.source === this.baseline?.content || !this.mergePage(page)
+      (this.source === this.baseline?.content && (!keepOpen || page.content === this.source)) || !this.mergePage(page)
     ) return false;
+    if (this.source === page.content) this.dirtySince = null;
     this.emit();
     this.schedule();
     return true;

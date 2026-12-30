@@ -931,6 +931,7 @@ pub(crate) fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
         || wenlan_types::about_you::refusal::is_fixed(&reason)
         || reason == wenlan_types::steep::SENTENCE_CHECK_OTHER_READER
         || wenlan_types::responses::says_what_to_fix(&reason)
+        || reason == wenlan_types::rulesync_skill::SKILL_CHANGED_SINCE_READ
     {
         return Some(reason);
     }
@@ -1102,11 +1103,16 @@ pub(crate) fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
         || code == "web_suggestion_refused"
     {
         if let Some((_, detail)) = reason.split_once(':') {
+            let steep = code.starts_with("steep_");
             let detail: String = detail
                 .trim()
                 .chars()
-                .filter(|c| !c.is_control())
-                .take(DETAIL_MAX_CHARS)
+                .filter(|c| !c.is_control() || (steep && *c == '\n'))
+                .take(if steep {
+                    STEEP_MAX_CHARS
+                } else {
+                    DETAIL_MAX_CHARS
+                })
                 .collect();
             if !detail.is_empty() {
                 return Some(format!("{code}: {detail}"));
@@ -1140,6 +1146,10 @@ fn source_read_detail(detail: &str) -> Option<String> {
 /// Longest `code_basis_invalid`, steep, `citations_unsupported` or
 /// `look_refused` explanation kept for the agent.
 const DETAIL_MAX_CHARS: usize = 500;
+
+/// A steep refusal lists the sentences of the page to put back or fix, one a
+/// line: cut short, the agent can't.
+const STEEP_MAX_CHARS: usize = 8000;
 
 #[cfg(test)]
 mod tests {
@@ -1304,6 +1314,13 @@ mod tests {
         let citations = br#"{"error":"steep_citations: the rewrite was not saved: 1 citation(s) name a source number that is not in this claim (3 verified, 0 unverified, 1 stripped)"}"#;
         let reason = parse_api_error_reason(citations).expect("steep reason survives");
         assert!(reason.contains("1 stripped"), "{reason}");
+
+        // The list of sentences to fix arrives whole, one a line.
+        let line = format!("\n- {}", "word ".repeat(100).trim());
+        let whole = format!("steep_invalid: 7 sentence(s) are gone:{}", line.repeat(7));
+        let body = serde_json::json!({ "error": whole }).to_string();
+        let reason = parse_api_error_reason(body.as_bytes());
+        assert_eq!(reason.as_deref(), Some(whole.as_str()));
 
         // A steep code is no licence for an unprefixed message.
         assert_eq!(
