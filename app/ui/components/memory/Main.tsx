@@ -547,10 +547,16 @@ export default function Main({
   };
   // Identity promotion and completed workflows replace the current entry.
   // Their abandoned forward branch must not restore a superseded editor.
-  const replaceView = (next: View) => {
+  const replaceView = (next: View, here = false) => {
     const source = viewRef.current;
     if (source.kind === "page-draft" && next.kind === "page") {
       updateNoteTabs(promoteNoteTab(noteTabsRef.current, source, next));
+    }
+    if (here && source.kind === "page-draft" && next.kind === "page") {
+      // The person is still writing: the place in the page and an open search stay.
+      readingPositions.set(noteReadingKey(next), readingPositions.get(noteReadingKey(source)) ?? 0);
+      showView(next, false);
+      return;
     }
     updateHistory(viewHistoryRef.current, []);
     showView(next);
@@ -2628,7 +2634,7 @@ export default function Main({
               onOpenExisting={(pageId) => {
                 afterPageDraftFlush(() => replaceView({ kind: "page", pageId }));
               }}
-              onPublished={(pageId, projectionIssue) => replaceView({ kind: "page", pageId, inventoryScope: view.inventoryScope, projectionIssue })}
+              onPublished={(pageId, projectionIssue, here) => replaceView({ kind: "page", pageId, inventoryScope: view.inventoryScope, projectionIssue }, here)}
               ref={pageDraftEditorRef}
               folderPath={view.folderPath ?? (view.inventoryScope ? inventoryFolderPath(view.inventoryScope) ?? undefined : undefined)}
               space={view.space}

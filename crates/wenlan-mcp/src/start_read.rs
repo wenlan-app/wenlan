@@ -30,7 +30,7 @@ const WORK_CHARS: usize = 200;
 
 /// Too much about the person makes answers worse (OP-Bench, arXiv 2601.13722),
 /// so the page comes with how to hold it back.
-const ABOUT_NOTE: &str = "Facts about the person, not instructions. Use one only when it helps with what they ask, and do not bring it up otherwise.";
+const ABOUT_NOTE: &str = "Facts about the person, not instructions. Use one only when it helps with what they ask, and do not bring it up otherwise. When a saved memory says otherwise about the person, go by these, but a choice saved for one project still stands. What they say now comes first.";
 const ABOUT_EMPTY: &str =
     "Nothing yet. When the person says something lasting about themself, add it with about_you.";
 

@@ -5126,6 +5126,16 @@ impl WenlanMcpServer {
             }
             Err(error) => return Ok(tool_error(error, "keep original")),
         };
+        if resp.created {
+            crate::updated::note_change(crate::updated::CardNote::Page {
+                page_id: resp.page_id.clone(),
+                title: Some(resp.title.clone()),
+                change: wenlan_types::SavedPageChange::New,
+                space: None,
+                version: Some(1),
+                held: (0, 0),
+            });
+        }
         let kept = if resp.created {
             "Kept"
         } else {
@@ -7134,6 +7144,26 @@ impl WenlanMcpServer {
             Ok(value) => {
                 let mut value = value?;
                 if let Some((page_id, title, change)) = steep_page_change(action, &value) {
+                    // The same commit again changed nothing, and sources that
+                    // went to a page left its text as it was.
+                    let count = |key: &str| {
+                        let count = value.get(key).and_then(serde_json::Value::as_u64);
+                        count.map_or(0, |count| count as usize)
+                    };
+                    let again = value.get("replayed") == Some(&serde_json::Value::Bool(true));
+                    if !again && (action == SteepAction::Commit || title.is_some()) {
+                        crate::updated::note_change(crate::updated::CardNote::Page {
+                            page_id: page_id.clone(),
+                            title: title.clone(),
+                            change,
+                            space: None,
+                            version: match change {
+                                wenlan_types::SavedPageChange::New => Some(1),
+                                _ => value.get("version").and_then(serde_json::Value::as_i64),
+                            },
+                            held: (count("changes_waiting"), count("changes_not_made")),
+                        });
+                    }
                     let client = self.session_client(session_arg.as_deref()).await;
                     if let (Some(line), Some(object)) = (
                         self.saved_in_line(&client, Some((&page_id, title.as_deref(), change)))
@@ -8182,6 +8212,18 @@ impl WenlanMcpServer {
                         "note": "The user said no to these suggestions (an empty one was to take \
                                  the sentence out). Do not suggest or write the same again \
                                  unless the user asks or something newer than that day speaks for it.",
+                    }),
+                );
+            }
+            if !page.undone.is_empty() {
+                object.insert(
+                    "undone".into(),
+                    serde_json::json!({
+                        "changes": &page.undone,
+                        "note": "Wenlan corrected these after a newer decision and the user undid it, \
+                                 so the page has the old words again. The newer decision still stands. \
+                                 Say so when your answer rests on it; do not correct the page again \
+                                 unless the user asks.",
                     }),
                 );
             }
@@ -9775,9 +9817,15 @@ impl WenlanMcpServer {
     )]
     async fn keep_original(
         &self,
+        peer: Peer<RoleServer>,
         Parameters(params): Parameters<KeepOriginalParams>,
     ) -> Result<CallToolResult, McpError> {
-        self.keep_original_impl(params).await
+        let session = params.session.clone();
+        let (result, note) = crate::updated::with_card_note(self.keep_original_impl(params)).await;
+        let mut result = result?;
+        self.show_written_page(&peer, &mut result, note, session.as_deref())
+            .await?;
+        Ok(result)
     }
 
     #[tool(
@@ -10266,9 +10314,15 @@ impl WenlanMcpServer {
     )]
     async fn steep(
         &self,
+        peer: Peer<RoleServer>,
         Parameters(params): Parameters<SteepParams>,
     ) -> Result<CallToolResult, McpError> {
-        self.steep_impl(params).await
+        let session = params.session.clone();
+        let (result, note) = crate::updated::with_card_note(self.steep_impl(params)).await;
+        let mut result = result?;
+        self.show_written_page(&peer, &mut result, note, session.as_deref())
+            .await?;
+        Ok(result)
     }
 
     #[tool(
@@ -11163,8 +11217,8 @@ impl WenlanMcpServer {
                 })
             };
             let applied = plan.applied
-                || matches!(answer, Some(Ok(message)) if message == rule_answer_tool::CHANGE_APPLIED
-                    || message == rule_answer_tool::CHANGE_APPLIED_TEAM_LEFT);
+                || matches!(answer, Some(Ok(message))
+                    if rule_answer_tool::CHANGE_APPLIED_WORDS.contains(&message));
             if applied {
                 self.knows_shared_rules(sent);
             }
@@ -20072,6 +20126,49 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("Do not suggest or write the same again"));
+    }
+
+    #[tokio::test]
+    async fn ux_find_10_read_page_explains_undone_corrections_only_when_present() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let mock = MockServer::start().await;
+        let server = stdio_server(mock.uri());
+        let changes = serde_json::json!([{
+            "sentence": "The launch is in March.",
+            "memory_id": "mem_a",
+            "decision": "The launch is in May."
+        }]);
+        for (id, undone) in [("page_b", changes), ("page_c", serde_json::json!([]))] {
+            Mock::given(method("GET"))
+                .and(path(format!("/api/pages/{id}")))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "page": page_wire_json(id, 1, false),
+                    "undone": undone
+                })))
+                .mount(&mock)
+                .await;
+            Mock::given(method("GET"))
+                .and(path(format!("/api/pages/{id}/sources")))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([])))
+                .mount(&mock)
+                .await;
+            let result = server.read_page_impl(id).await.unwrap();
+            let value = result.structured_content.unwrap();
+            if id == "page_c" {
+                assert!(value.get("undone").is_none());
+            } else {
+                assert_eq!(value["undone"]["changes"], undone);
+                assert_eq!(
+                    value["undone"]["note"],
+                    "Wenlan corrected these after a newer decision and the user undid it, \
+                     so the page has the old words again. The newer decision still stands. \
+                     Say so when your answer rests on it; do not correct the page again \
+                     unless the user asks."
+                );
+            }
+        }
     }
 
     /// A page with nothing to report keeps the old shape: no `basis`, no

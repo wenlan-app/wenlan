@@ -1036,7 +1036,11 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
                 "The team's Rules are reviewed outside one Space. Run without WENLAN_SPACE."
             );
         }
-        command.require_person(agent_name.is_some() || session.is_some())?;
+        command.require_person(
+            agent_name.is_some()
+                || session.is_some()
+                || (!command.changes_nothing_yet() && commands::page_tools::in_an_ai_tools_shell()),
+        )?;
         if command.open_to_ai_tools() {
             // An AI tool's offer goes as their AI tool, never as the person.
             client::WenlanClient::for_local_rules_with_identity(
@@ -1065,7 +1069,11 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
                 "The team's skills are shared outside one Space. Run without WENLAN_SPACE."
             );
         }
-        command.require_person(agent_name.is_some() || session.is_some())?;
+        command.require_person(
+            agent_name.is_some()
+                || session.is_some()
+                || (!command.changes_nothing_yet() && commands::page_tools::in_an_ai_tools_shell()),
+        )?;
         if command.open_to_ai_tools() {
             // An AI tool's offer goes as their AI tool, never as the person.
             client::WenlanClient::for_local_rules_with_identity(

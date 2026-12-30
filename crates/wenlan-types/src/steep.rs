@@ -248,6 +248,15 @@ pub struct SteepCommitResponse {
     /// `written`, `review_card`, `still_accurate`, `unchanged`, `released` or
     /// `judged`.
     pub outcome: String,
+    /// For `written`: the page's version it wrote.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<i64>,
+    /// Changes of the rewrite to the person's own sentences: they wait for
+    /// the person's OK, or were not made.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub changes_waiting: u32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub changes_not_made: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revision_card_id: Option<String>,
     /// How many cited sentences the source text backs, e.g. `4/5 verified`.

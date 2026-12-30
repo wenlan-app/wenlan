@@ -3099,8 +3099,14 @@ async fn pass(
         let names = texts
             .flat_map(crate::attachments::referenced_attachments)
             .collect();
+        // One only an archived page shows still travels, but is not worth a line.
+        let open = local.values().filter(|page| page.status == "active");
+        let shown = open
+            .flat_map(|page| crate::attachments::referenced_attachments(&page.content))
+            .collect();
         let (folder, root) = (ctx.folder.clone(), root.to_path_buf());
-        let stay = tokio::task::spawn_blocking(move || pictures::exchange(&folder, &root, &names))
+        let exchange = move || pictures::exchange(&folder, &root, &names, &shown);
+        let stay = tokio::task::spawn_blocking(exchange)
             .await
             .map_err(|error| WenlanError::Generic(format!("shared folder task: {error}")))?;
         say_not_synced(settings_path, "pictures", stay);

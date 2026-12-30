@@ -29,11 +29,12 @@ const LARGEST: u64 = 20 * 1024 * 1024;
 const ROOM: u64 = 200 * 1024 * 1024;
 
 /// Gives the folder the pictures called `names` that it lacks, and takes the
-/// ones that are missing here. Answers with the ones that stay here.
+/// ones that are missing here. Answers with those of `shown` that stay here.
 pub(super) fn exchange(
     folder: &Path,
     pages_root: &Path,
     names: &BTreeSet<String>,
+    shown: &BTreeSet<String>,
 ) -> Vec<NotSynced> {
     let mut stay = Vec::new();
     if !names.iter().any(|name| kind_for_name(name).is_some()) {
@@ -45,12 +46,14 @@ pub(super) fn exchange(
     let here = pages_root.join(ATTACHMENTS_DIR);
     for name in names.iter().filter(|name| kind_for_name(name).is_some()) {
         let file = here.join(name);
-        let mut stays = |shown: &str, why| {
-            stay.push(NotSynced {
-                kind: NotSyncedKind::Picture,
-                name: shown.to_owned(),
-                why,
-            });
+        let mut stays = |called: &str, why| {
+            if shown.contains(name) {
+                stay.push(NotSynced {
+                    kind: NotSyncedKind::Picture,
+                    name: called.to_owned(),
+                    why,
+                });
+            }
         };
         let Some(hash) = hash_in(name) else {
             if file.is_file() {
@@ -226,7 +229,7 @@ mod tests {
             .into_iter()
             .cloned()
             .collect();
-        let stay = exchange(&folder, &pages, &names);
+        let stay = exchange(&folder, &pages, &names, &names);
         let why: Vec<_> = stay.iter().map(|one| one.why).collect();
         assert_eq!(why.len(), 3);
         assert!(why.contains(&TooLarge) && why.contains(&NotFromWenlan));
@@ -236,7 +239,7 @@ mod tests {
 
         // Drawn on here since: it stays as the person left it.
         std::fs::write(here.join(&sent), png(40)).unwrap();
-        exchange(&folder, &pages, &names);
+        exchange(&folder, &pages, &names, &names);
         assert_eq!(std::fs::read(here.join(&sent)).unwrap(), png(40));
     }
 }

@@ -57,7 +57,9 @@ use crate::llm_provider::{LlmBackend, LlmProvider, LlmRequest};
 use crate::pages::Page;
 use crate::read_scope::ReadScope;
 use crate::typed_line::TypedLine;
-use wenlan_types::authorship::{PageSentence, SentenceAuthor, SentenceProposeRequest};
+use wenlan_types::authorship::{
+    PageSentence, SentenceAuthor, SentenceProposeRequest, UndoneChange,
+};
 use wenlan_types::requests::UpdatePageRequest;
 use wenlan_types::steep::{CheckedPage, OwnSentenceChange};
 
@@ -1206,6 +1208,35 @@ async fn all_changed(db: &MemoryDB) -> Result<Changed, WenlanError> {
         .await?
         .and_then(|raw| serde_json::from_str(&raw).ok())
         .unwrap_or_default())
+}
+
+/// Old sentences back on this page whose newer decision still stands in its Space.
+pub async fn undone_changes(db: &MemoryDB, page: &Page) -> Result<Vec<UndoneChange>, WenlanError> {
+    let Some(changed) = all_changed(db).await?.remove(&page.id) else {
+        return Ok(Vec::new());
+    };
+    let on_page: HashMap<_, _> = crate::authorship::sentence_units(&page.content)
+        .into_iter()
+        .map(|unit| (unit.hash, unit.text))
+        .collect();
+    let scope = crate::sentences::page_scope(page);
+    let mut undone = Vec::new();
+    for (memory_id, hash) in changed {
+        let Some(sentence) = on_page.get(&hash) else {
+            continue;
+        };
+        if !db.memory_stands(&memory_id).await? {
+            continue;
+        }
+        if let Some(memory) = db.get_memory_detail_scoped(&memory_id, &scope).await? {
+            undone.push(UndoneChange {
+                sentence: sentence.clone(),
+                memory_id,
+                decision: memory.content,
+            });
+        }
+    }
+    Ok(undone)
 }
 
 /// Remember that this memory changed this sentence of the page.

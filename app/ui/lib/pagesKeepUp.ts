@@ -81,6 +81,8 @@ export function pagesKeepUp(client: QueryClient, newest: Newest): () => void {
 
   const readLists = async (before: readonly Page[], why: string) => {
     for (const page of before) had.add(page.id);
+    // Settled only at the end: Wenlan may be away before the check below answers.
+    readFor = "";
     const began = Date.now();
     await Promise.all(LISTS.map((queryKey) => client.invalidateQueries({ queryKey })));
     restUntil = Date.now() + Math.max(REST_MS, REST_PER_READ * (Date.now() - began));

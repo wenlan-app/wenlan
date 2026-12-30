@@ -136,7 +136,12 @@ pub async fn handle_untold(
         } else {
             Told::page
         };
-        pages.extend(read(&told, &now.id, &now.title, now.version, &history));
+        let mut page = read(&told, &now.id, &now.title, now.version, &history);
+        // The undo of an added page takes no page that was kept as it is.
+        if let Some(page) = page.as_mut().filter(|page| page.added) {
+            page.back_to = page.back_to.filter(|_| now.creation_kind != "original");
+        }
+        pages.extend(page);
     }
     pages.sort_by_key(|page| std::cmp::Reverse(page.at));
     // Nothing is told by a card with no line on it.

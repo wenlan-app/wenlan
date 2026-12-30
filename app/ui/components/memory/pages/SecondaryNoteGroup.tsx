@@ -265,8 +265,9 @@ export const SecondaryNoteGroup = forwardRef<SecondaryNoteGroupHandle, Props>(fu
       return true;
     }, beforeKey);
   };
-  const replace = (next: NoteView) => {
+  const replace = (next: NoteView, here = false) => {
     const previous = viewRef.current;
+    if (previous && here) readingPositions.set(noteReadingKey(next), readingPositions.get(noteReadingKey(previous)) ?? 0);
     if (previous) {
       const tab = tabsRef.current.find(item => matchesNote(item, previous));
       if (tab) draftIdentityByTab.current.delete(tab.key);
@@ -320,7 +321,7 @@ export const SecondaryNoteGroup = forwardRef<SecondaryNoteGroupHandle, Props>(fu
             onDraftIdentity={reportDraftIdentity}
             onTitleChange={rename} onBack={() => { const tab = tabsRef.current.find(tab => matchesNote(tab, view)); if (tab) void close(tab); }}
             onOpenExisting={pageId => onOpenNote({ kind: "page", pageId })}
-            onPublished={(pageId, projectionIssue) => replace({ kind: "page", pageId, inventoryScope: view.inventoryScope, projectionIssue })} />}
+            onPublished={(pageId, projectionIssue, here) => replace({ kind: "page", pageId, inventoryScope: view.inventoryScope, projectionIssue }, here)} />}
       </NoteGroupFrame>
     </ReferenceNavigationProvider>}
   </div>, mount);
