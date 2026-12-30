@@ -19,6 +19,12 @@ pub(super) fn code_of(id: &str) -> String {
     undo_code("rules", id, 0)
 }
 
+/// The same line added again after it went is a share of its own, under the
+/// same id, so its code counts the time: an older card does not take it back.
+pub(super) fn shared_code(id: &str, at: u64) -> String {
+    undo_code("rules", id, i64::try_from(at).unwrap_or(i64::MAX))
+}
+
 /// Lines held off the tools can join a change after a card showed it, so its
 /// code counts them: the older card then neither covers the new line nor
 /// takes it back.
@@ -47,10 +53,7 @@ pub(in crate::rulesync_routes) fn untold_in(manifest: &Manifest, told: &Told) ->
         .filter_map(|change| made_by_itself(manifest, change));
     let shared = super::super::rule_line_share::shared_lines_waiting(manifest, None);
     let mut rules: Vec<_> = made
-        .chain(shared.into_iter().filter_map(|line| {
-            let moved_on = shared_moved_on(manifest, line.at);
-            shared_by_itself(line, moved_on)
-        }))
+        .chain(shared.into_iter().filter_map(shared_by_itself))
         .filter(|rule| !told.covers(rule.at, &rule.code))
         .collect();
     rules.sort_by_key(|rule| std::cmp::Reverse(rule.at));
@@ -149,21 +152,10 @@ fn any_touches<'a>(
     })
 }
 
-/// Whether the shared rules were changed on record after `at`. A line shared
-/// then can have been taken out and put back with the person's yes. Times are whole
-/// seconds, so a tie counts as later.
-pub(super) fn shared_moved_on(manifest: &Manifest, at: u64) -> bool {
-    let later = manifest
-        .auto_changes
-        .iter()
-        .filter(|change| u64::try_from(change.at).is_ok_and(|then| then >= at));
-    any_touches(later, &PersonalRuleLayer::Shared)
-}
-
-fn shared_by_itself(line: RuleLinesSharedLine, moved_on: bool) -> Option<UntoldRule> {
+fn shared_by_itself(line: RuleLinesSharedLine) -> Option<UntoldRule> {
     let lines = line.lines.iter().map(String::as_str);
     Some(UntoldRule {
-        code: code_of(&line.id),
+        code: shared_code(&line.id, line.at),
         kind: UntoldRuleKind::Shared,
         from: Default::default(),
         by: Some(line.tool).filter(|tool| !tool.is_empty()),
@@ -171,7 +163,7 @@ fn shared_by_itself(line: RuleLinesSharedLine, moved_on: bool) -> Option<UntoldR
         tools: line.tools,
         waiting: line.waiting,
         text: signed_line_changes(&signed('+', lines))?,
-        moved_on,
+        moved_on: false,
         at: i64::try_from(line.at).unwrap_or(i64::MAX),
     })
 }
