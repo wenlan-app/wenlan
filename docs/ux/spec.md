@@ -947,7 +947,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
 - **UX-HAND-14** `shipped` One read is enough for an AI tool to begin. Reading
   the person's shared rules also gives the names of the rules read only when
   they fit, the names of the skills, and the current work: the last session and
-  the newest open items of this Space, or the Space names when none is set.
+  the newest open items of this Space, or the Space names when none is set,
+  the one worked in last first and named as such.
   Each comes with a line on when to use it, shorter or left out when there are
   very many; the text stays one read away by
   name, and the lists stay short enough to show. When a part cannot be read,
@@ -1377,7 +1378,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   When it says the new one takes the place of one of them, the copy already
   saved is linked to it and nothing is stored twice; the earlier one is marked
   as replaced, and its pages catch up as in UX-HAND-7. Wenlan never decides
-  this from similar words by itself. Tests
+  this from similar words by itself. When the one it replaces was itself another
+  AI tool's correction, the reply says what that one said, so the tool tells you
+  (proposed by the agents, not yet confirmed by Qi-Xuan; test
+  `the_second_correction_of_one_fact_hears_of_the_first`). Tests
   `ux_who_15_a_saved_decision_is_shown_the_ones_it_may_replace`,
   `ux_who_15_a_changed_fact_is_shown_the_one_it_is_like` and
   `ux_who_15_a_save_reply_names_what_it_may_replace_once`.
@@ -2342,8 +2346,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   teammate, and pages (many tools may have written in one) carry no credit; and the
   answer names the tool, never "you told Claude Code", since a saved memory does
   not show who said it. Text written for others or kept (a mail, a page, code, a
-  memory) never carries it. What was saved on the web is credited to "an AI tool on
-  the web": Wenlan does not keep which app it was, so one web app gets no credit for
+  memory) never carries it, and no line about it goes around that text. What was
+  saved on the web is credited to "an AI tool on the web": Wenlan does not keep which app it was, so one web app gets no credit for
   what another one saved. A newly saved fact or decision is not called
   unconfirmed: it waits for nobody's yes, and the mark made answers send the person
   off to check it.
@@ -2912,7 +2916,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   waits. When the model names a contradiction but leaves out one of the two
   sentences, it is asked once more before the memory is saved as news.
   (Proposed by the agents, not yet confirmed by Qi-Xuan.)
-  A tool merely dropping
+  An AI tool whose question was closed or not shown is told that the memory
+  still waits. A tool merely dropping
   its note changes nothing (2026-11-21 D10: a copy dropping a line is not a
   decision that it no longer holds).
   原文：brief v3「A corrected or deleted fact can live on and keep spreading」；Astra "Prove stale facts stop spreading before proving more facts spread."（2026-12-10）。

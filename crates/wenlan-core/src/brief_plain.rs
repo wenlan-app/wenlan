@@ -42,6 +42,12 @@ pub struct BriefPlain {
     pub written_at: i64,
 }
 
+/// Who tidies the Brief at night: background AI, so not work the person did.
+pub const NIGHT_CALLER: &str = "wenlan-night";
+
+/// Who writes up a conversation that went quiet without a handoff.
+pub const IDLE_FILL_CALLER: &str = "wenlan-idle-fill";
+
 /// The app-metadata key for one Space's plain lines.
 pub fn metadata_key(space_id: &str) -> String {
     format!("brief_plain_v1:{space_id}")

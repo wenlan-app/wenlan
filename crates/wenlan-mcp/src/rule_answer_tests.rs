@@ -2614,6 +2614,42 @@ async fn ux_mem_7_only_the_host_sees_and_decides_the_two_versions() {
     daemon.verify().await;
 }
 
+/// A box that was closed or never shown must not read as "nothing waits".
+#[tokio::test]
+async fn ux_chat_33_a_closed_box_says_the_held_memory_still_waits() {
+    let daemon = MockServer::start().await;
+    let mut held = waiting_memory("mem_held", "The launch is on 3 March.");
+    held["on_hold"] = "Codex remembers it differently: The launch is on 7 April.".into();
+    Mock::given(method("POST"))
+        .and(path("/api/memory/list"))
+        .and(body_partial_json(json!({"held": true})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"memories": [held]})))
+        .mount(&daemon)
+        .await;
+    nothing_else_waits(&daemon).await;
+    let (mut client, _, _task) = McpTestClient::connect_with(
+        server(daemon.uri()),
+        client_info(),
+        json!({"elicitation": {}}),
+    )
+    .await;
+    let call = json!({"name": "decide_held_memory", "arguments": {}});
+    let reply = client
+        .request_answering("tools/call", call, |_| Some(answered("cancel")))
+        .await;
+    let said = text_of(&reply);
+    assert!(said.contains("1 memory on hold still waits"), "{said}");
+    assert!(said.contains("wenlan memories decide"), "{said}");
+    // A no to answering now is a choice: it is not asked again.
+    let call = json!({"name": "decide_held_memory", "arguments": {}});
+    let reply = client
+        .request_answering("tools/call", call, |_| Some(answered("decline")))
+        .await;
+    let said = text_of(&reply);
+    assert!(said.contains("chose not to answer now"), "{said}");
+    assert!(said.contains("stays on hold"), "{said}");
+}
+
 /// Every other list of memories the tool asks for is empty.
 async fn nothing_else_waits(daemon: &MockServer) {
     Mock::given(method("POST"))

@@ -1097,7 +1097,7 @@ pub struct BriefParams {
     #[schemars(
         description = "Optional Brief item id. When present, that item's AI-facing details are returned; other items remain one-line only."
     )]
-    #[serde(default)]
+    #[serde(default, alias = "item_id")]
     pub item: Option<String>,
     #[schemars(
         description = "Work items are listed newest first and the list is cut to keep the reply readable whole; the reply says how many were not shown. Pass that count's offset (items to skip) to read the next ones. Default 0."
@@ -4479,7 +4479,8 @@ impl WenlanMcpServer {
         };
         let request = SaveSkillRequest {
             name: params.name,
-            description,
+            // The store takes one line; a wrapped one says the same.
+            description: description.split_whitespace().collect::<Vec<_>>().join(" "),
             body,
             files: params
                 .files
@@ -5365,25 +5366,25 @@ impl WenlanMcpServer {
         Some(found.results)
     }
 
-    /// The person's Space names, sorted. Empty for a locked or team
+    /// The person's Space names, the one worked in last first. Empty for a locked or team
     /// connection, which may not see every Space, and when the read fails.
     async fn names_of_spaces(&self) -> Vec<String> {
+        let spaces = self.spaces_to_name().await;
+        spaces.into_iter().map(|space| space.name).collect()
+    }
+
+    /// The Spaces behind [`Self::names_of_spaces`], the one worked in last first.
+    async fn spaces_to_name(&self) -> Vec<wenlan_types::Space> {
         if self.transport != TransportMode::Stdio
             || crate::lock_state::is_locked()
             || self.agent_identity.team_member().is_some()
         {
             return Vec::new();
         }
-        let mut names: Vec<String> = self
-            .client
-            .space_names()
-            .await
-            .into_iter()
-            .flatten()
-            .filter(|name| !name.contains(char::is_control))
-            .collect();
-        names.sort_unstable();
-        names
+        let spaces = self.client.spaces_by_last_work().await;
+        let mut spaces = spaces.unwrap_or_default();
+        spaces.retain(|space| !space.name.contains(char::is_control));
+        spaces
     }
 
     async fn space_read_error(
@@ -5453,12 +5454,17 @@ impl WenlanMcpServer {
             wenlan_types::BriefReadState::SpaceNotResolved => {
                 // A new install has no Space yet: say that nothing is wrong
                 // and what makes one, so the tool does not report a failure.
-                let names = self.names_of_spaces().await;
+                let spaces = self.spaces_to_name().await;
+                let last = spaces.first().filter(|space| space.worked_at.is_some());
+                let last = last.map_or_else(String::new, |space| {
+                    format!(" The one worked in last is {}.", space.name)
+                });
+                let names: Vec<_> = spaces.iter().map(|space| space.name.as_str()).collect();
                 let next = if names.is_empty() {
                     "The first save from a repository of theirs makes one; pass `space` to read another Space's Brief.".to_string()
                 } else {
                     format!(
-                        "The user's Spaces: {}. If this chat is about one of them, call brief again with `space` set to it, and pass the same `space` when you save.",
+                        "The user's Spaces: {}.{last} If this chat is about one of them, call brief again with `space` set to it, and pass the same `space` when you save.",
                         names.join(", ")
                     )
                 };
@@ -11243,7 +11249,7 @@ impl WenlanMcpServer {
         self.about_you_impl(params).await
     }
     #[tool(
-        description = "Read personal rules by layer: shared, tool or read_when_needed; ask if unspecified. shared also names other rules, skills and open work. Local stdio only.",
+        description = "Read personal rules by layer: shared (the default), tool or read_when_needed. shared also names other rules, skills and open work. Local stdio only.",
         annotations(
             title = "Read personal rules",
             read_only_hint = true,
@@ -12718,9 +12724,6 @@ fn missing_argument_reply(
 ) -> Option<&'static str> {
     let missing = |key: &str| args.is_none_or(|args| !args.contains_key(key));
     match tool {
-        "read_personal_rules" if missing("layer") => Some(
-            "read_personal_rules needs `layer`: `shared`, `read_when_needed`, or a tool name such as `claude-code`.",
-        ),
         "read_page" if missing("page_id") => Some(
             "read_page needs a page ID. Find the page with recall or list_pages, then pass its ID as page_id.",
         ),
@@ -17917,9 +17920,8 @@ mod tests {
     fn a_read_tool_without_its_argument_says_what_to_pass() {
         let empty = serde_json::Map::new();
         for args in [None, Some(&empty)] {
-            assert!(missing_argument_reply("read_personal_rules", args)
-                .unwrap()
-                .starts_with("read_personal_rules needs `layer`"));
+            // Without a layer it reads the shared rules.
+            assert_eq!(missing_argument_reply("read_personal_rules", args), None);
             assert!(missing_argument_reply("read_page", args)
                 .unwrap()
                 .starts_with("read_page needs a page ID"));
