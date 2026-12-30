@@ -297,7 +297,7 @@ describe("material cards", () => {
       file("sea.wav", "/f/sea.wav", "ok", { kind: "audio", dropped: { reason: "cut off" }, said: "Dropped: cut off" }),
     ]);
     const onOpenCard = vi.fn();
-    const text = "- Opens on `/f/rain.wav`\n- Boat `/f/boat.wav`\n- Picked: calmer `/f/wind.wav`\n- Dropped: cut off `/f/sea.wav`";
+    const text = "- Opens on `/f/rain.wav`\n- Boat `/f/boat.wav`\n- `/f/wind.wav` Picked: calmer\n- `/f/sea.wav` Dropped: cut off";
     render(<QueryClientProvider client={client}><PageFiles page={{ ...page, content: text }} onOpenCard={onOpenCard}>
       <ContentRenderer content={text} variant="detail" preserveMarkdown />
     </PageFiles></QueryClientProvider>);
@@ -305,8 +305,8 @@ describe("material cards", () => {
     expect(await within(rain).findByText(/Dropped in Library: too busy/)).toBeInTheDocument();
     expect(boat.querySelector('[data-state="missing"]')).not.toBeNull();
     expect(boat.querySelector('[data-state="dropped"]')!.textContent).toBe("Dropped in Library");
-    expect(wind.textContent).toBe("Picked: calmer /f/wind.wav");
-    expect(sea.textContent).toBe("Dropped: cut off /f/sea.wav");
+    expect(wind.textContent).toBe("/f/wind.wav Picked: calmer");
+    expect(sea.textContent).toBe("/f/sea.wav Dropped: cut off");
     fireEvent.click(within(rain).getByRole("button", { name: "See the one picked" }));
     expect(onOpenCard).toHaveBeenCalledWith("page_l", "Storm");
   });
