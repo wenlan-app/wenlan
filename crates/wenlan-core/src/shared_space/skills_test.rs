@@ -239,6 +239,25 @@ fn ux_sign_13_changes_to_one_skill_on_both_computers_come_together() {
 }
 
 #[test]
+fn ux_sign_13_a_skill_never_ends_up_with_only_its_header() {
+    let dir = tempfile::tempdir().unwrap();
+    let was = "---\nname: notes\n---\nAsk first.\n\nRun the tests.\n\nThen tag it.\n";
+    let less = |gone: &str| was.replace(gone, "");
+    let mac_text = less("Ask first.\n\nRun the tests.\n\n");
+    let pc_text = less("Then tag it.\n");
+    let [mac, pc] = changed_on_both(dir.path(), was, &mac_text, &pc_text);
+    let [(in_use, other)] = &mac.kept()[..] else {
+        panic!("{:?}", mac.kept());
+    };
+    assert_eq!(
+        (mac.text("notes"), pc.text("notes")),
+        (&**in_use, &**in_use)
+    );
+    let both: BTreeSet<&String> = [in_use, other].into();
+    assert_eq!(both, [&mac_text, &pc_text].into());
+}
+
+#[test]
 fn ux_sign_13_the_same_line_changed_on_both_computers_keeps_both_versions() {
     let dir = tempfile::tempdir().unwrap();
     let [mut mac, mut pc] = changed_on_both(dir.path(), "one", "from the Mac", "from the PC");

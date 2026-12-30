@@ -37,6 +37,7 @@ use super::{common_base, common_bases, share_settings_at, Scope, ShareSettings, 
 use crate::db::MemoryDB;
 use crate::error::WenlanError;
 use crate::rulesync_skill::{preview, skill_name};
+use crate::skill_registry::front_matter_text;
 
 /// A skill's files: path to text.
 pub type SkillTexts = BTreeMap<String, String>;
@@ -453,6 +454,17 @@ fn text_of(versions: &[RuleVersion], kept: &Kept) -> Option<String> {
     files_of(version)?.remove(&kept.file)
 }
 
+/// Whether a SKILL.md has more than its header. Each computer can take out
+/// the part the other one left.
+fn says_something(skill_md: &str) -> bool {
+    let mut lines = skill_md.trim_start().lines();
+    if front_matter_text(skill_md).is_some() {
+        lines.next();
+        lines.find(|line| line.trim_end() == "---");
+    }
+    lines.any(|line| !line.trim().is_empty())
+}
+
 /// `newest` and `other`, both edits of `base`, as one skill, and the texts of
 /// `other` that it has no place for.
 fn joined(base: &SkillTexts, newest: &SkillTexts, other: &SkillTexts) -> (SkillTexts, SkillTexts) {
@@ -465,7 +477,9 @@ fn joined(base: &SkillTexts, newest: &SkillTexts, other: &SkillTexts) -> (SkillT
             _ if new == old || old == was => new.cloned(),
             _ if new == was => old.cloned(),
             (Some(new), Some(old)) => {
-                let both = was.and_then(|was| merge3(was, new, old));
+                let both = was
+                    .and_then(|was| merge3(was, new, old))
+                    .filter(|both| path != "SKILL.md" || says_something(both));
                 if both.is_none() {
                     left_over.insert(path.clone(), old.clone());
                 }
