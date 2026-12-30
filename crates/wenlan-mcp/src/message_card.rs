@@ -10,7 +10,7 @@
 //! inside the Claude app. Everywhere else each call keeps its own card, since
 //! two chats on one connection would end up on each other's.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use wenlan_types::receipt::{UpdatedCard, UpdatedItem};
@@ -62,6 +62,8 @@ pub(super) struct MessageChanges(
     Arc<Mutex<Vec<UpdatedItem>>>,
     /// The version Steep's check told last, by page and the version it started from.
     Arc<Mutex<HashMap<(String, i64), i64>>>,
+    /// The pages this chat added.
+    Arc<Mutex<HashSet<String>>>,
 );
 
 impl MessageChanges {
@@ -72,8 +74,21 @@ impl MessageChanges {
             known.waits_as.is_none() || items.iter().all(|item| item.waits_as != known.waits_as)
         });
         for item in items {
-            fold(&mut noted, item);
+            if !self.added_before(&item) {
+                fold(&mut noted, item);
+            }
         }
+    }
+
+    /// A save sent again gets its first answer again. A page is added once.
+    fn added_before(&self, item: &UpdatedItem) -> bool {
+        let made =
+            item.action.as_deref() == Some("created") && item.not_done.is_none() && !item.waiting;
+        let Some(page) = item.page.as_ref().filter(|_| made) else {
+            return false;
+        };
+        let mut added = self.2.lock().unwrap_or_else(PoisonError::into_inner);
+        !added.insert(page.id.clone())
     }
 
     /// Every reply of Steep's check lists all it changed so far: the version
@@ -383,6 +398,7 @@ mod tests {
         );
 
         // Renamed right after it was added: still one new page, by its new name.
+        let changes = MessageChanges::default();
         let mut added = page("created", (0, 1), "", "One.");
         added.undo = Some(UndoStep::AddedPage {
             id: "p".into(),

@@ -1708,6 +1708,8 @@ async fn ux_chat_30_a_page_steep_wrote_or_that_was_kept_is_on_this_chats_card() 
         assert_eq!(only.is_object(), *tool == "steep", "{reply}");
         assert_eq!(only["show_changes"].is_string(), *tool == "steep");
     }
+    // The AI sends a save again, before the card and after it.
+    client.call_tool("steep", calls[1].1.clone()).await;
     let shown = client.call_tool("show_changes", json!({})).await;
     let items = card_of(&shown).items;
     let told: Vec<_> = items
@@ -1733,7 +1735,11 @@ async fn ux_chat_30_a_page_steep_wrote_or_that_was_kept_is_on_this_chats_card() 
     let offer = &shown["result"]["_meta"]["wenlan/card-undo"];
     assert!(offer["key"].is_string(), "{shown}");
     assert!(offer.to_string().contains("Drawing"), "{offer}");
+    assert_eq!(offer["count"], 2, "{offer}");
     assert!(!offer.to_string().contains("Budget"), "{offer}");
+    client.call_tool("steep", calls[1].1.clone()).await;
+    let again = client.call_tool("show_changes", json!({})).await;
+    assert!(!again.to_string().contains("Page added"), "{again}");
     task.abort();
 
     // Where each call draws its own card, these two still have none.
