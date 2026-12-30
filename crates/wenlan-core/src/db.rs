@@ -43575,6 +43575,7 @@ impl MemoryDB {
                            WHERE superseder.supersedes = memories.source_id
                              AND superseder.pending_revision = 0
                              AND superseder.source = 'memory'
+                             AND COALESCE(superseder.supersede_mode, '') <> 'evicted'
                        )
                      LIMIT 1",
                     libsql::params![
@@ -43728,6 +43729,7 @@ impl MemoryDB {
                            WHERE superseder.supersedes = memories.source_id
                              AND superseder.pending_revision = 0
                              AND superseder.source = 'memory'
+                             AND COALESCE(superseder.supersede_mode, '') <> 'evicted'
                        )
                      LIMIT 1",
                     libsql::params![source_id, expected_version, scope_mode, scope_space, UNFILED_SPACE_ID],
@@ -44657,6 +44659,7 @@ impl MemoryDB {
                            WHERE superseder.supersedes = memories.source_id
                              AND superseder.pending_revision = 0
                              AND superseder.source = 'memory'
+                             AND COALESCE(superseder.supersede_mode, '') <> 'evicted'
                        )
                      LIMIT 1",
                     libsql::params![
@@ -45034,11 +45037,13 @@ impl MemoryDB {
                      WHERE m.source = 'memory' AND m.chunk_index = 0 \
                        AND {only} \
                        AND COALESCE(m.pending_revision, 0) = 0 \
+                       AND COALESCE(m.supersede_mode, '') <> 'evicted' \
                        AND NOT EXISTS ( \
                            SELECT 1 FROM memories superseder \
                            WHERE superseder.supersedes=m.source_id \
                              AND superseder.pending_revision=0 \
                              AND superseder.source='memory' \
+                             AND COALESCE(superseder.supersede_mode, '') <> 'evicted' \
                        ) \
                        AND ( \
                            es.source_id IS NULL \
@@ -45409,11 +45414,13 @@ impl MemoryDB {
                 "SELECT source_id, content FROM memories
                  WHERE source = 'memory' AND chunk_index=0 AND entity_id IS NULL
                    AND COALESCE(pending_revision, 0)=0
+                   AND COALESCE(supersede_mode, '') <> 'evicted'
                    AND NOT EXISTS (
                        SELECT 1 FROM memories superseder
                        WHERE superseder.supersedes=memories.source_id
                          AND superseder.pending_revision=0
                          AND superseder.source='memory'
+                         AND COALESCE(superseder.supersede_mode, '') <> 'evicted'
                    )
                    AND content IS NOT NULL AND content != ''
                  ORDER BY last_modified DESC
@@ -45597,6 +45604,7 @@ impl MemoryDB {
                            WHERE superseder.supersedes = memories.source_id
                              AND superseder.pending_revision = 0
                              AND superseder.source = 'memory'
+                             AND COALESCE(superseder.supersede_mode, '') <> 'evicted'
                        )
                      LIMIT 1",
                     libsql::params![
@@ -52990,11 +52998,13 @@ impl MemoryDB {
                    ON es.source_id=m.source_id AND es.step_name='title_enrich'
                  WHERE m.source='memory' AND m.chunk_index=0
                    AND COALESCE(m.pending_revision, 0)=0
+                   AND COALESCE(m.supersede_mode, '') <> 'evicted'
                    AND NOT EXISTS (
                        SELECT 1 FROM memories superseder
                        WHERE superseder.supersedes=m.source_id
                          AND superseder.pending_revision=0
                          AND superseder.source='memory'
+                         AND COALESCE(superseder.supersede_mode, '') <> 'evicted'
                    )
                    AND COALESCE(m.is_recap, 0)=0
                    AND m.source_id NOT LIKE 'merged_%'
@@ -53071,6 +53081,7 @@ impl MemoryDB {
                            WHERE superseder.supersedes=memories.source_id
                              AND superseder.pending_revision=0
                              AND superseder.source='memory'
+                             AND COALESCE(superseder.supersede_mode, '') <> 'evicted'
                        )",
                     libsql::params![title, source_id, expected_title, expected_version],
                 )
@@ -53180,11 +53191,13 @@ impl MemoryDB {
                   AND growth.step_name='page_growth'
                  WHERE m.source='memory' AND m.chunk_index=0
                    AND COALESCE(m.pending_revision, 0)=0
+                   AND COALESCE(m.supersede_mode, '') <> 'evicted'
                    AND NOT EXISTS (
                        SELECT 1 FROM memories superseder
                        WHERE superseder.supersedes=m.source_id
                          AND superseder.pending_revision=0
                          AND superseder.source='memory'
+                         AND COALESCE(superseder.supersede_mode, '') <> 'evicted'
                    )
                    AND COALESCE(m.is_recap, 0)=0
                    AND m.is_open_question=0
@@ -53381,11 +53394,13 @@ impl MemoryDB {
                   AND es.step_name='structured_extract'
                  WHERE m.source='memory' AND m.chunk_index=0
                    AND COALESCE(m.pending_revision, 0)=0
+                   AND COALESCE(m.supersede_mode, '') <> 'evicted'
                    AND NOT EXISTS (
                        SELECT 1 FROM memories superseder
                        WHERE superseder.supersedes=m.source_id
                          AND superseder.pending_revision=0
                          AND superseder.source='memory'
+                         AND COALESCE(superseder.supersede_mode, '') <> 'evicted'
                    )
                    AND COALESCE(m.is_recap, 0)=0
                    AND COALESCE(m.source_agent, '') <> 'folder'
@@ -53660,6 +53675,7 @@ impl MemoryDB {
                            WHERE superseder.supersedes = memories.source_id
                              AND superseder.pending_revision = 0
                              AND superseder.source = 'memory'
+                             AND COALESCE(superseder.supersede_mode, '') <> 'evicted'
                        )
                      LIMIT 1",
                     libsql::params![source_id, expected_version],
@@ -58265,6 +58281,7 @@ impl MemoryDB {
                            WHERE superseder.supersedes=memories.source_id
                              AND superseder.pending_revision=0
                              AND superseder.source='memory'
+                             AND COALESCE(superseder.supersede_mode, '') <> 'evicted'
                        )
                      LIMIT 1",
                     libsql::params![source_id, expected_memory_version, id, UNFILED_SPACE_ID],

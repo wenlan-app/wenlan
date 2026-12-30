@@ -353,6 +353,12 @@ async fn ux_who_7_a_forgotten_replacement_does_not_keep_the_restored_one_unsorte
         .await
         .unwrap();
     let input = waits().await.unwrap().expect("restored, so sorted again");
+    // A try that fails is counted, so it stops after a few.
+    crate::ingest::apply_classification_output(&db, &input, Ok("no answer".into()))
+        .await
+        .unwrap();
+    let input = waits().await.unwrap().unwrap();
+    assert_eq!(input.prior_attempts, 1);
     let committed = crate::ingest::apply_classification_output(
         &db,
         &input,
@@ -364,4 +370,39 @@ async fn ux_who_7_a_forgotten_replacement_does_not_keep_the_restored_one_unsorte
     .await
     .unwrap();
     assert!(committed);
+}
+
+#[tokio::test]
+async fn ux_who_7_no_background_step_takes_up_a_forgotten_memory() {
+    let (db, _tmp) = test_db().await;
+    let mut long_title = memory_doc();
+    long_title.title = long_title.content.clone();
+    db.upsert_documents(vec![long_title]).await.unwrap();
+    async fn taken_up(db: &MemoryDB) -> [bool; 4] {
+        [
+            !db.find_memories_without_entities(9)
+                .await
+                .unwrap()
+                .is_empty(),
+            db.get_title_enrichment_candidate(3)
+                .await
+                .unwrap()
+                .is_some(),
+            db.get_page_growth_candidate(3, false)
+                .await
+                .unwrap()
+                .is_some(),
+            db.run_entity_enrichment_slice(|_| async { Err(WenlanError::Llm("not now".into())) })
+                .await
+                .unwrap()
+                > 0,
+        ]
+    }
+    assert_eq!(taken_up(&db).await, [true; 4]);
+    db.forget_memory(SOURCE_ID, "person", "test").await.unwrap();
+    assert_eq!(taken_up(&db).await, [false; 4]);
+    db.restore_forgotten_memory(SOURCE_ID, "person")
+        .await
+        .unwrap();
+    assert_eq!(taken_up(&db).await, [true; 4]);
 }
