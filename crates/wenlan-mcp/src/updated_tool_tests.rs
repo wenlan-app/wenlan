@@ -1836,17 +1836,20 @@ async fn ux_chat_30_steeps_check_is_one_change_however_often_it_is_told() {
     }
     let page = |changed: usize, version: i64| {
         json!({"page_id": "page_1", "title": "Budget", "changed": changed, "suggested": 0,
-               "before": 3, "version": version})
+               "before": 3, "version": version, "by": crate::tools::sentence_check_tool::this_chat()})
     };
     // One the check had to leave as it is has no change to show.
     let stayed = json!({"page_id": "page_2", "title": "Plan", "changed": 0, "suggested": 0,
                         "left": 1, "before": 1, "version": 1});
+    // Nor is what another chat answered for this one's.
+    let theirs = json!({"page_id": "page_3", "title": "Party", "changed": 1, "suggested": 0,
+                        "before": 1, "version": 2, "by": "another"});
     for checked in [page(1, 4), page(1, 4), page(2, 5), page(2, 5)] {
         Mock::given(method("POST"))
             .and(path("/api/steep/sentences/next"))
             .respond_with(
                 ResponseTemplate::new(200)
-                    .set_body_json(json!({"state": "done", "checked": [checked, stayed]})),
+                    .set_body_json(json!({"state": "done", "checked": [checked, stayed, theirs]})),
             )
             .up_to_n_times(1)
             .mount(&mock)

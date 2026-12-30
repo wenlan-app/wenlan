@@ -9496,7 +9496,7 @@ pub use personal_rule_tools::{
 #[path = "ai_memory_tool.rs"]
 mod ai_memory_tool;
 #[path = "sentence_check_tool.rs"]
-mod sentence_check_tool;
+pub(crate) mod sentence_check_tool;
 use ai_memory_tool::{AiMemoryParams, DecideHeldMemoryParams};
 
 #[path = "rule_answer_tool.rs"]
@@ -21080,7 +21080,7 @@ mod tests {
         store().mount(&now).await;
         Mock::given(method("POST"))
             .and(path("/api/steep/sentences/next"))
-            .and(wiremock::matchers::body_json(
+            .and(wiremock::matchers::body_partial_json(
                 serde_json::json!({"decision": "mem_new"}),
             ))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({

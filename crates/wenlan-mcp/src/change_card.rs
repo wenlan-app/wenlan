@@ -16,6 +16,7 @@ use wenlan_types::undo::{undo_code, ChangedPage, UndoStep};
 use wenlan_types::untold::ToldRequest;
 use wenlan_types::SavedPageChange;
 
+use super::sentence_check_tool::this_chat;
 use super::{held_changes, message_card, url_encode_simple, TransportMode, WenlanMcpServer};
 use crate::card_click::{
     APART_UNDO_KEY_META_KEY, CARD_UNDO_KEY_META_KEY, EARLIER_UNDO_KEY_META_KEY,
@@ -367,8 +368,13 @@ impl WenlanMcpServer {
         };
         if let Some(CardNote::Checked(pages)) = note {
             let mut items = Vec::new();
-            // One it could only leave as it is has no change to show.
-            for page in pages.iter().filter(|p| p.changed + p.suggested > 0) {
+            // One it could only leave as it is has no change to show, and what
+            // another chat's answer changed is not this one's: the line for
+            // changes from elsewhere tells it.
+            let ours = |page: &&CheckedPage| {
+                page.changed + page.suggested > 0 && page.by.as_deref() == Some(this_chat())
+            };
+            for page in pages.iter().filter(ours) {
                 if let Some(since) = message.checked_since(page) {
                     items.push(self.checked_item(peer, page, since, session).await);
                 }
