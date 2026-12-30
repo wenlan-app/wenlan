@@ -3,13 +3,13 @@
 //! person last saw a card: one line under this chat's own changes (UX-ASK-6).
 
 use wenlan_types::receipt::{skill_saved, EarlierChanges, OpenItem, UpdatedItem, UpdatedKind};
-use wenlan_types::requests::{CALLER_HEADER, MCP_CALLER_VALUE};
 use wenlan_types::rulesync::{LeftOutReason, ToolChangeSentLine};
 use wenlan_types::undo::{undo_code, UndoStep};
 use wenlan_types::untold::{Told, ToldRequest, UntoldChanges, UntoldPage, UntoldSkill};
 
 use super::change_card::CARD_READ_DEADLINE;
 use super::WenlanMcpServer;
+use crate::plan_answer::AI_TOOL_MARKER;
 
 /// Skills shown with their words; more of them are counted on the line, where
 /// Show has the words.
@@ -160,8 +160,9 @@ impl WenlanMcpServer {
     }
 
     pub(super) async fn tell(&self, shown: ToldRequest) -> Option<Told> {
+        let (name, value) = AI_TOOL_MARKER;
         self.client
-            .post_with_header("/api/changes/told", &shown, CALLER_HEADER, MCP_CALLER_VALUE)
+            .post_with_header("/api/changes/told", &shown, name, value)
             .await
             .ok()
     }
@@ -171,8 +172,9 @@ impl WenlanMcpServer {
         if !codes.is_empty() {
             self.tell(ToldRequest { until: None, codes }).await?;
         }
+        let (name, value) = AI_TOOL_MARKER;
         self.client
-            .get_with_header("/api/changes/untold", CALLER_HEADER, MCP_CALLER_VALUE)
+            .get_with_header("/api/changes/untold", name, value)
             .await
             .ok()
     }

@@ -45,8 +45,7 @@ async fn save(db: &MemoryDB, told: &Told) -> Result<(), ServerError> {
 }
 
 /// `None` when Wenlan could not read them, so nothing counts as told.
-async fn skills(told: &Told) -> Option<Vec<UntoldSkill>> {
-    let told = told.clone();
+async fn skills(told: Told) -> Option<Vec<UntoldSkill>> {
     let data = wenlan_core::config::data_root().join("rulesync");
     let read = move || crate::rulesync_registry::untold_skills(&data, &told);
     let read = tokio::time::timeout(READ_FOR, tokio::task::spawn_blocking(read)).await;
@@ -99,6 +98,8 @@ pub async fn handle_untold(
     let changed =
         wenlan_core::truth_adapter::filter_page_refs(&db, &view.grant, changed, |(id, _)| id)
             .await?;
+    // Beside the pages, since the card waits for both.
+    let skills = tokio::spawn(skills(told.clone()));
     let started = std::time::Instant::now();
     let mut pages = Vec::new();
     for (id, archived) in changed {
@@ -139,7 +140,7 @@ pub async fn handle_untold(
     }
     pages.sort_by_key(|page| std::cmp::Reverse(page.at));
     // Nothing is told by a card with no line on it.
-    let skills = skills(&told).await;
+    let skills = skills.await.ok().flatten();
     let until = (skills.is_some()
         && matches!(scope, wenlan_core::read_scope::ReadScope::Global)
         && !(pages.is_empty() && more))
