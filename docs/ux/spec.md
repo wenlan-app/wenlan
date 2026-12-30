@@ -2160,8 +2160,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   a page whose text changed twice in a row is one line and one Undo, and so is a page
   that was added and then renamed or moved to another Space. A page Steep wrote
   counts too, and so does one kept as it is (UX-ART-3), which the card's Undo does not take
-  back. One whose sentences Steep's check corrected stands on the line of UX-ASK-6, since
-  two chats can share one check.
+  back. One whose sentences Steep's check corrected stands on the line of UX-ASK-6
+  (with the exception in UX-ASK-9), since two chats can share one check.
   The AI asks for that card once
   (`show_changes`), and Wenlan fills it from its own record, for that chat alone.
   If the AI is stopped before it asks, those changes come on the chat's next card,
@@ -2185,6 +2185,7 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   the card exactly once, after its last change (2026-12-28).
   Tests `ux_chat_30_several_changes_share_one_headline`,
   `ux_chat_30_one_card_tells_all_of_a_message_and_no_other_chat`,
+  `ux_chat_30_a_kept_page_that_could_not_be_read_has_no_undo`,
   `ux_chat_30_a_page_steep_wrote_or_that_was_kept_is_on_this_chats_card`,
   `ux_chat_30_two_changes_undo_as_one_only_when_that_takes_back_exactly_both`,
   `ux_chat_30_the_same_change_made_twice_is_undone_twice`,

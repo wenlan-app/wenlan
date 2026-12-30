@@ -1803,6 +1803,35 @@ async fn ux_chat_30_a_page_steep_wrote_or_that_was_kept_is_on_this_chats_card() 
     other_task.abort();
 }
 
+/// A page that couldn't be read after the save may be a kept one, whose Undo
+/// Wenlan refuses, so the card offers none.
+#[tokio::test]
+async fn ux_chat_30_a_kept_page_that_could_not_be_read_has_no_undo() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let mock = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/originals"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"page_id": "page_3", "title": "Drawing", "created": true})),
+        )
+        .mount(&mock)
+        .await;
+    let (mut client, _, task) = McpTestClient::connect(
+        server(mock.uri()).with_entrypoint(Some("claude-desktop")),
+        json!({"name": "claude-code", "version": "1.0"}),
+    )
+    .await;
+    let kept = json!({"title": "Drawing", "content": "<svg/>", "format": "svg"});
+    client.call_tool("keep_original", kept).await;
+    let shown = client.call_tool("show_changes", json!({})).await;
+    assert_eq!(card_of(&shown).items[0].title, "Drawing");
+    let offer = &shown["result"]["_meta"]["wenlan/card-undo"];
+    assert_eq!(offer["count"], 0, "{offer}");
+    assert!(offer["key"].is_null(), "{offer}");
+    task.abort();
+}
+
 /// What no card showed yet is one line, with an Undo of its own, and is told
 /// only once the card is made.
 #[tokio::test]
