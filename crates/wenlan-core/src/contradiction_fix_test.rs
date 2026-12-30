@@ -2914,7 +2914,8 @@ async fn ux_hand_17_what_the_first_answer_found_is_not_lost_when_asked_again() {
         assert_eq!(after.stale_reason.is_some(), now.contains("Redis"));
     }
 
-    // Named again with one of its two changes: the other still counts.
+    // Named again with one of its two changes: nobody knows
+    // which answer is right, so the page stays as it is, marked.
     let (db, _dir) = test_db().await;
     let body = "Redis runs on port 6379.\n\nThe cache is on Redis too.\n";
     store_page(&db, body).await;
@@ -2924,8 +2925,8 @@ async fn ux_hand_17_what_the_first_answer_found_is_not_lost_when_asked_again() {
     let again = [first, wrong(1, "Redis", Some("Postgres"))];
     let answers = [answer(&[both]), answer(&again)];
     let (_, after) = settle_store(&db, &in_turn(&answers)).await;
-    let now = body.replace("Redis", "Postgres").replace("6379", "5432");
-    assert_eq!(after.content, now);
+    assert_eq!(after.content, body);
+    assert!(after.stale_reason.is_some());
 }
 
 /// Numbers in brackets are part of the code, not citations.

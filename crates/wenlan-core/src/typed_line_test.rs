@@ -184,6 +184,14 @@ fn ux_ask_7_everything_new_in_a_change_is_what_they_typed() {
             "四月去東京。",
             true,
         ),
+        ("改去北海。", "北海", "三月去北京。", "三月去北海。", true),
+        (
+            "改到四月。",
+            "四月",
+            "三月費用是10元5角。",
+            "四月費用是105元。",
+            false,
+        ),
         (
             "Move the fee to April",
             "April",

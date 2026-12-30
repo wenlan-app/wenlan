@@ -236,23 +236,21 @@ fn units(text: &str) -> (Vec<String>, Vec<String>) {
     (split(words), split(runs))
 }
 
-/// Whether `run` is put together from the longest pieces of `old` and `line`.
+/// Whether `run` can be put together from pieces of `old` and `line`.
 fn made_of(run: &str, line: &[String], old: &[String]) -> bool {
     let stands = |piece: &str, runs: &[String]| runs.iter().any(|run| run.contains(piece));
-    let mut rest = run;
-    while !rest.is_empty() {
-        let ends = rest.char_indices().map(|(at, c)| at + c.len_utf8());
-        let ends: Vec<usize> = ends.collect();
-        let piece = ends.iter().rev().map(|end| &rest[..*end]).find(|piece| {
+    let mut reached = vec![0];
+    for end in run.char_indices().map(|(at, c)| at + c.len_utf8()) {
+        let fits = reached.iter().any(|start| {
+            let piece = &run[*start..end];
             stands(piece, old)
-                || (stands(piece, line) && (piece.chars().count() > 1 || *piece == run))
+                || (stands(piece, line) && (piece.chars().count() > 1 || piece == run))
         });
-        let Some(piece) = piece else {
-            return false;
-        };
-        rest = &rest[piece.len()..];
+        if fits {
+            reached.push(end);
+        }
     }
-    true
+    reached.last() == Some(&run.len())
 }
 
 /// Words a sentence may need to read well that change nothing it says.

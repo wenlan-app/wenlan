@@ -2637,8 +2637,9 @@ impl<'a> Answer<'a> {
 
     /// The answer to what `first` left to ask. What it raises for the first
     /// time holds its point: nobody is asked a third time. What `first` found
-    /// and this one says nothing about still counts, and so does each change of
-    /// a sentence it was not asked about and calls wrong again.
+    /// and this one says nothing about still counts. Where it corrects less of a
+    /// sentence it was not asked about, nobody knows which of the two is right:
+    /// the point stays open.
     fn after(mut self, first: Answer<'a>) -> Self {
         let asked = &first.again;
         let known = |now: &Again| {
@@ -2662,26 +2663,24 @@ impl<'a> Answer<'a> {
                 self.silent.insert(then.point.clone());
             }
         }
-        for mut item in first.found {
+        for item in first.found {
             let point = point_key(item.point);
             let idx = item.sentence.idx;
             if !self.named.contains(&(idx, point.clone())) {
                 self.found.push(item);
-            } else if !asked
-                .iter()
-                .any(|then| then.point == point && then.sentences.contains(&idx))
-            {
-                if let Some(known) = self.found.iter_mut().find(|known| known.same_as(&item)) {
-                    // The same place in other words: the second answer has it.
-                    item.changes.retain(|then| {
-                        let near = |now: &Change| {
-                            now.was != then.was
-                                && (now.was.contains(&then.was) || then.was.contains(&now.was))
-                        };
-                        !known.changes.iter().any(near)
-                    });
-                    known.join(item);
-                }
+                continue;
+            }
+            let then = |again: &Again| again.point == point && again.sentences.contains(&idx);
+            let now = self.found.iter().find(|now| now.same_as(&item));
+            let left_out = now.is_some_and(|now| {
+                item.changes.iter().any(|then| {
+                    let near =
+                        |now: &Change| now.was.contains(&then.was) || then.was.contains(&now.was);
+                    !now.changes.iter().any(near)
+                })
+            });
+            if left_out && !asked.iter().any(then) {
+                self.held.insert(point);
             }
         }
         self
