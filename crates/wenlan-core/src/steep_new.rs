@@ -411,7 +411,26 @@ struct ReadByRuns {
     /// Those a page that exists may not take now, however long they are.
     #[serde(default)]
     refused: HashSet<(String, i64)>,
+    /// Lists a run read and did not say it was done with. It may have died.
+    #[serde(default)]
+    open: Vec<OpenRead>,
 }
+
+/// A list an AI tool read to write from it.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct OpenRead {
+    token: String,
+    /// Unix seconds.
+    at: i64,
+    /// [`ReadByRuns::pages`] when it was read.
+    pages: String,
+    items: HashSet<(String, i64)>,
+}
+
+/// How many open reads are remembered.
+const OPEN_READS: usize = 20;
+/// A run is over by then, one way or another.
+const RUN_OVER_SECS: i64 = 60 * 60;
 
 const READ_BY_RUNS_KEY: &str = "steep_new_read_by_runs_v1";
 
@@ -436,23 +455,67 @@ async fn read_by_runs(db: &MemoryDB) -> Result<ReadByRuns, WenlanError> {
             pages,
             items: HashSet::new(),
             refused: HashSet::new(),
+            // A run that wrote a page still says what it left.
+            open: read.open,
         }
     })
 }
 
-/// Remember that an AI tool read these items to write from them. One another
-/// run holds is not shown to it.
-pub async fn read_by_a_run(db: &MemoryDB, items: &[SteepNewItem]) -> Result<(), WenlanError> {
+/// Remember that an AI tool reads these items to write from them, and give the
+/// token it says it is done with ([`run_is_done`]). They count as looked at
+/// only then: a run can die first. A tool that never says so counts once a
+/// second run reads the same, so nobody pays each night for the same answer.
+/// One another run holds is not shown to it.
+pub async fn read_by_a_run(
+    db: &MemoryDB,
+    items: &[SteepNewItem],
+) -> Result<Option<String>, WenlanError> {
+    let now: HashSet<(String, i64)> = items
+        .iter()
+        .filter(|i| !i.held)
+        .map(|i| (i.item_id.clone(), i.last_modified))
+        .collect();
+    if now.is_empty() {
+        return Ok(None);
+    }
+    let at = chrono::Utc::now().timestamp();
+    let token = uuid::Uuid::new_v4().to_string();
     let _guard = READ_BY_RUNS_LOCK.lock().await;
     let mut read = read_by_runs(db).await?;
-    read.items.extend(
-        items
-            .iter()
-            .filter(|i| !i.held)
-            .map(|i| (i.item_id.clone(), i.last_modified)),
-    );
+    let before = read
+        .open
+        .iter()
+        .filter(|open| open.pages == read.pages && at - open.at >= RUN_OVER_SECS);
+    let twice: Vec<_> = before
+        .flat_map(|open| open.items.intersection(&now).cloned())
+        .collect();
+    read.items.extend(twice);
+    let extra = (read.open.len() + 1).saturating_sub(OPEN_READS);
+    read.open.drain(..extra);
+    read.open.push(OpenRead {
+        token: token.clone(),
+        at,
+        pages: read.pages.clone(),
+        items: now,
+    });
     db.set_app_metadata(READ_BY_RUNS_KEY, &serde_json::to_string(&read)?)
-        .await
+        .await?;
+    Ok(Some(token))
+}
+
+/// The run that read the list under `token` is done with it: what it left
+/// starts no other run until something new comes. `false` when no list has it.
+pub async fn run_is_done(db: &MemoryDB, token: &str) -> Result<bool, WenlanError> {
+    let _guard = READ_BY_RUNS_LOCK.lock().await;
+    let mut read = read_by_runs(db).await?;
+    let Some(at) = read.open.iter().position(|open| open.token == token) else {
+        return Ok(false);
+    };
+    let done = read.open.remove(at);
+    read.items.extend(done.items);
+    db.set_app_metadata(READ_BY_RUNS_KEY, &serde_json::to_string(&read)?)
+        .await?;
+    Ok(true)
 }
 
 /// Remember which of these items the page that exists may not take now.
@@ -1887,14 +1950,26 @@ pub struct NewPageCommit {
 /// Give a claim's items back without writing a note.
 pub fn release_new(token: &str) -> Result<NewPageCommit, SteepError> {
     match holds().drop_token(token) {
-        Some(_) => Ok(NewPageCommit {
-            outcome: "released",
-            page_id: None,
-            title: None,
-            citations: None,
-            link_targets: Vec::new(),
-        }),
+        Some(_) => Ok(released()),
         None => Err(SteepError::TokenGone),
+    }
+}
+
+fn released() -> NewPageCommit {
+    NewPageCommit {
+        outcome: "released",
+        page_id: None,
+        title: None,
+        citations: None,
+        link_targets: Vec::new(),
+    }
+}
+
+/// [`release_new`], or the end of the run that read the list under `token`.
+pub async fn release_new_or_list(db: &MemoryDB, token: &str) -> Result<NewPageCommit, SteepError> {
+    match release_new(token) {
+        Err(SteepError::TokenGone) if run_is_done(db, token).await? => Ok(released()),
+        other => other,
     }
 }
 

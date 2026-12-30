@@ -81,6 +81,7 @@ action \"release\".";
 
 const NEXT_LIST: &str =
     "Call steep with action \"claim_new\" for one coherent group of related item_ids.";
+const NEXT_LIST_DONE: &str = "When you are done with this list, also when nothing in it fits, call steep with action \"release\" and this list's token: until then another run starts for what you leave.";
 const NEXT_ORGANIZE_TASKS: &str = "Call steep with action \"organize_tasks\" and this token; answer the returned tasks, then call action \"organize\".";
 const NEXT_JOIN: &str =
     "Read existing_page, then call steep with action \"attach\" or \"release\" and this token.";
@@ -133,11 +134,19 @@ pub async fn handle_steep_new_list(
         query.cursor.as_deref(),
     )
     .await?;
+    let mut token = None;
     if query.run {
-        if let Err(error) = wenlan_core::steep_new::read_by_a_run(&db, &list.items).await {
-            tracing::warn!("[steep-new] could not remember what a run read: {error}");
+        match wenlan_core::steep_new::read_by_a_run(&db, &list.items).await {
+            Ok(read) => token = read,
+            Err(error) => {
+                tracing::warn!("[steep-new] could not remember what a run read: {error}")
+            }
         }
     }
+    let next_step = match token {
+        Some(_) => format!("{NEXT_LIST} {NEXT_LIST_DONE}"),
+        None => NEXT_LIST.to_string(),
+    };
     Ok(Json(SteepNewListResponse {
         items: list.items,
         total: u32::try_from(list.total).unwrap_or(u32::MAX),
@@ -146,7 +155,8 @@ pub async fn handle_steep_new_list(
         kinds: list.kinds,
         held: u32::try_from(list.held).unwrap_or(u32::MAX),
         page_titles: list.page_titles,
-        next_step: NEXT_LIST.to_string(),
+        next_step,
+        token,
     }))
 }
 
@@ -388,9 +398,9 @@ async fn handle_steep_new_commit_inner(
         )
     };
     let done = match req.action.as_str() {
-        STEEP_NEW_ACTION_RELEASE => {
-            wenlan_core::steep_new::release_new(&req.token).map_err(steep_error)?
-        }
+        STEEP_NEW_ACTION_RELEASE => wenlan_core::steep_new::release_new_or_list(&db, &req.token)
+            .await
+            .map_err(steep_error)?,
         STEEP_NEW_ACTION_ATTACH => {
             let agent = crate::agent_presence::agent_name_header(&headers)
                 .map(str::trim)

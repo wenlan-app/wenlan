@@ -3324,6 +3324,9 @@ fn steep_new_compact(list: &wenlan_types::SteepNewListResponse) -> serde_json::V
         "page_titles": list.page_titles,
         "next_step": list.next_step,
     });
+    if let Some(token) = &list.token {
+        out["token"] = serde_json::json!(token);
+    }
     if let Some(cursor) = &list.next_cursor {
         out["next_cursor"] = serde_json::json!(cursor);
     }
@@ -21316,6 +21319,7 @@ mod tests {
             items,
             total: 9_850,
             all_left: false,
+            token: Some("list-token".into()),
             next_cursor: Some("110".into()),
             kinds: Default::default(),
             held: 1,
