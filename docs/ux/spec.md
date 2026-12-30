@@ -2166,9 +2166,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
 - **UX-CHAT-30** `shipped` In the Claude app's Code tab everything one message
   changed comes on one card, after the last change, however many tools were called;
   a page whose text changed twice in a row is one line and one Undo, and so is a page
-  that was added and then renamed or moved to another Space. A page Steep wrote or whose
-  sentences its check corrected counts too, and so does one kept as it is (UX-ART-3),
-  which the card's Undo does not take back.
+  that was added and then renamed or moved to another Space. A page Steep wrote
+  counts too, and so does one kept as it is (UX-ART-3), which the card's Undo does not take
+  back. One whose sentences Steep's check corrected stands on the line of UX-ASK-6, since
+  two chats can share one check.
   The AI asks for that card once
   (`show_changes`), and Wenlan fills it from its own record, for that chat alone.
   If the AI is stopped before it asks, those changes come on the chat's next card,
@@ -2193,7 +2194,6 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   Tests `ux_chat_30_several_changes_share_one_headline`,
   `ux_chat_30_one_card_tells_all_of_a_message_and_no_other_chat`,
   `ux_chat_30_a_page_steep_wrote_or_that_was_kept_is_on_this_chats_card`,
-  `ux_chat_30_steeps_check_is_one_change_however_often_it_is_told`,
   `ux_chat_30_two_changes_undo_as_one_only_when_that_takes_back_exactly_both`,
   `ux_chat_30_the_same_change_made_twice_is_undone_twice`,
   `ux_chat_30_a_page_changed_twice_reads_and_undoes_as_one_change`,

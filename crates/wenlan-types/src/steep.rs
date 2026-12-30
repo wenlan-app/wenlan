@@ -306,10 +306,6 @@ pub struct CheckedPage {
     /// the decision themselves (UX-ASK-5).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub own: Vec<OwnSentenceChange>,
-    /// The conversation whose answer changed it, as it named itself in
-    /// [`SentenceCheckRequest::chat`]. Any conversation may be told of it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub by: Option<String>,
 }
 
 /// One sentence of the person's own, as it was and as it reads now.
@@ -352,9 +348,6 @@ pub struct SentenceCheckRequest {
     /// checked, now (UX-HAND-17).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision: Option<String>,
-    /// A name of the conversation's own, to know its changes by.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub chat: Option<String>,
 }
 
 /// A page that still has to be checked against a decision.
