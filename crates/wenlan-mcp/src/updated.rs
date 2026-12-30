@@ -111,6 +111,8 @@ pub enum CardNote {
     FolderHalfDeleted,
     FolderDeleted {
         archived: usize,
+        /// Those pages, and the version each was left at.
+        pages: Vec<(String, i64)>,
     },
     Archived {
         version: i64,
@@ -377,6 +379,7 @@ pub fn attach_waiting_plan(
         headline: None,
         items: Vec::new(),
         waiting_plan: Some(question),
+        earlier: None,
     };
     let value = serde_json::to_value(&card)
         .map_err(|err| McpError::internal_error(err.to_string(), None))?;

@@ -90,6 +90,7 @@ pub fn build_router_with_shutdown(state: SharedState, shutdown: ShutdownHandle) 
     let router = entity_graph_routes::register_crud(router);
     let router = spaces_routes::register_extended(router);
     let router = activity_tag_routes::register(router);
+    let router = crate::untold_routes::register(router);
     let router = memory_detail_routes::register(router);
     let router = decisions_routes::register(router);
     let router = check_routes::register(router);
@@ -158,7 +159,7 @@ pub fn build_router_with_shutdown(state: SharedState, shutdown: ShutdownHandle) 
         // The person marker counts only next to the person key; the key
         // itself never reaches a handler.
         .layer(axum::middleware::from_fn(crate::person_key::gate))
-        .layer(axum::middleware::from_fn(finish_page_writes))
+        .layer(axum::middleware::from_fn(finish_saves))
         .layer(cors)
         // Outermost: reject cross-origin browser traffic before CORS/handlers.
         .layer(axum::middleware::from_fn(security::guard_local_only))
@@ -179,19 +180,25 @@ fn allow_wenlan_origin() -> AllowOrigin {
     })
 }
 
-/// Runs a page write in its own task, so it finishes when the client goes
-/// away (a reload during a save). Stopped halfway, the database could hold
-/// the new text while the page's file was put back to the old.
-async fn finish_page_writes(
+/// Runs a save in its own task, so it finishes when the client goes away (a
+/// reload during a save, an AI tool that stops waiting). Stopped halfway, the
+/// database could hold a page's new text while its file was put back to the
+/// old, and the same save sent again would not find the first one. A claim or
+/// a wait for the next question is not here: it is for its caller alone.
+async fn finish_saves(
     req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
     let path = req.uri().path();
-    let writes_page = !req.method().is_safe()
+    let saves = !req.method().is_safe()
         && (path.starts_with("/api/pages")
             || path.ends_with("/update-page")
+            || path == "/api/steep/commit"
+            || path == "/api/steep/new/commit"
+            || path == "/api/steep/new/organize"
+            || path == "/api/memory/store"
             || path.starts_with("/api/memory/revision/"));
-    if !writes_page {
+    if !saves {
         return next.run(req).await;
     }
     match tokio::spawn(next.run(req)).await {

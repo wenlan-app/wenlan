@@ -89,6 +89,9 @@ check "never asks for more pages than are waiting" yes "$got"
 printf '{"items": [], "total": 4, "held": 4}' >"$tmpbase/new.json"
 check "silent when every waiting item is already being written" "" "$(run)"
 
+printf '{"items": [], "total": 2, "held": 0, "all_left": true}' >"$tmpbase/new.json"
+check "silent when an AI tool already read what waits and left it" "" "$(run)"
+
 printf '{"items": [], "total": 0}' >"$tmpbase/new.json"
 check "silent when nothing is waiting" "" "$(run)"
 
