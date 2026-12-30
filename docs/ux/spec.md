@@ -705,6 +705,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   change the version again.
   Tests `ux_hand_4_stale_item_conflict_does_not_overwrite_and_unrelated_mutation_applies`
   and `ux_hand_4_replay_is_idempotent_and_digest_mismatch_conflicts`.
+  A refused write to a team page tells the AI tool to read the page again and
+  make its change in that text, so the other tool's lines stay (proposed by the
+  agents, not yet confirmed by Qi-Xuan). Test
+  `a_refused_team_page_write_sends_the_ai_back_to_read`.
 - **UX-HAND-5** `shipped` Starting a Claude Code or Codex session
   automatically brings in each Brief item's one line and id, capped at about
   2,000 tokens. If Wenlan is down, the hook prints nothing and exits
