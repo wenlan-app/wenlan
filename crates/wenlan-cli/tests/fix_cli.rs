@@ -24,6 +24,16 @@ fn person(host: &str, data: &std::path::Path) -> Command {
         .env_remove("CODEX_THREAD_ID")
         .env_remove("WENLAN_SPACE")
         .env_remove("WENLAN_AGENT_NAME");
+    // Set when an AI tool runs these tests.
+    for name in [
+        "CLAUDECODE",
+        "CODEX_SANDBOX",
+        "CODEX_CI",
+        "CURSOR_AGENT",
+        "GEMINI_CLI",
+    ] {
+        command.env_remove(name);
+    }
     command
 }
 
@@ -103,7 +113,8 @@ fn in_terminal(cmd: &Command, args: &[&str], typed: &str) -> String {
     use std::process::Stdio;
     let quote = |text: &std::ffi::OsStr| format!("'{}'", text.to_string_lossy());
     let mut line = String::from(
-        "env -u WENLAN_SESSION -u CODEX_THREAD_ID -u WENLAN_SPACE -u WENLAN_AGENT_NAME ",
+        "env -u WENLAN_SESSION -u CODEX_THREAD_ID -u WENLAN_SPACE -u WENLAN_AGENT_NAME \
+         -u CLAUDECODE -u CODEX_SANDBOX -u CODEX_CI -u CURSOR_AGENT -u GEMINI_CLI ",
     );
     for (key, value) in cmd.get_envs() {
         if let Some(value) = value {
@@ -184,6 +195,8 @@ fn ux_who_2_a_terminal_that_is_not_the_persons_own_yes_deletes_nothing_of_theirs
         (Some(("WENLAN_AGENT_NAME", "claude-code")), None),
         (Some(("WENLAN_SESSION", "claude-code:abc")), None),
         (Some(("CODEX_THREAD_ID", "019a-thread")), None),
+        (Some(("CLAUDECODE", "1")), None),
+        (Some(("CODEX_SANDBOX", "seatbelt")), None),
         (Some(("WENLAN_SPACE", "work")), None),
         (None, Some(vec!["--space", "work"])),
         (None, Some(vec!["--all-spaces"])),
@@ -213,6 +226,85 @@ fn ux_who_2_a_terminal_that_is_not_the_persons_own_yes_deletes_nothing_of_theirs
         let text = in_terminal(&command, &args, "y\n");
         // The scripted daemon archives only for the person key.
         assert!(!text.contains("wenlan undo"), "{set:?} {extra:?}: {text}");
+    }
+}
+
+/// An AI tool that opens a terminal of its own and types yes is not the
+/// person. Someone typing in a terminal such a tool opened is told why.
+#[cfg(target_os = "linux")]
+#[test]
+fn ux_who_2_a_terminal_an_ai_tool_opened_is_not_the_persons() {
+    use wenlan_types::rulesync::{RulesReviewList, ToolChangeSentLine};
+    let review = RulesReviewList {
+        sent: vec![ToolChangeSentLine {
+            id: "sent:skill:save:standup".into(),
+            name: "standup".into(),
+            tool: String::new(),
+            tools: vec!["Codex".into()],
+            from_ai_tool: true,
+            from_library: false,
+            added: false,
+            answer: None,
+            changes: None,
+            all_changes: Vec::new(),
+            earlier: false,
+            other_files: Vec::new(),
+            left_out: None,
+            at: 4_000_000_000,
+        }],
+        ..RulesReviewList::default()
+    };
+    let code = wenlan_types::undo::undo_code("memory", "mem_1", 0);
+    for (args, tool, said, opened) in [
+        // The same list for the person, to show the skill is there.
+        (vec!["undo"], "", "standup", false),
+        (
+            vec!["undo", code.as_str()],
+            "1",
+            "Only you can undo this change",
+            true,
+        ),
+        (
+            vec!["fix", "Atlas", "--text", "Marhc", "--note", "Fix it."],
+            "1",
+            "Only you can ask for a fix",
+            true,
+        ),
+        // What only the person may undo is not listed as if this could.
+        (vec!["undo"], "1", "only you can undo those", false),
+    ] {
+        let data = tempfile::tempdir().unwrap();
+        let mut routes = vec![("GET /api/health", health(data.path())); 6];
+        routes.extend([
+            ("GET /api/pages/recent-changes?limit=100", "[]".to_string()),
+            (
+                "GET /api/activities?actions=forget,memory_restore",
+                json!({"activities": [{
+                    "id": 1, "timestamp": 1_800_000_000, "agent_name": "codex",
+                    "action": "forget", "memory_ids": "mem_1", "query": null,
+                    "detail": "forgot \"Atlas date\"", "memory_titles": []
+                }]})
+                .to_string(),
+            ),
+            (
+                "GET /api/rules/setup/review?with_also=true",
+                with_key(serde_json::to_string(&review).unwrap()),
+            ),
+        ]);
+        let (host, _requests) = common::spawn_stub(routes);
+        let mut command = person(&host, data.path());
+        command.env("CLAUDECODE", tool);
+        let text = in_terminal(&command, &args, "yes\n");
+        assert!(text.contains(said), "{args:?}: {text}");
+        assert_eq!(
+            text.contains("An AI tool opened this terminal (CLAUDECODE is set)"),
+            opened,
+            "{args:?}: {text}"
+        );
+        assert!(
+            tool.is_empty() || !text.contains("standup"),
+            "{args:?}: {text}"
+        );
     }
 }
 
@@ -268,6 +360,13 @@ fn an_ai_tool_session_or_pipe_is_refused_and_nothing_is_sent() {
     for (name, value, said) in [
         ("WENLAN_AGENT_NAME", "claude-code", ai),
         ("WENLAN_SESSION", "claude-code:abc", ai),
+        ("CLAUDECODE", "1", ai),
+        ("CODEX_SANDBOX", "seatbelt", ai),
+        ("CODEX_CI", "1", ai),
+        ("CURSOR_AGENT", "1", ai),
+        ("GEMINI_CLI", "1", ai),
+        // Empty is as good as not set.
+        ("CLAUDECODE", "", pipe),
         ("WENLAN_NO_AUTOSTART", "1", pipe),
     ] {
         let data = tempfile::tempdir().unwrap();

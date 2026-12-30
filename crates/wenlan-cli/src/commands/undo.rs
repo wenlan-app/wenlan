@@ -125,13 +125,25 @@ pub async fn run(
 ) -> Result<()> {
     let rules = WenlanClient::for_local_rules_with_identity(caller.agent_name.as_deref(), session);
     let Found {
-        changes: found,
+        changes: mut found,
         mut not_read,
         ..
     } = changes(client, rules.as_ref().ok()).await?;
-    let person = caller.agent_name.is_none() && session.is_none();
+    let person = caller.agent_name.is_none()
+        && session.is_none()
+        && !super::page_tools::in_an_ai_tools_shell();
     if !person {
         // The daemon answers an AI tool with an empty list, not a refusal.
+        // It cannot see that an AI tool opened this terminal, so its rows go here.
+        found.retain(|change| {
+            matches!(
+                change.change,
+                Change::Page { .. }
+                    | Change::PageSettled { .. }
+                    | Change::ArchivedPage { .. }
+                    | Change::Memory { .. }
+            )
+        });
         not_read.push("rules and skills: only you can undo those, from your own terminal outside an AI session".into());
     }
     let Some(code) = code else {
@@ -155,8 +167,9 @@ pub async fn run(
     }
     ensure!(
         person || matches!(candidate.change, Change::Page { .. }),
-        "Only you can undo this change. Run `wenlan undo {}` from your own terminal outside an AI session.",
-        candidate.code
+        "Only you can undo this change. Run `wenlan undo {}` from your own terminal outside an AI session.{}",
+        candidate.code,
+        super::page_tools::opened_by_an_ai_tool()
     );
     let Some((item, said)) = undo(client, rules, caller, candidate)
         .await
@@ -191,7 +204,10 @@ fn confirm_undo_person(person: bool, input: bool, output: bool, code: &str) -> R
         if person {
             bail!("This undo works only when you run it in a terminal. Run `wenlan undo {code}` again without a pipe or redirect.");
         }
-        bail!("Only you can undo this change. Run `wenlan undo {code}` from your own terminal outside an AI session.");
+        bail!(
+            "Only you can undo this change. Run `wenlan undo {code}` from your own terminal outside an AI session.{}",
+            super::page_tools::opened_by_an_ai_tool()
+        );
     }
     Ok(())
 }
