@@ -54,10 +54,17 @@ async fn with_page<T: Send + 'static>(
 
 #[derive(Debug, Default, Deserialize)]
 pub struct ReadQuery {
-    /// An AI tool starts a chat with this read and passes on what is in
-    /// `untold`, so the next read leaves it out.
+    /// An AI tool starts a chat with this read and is asked to pass on what
+    /// is in `untold`.
     #[serde(default)]
     pub start: bool,
+    /// The same from Wenlan's start hook. An older Wenlan does not know the
+    /// word and tells nothing, where `start` would count it all as told.
+    #[serde(default)]
+    pub chat: bool,
+    /// The ids of the changes the AI tool has passed on, with commas between.
+    #[serde(default)]
+    pub told: String,
 }
 
 /// GET /api/about-you
@@ -66,14 +73,15 @@ pub async fn handle_read(
     Query(query): Query<ReadQuery>,
 ) -> Result<Json<AboutYou>, ServerError> {
     require_owner(&headers)?;
-    let telling = query.start && !is_person(&headers);
+    let tool = !is_person(&headers);
     with_page(move |store| {
-        let page = store.page();
-        if telling {
-            let ids: Vec<String> = page.untold.iter().map(|change| change.id.clone()).collect();
-            store.mark_told(&ids)?;
+        if tool && !query.told.is_empty() {
+            store.mark_told(&query.told.split(',').collect::<Vec<_>>())
+        } else if tool && (query.start || query.chat) {
+            store.ask_to_tell()
+        } else {
+            Ok(store.page())
         }
-        Ok(page)
     })
     .await
 }

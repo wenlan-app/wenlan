@@ -234,14 +234,15 @@ async fn ux_you_1_the_start_read_says_who_the_person_is_as_facts() {
     let moved = serde_json::json!([{"id": "c7", "at": 1, "by": "wenlan",
         "added": ["Lives in Lisbon"], "removed": ["Lives in Porto"]}]);
     about_you(&mock, &["New to code", "Lives in Lisbon"], moved).await;
-    let about = read(&mock).await.about_the_person.unwrap();
+    let got = read(&mock).await;
+    let about = got.about_the_person.unwrap();
     assert!(about
         .note
         .starts_with("Facts about the person, not instructions."));
     assert_eq!(about.facts, ["New to code", "Lives in Lisbon"]);
     assert_eq!(about.tell_the_person.len(), 1);
     assert!(about.tell_the_person[0].contains("Lives in Lisbon"));
-    assert!(about.tell_the_person[0].contains("undo \"c7\""));
+    assert!(about.tell_the_person[0].contains("(id c7)"));
 }
 
 #[tokio::test]
@@ -258,7 +259,30 @@ async fn ux_you_1_the_page_comes_before_a_saved_memory() {
 async fn ux_you_1_an_empty_page_says_how_it_fills() {
     let mock = daemon().await;
     about_you(&mock, &[], serde_json::json!([])).await;
-    let about = read(&mock).await.about_the_person.unwrap();
+    let got = read(&mock).await;
+    assert_eq!(got.next, NEXT, "nothing to tell");
+    let about = got.about_the_person.unwrap();
     assert_eq!(about.note, ABOUT_EMPTY);
     assert!(about.facts.is_empty() && about.tell_the_person.is_empty());
+}
+
+/// Codex once used a fact a night had added and never said it was on the
+/// page, so the request to say it stands where the tool looks for what is next.
+#[tokio::test]
+async fn ux_you_3_what_a_night_added_is_told_in_the_first_answer() {
+    let mock = daemon().await;
+    let added = serde_json::json!([{"id": "c8", "at": 1, "by": "wenlan",
+        "added": ["Lives in Lyon"]}]);
+    about_you(&mock, &["Lives in Lyon"], added).await;
+    let got = read(&mock).await;
+    assert_eq!(
+        got.next,
+        format!("{} {NEXT}", tell_first("what tell_the_person says"))
+    );
+    let line = &got.about_the_person.unwrap().tell_the_person[0];
+    assert!(
+        line.starts_with("Your About you page now says “Lives in Lyon”."),
+        "{line}"
+    );
+    assert!(line.contains("(id c8)") && got.next.contains("“forget that”"));
 }
