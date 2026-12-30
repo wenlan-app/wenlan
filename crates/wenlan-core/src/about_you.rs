@@ -767,51 +767,55 @@ fn replace_line(text: &str, old: &str, new: Option<&str>) -> Option<String> {
     Some(lines.join("\n"))
 }
 
-/// `undone` with the heading `step` made put back, when lines written since
-/// still stand under it. Only ever adds that one line: when the page does not
-/// match line for line around the section, nothing is changed.
+/// `undone` with the heading `step` made put back above the lines written
+/// under it since. It only ever adds that heading and blank lines around it:
+/// unless the page matches line for line, nothing is changed.
 fn with_heading(text: &str, step: &Step, undone: String) -> String {
     let made = |line: &&str| {
         let name = line.trim_start_matches('#').trim();
         line.starts_with('#') && (YOU.contains(&name) || RIGHT_NOW.contains(&name))
     };
-    let filled = |text: &str| -> Vec<String> {
-        let lines = text.lines().filter(|line| !line.trim().is_empty());
-        lines.map(str::to_owned).collect()
-    };
+    fn filled(text: &str) -> Vec<&str> {
+        text.lines().filter(|l| !l.trim().is_empty()).collect()
+    }
     let (before, page, left) = (filled(&step.before), filled(text), filled(&undone));
-    let count = |lines: &[String], heading: &str| lines.iter().filter(|l| *l == heading).count();
+    let count = |lines: &[&str], heading: &str| lines.iter().filter(|l| **l == heading).count();
     let Some(heading) = step.after.lines().filter(made).find(|heading| {
         count(&before, heading) == 0 && count(&page, heading) == 1 && count(&left, heading) == 0
     }) else {
         return undone;
     };
-    let at = page.iter().take_while(|line| *line != heading).count();
-    let section = page[at + 1..]
-        .iter()
-        .take_while(|line| !line.starts_with('#'));
-    let (above, below) = (&page[..at], &page[at + 1 + section.count()..]);
-    if left.len() <= above.len() + below.len() || !left.starts_with(above) || !left.ends_with(below)
-    {
+    let (above, rest) = page.split_at(page.iter().take_while(|line| **line != heading).count());
+    let under = rest[1..].iter().take_while(|line| !line.starts_with('#'));
+    let (section, below) = rest[1..].split_at(under.count());
+    let since = left.strip_prefix(above).and_then(|l| l.strip_suffix(below));
+    let written_since = |line: &&str| section.contains(line) && !before.contains(line);
+    let Some(since) = since.filter(|since| !since.is_empty() && since.iter().all(written_since))
+    else {
         return undone;
-    }
-    // Where the section starts and ends among the lines, blank ones counted.
-    let lines: Vec<&str> = undone.lines().collect();
+    };
+    let mut lines: Vec<&str> = undone.lines().collect();
     let filled_at: Vec<usize> = (0..lines.len())
         .filter(|at| !lines[*at].trim().is_empty())
         .collect();
     let start = filled_at[above.len()];
-    let end = filled_at.get(left.len() - below.len());
-    let end = end.copied().unwrap_or(lines.len());
-    let part = |lines: &[&str]| lines.join("\n").trim_matches('\n').to_owned();
-    let mut parts = vec![
-        part(&lines[..start]),
-        heading.to_owned(),
-        part(&lines[start..end]),
-        part(&lines[end..]),
-    ];
-    parts.retain(|part| !part.is_empty());
-    parts.join("\n\n")
+    let last = filled_at[above.len() + since.len() - 1];
+    if lines
+        .get(last + 1)
+        .is_some_and(|line| !line.trim().is_empty())
+    {
+        lines.insert(last + 1, "");
+    }
+    lines.splice(start..start, [heading, ""]);
+    if start > 0 && !lines[start - 1].trim().is_empty() {
+        lines.insert(start, "");
+    }
+    let with = lines.join("\n");
+    if fits(&with).is_ok() {
+        with
+    } else {
+        undone
+    }
 }
 
 const YOU: [&str; 2] = ["You", "你"];

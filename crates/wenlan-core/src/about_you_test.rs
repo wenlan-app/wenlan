@@ -353,6 +353,12 @@ fn ux_you_2_undo_leaves_the_persons_own_lines_and_headings() {
             "Hello\n\n## You\n\n- Reads\n- Likes tea\n\n## Notes\n\n- Reads",
             "Hello\n\n## You\n\n- Reads\n\n## Notes\n\n- Reads",
         ),
+        (
+            "",
+            &["Likes tea"],
+            "## You\n\n- Likes tea\n- Runs\n\n\n## Notes\n- Reads",
+            "## You\n\n- Runs\n\n\n## Notes\n- Reads",
+        ),
     ];
     for (before, added, since, left) in cases {
         let dir = tempfile::tempdir().unwrap();
@@ -392,6 +398,17 @@ fn ux_you_2_undo_of_a_save_takes_back_every_line_of_it() {
     let page = store.undo(Some(&saved), None).unwrap().page;
     let left = "## You\n- Paints birds\n- Runs\n## Notes\n- Reads";
     assert_eq!(page.text, left);
+    drop(store);
+
+    // Nothing was written since, so the page is as it was before the save.
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open_at(dir.path(), 1);
+    let first = "## Notes\n- Reads";
+    store.save(first, "").unwrap();
+    drop(store);
+    let mut store = open_at(dir.path(), 10_000);
+    store.save("## You\n- Reads\n- Runs", first).unwrap();
+    assert_eq!(store.undo(None, None).unwrap().page.text, first);
 }
 
 #[test]
