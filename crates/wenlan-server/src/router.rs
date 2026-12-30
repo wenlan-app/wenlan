@@ -90,6 +90,7 @@ pub fn build_router_with_shutdown(state: SharedState, shutdown: ShutdownHandle) 
     let router = entity_graph_routes::register_crud(router);
     let router = spaces_routes::register_extended(router);
     let router = activity_tag_routes::register(router);
+    let router = crate::untold_routes::register(router);
     let router = memory_detail_routes::register(router);
     let router = decisions_routes::register(router);
     let router = check_routes::register(router);

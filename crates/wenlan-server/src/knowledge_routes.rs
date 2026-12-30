@@ -1010,6 +1010,7 @@ pub async fn handle_delete_knowledge_folder(
     };
     let under = format!("{folder}/");
     let mut archived_pages = 0;
+    let mut archived = Vec::new();
     for id in &contents.pages {
         // A page moved out since the folder was read is not the folder's any more.
         let here = {
@@ -1031,8 +1032,11 @@ pub async fn handle_delete_knowledge_folder(
         )
         .await
         {
-            Ok(true) => archived_pages += 1,
-            Ok(false) => return Err(busy()),
+            Ok((true, version)) => {
+                archived_pages += 1;
+                archived.extend(version.map(|version| (id.clone(), version)));
+            }
+            Ok((false, _)) => return Err(busy()),
             Err(error) => {
                 tracing::warn!("folder delete stopped at page {id}: {error}");
                 return Err(busy());
@@ -1061,6 +1065,7 @@ pub async fn handle_delete_knowledge_folder(
         wenlan_types::responses::DeleteKnowledgeFolderResponse {
             path: folder,
             archived_pages,
+            archived,
         },
     ))
 }
