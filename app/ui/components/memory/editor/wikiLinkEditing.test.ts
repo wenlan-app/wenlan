@@ -174,6 +174,27 @@ describe("wiki link editing", () => {
     expect(view.state.doc.toString()).toBe(source);
   });
 
+  // Hidden text beside the caret would push the next letter out of the link.
+  it.each([
+    ["a space, page not written yet", "See [[Packing ]]", "See Packing "],
+    ["a space, page exists", "See [[Target ]]", "See Target "],
+    ["a full-width space", "See [[Packing\u3000]]", "See Packing\u3000"],
+    ["the bar before other words", "See [[Target|]]", "See Target|"],
+    ["the mark before a heading", "See [[Target#]]", "See Target#"],
+    ["a heading half typed", "See [[Target#Th]]", "See Target#Th"],
+  ])("UX-SAVE-6 keeps the caret inside a link while it is being typed: %s", (_name, source, shown) => {
+    const { view } = make(source);
+    view.focus();
+    const caret = source.length - 2;
+    view.dispatch({ selection: { anchor: caret }, userEvent: "input.type" });
+    expect(view.contentDOM.textContent).toBe(shown);
+    for (const ranges of view.state.facet(EditorView.atomicRanges)) {
+      ranges(view).between(caret, caret, (from) => { expect(from).toBe(caret); });
+    }
+    view.dispatch({ selection: { anchor: 0 } });
+    expect(view.contentDOM.textContent).toBe(/^See \w+/.exec(shown)![0]);
+  });
+
   it("reads a plain link to a renamed page as its new name, leaving aliases and the stored text alone", () => {
     const source = "Read [[Target]] or [[Target|my shorthand]].";
     const { view } = make(source, targets, { pageTitles: new Map([["page-target", "Renamed target"]]) });

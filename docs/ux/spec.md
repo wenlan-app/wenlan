@@ -1151,6 +1151,12 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   half a sentence as a rule.
   原文：選擇卡「Should a new page count as a normal page once it has a name and some text?」→「Yes」（2026-12-30 07:45Z）。 The three exceptions are proposed by an agent, not yet settled by the maintainer. Test
   `UX-SAVE-5 makes a named page with text an ordinary page in a pause, with the caret and undo steps`.
+- **UX-SAVE-6** `shipped` What is typed inside `[[ ]]` stays inside: a page
+  name of several words, other words after `|`, a heading after `#`. Backspace
+  takes it back one letter at a time and keeps the link. Proposed by an agent
+  (2026-12-30), not yet settled by the maintainer. Tests
+  `UX-SAVE-6 keeps the caret inside a link while it is being typed`,
+  `UX-SAVE-6 Backspace takes back`.
 - **UX-VIEW-3** `shipped` The first screen is only for people; the details for
   AI are one collapsed section.
   原文：第一屏只有給人看的，給 AI 的細節是一個收起來的展開。
