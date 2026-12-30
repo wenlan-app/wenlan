@@ -877,6 +877,7 @@ impl WenlanMcpServer {
                     path: path.clone(),
                     archive_pages: false,
                     ask_first: false,
+                    shown_pages: None,
                     yes: None,
                 };
                 match client.post("/api/knowledge/folders/delete", &request).await {
