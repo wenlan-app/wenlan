@@ -3161,13 +3161,30 @@ fn daemon_setup_hint(address: &str) -> String {
 /// The reply for a daemon that did not answer, for the AI tool to pass on.
 /// Only a Wenlan on this computer is said to be stopped: of another one, all
 /// that is known is that it did not answer (UX-CLI-4).
-fn daemon_not_running_message(address: &str, verb: &str) -> String {
+/// In the person's own terminal there is no AI tool to pass anything on.
+fn daemon_not_running_message(address: &str, verb: &str, in_terminal: bool) -> String {
     let here = reqwest::Url::parse(address).is_ok_and(|url| {
-        matches!(
-            url.host_str(),
-            Some("127.0.0.1" | "localhost" | "::1" | "[::1]")
-        )
+        url.host_str().is_some_and(|host| {
+            host == "localhost"
+                || host
+                    .trim_matches(['[', ']'])
+                    .parse::<std::net::IpAddr>()
+                    .is_ok_and(|ip| ip.is_loopback())
+        })
     });
+    if in_terminal {
+        return if here {
+            format!(
+                "Wenlan is not running at {address}, so the {verb} was not done. \
+                 `wenlan start` starts it; if that fails, `wenlan doctor` says why."
+            )
+        } else {
+            format!(
+                "Wenlan at {address} did not answer, so the {verb} was not done. \
+                 Check WENLAN_HOST, or that Wenlan is running there."
+            )
+        };
+    }
     if !here {
         return format!(
             "Wenlan at {address} did not answer (retried 3x over ~6s). The {verb} was NOT done, \
@@ -3819,7 +3836,11 @@ fn tool_error(e: WenlanError, verb: &str) -> CallToolResult {
         crate::updated::note_change(crate::updated::CardNote::Unsure);
     }
     let msg = match &e {
-        WenlanError::Unreachable(address) => daemon_not_running_message(address, verb),
+        WenlanError::Unreachable(address) => daemon_not_running_message(
+            address,
+            verb,
+            std::env::var_os("WENLAN_MCP_IN_TERMINAL").is_some(),
+        ),
         WenlanError::Api {
             reason: Some(reason),
             ..
@@ -16526,13 +16547,27 @@ mod tests {
 
     #[test]
     fn ux_cli_4_a_wenlan_on_another_computer_is_not_said_to_be_stopped() {
-        let text = daemon_not_running_message("http://192.168.1.9:7878", "save");
+        for here in ["127.0.0.1", "127.0.0.2", "localhost", "[::1]"] {
+            let text = daemon_not_running_message(&format!("http://{here}:7878"), "save", false);
+            assert!(text.contains("Wenlan is not running at"), "{text}");
+        }
+        let text = daemon_not_running_message("http://192.168.1.9:7878", "save", false);
         assert!(!text.contains("not running"), "{text}");
         assert!(!text.contains("wenlan start"), "{text}");
         assert!(
             text.contains("cannot be reached") && text.contains("nothing was saved"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn ux_cli_4_the_terminal_gets_no_words_meant_for_an_ai_tool() {
+        for host in ["http://127.0.0.1:7878", "http://192.168.1.9:7878"] {
+            let text = daemon_not_running_message(host, "save", true);
+            assert!(!text.contains("tells the person"), "{text}");
+            assert!(text.contains("so the save was not done"), "{text}");
+            assert_eq!(text.contains("`wenlan start`"), host.contains("127"));
+        }
     }
 
     /// An unmatched reason code still gets the step its status calls for,

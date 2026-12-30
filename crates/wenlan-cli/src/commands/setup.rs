@@ -997,8 +997,14 @@ pub(super) fn steep_is_set_up(cfg: &config::Config) -> bool {
     cfg.background_ai_enabled() && (cfg.everyday_source.is_some() || cfg.synthesis_source.is_some())
 }
 
+/// On, with nothing left to choose. `wenlan models clear` can take one source
+/// away and leave the other.
+fn steep_has_both_sources(cfg: &config::Config) -> bool {
+    cfg.background_ai_enabled() && cfg.everyday_source.is_some() && cfg.synthesis_source.is_some()
+}
+
 fn print_enrichment_opt_in(source: &str) {
-    if steep_is_set_up(&config::load_config()) {
+    if steep_has_both_sources(&config::load_config()) {
         println!("{source} is set up. Your Steep choices were kept.");
         return;
     }
@@ -2050,6 +2056,15 @@ mod tests {
 
     #[test]
     fn ux_cli_6_a_new_source_comes_with_a_command_that_runs() {
+        // One source gone: the command is shown, not "your choices were kept".
+        let mut cfg = config::Config {
+            background_ai_enabled: Some(true),
+            synthesis_source: Some("anthropic".into()),
+            ..Default::default()
+        };
+        assert!(!steep_has_both_sources(&cfg));
+        cfg.everyday_source = Some("anthropic".into());
+        assert!(steep_has_both_sources(&cfg));
         #[derive(clap::Parser)]
         struct Steep {
             #[command(subcommand)]
