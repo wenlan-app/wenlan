@@ -130,6 +130,10 @@ fn ux_material_10_a_page_says_what_came_of_a_file_in_any_layout() {
             "選用：較安靜",
         ),
         (
+            "`/f/a.mp4` 選用：畫面穩！棄用：手震，原檔是 `/f/b.mp4`。",
+            "選用：畫面穩",
+        ),
+        (
             "`/f/a.mp4` 選用：畫面穩。棄用：畫面晃，檔名為 `/f/b.mp4`。",
             "選用：畫面穩",
         ),
@@ -140,11 +144,12 @@ fn ux_material_10_a_page_says_what_came_of_a_file_in_any_layout() {
     ] {
         assert_eq!(said(text), [words(about), None], "{text}");
     }
-    // After a mark or on a new line it may be about either: as if it was not said.
+    // About either, or no decision: as if it was not said.
     for either in [
         "Kept `/f/a.mp4`. Dropped: the copy, saved as `/f/b.mp4`.",
         "保留 `/f/a.mp4`；棄用：舊版，檔名為 `/f/b.mp4`。",
         "Kept `/f/a.mp4`\nDropped: the noisy take, saved as `/f/b.mp4`.",
+        "The volume in `/f/a.mp4` dropped, so I boosted it to match `/f/b.mp4`.",
     ] {
         assert_eq!(said(either), [None, None], "{either}");
     }
