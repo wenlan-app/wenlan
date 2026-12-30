@@ -100,6 +100,14 @@ pub fn cut_out_notice(text: &str) -> Option<String> {
     ))
 }
 
+pub fn redact_invites(text: &mut String) {
+    static INVITE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"/join#(?:wlt_|inv_)[A-Za-z0-9_-]+").unwrap());
+    if let std::borrow::Cow::Owned(clean) = INVITE.replace_all(text, "/join#[invite link]") {
+        *text = clean;
+    }
+}
+
 /// Redact PII patterns from text, replacing matches with [REDACTED].
 pub fn redact_pii(text: &str) -> String {
     let mut result =

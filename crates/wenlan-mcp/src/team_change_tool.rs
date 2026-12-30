@@ -20,11 +20,10 @@ use wenlan_types::team::{
 #[serde(deny_unknown_fields)]
 pub struct AskToChangeTeamParams {
     action: Action,
-    /// The person's name as given in the chat.
+    /// Name.
     person: String,
-    /// For invite or change_spaces, the complete list of Spaces. Use [] only
-    /// for an explicit whole-team invitation or to take away all Spaces.
-    /// Leave this out for remove.
+    /// Full list for invite or change_spaces. [] means whole team for invite,
+    /// no Spaces for change_spaces. Omit for remove.
     spaces: Option<Vec<Grant>>,
 }
 
@@ -40,7 +39,7 @@ enum Action {
 #[serde(deny_unknown_fields)]
 struct Grant {
     space: String,
-    /// Read unless the person asked for editing.
+    /// Read by default.
     #[serde(default)]
     access: Access,
 }
@@ -131,7 +130,16 @@ impl WenlanMcpServer {
         let Some(message) = form.lay_out(&lines, "makes this change") else {
             return refusal("The full question won't fit here. Use Wenlan's People screen.");
         };
+        #[cfg(not(test))]
         let answer = form.ask(peer, message).await;
+        #[cfg(test)]
+        let answer = super::rule_answer_tool::ask_form(
+            peer,
+            message,
+            form,
+            std::time::Duration::from_millis(100),
+        )
+        .await;
         let Some(answer) = relay(id, version, answer) else {
             return CallToolResult::success(vec![ContentBlock::text(
                 "Nothing changed. Use Wenlan's People screen to try again.",
@@ -171,11 +179,49 @@ mod tests {
     const TOOL: &str = "ask_to_change_team";
     const LINK: &str = "https://team.example.com/join#wlt_private";
 
+    #[test]
+    fn ux_team_1_five_spaces_and_lost_editing_fit_the_box() {
+        use super::super::rule_answer_tool::BoxForm;
+        use wenlan_core::{team, team_library::Library};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(team::TEAM_FILE);
+        let owner = team::ensure_owner(&path, "Owner").unwrap();
+        team::rename_team(&path, "Acme").unwrap();
+        let library = Library::new(path.clone(), false);
+        for name in ["Design", "Sales", "Ops", "HR", "Support"] {
+            library.create_group(&owner.id, name, true).unwrap();
+        }
+        let space = |name: &str, access| TeamSpaceAccess {
+            space: name.into(),
+            access,
+            id: None,
+        };
+        let read = TeamAccess::Read;
+        let edit = TeamAccess::Write;
+        team::invite_with_key(&path, "Amy", &[space("Design", edit), space("HR", read)]).unwrap();
+        let change = TeamChange::ChangeSpaces {
+            person: "Amy".into(),
+            spaces: vec![
+                space("Design", read),
+                space("Sales", read),
+                space("Ops", edit),
+                space("Support", edit),
+            ],
+        };
+        let plan = team::TeamChangePlan::prepare(&path, change, None).unwrap();
+        let lines = plan.lines.iter().map(String::as_str).collect::<Vec<_>>();
+        for form in [BoxForm::Choice, BoxForm::TwoButtons] {
+            let question = form.lay_out(&lines, "makes this change").unwrap();
+            assert!(question.contains("Can read “Design”, “Sales”."));
+            assert!(question.contains("Can edit “Ops”, “Support” after signing in."));
+            assert!(question.contains("Loses “HR” (can read)."));
+            assert!(question.contains("Loses editing in “Design”."));
+        }
+    }
+
     #[tokio::test]
     async fn ux_team_1_only_a_host_yes_relays_the_question_and_the_link_never_reaches_logs() {
         let _lock = crate::lock_state::ENV_LOCK.lock().await;
-        // ask_form returns None on timeout, including a host that never answers.
-        assert!(relay("id".into(), "version".into(), None).is_none());
         let log = tempfile::NamedTempFile::new().unwrap();
         let subscriber = tracing_subscriber::registry().with(
             tracing_subscriber::fmt::layer()
@@ -188,14 +234,15 @@ mod tests {
         let daemon = MockServer::start().await;
         let lines = [
             "Invite “Amy” to “Acme”?",
-            "In “Design” they can read.",
-            "Anyone with the link can join until you replace it or remove them.",
+            "Link for https://team.example.com.",
+            "Can read “Design”.",
+            "Anyone with the link can join until you replace their key or remove them.",
         ];
         Mock::given(method("POST")).and(path("/api/team/ai-tool/question"))
             .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
             .and(body_json(json!({"action":"invite","person":"Amy","spaces":[{"space":"Design","access":"read"}]})))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({"ask":{"id":"id","version":"v","lines":lines}})))
-            .expect(4).mount(&daemon).await;
+            .expect(5).mount(&daemon).await;
         Mock::given(method("POST"))
             .and(path("/api/team/ai-tool/answer"))
             .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
@@ -237,6 +284,18 @@ mod tests {
             .call_tool(TOOL, json!({"action":"remove","person":"Amy","yes":true}))
             .await;
         assert!(forged["error"].is_object() || forged["result"]["isError"] == true);
+        let mut asked = false;
+        let timeout = client
+            .request_answering(
+                "tools/call",
+                json!({"name":TOOL,"arguments":args}),
+                |prompt| {
+                    asked = prompt["method"] == "elicitation/create";
+                    None
+                },
+            )
+            .await;
+        assert!(asked && timeout.to_string().contains("Nothing changed"));
         for answer in [
             json!({"action":"decline"}),
             json!({"action":"cancel"}),
@@ -251,7 +310,7 @@ mod tests {
                         assert_eq!(prompt["method"], "elicitation/create");
                         assert_eq!(
                             prompt["params"]["message"],
-                            format!("{}\nOnly you can answer this.", lines.join("\n"))
+                            format!("{} Only you can answer this.", lines.join(" "))
                         );
                         assert_eq!(
                             prompt["params"]["requestedSchema"]["properties"]["answer"]["default"],
@@ -282,17 +341,17 @@ mod tests {
         for (transport, identity, capabilities) in [
             (
                 TransportMode::Stdio,
-                AgentIdentity::from("agent".into()),
+                AgentIdentity::from("agent".to_string()),
                 json!({}),
             ),
             (
                 TransportMode::Stdio,
-                AgentIdentity::from("agent".into()).for_team_member("member".into()),
+                AgentIdentity::from("agent".to_string()).for_team_member("member".into()),
                 json!({"elicitation":{}}),
             ),
             (
                 TransportMode::Http,
-                AgentIdentity::from("agent".into()),
+                AgentIdentity::from("agent".to_string()),
                 json!({"elicitation":{}}),
             ),
         ] {

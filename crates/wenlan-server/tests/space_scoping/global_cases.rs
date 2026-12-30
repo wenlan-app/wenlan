@@ -702,18 +702,6 @@ pub async fn global_routes_enforce_scope_contracts() {
             Some(serde_json::json!({"name":"missing"})),
         ),
         (
-            Method::Post,
-            "/api/team/ai-tool/question",
-            "/api/team/ai-tool/question",
-            Some(serde_json::json!({"action":"remove","person":"Amy"})),
-        ),
-        (
-            Method::Post,
-            "/api/team/ai-tool/answer",
-            "/api/team/ai-tool/answer",
-            Some(serde_json::json!({"id":"missing","version":"missing","source":"host_prompt"})),
-        ),
-        (
             Method::Get,
             "/api/rules/personal/ai-tool/waiting",
             "/api/rules/personal/ai-tool/waiting",
@@ -801,6 +789,47 @@ pub async fn global_routes_enforce_scope_contracts() {
         .await;
         assert_eq!(selected, baseline, "Global route honored Space: {uri}");
         executed.push((method, catalog_path));
+    }
+    // An authorized tool reaches the team check or the missing question.
+    // A Space pin must stop it before either check.
+    for (uri, body, expected) in [
+        (
+            "/api/team/ai-tool/question",
+            serde_json::json!({"action":"remove","person":"Amy"}),
+            StatusCode::OK,
+        ),
+        (
+            "/api/team/ai-tool/answer",
+            serde_json::json!({"id":"missing","version":"missing","source":"host_prompt"}),
+            StatusCode::CONFLICT,
+        ),
+    ] {
+        for space in [None, Some("work")] {
+            let mut request = Request::builder()
+                .method(HttpMethod::POST)
+                .uri(uri)
+                .header("content-type", "application/json")
+                .header(
+                    wenlan_types::requests::CALLER_HEADER,
+                    wenlan_types::requests::MCP_CALLER_VALUE,
+                );
+            if let Some(space) = space {
+                request = request.header("x-wenlan-space", space);
+            }
+            let mut request = request.body(Body::from(body.to_string())).unwrap();
+            request.extensions_mut().insert(ConnectInfo::<SocketAddr>(
+                "127.0.0.1:50000".parse().unwrap(),
+            ));
+            let (status, bytes) =
+                response_parts(fixture.router.clone().oneshot(request).await.unwrap()).await;
+            if space.is_some() {
+                assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+                assert!(String::from_utf8_lossy(&bytes).contains("limited to one Space"));
+            } else {
+                assert_eq!(status, expected);
+            }
+        }
+        executed.push((Method::Post, uri));
     }
     zotero_collections_ignore_space(&fixture).await;
     executed.push((Method::Get, "/api/zotero/collections"));

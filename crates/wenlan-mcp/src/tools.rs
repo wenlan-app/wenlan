@@ -11124,7 +11124,7 @@ impl WenlanMcpServer {
         self.offer_team_skill_change_impl(params).await
     }
     #[tool(
-        description = "Only when the team owner asks in this chat, ask them to invite someone, replace their Spaces or remove them. Only their yes in the question box counts. Give the one-line reply once. Keep any invite link private and out of memories, pages, Briefs and logs. For other changes, point to Wenlan or their own terminal.",
+        description = "Invite, set Spaces or remove. Only owner answers. Keep links private.",
         annotations(
             title = "Ask about changing the team",
             read_only_hint = false,

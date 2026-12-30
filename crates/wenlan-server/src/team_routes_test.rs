@@ -2203,7 +2203,7 @@ async fn ux_team_1_only_the_shown_change_once_and_only_while_the_team_is_the_sam
     let scratch = tempfile::tempdir().unwrap();
     if !crate::person_key::person_key_test::in_isolated_child(
         "team_routes::tests::ux_team_1_only_the_shown_change_once_and_only_while_the_team_is_the_same",
-        &[("WENLAN_NO_AUTOSTART", "1")], scratch.path(),
+        &[("WENLAN_NO_AUTOSTART", "1"), (TEAM_URL_ENV, "https://new.example.com")], scratch.path(),
     ) {
         return;
     }
@@ -2249,10 +2249,15 @@ async fn ux_team_1_only_the_shown_change_once_and_only_while_the_team_is_the_sam
         q["ask"]["lines"],
         json!([
             "Invite “Dee” to “Acme”?",
-            "In “Design” they can read.",
-            "Anyone with the link can join until you replace it or remove them."
+            "Link for https://new.example.com.",
+            "Can read “Design”.",
+            "Anyone with the link can join until you replace their key or remove them."
         ])
     );
+    let (_, removal) = ask(json!({"action":"remove","person":"Amy"})).await;
+    let mut swapped = yes(&q);
+    swapped["id"] = removal["ask"]["id"].clone();
+    assert_eq!(post("answer", swapped, None).await.0, StatusCode::CONFLICT);
     for header in [
         ("origin", "http://localhost:7878"),
         (crate::team_actor::MEMBER_HEADER, "member"),
@@ -2267,6 +2272,7 @@ async fn ux_team_1_only_the_shown_change_once_and_only_while_the_team_is_the_sam
     let (status, reply) = post("answer", yes(&q), None).await;
     assert_eq!(status, StatusCode::OK);
     let message = reply["message"].as_str().unwrap();
+    assert!(message.contains("https://new.example.com/join#"));
     let key = message.split_once("/join#").unwrap().1;
     assert_eq!(message.matches(key).count(), 1);
     let dee = team::authenticate(path, key).unwrap().unwrap();

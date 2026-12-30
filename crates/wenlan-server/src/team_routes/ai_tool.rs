@@ -47,8 +47,15 @@ pub(super) async fn question(
     Json(change): Json<TeamChange>,
 ) -> Result<Json<TeamQuestion>, ServerError> {
     let caller = caller(peer, &headers)?;
+    let address = if matches!(change, TeamChange::Invite { .. }) {
+        Some(invite_address().await?)
+    } else {
+        None
+    };
     let plan =
-        match blocking(move || team::TeamChangePlan::prepare(&team::team_path(), change)).await {
+        match blocking(move || team::TeamChangePlan::prepare(&team::team_path(), change, address))
+            .await
+        {
             Ok(plan) => plan,
             Err(ServerError::ValidationError(message)) => {
                 return Ok(Json(TeamQuestion::Refused(message)))

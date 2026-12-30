@@ -717,6 +717,60 @@ async fn handoff_add_makes_no_thing_and_replay_stays_single() {
 }
 
 #[tokio::test]
+async fn ux_team_1_invites_are_hidden_before_transcript_cuts_and_idle_handoffs() {
+    use crate::conversation_intake::{read_claude_code, read_codex};
+    use serde_json::json;
+    let (db, temp) = test_db().await;
+    let path = temp.path().join("invite.jsonl");
+    let at = "2099-01-01T00:00:00Z";
+    let key = format!("wlt_{}", "a".repeat(64));
+    // The last 1,000 characters would start partway through the secret.
+    let reply = format!("https://team.example.com/join#{key} {}", "x".repeat(950));
+    let claude = json!({"type":"assistant","sessionId":"test","timestamp":at,
+        "message":{"content":[{"type":"text","text":reply}]}});
+    std::fs::write(&path, claude.to_string()).unwrap();
+    let first = read_claude_code(&path).unwrap();
+    let meta = json!({"type":"session_meta","timestamp":at,"payload":{"id":"test"}});
+    let codex = json!({"type":"response_item","timestamp":at,
+        "payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":reply}]}});
+    std::fs::write(&path, format!("{meta}\n{codex}")).unwrap();
+    let second = read_codex(&path).unwrap();
+    for conv in [first, second] {
+        assert!(conv.last_reply.contains("/join#[invite link]"));
+        assert!(!conv.last_reply.contains("aaaa"));
+        let session = SessionRef::new(&conv.tool, &conv.external_id).unwrap();
+        let req = update_request(
+            &conv.tool,
+            &conv.tool,
+            vec![add("Invite Amy", BriefItemState::Active)],
+        );
+        db.apply_brief_update_in_session(&req, Some(&session))
+            .await
+            .unwrap();
+        assert_eq!(
+            db.fill_idle_handoffs(
+                std::slice::from_ref(&conv),
+                &not_shared,
+                None,
+                "English",
+                conv.last_at + 3001,
+                3000
+            )
+            .await
+            .unwrap(),
+            1
+        );
+        let brief = db
+            .get_brief_by_space_name(&conv.tool)
+            .await
+            .unwrap()
+            .unwrap();
+        let details = brief.active[0].details.as_deref().unwrap();
+        assert!(details.contains("/join#[invite link]") && !details.contains("aaaa"));
+    }
+}
+
+#[tokio::test]
 async fn ux_hand_3_idle_fill_is_replaced_by_a_real_handoff() {
     let (db, _temp) = test_db().await;
     let session = SessionRef::parse("claude-code:idle-session").unwrap();

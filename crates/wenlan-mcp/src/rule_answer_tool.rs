@@ -450,7 +450,7 @@ impl BoxForm {
 
     /// `None` when no answer came.
     pub(super) async fn ask(self, peer: &Peer<RoleServer>, question: String) -> Option<HostAnswer> {
-        ask_form(peer, question, self).await
+        ask_form(peer, question, self, HOST_PROMPT_TIMEOUT).await
     }
 }
 
@@ -710,7 +710,12 @@ impl Asked {
 /// unless told another, so "Not now" is picked beforehand.
 ///
 /// With [`BoxForm::TwoButtons`] there is no form: the buttons are the answer.
-async fn ask_form(peer: &Peer<RoleServer>, message: String, form: BoxForm) -> Option<HostAnswer> {
+pub(super) async fn ask_form(
+    peer: &Peer<RoleServer>,
+    message: String,
+    form: BoxForm,
+    timeout: Duration,
+) -> Option<HostAnswer> {
     use rmcp::model::{EnumSchema, PrimitiveSchemaDefinition};
     let answers = vec![CHOOSE_YES.to_string(), CHOOSE_NO.to_string()];
     let mut schema = ElicitationSchema::new(BTreeMap::new());
@@ -733,7 +738,7 @@ async fn ask_form(peer: &Peer<RoleServer>, message: String, form: BoxForm) -> Op
         requested_schema: schema,
     };
     match peer
-        .create_elicitation_with_timeout(params, Some(HOST_PROMPT_TIMEOUT))
+        .create_elicitation_with_timeout(params, Some(timeout))
         .await
     {
         Ok(result) => match result.action {

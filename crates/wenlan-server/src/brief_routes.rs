@@ -360,8 +360,22 @@ async fn code_basis_pending_for(db: &MemoryDB, space: &str) -> (Option<u32>, boo
 pub async fn handle_update_brief(
     State(state): State<SharedState>,
     headers: HeaderMap,
-    Json(request): Json<BriefUpdateRequest>,
+    Json(mut request): Json<BriefUpdateRequest>,
 ) -> Result<Response, ServerError> {
+    use wenlan_core::privacy::redact_invites;
+    use wenlan_types::BriefMutation::*;
+    if let Some(summary) = &mut request.summary {
+        redact_invites(&mut summary.text);
+    }
+    for mutation in &mut request.mutations {
+        if let Add { text, details, .. } | Edit { text, details, .. } = mutation {
+            redact_invites(text);
+            details.iter_mut().for_each(redact_invites);
+        }
+        if let Add { gate, .. } | SetGate { gate, .. } = mutation {
+            gate.iter_mut().for_each(redact_invites);
+        }
+    }
     let (db, status_root, projection_lock) = {
         let state = state.read().await;
         (

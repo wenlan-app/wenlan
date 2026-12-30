@@ -2,11 +2,14 @@
 //! A question about the local owner's team. Only the daemon keeps the plan.
 
 use super::*;
+use unicode_normalization::UnicodeNormalization;
 use wenlan_types::team::TeamChange;
 
 pub struct TeamChangePlan {
     pub version: String,
     pub lines: Vec<String>,
+    snapshot: String,
+    address: Option<String>,
     change: TeamChange,
     member_id: String,
 }
@@ -18,12 +21,24 @@ fn refuse(message: &str) -> WenlanError {
 fn visible(name: &str) -> Result<&str, WenlanError> {
     if name.trim().is_empty()
         || name.contains(['\n', '\r', '“', '”'])
-        || name.chars().any(|c| c.is_control() || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}'))
+        || name
+            .chars()
+            .any(|c| c.is_control() || crate::skill_registry::is_invisible(c))
         || crate::rulesync_team::name_looks_secret(name)
     {
         return Err(refuse("This name can't be shown safely here."));
     }
     Ok(name)
+}
+
+fn name_key(name: &str) -> String {
+    name.chars()
+        .filter(|&c| !crate::skill_registry::is_invisible(c))
+        .collect::<String>()
+        .trim()
+        .to_lowercase()
+        .nfc()
+        .collect()
 }
 
 fn access(grant: TeamAccess) -> &'static str {
@@ -52,7 +67,11 @@ fn snapshot(path: &Path, file: &TeamFile) -> Result<(String, BTreeMap<String, bo
 }
 
 impl TeamChangePlan {
-    pub fn prepare(path: &Path, change: TeamChange) -> Result<Self, WenlanError> {
+    pub fn prepare(
+        path: &Path,
+        change: TeamChange,
+        address: Option<String>,
+    ) -> Result<Self, WenlanError> {
         let _team = lock_team(path)?;
         let _settings =
             shared_space::lock_settings(&path.with_file_name(shared_space::SETTINGS_FILE))?;
@@ -70,7 +89,7 @@ impl TeamChangePlan {
                 "Only the owner on this computer can change the team here.",
             ));
         }
-        let (version, available) = snapshot(path, &file)?;
+        let (snapshot, available) = snapshot(path, &file)?;
         let (person, spaces) = match &change {
             TeamChange::Invite { person, spaces } | TeamChange::ChangeSpaces { person, spaces } => {
                 (person, spaces.as_slice())
@@ -78,11 +97,12 @@ impl TeamChangePlan {
             TeamChange::Remove { person } => (person, &[][..]),
         };
         let person = clean_name(person)?;
-        let wanted = person.to_lowercase();
+        visible(&person)?;
+        let wanted = name_key(&person);
         let mut matches = file
             .members
             .iter()
-            .filter(|m| m.is_active() && m.name.trim().to_lowercase() == wanted);
+            .filter(|m| m.is_active() && name_key(&m.name) == wanted);
         let member = matches.next();
         if matches.next().is_some() {
             return Err(refuse("Two or more people have that name."));
@@ -122,12 +142,10 @@ impl TeamChangePlan {
             }
         }
         if invite {
-            let base = file
-                .url
+            let base = address
                 .as_deref()
                 .ok_or_else(|| refuse("Set the team's invite address first."))?;
-            shared_space::remote::check_url(base)
-                .map_err(|_| refuse("Check the team's invite address."))?;
+            lines.push(format!("Link for {}.", visible(base)?));
             if grants.is_empty() {
                 lines.push("Whole team, including future shared Spaces: can read.".into());
                 for (name, restricted) in &available {
@@ -140,17 +158,28 @@ impl TeamChangePlan {
                 }
             }
         }
-        for (name, grant) in &grants {
-            let when = if *grant == TeamAccess::Write {
-                " after signing in"
-            } else {
-                ""
-            };
-            lines.push(format!(
-                "In “{}” they {}{when}.",
-                visible(name)?,
-                access(*grant)
-            ));
+        for grant in [TeamAccess::Read, TeamAccess::Write] {
+            let names = grants
+                .iter()
+                .filter(|(_, mode)| **mode == grant)
+                .map(|(name, _)| visible(name).map(|n| format!("“{n}”")))
+                .collect::<Result<Vec<_>, _>>()?;
+            if !names.is_empty() {
+                let when = if grant == TeamAccess::Write {
+                    " after signing in"
+                } else {
+                    ""
+                };
+                lines.push(format!(
+                    "Can {} {}{when}.",
+                    if grant == TeamAccess::Read {
+                        "read"
+                    } else {
+                        "edit"
+                    },
+                    names.join(", ")
+                ));
+            }
         }
         if let Some(member) = member {
             let mut old = member.space_grants();
@@ -165,25 +194,45 @@ impl TeamChangePlan {
                     }
                 }
             }
+            let mut lost = Vec::new();
+            let mut editing = Vec::new();
             for (name, grant) in old {
                 match grants.get(name.as_str()) {
-                    None => lines.push(format!("Loses “{}” ({}).", visible(&name)?, access(grant))),
+                    None => lost.push(format!("“{}” ({})", visible(&name)?, access(grant))),
                     Some(TeamAccess::Read) if grant == TeamAccess::Write => {
-                        lines.push(format!("Loses editing in “{}”.", visible(&name)?));
+                        editing.push(format!("“{}”", visible(&name)?));
                     }
                     _ => {}
                 }
             }
+            if !lost.is_empty() {
+                lines.push(format!("Loses {}.", lost.join(", ")));
+            }
+            if !editing.is_empty() {
+                lines.push(format!("Loses editing in {}.", editing.join(", ")));
+            }
             if matches!(change, TeamChange::Remove { .. }) {
                 lines.push("Loses all access. Copies already saved stay.".into());
-            } else if grants.is_empty() {
-                lines.push("No Spaces left.".into());
+            } else {
+                if grants.is_empty() {
+                    lines.push("No Spaces left.".into());
+                }
+                if !member.space_only {
+                    lines.push("Only these Spaces. No future access from the team.".into());
+                }
             }
         } else {
-            lines.push("Anyone with the link can join until you replace it or remove them.".into());
+            lines.push(
+                "Anyone with the link can join until you replace their key or remove them.".into(),
+            );
         }
+        let version = version::sha256_hex(&serde_json::to_vec(&(
+            &snapshot, &change, &lines, &address,
+        ))?);
         Ok(Self {
             version,
+            snapshot,
+            address,
             lines,
             change,
             member_id: member.map(|m| m.id.clone()).unwrap_or_default(),
@@ -199,16 +248,14 @@ impl TeamChangePlan {
             settings_lock = Some(shared_space::lock_settings(
                 &path.with_file_name(shared_space::SETTINGS_FILE),
             )?);
-            if snapshot(path, file)?.0 != self.version {
+            if snapshot(path, file)?.0 != self.snapshot {
                 return Err(WenlanError::Conflict("The team changed. Ask again.".into()));
             }
             let team = file.name.as_deref().unwrap_or_default().to_owned();
             match self.change {
                 TeamChange::Invite { person, spaces } => {
-                    let base = file
-                        .url
-                        .as_deref()
-                        .and_then(|url| shared_space::remote::check_url(url).ok())
+                    let base = self
+                        .address
                         .ok_or_else(|| refuse("Check the team's invite address."))?;
                     let (member, key) = add_member_in(file, &person, &spaces, !spaces.is_empty())?;
                     let link = wenlan_types::team::invite_link(&base, &key);

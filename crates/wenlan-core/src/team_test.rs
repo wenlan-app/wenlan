@@ -10,6 +10,53 @@ fn access(space: &str, access: TeamAccess) -> TeamSpaceAccess {
 }
 
 #[test]
+fn ux_team_1_questions_use_visible_names_and_show_the_end_of_inherited_access() {
+    use wenlan_types::team::TeamChange;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(TEAM_FILE);
+    let owner = ensure_owner(&path, "Owner").unwrap();
+    rename_team(&path, "Acme").unwrap();
+    let library = crate::team_library::Library::new(path.clone(), false);
+    library.create_group(&owner.id, "Design", true).unwrap();
+    set_everyone(&path, "Design", Some(TeamAccess::Read)).unwrap();
+    let (amy, _) = add_member(&path, "Amy", &[]).unwrap();
+    set_library_access(&path, &owner.id, &amy.id, None).unwrap();
+    let change = || TeamChange::ChangeSpaces {
+        person: "Amy".into(),
+        spaces: vec![access("Design", TeamAccess::Read)],
+    };
+    let plan = TeamChangePlan::prepare(&path, change(), None).unwrap();
+    assert!(plan
+        .lines
+        .join(" ")
+        .contains("No future access from the team"));
+    plan.apply(&path).unwrap();
+    set_everyone(&path, "Sales", Some(TeamAccess::Read)).unwrap();
+    assert_eq!(
+        member_by_id(&path, &amy.id)
+            .unwrap()
+            .unwrap()
+            .access("Sales"),
+        None
+    );
+    add_member(&path, "A\u{feff}my", &[]).unwrap();
+    assert!(TeamChangePlan::prepare(&path, change(), None).is_err());
+    for name in ["Éva", "E\u{301}va"] {
+        add_member(&path, name, &[]).unwrap();
+    }
+    for person in ["éva", "A\u{feff}my"] {
+        assert!(TeamChangePlan::prepare(
+            &path,
+            TeamChange::Remove {
+                person: person.into()
+            },
+            None
+        )
+        .is_err());
+    }
+}
+
+#[test]
 fn a_key_finds_its_member_until_they_are_removed() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(TEAM_FILE);
