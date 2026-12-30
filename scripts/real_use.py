@@ -83,9 +83,9 @@ def tool(name):
 
 def verdicts(name, checked):
     """True for each "kept" said of this rule or the goal, False for anything less."""
-    found = re.findall(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])`?\s*:?\s*((?:(?:is|was|isn't|wasn't|not|only|partly)\s+)*)(?:kept|met)\b(\s+only)?",
+    found = re.findall(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])`?\s*:?\s*((?:(?:is|was|isn't|wasn't|not|only|partly)\s+)*)(kept|met|broken|missed|failed|violated)\b(\s+only)?",
                        " ; ".join(checked), re.I)
-    return [not (re.search(r"n't|not|only|partly", before, re.I) or only) for before, only in found]
+    return [word.lower() in ("kept", "met") and not (re.search(r"n't|not|only|partly", before, re.I) or only) for before, word, only in found]
 
 
 def judge(body, names, title="feat", other=None):
@@ -121,9 +121,13 @@ def judge(body, names, title="feat", other=None):
     passed = {tool(name) for name, result, _ in places.values() if result == "passed"}
     for group in groups:
         missing += [f"{name}: no line" for name in group if name.lower() not in named]
-        if not passed & {name.lower() for name in group}:
+        results = {result for name, result, _ in places.values() if tool(name) in [n.lower() for n in group]}
+        # Said with a reason for each, and for an AI tool never accepted above.
+        if results == {"not needed"}:
+            continue
+        if "passed" not in results:
             missing.append(f"none of {', '.join(group)} passed")
-    if not groups and not passed:
+    if not passed:
         missing.append("nothing was tried and passed")
     bad = []
     if not any(re.match(r"(?!`?UX-|(?:the )?goal\b)\w", who, re.I) for who in rec["checked"]):

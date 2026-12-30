@@ -82,8 +82,16 @@ class RealUse(unittest.TestCase):
         for lines in (two, two[::-1]):
             self.assertEqual(status(GOOD.replace(old, "".join(lines)))[0], "failed in real use")
 
+    def test_screens_that_did_not_change_can_be_not_needed(self):
+        web = "- Wenlan web: passed, v0.24.8, typed a line, reloaded, it was still there"
+        self.assertIn(web, GOOD)
+        self.assertEqual(status(GOOD.replace(web, "- Wenlan web: not needed, no screen changed here"))[1], [])
+        only = "## Real use\n- Wenlan web: not needed, no screen changed here\n- Wenlan app: not needed, no screen changed here\n- Checked by: a fresh agent: goal kept\n"
+        got = status(only, "## Intent served\nways-out\n", ["app/ui/pages/AboutYou.tsx"])
+        self.assertEqual(got[:2], (real_use.OPEN, ["nothing was tried and passed"]))
+
     def test_less_than_kept_is_a_failure(self):
-        for said in ("goal is not kept", "goal isn't kept", "goal not met", "goal partly kept", "goal kept only on Mac", "goal kept, goal not kept"):
+        for said in ("goal is not kept", "goal isn't kept", "goal not met", "goal broken", "goal is broken", "goal was missed", "goal partly kept", "goal kept only on Mac", "goal kept, goal not kept"):
             self.assertEqual(status(GOOD.replace("goal kept", said))[0], "failed in real use", said)
 
     def test_no_ai_tool_stands_for_another(self):
