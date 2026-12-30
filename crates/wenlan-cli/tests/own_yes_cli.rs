@@ -19,12 +19,30 @@ fn cli(host: &str, home: &Path) -> Command {
         .env("WENLAN_NO_AUTOSTART", "1")
         .env("WENLAN_DATA_DIR", home.join("data"))
         .env("WENLAN_DEV_STATE_DIR", home.join("state"));
+    // An AI tool that runs these tests names itself; here only its shell counts.
+    for name in [
+        "CODEX_THREAD_ID",
+        "WENLAN_SESSION",
+        "WENLAN_AGENT_NAME",
+        "WENLAN_SPACE",
+    ] {
+        command.env_remove(name);
+    }
     command
 }
 
 const OPENED: &str = "An AI tool opened this terminal";
 
-/// Every command that changes rules, skills or the library on a typed yes
+/// A backup to go back to, so that `backup restore` gets as far as its question.
+fn one_backup(home: &Path) {
+    let dir = home.join("data/backups/daily-1");
+    std::fs::create_dir_all(&dir).unwrap();
+    let record = json!({"format": 1, "taken_at": 1_800_000_000, "schema": 1, "pages": 1,
+                        "memories": 1, "bytes": 1, "parts": []});
+    std::fs::write(dir.join("backup.json"), record.to_string()).unwrap();
+}
+
+/// Each command that takes the person's yes for rules, skills or a backup
 /// stops before it asks Wenlan for anything, and says why to a person typing.
 #[test]
 fn ux_skill_13_a_terminal_an_ai_tool_opened_answers_no_rule_or_skill() {
@@ -42,6 +60,7 @@ fn ux_skill_13_a_terminal_an_ai_tool_opened_answers_no_rule_or_skill() {
         &["rules", "shared-edits"],
         &["rules", "shared", "apply", "plan1"],
         &["rules", "history", "restore", "v1"],
+        &["rules", "undo-bring-in", "b1"],
         &["skills", "install", "o/r/notes"],
         &["skills", "import", "notes"],
         &["skills", "remove", "notes"],
@@ -49,8 +68,10 @@ fn ux_skill_13_a_terminal_an_ai_tool_opened_answers_no_rule_or_skill() {
         &["skills", "undo-share", "notes"],
         &["skills", "review", "p1", "accept"],
         &["wiki", "rules-review", "p1", "accept"],
+        &["backup", "restore"],
     ] {
         let home = tempfile::tempdir().unwrap();
+        one_backup(home.path());
         let (host, requests) = common::spawn_stub(vec![("GET /api/health", "{}".into()); 2]);
         let mut command = cli(&host, home.path());
         command.env("CLAUDECODE", "1");
@@ -108,4 +129,18 @@ fn ux_skill_13_an_ai_tools_terminal_still_reads_what_waits() {
         assert!(!said.contains(OPENED), "{args:?}: {said}");
         assert!(requests.try_iter().count() > 0, "{args:?}: {said}");
     }
+}
+
+/// The same backup in the person's own terminal gets to the question.
+#[test]
+fn ux_skill_13_the_persons_terminal_is_asked_about_a_backup() {
+    let home = tempfile::tempdir().unwrap();
+    one_backup(home.path());
+    let said = common::in_terminal(
+        &cli("http://127.0.0.1:1", home.path()),
+        &["backup", "restore"],
+        "n\n",
+    );
+    assert!(said.contains("Go back? [y/N]"), "{said}");
+    assert!(said.contains("Nothing changed."), "{said}");
 }
