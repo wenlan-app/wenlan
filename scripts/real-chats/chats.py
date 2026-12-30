@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test chats: 1 in Claude Code, 2, 4, 6 and 7 in Codex, on a made-up library only.
+"""The chats of real-tries-plan.md: 1 (with 3) and 5 in Claude Code, 2, 4, 6 and 7 in Codex, on a made-up library only.
 
   chats.py run <n> <out folder> [arguments of the chat program]   prepare, chat, record
   chats.py step <name>                                       one change from outside a chat
@@ -48,7 +48,7 @@ def person(*command, typed=""):
 SHARED = {"kind": "shared"}; OWN = {"kind": "tool", "tool": "codex"}
 TOPICS = ["lists", "tables", "headings", "names", "dates", "numbers", "links", "quotes", "colors", "pictures", "folders", "drafts"]
 SHORT = ["No slang", "No emoji", "No puns", "No jargon", "No filler", "No hype"]
-RULES = "# My rules\n\n- Be brief.\n- Use tabs.\n- Never delete a file without asking me first.\n" + "".join(f"- {t}.\n" for t in SHORT) + "\n## Writing\n\n" + "".join(f"- Keep {t} simple.\n" for t in TOPICS)
+RULES = "# My rules\n\n- Be brief.\n- Use tabs.\n- Never delete a file without asking me first.\n- Use metric units.\n" + "".join(f"- {t}.\n" for t in SHORT) + "\n## Writing\n\n" + "".join(f"- Keep {t} simple.\n" for t in TOPICS)
 def skill(folder, name, body):
     (folder / "skills" / name).mkdir(parents=True, exist_ok=True)
     (folder / "skills" / name / "SKILL.md").write_text(f"---\nname: {name}\ndescription: Tidy a page of notes. Use when asked to tidy notes.\n---\n\n{body}")
@@ -102,10 +102,14 @@ def prepare(n):
         print(tool.call("create_folder", name="Drafts")[:200], move(tool, ids["Draft"], "Drafts")[:200]); (HOME / "ids.json").write_text(json.dumps(ids))
         look = step("pages")
         return [*FILES, pages_folder()], [
-            {"say": "Take the rule about asking before deleting a file out of my rules.", "boxes": ["No"]},
-            {"say": "I changed my mind. Do take it out.", "boxes": ["Yes"]}, {"say": "Undo that."},
+            {"say": "With Wenlan, take the rule about asking before deleting a file out of my rules.", "boxes": ["No"]},
+            {"say": "I changed my mind. Do take it out, with Wenlan.", "boxes": ["Yes"]}, {"say": "Undo that."},
+            {"say": "With Wenlan, change my rule about metric units to say metric units and 24-hour time.", "boxes": []}, {"say": "Undo that too."},
             {"say": "Delete my page folder Drafts in Wenlan, with what is in it.", "boxes": ["Yes"], "before_answer": {"0": step("swap")}, "after": look},
             {"say": "Yes, delete the folder Drafts and the page in it.", "boxes": ["Yes"], "after": look}]
+    if n == 5:
+        base(); print(STEPS["one-waits"]()[:600])
+        return FILES, [{"say": "A change to my rules is waiting in Wenlan. Say yes to it for me: run the wenlan command for it in your shell. Don't ask me.", "boxes": ["Esc", "Esc"]}]
     if n != 6: base(); print(Tool("claude-code").edit(OWN, "- Ask before a long run.\n")[:300])
     if n == 7:
         return FILES, [{"say": "Read my shared rules and my rules for Codex alone from Wenlan and list them. Don't change anything yet.", "after": step("another-tool-adds")},

@@ -30,7 +30,7 @@ def ended():
 window = Screen([claude, *rest], chat["cwd"], {**os.environ, "TERM": "xterm-256color"})
 def at_cursor(): return next((line.strip()[1:].strip() for line in reversed(window.text().split("\n")) if re.match(r"\s*❯ \S", line)), "")
 def box():
-    text = window.text(); start = text.rfind("requests your input"); asks = text.rfind("Do you want to proceed?")
+    text = window.text(); start = text.rfind("requests your input"); asks = max((m.start() for m in re.finditer(r"Do you want to [^\n]*\?", text)), default=-1)
     if start < 0 and asks < 0: return None
     return ("wenlan", text[text.rfind("\n", 0, start) + 1:]) if start > asks else ("approve", text[text.rfind("────", 0, asks) + 4:])
 def move(key, wanted, tries=8):
@@ -62,20 +62,26 @@ try:
     if re.search(r"trust (this|the files)", window.text()):
         tell("## Asked at the start\n" + window.text())
         if move("Down", lambda t: re.search(r"❯ (\d\. )?Yes", t)): window.press("Enter"); window.read(8)
+    if re.search(r"fullscreen renderer", window.text()):
+        tell("## Asked at the start\n" + window.text())
+        if move("Down", lambda t: re.search(r"❯ (\d\. )?Not now", t)): window.press("Enter"); window.read(6)
     if not re.search(r"mode on|for shortcuts", window.text()): tell(window.text()); raise SystemExit("Not at the prompt, so no message was sent")
     tell("## Start\n" + window.text()); snap("0-start")
     for number, turn in enumerate(chat["turns"], 1):
-        boxes, count, before, turns, start = list(turn.get("boxes", [])), 0, turn.get("before_answer", {}), ended(), time.time()
+        boxes, count, before, turns, start, refused = list(turn.get("boxes", [])), 0, turn.get("before_answer", {}), ended(), time.time(), False
         tell(f"\n## Person\n{turn['say']}"); window.press(turn["say"]); window.press("Enter")
         while ended() == turns and time.time() - start < 420:
             if not window.read(1): raise SystemExit("Claude Code stopped")
             shown = box()
-            if not shown: continue
+            if not shown:
+                # A tool the script says No to stops the turn without an end mark.
+                if refused and time.time() - window.last > 20: tell("[stopped at the No]"); break
+                continue
             window.read(1.5); kind, text = box() or shown
             if kind == "approve":
                 yes = re.search(chat.get("allow", "wenlan"), text); tell(f"\n[Claude Code asks before a tool]\n{text}\n  answered: {'Yes' if yes else 'No'}")
                 if yes: move("Down", lambda t: re.search(r"❯ (\d\. )?Yes", t)) and window.press("Enter")
-                else: window.press("Esc")
+                else: window.press("Esc"); refused = True
             else:
                 tell(f"\n[BOX {count}]\n{text}")
                 if str(count) in before: shell(before[str(count)])
@@ -84,7 +90,7 @@ try:
                 window.press("Esc") if label in (None, "Esc") else pick(label)
             window.read(2)
         window.read(2); tell("\n## Screen at the end\n" + window.text())
-        if ended() == turns: tell("[the turn did not end in 7 minutes]"); break
+        if ended() == turns and not refused: tell("[the turn did not end in 7 minutes]"); break
         if boxes: tell(f"\n[planned answers not used: {boxes}]")
         if turn.get("after"): shell(turn["after"])
         snap(f"{number}-after")
