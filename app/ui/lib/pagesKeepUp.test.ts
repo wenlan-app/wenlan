@@ -10,12 +10,12 @@ afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 const page = (id: string, version = 1, status = "active") =>
   ({ id, version, status, last_modified: `${id}-${version}` }) as Page;
 
-async function open(pages: Page[]) {
-  const wenlan = { pages, archived: [] as Page[], reads: 0, looks: 0, openPageReads: 0, asked: 0, broken: false };
+async function open(pages: Page[], startDrafts: Page[] = []) {
+  const wenlan = { pages, archived: [] as Page[], reads: 0, looks: 0, openPageReads: 0, asked: 0, broken: false, drafts: startDrafts, during: () => {} };
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const list = new QueryObserver(client, {
     queryKey: SHELL_PAGES_QUERY_KEY,
-    queryFn: async () => { wenlan.reads += 1; if (wenlan.broken) throw new Error("busy"); return [...wenlan.pages]; },
+    queryFn: async () => { wenlan.reads += 1; if (wenlan.broken) throw new Error("busy"); const read = [...wenlan.pages]; wenlan.during(); return read; },
   });
   const openPage = new QueryObserver(client, {
     queryKey: ["page", "soup"],
@@ -25,7 +25,8 @@ async function open(pages: Page[]) {
     queryKey: ["pages", "active"],
     queryFn: async () => { wenlan.asked += 1; return [...wenlan.pages]; },
   });
-  const leave = [pagesList.subscribe(() => {}), list.subscribe(() => {}), openPage.subscribe(() => {})];
+  const drafts = new QueryObserver(client, { queryKey: ["pages", "draft"], queryFn: async () => [...wenlan.drafts] });
+  const leave = [drafts.subscribe(() => {}), pagesList.subscribe(() => {}), list.subscribe(() => {}), openPage.subscribe(() => {})];
   const stop = pagesKeepUp(client, async (status) => {
     wenlan.looks += 1;
     return (status === "active" ? wenlan.pages : wenlan.archived)[0];
@@ -33,7 +34,8 @@ async function open(pages: Page[]) {
   await vi.advanceTimersByTimeAsync(0);
   const shown = () => list.getCurrentResult().data?.map((item) => item.id);
   const inPages = () => pagesList.getCurrentResult().data?.map((item) => item.id).sort();
-  return { wenlan, shown, inPages, end: () => { stop(); leave.forEach((go) => go()); client.clear(); } };
+  const inDrafts = () => drafts.getCurrentResult().data?.map((item) => item.id);
+  return { client, wenlan, shown, inPages, inDrafts, end: () => { stop(); leave.forEach((go) => go()); client.clear(); } };
 }
 
 it("UX-SAVE-4 an open window lists a page that arrived, drops one deleted elsewhere, and leaves the open page alone", async () => {
@@ -101,5 +103,40 @@ it("UX-SAVE-4 a list that could not be read is read again", async () => {
   wenlan.broken = false;
   await vi.advanceTimersByTimeAsync(15_000);
   expect(shown()).toEqual(["stew", "soup"]);
+  end();
+});
+
+it("UX-SAVE-4 pages that change while the list is read are read once more", async () => {
+  const { wenlan, shown, inPages, end } = await open([page("soup"), page("tart")]);
+  wenlan.pages = [page("stew"), page("soup"), page("tart")];
+  wenlan.during = () => {
+    // Another page goes while this read is on, so what was read is already old.
+    wenlan.during = () => {};
+    wenlan.archived = [page("tart", 2, "archived")];
+    wenlan.pages = [page("stew"), page("soup")];
+  };
+  await vi.advanceTimersByTimeAsync(5_000);
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(shown()).toEqual(["stew", "soup"]);
+  expect(inPages()).toEqual(["soup", "stew"]);
+  end();
+});
+
+it("UX-SAVE-4 an older read of the Pages list that ends late does not hide the new page", async () => {
+  const { client, wenlan, inPages, end } = await open([page("soup")]);
+  wenlan.pages = [page("stew"), page("soup")];
+  await vi.advanceTimersByTimeAsync(5_000);
+  client.setQueryData(["pages", "active"], [page("soup")]);
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(inPages()).toEqual(["soup", "stew"]);
+  end();
+});
+
+it("UX-SAVE-4 a draft published and then deleted in another window does not come back", async () => {
+  const { wenlan, inDrafts, end } = await open([page("soup")], [page("stew", 1, "draft"), page("plan", 1, "draft")]);
+  expect(inDrafts()).toEqual(["stew", "plan"]);
+  wenlan.archived = [page("stew", 3, "archived")];
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(inDrafts()).toEqual(["plan"]);
   end();
 });
