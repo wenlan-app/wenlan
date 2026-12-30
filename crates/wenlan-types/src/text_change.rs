@@ -47,6 +47,61 @@ pub fn text_changes(before: &str, after: &str) -> Option<TextChanges> {
     from_changes(changes, old.len().max(new.len()))
 }
 
+/// Every change in whole sentences, at most `most`, where a person asked to
+/// see them all.
+pub fn all_text_changes(before: &str, after: &str, most: usize) -> Vec<TextChange> {
+    let mut changes = compare(&sentences(before), &sentences(after));
+    changes.truncate(most);
+    changes
+}
+
+/// [`text_changes`] and [`all_text_changes`] where one text replaced several
+/// that differ: every sentence any of `befores` had and `after` has not is
+/// named once, and so is each new one.
+pub fn changes_from_each(
+    befores: &[String],
+    after: &str,
+    most: usize,
+) -> (Option<TextChanges>, Vec<TextChange>) {
+    let new = sentences(after);
+    let mut longest = new.len();
+    let mut all: Vec<TextChange> = Vec::new();
+    for before in befores {
+        let old = sentences(before);
+        longest = longest.max(old.len());
+        for change in compare(&old, &new) {
+            add_change(&mut all, change);
+        }
+    }
+    let short = from_changes(all.clone(), longest);
+    all.truncate(most);
+    (short, all)
+}
+
+/// Add `change` unless `all` says it already. Another old wording of the same
+/// new sentence goes before it, so the new one is read once.
+fn add_change(all: &mut Vec<TextChange>, change: TextChange) {
+    let said = all
+        .iter()
+        .any(|c| change.old.is_some() && c.old == change.old);
+    match all
+        .iter()
+        .position(|c| c.new.is_some() && c.new == change.new)
+    {
+        Some(_) if said || change.old.is_none() => {}
+        Some(at) if all[at].old.is_none() => all[at].old = change.old,
+        Some(at) => all.insert(
+            at,
+            TextChange {
+                old: change.old,
+                new: None,
+            },
+        ),
+        None if said && change.new.is_none() => {}
+        None => all.push(change),
+    }
+}
+
 /// The same from the `-` and `+` lines of a rule change, which already have
 /// secrets and hidden characters marked. `None` when no line has words.
 pub fn signed_line_changes(lines: &[String]) -> Option<TextChanges> {
@@ -479,5 +534,25 @@ mod tests {
         assert_eq!(changes.count, 1);
         assert_eq!(changes.brief.as_deref(), Some("five → six"));
         assert_eq!(signed_line_changes(&["+[whitespace: \"\"]".into()]), None);
+    }
+
+    #[test]
+    fn ux_ask_5_every_replaced_text_is_named_once() {
+        let befores = [
+            "Keep it. Say 80 words. Drop me.",
+            "Keep it. Say 100 words.",
+            "Keep it. Say 80 words. Drop me.",
+        ]
+        .map(String::from);
+        let (short, all) = changes_from_each(&befores, "Keep it. Say 120 words.", 10);
+        let olds: Vec<_> = all.iter().filter_map(|c| c.old.as_deref()).collect();
+        assert_eq!(olds, ["Say 100 words.", "Say 80 words.", "Drop me."]);
+        let news: Vec<_> = all.iter().filter_map(|c| c.new.as_deref()).collect();
+        assert_eq!(news, ["Say 120 words."]);
+        assert_eq!(short.unwrap().count, 3);
+        let one = "A b c. D e f.";
+        let (short, all) = changes_from_each(&[one.into()], "A b d. D e f.", 10);
+        assert_eq!(short, text_changes(one, "A b d. D e f."));
+        assert_eq!(all, all_text_changes(one, "A b d. D e f.", 10));
     }
 }

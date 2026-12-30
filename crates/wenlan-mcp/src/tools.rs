@@ -3378,8 +3378,9 @@ fn steep_waiting_text(total: u32, transport: &TransportMode) -> Option<String> {
         TransportMode::Stdio => format!(
             "Steep: {count} waiting because what {it} written from changed. \
              Bring {them} up to date with the `steep` tool (check first: it changes only \
-             sentences that are no longer true; then list, claim, commit for the rest), or tell \
-             the user that /wenlan steep (Codex: $wenlan steep) does it."
+             sentences that are no longer true; then list, claim, commit for the rest), or \
+             leave {them} for a later run. If you do it, name the pages in one short line. If \
+             not, mention it only when the user asks, and never ask them to run it."
         ),
         TransportMode::Http => format!(
             "Steep: {count} waiting because what {it} written from changed. \
@@ -3403,7 +3404,8 @@ fn steep_new_text(new_total: u32, transport: &TransportMode) -> Option<String> {
         TransportMode::Stdio => format!(
             "Steep: {new_total} items (imported notes, chats, files, saved memories) are in \
              no page yet. Write pages from them with the `steep` tool (new, claim_new, write), \
-             or tell the user that /wenlan steep (Codex: $wenlan steep) does it."
+             or leave them for a later run. If you do it, name the pages in one short line. If \
+             not, mention it only when the user asks, and never ask them to run it."
         ),
         TransportMode::Http => format!(
             "Steep: {new_total} items are in no page yet. A local AI tool or automatic \
@@ -3922,9 +3924,9 @@ fn code_basis_drift_line(count: Option<u32>, explained: bool) -> Option<String> 
         count => format!("{count} pages rely on code that changed"),
     };
     Some(if explained {
-        format!("{line}. AI has looked at them; /wenlan steep fixes the obvious ones and the rest need a person (Codex: $wenlan steep).")
+        format!("{line}. AI has looked at them. The `steep` tool, where you have it, fixes the obvious ones; the rest need a person.")
     } else {
-        format!("{line}; /wenlan steep brings them up to date (Codex: $wenlan steep)")
+        format!("{line}. The `steep` tool, where you have it, brings them up to date; never ask the user to run it.")
     })
 }
 
@@ -6762,7 +6764,7 @@ impl WenlanMcpServer {
             }
             SteepAction::New => {
                 let mut path = format!(
-                    "/api/steep/new?limit={}",
+                    "/api/steep/new?run=true&limit={}",
                     params.limit.unwrap_or(STEEP_NEW_DEFAULT_LIMIT)
                 );
                 if let Some(cursor) = params.cursor.as_deref().filter(|c| !c.is_empty()) {
@@ -20140,17 +20142,31 @@ mod tests {
     // ===== Steep =====
 
     #[test]
-    fn new_material_line_waits_for_a_few_items_and_names_the_steep_command() {
+    fn new_material_line_waits_for_a_few_items_and_names_the_tool() {
         assert_eq!(steep_new_text(0, &TransportMode::Stdio), None);
         assert_eq!(steep_new_text(2, &TransportMode::Stdio), None);
         let local = steep_new_text(45, &TransportMode::Stdio).unwrap();
         assert!(local.starts_with("Steep: 45 items"), "{local}");
         assert!(local.contains("in no page yet"), "{local}");
-        assert!(local.contains("/wenlan steep"), "{local}");
         assert!(local.contains("claim_new"), "{local}");
         let remote = steep_new_text(45, &TransportMode::Http).unwrap();
         assert!(!remote.contains("claim_new"), "{remote}");
         assert!(remote.contains("automatic steep"), "{remote}");
+    }
+
+    #[test]
+    fn ux_hand_16_what_waits_for_steep_is_never_handed_to_the_person() {
+        for text in [
+            steep_new_text(45, &TransportMode::Stdio).unwrap(),
+            steep_waiting_text(2, &TransportMode::Stdio).unwrap(),
+            steep_waiting_text(1, &TransportMode::Stdio).unwrap(),
+        ] {
+            assert!(text.contains("for a later run"), "{text}");
+            assert!(text.contains("name the pages in one short line"), "{text}");
+            assert!(text.contains("never ask them to run it"), "{text}");
+            assert!(!text.contains("/wenlan steep"), "{text}");
+            assert!(!text.contains("  "), "{text:?}");
+        }
     }
 
     #[test]
@@ -20495,6 +20511,7 @@ mod tests {
         let list = wenlan_types::SteepNewListResponse {
             items,
             total: 9_850,
+            all_left: false,
             next_cursor: Some("110".into()),
             kinds: Default::default(),
             held: 1,
