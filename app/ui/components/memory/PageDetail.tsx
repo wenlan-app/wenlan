@@ -155,6 +155,7 @@ import { inventoryPageFilename, type PageProjectionIssue } from "./pages/pageInv
 import { loadCodeMirrorEditor } from "./editor/loadCodeMirrorEditor";
 import { mergeEdits } from "./editor/mergeDraft";
 import { PageAutosave } from "./editor/pageAutosave";
+import { createPageOperationId, takePageHandover } from "./editor/pageHandover";
 import { NoteReviewNotice, isBlockingRefreshReason, waitingMessage, waitsForAiTool } from "./page/NoteReviewNotice";
 import { useBasisActions } from "./page/useBasisActions";
 import { cardSection, headingOf } from "../../lib/materialCards";
@@ -255,9 +256,6 @@ function parseWikilink(inner: string): { targetLabel: string; displayText: strin
   };
 }
 
-function createPageOperationId(): string {
-  return globalThis.crypto.randomUUID();
-}
 
 function localShortcutModifier(): "Cmd" | "Ctrl" {
   if (typeof navigator === "undefined") return "Ctrl";
@@ -486,6 +484,7 @@ export default function PageDetail({
   }, [canvasWorkspaceExpanded, pageId]);
   const [editDirty, setEditDirty] = useState(false);
   const [editInitialDocument, setEditInitialDocument] = useState("");
+  const [editInitialHistory, setEditInitialHistory] = useState<unknown>(undefined);
   const [editHasMatchingTitle, setEditHasMatchingTitle] = useState(false);
   // The editor's opening `# heading` is the page's name: editing it renames
   // the page once the writer leaves that line (UX: one title, no rename pencil).
@@ -1918,13 +1917,30 @@ export default function PageDetail({
       epoch: null,
       focus: !automatic,
     };
+    // The new-page screen hands over what it had open; the rest of this
+    // function then opens that text instead of the saved one.
+    const handed = automatic ? takePageHandover(sourcePage.id) : null;
+    const goesOn = handed !== null && prepareMarkdownSource(sourcePage.content).canEditLosslessly;
     // Words typed here that the last window could not save open with the page.
-    const left = takeUnsavedWords(sourcePage.id);
-    const words = left && left.source !== sourcePage.content && prepareMarkdownSource(left.source).canEditLosslessly ? left : null;
+    const left = goesOn ? null : takeUnsavedWords(sourcePage.id);
+    // Words back at the page's text still count while an older save may yet land.
+    const unsettled = left && (left.source !== sourcePage.content || (left.pending !== null && left.pending.content !== left.source));
+    const words = unsettled && prepareMarkdownSource(left.source).canEditLosslessly ? left : null;
+    // Another window left the page in a shape that opens only by hand: what was
+    // typed here since waits for that, like the words of a closed window.
+    if (handed && !goesOn && handed.document !== handed.base.content) {
+      leaveUnsavedWords({ baseline: { pageId: sourcePage.id, ...handed.base }, source: handed.document, pending: null });
+    }
     resumeWordsRef.current = false;
-    autosave.reset(sourcePage);
-    editorPageRef.current = sourcePage;
     const prepared = prepareMarkdownSource(words?.source ?? sourcePage.content);
+    const carried = goesOn ? handed : null;
+    const startDocument = carried ? carried.document : prepared.editorDocument;
+    // Text begun before the page changed is saved against what it began from,
+    // so the change is joined or asked about like any other edit elsewhere.
+    autosave.reset(carried ? { ...sourcePage, ...carried.base } : sourcePage);
+    editorPageRef.current = sourcePage;
+    setEditInitialHistory(carried?.editor?.history);
+    if (carried?.editor) lastSelectionRef.current = { pageId: sourcePage.id, selection: carried.editor.selection };
     const sessionId = `${sourcePage.id}:${sourcePage.version}`;
     editorSessionEpochRef.current += 1;
     const sessionToken = {
@@ -1935,7 +1951,7 @@ export default function PageDetail({
       pageId: sourcePage.id,
       beginEditAttempt: beginEditAttemptRef.current,
       epoch: sessionToken.epoch,
-      focus: !automatic,
+      focus: carried ? carried.focused : !automatic,
     };
     activeEditorSessionRef.current = sessionToken;
     setEditorSessionToken(sessionToken);
@@ -1947,11 +1963,11 @@ export default function PageDetail({
       canUndo: false,
       canRedo: false,
     });
-    editDocumentRef.current = prepared.editorDocument;
+    editDocumentRef.current = startDocument;
     editPageTitleRef.current = sourcePage.title;
     updateEditDirty(false);
     titleLineRef.current = leadingMarkdownH1MatchesTitle(
-      prepared.editorDocument,
+      startDocument,
       sourcePage.title,
     );
     setEditHasMatchingTitle(titleLineRef.current);
@@ -1975,10 +1991,11 @@ export default function PageDetail({
       return;
     }
 
-    setEditInitialDocument(prepared.editorDocument);
+    setEditInitialDocument(startDocument);
     setSourceProfile(prepared.profile);
     setEditGate({ kind: "editor" });
-    if (words) {
+    if (carried) autosave.setSource(serializeMarkdownSource(startDocument, prepared.profile));
+    else if (words) {
       resumeWordsRef.current = true;
       autosave.resume(words);
     }
@@ -2642,7 +2659,8 @@ export default function PageDetail({
     void saveOnEscape();
   };
 
-  useEffect(() => {
+  // Before the paint, so no key typed meanwhile misses the text.
+  useLayoutEffect(() => {
     const focusIntent = editorFocusIntentRef.current;
     if (
       editing &&
@@ -3926,6 +3944,7 @@ export default function PageDetail({
                   aiChangeMarks={editorAiChangeMarks}
                   sentenceAuthorship={editorSentenceAuthorship}
                   initialDocument={editInitialDocument}
+                  initialHistory={editInitialHistory}
                   initialSelection={lastSelectionRef.current?.pageId === page.id ? lastSelectionRef.current.selection : initialSelection}
                   onSelectionChange={handleEditorSelection}
                   sessionId={editorSessionId}

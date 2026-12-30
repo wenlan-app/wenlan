@@ -6,6 +6,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import PageDetail from "./PageDetail";
 import { loadCodeMirrorEditor } from "./editor/loadCodeMirrorEditor";
+import { handOverPage } from "./editor/pageHandover";
+import { leaveUnsavedWords, takeUnsavedWords } from "../../lib/unsavedPageWords";
 import { setExperiment } from "../../lib/experiments";
 import {
   editorViewFromTextbox,
@@ -915,6 +917,29 @@ describe("PageDetail with the real MarkdownEditor and CodeMirror", () => {
       expect(shelf.page().content).toBe("One, typed here, and reworded by an AI tool.\n\nTwo.\n\nThree.");
       await waitFor(() => expect(kept()).toHaveLength(0));
       expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it("keeps words taken back again when the save before them lands late", async () => {
+      const shelf = library(start);
+      const typed = "One, typed here.\n\nTwo.\n\nThree.";
+      const baseline = { pageId: PAGE.id, content: start.content, version: PAGE.version };
+      const pending = { operationId: "sent-before-closing", content: typed, expectedVersion: PAGE.version };
+      leaveUnsavedWords({ baseline, source: start.content, pending });
+      open();
+      await editor();
+      await waitFor(() => expect(tauriMocks.updatePage).toHaveBeenCalledTimes(2));
+      expect(tauriMocks.updatePage.mock.calls.map(([input]) => input.content)).toEqual([typed, start.content]);
+      expect(shelf.page().content).toBe(start.content);
+      await waitFor(() => expect(kept()).toHaveLength(0));
+    });
+
+    it("UX-SAVE-5 keeps what was typed when a new page can no longer open for writing by itself", async () => {
+      library({ ...start, content: "One.\r\nFrom another window.\n" });
+      handOverPage(PAGE.id, { document: "One, typed on.", base: { version: PAGE.version, content: "One." }, editor: null, focused: true });
+      open();
+      expect(await screen.findByRole("alert")).toBeInTheDocument();
+      expect(kept()).toHaveLength(1);
+      expect(takeUnsavedWords(PAGE.id)?.source).toBe("One, typed on.");
     });
 
     it("asks when the same paragraph changed, with the words still there", async () => {

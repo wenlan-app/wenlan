@@ -1,4 +1,4 @@
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { SidebarSimple } from "@phosphor-icons/react";
 import {
   forwardRef,
@@ -20,18 +20,24 @@ import PageInfoDrawer from "../page/PageInfoDrawer";
 import { AskInsteadHint } from "../askAi/AskInsteadHint";
 import { MarkdownEditor, type MarkdownEditorHandle } from "../editor/MarkdownEditor";
 import { useEditorLinkNotes } from "../editor/useEditorLinkNotes";
-import { getPage, publishPageDraft, type Page } from "../../../lib/tauri";
+import { createPageOperationId, handOverPage } from "../editor/pageHandover";
+import { getPage, listShares, publishPageDraft, renamePage, updatePage, type Page, type SharedStatus } from "../../../lib/tauri";
 import { recordRecentPageVisit } from "../../../lib/recentPages";
+import { useTeamAccess } from "../../../web/teamAccess";
+import { SHARES_KEY, shareOfSpace, useShares } from "../sharing/sharing";
 import { useSaveBeforeLeaving } from "../../../lib/useSaveBeforeLeaving";
 import {
   usePageDraftAutosave,
   type PageDraftSnapshot,
 } from "./usePageDraftAutosave";
 import type { PageProjectionIssue } from "./pageInventory";
-import { isRulesFolder } from "./pageSections";
+import { folderSection, isRulesFolder } from "./pageSections";
 import { isTeamMemberMode } from "../../../web/team";
 import "./pageActions.css";
 import "./pageDraftEditor.css";
+
+/** How long typing rests before a named page becomes an ordinary page. */
+const SETTLE_MS = 1500;
 
 export type PageDraftEditorHandle = {
   readonly flush: () => Promise<boolean>;
@@ -52,12 +58,17 @@ type PageDraftEditorProps = {
   readonly onTitleChange?: (title: string) => void;
   readonly onEscapeBeforeLeave?: () => boolean;
   readonly onOpenExisting: (pageId: string) => void;
-  readonly onPublished: (pageId: string, projectionIssue?: PageProjectionIssue) => void;
+  /** `here`: the person is still writing it, so nothing else on screen may change. */
+  readonly onPublished: (pageId: string, projectionIssue?: PageProjectionIssue, here?: boolean) => void;
   readonly space: string | null;
   /** While the user is getting started, a blank page says where questions
    *  go instead. */
   readonly askInstead?: boolean;
 };
+
+/** Other people see what is written in this Space. */
+const isShared = (shares: readonly SharedStatus[], space: string | null): boolean =>
+  space ? shareOfSpace(shares, space) !== undefined : shares.some((share) => share.hosted === true);
 
 function errorProperty(error: unknown, ...keys: string[]): string | null {
   if (!error || typeof error !== "object") return null;
@@ -119,12 +130,28 @@ const HydratedPageDraftEditor = forwardRef<PageDraftEditorHandle, HydratedEditor
     // land in the same task, before React renders the new content, so finalize
     // and the explicit save read this instead of the rendered snapshot.
     const liveSnapshotRef = useRef<PageDraftSnapshot>({ title, content, space: space || null });
+    const [titleActive, setTitleActive] = useState(false);
+    const titleActiveRef = useRef(false);
+    titleActiveRef.current = titleActive;
+    const [settleTry, setSettleTry] = useState(0);
+    const teamAccess = useTeamAccess();
+    const shares = useShares();
+    const mountedRef = useRef(true);
+    useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
+    const leavingRef = useRef(false);
     const [operationKind, setOperationKind] = useState<"idle" | "finalizing" | "uncertain" | "finalized">("idle");
     const [publishError, setPublishError] = useState<Error | null>(null);
     const [publishConflict, setPublishConflict] = useState(false);
     const [publishVersionConflict, setPublishVersionConflict] = useState(false);
     const [reloadError, setReloadError] = useState(false);
     const finalizePromiseRef = useRef<Promise<boolean> | null>(null);
+    // The page is becoming an ordinary page while the person writes on.
+    const settlingRef = useRef<Promise<void> | null>(null);
+    /** Set once the page is an ordinary page: what the text here began from. */
+    const baseRef = useRef<{ title: string; content: string; version: number } | null>(null);
+    const [ordinary, setOrdinary] = useState(false);
+    /** The text that could not become a page; it is tried again once it changes. */
+    const refusedTextRef = useRef<string | null>(null);
     const leavePromiseRef = useRef<Promise<void> | null>(null);
     const publishedPageRef = useRef<Page | null>(null);
     const projectionIssueRef = useRef<PageProjectionIssue | undefined>(undefined);
@@ -154,6 +181,8 @@ const HydratedPageDraftEditor = forwardRef<PageDraftEditorHandle, HydratedEditor
       onSpaceReconciled: reconcileSpace,
       snapshot,
       composing,
+      // Once it is an ordinary page, the page screen saves it.
+      enabled: !ordinary,
     });
     // `[[` in the body offers pages to link; candidates load once it is typed.
     const linkNotes = useEditorLinkNotes(space || null, autosave.draftId ?? "", content.includes("[["));
@@ -166,6 +195,15 @@ const HydratedPageDraftEditor = forwardRef<PageDraftEditorHandle, HydratedEditor
       projectionIssueRef.current = published.projection_status === "pending" && published.projection_error
         ? { expectedVersion: published.version - 1 }
         : undefined;
+      queryClient.setQueryData(["page", published.id], published);
+      // The lists are read again below, one before the other: in between, the
+      // page would be missing from the sidebar.
+      for (const [key, listed] of queryClient.getQueriesData<Page[]>({ queryKey: ["pages"] })) {
+        if (!Array.isArray(listed)) continue;
+        const others = listed.filter((page) => page.id !== published.id);
+        if (key[key.length - 1] === "active") queryClient.setQueryData(key, [published, ...others]);
+        else if (key[key.length - 1] === "draft") queryClient.setQueryData(key, others);
+      }
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["pages"] }),
         queryClient.invalidateQueries({ queryKey: ["pages", "active"] }),
@@ -176,8 +214,132 @@ const HydratedPageDraftEditor = forwardRef<PageDraftEditorHandle, HydratedEditor
       ]);
     }, [queryClient]);
 
+    /** The page is an ordinary page now, and the text here began from `base`. */
+    const becomeOrdinary = useCallback((page: Page, base: { title: string; content: string; version: number }) => {
+      baseRef.current = base;
+      leavingRef.current = false;
+      setOrdinary(true);
+      setPublishError(null);
+      setPublishConflict(false);
+      setPublishVersionConflict(false);
+      void finishPublished(page).catch(() => undefined);
+    }, [finishPublished]);
+
+    /** The name typed since the page became an ordinary page, if there is one. */
+    const nameTypedSince = useCallback((): string | null => {
+      const title = liveSnapshotRef.current.title.trim();
+      return title && title !== publishedPageRef.current?.title && title !== baseRef.current?.title.trim() ? title : null;
+    }, []);
+
+    /** Gives the ordinary page the name typed since. False when that name is refused. */
+    const renameTypedSince = useCallback(async (): Promise<boolean> => {
+      const page = publishedPageRef.current;
+      const base = baseRef.current;
+      const title = nameTypedSince();
+      if (!page || !base) return false;
+      if (!title) return true;
+      try {
+        const { version } = await renamePage(page.id, title, page.version);
+        // The rename is the only change since: the text still began from this page.
+        baseRef.current = { ...base, title, version: base.version === page.version ? version : base.version };
+        await finishPublished(await getPage(page.id) ?? { ...page, title, version });
+        return true;
+      } catch (cause) {
+        setPublishConflict(String(cause).includes("page title already exists"));
+        setPublishError(cause instanceof Error ? cause : new Error(String(cause)));
+        return false;
+      }
+    }, [finishPublished, nameTypedSince]);
+
+    /**
+     * Opens the ordinary page in this place, with the text, caret and undo
+     * steps as they are. The page screen saves what was typed since `base`,
+     * and joins it with edits made elsewhere or asks about them.
+     */
+    const goOnAsPage = useCallback(async () => {
+      if (leavingRef.current || !await renameTypedSince()) return;
+      const page = publishedPageRef.current;
+      const base = baseRef.current;
+      if (!page || !base || !mountedRef.current || leavingRef.current || composingRef.current) return;
+      // Typed while the last name was being saved: that one is finished first.
+      if (titleActiveRef.current || nameTypedSince()) return;
+      leavingRef.current = true;
+      handOverPage(page.id, {
+        document: liveSnapshotRef.current.content,
+        base: { version: base.version, content: base.content },
+        editor: bodyRef.current?.exportState() ?? null,
+        focused: document.activeElement?.closest(".page-draft-content") != null,
+      });
+      // The page is on screen before the next key: one typed in between would
+      // land in the text that is going away.
+      flushSync(() => onPublished(page.id, projectionIssueRef.current, true));
+    }, [nameTypedSince, onPublished, renameTypedSince]);
+
+    // A word being composed or a name being typed is finished first. A refused
+    // name waits for another one.
+    useEffect(() => {
+      if (!ordinary || composing || titleActive || publishError) return;
+      const since = Date.now();
+      let trying = false;
+      const attempt = () => {
+        // An open find panel or menu may be used to its end, within reason.
+        if (trying || (bodyRef.current?.isBusy() && Date.now() - since < 5000)) return;
+        trying = true;
+        void goOnAsPage().finally(() => { trying = false; });
+      };
+      attempt();
+      const timer = setInterval(attempt, 300);
+      return () => clearInterval(timer);
+    }, [composing, goOnAsPage, ordinary, publishError, titleActive]);
+
+    /** Saves what was typed since the page became an ordinary page, for someone leaving it. */
+    const saveTypedSince = useCallback(async (): Promise<boolean> => {
+      setPublishError(null);
+      setPublishConflict(false);
+      leavingRef.current = true;
+      let left = false;
+      try {
+        // Until nothing was typed while the last save was on its way.
+        for (;;) {
+          if (!await renameTypedSince()) return false;
+          const page = publishedPageRef.current;
+          const base = baseRef.current;
+          const typed = liveSnapshotRef.current.content;
+          if (!page || !base) return left = true;
+          if (typed === base.content) {
+            if (nameTypedSince()) continue;
+            return left = true;
+          }
+          const outcome = await updatePage({
+            id: page.id,
+            content: typed,
+            expectedVersion: base.version,
+            callerId: "wenlan-app",
+            operationId: createPageOperationId(),
+          });
+          if (outcome.outcome !== "saved") {
+            // Changed elsewhere: the page screen opens, and joins the two or asks.
+            if (outcome.outcome !== "conflict") setPublishError(new Error(outcome.outcome));
+            return false;
+          }
+          const saved = await getPage(page.id) ?? { ...page, content: typed };
+          // A later version is another window's, and the text here has none of it.
+          baseRef.current = { ...base, content: typed, version: Math.min(saved.version, base.version + 1) };
+          await finishPublished(saved);
+        }
+      } catch (cause) {
+        setPublishError(cause instanceof Error ? cause : new Error(String(cause)));
+        return false;
+      } finally {
+        if (!left) leavingRef.current = false;
+      }
+    }, [finishPublished, nameTypedSince, renameTypedSince]);
+
     const finalize = useCallback((): Promise<boolean> => {
       if (composingRef.current) return Promise.resolve(false);
+      leavingRef.current = true;
+      if (settlingRef.current) return settlingRef.current.then(() => baseRef.current ? saveTypedSince() : finalizeRef.current());
+      if (baseRef.current) return saveTypedSince();
       if (publishedPageRef.current) return Promise.resolve(true);
       if (finalizePromiseRef.current) return finalizePromiseRef.current;
 
@@ -282,7 +444,82 @@ const HydratedPageDraftEditor = forwardRef<PageDraftEditorHandle, HydratedEditor
         setOperationKind(uncertainPublishRef.current || blockedVersionRef.current ? "uncertain" : "idle");
       });
       return finalizing;
-    }, [autosave.flush, autosave.getIdentity, finishPublished]);
+    }, [autosave.flush, autosave.getIdentity, finishPublished, saveTypedSince]);
+    const finalizeRef = useRef(finalize);
+    finalizeRef.current = finalize;
+
+    /** When another window made this an ordinary page, goes on in it. */
+    const followOtherWindow = useCallback(async () => {
+      const { draftId: id, version } = autosave.getIdentity();
+      if (!id || version == null || baseRef.current) return;
+      const page = await getPage(id);
+      if (!mountedRef.current || page?.status !== "active" || publishedPageRef.current) return;
+      becomeOrdinary(page, { ...autosave.getSaved(), version });
+    }, [autosave.getIdentity, autosave.getSaved, becomeOrdinary]);
+
+    // A page with a name and some text is an ordinary page: it can be moved,
+    // opened in a second window and found by AI tools. That happens in a pause,
+    // never while the name is being typed.
+    const settle = useCallback((): void => {
+      const identity = autosave.getIdentity();
+      const text = liveSnapshotRef.current;
+      if (
+        composingRef.current || finalizePromiseRef.current || settlingRef.current || !identity.draftId
+        || identity.version == null || bodyRef.current?.isBusy() || autosave.hasUnsaved(text)
+      ) {
+        setSettleTry((tries) => tries + 1);
+        return;
+      }
+      const { draftId: id, version: expectedVersion } = identity;
+      const settled = (async () => {
+        try {
+          // The list on screen may be some seconds old, and a Space shared since.
+          // Asked here, not through the query: that may join an older request,
+          // and waits while the browser says it is offline.
+          // This answer may be the older one by now, so it never replaces the list.
+          const now = await listShares();
+          const shared = isShared(now, text.space) || isShared(queryClient.getQueryData(SHARES_KEY) ?? [], text.space);
+          if (shared) void queryClient.invalidateQueries({ queryKey: SHARES_KEY }, { cancelRefetch: false });
+          if (shared || autosave.hasUnsaved(liveSnapshotRef.current)
+            || autosave.getIdentity().version !== expectedVersion) {
+            setSettleTry((tries) => tries + 1);
+            return;
+          }
+          const published = await publishPageDraft({ id, expectedVersion });
+          becomeOrdinary(published, { ...text, version: published.version });
+        } catch (cause) {
+          // The draft is still there; it is tried again once it changes or is left.
+          refusedTextRef.current = `${text.title}\n${text.content}`;
+          if (errorCode(cause) === "page_title_conflict") {
+            setPublishConflict(true);
+            setPublishError(cause as Error);
+          } else await followOtherWindow().catch(() => undefined);
+        } finally {
+          settlingRef.current = null;
+        }
+      })();
+      settlingRef.current = settled;
+    }, [autosave.getIdentity, autosave.hasUnsaved, becomeOrdinary, followOtherWindow, queryClient]);
+
+    // Other people see an ordinary page and not one being started, so in a
+    // shared Space it waits until the person leaves it.
+    const seenByOthers = teamAccess.member || !shares.data || isShared(shares.data, space || null);
+    // A rule or skill page reaches AI tools as soon as it is an ordinary page,
+    // so a half-written one waits too.
+    const readByTools = folderSection(initialPage?.folder_path ?? folderPath ?? null) !== "docs";
+    const readyToSettle = !ordinary && !seenByOthers && !readByTools && autosave.status === "saved" && !!title.trim() && !!content.trim()
+      && !titleActive && !composing && !inspectorOpen && !publishError && operationKind === "idle"
+      && refusedTextRef.current !== `${title}\n${content}`;
+    useEffect(() => {
+      if (!readyToSettle) return;
+      const timer = setTimeout(settle, SETTLE_MS);
+      return () => clearTimeout(timer);
+    }, [content, readyToSettle, settle, settleTry, title]);
+
+    const draftProblem = autosave.status === "error" || autosave.status === "conflict";
+    useEffect(() => {
+      if (draftProblem) void followOtherWindow().catch(() => undefined);
+    }, [draftProblem, followOtherWindow]);
 
     const retryFinalize = useCallback(async () => {
       if (!await finalize()) return;
@@ -316,8 +553,18 @@ const HydratedPageDraftEditor = forwardRef<PageDraftEditorHandle, HydratedEditor
     ]);
 
     useSaveBeforeLeaving(
-      useCallback(() => !publishedPageRef.current && autosave.hasUnsaved(liveSnapshotRef.current), [autosave.hasUnsaved]),
-      useCallback(() => autosave.flush(liveSnapshotRef.current), [autosave.flush]),
+      useCallback(() => {
+        const live = liveSnapshotRef.current;
+        const base = baseRef.current;
+        if (base) return live.content !== base.content || live.title.trim() !== base.title.trim();
+        return !publishedPageRef.current && autosave.hasUnsaved(live);
+      }, [autosave.hasUnsaved]),
+      useCallback(async () => {
+        if (!baseRef.current) return autosave.flush(liveSnapshotRef.current);
+        await saveTypedSince();
+        // A tab put away can come back: that is not leaving the page.
+        leavingRef.current = false;
+      }, [autosave.flush, saveTypedSince]),
     );
 
     // Escape closes the inspector first, then leaves the draft.
@@ -444,7 +691,7 @@ const HydratedPageDraftEditor = forwardRef<PageDraftEditorHandle, HydratedEditor
             {t("pages.editor.heading")}
           </h1>
           <div className="page-draft-notices">
-            {autosave.status === "error" && (
+            {!ordinary && autosave.status === "error" && (
               <div className="page-draft-notice page-draft-notice-error" role="alert">
                 <span>{t("pages.editor.saveError")}</span>
                 <button onClick={() => void retryFinalize()} type="button">
@@ -453,7 +700,7 @@ const HydratedPageDraftEditor = forwardRef<PageDraftEditorHandle, HydratedEditor
               </div>
             )}
 
-            {(autosave.status === "conflict" || publishVersionConflict) && (
+            {!ordinary && (autosave.status === "conflict" || publishVersionConflict) && (
               <div className="page-draft-notice page-draft-notice-error" role="alert">
                 <span>
                   {reloadError
@@ -502,6 +749,7 @@ const HydratedPageDraftEditor = forwardRef<PageDraftEditorHandle, HydratedEditor
               setPublishVersionConflict(false);
             }}
             placeholder={t("pages.editor.titlePlaceholder")}
+            onFocus={() => setTitleActive(true)}
             // Enter ends the title and starts the text; the Enter that picks
             // a word in an input method does not.
             onKeyDown={(event) => {
@@ -514,7 +762,10 @@ const HydratedPageDraftEditor = forwardRef<PageDraftEditorHandle, HydratedEditor
             onCompositionEnd={() => setComposition("title", false)}
             // Focus loss ends a composition in WebView2 and WebKit, even when
             // compositionend is not delivered; keep the text as typed.
-            onBlur={() => { if (titleComposingRef.current) setComposition("title", false); }}
+            onBlur={() => {
+              setTitleActive(false);
+              if (titleComposingRef.current) setComposition("title", false);
+            }}
             ref={titleRef}
             value={title}
           />

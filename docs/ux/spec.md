@@ -1120,6 +1120,15 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   load the window again. What is being typed in an open page is never touched.
   Proposed by an agent (2026-12-30), not yet settled by the maintainer. Test
   `UX-SAVE-4 an open window lists a page that arrived, drops one deleted elsewhere, and leaves the open page alone`.
+- **UX-SAVE-5** `shipped` A new page counts as a normal page as soon as it has a
+  name and some text, while the person goes on writing in it. AI tools find it,
+  it reaches their other computers, it can be moved to a folder, and a second
+  window with it saves too; the cursor, the undo steps and every typed letter
+  stay. Without a name or without text, in a shared Space, or in a Rules or
+  Skills folder it stays unfinished until they leave it, so nobody else gets
+  half a sentence as a rule.
+  原文：選擇卡「Should a new page count as a normal page once it has a name and some text?」→「Yes」（2026-12-30 07:45Z）。 The three exceptions are proposed by an agent, not yet settled by the maintainer. Test
+  `UX-SAVE-5 makes a named page with text an ordinary page in a pause, with the caret and undo steps`.
 - **UX-VIEW-3** `shipped` The first screen is only for people; the details for
   AI are one collapsed section.
   原文：第一屏只有給人看的，給 AI 的細節是一個收起來的展開。
