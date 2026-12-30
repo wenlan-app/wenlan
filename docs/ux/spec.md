@@ -2751,6 +2751,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   why. Until then it adds nothing to a page: the page keeps its text and
   waits. When the model names a contradiction but leaves out one of the two
   sentences, it is asked once more before the memory is saved as news.
+  (Proposed by the agents, not yet confirmed by Qi-Xuan.)
   A tool merely dropping
   its note changes nothing (2026-11-21 D10: a copy dropping a line is not a
   decision that it no longer holds).
