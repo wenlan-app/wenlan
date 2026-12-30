@@ -245,6 +245,15 @@ async fn ux_you_1_the_start_read_says_who_the_person_is_as_facts() {
 }
 
 #[tokio::test]
+async fn ux_you_1_the_page_comes_before_a_saved_memory() {
+    let mock = daemon().await;
+    about_you(&mock, &["Lives in Lisbon"], serde_json::json!([])).await;
+    let note = read(&mock).await.about_the_person.unwrap().note;
+    assert!(note.contains("When a saved memory says otherwise, go by these"));
+    assert!(note.ends_with("what the person says now comes before both."));
+}
+
+#[tokio::test]
 async fn ux_you_1_an_empty_page_says_how_it_fills() {
     let mock = daemon().await;
     about_you(&mock, &[], serde_json::json!([])).await;
