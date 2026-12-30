@@ -454,7 +454,7 @@ it("UX-SAVE-5 asks again whether the Space is shared just before the page become
   expect(publishPageDraft).not.toHaveBeenCalled();
 });
 
-it("UX-SAVE-5 never puts its own answer about sharing over a newer one", async () => {
+it("UX-SAVE-5 never goes by its own answer about sharing when a newer one came meanwhile", async () => {
   const garden = [{ kind: "space", target: "Garden" }] as never;
   const { body, client, view } = await renderEditor("Garden");
   vi.useFakeTimers();
@@ -467,6 +467,7 @@ it("UX-SAVE-5 never puts its own answer about sharing over a newer one", async (
   act(() => { client.setQueryData(["shares"], garden); });
   await act(async () => { own([] as never); await vi.advanceTimersByTimeAsync(10); });
   expect(client.getQueryData(["shares"])).toEqual(garden);
+  expect(publishPageDraft).not.toHaveBeenCalled();
 });
 
 it("UX-SAVE-5 shows the ordinary page in the same step as it takes the text over", async () => {

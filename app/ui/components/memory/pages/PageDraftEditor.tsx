@@ -476,10 +476,10 @@ const HydratedPageDraftEditor = forwardRef<PageDraftEditorHandle, HydratedEditor
           // The list on screen may be some seconds old, and a Space shared since.
           // Asked here, not through the query: that may join an older request,
           // and waits while the browser says it is offline.
+          // This answer may be the older one by now, so it never replaces the list.
           const now = await listShares();
-          const shared = isShared(now, text.space);
-          // Read again and not filled in: this answer may be the older one by now.
-          if (shared) void queryClient.invalidateQueries({ queryKey: SHARES_KEY });
+          const shared = isShared(now, text.space) || isShared(queryClient.getQueryData(SHARES_KEY) ?? [], text.space);
+          if (shared) void queryClient.invalidateQueries({ queryKey: SHARES_KEY }, { cancelRefetch: false });
           if (shared || autosave.hasUnsaved(liveSnapshotRef.current)
             || autosave.getIdentity().version !== expectedVersion) {
             setSettleTry((tries) => tries + 1);
