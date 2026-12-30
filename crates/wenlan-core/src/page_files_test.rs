@@ -397,6 +397,25 @@ async fn a_file_still_in_its_place_is_named_as_the_page_writes_it() {
 }
 
 #[tokio::test]
+async fn another_file_of_the_same_size_and_date_does_not_hide_the_moved_one() {
+    let (db, _dir) = test_db().await;
+    let root = tempfile::tempdir().unwrap();
+    let film = root.path().join("a.mp4");
+    std::fs::write(&film, "one").unwrap();
+    date(&film, 1_000);
+    let page = card("Film", &[&film]);
+    states(&db, &page).await;
+    let moved = root.path().join("b.mp4");
+    std::fs::rename(&film, &moved).unwrap();
+    std::fs::write(&film, "two").unwrap();
+    date(&film, 1_000);
+    let found = find_page_file(&db, "page_1", &page, film.to_str().unwrap(), None)
+        .await
+        .unwrap();
+    assert_eq!(found, [moved.to_str().unwrap()]);
+}
+
+#[tokio::test]
 async fn a_folder_replaced_in_its_place_does_not_hide_the_moved_one() {
     let (db, _dir) = test_db().await;
     let root = tempfile::tempdir().unwrap();

@@ -185,14 +185,14 @@ pub async fn run_setup(client: &WenlanClient, args: SetupArgs) -> anyhow::Result
         let installed = install_model(model_id, args.yes).await?;
         mark_setup_completed()?;
         if installed {
-            println!("{}", source_ready_lines("on-device"));
+            print_enrichment_opt_in("on-device");
         }
     } else if let Some(env_name) = args.anthropic_api_key_env.as_deref() {
         let key = std::env::var(env_name)
             .map_err(|_| anyhow::anyhow!("environment variable {} is not set", env_name))?;
         set_anthropic_key(key).await?;
         mark_setup_completed()?;
-        println!("{}", source_ready_lines("Anthropic"));
+        print_enrichment_opt_in("Anthropic");
     } else {
         // `--basic` says the same as nothing: a model or a key is asked for by
         // its own flag, never by a menu (UX-CLI-6).
@@ -486,7 +486,7 @@ pub async fn run_model(command: ModelCommand) -> anyhow::Result<()> {
         ModelCommand::Install { model_id, yes } => {
             let id = model_id.unwrap_or_else(|| on_device_models::get_default_model().id.into());
             if install_model(&id, yes).await? {
-                println!("{}", source_ready_lines("on-device"));
+                print_enrichment_opt_in("on-device");
             }
             Ok(())
         }
@@ -511,7 +511,7 @@ pub async fn run_key(command: KeyCommand) -> anyhow::Result<()> {
                 None => prompt_secret("Anthropic API key: ")?,
             };
             set_anthropic_key(key).await?;
-            println!("{}", source_ready_lines("Anthropic"));
+            print_enrichment_opt_in("Anthropic");
             Ok(())
         }
         KeyCommand::Clear {
@@ -997,11 +997,13 @@ pub(super) fn steep_is_set_up(cfg: &config::Config) -> bool {
     cfg.background_ai_enabled() && (cfg.everyday_source.is_some() || cfg.synthesis_source.is_some())
 }
 
-fn source_ready_lines(source: &str) -> String {
-    format!(
-        "{source} is set up.\n\
-         To choose what Steep (background upkeep) uses, run `wenlan steep configure --help`."
-    )
+fn print_enrichment_opt_in(source: &str) {
+    if steep_is_set_up(&config::load_config()) {
+        println!("{source} is set up. Your Steep choices were kept.");
+        return;
+    }
+    println!("{source} is set up, but Steep is still off.");
+    println!("To review the task mapping and turn it on, run `wenlan steep configure --help`.");
 }
 
 async fn configure_enrichment(

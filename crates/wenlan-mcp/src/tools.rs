@@ -3158,6 +3158,12 @@ fn daemon_setup_hint(address: &str) -> String {
     )
 }
 
+/// The `wenlan` command runs this server and prints its replies as they are, so
+/// they hold nothing meant only for an AI tool.
+fn shown_in_terminal() -> bool {
+    std::env::var_os("WENLAN_MCP_IN_TERMINAL").is_some()
+}
+
 /// The reply for a daemon that did not answer, for the AI tool to pass on.
 /// The terminal shows it too, where there is no one to pass it on to.
 fn daemon_not_running_message(address: &str, verb: &str, in_terminal: bool) -> String {
@@ -3819,7 +3825,7 @@ fn tool_error(e: WenlanError, verb: &str) -> CallToolResult {
         WenlanError::Unreachable(address) => daemon_not_running_message(
             address,
             verb,
-            std::env::var_os("WENLAN_MCP_IN_TERMINAL").is_some(),
+            shown_in_terminal(),
         ),
         WenlanError::Api {
             reason: Some(reason),
@@ -7433,7 +7439,7 @@ impl WenlanMcpServer {
                 file.path
             ));
         }
-        if !files.is_empty() {
+        if !files.is_empty() && !shown_in_terminal() {
             text.push_str(
                 "\ntell_user: your answer also tells the person, in one short line of its own, \
                  what the file warnings above say, whatever they asked.",

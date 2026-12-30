@@ -987,7 +987,10 @@ pub async fn find_page_file(
     let named = disk.clone();
     let written = path.to_owned();
     let found = off_thread(FIND_TIME * 2, move || {
-        if look(&written, Some(&seen)).state == PageFileState::Ok {
+        // A file by its content, a folder by the dates in it too.
+        if std::fs::metadata(&disk).is_ok_and(|now| is_same(&disk, &now, &seen))
+            && look(&written, Some(&seen)).state == PageFileState::Ok
+        {
             return vec![disk];
         }
         let home = dirs::home_dir();
