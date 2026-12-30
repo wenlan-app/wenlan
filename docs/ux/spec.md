@@ -6567,7 +6567,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `ux_cli_6_plain_setup_shows_no_menu` and
   `ux_cli_6_setup_in_a_terminal_asks_two_things_and_says_what_you_got`. A tool that already has Wenlan, through its plugin or an earlier
   run, is left as it is. A setup run against a Wenlan on another address
-  writes that address into each tool it connects, test
+  writes that address into each tool it connects, and refuses one that may hold a key, test
   `a_tool_connected_to_another_wenlan_is_told_its_address`. Running it again keeps a saved key, local model and
   Steep choice, and one line says which; `keys clear`, `models clear` and `steep
   disable` drop them. A key Anthropic refuses is not saved, and a key it could
@@ -6625,7 +6625,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   setup continues. `--details` shows the preview with the numbered rule lines and
   `--keep-rule N[,N]` keeps selected lines in their own tools. Servers with literal keys stay in
   their original tools (UX-SKILL-27), one line each. AI and non-interactive setup never share, including with
-  `--yes`; when skills came in, one line names `wenlan rules share`. A plan that
+  `--yes`; when skills came in and another AI tool is connected, one line names `wenlan rules share`. A plan that
   cannot be previewed completely, or that Wenlan refuses to adopt, is left
   alone with one line saying so and setup still succeeds. The switch is a
   `rulesync.on` file in the data root, so the daemon and the CLI agree and a

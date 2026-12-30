@@ -2551,7 +2551,15 @@ fn ux_cli_6_setup_in_a_terminal_asks_two_things_and_says_what_you_got() {
         ("GET /api/sources", "[]".to_string()),
         ("POST /api/rules/setup/share/preview", nothing.to_string()),
     ];
-    let (cmd, _requests) = setup_fixture_routes(state.path(), false, &plan, &[], extra);
+    let (finish, _requests) = setup_fixture_routes(state.path(), false, &plan, &[], extra);
+    // Plain `wenlan setup`, as a person types it, not the installer's `--finish`.
+    let mut cmd = Command::new(finish.get_program());
+    for (key, value) in finish.get_envs() {
+        if let Some(value) = value {
+            cmd.env(key, value);
+        }
+    }
+    cmd.arg("setup");
     let tools = state.path().join("no-tools");
     fs::copy(tools.join("claude"), tools.join("codex")).unwrap();
     let text = typed_in_a_terminal(&cmd, state.path(), "\n\n").replace('\r', "");

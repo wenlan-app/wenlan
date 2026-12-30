@@ -1339,17 +1339,18 @@ impl Adoption {
 
 /// A Wenlan address with a host and a port at most: no sign-in, path or query
 /// that could hold a key.
-fn plain_address(value: &str) -> bool {
-    value
-        .strip_prefix("http://")
-        .or_else(|| value.strip_prefix("https://"))
-        .is_some_and(|host| {
-            !host.is_empty()
-                && host.len() <= 160
-                && host
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || b".-:[]".contains(&byte))
-        })
+pub fn plain_address(value: &str) -> bool {
+    !text_risky("", value)
+        && value
+            .strip_prefix("http://")
+            .or_else(|| value.strip_prefix("https://"))
+            .is_some_and(|host| {
+                !host.is_empty()
+                    && host.len() <= 160
+                    && host
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b".-:[]".contains(&byte))
+            })
 }
 
 fn safe_identifier(value: &str) -> bool {
