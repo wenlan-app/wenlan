@@ -103,6 +103,11 @@
   .more { margin-top: 4px; font-size: 12px; color: var(--muted); }
   .foot { margin-top: 10px; font-size: 12px; color: var(--muted); }
   .undo { font-weight: 600; }
+  .earlier { margin-top: 10px; font-size: 12px; color: var(--muted); }
+  .items:has(> .earlier:first-child) .earlier { margin-top: 0; }
+  .earlier-line { display: flex; flex-wrap: wrap; gap: 2px 10px; }
+  .earlier-list { margin-top: 6px; }
+  .earlier-list .title { color: var(--text); }
   .undo:disabled { cursor: default; opacity: 0.6; }
   .question {
     font-size: 13px;
@@ -192,6 +197,7 @@
   var waitingForHost = {};
   var clickKeys = {};
   var undoOffer = null;
+  var earlierOffer = null;
 
   function kindLabel(kind) {
     switch (kind) {
@@ -604,8 +610,8 @@
   }
 
   // What the Undo leaves as it is, said before the press and after it.
-  function staysWords() {
-    var stay = undoOffer.stay || [];
+  function staysWords(offer) {
+    var stay = offer.stay || [];
     if (!stay.length) return "";
     var names = stay.slice(0, 2).map(function (name) { return "“" + name + "”"; });
     if (stay.length > 2) names.push(stay.length - 2 + " more");
@@ -614,9 +620,9 @@
   }
 
   // Undo needs a press by the person: Wenlan gave the key to this card alone.
-  function renderUndo(items, foot) {
-    if (undoOffer && undoOffer.key && callsTools) {
-      var n = undoOffer.count;
+  function renderUndo(items, foot, offer) {
+    if (offer && offer.key && callsTools) {
+      var n = offer.count;
       var done = items.filter(function (item) { return !item.not_done && !item.waiting; }).length;
       var button = element("button", "text-button undo",
         done === 1 ? "Undo" : n < done ? "Undo " + n + " of " + done : n === 2 ? "Undo both" : "Undo all " + n);
@@ -625,27 +631,27 @@
         if (!event.isTrusted) return;
         button.disabled = true;
         button.textContent = "Undoing…";
-        askHost("tools/call", { name: "card_undo", arguments: { key: undoOffer.key } }).then(function (reply) {
+        askHost("tools/call", { name: "card_undo", arguments: { key: offer.key } }).then(function (reply) {
           var content = reply.result && reply.result.content;
           var words = content && content[0] && content[0].text;
           clear(foot);
           if (failed(reply)) {
             foot.appendChild(paragraph("note", words || "No clear answer. Check in Wenlan whether it was undone."));
           } else {
-            foot.textContent = n < done ? n + " undone. " + staysWords() : "Undone.";
+            foot.textContent = n < done ? n + " undone. " + staysWords(offer) : "Undone.";
           }
           reportSize();
         });
       });
       foot.appendChild(button);
-      if (n < done) foot.appendChild(document.createTextNode(" " + staysWords()));
+      if (n < done) foot.appendChild(document.createTextNode(" " + staysWords(offer)));
       return;
     }
     // Nothing here can press for the person: name the command, once.
     var code = items.length === 1 && items[0].undo_code;
     if (code) foot.textContent = "Undo: wenlan undo " + code;
-    else if (undoOffer && !undoOffer.key && callsTools) {
-      foot.textContent = undoOffer.why || "No Undo here. Change it in Wenlan.";
+    else if (offer && !offer.key && callsTools) {
+      foot.textContent = offer.why || "No Undo here. Change it in Wenlan.";
     }
   }
 
@@ -658,8 +664,41 @@
       renderSeveral(updated.items, itemsEl);
     }
     var foot = element("div", "foot");
-    renderUndo(updated.items, foot);
+    renderUndo(updated.items, foot, undoOffer);
     if (foot.firstChild) itemsEl.appendChild(foot);
+    if (updated.earlier) renderEarlier(updated.earlier, itemsEl);
+  }
+
+  // What changed outside this chat: one line, and the list on a press.
+  function renderEarlier(earlier, itemsEl) {
+    var box = element("div", "earlier");
+    var line = element("div", "earlier-line");
+    line.appendChild(element("span", "", earlier.line));
+    var show = element("button", "text-button", "Show");
+    show.type = "button";
+    show.setAttribute("aria-expanded", "false");
+    line.appendChild(show);
+    var foot = element("span", "");
+    renderUndo(earlier.items, foot, earlierOffer);
+    if (foot.firstChild) line.appendChild(foot);
+    var list = element("div", "earlier-list");
+    list.hidden = true;
+    if (earlier.items.length === 1) {
+      var head = element("div", "line");
+      renderOne(earlier.items[0], head, list);
+      list.insertBefore(head, list.firstChild);
+    } else {
+      renderSeveral(earlier.items, list);
+    }
+    show.addEventListener("click", function () {
+      list.hidden = !list.hidden;
+      show.textContent = list.hidden ? "Show" : "Hide";
+      show.setAttribute("aria-expanded", String(!list.hidden));
+      reportSize();
+    });
+    box.appendChild(line);
+    box.appendChild(list);
+    itemsEl.appendChild(box);
   }
 
   var renderedResult;
@@ -821,6 +860,7 @@
   function keysFrom(meta) {
     var keys = meta && meta["wenlan/card-keys"];
     undoOffer = (meta && meta["wenlan/card-undo"]) || undoOffer;
+    earlierOffer = (meta && meta["wenlan/card-undo-earlier"]) || earlierOffer;
     if (!keys) return;
     clickKeys = {};
     // As the browser writes them, which leaves out a default port.

@@ -223,7 +223,8 @@ pub struct NotHeldSkill {
     /// order they were found; empty when no tool is known.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<String>,
-    /// A copy is larger than Wenlan takes in, so it stays in its tool.
+    /// A copy is larger than Wenlan takes in, or too long to show in full, so it
+    /// stays in its tool.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub too_large: bool,
     /// The tools whose copy is too large, when `too_large` and known.
