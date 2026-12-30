@@ -242,6 +242,21 @@ fn ux_you_3_a_line_taken_off_before_a_chat_is_not_told() {
 }
 
 #[test]
+fn ux_you_3_a_line_much_like_the_new_one_is_not_told_in_its_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open_at(dir.path(), 1);
+    let night = [fact("Writes as alex_smith")];
+    store.change(&night, &[], WENLAN).unwrap();
+    let text = store.page().text;
+    let line = "- Writes as alex_smith";
+    let both = text.replace(line, &format!("- Writes as alex.smith\n{line}"));
+    store.save(&both, &text).unwrap();
+    let page = store.page();
+    assert_eq!(page.lines.len(), 2, "{}", page.text);
+    assert_eq!(page.untold[0].added, ["Writes as alex_smith"]);
+}
+
+#[test]
 fn ux_you_3_a_change_no_chat_passed_on_is_asked_for_in_three_chats() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = open_at(dir.path(), 1);

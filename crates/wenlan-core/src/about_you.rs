@@ -208,7 +208,11 @@ impl Store {
         // are then left out too.
         let still_true = |step: &Step| {
             let mut change = step.change();
-            let now = |line: &String| lines.iter().find(|now| key(now) == key(line)).cloned();
+            let now = |line: &String| {
+                let same = lines.iter().find(|now| *now == line);
+                same.or_else(|| lines.iter().find(|now| key(now) == key(line)))
+                    .cloned()
+            };
             let added: Vec<String> = change.added.iter().filter_map(now).collect();
             if added.len() == change.added.len() {
                 change.removed.retain(|line| now(line).is_none());
