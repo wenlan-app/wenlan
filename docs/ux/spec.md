@@ -7489,9 +7489,11 @@ written by AI.
   taken off does not come back from an old chat, and an older chat does not
   replace a newer line. A fact that a newer one replaced comes back only when
   the person said later that it is true again. Health, money and family stay
-  out unless the person asks an AI tool to add them. The next AI tool tells the
+  out unless the person asks an AI tool to add them; what the night's answer
+  marks private, or does not say the kind of, is dropped. The next AI tool tells the
   person once, with undo.
   Tests `ux_you_3_a_night_adds_only_what_the_person_typed_themself`,
+  `ux_you_3_a_private_or_unlabeled_fact_stays_off_the_page`,
   `ux_you_3_a_line_taken_off_is_shown_as_never_again_and_refused` and
   `ux_you_3_what_was_true_before_can_be_true_again`.
 - **UX-YOU-4** `shipped` "About you" is the first row under Pages. It looks and
