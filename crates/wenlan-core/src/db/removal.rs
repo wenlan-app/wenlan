@@ -164,23 +164,26 @@ impl MemoryDB {
         if stored.values().any(|(_, changelog)| changelog.is_some()) {
             let mut new_left: Vec<_> = incoming.iter().collect();
             let mut old_left: Vec<_> = stored.iter().collect();
-            // Text most like a live part is that part's, even when that one is
-            // already paired: hiding what nobody forgot is the worse mistake.
-            let nearest_live: HashMap<&str, f64> = match stays {
-                StaysForgotten::WholeFile(_) => HashMap::new(),
-                StaysForgotten::NoteParts(_) => incoming
-                    .iter()
-                    .map(|(id, text)| {
-                        let live = stored.values().filter(|(_, changelog)| changelog.is_none());
-                        let shares = live.map(|(old, _)| same_text_share(text, old));
-                        (*id, shares.fold(0.0, f64::max))
-                    })
-                    .collect(),
-            };
             // Unchanged parts pair up first, so only edited ones are compared.
             for exact in [true, false] {
+                if old_left
+                    .iter()
+                    .all(|(_, (_, changelog))| changelog.is_none())
+                {
+                    break;
+                }
                 let mut pairs = Vec::new();
                 for (id, text) in &new_left {
+                    // Text most like a live part is that part's, even when that
+                    // one is already paired: hiding what nobody forgot is the
+                    // worse mistake.
+                    let nearest_live = if exact || matches!(stays, StaysForgotten::WholeFile(_)) {
+                        0.0
+                    } else {
+                        let live = stored.values().filter(|(_, changelog)| changelog.is_none());
+                        live.map(|(old, _)| same_text_share(text, old))
+                            .fold(0.0, f64::max)
+                    };
                     for (old_id, (old, changelog)) in &old_left {
                         let share = match stays {
                             StaysForgotten::WholeFile(_) => 1.0,
@@ -188,8 +191,7 @@ impl MemoryDB {
                             StaysForgotten::NoteParts(_) if exact => continue,
                             StaysForgotten::NoteParts(_) => same_text_share(text, old),
                         };
-                        let live_is_nearer = changelog.is_some()
-                            && nearest_live.get(**id).is_some_and(|live| *live > share);
+                        let live_is_nearer = changelog.is_some() && nearest_live > share;
                         if share >= SAME_PART_SHARE && !live_is_nearer {
                             pairs.push((share, **id, *old_id, changelog));
                         }
