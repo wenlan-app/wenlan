@@ -589,10 +589,12 @@ async fn handle_store_memory_inner(
     // A memory that replaces one, saved without naming a Space, goes where that
     // one is: pages there follow only what their own Space holds. A Space other
     // people read is only ever used when named.
+    let mut unnamed_space = None;
     if let Some(old) = req.supersedes.as_deref() {
         if req.space.is_inherit() && header_space.is_none() {
             if let Some(old) = db.get_memory_detail(old).await? {
                 if space_is_private(old.space.as_deref()).await {
+                    unnamed_space = Some(resolved_write_space.space_name.clone());
                     req.space = match old.space {
                         Some(space) => wenlan_types::WriteSpaceTarget::Named(space),
                         None => wenlan_types::WriteSpaceTarget::Uncategorized,
@@ -649,15 +651,30 @@ async fn handle_store_memory_inner(
     // Dedup check
     #[cfg(test)]
     wait_at_store_lock_test_hook(StoreLockTestStage::Dedup).await;
-    let write_scope = match resolved_write_space.space_name.clone() {
+    let scope_of = |space: Option<String>| match space {
         Some(space) => wenlan_core::read_scope::ReadScope::Space(space),
         None => wenlan_core::read_scope::ReadScope::Uncategorized,
     };
+    let write_scope = scope_of(resolved_write_space.space_name.clone());
     let _one_save = one_save_of_this_text(&req.content).await;
     let already_saved = db
         .standing_memory_with_content(&req.content, &write_scope)
         .await
         .unwrap_or(None);
+    // The same words saved a moment ago, before they named what they replace,
+    // are where a save without a Space goes: that copy moves along.
+    let mut moved_from = None;
+    let already_saved = match (already_saved, unnamed_space) {
+        (None, Some(space)) if space_is_private(space.as_deref()).await => {
+            let found = db
+                .standing_memory_with_content(&req.content, &scope_of(space.clone()))
+                .await
+                .unwrap_or(None);
+            moved_from = found.is_some().then_some(space);
+            found
+        }
+        (saved, _) => saved,
+    };
     if already_saved.is_some() && req.supersedes.is_none() {
         return Err(ServerError::ValidationError(
             wenlan_types::save_refusal::DUPLICATE.into(),
@@ -871,7 +888,14 @@ async fn handle_store_memory_inner(
     // The same text again, now naming what it replaces: the saved copy takes
     // that one's place instead of being stored twice.
     if let (Some(saved), Some(target)) = (&already_saved, req.supersedes.as_deref()) {
+        if moved_from.is_some() && !pending_revision {
+            let to = resolved_write_space.space_name.as_deref();
+            db.update_memory_space_opt(saved, to).await?;
+        }
         if pending_revision || !db.replace_with_saved(saved, target).await? {
+            if let Some(space) = moved_from.filter(|_| !pending_revision) {
+                db.update_memory_space_opt(saved, space.as_deref()).await?;
+            }
             return Err(ServerError::ValidationError(
                 wenlan_types::save_refusal::CANNOT_REPLACE.into(),
             ));
@@ -896,10 +920,15 @@ async fn handle_store_memory_inner(
             .get_memory_space(saved)
             .await
             .map_err(|error| ServerError::Internal(error.to_string()))?;
+        let saved_type = db
+            .get_memory_detail(saved)
+            .await?
+            .and_then(|memory| memory.memory_type)
+            .unwrap_or(memory_type_str);
         return Ok(Json(StoreMemoryResponse {
             source_id: saved.clone(),
             chunks_created: 0,
-            memory_type: "decision".into(),
+            memory_type: saved_type,
             entity_id: None,
             quality: None,
             warnings,
@@ -4954,9 +4983,40 @@ mod novelty_store_tests {
         let saved = db.get_memory_detail(&new.source_id).await.unwrap().unwrap();
         assert_eq!(saved.supersedes.as_deref(), Some("mem_existing"));
 
-        // One that is like no other brings nothing along.
-        let other = save("Mira waters the ferns on Sunday mornings", None).await;
-        assert!(other.earlier_decisions.is_empty());
+        // A line of their own file is never offered.
+        for (id, agent, line) in [
+            (
+                "mem_file",
+                Some("folder"),
+                "Deliveries leave the warehouse at noon",
+            ),
+            ("import_chat", None, "The choir rehearses in the old chapel"),
+        ] {
+            db.upsert_documents(vec![wenlan_core::sources::RawDocument {
+                content: line.into(),
+                source_id: id.into(),
+                source: "memory".into(),
+                source_agent: agent.map(Into::into),
+                memory_type: Some("fact".into()),
+                last_modified: chrono::Utc::now().timestamp(),
+                ..Default::default()
+            }])
+            .await
+            .unwrap();
+            let global = wenlan_core::read_scope::ReadScope::Global;
+            let shown = db
+                .earlier_decisions(&new.source_id, line, &global, 3, Some(id))
+                .await
+                .unwrap();
+            assert!(shown.is_empty(), "{id}");
+        }
+        // A fact that is like no other one brings nothing along.
+        let global = wenlan_core::read_scope::ReadScope::Global;
+        let shown = db
+            .earlier_decisions(&new.source_id, words, &global, 3, None)
+            .await
+            .unwrap();
+        assert!(shown.is_empty());
     }
 
     #[tokio::test]
@@ -5679,6 +5739,19 @@ mod gated_store_tests {
         )
         .await;
         assert_eq!(space.as_deref(), Some("home"));
+
+        // Saved first without naming what it replaces, that copy moves along.
+        let (old, _) = save(
+            "Invoices are printed on Mondays",
+            serde_json::json!({"space": "work"}),
+        )
+        .await;
+        let words = "From now on nobody prints a bill at all";
+        let (first, space) = save(words, serde_json::json!({})).await;
+        assert_eq!(space, None);
+        let (again, space) = save(words, serde_json::json!({"supersedes": old})).await;
+        assert_eq!(again, first, "nothing is stored twice");
+        assert_eq!(space.as_deref(), Some("work"));
     }
 
     /// A write that names its tool only by its AI session gets the trust the

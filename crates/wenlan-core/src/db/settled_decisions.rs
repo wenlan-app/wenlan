@@ -119,6 +119,7 @@ impl MemoryDB {
     /// The standing decisions closest in meaning to a decision just saved,
     /// closest first: the ones it may take the place of. With `flagged`, also
     /// that like memory when it is a fact, and for a plain fact only that one.
+    /// Never the person's own files or imported chats: this replaces none of them.
     /// Empty while no embedding model is loaded.
     pub async fn earlier_decisions(
         &self,
@@ -136,7 +137,9 @@ impl MemoryDB {
              AND ((m.memory_type = 'decision'
                    AND EXISTS (SELECT 1 FROM memories new WHERE new.source_id = ?
                                   AND new.source = 'memory' AND new.memory_type = 'decision'))
-                  OR (m.memory_type IN ('decision', 'fact') AND m.source_id = ?))
+                  OR (m.memory_type IN ('decision', 'fact') AND m.source_id = ?
+                      AND COALESCE(m.source_agent, '') NOT IN ('folder', 'obsidian', 'logseq')
+                      AND substr(m.source_id, 1, 7) <> 'import_'))
              AND m.pending_revision = 0 AND m.embedding IS NOT NULL
              AND COALESCE(m.is_recap, 0) = 0
              AND {} AND {} AND {} AND NOT {} AND m.source_id <> ?",
@@ -175,7 +178,7 @@ impl MemoryDB {
         Ok(found)
     }
 
-    /// Let the decision `saved` take the place of `replaced`, as if it had been
+    /// Let the decision or fact `saved` take the place of `replaced`, as if it had been
     /// saved that way. Its date moves to now, so the pages that relied on the
     /// earlier one are looked at, and so does the earlier one's, which tells
     /// when it was replaced. `false` when either does not stand on its own, or
@@ -222,7 +225,7 @@ impl MemoryDB {
                             AND ?1 NOT IN (SELECT id FROM earlier)
                             AND EXISTS (SELECT 1 FROM memories m
                                          WHERE m.source_id = ?1 AND m.chunk_index = 0
-                                           AND m.memory_type = 'decision' AND {stands})
+                                           AND m.memory_type IN ('decision', 'fact') AND {stands})
                             AND EXISTS (SELECT 1 FROM memories m
                                          WHERE m.source_id = ?2 AND m.chunk_index = 0 AND {stands})"
                     ),

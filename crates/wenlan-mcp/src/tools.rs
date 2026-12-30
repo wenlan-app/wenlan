@@ -3086,7 +3086,7 @@ fn format_capture_success(resp: &StoreMemoryResponse) -> String {
             msg.push_str(&format!("\n  - {} ({day}): {text}", earlier.source_id));
         }
         msg.push_str(
-            "\nIf the user just changed one of these, call capture again now with exactly the \
+            "\nIf the user just changed one of these, or this only repeats it, call capture again now with exactly the \
              same arguments plus supersedes set to that id: the copy just saved then replaces it and \
              nothing is stored twice. Settling on a change counts even while the work for it is \
              still under way, so don't ask the user whether to replace it. If both stay true, or the \

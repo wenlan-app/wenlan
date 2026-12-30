@@ -4993,6 +4993,9 @@ pub(crate) mod create_page_endpoint_tests {
             s.db.as_ref().cloned().unwrap()
         };
         db.create_space("work", None, false).await.unwrap();
+        // For now only decisions join a page that exists (UX-ASK-10).
+        let more = wenlan_core::page_waits::MORE_PAGES_KEY;
+        db.set_app_metadata(more, "on").await.unwrap();
         let existing_id = seed_distilled_page(
             &db,
             "Rust Workspace Operations",

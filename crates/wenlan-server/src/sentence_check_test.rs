@@ -295,6 +295,7 @@ async fn ux_hand_17_a_saved_change_brings_its_page_to_the_same_chat() {
     db.create_space("wenlan", None, false).await.unwrap();
     save(&db, "old", "The launch is in March.", None).await;
     let page_id = write(&db, "Launch plan", BODY, "old").await;
+    let party = write(&db, "Launch party", BODY, "old").await;
     let state: SharedState = Arc::new(tokio::sync::RwLock::new(crate::state::ServerState {
         db: Some(Arc::new(db)),
         ..Default::default()
@@ -347,11 +348,22 @@ async fn ux_hand_17_a_saved_change_brings_its_page_to_the_same_chat() {
         id: question.id,
         text: r#"{"contradicted": [{"sentence": 0, "point": 0, "now": "April", "changes": [{"was": "March", "becomes": "April"}]}]}"#.into(),
     };
+    // One page is done and the next is asked: the other one still waits.
+    let next = call(Some(answer.clone()), None).await.unwrap().0;
+    assert_eq!(next.state, AiMemorySessionState::Question);
+    assert_eq!((next.checked.len(), next.waits.len()), (1, 1));
+    assert_ne!(next.checked[0].page_id, next.waits[0].page_id);
+    let answer = AiMemoryAnswer {
+        id: next.question.unwrap().id,
+        ..answer
+    };
     let done = call(Some(answer), None).await.unwrap().0;
     assert_eq!(done.state, AiMemorySessionState::Done);
-    assert_eq!((done.checked.len(), done.waits.len()), (1, 0));
-    let page = db.get_page(&page_id).await.unwrap().unwrap();
-    assert_eq!((page.content.as_str(), page.stale_reason), (NOW, None));
+    assert_eq!((done.checked.len(), done.waits.len()), (2, 0));
+    for id in [&page_id, &party] {
+        let page = db.get_page(id).await.unwrap().unwrap();
+        assert_eq!((page.content.as_str(), page.stale_reason), (NOW, None));
+    }
 }
 
 #[test]

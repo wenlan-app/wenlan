@@ -69,7 +69,7 @@ fn waits_text(pages: &[WaitingPage], still_asking: bool) -> Option<String> {
     if still_asking {
         let titles: Vec<_> = pages.iter().map(|p| format!("\"{}\"", p.title)).collect();
         return Some(format!(
-            "Not checked yet: {}. If you answer the user before this says to stop, tell them in one short line that these may still say the old decision and are checked in a later conversation.",
+            "Not finished yet: {}. If you answer the user before this says to stop, tell them in one short line that these may still say the old decision and are checked in a later conversation.",
             titles.join(", ")
         ));
     }
@@ -122,7 +122,10 @@ fn check_text(check: &SentenceCheck) -> String {
         checked_text(&check.checked),
         waits_text(
             &check.waits,
-            check.state == AiMemorySessionState::Question,
+            matches!(
+                check.state,
+                AiMemorySessionState::Question | AiMemorySessionState::Waiting
+            ),
         ),
         Some(next),
     ]
@@ -344,7 +347,10 @@ mod tests {
             checked: Vec::new(),
             waits: vec![page("Budget", false), page("Launch", false)],
         });
-        assert!(text.contains("Not checked yet: \"Budget\", \"Launch\"."), "{text}");
+        assert!(
+            text.contains("Not finished yet: \"Budget\", \"Launch\"."),
+            "{text}"
+        );
         assert!(text.contains("token: t"), "{text}");
     }
 }

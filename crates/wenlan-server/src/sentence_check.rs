@@ -17,7 +17,7 @@ use wenlan_core::contradiction_fix::{
 };
 use wenlan_core::db::MemoryDB;
 use wenlan_core::llm_provider::LlmProvider;
-use wenlan_types::ai_memory_import::AiMemorySessionState;
+use wenlan_types::ai_memory_import::{AiMemoryQuestion, AiMemorySessionState};
 use wenlan_types::steep::{
     CheckedPage, SentenceCheck, SentenceCheckRequest, SENTENCE_CHECK_OTHER_READER,
 };
@@ -245,11 +245,8 @@ pub async fn handle_next(
             SENTENCES.end();
             nothing(not_now().unwrap_or(AiMemorySessionState::Off))
         }
-        Next::Question(question) => SentenceCheck {
-            question: Some(question),
-            ..nothing(AiMemorySessionState::Question)
-        },
-        Next::NotReady => nothing(AiMemorySessionState::Waiting),
+        Next::Question(question) => still_asking(&db, Some(question)).await?,
+        Next::NotReady => still_asking(&db, None).await?,
         // What this conversation was asked for: its own decisions.
         Next::Over if own().is_some() => own_over(&db).await?,
         // Say what it left rather than call it done.
@@ -328,17 +325,29 @@ async fn own_pages(
             SENTENCES.end();
             nothing(not_now().unwrap_or(AiMemorySessionState::Off))
         }
-        // The chat may answer the person here: it knows then what still waits.
-        Next::Question(question) => SentenceCheck {
-            question: Some(question),
-            state: AiMemorySessionState::Question,
-            ..own_over(&db).await?
-        },
-        Next::NotReady => nothing(AiMemorySessionState::Waiting),
+        Next::Question(question) => still_asking(&db, Some(question)).await?,
+        Next::NotReady => still_asking(&db, None).await?,
         Next::Over => own_over(&db).await?,
     };
     reply.checked = checked().tell();
     Ok(axum::Json(reply))
+}
+
+/// The conversation may answer the person here, before the check is over, so it
+/// is told which pages its own decisions have not reached.
+async fn still_asking(
+    db: &MemoryDB,
+    question: Option<AiMemoryQuestion>,
+) -> Result<SentenceCheck, ServerError> {
+    let state = match question {
+        Some(_) => AiMemorySessionState::Question,
+        None => AiMemorySessionState::Waiting,
+    };
+    Ok(SentenceCheck {
+        waits: own_over(db).await?.waits,
+        question,
+        ..nothing(state)
+    })
 }
 
 /// The check of its own decisions is over: the pages that still wait.
