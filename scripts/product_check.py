@@ -2625,9 +2625,13 @@ def judge_body(args, model):
     answer = os.path.join(args.out, "judge.md")
     if os.path.exists(answer):
         os.remove(answer)  # an earlier answer must never stand in for tonight's
-    # `--disable apps`: the sandbox does not cover the apps connected to the person's ChatGPT account.
-    cmd = [codex, "exec", "--disable", "apps", "--sandbox", "read-only", "--skip-git-repo-check", "-C", args.out,
+    # The sandbox does not cover the apps and plugins of the person's ChatGPT account, or saved
+    # rules that let a command run outside it.
+    cmd = [codex, "exec", "--disable", "apps", "--disable", "plugins", "--disable", "remote_plugin",
+           "--disable", "tool_suggest", "--ignore-user-config", "--ignore-rules",
+           "--sandbox", "read-only", "--skip-git-repo-check", "-C", args.out,
            "--output-last-message", answer]
+    model = model or codex_model()  # their config, which names it, is not read
     if model:
         cmd += ["-m", model]
     for p in shots:
