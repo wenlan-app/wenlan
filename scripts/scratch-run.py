@@ -14,7 +14,9 @@ inside the copy and in the scratch home otherwise.
 
 On a Mac the command also cannot write in the real home outside the copy, reach the
 real Wenlan's port, or run the programs that act outside the block (OUTSIDE).
-Elsewhere none of that can be blocked, so it refuses where a real library exists.
+Elsewhere nothing blocks a write, so it refuses where it sees a real library. Without
+one the command runs, and could still change real AI-tool settings through a full path.
+Not seen: a real library in a folder or on a port the person chose, while it is off.
 """
 
 from __future__ import annotations
@@ -34,12 +36,12 @@ KEEP = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "USER", "LOGNAME", "SHELL"
 SANDBOX = "/usr/bin/sandbox-exec"
 REAL_PORT = 7878
 # Each asks a system service to act, and that service is not held by the block.
+# /usr/bin/security does too, but an AI tool reads its own login through it.
 OUTSIDE = (
     "/bin/launchctl",
     "/usr/bin/open",
     "/usr/bin/osascript",
     "/usr/bin/defaults",
-    "/usr/bin/security",
 )
 
 

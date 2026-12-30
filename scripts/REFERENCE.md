@@ -60,9 +60,9 @@ For a worker or agent job (Codex included), linked from the root `AGENTS.md`.
   background; ending it stops the daemon), run each command as
   `scripts/scratch-run.py <copy> -- <command>` (it checks the folders and the daemon
   first; on a Mac it also blocks writes to the real home and the real Wenlan's port, and
-  elsewhere it refuses where a real library exists), and
-  start `wenlan-mcp --origin-url "$WENLAN_HOST"` the same way. These never write the maintainer's
-  real home or data folders.
+  elsewhere nothing blocks a write, so it refuses where it sees a real library), and
+  start `wenlan-mcp --origin-url "$WENLAN_HOST"` the same way. Off a Mac a
+  command can still reach real AI-tool settings by a full path: read what it writes first.
 - The worker's own Wenlan tools stay on the real library, so it uses them only for what
   the brief asks (such as saving a handoff), never to test a change.
 - What a test must isolate and check is in the root
