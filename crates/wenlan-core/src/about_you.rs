@@ -149,6 +149,7 @@ pub struct Store {
     text: String,
     record: Record,
     now: i64,
+    today: NaiveDate,
     _writer: MutexGuard<'static, ()>,
 }
 
@@ -182,10 +183,11 @@ impl Store {
             text: read_page(&dir.join(FILE_NAME))?,
             record,
             now,
+            today,
             _writer: writer,
         };
         store.take_in_hand_edit()?;
-        store.drop_past_plans(today)?;
+        store.drop_past_plans()?;
         Ok(store)
     }
 
@@ -395,6 +397,9 @@ impl Store {
         for fact in add {
             let line = checked_fact(&fact.fact)?;
             let last_day = fact.until.as_deref().map(last_day).transpose()?;
+            if last_day.is_some_and(|day| day < self.today) {
+                return Err(invalid(refusal::OVER));
+            }
             if off.contains(&key(&line)) && !fact.said_again {
                 return Err(invalid(refusal::TAKEN_OFF));
             }
@@ -515,12 +520,12 @@ impl Store {
         Ok(())
     }
 
-    fn drop_past_plans(&mut self, today: NaiveDate) -> Result<(), WenlanError> {
+    fn drop_past_plans(&mut self) -> Result<(), WenlanError> {
         let past: BTreeSet<String> = self
             .record
             .until
             .iter()
-            .filter(|(_, day)| **day < today)
+            .filter(|(_, day)| **day < self.today)
             .map(|(line, _)| line.clone())
             .collect();
         if past.is_empty() {
