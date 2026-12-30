@@ -267,7 +267,15 @@ pub async fn handle_next(
         // Say what it left rather than call it done.
         Next::Over => left(&db, AiMemorySessionState::Unfinished).await?,
     };
-    reply.checked = checked().tell();
+    // Nor is what a check changed another conversation's to show or undo,
+    // until that check is over and nobody heard of it.
+    reply.checked = if mine || answered {
+        checked().tell()
+    } else if SENTENCES.running.load(Ordering::SeqCst) {
+        Vec::new()
+    } else {
+        checked().untold()
+    };
     Ok(axum::Json(reply))
 }
 

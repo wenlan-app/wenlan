@@ -356,6 +356,9 @@ async fn ux_hand_17_a_saved_change_brings_its_page_to_the_same_chat() {
     assert_eq!(next.state, AiMemorySessionState::Question);
     assert_eq!((next.checked.len(), next.waits.len()), (1, 1));
     assert_ne!(next.checked[0].page_id, next.waits[0].page_id);
+    // Another chat is not told of that page as if it had changed it.
+    let other = as_chat("codex:two", None, None).await.unwrap().0;
+    assert!(other.checked.is_empty(), "{other:?}");
     let answer = AiMemoryAnswer {
         id: next.question.unwrap().id,
         ..answer
