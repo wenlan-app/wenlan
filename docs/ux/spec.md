@@ -527,7 +527,8 @@ says otherwise, build to these.
   what it changed there just before; one Wenlan archived by itself, or with no
   name recorded, is not.
   Skills stand on their own (UX-ASK-5). Not yet on it: memories, rules, About you (told in
-  its own line, UX-YOU-2).
+  its own line, UX-YOU-2), and a page's new name, Space or folder, since a page's history
+  does not say who changed those.
   Checked by `ux_ask_6_several_updates_of_a_page_are_one_change_with_one_undo`,
   `ux_ask_6_a_page_an_ai_tool_archived_is_told_with_its_undo` and
   `ux_ask_6 what changed outside the chat is one line, with a list and an Undo of its own`.
@@ -1936,7 +1937,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `app/e2e/updated-card-link.spec.ts` (`ux_chat_29 …`).
 - **UX-CHAT-30** `shipped` In the Claude app's Code tab everything one message
   changed comes on one card, after the last change, however many tools were called;
-  a page whose text changed twice in a row is one line and one Undo. The AI asks for that card once
+  a page whose text changed twice in a row is one line and one Undo, and so is a page
+  that was added and then renamed or moved to another Space. A page Steep wrote or that was
+  kept as it is counts too; only the person removes a kept one, so it has no Undo there.
+  The AI asks for that card once
   (`show_changes`), and Wenlan fills it from its own record, for that chat alone.
   If the AI is stopped before it asks, those changes come on the chat's next card,
   so none goes untold. Every other app that draws cards keeps a card per call,
@@ -1959,6 +1963,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   the card exactly once, after its last change (2026-12-28).
   Tests `ux_chat_30_several_changes_share_one_headline`,
   `ux_chat_30_one_card_tells_all_of_a_message_and_no_other_chat`,
+  `ux_chat_30_a_page_steep_wrote_or_that_was_kept_is_on_this_chats_card`,
+  `ux_chat_30_two_changes_undo_as_one_only_when_that_takes_back_exactly_both`,
   `ux_chat_30_the_same_change_made_twice_is_undone_twice`,
   `ux_chat_30_a_page_changed_twice_reads_and_undoes_as_one_change`,
   `ux_chat_30_a_new_page_written_on_stays_added_and_a_retry_replaces_its_refusal`,

@@ -390,6 +390,8 @@ pub struct SteepCommit {
     /// person's: the page keeps it. Empty on a replay, whose receipt was
     /// stored before the sentences were settled.
     pub edits_not_applied: Vec<wenlan_types::responses::EditNotApplied>,
+    /// The version a rewrite wrote.
+    pub version: Option<i64>,
 }
 
 /// One page of the work list, the full count in scope, and the cursor to the
@@ -1430,6 +1432,7 @@ fn replayed(stored: &str) -> Result<SteepCommit, WenlanError> {
         judged: None,
         replayed: true,
         edits_not_applied: result.edits_not_applied,
+        version: result.version,
     })
 }
 
@@ -1632,6 +1635,7 @@ pub async fn commit(
                 judged: None,
                 replayed: false,
                 edits_not_applied: Vec::new(),
+                version: None,
             });
         }
         STEEP_ACTION_REWRITE | STEEP_ACTION_STILL_ACCURATE | STEEP_ACTION_JUDGE => {}
@@ -1749,6 +1753,7 @@ pub async fn commit(
             judged: Some(judged?),
             replayed: false,
             edits_not_applied: Vec::new(),
+            version: None,
         });
     }
     let code_rows = if is_code_work(&snapshot.stale_reason) {
@@ -1779,6 +1784,7 @@ pub async fn commit(
             judged: None,
             replayed: false,
             edits_not_applied: Vec::new(),
+            version: None,
         });
     }
     if action == STEEP_ACTION_STILL_ACCURATE && basis_work {
@@ -1809,6 +1815,7 @@ pub async fn commit(
             judged: None,
             replayed: false,
             edits_not_applied: Vec::new(),
+            version: None,
         });
     }
     if action == STEEP_ACTION_STILL_ACCURATE {
@@ -1820,7 +1827,6 @@ pub async fn commit(
             ));
         }
         let response = serde_json::to_string(&WriteResult {
-            version: None,
             id: page_id.clone(),
             attached_to: None,
             warnings: Vec::new(),
@@ -1832,6 +1838,7 @@ pub async fn commit(
             basis_confirm: None,
             sentence_proposals: Vec::new(),
             edits_not_applied: Vec::new(),
+            version: None,
         })
         .map_err(WenlanError::from)?;
         let acknowledged = db
@@ -1859,6 +1866,7 @@ pub async fn commit(
             judged: None,
             replayed: false,
             edits_not_applied: Vec::new(),
+            version: None,
         });
     }
 
@@ -2034,6 +2042,7 @@ pub async fn commit(
         judged: None,
         replayed: false,
         edits_not_applied: result.edits_not_applied,
+        version: result.version,
     })
 }
 

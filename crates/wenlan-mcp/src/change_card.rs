@@ -7,11 +7,12 @@ use rmcp::service::Peer;
 use rmcp::{ErrorData as McpError, RoleServer};
 use wenlan_types::pages::Page;
 use wenlan_types::personal_rules::{AiToolUndoRequest, PersonalRuleLayer, PersonalRulePlanChange};
-use wenlan_types::receipt::{OpenItem, UpdatedItem, UpdatedKind};
+use wenlan_types::receipt::{page_saved, OpenItem, UpdatedItem, UpdatedKind};
 use wenlan_types::rulesync_skill::{AiToolWaitingSkill, SkillUndo};
 use wenlan_types::text_change::text_changes;
 use wenlan_types::undo::{undo_code, ChangedPage, UndoStep};
 use wenlan_types::untold::ToldRequest;
+use wenlan_types::SavedPageChange;
 
 use super::{held_changes, message_card, url_encode_simple, TransportMode, WenlanMcpServer};
 use crate::card_click::{
@@ -331,6 +332,103 @@ impl WenlanMcpServer {
             id: before.id,
             texts: Some((before.content, after.content)),
         });
+    }
+
+    /// A page that Steep wrote, or that was kept as it is, on the one card of
+    /// a message. Where each call draws its own card these tools have none.
+    pub(super) async fn show_written_page(
+        &self,
+        peer: &Peer<RoleServer>,
+        result: &mut CallToolResult,
+        note: Option<CardNote>,
+        session: Option<&str>,
+    ) -> Result<(), McpError> {
+        if self.message_changes.is_none() {
+            return Ok(());
+        }
+        let Some(CardNote::Page {
+            page_id,
+            title,
+            change,
+            version,
+            held,
+            ..
+        }) = note
+        else {
+            return Ok(());
+        };
+        let now = self.page_for_card(&page_id, session).await;
+        let title = title
+            .or_else(|| now.as_ref().map(|page| page.title.clone()))
+            .unwrap_or_else(|| "A page".into());
+        let waiting = change == SavedPageChange::Proposal;
+        let mut item = page_saved(
+            &page_id,
+            title,
+            match change {
+                SavedPageChange::New => Some("created"),
+                SavedPageChange::Updated => Some("updated"),
+                SavedPageChange::Proposal => None,
+            },
+            now.as_ref()
+                .filter(|_| change == SavedPageChange::New)
+                .and_then(|page| page.space.as_ref())
+                .map(|space| format!("Space: {space}")),
+            waiting,
+            self.updated_from(peer),
+            &self.client.opener(),
+        );
+        if let (Some(version), false) = (version, waiting) {
+            item.wrote = vec![(page_id.clone(), version)];
+            item.left_out = left_out(held.0, held.1);
+            if change == SavedPageChange::Updated {
+                // Steep names the page only once it wrote it, so the words
+                // before come from the page's history.
+                let before = match now {
+                    Some(page) => self.page_at_version(page, version - 1, session).await,
+                    None => None,
+                };
+                self.describe_page_change(&mut item, before, session, Some(version), false)
+                    .await;
+            } else if now
+                .as_ref()
+                .is_none_or(|page| page.creation_kind != "original")
+            {
+                // An original is one only the person removes, in Wenlan.
+                item.undo = Some(UndoStep::AddedPage {
+                    id: page_id.clone(),
+                    version,
+                });
+            }
+        }
+        item.page.get_or_insert(ChangedPage {
+            id: page_id,
+            texts: None,
+        });
+        self.show_on_card(result, vec![item])
+    }
+
+    /// `page` as it stood at `version`, while its history has that text.
+    async fn page_at_version(
+        &self,
+        mut page: Page,
+        version: i64,
+        session: Option<&str>,
+    ) -> Option<Page> {
+        #[derive(serde::Deserialize)]
+        struct Then {
+            version: i64,
+            text: String,
+        }
+        let client = self.session_client(session).await;
+        let path = format!(
+            "/api/pages/{}/revisions?include=text&version={version}",
+            url_encode_simple(&page.id)
+        );
+        let read = tokio::time::timeout(CARD_READ_DEADLINE, client.get::<Then>(&path)).await;
+        let then = read.ok()?.ok()?;
+        (page.version, page.content) = (then.version, then.text);
+        Some(page)
     }
 
     /// The card for a call on page `id` that moved, renamed, archived or put

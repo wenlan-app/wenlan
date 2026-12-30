@@ -341,6 +341,30 @@ mod tests {
             })
         );
 
+        // Renamed right after it was added: still one new page, by its new name.
+        let mut added = page("created", (0, 1), "", "One.");
+        added.undo = Some(UndoStep::AddedPage {
+            id: "p".into(),
+            version: 1,
+        });
+        let mut renamed = page("renamed", (1, 2), "One.", "One.");
+        renamed.title = "New name".into();
+        renamed.undo = Some(UndoStep::PageTitle {
+            id: "p".into(),
+            version: 2,
+            title: "Old name".into(),
+        });
+        changes.add(vec![added]);
+        changes.add(vec![renamed]);
+        let items = changes.take();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].action.as_deref(), Some("created"));
+        assert_eq!(items[0].title, "New name");
+        assert!(matches!(
+            items[0].undo,
+            Some(UndoStep::AddedPage { version: 2, .. })
+        ));
+
         let mut refused = page("archived", (1, 1), "One.", "One.");
         refused.not_done = Some("You edited it".into());
         changes.add(vec![refused.clone()]);
