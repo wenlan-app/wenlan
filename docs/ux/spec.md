@@ -2694,6 +2694,7 @@ Approved with the sketch on 2026-12-27 16:00Z ("Yes, build it").
 - **UX-MATERIAL-6** `shipped` A card line `Dropped: why`, or `Dropped for
   <picked card on the same page>: why`, fades that card. Any other page that still uses the file
   says it was dropped and why, with one button to the one picked.
+  An AI tool that writes such a page is asked to tell the person in its answer.
 - **UX-MATERIAL-7** `shipped` A card for several files shows each one's name. A
   press on the name of a picture, video or sound shows or plays that one in the
   card; a file that is gone is crossed out.
@@ -7081,6 +7082,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
 - **UX-CLI-13** `shipped` `wenlan lint` says in plain words what each check
   that needs a look is about, how many, and what to do next; the check's id
   comes last, for an AI tool or a bug report, and what is fine is only counted.
+  A choice still open, such as a model, stands under "Optional", never as something to do.
   Test `ux_cli_13_a_finding_says_what_it_looked_at_and_what_to_do`. On a new library it is clean. With no
   pages folder yet and no page in the library, the pages check is complete
   and empty and the command exits zero. A missing pages folder with pages in

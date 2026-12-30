@@ -466,6 +466,21 @@ fn pick_file(files: &[PageFile], wanted: &str) -> Result<String> {
     }
 }
 
+/// Where a file that a page names is now.
+fn found_as_text(path: &str, found: &[String]) -> String {
+    if found.is_empty() {
+        return "Not found near where it was. If you know where it is, replace the old path on the page."
+            .into();
+    }
+    if found.iter().any(|at| at == path) {
+        return "The file is where the page says. Nothing to change.".into();
+    }
+    format!(
+        "Found here. Replace the old path on the page with:\n  {}",
+        found.join("\n  ")
+    )
+}
+
 /// The files that need a look, and how many do not.
 fn files_as_text(files: &[PageFile]) -> String {
     if files.is_empty() {
@@ -801,14 +816,7 @@ pub fn run_pages(
                 _ => {
                     let found: FindPageFileResponse =
                         serde_json::from_value(super::tool::json_in(&text)?)?;
-                    if found.found.is_empty() {
-                        "Not found near where it was. If you know where it is, replace the old path on the page.".to_owned()
-                    } else {
-                        format!(
-                            "Found here. Replace the old path on the page with:\n  {}",
-                            found.found.join("\n  ")
-                        )
-                    }
+                    found_as_text(&path, &found.found)
                 }
             };
             show(format, quiet, &line)?;
@@ -2073,6 +2081,17 @@ pub(crate) mod tests {
         assert!(followed_as_text(gone)
             .starts_with("Wenlan follows this file again.\nMissing: Hall\n  /f/hall.png\n"));
         assert!(files_as_text(&[]).contains("names no original file"));
+    }
+
+    #[test]
+    fn a_file_still_in_its_place_needs_no_new_path() {
+        let at = "/f/hall.png";
+        assert!(found_as_text(at, &[]).starts_with("Not found near"));
+        assert!(found_as_text(at, &["/f/b/hall.png".into()]).ends_with("with:\n  /f/b/hall.png"));
+        assert_eq!(
+            found_as_text(at, &[at.into()]),
+            "The file is where the page says. Nothing to change."
+        );
     }
 
     #[test]

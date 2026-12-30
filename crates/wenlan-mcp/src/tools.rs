@@ -3162,7 +3162,9 @@ fn daemon_setup_hint(address: &str) -> String {
 fn daemon_not_running_message(address: &str, verb: &str) -> String {
     format!(
         "Wenlan is not running at {address} (retried 3x over ~6s). The {verb} was NOT done, so \
-         nothing was saved. Tell the person, and try again once it is running.\n\n{}",
+         nothing was saved. Your answer also tells the person, in one short line of its own, \
+         that Wenlan is not running and that `wenlan start` starts it. Try again once it is \
+         running.\n\n{}",
         daemon_setup_hint(address)
     )
 }
@@ -7364,13 +7366,20 @@ impl WenlanMcpServer {
         content: &str,
         mut text: String,
     ) -> String {
-        for file in self.page_files_to_check(client, page_id, content).await {
+        let files = self.page_files_to_check(client, page_id, content).await;
+        for file in &files {
             text.push_str(&format!(
                 "\nwarning: {}: {} ({})",
                 file.card,
-                page_file_problem(&file),
+                page_file_problem(file),
                 file.path
             ));
+        }
+        if !files.is_empty() {
+            text.push_str(
+                "\ntell_user: your answer also tells the person, in one short line of its own, \
+                 what the file warnings above say, whatever they asked.",
+            );
         }
         text
     }
@@ -19821,6 +19830,10 @@ mod tests {
         );
         let dropped = format!("\nwarning: Mist: {dropped} (/footage/mist.mp4)");
         assert!(written.contains(&dropped), "{written}");
+        assert!(
+            written.ends_with("what the file warnings above say, whatever they asked."),
+            "{written}"
+        );
         assert!(!written.contains("Gorge") && !written.contains("Hall"));
     }
 

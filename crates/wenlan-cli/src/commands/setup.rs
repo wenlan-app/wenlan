@@ -345,22 +345,31 @@ async fn finish(client: &WenlanClient, args: &SetupArgs) -> anyhow::Result<()> {
 fn last_step(new: &[&str], hooks: CodexHooks) -> Option<String> {
     let restart = match new {
         [] => None,
-        [one] => Some(format!("Restart {one} to finish.")),
-        [_, _] => Some("Restart both to finish.".to_string()),
-        _ => Some("Restart them to finish.".to_string()),
+        // By name: tools connected earlier may stand in the list above too.
+        new => Some(format!(
+            "Restart {} to finish.",
+            super::setup_report::listed(new)
+        )),
     };
     let hooks = match hooks {
         CodexHooks::Added => Some("In Codex, type /hooks once and trust Wenlan."),
         CodexHooks::Declined => {
             Some("Codex is missing Wenlan's hooks. `wenlan setup --finish --yes` adds them.")
         }
-        CodexHooks::Outdated => Some(
-            "Wenlan's hooks in Codex are outdated. `wenlan setup --finish --yes` updates them.",
-        ),
+        CodexHooks::Outdated => {
+            Some("Codex has old Wenlan hooks. `wenlan setup --finish --yes` updates them.")
+        }
         CodexHooks::Unchanged => None,
     };
     match (restart, hooks) {
-        (Some(restart), Some(hooks)) => Some(format!("{restart} {hooks}")),
+        (Some(restart), Some(hooks)) => {
+            // Short lines, also on a narrow screen.
+            let gap = match restart.len() + hooks.len() {
+                0..80 => " ",
+                _ => "\n",
+            };
+            Some(format!("{restart}{gap}{hooks}"))
+        }
         (restart, hooks) => restart.or(hooks.map(str::to_string)),
     }
 }
@@ -986,11 +995,11 @@ pub(super) fn steep_is_set_up(cfg: &config::Config) -> bool {
 
 fn print_enrichment_opt_in(source: &str) {
     if steep_is_set_up(&config::load_config()) {
-        println!("{source} is available. Your Steep choices were kept.");
+        println!("{source} is set up. Your Steep choices were kept.");
         return;
     }
-    println!("{source} is available, but Steep is still off.");
-    println!("To review the task mapping and turn it on, run `wenlan steep configure --help`.");
+    println!("{source} is set up. Until you turn Steep on, pages are written only when you ask.");
+    println!("To turn it on, run `wenlan steep configure --help`.");
 }
 
 async fn configure_enrichment(
