@@ -474,7 +474,7 @@ fn found_as_text(path: &str, found: &[String]) -> String {
     }
     // With another place beside it, the person sees both and decides.
     if found == [path] {
-        return "The file is where the page says. Nothing to change.".into();
+        return format!("Found where the page says:\n  {path}");
     }
     format!(
         "Found here. Replace the old path on the page with:\n  {}",
@@ -2120,7 +2120,7 @@ pub(crate) mod tests {
         assert!(found_as_text(at, &["/f/b/hall.png".into()]).ends_with("with:\n  /f/b/hall.png"));
         assert_eq!(
             found_as_text(at, &[at.into()]),
-            "The file is where the page says. Nothing to change."
+            "Found where the page says:\n  /f/hall.png"
         );
     }
 

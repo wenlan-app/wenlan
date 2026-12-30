@@ -3170,8 +3170,9 @@ fn daemon_not_running_message(address: &str, verb: &str, in_terminal: bool) -> S
     let tell = if in_terminal {
         "Try again once it is running."
     } else {
-        "Your answer also tells the person, in one short line of its own, that Wenlan did not \
-         answer and the first step below. Try again once it is running."
+        "Unless the person asked for an exact format, your answer also tells them, in one short \
+         line of its own, that Wenlan did not answer and the first step below. Try again once it \
+         is running."
     };
     format!(
         "Wenlan is not running at {address} (retried 3x over ~6s). The {verb} was NOT done, so \
@@ -7366,7 +7367,7 @@ impl WenlanMcpServer {
                     let next = if found.found.is_empty() {
                         "Not found near where it was. Ask the user where it is now."
                     } else if found.found == [path.as_str()] {
-                        "The file is where the page says. Nothing to change."
+                        "Found where the page says."
                     } else {
                         "Replace the old path on the page with write_page."
                     };
@@ -7441,8 +7442,8 @@ impl WenlanMcpServer {
         }
         if !files.is_empty() && !shown_in_terminal() {
             text.push_str(
-                "\ntell_user: your answer also tells the person, in one short line of its own, \
-                 what the file warnings above say.",
+                "\ntell_user: unless the person asked for an exact format, your answer also tells \
+                 them, in one short line of its own, what the file warnings above say.",
             );
         }
         text
@@ -16597,7 +16598,7 @@ mod tests {
     #[test]
     fn ux_cli_4_the_terminal_gets_no_words_meant_for_an_ai_tool() {
         let text = |in_terminal| daemon_not_running_message("http://x:1", "save", in_terminal);
-        assert!(text(false).contains("Your answer also tells the person"));
+        assert!(text(false).contains("your answer also tells them"));
         assert!(!text(true).contains("the person"));
         assert!(text(true).contains("First step: run `wenlan status`"));
     }
@@ -20126,7 +20127,7 @@ mod tests {
         use wiremock::{Mock, ResponseTemplate};
 
         for (found, says) in [
-            (serde_json::json!(["~/a.mp4"]), "Nothing to change"),
+            (serde_json::json!(["~/a.mp4"]), "Found where the page says"),
             (serde_json::json!(["/new/a.mp4"]), "Replace the old path"),
             (
                 serde_json::json!(["~/a.mp4", "/new/a.mp4"]),
