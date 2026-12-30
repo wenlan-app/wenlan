@@ -19,7 +19,7 @@ use wenlan_types::github_folder::{
 use wenlan_types::github_sign_in::{GithubSignInProblem, GithubSignInState, GithubSignInStatus};
 use wenlan_types::responses::{LinkedVaultEntry, LinkedVaultsResponse};
 
-use super::account::NOT_OPEN;
+use super::account::{NOT_OPEN, OPEN};
 use super::skills::{one_line, only_the_person, person_says_yes};
 use crate::client::WenlanClient;
 use crate::output::ResolvedFormat;
@@ -75,6 +75,7 @@ pub async fn run(
     match command.unwrap_or(GithubCommand::Status) {
         GithubCommand::Status => status(client, format, quiet).await,
         GithubCommand::Connect { folder } => {
+            open_first(client).await?;
             only_the_person(client, THE_PERSONS, "wenlan github connect")?;
             connect(client, &folder).await
         }
@@ -93,6 +94,9 @@ pub async fn run(
             Ok(())
         }
         GithubCommand::Library { repository, stop } => {
+            if !stop {
+                open_first(client).await?;
+            }
             only_the_person(client, THE_PERSONS, "wenlan github library")?;
             if stop {
                 library::stop(client).await
@@ -101,6 +105,7 @@ pub async fn run(
             }
         }
         GithubCommand::SignIn => {
+            open_first(client).await?;
             only_the_person(client, THE_PERSONS, "wenlan github sign-in")?;
             let before = client.github_sign_in().await?;
             if before.state == GithubSignInState::SignedIn {
@@ -406,6 +411,20 @@ fn why(problem: &FolderSyncProblem, repository: &str) -> String {
 fn may_start(sign_in: &GithubSignInStatus, account: AccountState) -> Result<()> {
     anyhow::ensure!(is_open(Some(sign_in), account), NOT_OPEN);
     Ok(())
+}
+
+/// Before accounts are open, nobody is sent to a terminal of their own to sign
+/// in (UX-SIGN-17). An AI tool is refused before the daemon is asked anything.
+async fn open_first(client: &WenlanClient) -> Result<()> {
+    if !client.is_the_persons_command() {
+        anyhow::ensure!(OPEN, NOT_OPEN);
+        return Ok(());
+    }
+    match (client.github_sign_in().await, client.account().await) {
+        (Ok(sign_in), Ok(account)) => may_start(&sign_in, account.state),
+        // The steps that follow say what is wrong.
+        _ => Ok(()),
+    }
 }
 
 /// Show the short code, and wait until it is used.
