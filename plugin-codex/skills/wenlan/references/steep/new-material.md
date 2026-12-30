@@ -51,7 +51,8 @@ exclusions: leave unrelated groups alone even in the same Space.
 When you are done with the new material, also when nothing fit, call
 `steep(action="release", token=<the token the list came with>)` once: until
 then another run starts for what you left. If it answers `pages_changed`, a
-page was made since: read `new` once more and release that list's token.
+page was made since: read `new` once more and release that list's
+token, if it has one.
 
 Never let a helper write a page. Do not write a page for a claim's sources
 through `write_page`; the claim's `write` or `attach` action is the guarded
