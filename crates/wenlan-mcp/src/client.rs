@@ -873,7 +873,7 @@ pub enum WenlanError {
 pub(crate) const ANOTHER_PROGRAM: &str = "another_program_has_the_port";
 
 /// The refusals of `/api/knowledge/folders/rename` and `/delete`.
-const FOLDER_REFUSALS: [&str; 14] = [
+const FOLDER_REFUSALS: [&str; 15] = [
     "folder_space_limited",
     "folder_is_space",
     "folder_is_team",
@@ -887,6 +887,7 @@ const FOLDER_REFUSALS: [&str; 14] = [
     "folder_has_files",
     "folder_has_pages",
     "folder_has_persons_pages",
+    "folder_changed",
     "folder_page_stays",
 ];
 
@@ -995,6 +996,7 @@ pub(crate) fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
             | "attachment_too_large"
             | "attachment_empty"
             | "page_is_the_persons"
+            | "page_changed"
             | "permanent_delete_needs_person"
             | "confirm_needs_person"
             | "personal_rule_credential"
