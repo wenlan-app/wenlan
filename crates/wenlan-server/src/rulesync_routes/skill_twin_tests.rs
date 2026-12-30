@@ -332,6 +332,10 @@ fn ux_skill_53_the_person_picks_either_wording_and_can_undo() {
         .try_into()
         .unwrap();
     assert_eq!(line.tool, "Codex");
+    // Their own pick is no news to them.
+    let told = wenlan_types::untold::Told::default();
+    let untold = skills::untold_skills(&f.setup.data, &told).unwrap();
+    assert!(untold.is_empty(), "{untold:?}");
     skills::undo_sent_edit(&f.setup, &line.id, fixture_skill_renderer).unwrap();
     let back: Vec<String> = HOLDERS.iter().map(|path| f.text(path)).collect();
     assert_eq!(back, own);

@@ -103,6 +103,11 @@
   .more { margin-top: 4px; font-size: 12px; color: var(--muted); }
   .foot { margin-top: 10px; font-size: 12px; color: var(--muted); }
   .undo { font-weight: 600; }
+  .apart { margin-top: 16px; }
+  .items > .apart:first-child { margin-top: 0; }
+  .apart-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 4px; }
+  .apart-head .title { min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+  .apart-head .said { flex: none; }
   .earlier { margin-top: 10px; font-size: 12px; color: var(--muted); }
   .items:has(> .earlier:first-child) .earlier { margin-top: 0; }
   .earlier-line { display: flex; flex-wrap: wrap; gap: 2px 10px; }
@@ -198,6 +203,7 @@
   var clickKeys = {};
   var undoOffer = null;
   var earlierOffer = null;
+  var apartOffers = [];
 
   function kindLabel(kind) {
     switch (kind) {
@@ -547,6 +553,7 @@
       body.appendChild(element("p", "note", text.counts));
     }
     if (item.left_out) body.appendChild(element("div", "more", item.left_out));
+    if (item.note) body.appendChild(element("div", "more", item.note));
     var to = (item.sent_to || []).filter(function (tool) { return tool.state !== "needs_review"; })
       .map(function (tool) { return tool.tool; });
     var review = reviewNames(item);
@@ -638,7 +645,7 @@
           if (failed(reply)) {
             foot.appendChild(paragraph("note", words || "No clear answer. Check in Wenlan whether it was undone."));
           } else {
-            foot.textContent = n < done ? n + " undone. " + staysWords(offer) : "Undone.";
+            foot.textContent = n < done ? n + " undone. " + staysWords(offer) : /^Undone\./.test(words || "") ? words : "Undone.";
           }
           reportSize();
         });
@@ -666,7 +673,20 @@
     var foot = element("div", "foot");
     renderUndo(updated.items, foot, undoOffer);
     if (foot.firstChild) itemsEl.appendChild(foot);
+    (updated.apart || []).forEach(function (item, i) { renderApart(item, apartOffers[i], itemsEl); });
     if (updated.earlier) renderEarlier(updated.earlier, itemsEl);
+  }
+
+  // A skill changed outside this chat is never only counted: its words show.
+  function renderApart(item, offer, itemsEl) {
+    var box = element("div", "apart");
+    var head = element("div", "apart-head");
+    box.appendChild(head);
+    renderOne(item, head, box);
+    var foot = element("div", "foot");
+    renderUndo([item], foot, offer);
+    if (foot.firstChild) box.appendChild(foot);
+    itemsEl.appendChild(box);
   }
 
   // What changed outside this chat: one line, and the list on a press.
@@ -861,6 +881,7 @@
     var keys = meta && meta["wenlan/card-keys"];
     undoOffer = (meta && meta["wenlan/card-undo"]) || undoOffer;
     earlierOffer = (meta && meta["wenlan/card-undo-earlier"]) || earlierOffer;
+    for (var at = 0; meta && meta["wenlan/card-undo-apart-" + at]; at++) apartOffers[at] = meta["wenlan/card-undo-apart-" + at];
     if (!keys) return;
     clickKeys = {};
     // As the browser writes them, which leaves out a default port.

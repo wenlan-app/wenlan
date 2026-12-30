@@ -14,7 +14,9 @@ use wenlan_types::undo::{undo_code, ChangedPage, UndoStep};
 use wenlan_types::untold::ToldRequest;
 
 use super::{held_changes, message_card, url_encode_simple, TransportMode, WenlanMcpServer};
-use crate::card_click::{CARD_UNDO_KEY_META_KEY, EARLIER_UNDO_KEY_META_KEY};
+use crate::card_click::{
+    APART_UNDO_KEY_META_KEY, CARD_UNDO_KEY_META_KEY, EARLIER_UNDO_KEY_META_KEY,
+};
 use crate::client::WenlanError;
 use crate::updated::{attach_card, CardNote, UpdatedCard};
 
@@ -257,10 +259,12 @@ impl WenlanMcpServer {
         if let Some(file) = skill.files.iter().find(|file| !file.before.is_empty()) {
             item.text = text_changes(&file.before, &file.after);
         }
+        item.saved_as = undo.iter().map(|undo| undo.code.clone()).collect();
         item.undo = undo.map(|undo| UndoStep::Skill {
             code: undo.code,
             saves: undo.saves,
             shown: 1,
+            stays_in: None,
         });
         item
     }
@@ -274,6 +278,10 @@ impl WenlanMcpServer {
         self.offer_undo(result, CARD_UNDO_KEY_META_KEY, &card.items);
         if let Some(earlier) = &card.earlier {
             self.offer_undo(result, EARLIER_UNDO_KEY_META_KEY, &earlier.items);
+        }
+        for (place, item) in card.apart.iter().enumerate() {
+            let key = format!("{APART_UNDO_KEY_META_KEY}{place}");
+            self.offer_undo(result, &key, std::slice::from_ref(item));
         }
         Ok(())
     }
@@ -592,7 +600,17 @@ impl WenlanMcpServer {
             let _ = tokio::time::timeout(CARD_READ_DEADLINE, self.tell(told)).await;
         }
         if left.is_empty() {
-            return CallToolResult::success(vec![ContentBlock::text("Undone.")]);
+            let said = match &tried[..] {
+                [(
+                    UndoStep::Skill {
+                        stays_in: Some(tool),
+                        ..
+                    },
+                    _,
+                )] => format!("Undone. {tool} keeps its own edit."),
+                _ => "Undone.".to_owned(),
+            };
+            return CallToolResult::success(vec![ContentBlock::text(said)]);
         }
         let (title, why) = &left[0];
         let title = wenlan_types::receipt::short_first_line(title, 40);

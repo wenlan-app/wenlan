@@ -1733,6 +1733,74 @@ async fn ux_ask_9_changes_from_outside_the_chat_are_one_line_on_the_next_card() 
     task.abort();
 }
 
+/// A changed skill is never only counted: its words stand on the card, with an
+/// Undo of its own. A third one goes on the line.
+#[tokio::test]
+async fn ux_ask_5_a_skill_changed_elsewhere_stands_on_the_card_with_its_own_undo() {
+    let mock = MockServer::start().await;
+    let skill = |name: &str, code: &str| {
+        json!({"undo": {"code": code, "saves": 1}, "codes": [code], "line": {
+            "id": name, "name": name, "tool": "Claude Code", "tools": ["Codex"], "left_out": [], "at": 80,
+            "changes": {"count": 1, "shown": [{"old": "Say 80 words.", "new": "Say 120 words."}]}
+        }})
+    };
+    Mock::given(method("GET"))
+        .and(path("/api/changes/untold"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"until": 90, "pages": [], "skills": [
+                skill("eli5", "aaaaaa"), skill("fp", "bbbbbb"), skill("polish", "cccccc")
+            ]}),
+        ))
+        .mount(&mock)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/changes/told"))
+        .and(wiremock::matchers::body_json(
+            json!({"until": 90, "codes": ["aaaaaa", "bbbbbb", "cccccc"]}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"until": 90})))
+        .expect(1)
+        .mount(&mock)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/rules/personal/ai-tool/undo"))
+        .and(wiremock::matchers::body_partial_json(
+            json!({"code": "bbbbbb"}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"undone": true})))
+        .expect(1)
+        .mount(&mock)
+        .await;
+    let (mut client, _, task) = McpTestClient::connect(
+        server(mock.uri()).with_entrypoint(Some("claude-desktop")),
+        json!({"name": "claude-code", "version": "1.0"}),
+    )
+    .await;
+    let shown = client.call_tool("show_changes", json!({})).await;
+    let card = card_of(&shown);
+    assert_eq!((card.items.len(), card.headline.as_deref()), (0, None));
+    let titles: Vec<_> = card.apart.iter().map(|item| item.title.as_str()).collect();
+    assert_eq!(titles, ["eli5", "fp"]);
+    assert_eq!(
+        card.apart[0].said.as_deref(),
+        Some("Skill updated meanwhile")
+    );
+    assert_eq!(
+        card.apart[0].note.as_deref(),
+        Some("Now the same in all your tools.")
+    );
+    assert!(card.apart[0].text.is_some());
+    assert_eq!(card.earlier.unwrap().line, "Meanwhile: 1 skill updated");
+    let key = &shown["result"]["_meta"]["wenlan/card-undo-apart-1"]["key"];
+    let undone = client.call_tool("card_undo", json!({"key": key})).await;
+    assert_eq!(
+        said(&undone),
+        "Undone. Claude Code keeps its own edit.",
+        "{undone}"
+    );
+    task.abort();
+}
+
 /// This chat tried the same page and was refused: what another tool did to it
 /// is still told, and not as this chat's.
 #[tokio::test]
