@@ -5,11 +5,12 @@ DIR holds wenlan and wenlan-server. PATH is the real claude; "stand-in" rehearse
 import argparse, datetime as D, http.server, json, os, pathlib, re, signal, subprocess, sys, threading, time, urllib.request, uuid
 a = argparse.ArgumentParser(); a.add_argument("--bin", required=True); a.add_argument("--copy", required=True); a.add_argument("--claude", required=True)
 a.add_argument("--login"); a.add_argument("--minutes", type=float, default=12); a.add_argument("--port", type=int, default=17951); a.add_argument("--lib", default="")
-a = a.parse_args()
+a = a.parse_args(); sys.stdout.reconfigure(line_buffering=True)
 C = pathlib.Path(a.copy).resolve(); assert not C.exists(), "the copy folder must be new"
 HOME, DATA, BIN = C/"ai-tools/home", C/"data", pathlib.Path(a.bin).resolve(); LOGIN = pathlib.Path(a.login).resolve() if a.login else HOME/".claude"
 assert not (a.port == 7878), "that is the real port"
-for real in (pathlib.Path.home()/".claude", pathlib.Path.home()/".wenlan"): assert LOGIN != real.resolve() and C != real.resolve(), "that is a real folder"
+for real in (".claude", ".codex", ".wenlan", ".local", "Library"):
+    for x in (LOGIN, C): assert (pathlib.Path.home()/real).resolve() not in (x, *x.parents), "that is a real folder"
 for d in (HOME/".codex", DATA, C/"shim", LOGIN/"projects"): d.mkdir(parents=True, exist_ok=True)
 old = [p.name for p in (LOGIN/"projects").iterdir()]; assert not old, f"move these older test chats aside first: {old}"
 U, RAW = f"http://127.0.0.1:{a.port}", C/"raw.log"
@@ -53,10 +54,10 @@ with open({str(RAW)!r},"ab") as f: f.write(b"===== CLAUDE CODE ASKED "+repr(sys.
 sys.stdout.buffer.write(out); sys.stderr.buffer.write(err); sys.exit(code)
 """); shim.chmod(0o755)
 ENV = {"HOME": str(HOME), "WENLAN_DATA_DIR": str(DATA), "WENLAN_DEV_STATE_DIR": str(C), "CODEX_HOME": str(HOME/".codex"), "WENLAN_PORT": str(a.port), "WENLAN_HOST": U, "WENLAN_NO_AUTOSTART": "1"}
-if a.login: ENV["CLAUDE_CONFIG_DIR"] = str(LOGIN)
 (C/"scratch.env").write_text("".join(f"export {k}={v}\n" for k, v in ENV.items()))
 def full(tz=None):
     e = dict(ENV, PATH=f"{C/'shim'}:/usr/bin:/bin:/usr/sbin:/sbin", USER=os.environ.get("USER", "me"), LOGNAME=os.environ.get("USER", "me"))
+    if a.login: e["CLAUDE_CONFIG_DIR"] = str(LOGIN)  # only for the server: the guard refuses it in scratch.env
     if a.lib: e["LD_LIBRARY_PATH"] = a.lib
     if tz: e["TZ"] = tz
     return e
@@ -87,11 +88,12 @@ call("/api/config", {"external_llm_endpoint": f"http://127.0.0.1:{SP}/v1", "exte
 r = wen("steep", "configure", "--everyday", "external", "--synthesis", "external", "--yes"); print((r.stdout + r.stderr).strip()[:300])
 seen = False
 while time.time()-began < a.minutes*60:
-    time.sleep(5); log = re.sub(r"\x1b\[[0-9;]*m", "", (C/"server.log").read_text(errors="replace"))
+    time.sleep(5); log = re.sub(r"\x1b\[[0-9;]*m", "", "".join(f.read_text(errors="replace") for f in (C/"server.log", DATA/"logs/wenlan-server.log") if f.exists()))
     if re.search(r"read conversations: .*dreamed: [1-9]", log): seen = True; break
 time.sleep(5); print(f"### the night {'read the chats' if seen else 'DID NOT READ THE CHATS'} after {time.time()-began:.0f} s")
 print("### the page after the night\n" + page())
 rec = json.loads((DATA/"about-you.json").read_text()); print("waiting to be told:", rec.get("untold")); print("times Claude Code was asked:", RAW.read_text().count("===== CLAUDE CODE ASKED") if RAW.exists() else 0)
 call("/api/config", {"background_ai_enabled": False}, "PUT")  # nothing more is asked of Claude Code by the server
-stop(p); p, h = start("UTC")
+stop(p); (LOGIN/"projects/-work-made-up").rename(C/"made-up-chats")
+p, h = start("UTC")
 print(f"the server stays on for the chat, pid {p.pid}, copy {C}"); (C/"server.pid").write_text(str(p.pid)); os._exit(0)
