@@ -177,16 +177,18 @@ describe("NoteReviewNotice", () => {
   });
 
   it.each([
-    { stale_reason: "source_updated", refresh_blocked_reason: "waits_for_ai_tool" },
-    { stale_reason: "source_removed" },
-  ])("UX-HAND-12: a page only an AI tool can update says so, and is not called failed", async (stale) => {
+    [{ stale_reason: "source_updated", refresh_blocked_reason: "waits_for_ai_tool" }, "A source changed. Ask your AI tool to update this page."],
+    // UX-ASK-10: one Wenlan leaves as it is, so no tool is named that would leave it too.
+    [{ stale_reason: "source_updated", refresh_blocked_reason: "some sentences are not checked yet" }, "A source changed, so this page may be out of date."],
+    [{ stale_reason: "source_removed" }, "A source changed, so this page may be out of date."],
+  ])("UX-HAND-12, UX-ASK-10: a page that waits says so, and is not called failed", async (stale, message) => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
     render(<QueryClientProvider client={client}><NoteReviewNotice
       page={{ ...basePage, ...stale }}
       onReview={vi.fn()} onShowSources={vi.fn()}
       basis={{ actions: {} as never, onEditToConfirm: vi.fn(), onUpdateFromSources: vi.fn() }}
     /></QueryClientProvider>);
-    expect(await screen.findByText("A source changed. Ask your AI tool to update this page.")).toBeInTheDocument();
+    expect(await screen.findByText(message)).toBeInTheDocument();
     expect(screen.getByRole("status")).not.toHaveClass("note-review-notice--attention");
     expect(screen.queryByRole("button", { name: "Update from sources" })).not.toBeInTheDocument();
   });

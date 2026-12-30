@@ -519,7 +519,9 @@ says otherwise, build to these.
   exists only when it is a decision (UX-HAND-12); the rest is offered under "Not written
   yet". When Wenlan can't tell, the page waits. A page that waits for one of the first
   two is not changed by a new decision or by changed code either. "Update from sources",
-  which the person presses, does what it did. A chat often saves a correction as a plain
+  which the person presses, does what it did. On the page itself, one that
+  waits says "A source changed, so this page may be out of date.", and names the AI tool
+  only where the tool would update it. A chat often saves a correction as a plain
   fact that does not say what it corrects, so in a chat and in the background such a
   fact is also checked against the closest pages that say something about the same
   thing, and an AI tells whether it corrects them. A page that has newer word on the
