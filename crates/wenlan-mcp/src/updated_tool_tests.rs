@@ -886,6 +886,58 @@ async fn ux_chat_15_a_change_that_waits_or_changed_nothing_is_not_called_updated
     task.abort();
 }
 
+/// A write that found the page and changed nothing is not told as a change, and
+/// the update after it still is (UX-CHAT-7).
+#[tokio::test]
+async fn ux_chat_7_a_page_left_alone_is_not_told_as_updated() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
+    let mock = MockServer::start().await;
+    for (outcome, attached_to) in [
+        ("resolved_existing", None),
+        ("attached_existing", Some("p")),
+    ] {
+        Mock::given(method("POST"))
+            .and(path("/api/pages"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": "page_old",
+                "write_outcome": outcome,
+                "attached_to": attached_to,
+                "warnings": [],
+                "basis": [],
+                "code_basis": [],
+                "link_targets": []
+            })))
+            .up_to_n_times(1)
+            .mount(&mock)
+            .await;
+    }
+    let (mut client, _, task) = McpTestClient::connect(
+        server(mock.uri()),
+        json!({"name": "claude-code", "version": "1.0"}),
+    )
+    .await;
+    let page = json!({
+        "title": "Shop",
+        "content": "Gift cards never expire.",
+        "session": "claude-code:abc-123"
+    });
+    for _ in 0..2 {
+        client.call_tool("write_page", page.clone()).await;
+    }
+    let asked: Vec<serde_json::Value> = mock
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|request| request.url.path().ends_with("/saved-in"))
+        .map(|request| serde_json::from_slice(&request.body).unwrap())
+        .collect();
+    let told: Vec<_> = asked.iter().map(|body| body["change"].as_str()).collect();
+    assert_eq!(told, [None, Some("updated")]);
+
+    task.abort();
+}
+
 #[tokio::test]
 async fn ux_chat_15_a_rule_kept_from_ai_tools_or_a_pending_change_is_never_claimed_done() {
     let _env = crate::lock_state::ENV_LOCK.lock().await;

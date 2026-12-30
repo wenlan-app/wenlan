@@ -208,6 +208,10 @@ struct SetAsideEntry {
     /// next new item brings it back, like one that was too short alone.
     #[serde(default)]
     unread: bool,
+    /// Set aside by a model that may add to pages that exist: it asks again
+    /// only once more pages may be updated (UX-ASK-10).
+    #[serde(default)]
+    judged: bool,
 }
 
 impl SetAsideEntry {
@@ -265,6 +269,7 @@ fn migrate_legacy(raw: &str, now: i64) -> SetAsideRecord {
                 set_aside_at: now,
                 from_before: true,
                 unread: false,
+                judged: false,
             })
         })
         .filter(|entry| !entry.items[0].item_id.is_empty())
@@ -299,6 +304,7 @@ async fn remember_failed(
     name: &str,
     reason: SteepSetAsideReason,
     unread: bool,
+    judged: bool,
     items: &[&NewMaterial],
 ) -> Result<(), WenlanError> {
     let unread = unread
@@ -328,18 +334,20 @@ async fn remember_failed(
         set_aside_at: chrono::Utc::now().timestamp(),
         from_before: false,
         unread,
+        judged,
     });
     store_set_aside(db, &record).await
 }
 
-/// Give back what waited for a model that may add to pages that exist.
+/// Give back what waited for a model that may add to pages that exist, once.
 async fn offer_for_pages_again(db: &MemoryDB) -> Result<(), WenlanError> {
+    let more = crate::page_waits::more_pages(db).await?;
     let _guard = SET_ASIDE_LOCK.lock().await;
     let mut record = load_set_aside(db).await?;
     let before = record.groups.len();
     record
         .groups
-        .retain(|group| group.reason != SteepSetAsideReason::PageExists);
+        .retain(|group| group.reason != SteepSetAsideReason::PageExists || group.judged && !more);
     if record.groups.len() == before {
         return Ok(());
     }
@@ -600,7 +608,8 @@ pub async fn write_one_new_page(
     prompts: &PromptRegistry,
     knowledge_path: Option<&std::path::Path>,
 ) -> Result<Option<NewPageTurn>, WenlanError> {
-    if llm.corrects_sentences() {
+    let judged = llm.corrects_sentences();
+    if judged {
         offer_for_pages_again(db).await?;
     }
     let set_aside = load_set_aside(db).await?;
@@ -669,6 +678,7 @@ pub async fn write_one_new_page(
                     &newest.item.title,
                     SteepSetAsideReason::TooShort,
                     unread,
+                    judged,
                     &[newest],
                 )
                 .await?;
@@ -697,7 +707,7 @@ pub async fn write_one_new_page(
                 SteepError::CitationGate(_) => SteepSetAsideReason::SourcesDidNotMatch,
                 _ => SteepSetAsideReason::Other,
             };
-            remember_failed(db, &topic, reason, unread, &group).await?;
+            remember_failed(db, &topic, reason, unread, judged, &group).await?;
             return Ok(Some(NewPageTurn {
                 outcome: NewPageOutcome::Failed,
                 more: more_than(&group),
@@ -719,7 +729,7 @@ pub async fn write_one_new_page(
                     _ => SteepSetAsideReason::Other,
                 };
                 let aside = to_set_aside(&set_aside, belongs, &whole);
-                remember_failed(db, &topic, reason, unread, &aside).await?;
+                remember_failed(db, &topic, reason, unread, judged, &aside).await?;
                 return Ok(Some(NewPageTurn {
                     outcome: NewPageOutcome::Failed,
                     more: more_than(&aside),
@@ -756,7 +766,7 @@ pub async fn write_one_new_page(
     };
     let group = if outcome == NewPageOutcome::Failed {
         let aside = to_set_aside(&set_aside, group, &whole);
-        remember_failed(db, &topic, reason, unread, &aside).await?;
+        remember_failed(db, &topic, reason, unread, judged, &aside).await?;
         aside
     } else {
         group
@@ -846,6 +856,17 @@ async fn put_on<'a>(
     if !llm.corrects_sentences() {
         return (Err(SteepError::PageExists(page.title)), group);
     }
+    // Ask nothing about what may not be added now.
+    let ids: Vec<String> = group.iter().flat_map(|m| m.source_ids.clone()).collect();
+    let may = match crate::page_waits::that_may_grow(db, &page.page_id, &ids).await {
+        Ok(may) => may,
+        Err(error) => return (Err(error.into()), group),
+    };
+    let joining = |m: &&NewMaterial| m.source_ids.iter().all(|id| may.contains(id));
+    if !group.iter().any(joining) {
+        return (Err(SteepError::PageExists(page.title)), group);
+    }
+    let group: Vec<&NewMaterial> = group.into_iter().filter(joining).collect();
     let (keep, belongs) = match that_belong(db, llm, claim, &page.page_id, &group).await {
         Ok(found) => found,
         Err(error) => return (Err(error), group),

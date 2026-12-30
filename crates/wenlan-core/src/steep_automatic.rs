@@ -193,7 +193,7 @@ async fn generate(
 }
 
 /// `body` without `[n]` citation markers (and the space before each).
-fn drop_markers(body: &str) -> String {
+pub(crate) fn drop_markers(body: &str) -> String {
     static MARKER: std::sync::LazyLock<regex::Regex> =
         std::sync::LazyLock::new(|| regex::Regex::new(r" ?\[\d+(?:\s*,\s*\d+)*\]").unwrap());
     MARKER.replace_all(body, "").into_owned()

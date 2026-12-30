@@ -185,6 +185,12 @@ impl Scope {
     }
 }
 
+/// Whether this writer's version came from another computer, whoever wrote it.
+pub(crate) fn came_by_sync(edited_by: &str) -> bool {
+    let own = [OWN_DEVICE_PERSON, OWN_DEVICE_AI, OWN_DEVICE_UNKNOWN];
+    own.contains(&edited_by) || shared_writer(edited_by).is_some()
+}
+
 /// Who wrote a version that came from another member, from its
 /// `page_history.edited_by`: `shared_person:<member>` or
 /// `shared_ai:<member>`. `None` for every other writer.
@@ -3747,12 +3753,29 @@ impl Pass<'_> {
                     && !winner.meta.archived
                     && versions.iter().any(|version| &version.sha == sha)
         );
+        // The marker went missing with the library's copy of the repository
+        // before it was sent: it is written again, or the page came back.
+        let mut marker_lost = self.library
+            && self.deleted_for_good.contains(id)
+            && !winner.is_delete_marker()
+            && matches!(
+                held,
+                Some(Held { sha, version: None, .. }) if version::is_lost(versions, sha)
+            );
+        if marker_lost && self.unread > 0 {
+            // It may be the file that cannot be read: wait until the folder
+            // is whole.
+            counts.skipped += 1;
+            return Ok(None);
+        }
+        if marker_lost {
+            let deleted_at = self.db.permanently_deleted_at("page", id).await?;
+            marker_lost = !version::is_edited_after(winner, deleted_at);
+        }
         match held {
             // The person deleted it here. It is not made again: the others
             // get a version that archives it, which a restore undoes.
-            Some(Held {
-                version: Some(_), ..
-            }) if !edited_since => {
+            Some(before) if marker_lost || (before.version.is_some() && !edited_since) => {
                 // Archived first and then deleted for good: that version still
                 // holds the text, so the marker takes its place too.
                 let holds_deleted_text = self.deleted_for_good.contains(id)

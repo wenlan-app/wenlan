@@ -775,7 +775,7 @@ fn add_preview_outcome(
             "the model set up here may not change a page that exists; steep this page in your AI tool"
         }
         Some(wenlan_core::contradiction_fix::SOURCE_REMOVED) => {
-            "a source of this page was deleted, and the page may still say what it said; steep this page in your AI tool"
+            "a source of this page was deleted, and the page may still say what it said; Wenlan leaves such a page as it is, marked"
         }
         _ => return,
     };

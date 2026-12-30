@@ -155,7 +155,7 @@ import { inventoryPageFilename, type PageProjectionIssue } from "./pages/pageInv
 import { loadCodeMirrorEditor } from "./editor/loadCodeMirrorEditor";
 import { mergeEdits } from "./editor/mergeDraft";
 import { PageAutosave } from "./editor/pageAutosave";
-import { NoteReviewNotice, isBlockingRefreshReason, waitsForAiTool } from "./page/NoteReviewNotice";
+import { NoteReviewNotice, isBlockingRefreshReason, waitingMessage, waitsForAiTool } from "./page/NoteReviewNotice";
 import { useBasisActions } from "./page/useBasisActions";
 import { cardSection, headingOf } from "../../lib/materialCards";
 import { useSaveBeforeLeaving } from "../../lib/useSaveBeforeLeaving";
@@ -1783,7 +1783,7 @@ export default function PageDetail({
         setRedistillNotice({
           kind: "warning",
           message: waitsForAiTool(result.reason) || result.reason === "source_removed"
-            ? t("noteReview.waitsForAiTool")
+            ? t(waitingMessage(result.reason) === "waitsForAiTool" ? "noteReview.waitsForAiTool" : "noteReview.notChanged")
             : t("pageDetail.redistillBlocked", { reason: result.reason }),
         });
         return;
@@ -4159,7 +4159,7 @@ export default function PageDetail({
                 : datelineBlocked
                   ? t("pageDetail.dateline.updateBlocked")
                   : waitsForAiTool(page.refresh_blocked_reason)
-                    ? t("noteReview.waitsForAiTool")
+                    ? t(`noteReview.${waitingMessage(page.refresh_blocked_reason)}`)
                   : t("noteReview.sourceUpdated")}
             </span>}
             <PageTruthBadges cutoverLive={cutoverLive} truth={page.truth} citations={page.citations} />
