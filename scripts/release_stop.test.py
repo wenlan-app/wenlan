@@ -81,18 +81,27 @@ class ReleaseStop(unittest.TestCase):
                 os.makedirs("scripts", exist_ok=True)
                 with open(script, "w") as f:
                     f.write(body + "  # ")
+                with open("release-please-config.json", "w") as f:
+                    f.write('{"last-release-sha": "' + "b" * 40 + '"}')
+                self.sh("git", "add", "release-please-config.json")
                 base = self.commit(script)
                 head = self.commit("version.txt")
                 env = dict(os.environ, BASE=base, HEAD=head, RUNNER_TEMP=os.getcwd(), GITHUB_STEP_SUMMARY="summary")
-                # A version that is published already is main catching up, not a release.
                 os.makedirs("bin", exist_ok=True)
-                for published, expected in ((False, code), (True, 0)):
+                env["PATH"] = os.path.abspath("bin") + os.pathsep + os.environ["PATH"]
+                # Both stops may skip only a stable release returning with a new marker.
+                for published, marker, expected in ((False, False, code), (True, False, code),
+                                                     (False, True, code), (True, True, 0)):
                     with open("bin/gh", "w") as f:
-                        f.write("#!/bin/sh\nexit %d\n" % (not published))
+                        f.write("#!/bin/sh\necho %s\n" % str(published).lower())
                     os.chmod("bin/gh", 0o755)
-                    env["PATH"] = os.path.abspath("bin") + os.pathsep + os.environ["PATH"]
+                    with open("release-please-config.json", "w") as f:
+                        f.write('{"last-release-sha": "' + ("a" if marker else "b") * 40 + '"}')
+                    self.sh("git", "add", "release-please-config.json")
+                    self.sh("git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "marker", "--allow-empty")
+                    env["HEAD"] = rs.git("rev-parse", "HEAD")
                     got = subprocess.run(["bash", "-e", "-c", step], env=env, capture_output=True)
-                    self.assertEqual(got.returncode, expected, (name, published, got.stderr))
+                    self.assertEqual(got.returncode, expected, (name, published, marker, got.stderr))
 
     def test_the_newest_mark_decides_and_an_older_versions_does_not_count(self):
         self.marks[self.code] = [mark("success", GOOD), mark("failure", BAD, "2026-01-02T00:00:00Z")]

@@ -25,6 +25,10 @@ def ci(sha, minute, **changed):
 
 
 class PickTests(unittest.TestCase):
+    def test_new_release_branch_requires_a_full_run(self):
+        text = (Path(__file__).resolve().parent.parent / "docs/RELEASING.md").read_text()
+        self.assertIn("If the query returns null", text)
+
     def test_only_a_commit_with_green_ci_on_main_is_cut(self):
         runs = [ci("old", 1), ci("new", 2), ci("red", 3, conclusion="failure"),
                 ci("other", 4, head_branch="release"), ci("queued", 5, event="merge_group")]
@@ -63,6 +67,7 @@ class BranchTests(unittest.TestCase):
         os.chdir("work")
         self.sh("git", "switch", "-q", "-c", "main")
         Path("scripts").mkdir()
+        Path("scripts/release_branch.py").write_text("# available on release\n")
         Path("scripts/bump-version.sh").write_text('printf "version = %s\\n" "$(cat version.txt)" >Cargo.toml\n')
         Path("release-please-config.json").write_text('{"packages": {".": {}}, "$schema": "s"}\n')
         self.cut = self.commit("feat: start (#1)", {
@@ -102,7 +107,7 @@ class BranchTests(unittest.TestCase):
             "version.txt": "1.0.1\n", ".release-please-manifest.json": '{".": "1.0.1"}\n',
             "CHANGELOG.md": "# Changelog\n\n## 1.0.1\n\n- fix\n\n## 1.0.0\n"})
         self.answers |= {"git/ref/tags/v1.0.1": {"object": {"sha": sha}},
-                         "releases/tags/v1.0.1": {"draft": not published}}
+                         "releases/tags/v1.0.1": {"draft": not published, "prerelease": False}}
         return sha
 
     def test_cut_makes_the_branch_once_and_only_behind_the_queue(self):
@@ -119,11 +124,62 @@ class BranchTests(unittest.TestCase):
                 self.assertEqual(rb.main(["cut"]), 1)
             self.assertEqual(self.sent, [])
 
+    def test_cut_refuses_a_commit_missing_this_script(self):
+        self.sh("git", "rm", "-q", "scripts/release_branch.py")
+        self.sh("git", "commit", "-qm", "remove script")
+        sha = self.sh("git", "rev-parse", "HEAD")
+        self.answers = {"git/matching-refs/heads/release": [], "rules/branches/release": RULES,
+                        "actions/workflows/ci.yml/runs": {"workflow_runs": [ci(sha, 1)]}}
+        self.assertEqual(rb.main(["cut"]), 1)
+        self.assertEqual(self.sent, [])
+
+    def test_reverted_main_change_does_not_count(self):
+        self.on("release", "fix: shared", {"a.txt": "fixed\n"})
+        sha = self.on("main", "fix: same patch on main", {"a.txt": "fixed\n"})
+        self.sh("git", "revert", "--no-edit", sha)
+        self.sh("git", "push", "-q", "origin", "main")
+        with self.assertRaisesRegex(rb.Refused, "fix: shared"):
+            rb.check()
+
+    def test_cherry_pick_reverted_before_cut_is_refused_until_revert_is_reverted(self):
+        sha = self.on("main", "fix: before cut", {"a.txt": "fixed\n"})
+        self.sh("git", "revert", "--no-edit", sha)
+        revert = self.sh("git", "rev-parse", "HEAD")
+        self.sh("git", "push", "-q", "origin", "main", "main:release")
+        self.sh("git", "switch", "-q", "-C", "release", "origin/release")
+        self.sh("git", "cherry-pick", "-x", sha)
+        self.sh("git", "push", "-q", "origin", "release")
+        with self.assertRaisesRegex(rb.Refused, "fix: before cut"):
+            rb.check()
+        self.sh("git", "switch", "-q", "main")
+        self.sh("git", "revert", "--no-edit", revert)
+        self.sh("git", "push", "-q", "origin", "main")
+        rb.check()
+
+    def test_return_refuses_existing_untracked_file_before_version_step(self):
+        self.on("main", "alter version step", {"scripts/bump-version.sh": "echo overwritten >private.txt\n"})
+        self.release()
+        Path("private.txt").write_text("keep me\n")
+        with self.assertRaisesRegex(rb.Refused, "untracked"):
+            rb.bring_back()
+        self.assertEqual(Path("private.txt").read_text(), "keep me\n")
+
+    def test_return_refuses_unexpected_version_step_changes(self):
+        self.on("main", "alter version step", {"scripts/bump-version.sh": "echo bad >a.txt\n"})
+        self.release()
+        with self.assertRaisesRegex(rb.Refused, "unexpected changed files: a.txt"):
+            rb.bring_back()
+
     def test_a_fix_that_is_only_on_release_is_named(self):
         self.on("release", "fix: same change (#4)", {"a.txt": "fixed\n"})
         self.on("main", "fix: under another title (#3)", {"a.txt": "fixed\n"})
         self.on("release", "fix: needed other lines there (#6)", {"b.txt": "b\n"})
-        self.on("main", "fix: needed other lines there (#5)", {"b.txt": "c\n"})
+        main_sha = self.on("main", "fix: needed other lines there (#5)", {"b.txt": "c\n"})
+        with self.assertRaisesRegex(rb.Refused, "needed other lines"):
+            rb.check()
+        self.sh("git", "switch", "-q", "release")
+        self.sh("git", "commit", "--amend", "-qm", f"fix: needed other lines there (#6)\n\n(cherry picked from commit {main_sha})")
+        self.sh("git", "push", "-q", "--force", "origin", "release")
         self.assertEqual(rb.main(["check"]), 0)
         self.on("release", "fix: forgotten (#7)", {"c.txt": "c\n"})
         with self.assertRaisesRegex(rb.Refused, r"lose them:\n  fix: forgotten \(#7\)$"):
@@ -144,7 +200,9 @@ class BranchTests(unittest.TestCase):
     def test_return_waits_for_the_published_version_and_the_fixes(self):
         self.release(published=False)
         self.assertEqual(rb.main(["return"]), 1)
-        self.answers["releases/tags/v1.0.1"] = {"draft": False}
+        self.answers["releases/tags/v1.0.1"] = {"draft": False, "prerelease": True}
+        self.assertEqual(rb.main(["return"]), 1)
+        self.answers["releases/tags/v1.0.1"] = {"draft": False, "prerelease": False}
         self.answers["git/ref/tags/v1.0.1"] = {"object": {"sha": self.cut}}
         self.assertEqual(rb.main(["return"]), 1)
         self.on("release", "chore(release): release 1.0.2 (#10)", {"version.txt": "1.0.2\n"})

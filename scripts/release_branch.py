@@ -21,6 +21,13 @@ from pathlib import Path
 REPO = os.environ.get("GITHUB_REPOSITORY", "wenlan-app/wenlan")
 RELEASE = re.compile(r"chore\(release\): release (\d+\.\d+\.\d+) \(#\d+\)")
 CHECKS = {"conclusion", "maintainer gate"}
+VERSION_FILES = ("version.txt", ".release-please-manifest.json", "CHANGELOG.md", "Cargo.toml",
+                 "Cargo.lock", "crates/wenlan-mcp/npm/package.json", "crates/wenlan-mcp/npm/package-lock.json",
+                 "crates/wenlan-cli/npm/package.json", "crates/wenlan-cli/npm/package-lock.json",
+                 "plugin/.claude-plugin/plugin.json", "plugin-codex/.codex-plugin/plugin.json",
+                 "plugin/scripts/wenlan-mcp-runner.sh", "plugin/skills/setup/SKILL.md",
+                 "plugin-codex/skills/wenlan/references/setup.md", "plugin-codex/overlay.json",
+                 "app/Cargo.toml", "app/tauri.conf.json", "package.json", "release-please-config.json")
 
 
 class Refused(Exception):
@@ -68,21 +75,10 @@ def cut(at):
         raise Refused("GitHub has no merge queue with both checks for the branch `release`")
     query = "event=push&branch=main&status=success&per_page=100" + (f"&head_sha={at}" if at else "")
     sha = pick(gh(f"actions/workflows/ci.yml/runs?{query}")["workflow_runs"], at)
+    git("cat-file", "-e", f"{sha}:scripts/release_branch.py")
     gh("git/refs", "-f", "ref=refs/heads/release", "-f", f"sha={sha}")
     later = git("log", "--format=  %h %s", f"{sha}..origin/main")
     print(f"release starts at {sha}\nNot in it, merged later:\n{later or '  nothing'}")
-
-
-def missing(fixes, on_main):
-    """The subjects of `fixes` that main has neither as the same change nor under the same title.
-
-    Each is (subject, patch id). A fix that needed other lines on main keeps its title there.
-    """
-    def title(subject):
-        return re.sub(r"( \(#\d+\))+$", "", subject)
-
-    patches, titles = {patch for _, patch in on_main}, {title(subject) for subject, _ in on_main}
-    return [subject for subject, patch in fixes if patch not in patches and title(subject) not in titles]
 
 
 def commits(span):
@@ -90,14 +86,38 @@ def commits(span):
     for line in git("log", "--no-merges", "--format=%H %s", span).splitlines():
         sha, _, subject = line.partition(" ")
         patch = git("patch-id", "--stable", stdin=git("show", sha) + "\n").split(" ")[0]
-        found.append((subject, patch))
+        found.append((sha, subject, patch, git("show", "-s", "--format=%B", sha)))
     return found
 
 
 def check():
     at = git("merge-base", "origin/main", "origin/release")
-    fixes = [fix for fix in commits(f"{at}..origin/release") if not RELEASE.fullmatch(fix[0])]
-    lost = missing(fixes, commits(f"{at}..origin/main"))
+    fixes = [fix for fix in commits(f"{at}..origin/release") if not RELEASE.fullmatch(fix[1])]
+    main = commits(f"{at}..origin/main")
+    reverted = set()
+    active = []
+    for sha, subject, patch, message in main:
+        if sha not in reverted:
+            active.append((sha, patch))
+            reverted.update(re.findall(r"This reverts commit ([0-9a-f]{40})\b", message))
+    patches = {patch for _, patch in active if patch}
+    lost = []
+    for sha, subject, patch, message in fixes:
+        picked = re.findall(r"\(cherry picked from commit ([0-9a-f]{40})\)", message)
+        on_main = False
+        for source in picked:
+            if subprocess.run(["git", "merge-base", "--is-ancestor", source, "origin/main"],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
+                continue
+            source_reverted = set()
+            for main_sha, _, _, main_message in commits(f"{source}..origin/main"):
+                if main_sha not in source_reverted:
+                    source_reverted.update(re.findall(r"This reverts commit ([0-9a-f]{40})\b", main_message))
+            if source not in source_reverted:
+                on_main = True
+                break
+        if (not patch or patch not in patches) and not on_main:
+            lost.append(subject)
     if lost:
         raise Refused("on release but not on main, so the next release would lose them:\n  " + "\n  ".join(lost))
     print(f"{len(fixes)} fixes on release, all on main too")
@@ -114,13 +134,16 @@ def bring_back():
     at = check()
     if git("status", "--porcelain", "--untracked-files=no"):
         raise Refused("this checkout has changes of its own")
+    if git("ls-files", "--others", "--exclude-standard", "-z"):
+        raise Refused("this checkout has untracked files of its own")
     releases = [(sha, RELEASE.fullmatch(subject)) for sha, _, subject in (
         line.partition(" ") for line in git("log", "--format=%H %s", f"{at}..origin/release").splitlines())]
     done = [(sha, match[1]) for sha, match in releases if match]
     if len(done) != 1:
         raise Refused(f"expected one version step on release, found {len(done)}")
     sha, version = done[0]
-    if gh(f"git/ref/tags/v{version}")["object"]["sha"] != sha or gh(f"releases/tags/v{version}")["draft"]:
+    release = gh(f"releases/tags/v{version}")
+    if gh(f"git/ref/tags/v{version}")["object"]["sha"] != sha or release.get("draft") is not False or release.get("prerelease") is not False:
         raise Refused(f"v{version} is not published from {sha}")
     git("switch", "--no-track", "-c", f"release-back-{version}", "origin/main")
     for name in ("version.txt", ".release-please-manifest.json"):
@@ -129,7 +152,13 @@ def bring_back():
     config = Path("release-please-config.json")
     config.write_text(with_start(json.loads(config.read_text(encoding="utf-8")), at), encoding="utf-8")
     run("bash", "scripts/bump-version.sh")
-    git("commit", "--all", "-m", f"chore: main has version {version} after its release branch")
+    changed = (set(git("diff", "--name-only", "-z", "HEAD").split("\0")) |
+               set(git("ls-files", "--others", "--exclude-standard", "-z").split("\0"))) - {""}
+    unexpected = changed - set(VERSION_FILES)
+    if unexpected:
+        raise Refused("unexpected changed files: " + ", ".join(sorted(unexpected)))
+    git("add", "--", *sorted(changed))
+    git("commit", "-m", f"chore: main has version {version} after its release branch", "--", *sorted(changed))
     print(f"branch release-back-{version} is ready. Open its pull request, then delete the branch release")
 
 

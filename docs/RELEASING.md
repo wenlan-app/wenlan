@@ -54,8 +54,8 @@ Once the last change on the list is in, start these together: the hold, the Linu
 Approved on 2026-12-29 so that merges never wait for a release. **Not used for a real release yet**: rehearse it first, and use the steps below this section until one release went out this way. The checks are the same; only the branch differs, and there is no hold.
 
 1. `python3 scripts/release_branch.py cut` starts `release` at `main`'s newest commit with green CI, or at `--at <sha>`. Many `main` runs are cancelled when the next PR lands; to cut at such a commit, rerun its CI first.
-2. A fix goes to `main` first, then as a second PR with the same title and base `release`. The release notes file goes the same way.
-3. Test that branch: `gh workflow run ci.yml --ref release` when it needs new macOS tests, and on the maintainer's Mac `dev-channel.sh release-check release`, in the background.
+2. A fix goes to `main` first, then as a second PR based on `release` using `git cherry-pick -x <main-commit>`. The release notes file goes the same way.
+3. Apply the full Linux and Windows coverage check in “Merging the Release PR” step 2 to `release` too. Check the last full run with `gh api "repos/wenlan-app/wenlan/actions/workflows/ci.yml/runs?event=workflow_dispatch&branch=release&status=success&per_page=1" --jq '.workflow_runs[0] | .head_sha, .created_at'`. If the query returns null, or any code push since then was cancelled, failed or skipped those tests, run `gh workflow run ci.yml --ref release -f macos=false` and wait for it to pass. Test that branch: `gh workflow run ci.yml --ref release` when it needs new macOS tests, and on the maintainer's Mac `dev-channel.sh release-check release`, in the background.
 4. `python3 scripts/release_branch.py check`, then `gh workflow run "Release PR Maintenance" --ref release`. Queue that Release PR last, after the maintainer's yes. Its tag follows by itself.
 5. Once published, `python3 scripts/release_branch.py return` makes the branch that gives `main` the new version. Open its PR, then delete `release`.
 
