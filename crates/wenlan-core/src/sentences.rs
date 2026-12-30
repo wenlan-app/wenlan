@@ -715,21 +715,7 @@ pub async fn propose_contradicted_sentence(
     }) {
         return Ok(None);
     }
-    let answered = |id: &str, by: &str| {
-        existing.iter().any(|p| {
-            p.id == id
-                && (p.status == SentenceProposalStatus::Rejected
-                    || (p.status == SentenceProposalStatus::Accepted && by == memory_id))
-        })
-    };
-    let answered_before = entries.iter().any(|entry| {
-        entry.op == OP_SENTENCE_PROPOSE
-            && str_field(entry, "sentence_hash") == Some(req.sentence_hash.as_str())
-            && str_field(entry, "contradicted_by").is_some_and(|by| {
-                str_field(entry, "proposal_id").is_some_and(|id| answered(id, by))
-            })
-    });
-    if answered_before {
+    if answered_in(&entries, &existing, &req.sentence_hash, memory_id) {
         return Ok(None);
     }
     // The person reads the new point beside the sentence it would replace.
@@ -752,6 +738,42 @@ pub async fn propose_contradicted_sentence(
     )
     .await
     .map(Some)
+}
+
+/// Whether the person said no to a suggestion a newer point made for this
+/// sentence, or undid the one `memory_id` made.
+fn answered_in(
+    entries: &[HistoryEntry],
+    existing: &[SentenceProposal],
+    sentence_hash: &str,
+    memory_id: &str,
+) -> bool {
+    let answered = |id: &str, by: &str| {
+        existing.iter().any(|p| {
+            p.id == id
+                && (p.status == SentenceProposalStatus::Rejected
+                    || (p.status == SentenceProposalStatus::Accepted && by == memory_id))
+        })
+    };
+    entries.iter().any(|entry| {
+        entry.op == OP_SENTENCE_PROPOSE
+            && str_field(entry, "sentence_hash") == Some(sentence_hash)
+            && str_field(entry, "contradicted_by").is_some_and(|by| {
+                str_field(entry, "proposal_id").is_some_and(|id| answered(id, by))
+            })
+    })
+}
+
+/// [`answered_in`] for a sentence of `page_id`.
+pub(crate) async fn answered_before(
+    db: &MemoryDB,
+    page_id: &str,
+    sentence_hash: &str,
+    memory_id: &str,
+) -> Result<bool, WenlanError> {
+    let entries = db.list_sentence_history("page", page_id).await?;
+    let existing = proposals_from(&entries, page_id);
+    Ok(answered_in(&entries, &existing, sentence_hash, memory_id))
 }
 
 /// Whether two Space references (a name or an id, either may be absent) name

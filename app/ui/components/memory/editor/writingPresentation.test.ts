@@ -13,6 +13,7 @@ import {
   setWritingCompositionActive,
   writingPresentation,
 } from "./writingPresentation";
+import { markdownBlocks } from "./markdownBlocks";
 import { resetAttachmentsDirForTest } from "../../../lib/pageAttachments";
 
 beforeAll(() => installCodeMirrorDomPolyfills());
@@ -120,9 +121,47 @@ describe("writingPresentation", () => {
     expect(filePathName("docs/plan.md")).toBe("plan.md");
     expect(filePathName("specs/wenlan/archive/")).toBe("archive/");
     expect(filePathName("DESIGN.md")).toBe("DESIGN.md");
+    expect(filePathName("/f/water glints 1.mp4")).toBe("water glints 1.mp4");
+    expect(filePathName("C:\\f\\boat.mov")).toBe("boat.mov");
     for (const code of ["main", "a/b", "and/or", "https://x.y/a.md", "npm run build", "a//b.md", "Arc<dyn LlmProvider>", ".html", "lib.rs", "v1.2"]) {
       expect(filePathName(code)).toBeNull();
     }
+  });
+
+  it("gives a followed file, and no other, a place for its state that goes with it", () => {
+    const states = { show: vi.fn(), hide: vi.fn() };
+    const view = new EditorView({
+      parent: document.body.appendChild(document.createElement("div")),
+      state: EditorState.create({ doc: "Glints `/f/glints.mp4` and `~/code/main.rs`.", extensions: [markdown(), writingPresentation(states)] }),
+    });
+    expect(states.show.mock.calls.map(([, path]) => path)).toEqual(["/f/glints.mp4"]);
+    const [place] = states.show.mock.calls[0];
+    expect(place.previousElementSibling?.textContent).toBe("glints.mp4");
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: "None" } });
+    expect(states.hide).toHaveBeenCalledWith(place);
+    view.destroy();
+  });
+
+  it("gives a file named in a table cell its state too", () => {
+    const states = { show: vi.fn(), hide: vi.fn() };
+    const table = "| Shot | File |\n| --- | --- |\n| Boat | `/f/boat.mov` |\n| Boat again | Also `/f/boat.mov` |";
+    const view = new EditorView({
+      parent: document.body.appendChild(document.createElement("div")),
+      state: EditorState.create({
+        doc: `Shots\n\n${table}`,
+        extensions: [
+          markdown({ base: markdownLanguage }),
+          writingPresentation(states),
+          markdownBlocks({ labels: () => ({}) as never, cellExtensions: () => writingPresentation(states) }),
+        ],
+      }),
+    });
+    const places = [...view.dom.querySelectorAll<HTMLElement>("td [data-file-state]")];
+    expect(places).toHaveLength(2);
+    for (const place of places) expect(states.show).toHaveBeenCalledWith(place, "/f/boat.mov");
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: "None" } });
+    for (const place of places) expect(states.hide).toHaveBeenCalledWith(place);
+    view.destroy();
   });
 
   it("shows an inline file path as its file name, with the whole path on hover, until the arrow keys reach it", () => {
@@ -461,6 +500,29 @@ describe("writingPresentation", () => {
     expect(image).toHaveAttribute("loading", "lazy");
     expect(view.contentDOM.textContent).not.toContain("![Wenlan graph]");
     expect(view.state.doc.toString()).toBe(source);
+  });
+
+  it("says so where a file of the pages folder is not on this computer", () => {
+    resetAttachmentsDirForTest("/pages/_attachments");
+    const source = "![Home](_attachments/home-1.png)\n\n![](_attachments/lake-side-3f2a9c1b0d.mp3)\n\n![Web](https://wenlan.app/a.png)\naway";
+    const view = makeView(source, { selection: EditorSelection.single(source.length) });
+    for (const media of view.contentDOM.querySelectorAll("img, audio")) media.dispatchEvent(new Event("error"));
+
+    const notes = [...view.contentDOM.querySelectorAll(".page-attachment-unshown")].map((note) => note.textContent);
+    expect(notes).toEqual(["Home can't be shown on this computer", "lake side can't be shown on this computer"]);
+    expect(view.contentDOM.querySelector("img.cm-writing-image")).toHaveAttribute("alt", "Web");
+    expect(view.state.doc.toString()).toBe(source);
+
+    // A click opens its Markdown and tries once more; it may have arrived.
+    view.contentDOM.querySelector(".page-attachment-unshown")!
+      .dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, detail: 1 }));
+    expect(view.contentDOM.textContent).toContain("![Home](_attachments/home-1.png)");
+    const again = view.contentDOM.querySelector("img.cm-writing-image-open")!;
+    expect(again).toHaveAttribute("alt", "Home");
+    again.dispatchEvent(new Event("error"));
+    expect(view.contentDOM.querySelector("img.cm-writing-image-open")).toBeNull();
+    expect(view.contentDOM.textContent).toContain("![Home](_attachments/home-1.png)");
+    resetAttachmentsDirForTest(null);
   });
 
   it("shows page images and videos from the pages folder once it is known", () => {

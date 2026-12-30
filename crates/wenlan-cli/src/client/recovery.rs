@@ -163,7 +163,8 @@ pub fn connect_failure_line(error: &anyhow::Error, base_url: &str) -> Option<Str
 }
 
 /// The one plain line for a failure that has one: Wenlan cannot be reached, or
-/// a file could not be written because the disk is full.
+/// a file could not be written because the disk is full or the library is not
+/// this account's.
 pub fn plain_line(error: &anyhow::Error, base_url: &str) -> Option<String> {
     connect_failure_line(error, base_url).or_else(|| {
         error
@@ -171,7 +172,21 @@ pub fn plain_line(error: &anyhow::Error, base_url: &str) -> Option<String> {
             .filter_map(|cause| cause.downcast_ref::<std::io::Error>())
             .any(|cause| cause.kind() == std::io::ErrorKind::StorageFull)
             .then(|| wenlan_types::responses::DISK_FULL.to_owned())
+            .or_else(|| {
+                let failure = format!("{error:#}");
+                wenlan_core::pages_folder::was_refused(&failure)
+                    .then(wenlan_core::config::data_root)
+                    .and_then(|root| locked_library(&failure, &root))
+            })
     })
+}
+
+/// What to say when `failure` is the system refusing this account a file of
+/// the library at `root`.
+fn locked_library(failure: &str, root: &std::path::Path) -> Option<String> {
+    use wenlan_core::pages_folder::{library_refuses, locked_line, was_refused};
+    (was_refused(failure) && (failure.contains(&*root.to_string_lossy()) || library_refuses(root)))
+        .then(|| locked_line(root))
 }
 
 /// One line for a failure that has one, the whole chain for anything else.
@@ -312,6 +327,25 @@ mod tests {
             assert!(!line.contains(forbidden), "{line}");
         }
         assert_eq!(line.lines().count(), 1, "{line}");
+    }
+
+    /// Needs no real locked folder: a refusal that names a file of the library.
+    #[test]
+    fn ux_cli_4_a_library_of_another_account_is_named() {
+        let root = std::path::Path::new("/home/me/.wenlan");
+        // What Windows says, and what the others say.
+        let refused = |path| format!("creating {path}: (os error 5) (os error 13)");
+        let said = super::locked_library(&refused("/home/me/.wenlan/outbox"), root).unwrap();
+        assert!(said.contains("/home/me/.wenlan. If") && said.contains("`wenlan start`"));
+        assert_plain(&said);
+        assert_eq!(
+            super::locked_library(&refused("/home/me/notes"), root),
+            None
+        );
+        assert_eq!(
+            super::locked_library("creating /home/me/.wenlan", root),
+            None
+        );
     }
 
     #[tokio::test]

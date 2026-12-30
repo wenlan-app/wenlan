@@ -249,6 +249,7 @@ async fn plain_mcp_host_gets_guarded_page_flow_from_daemon_replies() {
 
     let server = make_server(&base_url);
     let params = |action, token: Option<String>| SteepParams {
+        left_out: None,
         action,
         page_id: None,
         item_ids: Some(vec!["plain-flow-a".into(), "plain-flow-b".into()]),
