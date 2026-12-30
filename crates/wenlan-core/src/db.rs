@@ -28700,12 +28700,63 @@ impl MemoryDB {
     ) -> Result<usize, WenlanError> {
         let written = self
             .upsert_documents_at_optional_page_fence(
-                docs, None, None, None, None, None, None, None, false, true,
+                docs, None, None, None, None, None, None, None, false, true, None,
             )
             .await?
             .unwrap_or(0);
         self.add_embedding_backlog(written);
         Ok(written)
+    }
+
+    /// Replace all parts of one note, whose ids are `prefix` and a number. A
+    /// part the person forgot stays forgotten, also moved or partly reworded.
+    pub async fn upsert_note_parts(
+        &self,
+        docs: Vec<RawDocument>,
+        prefix: &str,
+        defer_embeddings: bool,
+    ) -> Result<usize, WenlanError> {
+        let written = self
+            .upsert_documents_at_optional_page_fence(
+                docs,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                false,
+                defer_embeddings,
+                Some(removal::StaysForgotten::NoteParts(prefix)),
+            )
+            .await?
+            .unwrap_or(0);
+        if defer_embeddings {
+            self.add_embedding_backlog(written);
+        }
+        Ok(written)
+    }
+
+    /// Store a whole file under its one id. A file the person forgot gets the
+    /// new text and stays forgotten.
+    pub(crate) async fn upsert_whole_file(&self, doc: RawDocument) -> Result<usize, WenlanError> {
+        let source_id = doc.source_id.clone();
+        self.upsert_documents_at_optional_page_fence(
+            vec![doc],
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            false,
+            false,
+            Some(removal::StaysForgotten::WholeFile(&source_id)),
+        )
+        .await
+        .map(|written| written.unwrap_or(0))
     }
 
     /// Upsert top-level writes while resolving their stable Space IDs inside
@@ -28810,6 +28861,7 @@ impl MemoryDB {
             None,
             false,
             false,
+            None,
         )
         .await
         .map(|written| written.unwrap_or(0))
@@ -28819,7 +28871,7 @@ impl MemoryDB {
     /// The existence predicate is checked inside the same transaction as rows.
     pub async fn create_documents(&self, docs: Vec<RawDocument>) -> Result<usize, WenlanError> {
         self.upsert_documents_at_optional_page_fence(
-            docs, None, None, None, None, None, None, None, true, false,
+            docs, None, None, None, None, None, None, None, true, false, None,
         )
         .await
         .map(|written| written.unwrap_or(0))
@@ -28846,6 +28898,7 @@ impl MemoryDB {
             None,
             true,
             false,
+            None,
         )
         .await
         .map(|written| written.unwrap_or(0))
@@ -28877,6 +28930,7 @@ impl MemoryDB {
             None,
             false,
             false,
+            None,
         )
         .await
         .map(|written| written.is_some())
@@ -28904,6 +28958,7 @@ impl MemoryDB {
             Some(page_space),
             false,
             false,
+            None,
         )
         .await
         .map(|written| written.is_some())
@@ -28925,6 +28980,7 @@ impl MemoryDB {
         page_space: Option<PageSpaceWriteContext<'_>>,
         create_only: bool,
         defer_embeddings: bool,
+        stays_forgotten: Option<removal::StaysForgotten<'_>>,
     ) -> Result<Option<usize>, WenlanError> {
         if docs.is_empty() {
             return Ok(Some(0));
@@ -29446,6 +29502,20 @@ impl MemoryDB {
                 }
             }
 
+            let mut forgotten = Vec::new();
+            let mut old_part_ids = Vec::new();
+            if let Some(stays) = stays_forgotten {
+                let mut incoming: HashMap<&str, String> = HashMap::new();
+                for row in memory_rows.iter().filter(|row| row.source == "memory") {
+                    incoming
+                        .entry(&row.source_id)
+                        .or_default()
+                        .push_str(&row.content);
+                }
+                (forgotten, old_part_ids) =
+                    Self::parts_that_stay_forgotten(&conn, stays, &incoming).await?;
+            }
+
             // Replacement rows inherit one source-wide generation computed
             // under the same write transaction as delete + insert. Fresh
             // sources begin at v1; semantic replacements advance old + 1.
@@ -29800,6 +29870,27 @@ impl MemoryDB {
                 )
                 .await
                 .map_err(|e| WenlanError::VectorDb(format!("insert memory: {}", e)))?;
+            }
+
+            for (source_id, changelog) in &forgotten {
+                conn.execute(
+                    "UPDATE memories SET supersede_mode = 'evicted', changelog = ?1 \
+                     WHERE source = 'memory' AND source_id = ?2",
+                    libsql::params![changelog.as_str(), source_id.as_str()],
+                )
+                .await
+                .map_err(|e| WenlanError::VectorDb(format!("keep part forgotten: {e}")))?;
+            }
+            // Parts the note no longer has.
+            for id in old_part_ids {
+                if source_ids_to_delete.contains(&("memory".to_string(), id.clone())) {
+                    continue;
+                }
+                let earlier = Self::earlier_memory_ids(&conn, &id).await?;
+                for gone in std::iter::once(&id).chain(&earlier) {
+                    self.delete_by_source_id_in_transaction(&conn, "memory", gone, false)
+                        .await?;
+                }
             }
 
             if let Some(origin) = enrichment_origin {

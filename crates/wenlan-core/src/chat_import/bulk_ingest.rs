@@ -71,6 +71,8 @@ pub struct BulkImportResult {
     /// Number of conversations skipped because all their messages were
     /// already stored.
     pub conversations_skipped_existing: usize,
+    /// Conversations the person forgot, left out of this import.
+    pub conversations_left_out: usize,
     /// Number of individual memories stored.
     pub memories_stored: usize,
     /// Artifacts and canvases kept as originals (files plus pages).
@@ -276,6 +278,7 @@ pub(crate) async fn bulk_import_conversations_with_flush(
             conversations_ingested: 0,
             conversations_updated: 0,
             conversations_skipped_existing: 0,
+            conversations_left_out: 0,
             memories_stored: 0,
             originals_kept: 0,
             originals_failed: 0,
@@ -293,8 +296,13 @@ pub(crate) async fn bulk_import_conversations_with_flush(
     let mut pending: Vec<PendingConversation<'_>> = Vec::new();
     let mut conversations_ingested = 0usize;
     let mut conversations_updated = 0usize;
+    let mut conversations_left_out = 0usize;
     for conv in batch {
         let source_id = conv.vendor.build_source_id(&conv.external_id);
+        if existing.contains(&source_id) && db.import_source_is_forgotten(&source_id).await? {
+            conversations_left_out += 1;
+            continue;
+        }
         if !existing.contains(&source_id) {
             conversations_ingested += 1;
             pending.push(PendingConversation {
@@ -316,7 +324,7 @@ pub(crate) async fn bulk_import_conversations_with_flush(
             pending.push(missing);
         }
     }
-    let skipped = batch.len() - pending.len();
+    let skipped = batch.len() - pending.len() - conversations_left_out;
 
     // 3. Store memories in slices of whole conversations, each one embedded and
     //    committed as a unit. A slice is stored before the next conversation
@@ -336,7 +344,7 @@ pub(crate) async fn bulk_import_conversations_with_flush(
     let mut last_emitted_count: usize = 0;
     let mut slice: Vec<&ParsedConversation> = Vec::new();
     // Conversations already in from an earlier import count as done.
-    let mut done = skipped;
+    let mut done = skipped + conversations_left_out;
     let mut originals_kept = 0usize;
     let mut originals_failed = 0usize;
 
@@ -422,6 +430,7 @@ pub(crate) async fn bulk_import_conversations_with_flush(
         conversations_ingested,
         conversations_updated,
         conversations_skipped_existing: skipped,
+        conversations_left_out,
         memories_stored,
         originals_kept,
         originals_failed,

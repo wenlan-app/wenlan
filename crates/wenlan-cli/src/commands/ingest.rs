@@ -480,11 +480,22 @@ fn chats_line(result: &wenlan_types::import::ImportChatExportResponse) -> String
         0 => String::new(),
         n => format!("; {} left out because Wenlan could not read them", chats(n)),
     };
+    let forgotten = match result.conversations_left_out {
+        0 => String::new(),
+        1 => " 1 chat you forgot was left out. Restore it and import again to bring it in."
+            .to_string(),
+        n => format!(
+            " {n} chats you forgot were left out. Restore them and import again to bring them in."
+        ),
+    };
     if new + updated == 0 && known > 0 {
         return format!(
-            "Nothing new: {} already in Wenlan{unreadable}.",
+            "Nothing new: {} already in Wenlan{unreadable}.{forgotten}",
             chats(known)
         );
+    }
+    if new + updated == 0 && unreadable.is_empty() && !forgotten.is_empty() {
+        return forgotten.trim_start().to_string();
     }
     let mut line = format!("Imported {}", chats(new));
     if updated > 0 {
@@ -495,6 +506,7 @@ fn chats_line(result: &wenlan_types::import::ImportChatExportResponse) -> String
     }
     line.push_str(&unreadable);
     line.push('.');
+    line.push_str(&forgotten);
     line
 }
 
@@ -807,6 +819,7 @@ mod tests {
                 conversations_new: new,
                 conversations_updated: updated,
                 conversations_skipped_existing: known,
+                conversations_left_out: 0,
                 conversations_unreadable: unreadable,
                 memories_stored: new,
                 originals_kept: 0,
@@ -826,6 +839,30 @@ mod tests {
             line(1, 0, 0, 2),
             "Imported 1 chat; 2 chats left out because Wenlan could not read them."
         );
+    }
+
+    #[test]
+    fn chats_line_reports_forgotten_chats() {
+        let mut result = wenlan_types::import::ImportChatExportResponse {
+            import_id: "i".into(),
+            vendor: "claude".into(),
+            conversations_total: 1,
+            conversations_new: 0,
+            conversations_updated: 0,
+            conversations_skipped_existing: 0,
+            conversations_left_out: 1,
+            conversations_unreadable: 0,
+            memories_stored: 0,
+            originals_kept: 0,
+        };
+        assert_eq!(
+            chats_line(&result),
+            "1 chat you forgot was left out. Restore it and import again to bring it in."
+        );
+        result.conversations_left_out = 2;
+        assert!(chats_line(&result).contains(
+            "2 chats you forgot were left out. Restore them and import again to bring them in."
+        ));
     }
 
     fn stats(found: usize, ingested: usize, skipped: usize, errors: usize) -> SyncStats {

@@ -408,6 +408,7 @@ async fn ingest_chat_export(
         conversations_updated: result.conversations_updated,
         conversations_unreadable: batch.conversations_unreadable,
         conversations_skipped_existing: result.conversations_skipped_existing,
+        conversations_left_out: result.conversations_left_out,
         memories_stored: result.memories_stored,
         originals_kept: result.originals_kept,
     }))

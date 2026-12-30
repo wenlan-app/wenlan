@@ -248,15 +248,31 @@ async fn ux_add_7_a_forgotten_part_of_a_note_stays_forgotten_when_the_note_chang
     let (db, _db_dir) = new_test_db().await;
     let vault = tempfile::tempdir().unwrap();
     let text = long_note("Delta");
-    let path = write(vault.path(), "long.md", &text);
+    write(vault.path(), "long.md", &text);
     register_vault(vault.path());
     sync(&db).await;
 
-    let last = stored_ids(&db).await.len() - 1;
-    let id = chunk_id(&path, last);
     let words = "Section 3 line 11 of Delta";
+    let rows = db
+        .search_memory(
+            words,
+            50,
+            None,
+            &wenlan_core::read_scope::ReadScope::Global,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    let id = &rows
+        .iter()
+        .find(|row| row.content.contains(words))
+        .unwrap()
+        .source_id;
     assert!(found(&db, words).await);
-    db.forget_memory(&id, "person", "test").await.unwrap();
+    db.forget_memory(id, "person", "test").await.unwrap();
     assert!(!found(&db, words).await);
 
     // A line added at the end of another part.

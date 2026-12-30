@@ -6809,6 +6809,7 @@ export interface ImportChatExportResponse {
   conversations_updated?: number;
   conversations_unreadable?: number;
   conversations_skipped_existing: number;
+  conversations_left_out?: number;
   memories_stored: number;
 }
 

@@ -237,3 +237,110 @@ async fn a_forgotten_memory_leaves_the_memory_list_and_restore_lists_it_again() 
         .unwrap());
     assert!(listed(&db, None).await);
 }
+
+#[tokio::test]
+async fn forgotten_note_part_moves_and_restores_with_its_current_words() {
+    let (db, _dir) = test_db().await;
+    let doc = |id: &str, content: &str| RawDocument {
+        source: "memory".into(),
+        source_id: id.into(),
+        title: "Note".into(),
+        content: content.into(),
+        ..Default::default()
+    };
+    let original = "The ferry leaves the small harbour every morning. The captain takes passengers across the bay, then returns before sunset.";
+    let revised = "The ferry leaves the small harbour every morning. The captain takes passengers across the bay, then returns before dusk.";
+    let unrelated = "The garden has several apple trees and flowers. Each spring the gardener plants fresh seeds near the old stone wall.";
+    db.upsert_note_parts(vec![doc("vault::note::0", original)], "vault::note::", true)
+        .await
+        .unwrap();
+    db.forget_memory("vault::note::0", "person", "test")
+        .await
+        .unwrap();
+    db.upsert_note_parts(
+        vec![
+            doc("vault::note::0", unrelated),
+            doc("vault::note::1", revised),
+        ],
+        "vault::note::",
+        true,
+    )
+    .await
+    .unwrap();
+    assert!(!db
+        .import_source_is_forgotten("vault::note::0")
+        .await
+        .unwrap());
+    assert!(db
+        .import_source_is_forgotten("vault::note::1")
+        .await
+        .unwrap());
+    db.restore_forgotten_memory("vault::note::1", "person")
+        .await
+        .unwrap();
+    let rows = db
+        .get_memories_by_source_id("memory", "vault::note::1")
+        .await
+        .unwrap();
+    assert!(rows.iter().any(|row| row.content.contains("before dusk")));
+}
+
+#[tokio::test]
+async fn of_two_near_identical_note_parts_only_the_forgotten_one_stays_hidden() {
+    let list = "Check the ropes, the lamps and the ladders, then write the date in the book. ";
+    let part = |dock: &str, end: &str| RawDocument {
+        source: "memory".into(),
+        source_id: format!("vault::note::{}", if dock == "A" { 0 } else { 1 }),
+        title: "Note".into(),
+        content: format!("Dock {dock}. {}{end}", list.repeat(8)),
+        ..Default::default()
+    };
+    // Before and after: the live part takes the forgotten one's ending, then
+    // the forgotten part itself is edited.
+    for (a, b, new_a, new_b) in [
+        (
+            "Repairs pending.",
+            "Open for ferries.",
+            "Repairs pending.",
+            "Repairs pending.",
+        ),
+        (
+            "Due on June 1.",
+            "Due on June 2.",
+            "Due on June 3.",
+            "Due on June 2.",
+        ),
+    ] {
+        let (db, _dir) = test_db().await;
+        db.upsert_note_parts(vec![part("A", a), part("B", b)], "vault::note::", true)
+            .await
+            .unwrap();
+        db.forget_memory("vault::note::0", "person", "test")
+            .await
+            .unwrap();
+        db.upsert_note_parts(
+            vec![part("A", new_a), part("B", new_b)],
+            "vault::note::",
+            true,
+        )
+        .await
+        .unwrap();
+        assert!(db
+            .import_source_is_forgotten("vault::note::0")
+            .await
+            .unwrap());
+        assert!(!db
+            .import_source_is_forgotten("vault::note::1")
+            .await
+            .unwrap());
+    }
+}
+
+#[test]
+fn a_reworded_chinese_part_is_the_same_part() {
+    let old = "我們明天早上要去港口搭渡輪，下午回到家裡準備晚餐。";
+    let edited = "我們明天早上要去港口搭渡輪，晚上回到家裡準備晚餐。";
+    let unrelated = "今天公司討論新的預算計畫，工程團隊開始設計產品。";
+    assert!(same_text_share(old, edited) >= SAME_PART_SHARE);
+    assert!(same_text_share(old, unrelated) < SAME_PART_SHARE);
+}
