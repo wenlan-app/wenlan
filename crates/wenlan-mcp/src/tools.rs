@@ -11497,7 +11497,7 @@ fn web_write_description(name: &str) -> Option<&'static str> {
         "propose_personal_rules" => "Suggest a change to the person's own shared working rules. Send rules_block, the whole edited block from read_personal_rules, and base_version, the version that read returned. A plain change goes on at once, told after with Undo (say reply's `told`). One that takes out over 5 of the person's lines, replaces newer lines or holds hidden characters waits, and the person approves or declines it in the Wenlan app; a newer suggestion replaces a waiting one. A text the person declined or undid is refused.",
         "read_skill" => "Read the person's own skills, the how-to guides they keep for every AI tool. With no name, list them: name, one-line description, where it applies and its files. With a name, return that skill's SKILL.md and its file list; add file to read one of its text files. Read-only.",
         "save_skill" => "Suggest a new version of one of the person's saved skills, or a new skill. Send name and skill_md, the whole SKILL.md with its front matter, plus base_version, the version read_skill returned (leave it out for a new skill). Instructions only: no scripts or other files. The suggestion waits for the person, who approves or declines it in the Wenlan app; nothing changes until then.",
-        "forget" => "Delete a memory by ID, only when the user explicitly asks ('forget this', 'delete that', 'that's wrong and should be removed'). Requires the source_id: get it from recall first. It leaves recall and pages but the user can restore it; a memory from the user's own note is refused. For corrections, prefer capture with the supersedes param pointing to the old memory: this preserves history. If your agent's trust level is below full, that supersedes write may stage for human review instead of taking effect immediately.",
+        "forget" => "Delete one memory by ID, only when the user explicitly asks to delete it. Find it with recall and show the user its text before you call this, because the app's own permission box shows only the ID. If several memories could be meant, ask which one. It leaves recall and pages but the user can restore it; a memory from the user's own note is refused. For corrections, prefer capture with the supersedes param pointing to the old memory: this preserves history. If your agent's trust level is below full, that supersedes write may stage for human review instead of taking effect immediately.",
         "ask_to_sync_rules" => "Ask the person, in this app, about each rule change and skill waiting for their yes, or only the one with `id`. Only the person answers; you cannot answer for them. answer_rule_plan is the card's button, never yours to call.",
         "update_brief" => "Update the connected Space Brief only when the user asks to record current project status. Read brief first, then replace its summary or add, edit, move, gate, or complete items using the returned brief_version and item versions. Conflicts are reported without overwriting newer changes. Reuse operation_id when retrying the same update. Writes only reach the Space this connection is limited to.",
         "write_page" => "Create or refresh a page. When the user asks to turn something from this conversation into a page, call write_page with a title and the content; source_memory_ids are optional. This write can replace an existing page: omit page_id to create a new page (title required), or pass page_id to refresh that page in place, which keeps its id and version history. Never delete_page and recreate a page to refresh it. Before a refresh, read_page and pass its page.version as expected_version: if the page moved on, the write is refused with nothing changed, so re-read and retry. Without expected_version, a refresh of a page the user wrote or edited is refused the same way. A page with review_required set stages every refresh as a revision card for the user to accept. To change a page's title at the user's explicit request, use rename_page; a refresh keeps the existing title. `minor: true` marks a small edit. Writes only reach the Space this connection is limited to.",
@@ -11661,14 +11661,16 @@ impl WenlanMcpServer {
             }
         }
         for tool in tools.iter_mut().filter(|tool| tool.name == "capture") {
-            if self.owner_web_reads_personal_rules() {
-                let general = tool.description.as_deref().unwrap_or_default();
-                let rest = general
-                    .split_once("\n\nDO NOT STORE")
-                    .map_or("", |(_, rest)| rest);
-                tool.description =
-                    Some(format!("{OWNER_WEB_CAPTURE}\n\nDO NOT STORE{rest}").into());
-            } else {
+            let owner = self.owner_web_reads_personal_rules();
+            if self.tool_profile == ToolProfile::WebWrite {
+                let when = if owner {
+                    OWNER_WEB_CAPTURE
+                } else {
+                    WEB_CAPTURE
+                };
+                tool.description = Some(format!("{when}\n\n{WEB_CAPTURE_HOW}").into());
+            }
+            if !owner {
                 // Elsewhere a tool saves as its description says already.
                 let mut schema = (*tool.input_schema).clone();
                 if let Some(properties) = schema
@@ -11840,8 +11842,13 @@ const OWNER_SAVES_SETTLED: [(&str, &str); 2] = [
     ),
     ("Save, write, change", "Otherwise save, write, change"),
 ];
-/// The owner's `capture`, in place of the start of the general description.
-const OWNER_WEB_CAPTURE: &str = "Save one thing Wenlan should keep for the user: what they ask you to keep, and, without being asked, a decision they settle in this chat.\n\nSETTLED DECISIONS: when the user clearly settles something that will still matter in a later chat (\"let's go with B\", \"yes, do that\"), save it once with unasked=true and memory_type=\"decision\", in your own words and not theirs. Recall first: if it replaces an earlier decision, pass that one's id in `supersedes`; if it is already saved, do nothing. Never save an option still being weighed, a suggestion of yours they did not accept, or something private, sensitive or about another person. After saving, tell the user in one line what you saved and that they can take it back. If they ask you to stop, stop.";
+/// When a web app saves, before [`WEB_CAPTURE_HOW`]: the owner's connection also
+/// saves a settled decision, one limited to a Space only what it is asked to.
+const OWNER_WEB_CAPTURE: &str = "Save one thing to the user's Wenlan library. Use it when they ask to keep something, and when they clearly settle a decision that will still matter in a later chat (\"let's go with B\"); for a decision nobody asked to save, set unasked to true and memory_type to decision, in your own words and not theirs. It is not for an option still being weighed, a suggestion they did not accept, or anything private, sensitive or about another person. Check recall first: if an earlier decision is replaced, pass its id in supersedes; if it is already saved, there is nothing to save. After a save, tell the user in one line what was saved and that they can take it back. If they ask to stop saving, stop.";
+const WEB_CAPTURE: &str = "Save one thing to the user's Wenlan library, when they ask to keep it. Check recall first: if it is already saved, there is nothing to save.";
+/// What a saved memory looks like. Kept plain: ChatGPT showed the person a red
+/// "Suspicious Instruction" warning over the general description (2026-12-29).
+const WEB_CAPTURE_HOW: &str = "A memory holds one idea as a specific statement, with its reason, in the user's language, and names the people, projects and tools. Chat filler, general knowledge, facts that are easy to look up again, tool output, short-lived tasks, guesses, and rules for how AI tools should work do not belong in one. Set memory_type and entity each time. memory_type is identity, preference, decision, lesson, gotcha or fact; a decision is a choice the user made. entity is the main person, project or tool by its full name, with entity_type; if a name matches several, use entity_id or leave entity out. supersedes is the id of a memory this one corrects.";
 /// The owner's pointer to the rules tool, used when there is nothing to
 /// follow yet (the person has no shared rules), and the tool guidance.
 const OWNER_RULES_POINTER: &str =
@@ -14643,16 +14650,42 @@ mod tests {
             )
         };
         let (description, schema) = capture(&owner);
-        assert!(description.contains("a decision they settle in this chat"));
-        assert!(description.contains("DO NOT STORE"));
-        assert!(!description.contains("STORE PROACTIVELY"));
+        assert!(description.contains("clearly settle a decision"));
+        assert!(description.contains("not for an option still being weighed"));
+        assert!(description.contains("private, sensitive or about another person"));
         assert!(schema.contains("unasked"));
 
         // One Space's connection keeps the strict rule: only what is asked.
         let pinned = web_write_server(mock.uri()).with_space_pin("work".into());
         let instructions = pinned.get_info().instructions.unwrap();
         assert!(instructions.contains("capture (only what the user asked to keep)"));
-        assert!(!capture(&pinned).1.contains("unasked"));
+        let (description, schema) = capture(&pinned);
+        assert!(description.contains("library, when they ask to keep it."));
+        assert!(!description.contains("unasked") && !schema.contains("unasked"));
+    }
+
+    #[tokio::test]
+    async fn ux_cloud_9_web_saves_and_deletes_are_described_plainly() {
+        let _pin = pin_space(None).await;
+        let owner = web_write_server("http://127.0.0.1:1".into());
+        let pinned = web_write_server("http://127.0.0.1:1".into()).with_space_pin("work".into());
+        for server in [owner, pinned] {
+            let tools = server.visible_tools();
+            let text = |name: &str| {
+                let tool = tools.iter().find(|tool| tool.name == name).unwrap();
+                tool.description.clone().unwrap().to_string()
+            };
+            let save = text("capture");
+            assert!(save.starts_with("Save one thing to the user's Wenlan library"));
+            assert!(save.contains("A memory holds one idea"));
+            assert!(save.contains("Check recall first"));
+            assert!(save.contains("rules for how AI tools should work do not belong"));
+            assert!(save.contains("Set memory_type and entity each time"));
+            for shouted in ["STORE", "NOT", "QUALITY", "ONLY", "SETTLED"] {
+                assert!(!save.contains(shouted), "{shouted}: {save}");
+            }
+            assert!(text("forget").contains("show the user its text before you call this"));
+        }
     }
 
     #[test]
