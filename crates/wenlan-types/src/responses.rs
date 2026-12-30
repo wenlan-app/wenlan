@@ -1043,6 +1043,9 @@ pub struct PageReadResponse {
     /// newest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub turned_down: Vec<crate::authorship::TurnedDownChange>,
+    /// Corrections the person undid while the newer decision still stands.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub undone: Vec<crate::authorship::UndoneChange>,
     /// The body in its three layers (short, the part for people, the details
     /// for AI), so a reader need not parse `page.content`. Older daemons omit
     /// it.

@@ -2506,7 +2506,12 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   told which sentence, or that the whole page waits. AI tools are told to trust
   a memory that disagrees with such a page, whichever day is later. A page that
   follows another page or code says so in its own way, and a team member's
-  connection shows no mark yet. Tests
+  connection shows no mark yet. Proposed by the agents, not yet confirmed by Qi-Xuan:
+  if you undo Wenlan's correction, an AI tool reading the page sees the sentence
+  you put back and the newer decision it contradicts while that decision still stands.
+  Tests
+  `ux_find_10_an_undone_correction_names_the_decision_that_still_stands`,
+  `ux_find_10_read_page_explains_undone_corrections_only_when_present`,
   `ux_find_10_a_hit_says_its_day_and_whether_the_page_waits`,
   `ux_find_10_a_title_carries_its_day_and_says_when_the_page_waits`,
   `ux_find_10_a_page_waits_until_its_suggestion_is_answered`,
