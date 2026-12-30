@@ -104,7 +104,8 @@ pub struct UntoldPage {
 impl Told {
     /// Whether a change made at `at`, named `code`, was told.
     pub fn covers(&self, at: i64, code: &str) -> bool {
-        at <= self.until || self.codes.contains_key(code)
+        // The same edit made again after an undo has the same name.
+        at <= self.until || self.codes.get(code).is_some_and(|told| at <= *told)
     }
 
     /// A card showed `shown` at `now`.
@@ -322,6 +323,15 @@ mod tests {
         assert_eq!(told.until, 20);
         told.tell(until(99), 40);
         assert_eq!((told.until, told.codes.len()), (40, 0));
+    }
+
+    #[test]
+    fn ux_ask_9_the_same_change_made_again_is_told_again() {
+        let mut told = told(10);
+        let codes = vec!["eli5".to_owned()];
+        told.tell(ToldRequest { until: None, codes }, 20);
+        assert!(told.covers(20, "eli5"));
+        assert!(!told.covers(21, "eli5"));
     }
 
     use PageHistoryKind::{AiEdit, PersonEdit};
