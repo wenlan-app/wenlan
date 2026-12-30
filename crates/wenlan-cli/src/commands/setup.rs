@@ -293,6 +293,10 @@ async fn finish(client: &WenlanClient, args: &SetupArgs) -> anyhow::Result<()> {
                 super::setup_report::listed(&kept)
             ));
         }
+        if let Some(line) = before.pointer_line(&now) {
+            got.push_str(line);
+            got.push('\n');
+        }
     }
     if adoption.left_alone > 0 {
         let one = adoption.left_alone == 1;

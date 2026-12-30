@@ -6623,7 +6623,10 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   one line for each tool that got something from another, read from the tools'
   own files before and after: "Codex follows your 2 Claude Code rules and has
   your release-notes skill." When no tool got anything, one line says how many
-  rules and skills Wenlan keeps for an AI tool added later. Then how many items
+  rules and skills Wenlan keeps for an AI tool added later. When Wenlan adds its
+  own section on looking up earlier facts to the rule files, one line says so,
+  since the person's own file gets it too; test
+  `ux_cli_8_the_line_wenlan_writes_is_not_one_of_your_rules`. Then how many items
   were left as they are, if any, and `Undo the sharing: wenlan rules restore`,
   which takes back rules and skills and leaves the tools connected. When
   nothing was brought in it says nothing about rules and shows no undo line; `wenlan rules adopt --dry-run` with nothing to adopt shows no plan
