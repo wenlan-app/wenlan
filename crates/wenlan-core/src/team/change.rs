@@ -3,7 +3,7 @@
 
 use super::*;
 use unicode_normalization::UnicodeNormalization;
-use wenlan_types::team::TeamChange;
+use wenlan_types::team::{TeamChange, TeamChangeReply};
 
 pub struct TeamChangePlan {
     pub version: String,
@@ -90,6 +90,10 @@ impl TeamChangePlan {
             ));
         }
         let (snapshot, available) = snapshot(path, &file)?;
+        let mut names = HashSet::new();
+        if available.keys().any(|name| !names.insert(name_key(name))) {
+            return Err(refuse("Two Spaces have names that look alike."));
+        }
         let (person, spaces) = match &change {
             TeamChange::Invite { person, spaces } | TeamChange::ChangeSpaces { person, spaces } => {
                 (person, spaces.as_slice())
@@ -223,7 +227,7 @@ impl TeamChangePlan {
             }
         } else {
             lines.push(
-                "Anyone with the link can join until you replace their key or remove them.".into(),
+                "Copies link to clipboard. Anyone with it can join until you remove them.".into(),
             );
         }
         let version = version::sha256_hex(&serde_json::to_vec(&(
@@ -241,7 +245,7 @@ impl TeamChangePlan {
 
     /// Recheck under the same locks as the write. Never look up a name again
     /// or take a new list of Spaces from the answer.
-    pub fn apply(self, path: &Path) -> Result<(String, Option<String>), WenlanError> {
+    pub fn apply(self, path: &Path) -> Result<(TeamChangeReply, Option<String>), WenlanError> {
         let mut settings_lock = None;
         change_team(path, |file| {
             // Hold the settings lock through the atomic replacement of team.json.
@@ -252,34 +256,38 @@ impl TeamChangePlan {
                 return Err(WenlanError::Conflict("The team changed. Ask again.".into()));
             }
             let team = file.name.as_deref().unwrap_or_default().to_owned();
-            match self.change {
+            let (message, link, removed) = match self.change {
                 TeamChange::Invite { person, spaces } => {
                     let base = self
                         .address
                         .ok_or_else(|| refuse("Check the team's invite address."))?;
                     let (member, key) = add_member_in(file, &person, &spaces, !spaces.is_empty())?;
                     let link = wenlan_types::team::invite_link(&base, &key);
-                    Ok((
-                        format!(
-                            "Invited {} to {team}. Send this link privately to them. {link}",
-                            member.name
-                        ),
+                    (
+                        format!("Invited {} to {team}", member.name),
+                        Some(link),
                         None,
-                    ))
+                    )
                 }
                 TeamChange::ChangeSpaces { spaces, .. } => {
                     let member =
                         update_member_in(file, &self.member_id, None, Some(&spaces), true)?;
-                    Ok((format!("Changed {}'s Spaces on {team}.", member.name), None))
+                    (
+                        format!("Changed {}'s Spaces on {team}.", member.name),
+                        None,
+                        None,
+                    )
                 }
                 TeamChange::Remove { .. } => {
                     let member = remove_member_in(file, &self.member_id)?;
-                    Ok((
+                    (
                         format!("Removed {} from {team}.", member.name),
+                        None,
                         Some(member.id),
-                    ))
+                    )
                 }
-            }
+            };
+            Ok((TeamChangeReply { message, link }, removed))
         })
     }
 }

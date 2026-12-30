@@ -62,9 +62,11 @@ as the rules answer on both `POST /api/team/ai-tool/question` and
 memory. The second takes only a host prompt answer for that caller, id and
 version, once. Wenlan checks the team and Spaces again under the write lock.
 The MCP server accepts only the person's yes in the host's question box.
-The invite link goes to that chat once. Wenlan keeps its hash and omits the
-reply from logs, Activity and memory. Anyone with the link can join until
-the member's key is replaced or the member is removed. The chat host can see the link.
+Wenlan keeps the key's hash. The daemon sends the link separately to the
+local MCP server, which writes it to the clipboard through standard input.
+The link never enters the chat, logs, Activity or memory through this flow.
+Any program on this computer can read the clipboard. Anyone with the link
+can join until the member's key is replaced or the member is removed.
 See `crates/wenlan-server/src/team_routes/ai_tool.rs`,
 `crates/wenlan-core/src/team/change.rs` and `crates/wenlan-mcp/src/team_change_tool.rs`.
 

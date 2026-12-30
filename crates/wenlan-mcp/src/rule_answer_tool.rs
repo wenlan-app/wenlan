@@ -55,6 +55,10 @@ const ANSWER_PATH: &str = "/api/rules/personal/ai-tool/answer";
 const UNDO_PATH: &str = "/api/rules/personal/ai-tool/undo";
 /// How long the host's prompt may wait for the person.
 const HOST_PROMPT_TIMEOUT: Duration = Duration::from_secs(300);
+#[cfg(test)]
+thread_local! {
+    pub(super) static NEXT_PROMPT_TIMEOUT: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
+}
 
 pub(crate) const ONLY_YOU: &str = "Only you can answer this.";
 /// The card says this itself; the tool says `NOT_ASKED_YET`. Kept so a test
@@ -450,7 +454,11 @@ impl BoxForm {
 
     /// `None` when no answer came.
     pub(super) async fn ask(self, peer: &Peer<RoleServer>, question: String) -> Option<HostAnswer> {
-        ask_form(peer, question, self, HOST_PROMPT_TIMEOUT).await
+        #[cfg(test)]
+        let timeout = NEXT_PROMPT_TIMEOUT.take().unwrap_or(HOST_PROMPT_TIMEOUT);
+        #[cfg(not(test))]
+        let timeout = HOST_PROMPT_TIMEOUT;
+        ask_form(peer, question, self, timeout).await
     }
 }
 
@@ -710,7 +718,7 @@ impl Asked {
 /// unless told another, so "Not now" is picked beforehand.
 ///
 /// With [`BoxForm::TwoButtons`] there is no form: the buttons are the answer.
-pub(super) async fn ask_form(
+async fn ask_form(
     peer: &Peer<RoleServer>,
     message: String,
     form: BoxForm,

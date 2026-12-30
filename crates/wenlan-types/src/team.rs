@@ -269,6 +269,8 @@ pub struct TeamAnswer {
 #[derive(Serialize, Deserialize)]
 pub struct TeamChangeReply {
     pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
 }
 
 /// Body of `POST /api/team/members`.

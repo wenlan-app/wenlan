@@ -1169,7 +1169,7 @@ must be demoted individually with a recorded reason. **Every MCP tool is
 | `list_skills` | no | not_applicable | `none` | held SKILL.md folders: names, scope, source and safety verdict; no Page prose |
 | `search_skills` | no | not_applicable | `none` | skills.sh results and safety verdicts; no library text |
 | `ask_to_sync_rules` | no | not_applicable | `none` | waiting page-move offer: rule count and tool names; no page text |
-| `ask_to_change_team` | no | not_applicable | `none` | the owner's team question and answer, including an invite link once; no Page records |
+| `ask_to_change_team` | no | not_applicable | `none` | the owner's team question and answer, with invite links sent to the clipboard; no Page records |
 | `answer_rule_plan` | no | not_applicable | `none` | fixed outcome text for the person's answer; no page text |
 | `card_click` | no | not_applicable | `none` | fixed outcome text for a click on the card's link; no page text |
 | `card_undo` | no | not_applicable | `none` | fixed outcome text for a press of the card's Undo, plus the item's own name; no page text |

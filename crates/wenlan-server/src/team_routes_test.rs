@@ -2251,7 +2251,7 @@ async fn ux_team_1_only_the_shown_change_once_and_only_while_the_team_is_the_sam
             "Invite “Dee” to “Acme”?",
             "Link for https://new.example.com.",
             "Can read “Design”.",
-            "Anyone with the link can join until you replace their key or remove them."
+            "Copies link to clipboard. Anyone with it can join until you remove them."
         ])
     );
     let (_, removal) = ask(json!({"action":"remove","person":"Amy"})).await;
@@ -2272,9 +2272,10 @@ async fn ux_team_1_only_the_shown_change_once_and_only_while_the_team_is_the_sam
     let (status, reply) = post("answer", yes(&q), None).await;
     assert_eq!(status, StatusCode::OK);
     let message = reply["message"].as_str().unwrap();
-    assert!(message.contains("https://new.example.com/join#"));
-    let key = message.split_once("/join#").unwrap().1;
-    assert_eq!(message.matches(key).count(), 1);
+    assert_eq!(message, "Invited Dee to Acme");
+    let link = reply["link"].as_str().unwrap();
+    let key = link.strip_prefix("https://new.example.com/join#").unwrap();
+    assert!(!message.contains(key));
     let dee = team::authenticate(path, key).unwrap().unwrap();
     assert_eq!(dee.name, "Dee");
     assert_eq!(dee.access("Design"), Some(TeamAccess::Read));

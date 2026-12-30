@@ -506,23 +506,9 @@ pub(crate) async fn handle_store_memory_with_marker(
     State(state): State<Arc<RwLock<ServerState>>>,
     headers: HeaderMap,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
-    Json(mut req): Json<StoreMemoryRequest>,
+    Json(req): Json<StoreMemoryRequest>,
     is_open_question: bool,
 ) -> Result<Json<StoreMemoryResponse>, ServerError> {
-    use wenlan_core::privacy::redact_invites;
-    redact_invites(&mut req.content);
-    req.title.iter_mut().for_each(redact_invites);
-    req.entity.iter_mut().for_each(redact_invites);
-    req.retrieval_cue.iter_mut().for_each(redact_invites);
-    for line in req.said.iter_mut().flatten() {
-        redact_invites(&mut line.text);
-    }
-    if let Some(fields) = &mut req.structured_fields {
-        let mut text = fields.to_string();
-        redact_invites(&mut text);
-        *fields = serde_json::from_str(&text)
-            .map_err(|_| ServerError::BadRequest("Check the saved fields.".into()))?;
-    }
     let telemetry = { state.read().await.telemetry.clone() };
     let mut slow = crate::slow_save::SlowSaveLog::start("saving a memory");
     let result = handle_store_memory_inner(

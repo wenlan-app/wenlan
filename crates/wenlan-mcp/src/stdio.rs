@@ -17,12 +17,6 @@ use rmcp::{
 
 const SERVER_DISCOVER_METHOD: &str = "server/discover";
 
-/// rmcp logs complete replies at debug and trace. Keep one-time invite
-/// links out of stderr even when RUST_LOG enables those levels.
-pub fn safe_to_log(event: &tracing::Metadata<'_>) -> bool {
-    !event.target().starts_with("rmcp::service") || *event.level() <= tracing::Level::INFO
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum HandshakePhase {
     AwaitingInitialize,

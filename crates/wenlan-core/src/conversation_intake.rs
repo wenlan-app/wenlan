@@ -437,16 +437,14 @@ impl ClaudeContent {
     }
 
     fn texts(self) -> Vec<String> {
-        let mut texts = match self {
+        match self {
             Self::Text(text) => vec![text],
             Self::Blocks(blocks) => blocks
                 .into_iter()
                 .filter(|b| b.kind.as_deref() == Some("text"))
                 .filter_map(|b| b.text)
                 .collect(),
-        };
-        texts.iter_mut().for_each(crate::privacy::redact_invites);
-        texts
+        }
     }
 }
 
@@ -578,11 +576,7 @@ pub fn read_codex(path: &Path) -> Option<FoundConversation> {
     let (mut automated, mut cwd, mut branch, mut id) = (false, None, None, None);
     let mut seen_meta = false;
     let mut touch = Touched::default();
-    let text_of = |value: &serde_json::Value| {
-        let mut text = value.as_str()?.trim().to_string();
-        crate::privacy::redact_invites(&mut text);
-        Some(text)
-    };
+    let text_of = |value: &serde_json::Value| value.as_str().map(str::trim).map(str::to_string);
     let typed = |text: Option<String>, said: &mut Vec<String>| -> bool {
         let Some(text) = text.filter(|t| !t.is_empty() && !injected(t)) else {
             return false;

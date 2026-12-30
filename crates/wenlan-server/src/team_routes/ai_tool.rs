@@ -6,7 +6,7 @@ use super::*;
 use crate::rulesync_routes::personal_rules::ai_tool::{peer_address, require_ai_tool, Peer};
 use std::time::{Duration, Instant};
 use wenlan_types::personal_rules::AiToolAnswerSource;
-use wenlan_types::team::{TeamAnswer, TeamChange, TeamChangeReply, TeamQuestion};
+use wenlan_types::team::{TeamAnswer, TeamChange, TeamQuestion};
 
 struct Pending {
     plan: team::TeamChangePlan,
@@ -48,7 +48,13 @@ pub(super) async fn question(
 ) -> Result<Json<TeamQuestion>, ServerError> {
     let caller = caller(peer, &headers)?;
     let address = if matches!(change, TeamChange::Invite { .. }) {
-        Some(invite_address().await?)
+        match invite_address().await {
+            Ok(address) => Some(address),
+            Err(ServerError::Conflict(_)) => return Ok(Json(TeamQuestion::Refused(
+                "No usable invite address is set. In Wenlan, open Settings, then Team, and set Address in invite links.".into(),
+            ))),
+            Err(error) => return Err(error),
+        }
     } else {
         None
     };
@@ -110,16 +116,13 @@ pub(super) async fn answer(
         .ok_or_else(|| {
             ServerError::Conflict("This question is no longer open. Ask again.".into())
         })?;
-    let message = blocking(move || {
-        let (message, removed) = pending.plan.apply(&team::team_path())?;
+    let reply = blocking(move || {
+        let (reply, removed) = pending.plan.apply(&team::team_path())?;
         if let Some(id) = removed {
             end_member_sessions(&id);
         }
-        Ok(message)
+        Ok(reply)
     })
     .await?;
-    Ok((
-        [(header::CACHE_CONTROL, "no-store")],
-        Json(TeamChangeReply { message }),
-    ))
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(reply)))
 }

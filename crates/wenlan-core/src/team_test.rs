@@ -54,6 +54,20 @@ fn ux_team_1_questions_use_visible_names_and_show_the_end_of_inherited_access() 
         )
         .is_err());
     }
+    for name in ["Café", "Cafe\u{301}"] {
+        library.create_group(&owner.id, name, true).unwrap();
+    }
+    let ambiguous = TeamChange::Invite {
+        person: "Bo".into(),
+        spaces: vec![
+            access("Café", TeamAccess::Read),
+            access("Cafe\u{301}", TeamAccess::Write),
+        ],
+    };
+    let result = TeamChangePlan::prepare(&path, ambiguous, Some("https://team.example.com".into()));
+    assert!(
+        matches!(result, Err(WenlanError::Validation(message)) if message.contains("Two Spaces"))
+    );
 }
 
 #[test]

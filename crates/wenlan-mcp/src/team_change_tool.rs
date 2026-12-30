@@ -60,6 +60,71 @@ pub(super) fn people() -> CallToolResult {
     refusal("Use Wenlan's People screen or your own terminal.")
 }
 
+// No clipboard process is compiled into the test build, even without a fake.
+#[cfg(test)]
+thread_local! {
+    static CLIPBOARD: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+async fn copy_link(link: &str) -> bool {
+    CLIPBOARD.with_borrow_mut(|clipboard| {
+        let Some(copies) = clipboard else {
+            return false;
+        };
+        copies.push(link.to_owned());
+        true
+    })
+}
+
+#[cfg(not(test))]
+async fn copy_link(link: &str) -> bool {
+    use std::process::Stdio;
+    use tokio::{io::AsyncWriteExt, process::Command};
+
+    async fn write(mut command: Command, link: &str) -> std::io::Result<bool> {
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()?;
+        let mut input = child.stdin.take().ok_or(std::io::ErrorKind::BrokenPipe)?;
+        input.write_all(link.as_bytes()).await?;
+        drop(input);
+        Ok(child.wait().await?.success())
+    }
+
+    #[cfg(target_os = "macos")]
+    let copy = async {
+        write(Command::new("/usr/bin/pbcopy"), link)
+            .await
+            .unwrap_or(false)
+    };
+    #[cfg(windows)]
+    let copy = async {
+        let Some(root) = std::env::var_os("SystemRoot").map(std::path::PathBuf::from) else {
+            return false;
+        };
+        let path = root.join("System32").join("clip.exe");
+        path.is_absolute() && write(Command::new(path), link).await.unwrap_or(false)
+    };
+    #[cfg(target_os = "linux")]
+    let copy = async {
+        if write(Command::new("wl-copy"), link).await.unwrap_or(false) {
+            return true;
+        }
+        let mut command = Command::new("xclip");
+        command.args(["-selection", "clipboard"]);
+        write(command, link).await.unwrap_or(false)
+    };
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
+    let copy = async { false };
+    tokio::time::timeout(std::time::Duration::from_secs(3), copy)
+        .await
+        .unwrap_or(false)
+}
+
 fn relay(id: String, version: String, answer: Option<HostAnswer>) -> Option<TeamAnswer> {
     // Never pass call metadata. There's no card button for team changes.
     let AnswerSource::HostPrompt = plan_answer_source("ask_to_change_team", None, answer).ok()?
@@ -130,16 +195,7 @@ impl WenlanMcpServer {
         let Some(message) = form.lay_out(&lines, "makes this change") else {
             return refusal("The full question won't fit here. Use Wenlan's People screen.");
         };
-        #[cfg(not(test))]
         let answer = form.ask(peer, message).await;
-        #[cfg(test)]
-        let answer = super::rule_answer_tool::ask_form(
-            peer,
-            message,
-            form,
-            std::time::Duration::from_millis(100),
-        )
-        .await;
         let Some(answer) = relay(id, version, answer) else {
             return CallToolResult::success(vec![ContentBlock::text(
                 "Nothing changed. Use Wenlan's People screen to try again.",
@@ -155,7 +211,18 @@ impl WenlanMcpServer {
             )
             .await
         {
-            Ok(reply) => CallToolResult::success(vec![ContentBlock::text(reply.message)]),
+            Ok(TeamChangeReply { message, link }) => {
+                let reply = match link {
+                    None => message,
+                    Some(link) if copy_link(&link).await => format!(
+                        "{message}. The invite link is on your clipboard. Send it to them privately."
+                    ),
+                    Some(_) => format!(
+                        "{message}, but the link couldn't be copied. In Wenlan, choose New invite link under People."
+                    ),
+                };
+                CallToolResult::success(vec![ContentBlock::text(reply)])
+            }
             Err(WenlanError::Api { status: 409, .. }) => {
                 refusal("The team changed or the question expired. Ask again.")
             }
@@ -198,6 +265,26 @@ mod tests {
         };
         let read = TeamAccess::Read;
         let edit = TeamAccess::Write;
+        let invite = TeamChange::Invite {
+            person: "Amy".into(),
+            spaces: vec![
+                space("Design", read),
+                space("Sales", read),
+                space("HR", read),
+                space("Ops", edit),
+                space("Support", edit),
+            ],
+        };
+        let plan =
+            team::TeamChangePlan::prepare(&path, invite, Some("https://team.example.com".into()))
+                .unwrap();
+        let lines = plan.lines.iter().map(String::as_str).collect::<Vec<_>>();
+        for form in [BoxForm::Choice, BoxForm::TwoButtons] {
+            let question = form.lay_out(&lines, "makes this change").unwrap();
+            assert!(question.contains("https://team.example.com"));
+            assert!(question.contains("Copies link to clipboard."));
+            assert!(question.contains("Anyone with it can join until you remove them."));
+        }
         team::invite_with_key(&path, "Amy", &[space("Design", edit), space("HR", read)]).unwrap();
         let change = TeamChange::ChangeSpaces {
             person: "Amy".into(),
@@ -220,29 +307,24 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn ux_team_1_only_a_host_yes_relays_the_question_and_the_link_never_reaches_logs() {
+    async fn ux_team_1_only_a_host_yes_copies_the_link_and_it_never_reaches_chat_or_logs() {
         let _lock = crate::lock_state::ENV_LOCK.lock().await;
         let log = tempfile::NamedTempFile::new().unwrap();
-        let subscriber = tracing_subscriber::registry().with(
-            tracing_subscriber::fmt::layer()
-                .with_writer(log.reopen().unwrap())
-                .with_filter(tracing_subscriber::filter::filter_fn(
-                    crate::stdio::safe_to_log,
-                )),
-        );
+        let subscriber = tracing_subscriber::registry()
+            .with(tracing_subscriber::fmt::layer().with_writer(log.reopen().unwrap()));
         let _guard = tracing::subscriber::set_default(subscriber);
         let daemon = MockServer::start().await;
         let lines = [
             "Invite “Amy” to “Acme”?",
             "Link for https://team.example.com.",
             "Can read “Design”.",
-            "Anyone with the link can join until you replace their key or remove them.",
+            "Copies link to clipboard. Anyone with it can join until you remove them.",
         ];
         Mock::given(method("POST")).and(path("/api/team/ai-tool/question"))
             .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
             .and(body_json(json!({"action":"invite","person":"Amy","spaces":[{"space":"Design","access":"read"}]})))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({"ask":{"id":"id","version":"v","lines":lines}})))
-            .expect(5).mount(&daemon).await;
+            .expect(6).mount(&daemon).await;
         Mock::given(method("POST"))
             .and(path("/api/team/ai-tool/answer"))
             .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
@@ -251,9 +333,9 @@ mod tests {
             ))
             .respond_with(
                 ResponseTemplate::new(200)
-                    .set_body_json(json!({"message":format!("Invited Amy to Acme. {LINK}")})),
+                    .set_body_json(json!({"message":"Invited Amy to Acme","link":LINK})),
             )
-            .expect(1)
+            .expect(2)
             .mount(&daemon)
             .await;
         let (mut client, _, task) = McpTestClient::connect_with(
@@ -263,6 +345,20 @@ mod tests {
         )
         .await;
         let args = json!({"action":"invite","person":"Amy","spaces":[{"space":"Design"}]});
+        let missing = "No usable invite address is set. In Wenlan, open Settings, then Team, and set Address in invite links.";
+        Mock::given(method("POST"))
+            .and(path("/api/team/ai-tool/question"))
+            .and(body_json(
+                json!({"action":"invite","person":"Bo","spaces":[]}),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"refused":missing})))
+            .expect(1)
+            .mount(&daemon)
+            .await;
+        let refused = client
+            .call_tool(TOOL, json!({"action":"invite","person":"Bo","spaces":[]}))
+            .await;
+        assert_eq!(refused["result"]["content"][0]["text"], missing);
         Mock::given(method("POST"))
             .and(path("/api/team/ai-tool/question"))
             .and(body_json(json!({"action":"remove","person":"Amy"})))
@@ -285,12 +381,15 @@ mod tests {
             .await;
         assert!(forged["error"].is_object() || forged["result"]["isError"] == true);
         let mut asked = false;
+        CLIPBOARD.set(Some(Vec::new()));
+        super::super::rule_answer_tool::NEXT_PROMPT_TIMEOUT
+            .set(Some(std::time::Duration::from_millis(100)));
         let timeout = client
             .request_answering(
                 "tools/call",
                 json!({"name":TOOL,"arguments":args}),
                 |prompt| {
-                    asked = prompt["method"] == "elicitation/create";
+                    asked |= prompt["method"] == "elicitation/create";
                     None
                 },
             )
@@ -320,11 +419,21 @@ mod tests {
                     },
                 )
                 .await;
-            assert_eq!(
-                reply.to_string().matches(LINK).count(),
-                usize::from(answer["content"]["answer"] == "Yes")
-            );
+            assert!(!reply.to_string().contains(LINK));
+            if answer["content"]["answer"] == "Yes" {
+                assert_eq!(reply["result"]["content"][0]["text"],
+                    "Invited Amy to Acme. The invite link is on your clipboard. Send it to them privately.");
+            }
         }
+        assert_eq!(CLIPBOARD.take().unwrap(), [LINK]);
+        let failed = client
+            .request_answering("tools/call", json!({"name":TOOL,"arguments":args}), |_| {
+                Some(json!({"action":"accept","content":{"answer":"Yes"}}))
+            })
+            .await;
+        assert!(!failed.to_string().contains(LINK));
+        assert_eq!(failed["result"]["content"][0]["text"],
+            "Invited Amy to Acme, but the link couldn't be copied. In Wenlan, choose New invite link under People.");
         drop(client);
         task.await.unwrap();
         daemon.verify().await;

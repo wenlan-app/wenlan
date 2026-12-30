@@ -4102,17 +4102,19 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   remove a person. Everything else stays in Wenlan and the person's own
   terminal, and the reply says where. The box names the team, the person,
   each Space with “can edit” or “can read”, and what they lose on a change
-  or removal. A name that fits two people is refused, never guessed. A
-  question that would be cut is not asked in the box. The invite link is
-  in the reply once, after the yes. It is never written to a log, Activity
-  or memory. The box says that whoever has the link can join and when it
-  stops working. Not offered to team members, web AI tools or an AI tool
+  or removal. Ambiguous names of people or Spaces are refused. A question
+  that would be cut is not asked in the box. The box says Wenlan will copy
+  the invite link and anyone with it can join until the person is removed.
+  After yes, Wenlan copies the link to the person's clipboard. It never
+  enters the chat. If copying fails, the reply points to New invite link
+  under People in Wenlan. Not offered to team members, web AI tools or an AI tool
   without a question box. The reply then names Wenlan's People screen.
   Check: ask for Amy, decline, close the box or let it time out and check
   that the team stays the same. Say yes and compare the result with the
   question. Change the team while the box is open and check that Wenlan
   asks again. Try the same answer twice, two people with one name, a member
-  and a web connection. Check that the link appears only in the reply.
+  and a web connection. Check that the link goes only to the clipboard,
+  and that a failed copy gives the person a way to get a new link.
   Tests `ux_team_1_*`.
 - **UX-SKILL-14** `shipped` When the person explicitly asks for a rule to be
   saved, it counts at once, with no model and no accept. They ask in an AI

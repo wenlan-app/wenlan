@@ -121,20 +121,13 @@ fn main() -> anyhow::Result<()> {
 
 #[tokio::main]
 async fn run() -> anyhow::Result<()> {
-    use tracing_subscriber::prelude::*;
-    tracing_subscriber::registry()
-        .with(
+    tracing_subscriber::fmt()
+        .with_env_filter(
             tracing_subscriber::EnvFilter::from_default_env()
                 .add_directive("wenlan_mcp=info".parse()?),
         )
-        .with(
-            tracing_subscriber::fmt::layer()
-                .with_writer(std::io::stderr)
-                .with_ansi(false)
-                .with_filter(tracing_subscriber::filter::filter_fn(
-                    wenlan_mcp::stdio::safe_to_log,
-                )),
-        )
+        .with_writer(std::io::stderr)
+        .with_ansi(false)
         .init();
 
     let cli = Cli::parse();

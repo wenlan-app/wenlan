@@ -41,10 +41,11 @@ afterwards. Wenlan refuses these commands from an AI tool.
 
 - Ask for what is missing (the team's name, the person's name, the link)
   instead of making one up.
-- **An invite link is that person's key.** Show the link from a successful
-  invitation once, in the reply to the owner. Tell them to send it privately.
-  Never put it in memory, a page, a Brief, Activity or a log. Never repeat a
-  link someone pasted here.
+- **An invite link is that person's key.** Wenlan copies it to the owner's
+  clipboard after their yes. Tell them to send it privately. If copying fails,
+  point to **New invite link** under **People** in Wenlan. Never ask for the
+  link in chat or repeat it. Keep it out of memory, pages, Briefs, Activity
+  and logs.
 - **Remove, leave and stop change who can reach what.** Say in one line what
   will happen with the command. "Who is on the team?" is `status`, never
   `remove`.
