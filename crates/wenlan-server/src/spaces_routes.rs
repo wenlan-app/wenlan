@@ -10,8 +10,8 @@ use axum::{
 use serde::Deserialize;
 use std::sync::Arc;
 use tokio::sync::RwLock;
-use wenlan_types::requests::SetDefaultSpaceRequest;
-use wenlan_types::responses::DefaultSpaceResponse;
+use wenlan_types::requests::{CreateSpaceRequest, SetDefaultSpaceRequest};
+use wenlan_types::responses::{CreatedSpace, DefaultSpaceResponse};
 
 pub(crate) async fn registered_request_space(
     db: &wenlan_core::db::MemoryDB,
@@ -58,12 +58,6 @@ pub(crate) fn register_core(router: TrackedRouter<SharedState>) -> TrackedRouter
 }
 
 // ===== Space CRUD Handlers =====
-
-#[derive(Debug, Deserialize)]
-pub struct CreateSpaceRequest {
-    pub name: String,
-    pub description: Option<String>,
-}
 
 #[derive(Debug, Deserialize)]
 pub struct UpdateSpaceRequest {
@@ -134,20 +128,49 @@ pub async fn handle_list_spaces(
 }
 
 pub async fn handle_create_space(
+    headers: axum::http::HeaderMap,
     State(state): State<Arc<RwLock<ServerState>>>,
     Json(req): Json<CreateSpaceRequest>,
-) -> Result<Json<wenlan_core::db::Space>, ServerError> {
+) -> Result<Json<CreatedSpace>, ServerError> {
     let db = {
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
     // A share left behind by an earlier Space of this name is not this one's.
-    end_leftover_shares(&db, req.name.trim()).await?;
+    let name = req.project.as_ref().map_or(req.name.trim(), |p| &p.name);
+    end_leftover_shares(&db, name).await?;
+    if let Some(project) = &req.project {
+        let found = db.project_space(project).await?;
+        wake_embedding_for_memories(found.joined.len() as u32);
+        if found.made {
+            let agent = crate::memory_routes::extract_agent_name(&headers, None);
+            let detail = serde_json::json!({
+                "space": found.space.name,
+                "id": found.space.id,
+                "joined": found.joined_visible,
+            });
+            if let Err(error) = db
+                .log_agent_activity(&agent, "space_made", &[], None, &detail.to_string())
+                .await
+            {
+                tracing::warn!("Failed to log the new Space: {error}");
+            }
+        }
+        return Ok(Json(CreatedSpace {
+            space: found.space,
+            made: found.made,
+            joined: found.joined_visible,
+        }));
+    }
     let space = db
         .create_space(&req.name, req.description.as_deref(), false)
         .await
         .map_err(ServerError::from)?;
-    Ok(Json(space))
+    Ok(Json(CreatedSpace {
+        space,
+        made: true,
+        joined: 0,
+    }))
 }
 
 pub async fn handle_update_space(
@@ -171,9 +194,12 @@ pub async fn handle_delete_space(
     State(state): State<Arc<RwLock<ServerState>>>,
     Path(name): Path<String>,
 ) -> Result<Json<serde_json::Value>, ServerError> {
-    let db = {
+    let (db, page_root) = {
         let s = state.read().await;
-        s.db.clone().ok_or(ServerError::DbNotInitialized)?
+        (
+            s.db.clone().ok_or(ServerError::DbNotInitialized)?,
+            s.lint_config.page_root().map(std::path::Path::to_path_buf),
+        )
     };
     crate::team_routes::team_space_person(&headers, &name, false).await?;
     // A paused team Space of this name is not the one being deleted.
@@ -182,9 +208,24 @@ pub async fn handle_delete_space(
     let another = wenlan_core::shared_space::hosted_share_pause(&db, &settings, &scope)
         .await?
         .is_some();
-    db.delete_space(&name, "keep")
-        .await
-        .map_err(ServerError::from)?;
+    // Their files name the Space, so they are written again once it is gone.
+    let pages = match &page_root {
+        Some(_) => {
+            db.list_pages_by_space("active", Some(&name), 1_000_000, 0)
+                .await?
+        }
+        None => Vec::new(),
+    };
+    let given_back = db.remove_space(&name).await?;
+    if let Some(root) = page_root.filter(|_| given_back && !pages.is_empty()) {
+        let db = db.clone();
+        tokio::spawn(async move {
+            let files = wenlan_core::export::knowledge::KnowledgeProjectionWrite::new(root, &db);
+            if let Err(error) = files.rewrite_page_files(&db, &pages).await {
+                tracing::warn!("[spaces] files of a removed Space not rewritten: {error}");
+            }
+        });
+    }
     if !another {
         end_space_share(&name)?;
     }
@@ -215,6 +256,10 @@ pub(crate) fn register_extended(router: TrackedRouter<SharedState>) -> TrackedRo
         .route("/api/spaces/{name}/pin", post(handle_pin_space))
         .route("/api/spaces/{name}/confirm", post(handle_confirm_space))
         .route("/api/spaces/reorder", post(handle_reorder_space))
+        .route(
+            "/api/sidebar/order",
+            get(handle_get_sidebar_order).put(handle_set_sidebar_order),
+        )
         .route("/api/spaces/{name}/star", post(handle_toggle_space_starred))
         .route("/api/spaces/{name}/shared/sync", post(handle_shared_sync))
         .route(
@@ -323,7 +368,7 @@ fn shared_folder_path(folder: &str) -> Result<std::path::PathBuf, ServerError> {
     Ok(path)
 }
 
-async fn shared_sync(
+pub(crate) async fn shared_sync(
     state: &Arc<RwLock<ServerState>>,
     scope: wenlan_core::shared_space::Scope,
     req: wenlan_types::shared_space::SharedSyncRequest,
@@ -721,6 +766,7 @@ pub async fn handle_library_shared_sync(
     State(state): State<Arc<RwLock<ServerState>>>,
     Json(req): Json<wenlan_types::shared_space::SharedSyncRequest>,
 ) -> Result<Json<wenlan_types::shared_space::SharedSyncCounts>, ServerError> {
+    crate::github_library_routes::not_a_way_in(req.folder.trim())?;
     shared_sync(&state, wenlan_core::shared_space::Scope::Library, req).await
 }
 
@@ -750,10 +796,25 @@ pub async fn handle_library_shared_main(
 }
 
 /// DELETE /api/library/shared — stops sharing the library from here; the
-/// pages and the folder stay as they are.
+/// pages and the folder stay as they are. Only the person stops one that is
+/// kept on GitHub.
 pub async fn handle_library_shared_leave(
+    headers: axum::http::HeaderMap,
 ) -> Result<Json<wenlan_types::responses::SuccessResponse>, ServerError> {
-    shared_leave(&wenlan_core::shared_space::Scope::Library)
+    if crate::github_library_routes::on_or_starting() {
+        crate::github_folder_routes::only_the_person(&headers)?;
+        crate::github_library_routes::stop()?;
+        return Ok(Json(wenlan_types::responses::SuccessResponse { ok: true }));
+    }
+    // Whatever the person stops, signing in again does not bring it back.
+    let was_to_come_back = crate::github_folder_routes::only_the_person(&headers).is_ok()
+        && crate::github_library_routes::forget_before();
+    match shared_leave(&wenlan_core::shared_space::Scope::Library) {
+        Err(ServerError::NotFound(_)) if was_to_come_back => {
+            Ok(Json(wenlan_types::responses::SuccessResponse { ok: true }))
+        }
+        left => left,
+    }
 }
 
 /// GET /api/shared — every Space and page this Wenlan shares, with their
@@ -763,7 +824,13 @@ pub async fn handle_shared_list(
     let settings = wenlan_core::shared_space::settings_path();
     // Off the async runtime: each share's `space.json` is read.
     let shares = tokio::task::spawn_blocking(move || {
-        wenlan_core::shared_space::share_statuses_at(&settings)
+        let mut shares = wenlan_core::shared_space::share_statuses_at(&settings)?;
+        for share in &mut shares {
+            if share.kind == wenlan_types::shared_space::SharedKind::Library {
+                share.github = crate::github_library_routes::stands();
+            }
+        }
+        Ok::<_, wenlan_core::error::WenlanError>(shares)
     })
     .await
     .map_err(|e| ServerError::Internal(e.to_string()))??;
@@ -836,6 +903,43 @@ pub async fn handle_reorder_space(
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))?;
     Ok(Json(wenlan_types::responses::SuccessResponse { ok: true }))
+}
+
+/// GET /api/sidebar/order
+///
+/// The person's own order for the app's list of Spaces and folders. A caller
+/// limited to one Space gets none: the order names the other folders.
+pub async fn handle_get_sidebar_order(
+    State(state): State<Arc<RwLock<ServerState>>>,
+    crate::space_header::SpaceHeader(limited): crate::space_header::SpaceHeader,
+) -> Result<Json<wenlan_types::sidebar_order::SidebarOrder>, ServerError> {
+    let db = {
+        let s = state.read().await;
+        s.db.clone().ok_or(ServerError::DbNotInitialized)?
+    };
+    if limited.is_some() {
+        return Ok(Json(Default::default()));
+    }
+    Ok(Json(wenlan_core::sidebar_order::load(&db).await?))
+}
+
+/// PUT /api/sidebar/order
+pub async fn handle_set_sidebar_order(
+    State(state): State<Arc<RwLock<ServerState>>>,
+    crate::space_header::SpaceHeader(limited): crate::space_header::SpaceHeader,
+    Json(order): Json<wenlan_types::sidebar_order::SidebarOrder>,
+) -> Result<Json<wenlan_types::sidebar_order::SidebarOrder>, ServerError> {
+    let db = {
+        let s = state.read().await;
+        s.db.clone().ok_or(ServerError::DbNotInitialized)?
+    };
+    if limited.is_some() {
+        return Err(ServerError::ValidationError(
+            "this caller is limited to one Space, so it cannot arrange the whole list".into(),
+        ));
+    }
+    wenlan_core::sidebar_order::save(&db, &order).await?;
+    Ok(Json(order))
 }
 
 /// POST /api/spaces/{name}/star — toggle starred state

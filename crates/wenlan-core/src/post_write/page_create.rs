@@ -329,6 +329,34 @@ pub(super) struct CreatePageInput<'a> {
     pub(super) skip_protected_title_match: bool,
     pub(super) member_write: bool,
     pub(super) research_write: Option<crate::db::research_write::ResearchWriteFence>,
+    pub(super) new_page_only: bool,
+}
+
+/// Whether each source may be added to this page now. Nothing would write in
+/// the others, so they would only mark it as out of date (UX-ASK-10).
+async fn all_may_join(db: &MemoryDB, page: &str, ids: &[String]) -> Result<bool, WenlanError> {
+    let may = crate::page_waits::that_may_grow(db, page, ids).await?;
+    Ok(may.len() == ids.len())
+}
+
+/// The result of a create that found the page and changed nothing.
+fn already_exists(id: String, title: &str) -> WriteResult {
+    WriteResult {
+        version: None,
+        basis_confirm: None,
+        id,
+        attached_to: None,
+        warnings: vec![format!(
+            "Page '{title}' already exists; no duplicate was created"
+        )],
+        wrote: false,
+        revision_card_id: None,
+        gated: false,
+        outcome: WriteOutcome::Unchanged,
+        acknowledged: false,
+        sentence_proposals: Vec::new(),
+        edits_not_applied: Vec::new(),
+    }
 }
 
 pub(super) async fn create_page_impl(
@@ -349,6 +377,7 @@ pub(super) async fn create_page_impl(
         skip_protected_title_match,
         member_write,
         research_write,
+        new_page_only,
     } = input;
 
     // Pre-write validation
@@ -465,7 +494,11 @@ pub(super) async fn create_page_impl(
             // predicate. Keep that reuse read-only: source attachment has a
             // separate transaction path and must not race a page becoming
             // private after this lookup.
-            if !member_write && !req.source_memory_ids.is_empty() {
+            if !member_write
+                && !new_page_only
+                && !req.source_memory_ids.is_empty()
+                && all_may_join(db, &existing.page_id, &req.source_memory_ids).await?
+            {
                 return attach_page_sources_checked(
                     db,
                     &existing.page_id,
@@ -476,23 +509,7 @@ pub(super) async fn create_page_impl(
                 )
                 .await;
             }
-            return Ok(WriteResult {
-                version: None,
-                basis_confirm: None,
-                id: existing.page_id,
-                attached_to: None,
-                warnings: vec![format!(
-                    "Page '{}' already exists; no duplicate was created",
-                    existing.title
-                )],
-                wrote: false,
-                revision_card_id: None,
-                gated: false,
-                outcome: WriteOutcome::Unchanged,
-                acknowledged: false,
-                sentence_proposals: Vec::new(),
-                edits_not_applied: Vec::new(),
-            });
+            return Ok(already_exists(existing.page_id, &existing.title));
         }
     }
     // Hallucination guard (only when sources are present). An original is
@@ -546,6 +563,9 @@ pub(super) async fn create_page_impl(
                         "organizing topic matches {}; read it and write_page with its page_id",
                         matched.id
                     )));
+                }
+                if new_page_only || !all_may_join(db, &matched.id, &req.source_memory_ids).await? {
+                    return Ok(already_exists(matched.id, &matched.title));
                 }
                 let matched_id = matched.id;
                 return attach_page_sources_checked(

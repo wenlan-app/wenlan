@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { markdownBlocks } from "./markdownBlocks";
-import { findMaterialCards, materialCardsEditing } from "./materialCardsEditing";
+import { findMaterialCards, materialCardsEditing, pastedPath } from "./materialCardsEditing";
 
 const doc = [
   "Footage.",
@@ -66,5 +66,12 @@ describe("material cards in the open editor", () => {
     const { drawn, view } = open("> [!material] A\n> `/f/a`\n");
     view.contentDOM.dispatchEvent(new FocusEvent("focus"));
     expect(drawn()).toHaveLength(1);
+  });
+
+  it("takes a path as Windows copies it, only between backticks", () => {
+    const at = (anchor: number) => EditorState.create({ doc: "> ``", selection: { anchor } });
+    expect(pastedPath('"C:\\clips\\a.mp4"', at(3))).toBe("C:\\clips\\a.mp4");
+    expect(pastedPath('"C:\\clips\\a.mp4"', at(2))).toBe('"C:\\clips\\a.mp4"');
+    expect(pastedPath('"quoted words"', at(3))).toBe('"quoted words"');
   });
 });

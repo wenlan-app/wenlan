@@ -63,6 +63,8 @@ STORIES = [
      "lines": ["first-day", "every-tool"]},
     {"story": "two-tools", "text": "A decision told to one tool is used by the other.",
      "lines": ["memory-private", "real-answers", "other-computer"]},
+    {"story": "laptop-closed", "text": "A closed laptop does not keep the library from your other devices and tools.",
+     "lines": ["asleep"]},
     {"story": "only-decided", "text": "An idea that was dropped is never treated as decided.",
      "lines": ["idea-stays"]},
     {"story": "changed-decision", "text": "A decision changes, and the pages catch up.",
@@ -126,6 +128,9 @@ LINES = [
     {"id": "other-computer", "promise": "tell-one",
      "text": "With library sync on, a decision reaches your other computer.",
      "checks": [], "why": "No check yet."},
+    {"id": "asleep", "promise": "tell-one",
+     "text": "While one computer sleeps, your other devices and web AI tools find and change what it saved.",
+     "checks": [], "why": "Planned, not built (UX-ANYWHERE-1)."},
     {"id": "page-catches-up", "promise": "pages-current",
      "text": "When a decision changes, a page that cites it is updated or flagged.",
      "checks": ["page_catches_up"]},
@@ -938,7 +943,7 @@ def web_recent_all(s):
                                                       or "no probe pages were opened"), []
     if not recent.get("found"):
         return UNCHECKED, "No Recent list was found in the sidebar after opening pages.", []
-    proof = ["opened %d probe pages; Recent shows %d of them" % (recent["opened"], recent["shown"])]
+    proof = ["%d probe pages opened and closed again; Recent shows %d of the last three" % (recent["opened"], recent["shown"])]
     due = min(recent["opened"], RECENT_LISTED)
     if recent["shown"] < due:
         return NOT_YET, "Recent shows %d of the last %d pages opened." % (recent["shown"], due), proof
@@ -2067,7 +2072,7 @@ def confirm_in_tool(s):
     """A plain AI rule change goes on at once and says Undo; a question that only
     the person may answer is put to them inside the AI tool. Questions are never
     answered here: the connection is closed, and the question must still wait."""
-    proof, gaps = [], []
+    proof, gaps, linked = [], [], False
     waiting_before = s.review_items()
 
     def propose(m, line):
@@ -2141,6 +2146,12 @@ def confirm_in_tool(s):
             proof.append("`ask_to_sync_rules` put it to the person: \"%s\" (closed unanswered)" % q[:200])
             if re.search(r"\b[0-9a-f]{16,}\b|/\.\w+/", q):
                 gaps.append("the in-tool question shows ids or paths")
+        elif text and not err and "This question can't be shown whole here." in text and re.search(
+                r"Open http://\S+/#/rule-change/\S+", text):
+            # Longer than the tool's box can show whole: by design it is never
+            # asked there, and the person gets a link that opens it (UX-CHAT-25).
+            linked = True
+            proof.append("`ask_to_sync_rules` gave a link to it: %s" % " ".join(text.split())[:400])
         else:
             proof.append("`ask_to_sync_rules` answered: %s" % " ".join((text or "nothing within 30 s").split())[:200])
             gaps.append("%d question(s) wait in the terminal and the app, but the AI tool %s" % (
@@ -2169,6 +2180,9 @@ def confirm_in_tool(s):
     severe = [g for g in gaps if "wait in the terminal and the app" in g or "went away" in g]
     if gaps:
         return (NOT_YET if severe or len(gaps) >= 2 else PARTLY), "Asking inside the AI tool: " + "; ".join(gaps) + ".", proof
+    if linked:
+        return PARTLY, ("A question only the person may answer is too long for the AI tool's box, so the tool "
+                        "gave a link to it in Wenlan instead of asking."), proof
     if plain is None:
         return PARTLY, ("Questions only the person may answer were put to them inside the tool; "
                         "a plain rule change could not be tried."), proof

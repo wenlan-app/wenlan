@@ -74,7 +74,21 @@ pub async fn run(
         Ok(())
     } else {
         if matches!(format, ResolvedFormat::Table) {
-            print!("{}", report.render_text());
+            // Memories saved without the search model wait for it: a repair,
+            // the usual advice, can't help them.
+            const NO_VECTOR: &str = "memories.embedding_integrity";
+            let unindexed = report.checks().iter().any(|check| {
+                check.check_id() == NO_VECTOR
+                    && check.outcome() == wenlan_types::lint::LintOutcome::Finding
+            });
+            let waits = if unindexed {
+                super::service::missing_search_model().await
+            } else {
+                None
+            }
+            .map(|why| format!("Nothing to fix by hand: they will be found once the search model is there. {why}"));
+            let instead = waits.as_deref().map(|advice| (NO_VECTOR, advice));
+            print!("{}", report.render_text_advising(instead));
         }
         let odd = match client.odd_pages(space.as_deref()).await {
             Ok(odd) => Some(odd),

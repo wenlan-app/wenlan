@@ -50,6 +50,11 @@ impl LlmProvider for DistillStub {
     fn backend(&self) -> LlmBackend {
         LlmBackend::Api
     }
+
+    // As Claude: it may put memories on a page that exists.
+    fn corrects_sentences(&self) -> bool {
+        true
+    }
 }
 
 async fn store_staging_memory(
@@ -246,6 +251,9 @@ async fn full_flow_capture_staging_detect_compile_creates_unconfirmed_page_witho
 #[tokio::test]
 async fn near_duplicate_cluster_attaches_to_existing_page_without_second_birth() {
     let (_dir, db) = temp_db().await;
+    // For now only decisions are added to a page that exists (UX-ASK-10).
+    let more = wenlan_core::page_waits::MORE_PAGES_KEY;
+    db.set_app_metadata(more, "on").await.unwrap();
     let now = chrono::Utc::now().timestamp();
     let existing_sources = [
         (

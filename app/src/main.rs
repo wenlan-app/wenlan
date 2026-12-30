@@ -2,6 +2,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
+    wenlan_types::this_computer::is_reached_without_a_proxy();
+
     #[cfg(feature = "review-fixtures")]
     wenlan_lib::run_review();
 

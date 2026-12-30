@@ -287,6 +287,10 @@ pub struct PersonalRuleEdit {
 #[serde(deny_unknown_fields)]
 pub struct PersonalRuleProposeRequest {
     pub edits: Vec<PersonalRuleEdit>,
+    /// The shared rules as the AI tool last read or sent them. Lines that
+    /// changed in Wenlan since then stay; only its own edit is made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_read: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -551,6 +555,11 @@ pub struct AiToolWaitingPlan {
     /// by display name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped_tools: Vec<String>,
+    /// Other tools that will not get the change: they keep their own version
+    /// of their rule file, or Wenlan no longer writes it. Sent only to a
+    /// caller that asks about long changes; `None` is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_out_tools: Option<Vec<String>>,
     /// The plan's "Also does" lines, as plain text.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub also_does: Vec<String>,
@@ -1233,6 +1242,25 @@ pub struct AiToolAnswerReply {
     pub mcp_key_notices: Vec<String>,
 }
 
+/// The person's press on Undo on Wenlan's card in their AI tool, for one
+/// change that chat made to their rules or skills.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum AiToolUndoRequest {
+    /// A plain change Wenlan let through, by [`PersonalRulePlan::undo_code`].
+    RuleChange { code: String },
+    /// The history version a yes in the AI tool's question box made.
+    RuleVersion { id: String },
+    /// A skill save, by its [`crate::rulesync_skill::SkillUndo::code`].
+    Skill { code: String },
+}
+
+/// The change is as it was before.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiToolUndoReply {
+    pub undone: bool,
+}
+
 /// Where the person said yes inside their AI tool.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1276,6 +1304,10 @@ pub mod refusal {
     pub const SETUP_WRITE_PENDING: &str =
         "A setup write is pending. Finish or undo it before changing rules.";
 
+    /// An AI tool's edit of an older text comes to nothing on today's.
+    pub const RULES_CHANGED_SINCE_READ: &str =
+        "The rules changed since you read them, and this edit changes nothing in them now. Call read_personal_rules and send the edit again.";
+
     /// Another rules step (a delivery, a plan, an apply) still holds the
     /// rules, or the library could not be read, after a short wait.
     /// Nothing was changed.
@@ -1286,6 +1318,44 @@ pub mod refusal {
     /// was changed.
     pub const RENDER_TOO_SLOW: &str =
         "Wenlan took too long to prepare your tool files and stopped. Try again in a minute; nothing changed.";
+
+    /// The proposed text is what the rules already say.
+    pub const RULES_ALREADY_SAY_THIS: &str = "The rules already say this, so nothing changed.";
+
+    // What is wrong with an edit as it was sent. The sender can fix each of
+    // these alone, so they name no text of the edit and reach AI tools.
+    pub const UNKNOWN_TOOL: &str =
+        "Unknown AI tool. Use claude-code, codex, gemini-cli, antigravity, copilot-cli, cursor, opencode or muse-code.";
+    pub const LAYER_TWICE: &str = "Each layer can appear only once in a plan.";
+    pub const RULE_NAME: &str =
+        "A read-when-needed rule name uses only lowercase letters, digits and dashes, up to 64 characters.";
+    pub const NO_RULE_TO_REMOVE: &str =
+        "There is no read-when-needed rule with that name to remove.";
+    pub const REMOVES_ONLY_READ_WHEN_NEEDED: &str =
+        "Only a read-when-needed rule can be removed. To take lines out of other rules, send their text without those lines.";
+    pub const REMOVAL_HAS_TEXT: &str = "A removal carries no text.";
+    pub const RULE_EMPTY: &str = "Write the rule text, or remove the rule.";
+    pub const RULE_NEEDS_WHEN: &str = "Start the rule with a `When:` line saying when to read it.";
+    pub const RULE_WHEN_LENGTH: &str =
+        "The `When:` line needs one sentence of 1 to 200 characters.";
+    pub const RULE_ONLY_TOOLS: &str =
+        "The `Only:` line takes these names with commas between them: claudecode, codexcli, geminicli, antigravity-ide, copilotcli, cursor, opencode, musecode.";
+    pub const RULE_NO_BODY: &str = "The rule has no text after the `When:` line.";
+    pub const RULE_TOO_LONG: &str = "The rule text is longer than 64 KiB.";
+    const EDIT_FAULTS: [&str; 12] = [
+        UNKNOWN_TOOL,
+        LAYER_TWICE,
+        RULE_NAME,
+        NO_RULE_TO_REMOVE,
+        REMOVES_ONLY_READ_WHEN_NEEDED,
+        REMOVAL_HAS_TEXT,
+        RULE_EMPTY,
+        RULE_NEEDS_WHEN,
+        RULE_WHEN_LENGTH,
+        RULE_ONLY_TOOLS,
+        RULE_NO_BODY,
+        RULE_TOO_LONG,
+    ];
 
     /// The change edits the line a tool edit waiting on its scope card edited.
     pub fn conflicts_with_open_card(tool: &str) -> String {
@@ -1372,8 +1442,11 @@ pub mod refusal {
                 .collect::<Vec<_>>()
         });
         reason == SETUP_WRITE_PENDING
+            || reason == RULES_CHANGED_SINCE_READ
             || reason == RULES_BUSY
             || reason == RENDER_TOO_SLOW
+            || reason == RULES_ALREADY_SAY_THIS
+            || EDIT_FAULTS.contains(&reason)
             || tool_sets
                 .into_iter()
                 .any(|names| reason == same_lines_as_tool_edit(&names))
@@ -1424,6 +1497,9 @@ pub mod refusal {
                     tool.agent_id()
                 )));
                 assert!(is_fixed(&all_tools_would_empty(name)));
+            }
+            for tool in TOOLS {
+                assert!(UNKNOWN_TOOL.contains(tool.agent_id()));
             }
             assert!(is_fixed(SETUP_WRITE_PENDING));
             // Several tools are all named, in the fixed order.

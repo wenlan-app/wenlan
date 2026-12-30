@@ -178,7 +178,7 @@ The app process is the only writer [3].\n\n## Open Questions\n\
     }
 
     #[tokio::test]
-    async fn a_correction_reaches_the_page_list_without_a_restart() {
+    async fn ux_find_13_a_correction_reaches_the_page_list_without_a_restart() {
         let (db, _dir) = test_db().await;
         let now = chrono::Utc::now().to_rfc3339();
         let body = "The launch is on March 3. Plans start at $12.";

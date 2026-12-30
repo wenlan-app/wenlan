@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Person-only controls for memories read from AI tools.
-use super::rule_answer_tool::SAID_YES;
+use super::rule_answer_tool::{BoxForm, SAID_YES};
 use super::{TransportMode, WenlanMcpServer};
 use crate::client::WenlanClient;
 use crate::plan_answer::{plan_answer_source, HostAnswer, AI_TOOL_MARKER};
@@ -10,14 +10,21 @@ use rmcp::model::{
 use rmcp::service::RoleServer;
 use rmcp::{ErrorData as McpError, Peer};
 use serde::Deserialize;
+use std::collections::BTreeSet;
+use std::sync::Mutex;
 use std::time::Duration;
 use wenlan_types::ai_memory_import::{
     AiMemoryAnswer, AiMemoryImportStatus, AiMemoryImportUndo, AiMemorySession,
     AiMemorySessionRequest, AiMemorySessionState, AiMemoryToolRequest, AiMemoryToolUndo,
 };
+use wenlan_types::memory::MemoryItem;
 use wenlan_types::personal_rules::AiToolAnswerSource;
-use wenlan_types::requests::{HeldMemoryAnswer, HeldMemoryChoice, ListMemoriesRequest};
-use wenlan_types::responses::{ConfirmResponse, ListMemoriesResponse, RestoreMemoryResponse};
+use wenlan_types::requests::{
+    HeldMemoryAnswer, HeldMemoryChoice, ListMemoriesRequest, WaitingMemoryYes,
+};
+use wenlan_types::responses::{
+    ConfirmResponse, ListMemoriesResponse, MemoryDetailResponse, RestoreMemoryResponse,
+};
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -36,7 +43,11 @@ pub struct AiMemoryParams {
 }
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct DecideHeldMemoryParams {}
+pub struct DecideHeldMemoryParams {
+    /// Ask about this one memory, such as a preference just saved.
+    #[serde(default)]
+    pub memory_id: Option<String>,
+}
 
 fn result(s: impl Into<String>) -> CallToolResult {
     CallToolResult::success(vec![ContentBlock::text(s.into())])
@@ -267,21 +278,40 @@ impl WenlanMcpServer {
                 "Choose status, read_notes, stop, or take_back. Only take_back takes a tool name.",
             )),
         };
+        let form = self.box_form(peer);
         let question = match tool {
             Some(tool) => {
-                let count = status.import.as_ref().and_then(|summary| {
-                    summary.brought_in.iter().find(|row| row.tool == tool)
-                }).map_or(0, |row| row.memories);
+                let count = status
+                    .import
+                    .as_ref()
+                    .and_then(|summary| summary.brought_in.iter().find(|row| row.tool == tool))
+                    .map_or(0, |row| row.memories);
                 let count_message = if count == 1 {
                     "There is currently 1 memory to take back.".to_owned()
                 } else {
                     format!("There are currently {count} memories to take back.")
                 };
-                format!("Take back everything brought in from {}? {count_message} Wenlan also stops reading its notes. Memories you edited stay.", tool_name(tool))
+                form.lay_out(
+                    &[
+                        &format!("Take back everything brought in from {}?", tool_name(tool)),
+                        &count_message,
+                        "Wenlan also stops reading its notes. Memories you edited stay.",
+                    ],
+                    "takes them back",
+                )
             }
-            None => "Turn off what your AI tools remember? Wenlan takes back what it brought in and you did not edit.".into(),
+            None => form.lay_out(
+                &[
+                    "Turn off what your AI tools remember?",
+                    "Wenlan takes back what it brought in and you did not edit.",
+                ],
+                "turns it off",
+            ),
         };
-        let answer = super::rule_answer_tool::ask_host(peer, &question).await;
+        let answer = match question {
+            Some(question) => form.ask(peer, question).await,
+            None => None,
+        };
         if plan_answer_source("ai_memory", None, answer).is_err() {
             return Ok(result("Nothing changed."));
         }
@@ -338,15 +368,36 @@ impl WenlanMcpServer {
     pub(super) async fn decide_held_memory_impl(
         &self,
         peer: &Peer<RoleServer>,
+        params: DecideHeldMemoryParams,
     ) -> Result<CallToolResult, McpError> {
-        if !trusted(self) || !self.host_prompt_reaches_the_person(peer) {
-            return Ok(result(
-                "Only you can decide. Run `wenlan memories decide` on this computer.",
-            ));
+        if !self.can_ask_about_memories(peer) {
+            let command = match params.memory_id {
+                Some(id) => format!("confirm {id}"),
+                None => "decide".to_string(),
+            };
+            return Ok(result(format!(
+                "Only you can decide. Run `wenlan memories {command}` on this computer."
+            )));
         }
+        if let Some(id) = params.memory_id {
+            if self.waiting_memory(&id).await.is_some() {
+                return Ok(result(self.ask_about_waiting(peer, vec![id]).await));
+            }
+            return Ok(result(format!(
+                "{id} is not waiting for the person's yes. Call decide_held_memory with no id to ask about what is."
+            )));
+        }
+        // What the person prefers is in no Space (UX-CLI-5), so a Space only
+        // the folder picked must not hide it.
+        let folder = super::folder_picks_the_space(&None)
+            .then(crate::lock_state::folder_space)
+            .flatten();
         let request = ListMemoriesRequest {
             memory_type: None,
-            space: super::effective_space(&None),
+            space: match folder {
+                Some(_) => None,
+                None => super::effective_space(&None),
+            },
             limit: i64::MAX as usize,
             confirmed: None,
             held: true,
@@ -354,7 +405,7 @@ impl WenlanMcpServer {
             project: None,
             topic: None,
         };
-        let list: ListMemoriesResponse = match self
+        let mut list: ListMemoriesResponse = match self
             .client
             .post_with_header(
                 "/api/memory/list",
@@ -371,9 +422,14 @@ impl WenlanMcpServer {
                 ))
             }
         };
+        if let Some(folder) = &folder {
+            list.memories
+                .retain(|held| in_folder_or_no_space(held.space.as_deref(), folder));
+        }
         let mut total = list.memories.len();
         let mut decided = 0;
         let mut skipped = false;
+        let mut stopped = false;
         // Not asked, since the question box would cut them.
         let mut too_long = 0;
         let mut refused: Vec<String> = Vec::new();
@@ -385,10 +441,7 @@ impl WenlanMcpServer {
                     "/api/memory/{}/detail",
                     super::url_encode_simple(&memory.source_id)
                 );
-                let detail = self
-                    .client
-                    .get::<wenlan_types::responses::MemoryDetailResponse>(&path)
-                    .await;
+                let detail = self.client.get::<MemoryDetailResponse>(&path).await;
                 let Some(full) = detail.ok().and_then(|reply| reply.memory) else {
                     skipped = true;
                     continue;
@@ -468,6 +521,7 @@ impl WenlanMcpServer {
                     refused.extend(not_asked_here(too_long));
                     return Ok(result(refused.join("\n")));
                 }
+                stopped = true;
                 break;
             };
             let choice = match choice {
@@ -505,11 +559,15 @@ impl WenlanMcpServer {
                 _ => return Ok(result("A memory changed or could not be saved. Run `wenlan memories decide` to see it again.")),
             }
             if choice == HeldMemoryChoice::Neither {
-                let answer = super::rule_answer_tool::ask_host(
-                    peer,
-                    "Forgot it. Undo? It comes back on hold.",
-                )
-                .await;
+                let form = self.box_form(peer);
+                let undo = form.lay_out(
+                    &["Forgot it. Undo?", "It comes back on hold."],
+                    "brings it back",
+                );
+                let answer = match undo {
+                    Some(question) => form.ask(peer, question).await,
+                    None => None,
+                };
                 if plan_answer_source("decide_held_memory", None, answer).is_ok() {
                     let path = format!(
                         "/api/memory/restore/{}",
@@ -527,9 +585,8 @@ impl WenlanMcpServer {
             }
             decided += 1;
         }
-        Ok(result(if total == 0 {
-            "No tool disagreement is waiting for your decision.".into()
-        } else {
+        let mut said = Vec::new();
+        if total > 0 {
             let left = total - decided - too_long;
             let mut summary = if left == 0 {
                 format!("Decided {decided}.")
@@ -539,12 +596,282 @@ impl WenlanMcpServer {
             if skipped {
                 summary.push_str(" Run `wenlan memories decide` to see the rest.");
             }
+            said.push(summary);
             refused.extend(not_asked_here(too_long));
-            for reason in refused {
-                summary.push('\n');
-                summary.push_str(&reason);
+            said.append(&mut refused);
+        }
+        if !stopped {
+            match self.waiting_memories().await {
+                Some(waiting) if !waiting.is_empty() => {
+                    said.push(self.ask_about_waiting(peer, waiting).await);
+                }
+                Some(_) => {}
+                None => said.push(
+                    "Could not check the memories that wait for a yes. Try again in a moment."
+                        .into(),
+                ),
             }
-            summary
+        }
+        Ok(result(if said.is_empty() {
+            "No memory is waiting for your decision.".into()
+        } else {
+            said.join("\n")
         }))
     }
+
+    /// Whether this tool can put a memory in front of the person itself.
+    pub(super) fn can_ask_about_memories(&self, peer: &Peer<RoleServer>) -> bool {
+        trusted(self) && self.host_prompt_reaches_the_person(peer)
+    }
+
+    /// The memory as it is now, when only the person's yes is missing.
+    pub(super) async fn waiting_memory(&self, id: &str) -> Option<MemoryItem> {
+        self.memory_now(id).await.filter(waits_for_a_yes)
+    }
+
+    async fn memory_now(&self, id: &str) -> Option<MemoryItem> {
+        let path = format!("/api/memory/{}/detail", super::url_encode_simple(id));
+        let detail = self.client.get::<MemoryDetailResponse>(&path).await.ok()?;
+        detail.memory
+    }
+
+    fn memory_confirmed(&self, id: &str) {
+        if let Some(changes) = &self.message_changes {
+            changes.memory_confirmed(id);
+        }
+    }
+
+    async fn is_confirmed(&self, id: &str) -> bool {
+        self.memory_now(id).await.is_some_and(|now| now.confirmed)
+    }
+
+    /// Every preference, tool problem and lesson the person has not said yes
+    /// to. `None` when Wenlan could not be asked.
+    async fn waiting_memories(&self) -> Option<Vec<String>> {
+        let mut waiting = Vec::new();
+        for kind in WAITING_KINDS {
+            let request = ListMemoriesRequest {
+                memory_type: Some(kind.into()),
+                space: None,
+                limit: i64::MAX as usize,
+                confirmed: Some(false),
+                held: false,
+                noted_by: None,
+                project: None,
+                topic: None,
+            };
+            let list: ListMemoriesResponse = self
+                .client
+                .post_with_header(
+                    "/api/memory/list",
+                    &request,
+                    AI_TOOL_MARKER.0,
+                    AI_TOOL_MARKER.1,
+                )
+                .await
+                .ok()?;
+            waiting.extend(list.memories.into_iter().map(|listed| listed.source_id));
+        }
+        Some(waiting)
+    }
+
+    /// Ask about each memory in the host's own box, with all of its text. A
+    /// no leaves it waiting; closing the box stops. Returns what to say.
+    pub(super) async fn ask_about_waiting(
+        &self,
+        peer: &Peer<RoleServer>,
+        waiting: Vec<String>,
+    ) -> String {
+        let mut total = waiting.len();
+        let (mut kept, mut asked) = (0, 0);
+        let (mut said, mut not_shown) = (Vec::new(), Vec::new());
+        let mut rules_waiting = 0;
+        let form = self.box_form(peer);
+        for id in not_asked_yet_first(waiting) {
+            if asked == MOST_ASKED {
+                break;
+            }
+            // One that can't be asked has had its turn too, or the others would
+            // never start over.
+            ASKED.lock().unwrap().insert(id.clone());
+            // The list holds one piece of a long memory; the yes covers all.
+            let Some(memory) = self.waiting_memory(&id).await else {
+                total -= 1;
+                continue;
+            };
+            let Some(question) = waiting_question(&memory, form) else {
+                not_shown.push(memory.source_id);
+                continue;
+            };
+            asked += 1;
+            match form.ask(peer, question).await {
+                Some(HostAnswer::Accept) => {}
+                Some(HostAnswer::Decline) => continue,
+                _ => break,
+            }
+            let yes = WaitingMemoryYes {
+                source: AiToolAnswerSource::HostPrompt,
+                shown_content: memory.content.clone(),
+                shown_space: memory.space.clone(),
+                shown_type: memory.memory_type.clone(),
+            };
+            let path = format!(
+                "/api/memory/confirm/{}",
+                super::url_encode_simple(&memory.source_id)
+            );
+            match self
+                .client
+                .post_with_header::<_, ConfirmResponse>(
+                    &path,
+                    &yes,
+                    AI_TOOL_MARKER.0,
+                    AI_TOOL_MARKER.1,
+                )
+                .await
+            {
+                Ok(reply) if reply.updated && reply.confirmed => {
+                    kept += 1;
+                    self.memory_confirmed(&memory.source_id);
+                    rules_waiting += usize::from(reply.rule_plan.is_some());
+                }
+                // Its rule can fail after the memory itself was confirmed.
+                Err(error)
+                    if !changed_since(&error) && self.is_confirmed(&memory.source_id).await =>
+                {
+                    kept += 1;
+                    self.memory_confirmed(&memory.source_id);
+                    said.push(
+                        "It could not be added to their shared rules, so not every AI tool \
+                         has it yet. Tell the person; saving it as a rule tries that part again."
+                            .into(),
+                    );
+                }
+                Err(crate::client::WenlanError::Api {
+                    reason: Some(reason),
+                    ..
+                }) => {
+                    total -= usize::from(reason == wenlan_types::requests::WAITING_MEMORY_REPLACED);
+                    if !said.contains(&reason) {
+                        said.push(reason);
+                    }
+                }
+                _ => said.push(format!(
+                    "The yes could not be saved. The person can run `wenlan memories confirm {}`.",
+                    memory.source_id
+                )),
+            }
+        }
+        let first = match kept {
+            0 => "Nothing was confirmed.".to_string(),
+            1 => format!("{SAID_YES} 1 memory is confirmed for their AI tools."),
+            n => format!("{SAID_YES} {n} memories are confirmed for their AI tools."),
+        };
+        said.insert(0, first);
+        if rules_waiting > 0 {
+            said.push(format!(
+                "{rules_waiting} could also be a rule for all their AI tools, which waits for \
+                 a yes of its own: ask_to_sync_rules asks them."
+            ));
+        }
+        let left = total - kept - not_shown.len();
+        if left > 0 {
+            said.push(format!(
+                "{left} still wait{} for the person's yes. Ask again only when they want to.",
+                if left == 1 { "s" } else { "" }
+            ));
+        }
+        if let Some(first) = not_shown.first() {
+            said.push(format!(
+                "{} not asked about here: this box can't show it all. Only the person can \
+                 confirm it, in the Wenlan app or with `wenlan memories confirm {first}` in \
+                 their own terminal.",
+                match not_shown.len() {
+                    1 => "1 memory was".to_string(),
+                    n => format!("{n} memories were"),
+                }
+            ));
+        }
+        said.join("\n")
+    }
+}
+
+fn changed_since(error: &crate::client::WenlanError) -> bool {
+    matches!(error, crate::client::WenlanError::Api { reason: Some(reason), .. }
+        if reason == wenlan_types::requests::WAITING_MEMORY_CHANGED
+            || reason == wenlan_types::requests::WAITING_MEMORY_REPLACED)
+}
+
+/// The memories this AI tool's session has asked about: the others come first
+/// next time, so more than [`MOST_ASKED`] can all be reached.
+static ASKED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+fn not_asked_yet_first(mut waiting: Vec<String>) -> Vec<String> {
+    let mut asked = ASKED.lock().unwrap();
+    if waiting.iter().all(|id| asked.contains(id)) {
+        asked.retain(|id| !waiting.contains(id));
+    }
+    waiting.sort_by_key(|id| asked.contains(id));
+    waiting
+}
+
+/// What only the person may confirm (UX-CHAT-5).
+const WAITING_KINDS: [&str; 3] = ["preference", "gotcha", "lesson"];
+/// The most boxes one call opens, so a full list never holds the person.
+const MOST_ASKED: usize = 5;
+
+/// Whether a memory is in the folder's Space or in none.
+fn in_folder_or_no_space(space: Option<&str>, folder: &str) -> bool {
+    space.is_none_or(|space| {
+        space.is_empty() || space == wenlan_types::memory::UNFILED_SPACE_ID || space == folder
+    })
+}
+
+fn waits_for_a_yes(memory: &MemoryItem) -> bool {
+    memory
+        .memory_type
+        .as_deref()
+        .is_some_and(|kind| WAITING_KINDS.contains(&kind))
+        && !memory.confirmed
+        && memory.on_hold.is_none()
+        && !memory.is_archived
+        && memory.supersede_mode != "evicted"
+}
+
+/// Whether text can't be put in a question's quote marks: it holds a hidden
+/// letter (Rust prints one as an escape), or marks like them, after which the
+/// rest would read as Wenlan's own words.
+pub(super) fn cannot_be_quoted(text: &str) -> bool {
+    text.chars()
+        .any(|c| matches!(c, '“' | '”') || (!c.is_ascii() && c.escape_debug().len() > 1))
+}
+
+/// The box's text. `None` when it would not show all of the memory.
+fn waiting_question(memory: &MemoryItem, form: BoxForm) -> Option<String> {
+    let content = memory.content.trim();
+    if content.is_empty() || cannot_be_quoted(content) {
+        return None;
+    }
+    let space = memory
+        .space
+        .as_deref()
+        .filter(|space| !space.is_empty() && *space != wenlan_types::memory::UNFILED_SPACE_ID);
+    if space.is_some_and(cannot_be_quoted) {
+        return None;
+    }
+    let (asks, accept) = match space {
+        Some(space) => (
+            format!("Remember this for your AI tools in “{space}”?"),
+            "keeps it",
+        ),
+        // Its yes also adds it to the rules every AI tool follows.
+        None if memory.memory_type.as_deref() == Some("preference") => (
+            "Make this a rule for all your AI tools?".to_string(),
+            "makes it a rule",
+        ),
+        None => (
+            "Remember this for all your AI tools?".to_string(),
+            "keeps it",
+        ),
+    };
+    form.lay_out(&[&asks, &format!("“{content}”")], accept)
 }

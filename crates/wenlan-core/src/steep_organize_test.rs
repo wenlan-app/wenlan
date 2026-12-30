@@ -799,6 +799,7 @@ async fn authored_note_in(
 #[tokio::test]
 async fn a_group_about_a_subject_with_a_note_attaches_to_it() {
     let (db, _dir) = crate::db::tests::test_db().await;
+    crate::page_waits::open_all(&db).await;
     memory(&db, "att_a", MIRA_NOTE).await;
     memory(&db, "att_b", KILN_NOTE).await;
     let claim = claim_new(
@@ -1160,6 +1161,7 @@ async fn a_page_tagged_with_an_entity_it_is_not_about_takes_none_of_its_material
 #[tokio::test]
 async fn a_note_under_an_existing_title_goes_into_that_note() {
     let (db, _dir) = crate::db::tests::test_db().await;
+    crate::page_waits::open_all(&db).await;
     authored_note(&db, "Glaze recipes", None).await;
     let recipes = authored_note(&db, "Recipes", None).await;
     memory(&db, "rec_old", MIRA_NOTE).await;
@@ -1267,6 +1269,7 @@ async fn claim_time_suggestion_still_uses_the_loose_title_match() {
 #[tokio::test]
 async fn a_write_under_an_existing_title_in_another_space_goes_into_that_note() {
     let (db, _dir) = crate::db::tests::test_db().await;
+    crate::page_waits::open_all(&db).await;
     let running = authored_note_in(&db, "Running", None, Some("Personal")).await;
     memory(&db, "dup_a", MIRA_NOTE).await;
     memory(&db, "dup_b", KILN_NOTE).await;

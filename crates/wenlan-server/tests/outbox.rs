@@ -101,6 +101,8 @@ async fn drain_replays_both_kinds_and_handles_duplicates_and_malformed_files() {
         agent_name: None,
         reconcile_summary_version: true,
         session: None,
+        project: None,
+        space_guessed: false,
         payload: OutboxPayload::BriefUpdate(BriefUpdateRequest {
             space: "demo".into(),
             caller_id: "test".into(),
@@ -121,6 +123,8 @@ async fn drain_replays_both_kinds_and_handles_duplicates_and_malformed_files() {
         agent_name: None,
         reconcile_summary_version: false,
         session: None,
+        project: None,
+        space_guessed: false,
         payload: OutboxPayload::MemoryStore(StoreMemoryRequest {
             content: "outbox replay stores this for ana@example.com".into(),
             memory_type: Some("fact".into()),
@@ -137,8 +141,33 @@ async fn drain_replays_both_kinds_and_handles_duplicates_and_malformed_files() {
             said: None,
         }),
     };
+    // Queued from a repository of the person's that has no Space yet: it gets
+    // one, as a first save with Wenlan running does (UX-CLI-5).
+    let mut from_project = memory.clone();
+    from_project.operation_id = "project-drain".into();
+    from_project.space = None;
+    from_project.project = Some(wenlan_types::folder_space::Project {
+        name: "acme-api".into(),
+        root: "/work/acme-api".into(),
+        remote: None,
+    });
+    if let OutboxPayload::MemoryStore(request) = &mut from_project.payload {
+        request.content = "acme deploys its staging server every Friday".into();
+        request.space = WriteSpaceTarget::Inherit;
+    }
     envelope_file(&brief, 1);
     envelope_file(&memory, 2);
+    envelope_file(&from_project, 3);
+    // Saved in someone else's repository: its name is no Space here.
+    let mut from_theirs = memory.clone();
+    from_theirs.operation_id = "guess-drain".into();
+    from_theirs.space = Some("their-api".into());
+    from_theirs.space_guessed = true;
+    if let OutboxPayload::MemoryStore(request) = &mut from_theirs.payload {
+        request.content = "their project releases a version every month".into();
+        request.space = WriteSpaceTarget::Inherit;
+    }
+    envelope_file(&from_theirs, 4);
 
     let client = reqwest::Client::new();
     let report: OutboxDrainReport = client
@@ -149,8 +178,15 @@ async fn drain_replays_both_kinds_and_handles_duplicates_and_malformed_files() {
         .json()
         .await
         .unwrap();
-    assert_eq!(report.applied, 2, "{report:?}");
+    assert_eq!(report.applied, 4, "{report:?}");
     assert_eq!(report.failed, 0, "{report:?}");
+    let made = db.get_space("acme-api").await.unwrap().unwrap();
+    assert_eq!(made.memory_count, 1);
+    assert!(db.get_space("their-api").await.unwrap().is_none());
+    assert!(db
+        .has_memory_content("their project releases a version every month")
+        .await
+        .unwrap());
     assert!(wenlan_core::config::outbox_dir()
         .read_dir()
         .unwrap()
@@ -298,6 +334,8 @@ async fn drain_moves_a_terminal_4xx_rejection_to_failed_with_a_receipt() {
         agent_name: None,
         reconcile_summary_version: false,
         session: None,
+        project: None,
+        space_guessed: false,
         payload: OutboxPayload::MemoryStore(StoreMemoryRequest {
             content: "too short".into(),
             memory_type: None,

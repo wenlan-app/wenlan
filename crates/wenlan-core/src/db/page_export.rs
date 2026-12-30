@@ -797,10 +797,11 @@ pub(super) async fn purge_on(conn: &libsql::Connection, id: &str) -> Result<(), 
     drop(rows);
     let identity = hash(&format!("{id}\0{incarnation}"));
     conn.execute(
-        "DELETE FROM app_metadata WHERE key LIKE ?1 OR key=?2",
+        "DELETE FROM app_metadata WHERE key LIKE ?1 OR key IN (?2, ?3)",
         libsql::params![
             format!("export_v1:bundle:{identity}:%"),
-            format!("export_v1:head:{identity}")
+            format!("export_v1:head:{identity}"),
+            super::source_lines::key(id)
         ],
     )
     .await

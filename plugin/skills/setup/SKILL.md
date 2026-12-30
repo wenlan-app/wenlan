@@ -48,7 +48,8 @@ Otherwise, push through automatically.
 
 ```bash
 for i in 1 2 3; do
-  curl -fsS -m 3 "${WENLAN_HOST:-http://127.0.0.1:7878}/api/health" && break
+  no_proxy="127.0.0.1,localhost,${no_proxy:-${NO_PROXY:-}}" \
+    curl -fsS -m 3 "${WENLAN_HOST:-http://127.0.0.1:7878}/api/health" && break
   sleep 1
 done
 ```
@@ -83,7 +84,7 @@ comparing numerically per component with build metadata (`+g<sha>`) stripped.
   runtime (`result=older`):
 
 ```bash
-npx -y wenlan@0.24.6 setup
+npx -y wenlan@0.24.8 setup
 export PATH="$HOME/.wenlan/bin:$PATH"
 ```
 
@@ -102,11 +103,11 @@ command -v wenlan >/dev/null 2>&1 && echo present || echo absent
 
 If absent, install and configure local memory with the `wenlan` npm package,
 pinned to this plugin's exact version. It installs the runtime into
-`~/.wenlan/bin`, runs `wenlan setup --basic` and `wenlan background on`, and
-prints the status:
+`~/.wenlan/bin`, writes the settings, starts Wenlan, connects the AI tools it
+finds and says what each got:
 
 ```bash
-npx -y wenlan@0.24.6 setup
+npx -y wenlan@0.24.8 setup
 export PATH="$HOME/.wenlan/bin:$PATH"
 ```
 
@@ -129,7 +130,7 @@ model and Steep choice.
 
 Once the daemon answers, run `wenlan setup --finish`: it also turns tool
 sync on and brings the person's AI-tool setup in, then prints a short report.
-Show the person that report, including its `To undo` line. There is no
+Show the person that report, including its `Undo` line. There is no
 separate adopt step.
 
 ### 4. Re-probe health and version
@@ -143,7 +144,8 @@ downloads the embedding model (about 210 MB) before it answers:
 healthy=
 deadline=$((SECONDS + 240))
 while [ "$SECONDS" -lt "$deadline" ]; do
-  if curl -fsS -m 3 "${WENLAN_HOST:-http://127.0.0.1:7878}/api/health" >/dev/null 2>&1; then
+  if no_proxy="127.0.0.1,localhost,${no_proxy:-${NO_PROXY:-}}" \
+    curl -fsS -m 3 "${WENLAN_HOST:-http://127.0.0.1:7878}/api/health" >/dev/null 2>&1; then
     healthy=1
     break
   fi

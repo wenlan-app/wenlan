@@ -21,6 +21,14 @@ button.mem-activity-open-text {
 }
 button.mem-activity-open-text:hover,
 button.mem-activity-open-text:focus-visible { text-decoration: underline; }
+.mem-activity-space-made {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  color: var(--mem-text-secondary);
+  font: 400 13px/1.5 var(--mem-font-body);
+}
+.mem-activity-space-made > button { color: var(--mem-accent-indigo); font: inherit; }
 button.mem-activity-review-link > svg:first-child { color: var(--mem-accent-indigo); }
 button.mem-activity-review-link > svg:last-child { color: var(--mem-text-secondary); }
 button.mem-activity-review-link:hover {

@@ -2154,9 +2154,32 @@ pub fn scan_local_in_home(
     })
 }
 
-/// Whether a folder is over the limits `import_local_checked` enforces, read
-/// from file sizes alone (links are skipped there too). A folder that cannot
-/// be read is left for the take-in to refuse with its reason.
+/// Whether a text file is longer than a preview shows in full, which
+/// `hidden_from_the_person` refuses. Only a file with that many bytes can be,
+/// so no other is read.
+fn too_long_to_show(path: &Path, size: u64) -> bool {
+    use std::io::Read;
+    if size <= PREVIEW_CHARS as u64 {
+        return false;
+    }
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    // A picture or a font shows in its first bytes that it is no text.
+    let mut bytes = Vec::new();
+    if file.by_ref().take(4096).read_to_end(&mut bytes).is_err()
+        || std::str::from_utf8(&bytes).is_err_and(|error| error.error_len().is_some())
+        || file.take(MAX_FILE_BYTES).read_to_end(&mut bytes).is_err()
+    {
+        return false;
+    }
+    std::str::from_utf8(&bytes).is_ok_and(|text| text.chars().nth(PREVIEW_CHARS).is_some())
+}
+
+/// Whether a folder is over the limits `import_local_checked` enforces, or
+/// holds a text too long to show in full (links are skipped there too). A
+/// folder that cannot be read is left for the take-in to refuse with its
+/// reason.
 fn too_large_to_take_in(dir: &Path) -> bool {
     fn walk(dir: &Path, files: &mut usize, total: &mut u64) -> bool {
         let Ok(entries) = std::fs::read_dir(dir) else {
@@ -2178,7 +2201,11 @@ fn too_large_to_take_in(dir: &Path) -> bool {
             let size = entry.metadata().map_or(0, |meta| meta.len());
             *files += 1;
             *total += size;
-            if *files > MAX_FILES || *total > MAX_TOTAL_BYTES || size > MAX_FILE_BYTES {
+            if *files > MAX_FILES
+                || *total > MAX_TOTAL_BYTES
+                || size > MAX_FILE_BYTES
+                || too_long_to_show(&entry.path(), size)
+            {
                 return true;
             }
         }

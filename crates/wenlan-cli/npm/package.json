@@ -1,6 +1,6 @@
 {
   "name": "wenlan",
-  "version": "0.24.6",
+  "version": "0.24.8",
   "description": "Wenlan CLI and daemon: tell one agent, and the others know it",
   "keywords": [
     "ai-memory",

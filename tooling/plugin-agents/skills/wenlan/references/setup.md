@@ -37,7 +37,8 @@ Otherwise, push through automatically.
 
 ```bash
 for i in 1 2 3; do
-  curl -fsS -m 3 "${WENLAN_HOST:-http://127.0.0.1:7878}/api/health" && break
+  no_proxy="127.0.0.1,localhost,${no_proxy:-${NO_PROXY:-}}" \
+    curl -fsS -m 3 "${WENLAN_HOST:-http://127.0.0.1:7878}/api/health" && break
   sleep 1
 done
 ```
@@ -71,7 +72,7 @@ model and Steep choice.
 
 Once the daemon answers, run `wenlan setup --finish`: it also turns tool
 sync on and brings the person's AI-tool setup in, then prints a short report.
-Show the person that report, including its `To undo` line. There is no
+Show the person that report, including its `Undo` line. There is no
 separate adopt step.
 
 ### 3. Re-probe health
@@ -85,7 +86,8 @@ downloads the embedding model (about 210 MB) before it answers:
 healthy=
 deadline=$((SECONDS + 240))
 while [ "$SECONDS" -lt "$deadline" ]; do
-  if curl -fsS -m 3 "${WENLAN_HOST:-http://127.0.0.1:7878}/api/health" >/dev/null 2>&1; then
+  if no_proxy="127.0.0.1,localhost,${no_proxy:-${NO_PROXY:-}}" \
+    curl -fsS -m 3 "${WENLAN_HOST:-http://127.0.0.1:7878}/api/health" >/dev/null 2>&1; then
     healthy=1
     break
   fi

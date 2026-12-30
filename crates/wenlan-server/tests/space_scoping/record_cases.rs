@@ -494,7 +494,12 @@ pub fn registry_matches_catalog() {
 /// Space identity even when the feature is off and the lines are empty.
 pub async fn skill_rules_and_records_resolve_one_space() {
     let fixture = ScopeFixture::new().await;
-    for (space, expected_name) in [("work", "work"), ("personal", "personal")] {
+    for (space, expected_name) in [
+        ("work", "work"),
+        ("personal", "personal"),
+        // Other capitals mean the same Space (UX-SPACE-4).
+        ("Work", "work"),
+    ] {
         let (status, rules) = json_body(
             fixture
                 .send(

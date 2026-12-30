@@ -31,6 +31,7 @@ use wenlan_types::chat_check::{
     memory_link, page_link, ChatCheckResponse, ChatCheckSkipped, ChatReminder, DecisionSource,
     PastDecision, RememberedFact, SourcePageRef, CHAT_REMINDER_DAILY_CAP, CHAT_REMINDER_OP,
 };
+use wenlan_types::saved_from::{saved_from_another_tool, SAVED_FROM_NOTE};
 use wenlan_types::{MemoryItem, SearchResult};
 
 /// The work of one check must finish within this, or the route answers
@@ -179,6 +180,7 @@ async fn decision_source(
         memory_version: memory.version,
         page,
         link,
+        saved_by: memory.source_agent.clone(),
     })
 }
 
@@ -391,7 +393,8 @@ const STOPWORDS: &[&str] = &[
     "but", "all", "any", "now", "then", "there", "here", "just", "also", "please", "want", "need",
 ];
 
-fn tokens(text: &str) -> HashSet<String> {
+/// The words of `text` that carry its meaning, and pairs of CJK characters.
+pub(crate) fn tokens(text: &str) -> HashSet<String> {
     let lower = text.to_lowercase();
     let mut out = HashSet::new();
     let mut word = String::new();
@@ -817,17 +820,34 @@ pub async fn fact_context(
 }
 
 /// The context block the UserPromptSubmit hook hands the AI: the past
-/// decisions, then the remembered facts. Empty when there are neither.
-pub fn context_block(decisions: &[PastDecision], facts: &[RememberedFact]) -> String {
+/// decisions, then the remembered facts. Empty when there are neither. What
+/// another AI tool than `caller` saved carries that tool's name, for the credit
+/// the answer gives (UX-CHAT-36).
+pub fn context_block(
+    decisions: &[PastDecision],
+    facts: &[RememberedFact],
+    caller: Option<&str>,
+) -> String {
     let mut out = String::new();
+    let mut credited = false;
+    let mut credit = |source: &DecisionSource| {
+        let tool =
+            caller.and_then(|caller| saved_from_another_tool(source.saved_by.as_deref(), caller));
+        credited |= tool.is_some();
+        tool.map(|tool| format!(" [saved from {tool}]"))
+            .unwrap_or_default()
+    };
     if !decisions.is_empty() {
         out.push_str(
             "Past decisions in Wenlan that bear on this (check before contradicting them):\n",
         );
         for decision in decisions {
             out.push_str(&format!(
-                "- {}: {} ({})\n",
-                decision.decided_on, decision.decided, decision.source.link
+                "- {}: {} ({}){}\n",
+                decision.decided_on,
+                decision.decided,
+                decision.source.link,
+                credit(&decision.source)
             ));
         }
     }
@@ -837,8 +857,16 @@ pub fn context_block(decisions: &[PastDecision], facts: &[RememberedFact]) -> St
         }
         out.push_str("Wenlan remembers (from your earlier work):\n");
         for fact in facts {
-            out.push_str(&format!("- {} ({})\n", fact.fact, fact.source.link));
+            out.push_str(&format!(
+                "- {} ({}){}\n",
+                fact.fact,
+                fact.source.link,
+                credit(&fact.source)
+            ));
         }
+    }
+    if credited {
+        out.push_str(&format!("About [saved from ...]: {SAVED_FROM_NOTE}\n"));
     }
     out
 }

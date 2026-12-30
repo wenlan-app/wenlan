@@ -261,8 +261,8 @@ test("navigation destinations keep one primary workspace and restore page contex
   await expect(page.getByRole("button", { name: "連結", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(sidebar).toHaveCSS("width", "240px");
 
-  // Docs opens the page read last, as it was left (UX-FIND-4).
-  await openPrimaryDestination(page, "文件");
+  // Opened again from the sidebar, the page is as it was left (UX-FIND-4).
+  await openWikiNote(page, "History semantics");
   await expect(page.getByRole("tab", { name: "History semantics", exact: true })).toHaveAttribute("aria-selected", "true");
   await expect(editor).toBeVisible();
   await expect.poll(() => editor.evaluate(element => {
@@ -282,20 +282,19 @@ test("navigation destinations keep one primary workspace and restore page contex
   await page.locator("[data-sidebar-toggle]").click();
   await expect(sidebar).toHaveCSS("width", "0px");
   await page.locator("[data-sidebar-toggle]").click();
-  await openPrimaryDestination(page, "文件");
-  await page.getByRole("tab", { name: "History semantics", exact: true }).click();
+  await openWikiNote(page, "History semantics");
   await expect(editor).toBeVisible();
   expect(state.errors.pageErrors).toEqual([]); expect(state.errors.consoleErrors).toEqual([]);
 });
 
 
-test("the graph opens from the page list on a narrow dark workspace, with no More, Topics or Sources (UX-FIND-4)", async ({ page }) => {
+test("the graph opens from the page list on a narrow dark workspace, with no Topics or Sources (UX-FIND-4)", async ({ page }) => {
   const state = await setup(page, false, true);
   await page.setViewportSize({ width: 375, height: 812 });
   await page.locator("[data-sidebar-toggle]").click();
   const nav = page.getByRole("navigation", { name: "主要導覽", exact: true });
-  await expect(nav.getByRole("button", { name: "頁面", exact: true })).toBeVisible();
-  for (const name of ["圖譜", "主題", "來源", "更多"]) await expect(nav.getByRole("button", { name, exact: true })).toHaveCount(0);
+  await expect(nav.getByRole("button", { name: "技能", exact: true })).toBeVisible();
+  for (const name of ["主題", "來源"]) await expect(nav.getByRole("button", { name, exact: true })).toHaveCount(0);
   await capture(page, "navigation-dark-narrow.png");
   await openPrimaryDestination(page, "圖譜");
   await page.getByRole("button", { name: "所有主題", exact: true }).click();
@@ -303,12 +302,12 @@ test("the graph opens from the page list on a narrow dark workspace, with no Mor
   const topicsToolbar = page.locator(".entities-toolbar");
   await expect(topicsToolbar).toBeVisible();
   await expect(topicsToolbar.getByRole("searchbox", { name: "篩選主題", exact: true })).toBeVisible();
-  await expect(page.getByText("Ada Lovelace", { exact: true })).toBeVisible();
+  await expect(page.locator(".entities-view").getByText("Ada Lovelace", { exact: true })).toBeVisible();
   await capture(page, "people-topics-dark-narrow.png");
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.setViewportSize({ width: 1280, height: 800 });
   await expect(page.locator(".notes-workspace-sidebar")).toHaveCSS("width", "240px");
-  await expect(nav.getByRole("button", { name: "頁面", exact: true })).toBeVisible();
+  await expect(nav.getByRole("button", { name: "技能", exact: true })).toBeVisible();
   await capture(page, "people-topics-dark.png");
   expect(state.errors.pageErrors).toEqual([]); expect(state.errors.consoleErrors).toEqual([]);
 });
@@ -317,13 +316,14 @@ test("the graph opens from the page list on a narrow dark workspace, with no Mor
 test("a newly saved draft waits in its tab after browsing sources", async ({ page }) => {
   const state = await setup(page);
   await openPrimaryDestination(page, "文件");
-  await page.locator(".note-tab-create").click();
+  await page.getByRole("button", { name: "新增頁面或資料夾", exact: true }).click();
+  await page.getByRole("menuitem", { name: "新增頁面", exact: true }).click();
   await page.locator(".page-draft-title").fill("A page to return to");
   await page.locator(".page-draft-content").getByRole("textbox").fill("Keep this draft when I look at sources.");
   // Leave before the debounce: navigation must flush and remember the assigned id.
   await openSourceLibrary(page, HANT_SOURCE_LIBRARY);
   await expect(page.getByRole("heading", { name: "來源", exact: true })).toBeVisible();
-  await openPrimaryDestination(page, "文件");
+  await openWikiNote(page, "A page to return to");
   await expect(page.getByRole("tab", { name: "A page to return to", exact: true })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("heading", { name: "A page to return to", exact: true })).toBeVisible();
   await expect(page.locator(".cm-content[contenteditable=true]")).toContainText("Keep this draft when I look at sources.");

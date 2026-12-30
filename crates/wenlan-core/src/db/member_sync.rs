@@ -1172,7 +1172,9 @@ async fn apply_page(
         "UPDATE pages SET title=?2,content=?3,status=?4,kind=?5,review_required=?6,
                           version=version+1,last_modified=?7,changelog=?8,
                           embedding=CASE WHEN ?9 OR title<>?2 THEN NULL ELSE embedding END,
-                          last_compiled=CASE WHEN ?9 THEN ?7 ELSE last_compiled END,
+                          last_compiled=CASE WHEN ?9 AND COALESCE(stale_reason,'') NOT IN
+                                                  ('source_updated','source_removed')
+                                             THEN ?7 ELSE last_compiled END,
                           refresh_blocked_reason=CASE WHEN ?9 THEN NULL ELSE refresh_blocked_reason END,
                           source_revision=COALESCE(source_revision,0)+?9
           WHERE id=?1",

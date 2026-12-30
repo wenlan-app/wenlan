@@ -58,6 +58,10 @@ pub struct SteepNewListResponse {
     pub items: Vec<SteepNewItem>,
     /// Every item in the caller's scope, not just this page of items.
     pub total: u32,
+    /// Only short items an AI tool already read and left: no reason to start
+    /// another run until something new comes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub all_left: bool,
     /// Pass back as `cursor` for the next page; `None` on the last page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<String>,
@@ -306,6 +310,9 @@ pub enum SteepSetAsideReason {
     /// Too little to write a page from: one short item, or a group under
     /// the two-source / one-long-source floor.
     TooShort,
+    /// A page on it exists, and only a model that may not change that page is
+    /// set up: an AI tool adds it.
+    PageExists,
     /// Anything else: a model error or timeout, an item that changed or was
     /// taken while the page was written.
     #[serde(other)]

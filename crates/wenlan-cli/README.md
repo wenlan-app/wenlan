@@ -136,7 +136,7 @@ wenlan pages restore "Roadmap 2027" <version>
 wenlan pages links "Roadmap 2027"
 ```
 
-These commands act as an AI tool does, so the same limits apply. `wenlan pages delete` cannot remove a page a person wrote; delete those in the app.
+These commands act as an AI tool does, so the same limits apply, except that you can delete a page you wrote: type `wenlan pages delete` in your own terminal and answer yes. It goes to Archived pages and prints how to undo it. With `--yes`, or when an AI tool runs it, a page a person wrote stays.
 
 **`wenlan memories pending | confirm | forget | history`**
 
@@ -205,7 +205,7 @@ wenlan lint
 
 **`wenlan init`**
 
-Run it once inside a git repository. It makes a Space named after the repository, ties the two, and offers to connect the AI tools it finds. The first time, it also asks whether to open a pull request every day (Enter means yes; `wenlan repo bind --daily off` stops it). After that the terminal and AI tools started in that folder use that Space; `wenlan status` shows which one.
+You rarely need it: your own repository gets a Space named after it the first time you or an AI tool saves something there, and the terminal and AI tools started in that folder use it from then on. `wenlan status` shows which one. Run `wenlan init` to make the Space at once, to make one in a repository that is not yours, or to tie the repository so `wenlan repo publish` can open pull requests. The first publish asks whether to open one every day (Enter means yes; `wenlan repo bind --daily off` stops it).
 
 ```bash
 cd ~/Repos/acme-api
@@ -215,7 +215,7 @@ wenlan status
 
 **`wenlan spaces`**
 
-Manage Spaces by hand. `wenlan init` covers the usual case.
+Manage Spaces by hand. A repository of yours gets its own by itself.
 
 ```bash
 wenlan spaces list
@@ -253,8 +253,8 @@ The JSON lists what Wenlan holds back under `waiting` (`text`, `files`, `folder`
 Configure Wenlan's runtime mode.
 
 ```bash
-wenlan setup                  # interactive
-wenlan setup --basic          # local memory, no local model or API key needed; keeps saved ones
+wenlan setup                  # local memory, no local model or API key needed; keeps saved ones
+wenlan setup --basic          # the same
 wenlan setup --model qwen3.5-4b # download/select a local model
 wenlan setup --anthropic-api-key-env ANTHROPIC_API_KEY
 ```
@@ -409,7 +409,7 @@ wenlan open [OPTIONS]
 
 Options:
 
-- `--target <TARGET>`: Open page/<id>, memory/<id>, skill/<name>, rule/<key>, review, search, capture, activity, memories, or skills (e.g. --target 'rule/shared-h:My rule', where 'My rule' is the rule's heading).
+- `--target <TARGET>`: Open page/<id>, memory/<id>, skill/<name>, rule/<key>, rule-change/<id>, review, search, capture, activity, memories, or skills (e.g. --target 'rule/shared-h:My rule', where 'My rule' is the rule's heading).
 - `--default <WHERE>`: Choose where the menu bar icon opens Wenlan: auto, app or web. Possible values: `app`, `web`, `auto`.
 
 ### `wenlan capture`
@@ -1066,7 +1066,7 @@ Arguments:
 
 #### `wenlan pages files`
 
-Check the original files a page's material cards name (the page_files tool).
+Check the original files a page names (the page_files tool).
 
 ```text
 wenlan pages files [OPTIONS] <PAGE>
@@ -1094,7 +1094,7 @@ wenlan setup [OPTIONS]
 
 Options:
 
-- `--basic`: Set up without asking for a model or API key; saved ones are kept.
+- `--basic`: The same as no option: no model or API key is asked for, saved ones are kept.
 - `--model <MODEL_ID>`: Download and select a local model, for example qwen3.5-4b.
 - `--anthropic-api-key-env <ENV_VAR>`: Read an Anthropic key from this environment variable.
 - `-y, --yes`: Skip confirmation prompts where possible.
@@ -1660,6 +1660,58 @@ Options:
 
 - `--tool <TOOL>`: The AI tool to connect: `claude-code`, `codex` or `cursor`.
 
+**You**
+
+### `wenlan about-you`
+
+Read or change your About you page, the facts every AI tool of yours starts with.
+
+```text
+wenlan about-you [OPTIONS] [COMMAND]
+```
+
+#### `wenlan about-you add`
+
+Add one fact, such as "New to code".
+
+```text
+wenlan about-you add [OPTIONS] <FACT>
+```
+
+Arguments:
+
+- `<FACT>`: One short sentence.
+
+Options:
+
+- `--replaces <LINE>`: The line on the page it takes the place of.
+- `--until <YYYY-MM-DD>`: For a plan that ends: its last day. The line drops off after it.
+- `--said <WORDS>`: The person's own words, when an AI tool runs this for them.
+
+#### `wenlan about-you remove`
+
+Take one line off the page.
+
+```text
+wenlan about-you remove [OPTIONS] <LINE>
+```
+
+Arguments:
+
+- `<LINE>`: The line as it stands on the page.
+
+#### `wenlan about-you undo`
+
+Take the last change back.
+
+```text
+wenlan about-you undo [OPTIONS] [ID]
+```
+
+Arguments:
+
+- `[ID]`: The id of an earlier change.
+
 **Running**
 
 ### `wenlan connect`
@@ -2019,6 +2071,14 @@ Options:
 
 - `--type <SOURCE_TYPE>`: Kind of source. `okf` imports an OKF bundle (for example an OpenWiki folder). Pass --space to put the pages in one Space. Possible values: `directory` (A folder or single file of documents), `okf` (An OKF knowledge bundle). Default: `directory`.
 
+#### `wenlan sources list`
+
+The folders and files Wenlan reads, and what is wrong with one it cannot.
+
+```text
+wenlan sources list [OPTIONS]
+```
+
 #### `wenlan sources remove`
 
 Stop reading a folder or file source (what it already brought in stays), or delete Wenlan's saved copy of a link. Asks first.
@@ -2192,6 +2252,22 @@ Arguments:
 Options:
 
 - `--clear`: Clear the daemon-owned default save space.
+
+#### `wenlan spaces order`
+
+Show or change the order of Spaces and folders in the app's sidebar. The names you give go to the top, in that order. The others keep their place; those never placed follow A to Z, and what does not fit the window waits under More.
+
+```text
+wenlan spaces order [OPTIONS] [NAMES]...
+```
+
+Arguments:
+
+- `[NAMES]...`: Names as `wenlan spaces order` prints them: Spaces, and top-level folders.
+
+Options:
+
+- `--more <NAME>`: Put this one away under More. Can be given more than once.
 
 #### `wenlan spaces delete`
 

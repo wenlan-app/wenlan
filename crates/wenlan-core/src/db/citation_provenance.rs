@@ -78,7 +78,27 @@ struct CitationProvenance {
     affected_before: BTreeSet<String>,
     #[serde(default)]
     historical_locators: BTreeSet<String>,
+    /// Occurrences whose sentence an earlier map of this text found in the
+    /// words of its sources.
+    #[serde(default)]
+    said_before: BTreeSet<u32>,
     impacts: Vec<SourceLifecycleImpact>,
+}
+
+impl CitationProvenance {
+    fn once_said(&self) -> BTreeSet<u32> {
+        said_in(&self.citations)
+            .chain(self.said_before.iter().copied())
+            .collect()
+    }
+}
+
+/// The occurrences whose own sentence shares enough words with its sources.
+fn said_in(citations: &[PageCitation]) -> impl Iterator<Item = u32> + '_ {
+    citations
+        .iter()
+        .filter(|cite| cite.shares_words() && cite.scope == "sentence")
+        .map(|cite| cite.occurrence)
 }
 
 struct PageState {
@@ -178,6 +198,7 @@ async fn capture_kind_on(
         .await?;
     }
     let previous = previous.filter(|saved| matches_page(saved, &page));
+    let said_before = previous.as_ref().map(CitationProvenance::once_said);
     // A later explicit recheck can update the reference map without changing
     // prose/version. Keep the prior map in history, then snapshot that new map.
     let previous = if let (Some(saved), Some(json)) = (&previous, page.citations.as_deref()) {
@@ -233,6 +254,7 @@ async fn capture_kind_on(
                 affected_locators: BTreeSet::new(),
                 affected_before: BTreeSet::new(),
                 historical_locators: BTreeSet::new(),
+                said_before: said_before.unwrap_or_default(),
                 impacts: prior_impacts,
             }
         }
@@ -975,7 +997,7 @@ impl MemoryDB {
             while let Some(row)=chunks.next().await.map_err(sql)? {locators.push(row.get(0).map_err(sql)?);} drop(chunks);
             for page in pages {
                 capture_kind_on(&conn,&page,&locators,Some(record.state!=SourceLifecycleState::Active),&record.reason).await?;
-                conn.execute("UPDATE pages SET stale_reason='source_updated',refresh_blocked_reason=NULL,sources_updated_count=COALESCE(sources_updated_count,0)+1,source_revision=COALESCE(source_revision,0)+1,citations=NULL WHERE id=?1",[page]).await.map_err(sql)?;
+                conn.execute("UPDATE pages SET stale_reason=CASE stale_reason WHEN 'source_removed' THEN stale_reason ELSE 'source_updated' END,refresh_blocked_reason=NULL,sources_updated_count=COALESCE(sources_updated_count,0)+1,source_revision=COALESCE(source_revision,0)+1,citations=NULL WHERE id=?1",[page]).await.map_err(sql)?;
             }
             history.records.push(record);
             save(&conn,&key("source",&(space_id,&request.source,&request.source_id))?,&history).await?;
@@ -1014,6 +1036,24 @@ impl MemoryDB {
         Ok(serde_json::to_string(&effective_map(
             body, &citations, &inactive, &inactive,
         ))?)
+    }
+
+    /// The occurrences of `page`'s text whose sentence its sources said when it
+    /// was written, whatever they say now.
+    pub(crate) async fn once_said(&self, page: &Page) -> Result<BTreeSet<u32>, WenlanError> {
+        let conn = self.conn.lock().await;
+        let saved: Option<CitationProvenance> = load(&conn, &key("page", &page.id)?).await?;
+        let Some(now) = page_on(&conn, &page.id).await? else {
+            return Ok(BTreeSet::new());
+        };
+        let text = digest(&page.content);
+        let mut said: BTreeSet<u32> = said_in(&page.citations).collect();
+        if let Some(saved) =
+            saved.filter(|saved| saved.incarnation == now.incarnation && saved.body_digest == text)
+        {
+            said.extend(saved.once_said());
+        }
+        Ok(said)
     }
 
     /// None: no valid historical map. Some(false): concurrent writer won;

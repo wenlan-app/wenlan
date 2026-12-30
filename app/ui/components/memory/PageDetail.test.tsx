@@ -362,6 +362,37 @@ describe("PageDetail", () => {
     expect(screen.getByRole("heading", { level: 1, name: "libSQL Architecture" })).toBeInTheDocument();
   });
 
+  it("UX-SAVE-3 keeps the caret in the title after a refused rename, so Escape only cancels it", async () => {
+    const { renamePage } = await import("../../lib/tauri");
+    (renamePage as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("page title already exists"));
+    const { user } = renderWithQuery(<PageDetail {...defaultProps} />);
+
+    await screen.findByRole("heading", { level: 1, name: "libSQL Architecture" });
+    await user.click(screen.getByRole("button", { name: "Rename page" }));
+    await user.type(screen.getByRole("textbox", { name: "Page title" }), " two{Enter}");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Another page already has this title.");
+    expect(screen.getByRole("textbox", { name: "Page title" })).toHaveFocus();
+    expect(screen.getByRole("textbox", { name: "Page title" })).toHaveValue("libSQL Architecture two");
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("heading", { level: 1, name: "libSQL Architecture" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Rename page" })).toHaveFocus();
+    expect(defaultProps.onBack).not.toHaveBeenCalled();
+  });
+
+  it("puts the caret back in the title when Save title was clicked and the name was refused", async () => {
+    const { renamePage } = await import("../../lib/tauri");
+    (renamePage as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("page title already exists"));
+    const { user } = renderWithQuery(<PageDetail {...defaultProps} />);
+
+    await screen.findByRole("heading", { level: 1, name: "libSQL Architecture" });
+    await user.click(screen.getByRole("button", { name: "Rename page" }));
+    await user.type(screen.getByRole("textbox", { name: "Page title" }), " two");
+    await user.click(screen.getByRole("button", { name: "Save title" }));
+
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Page title" })).toHaveFocus();
+  });
+
   it("keeps a failed page rename retryable with the proposed title", async () => {
     const { renamePage } = await import("../../lib/tauri");
     (renamePage as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("daemon offline"));
@@ -375,7 +406,11 @@ describe("PageDetail", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not rename this page. Reload and try again.");
     expect(screen.getByRole("textbox", { name: "Page title" })).toHaveValue("Changed title");
-    expect(screen.getByRole("button", { name: "Reload page" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Reload page" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(screen.getByRole("textbox", { name: "Page title" })).toHaveValue("Changed title");
+    expect(screen.getByRole("textbox", { name: "Page title" })).toHaveFocus();
   });
 
   it.each([
@@ -1511,7 +1546,7 @@ describe("PageDetail", () => {
     expect(screen.queryByText("update blocked: citations couldn't be verified")).not.toBeInTheDocument();
   });
 
-  it("confirms before re-distilling a user-edited page", async () => {
+  it("UX-HAND-12: updates a page the person edited without asking, and says when only an AI tool can", async () => {
     const { getPage, redistillPage } = await import("../../lib/tauri");
     (getPage as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
       id: "concept_abc",
@@ -1528,17 +1563,43 @@ describe("PageDetail", () => {
       last_modified: "2026-04-08T12:00:00+00:00",
       user_edited: true,
     });
+    (redistillPage as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      status: "ok",
+      updated: false,
+      reason: "waits_for_ai_tool",
+    });
     const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
     const { user } = renderWithQuery(<PageDetail {...defaultProps} />);
 
     await screen.findByText("Edited Page");
     await clickUpdateFromSources(user);
 
-    expect(confirmSpy).toHaveBeenCalledWith(
-      i18n.t("pageDetail.redistillEditedConfirm"),
-    );
-    expect(redistillPage).not.toHaveBeenCalled();
+    // It only adds and corrects, so there is nothing to be asked about.
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(redistillPage).toHaveBeenCalled();
+    expect(await screen.findByText(i18n.t("noteReview.waitsForAiTool"))).toBeTruthy();
     confirmSpy.mockRestore();
+  });
+
+  it.each(["source_removed", "some sentences are not checked yet"])(
+    "UX-ASK-10: names no AI tool when an update changed nothing because of %s", async (reason) => {
+      const { redistillPage } = await import("../../lib/tauri");
+      (redistillPage as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ status: "ok", updated: false, reason });
+      const { user } = renderWithQuery(<PageDetail {...defaultProps} />);
+      await screen.findByText("libSQL Architecture");
+      await clickUpdateFromSources(user);
+      expect(await screen.findByText("The page was not changed. It may still be out of date.")).toBeTruthy();
+    },
+  );
+
+  it("says a suggestion waits when an update only disagrees with the person's own sentence", async () => {
+    const { redistillPage } = await import("../../lib/tauri");
+    (redistillPage as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ status: "ok", updated: false, suggested: 1 });
+    const { user } = renderWithQuery(<PageDetail {...defaultProps} />);
+
+    await screen.findByText("libSQL Architecture");
+    await clickUpdateFromSources(user);
+    expect(await screen.findByText("1 suggestion waiting")).toBeTruthy();
   });
 
   it("clears re-distill notices when navigating between pages", async () => {

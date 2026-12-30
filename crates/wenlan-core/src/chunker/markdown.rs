@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::traits::{ChunkContext, ChunkInfo, ChunkingStrategy};
 use super::MAX_CONTENT_TOKENS;
-use text_splitter::{ChunkConfig, MarkdownSplitter};
+use text_splitter::{ChunkConfig, ChunkSizer, MarkdownSplitter};
 use tokenizers::Tokenizer;
 
 /// Either splitter flavour: character-sized (fallback) or token-sized (BGE).
@@ -12,6 +12,34 @@ enum Splitter {
     Chars(MarkdownSplitter<text_splitter::Characters>),
     // Boxed: a `Tokenizer` carries its vocab maps, dwarfing the char variant.
     Tokens(Box<MarkdownSplitter<Tokenizer>>),
+}
+
+/// Longest stretch, in characters, given to the token splitter at once. For
+/// every chunk the splitter counts the tokens of all the text still in front of
+/// it, so without this a 1 MB page takes minutes. Shorter pages are split as a
+/// whole.
+const TOKEN_WINDOW_CHARS: usize = 32 * 1024;
+
+fn token_chunk_indices<'a, S: ChunkSizer>(
+    splitter: &MarkdownSplitter<S>,
+    content: &'a str,
+) -> Vec<(usize, &'a str)> {
+    // Bytes are never fewer than characters, so this counts nothing.
+    if content.len() <= TOKEN_WINDOW_CHARS {
+        return splitter.chunk_indices(content).collect();
+    }
+    let window_splitter = MarkdownSplitter::<text_splitter::Characters>::new(
+        ChunkConfig::new(TOKEN_WINDOW_CHARS).with_trim(false),
+    );
+    let mut indices = Vec::new();
+    for (window_offset, window) in window_splitter.chunk_indices(content) {
+        indices.extend(
+            splitter
+                .chunk_indices(window)
+                .map(|(offset, chunk)| (window_offset + offset, chunk)),
+        );
+    }
+    indices
 }
 
 /// Markdown chunking strategy backed by `text-splitter` (which uses
@@ -82,7 +110,7 @@ impl ChunkingStrategy for MarkdownStrategy {
         // collect the (offset, text) pairs inside the match before mapping.
         let indices: Vec<(usize, &str)> = match &self.splitter {
             Splitter::Chars(s) => s.chunk_indices(content).collect(),
-            Splitter::Tokens(s) => s.chunk_indices(content).collect(),
+            Splitter::Tokens(s) => token_chunk_indices(s, content),
         };
 
         indices
@@ -217,6 +245,44 @@ mod tests {
         assert_eq!(chunks.len(), 1);
         assert_eq!(chunks[0].semantic_unit, Some("section_h0".to_string()));
         assert!(chunks[0].content.contains("plain markdown content"));
+    }
+
+    /// One paragraph of many lines, as pasted text often is: the splitter has
+    /// no blank line to stop at, so only the window keeps the work bounded.
+    #[test]
+    fn a_long_page_is_split_in_bounded_work_and_keeps_every_word() {
+        struct CountingSizer {
+            bytes_sized: std::cell::Cell<usize>,
+        }
+        impl ChunkSizer for CountingSizer {
+            fn size(&self, text: &str) -> usize {
+                self.bytes_sized.set(self.bytes_sized.get() + text.len());
+                text.split_whitespace().count()
+            }
+        }
+        let sizer = CountingSizer {
+            bytes_sized: std::cell::Cell::new(0),
+        };
+        let splitter = MarkdownSplitter::new(ChunkConfig::new(250..=500).with_sizer(&sizer));
+        let text: String = (0..12_000)
+            .map(|line| format!("Line {line} of a long pasted text, 世界 café.\n"))
+            .collect();
+
+        let indices = token_chunk_indices(&splitter, &text);
+
+        let mut previous_end = 0;
+        for (start, chunk) in &indices {
+            assert_eq!(&text[*start..start + chunk.len()], *chunk);
+            assert!(text[previous_end..*start].trim().is_empty());
+            previous_end = start + chunk.len();
+        }
+        assert!(text[previous_end..].trim().is_empty());
+        assert!(
+            sizer.bytes_sized.get() <= text.len() * 30,
+            "sized {} bytes for {} input bytes",
+            sizer.bytes_sized.get(),
+            text.len()
+        );
     }
 
     #[test]

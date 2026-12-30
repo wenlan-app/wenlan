@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { openTopicMenu } from "./helpers/topicTools";
 import { expect, test, type Page } from "@playwright/test";
+import { openPrimaryDestination } from "./helpers/primaryNavigation";
 import { openSpaceEntity } from "./helpers/spaceEntity";
 import { collectBrowserErrors, installTauriMock } from "./tauriMock";
 
 async function openSpaces(page: Page): Promise<void> {
-  await page
-    .getByRole("navigation", { name: "Primary navigation" })
-    .getByRole("button", { name: /^(All Spaces|More \(\d+\))$/ })
-    .click();
+  await openPrimaryDestination(page, "Spaces");
   await expect(page.getByRole("heading", { level: 1, name: "Spaces" })).toHaveClass(/sr-only/);
   await expect(page.locator(".spaces-overview-header")).toBeVisible();
 }
@@ -29,12 +27,12 @@ test("closes the 899px drawer before history and moves focus safely at the 900px
   });
   await page.goto("/");
   await page.getByTitle("Show sidebar").click();
-  await page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: /^(All Spaces|More \(\d+\))$/ }).click();
+  await openPrimaryDestination(page, "Spaces");
   await page.getByRole("button", { name: "Wenlan", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Wenlan" })).toBeVisible();
 
   await page.getByTitle("Show sidebar").click();
-  await page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: /^(All Spaces|More \(\d+\))$/ }).focus();
+  await page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: "Skills", exact: true }).focus();
   await page.keyboard.press("Escape");
   const primarySidebar = page.locator('aside[aria-label="Primary navigation"]');
   await expect(primarySidebar).toHaveAttribute("aria-hidden", "true");
@@ -46,7 +44,7 @@ test("closes the 899px drawer before history and moves focus safely at the 900px
 
   await page.getByRole("button", { name: "Wenlan", exact: true }).click();
   await page.getByTitle("Show sidebar").click();
-  const drawerDestination = page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: /^(All Spaces|More \(\d+\))$/ });
+  const drawerDestination = page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: "Skills", exact: true });
   await drawerDestination.focus();
   await page.setViewportSize({ width: 900, height: 900 });
   // A legacy collapsed preference migrates to a hidden labels sidebar.
@@ -70,7 +68,7 @@ test("an explicitly visible icon sidebar preserves destination focus at 900px", 
   const sidebar = page.locator('aside[aria-label="Primary navigation"]');
   const toggle = page.getByTitle("Show sidebar");
   await toggle.click();
-  const destination = page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: /^(All Spaces|More \(\d+\))$/ });
+  const destination = page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: "Skills", exact: true });
   await destination.focus();
   await expect(destination).toBeFocused();
   await page.setViewportSize({ width: 900, height: 900 });
@@ -103,7 +101,7 @@ test("turns a non-Error Spaces rejection into a recoverable inline failure", asy
 
   const archiveRow = page.getByTestId("space-row-space-archive");
   await archiveRow.hover();
-  await archiveRow.getByRole("button", { name: "Actions for Archive" }).click();
+  await archiveRow.getByRole("button", { name: "Actions for Archive", exact: true }).click();
   await page.getByRole("menuitem", { name: "Rename" }).click();
   await page.getByRole("textbox", { name: "Name", exact: true }).fill("Archive Retry");
   await page.getByRole("textbox", { name: "Name", exact: true }).press("Enter");

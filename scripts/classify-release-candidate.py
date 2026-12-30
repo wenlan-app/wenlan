@@ -39,13 +39,17 @@ def _load_promotion():
     return module
 
 
-def base_main_ci_succeeded(api: object, repository: str, base_sha: str) -> None:
-    """Raise unless the exact base main commit's push CI already succeeded.
+def base_main_ci_succeeded(
+    api: object, repository: str, base_sha: str, line: str
+) -> None:
+    """Raise unless the exact base commit's push CI already succeeded on its line.
 
     No waiting: a pending or failed main run means the candidate runs the full
     matrix itself rather than holding the Release PR for main.
     """
-    _load_promotion().verify_main_ci(api, repository, base_sha, wait_seconds=0)
+    _load_promotion().verify_main_ci(
+        api, repository, base_sha, line=line, wait_seconds=0
+    )
 
 
 def classify(
@@ -67,9 +71,10 @@ def classify(
     except Exception as error:
         return False, f"{type(error).__name__}: {error}"
     if main_ci is not None:
-        base_sha = event["pull_request"]["base"]["sha"]
+        base = event["pull_request"]["base"]
+        base_sha = base["sha"]
         try:
-            main_ci(api, repository, base_sha)
+            main_ci(api, repository, base_sha, base["ref"])
         except Exception as error:
             return False, (
                 f"base main CI at {base_sha} has not succeeded "

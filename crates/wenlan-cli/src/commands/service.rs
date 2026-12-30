@@ -101,9 +101,9 @@ pub enum BackgroundCommand {
     Off,
 }
 
-pub async fn run_background(command: BackgroundCommand) -> Result<()> {
+pub async fn run_background(command: BackgroundCommand, quiet: bool) -> Result<()> {
     match command {
-        BackgroundCommand::On => start(false).await,
+        BackgroundCommand::On => start(false, quiet).await,
         BackgroundCommand::Off => stop().await,
     }
 }
@@ -121,14 +121,24 @@ pub(crate) enum Started {
 
 /// `wenlan start`: keep Wenlan running, and show the menu bar icon unless
 /// `--no-menubar` hides it until the next plain start.
-pub async fn start(no_menubar: bool) -> Result<()> {
+pub async fn start(no_menubar: bool, quiet: bool) -> Result<()> {
     let root = wenlan_core::config::data_root();
     // The choice is saved first so the icon the daemon starts follows it.
     // A start refused before it touched the service changes nothing, so the
     // earlier choice is put back; after a later failure the daemon may
     // already have read it, so it stays.
     let was_enabled = !icon::icon_off(&root);
-    icon::set_icon_enabled(&root, !no_menubar)?;
+    // One that cannot be saved does not keep Wenlan off.
+    if let Err(error) = icon::set_icon_enabled(&root, !no_menubar) {
+        if no_menubar {
+            return Err(error);
+        }
+        eprintln!(
+            "Could not bring the {} back: {}",
+            wenlan_core::menubar::icon_noun(false),
+            crate::client::recovery::display_error(&error)
+        );
+    }
     let started = match start_background().await {
         Ok(started) => started,
         Err(error) => {
@@ -144,6 +154,9 @@ pub async fn start(no_menubar: bool) -> Result<()> {
             return Err(error);
         }
     };
+    if quiet && !no_menubar && matches!(started, Started::Running { .. } | Started::Registered) {
+        return Ok(());
+    }
     match &started {
         Started::Running { base_url } => println!("Wenlan is running at {base_url}"),
         Started::Registered => println!("Wenlan was started."),
@@ -176,6 +189,24 @@ pub async fn start(no_menubar: bool) -> Result<()> {
 /// already answers for this data root is left as it is: nothing is restarted,
 /// and the icon the daemon shows is not touched.
 pub(crate) async fn start_background() -> Result<Started> {
+    let started = start_or_find_running().await;
+    if matches!(started, Err(_) | Ok(Started::Pending { .. }))
+        && wenlan_core::disk::is_full(&wenlan_core::config::data_root())
+    {
+        anyhow::bail!(
+            "This computer's disk is full, so Wenlan could not start. Free some space, then run `wenlan start`."
+        );
+    }
+    let root = wenlan_core::config::data_root();
+    if matches!(started, Err(_) | Ok(Started::Pending { .. }))
+        && wenlan_core::pages_folder::library_refuses(&root)
+    {
+        anyhow::bail!(wenlan_core::pages_folder::locked_line(&root));
+    }
+    started
+}
+
+async fn start_or_find_running() -> Result<Started> {
     #[cfg(target_os = "linux")]
     if no_service_manager()? {
         return start_for_this_session().await;
@@ -286,11 +317,15 @@ async fn start_for_this_session() -> Result<Started> {
     };
     let started = tokio::select! {
         started = wait_for_first_health(SERVICE_LABEL, &log_marks) => started?,
-        status = exited => anyhow::bail!(
-            "Wenlan stopped right after it started ({}). Its output is in {}.",
-            status?,
-            log_path.display()
-        ),
+        status = exited => {
+            let status = status?;
+            let log = std::fs::read_to_string(&log_path).unwrap_or_default();
+            anyhow::bail!(
+                "Wenlan stopped right after it started. {}. All its output is in {}.",
+                last_words(&log).unwrap_or(&format!("It ended with {status}")),
+                log_path.display()
+            )
+        }
     };
     eprintln!(
         "This system cannot keep Wenlan running in the background (no systemd user session). After this computer restarts, run `wenlan start` again."
@@ -304,6 +339,15 @@ async fn start_for_this_session() -> Result<Started> {
         },
         started => started,
     })
+}
+
+/// Why the daemon ended, as it said last: `Error: <why>`.
+#[cfg(any(target_os = "linux", test))]
+fn last_words(log: &str) -> Option<&str> {
+    log.lines()
+        .rev()
+        .find_map(|line| line.strip_prefix("Error: "))
+        .map(|why| why.trim_end_matches('.'))
 }
 
 /// Whether this computer has a background service that can be asked about.
@@ -1728,8 +1772,30 @@ pub async fn restart() -> Result<()> {
     #[cfg(target_os = "linux")]
     if no_service_manager()? {
         shut_down_daemon(false).await?;
-        return start(icon::icon_off(&wenlan_core::config::data_root())).await;
+        return start(icon::icon_off(&wenlan_core::config::data_root()), false).await;
     }
+    let base_url = restart_service().await?;
+    println!(
+        "Restarted {}; daemon healthy at {}.",
+        SERVICE_LABEL, base_url
+    );
+    Ok(())
+}
+
+/// [`restart`] without its report, for a command that says its own.
+async fn restart_quietly() -> Result<()> {
+    #[cfg(target_os = "linux")]
+    if no_service_manager()? {
+        shut_down_daemon(false).await?;
+        start_background().await?;
+        return Ok(());
+    }
+    restart_service().await?;
+    Ok(())
+}
+
+/// Restart the registered service; the address it answers at.
+async fn restart_service() -> Result<String> {
     if !is_installed() {
         anyhow::bail!("Wenlan background process is not set up. Run `wenlan start` first.");
     }
@@ -1758,11 +1824,122 @@ pub async fn restart() -> Result<()> {
     )
     .await?;
     remove_autostart_off_marker()?;
-    println!(
-        "Restarted {}; daemon healthy at {}.",
-        SERVICE_LABEL, base_url
-    );
-    Ok(())
+    Ok(base_url)
+}
+
+/// What [`ready_after_setup`] found or did.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum AfterSetup {
+    /// Wenlan runs and is not older than this command.
+    Running,
+    /// It was off; it runs now.
+    Started,
+    /// It still ran the version from before an update; it runs this one now.
+    Updated,
+    /// It still runs that older version, even after a restart.
+    StillOlder(String),
+    /// It is not running, and the reason with the next command, if there is
+    /// one to say.
+    NotRunning(Option<String>),
+}
+
+/// Setup is done only when the Wenlan it set up is the one running: a stopped
+/// one is started, and one still running from before an update is restarted.
+/// Turned off with `wenlan stop`, another host, or `WENLAN_NO_AUTOSTART`
+/// leaves it as it is.
+pub(crate) async fn ready_after_setup(base_url: &str) -> AfterSetup {
+    let running = running_version(base_url).await;
+    let ours = wenlan_core::home_bin::Version::parse(env!("CARGO_PKG_VERSION")).ok();
+    let older = matches!((&running, &ours), (Some(Some(running)), Some(ours)) if running < ours);
+    if running.is_some() && !older {
+        return AfterSetup::Running;
+    }
+    if !is_service_url(base_url)
+        || !crate::client::recovery::autostart_allowed_from_env(true)
+        || wenlan_core::config::isolated_data_root().is_some()
+    {
+        return if running.is_some() {
+            AfterSetup::Running
+        } else {
+            AfterSetup::NotRunning(None)
+        };
+    }
+    if older {
+        return replace_older(base_url, ours).await;
+    }
+    if autostart_off_marker_exists() {
+        return AfterSetup::NotRunning(Some(
+            "Wenlan is stopped (`wenlan stop`). `wenlan open` turns it back on.".into(),
+        ));
+    }
+    if let Some(another) = crate::client::recovery::another_program_at(base_url).await {
+        return AfterSetup::NotRunning(Some(another.to_string()));
+    }
+    println!("Starting Wenlan…");
+    // One started a moment ago holds its address before it answers, and
+    // starting it again would be refused.
+    if super::web::listens(base_url).await {
+        let health = format!("{base_url}/api/health");
+        return match poll_health(&health, std::time::Duration::from_secs(30)).await {
+            // Too busy to answer at first, it can be the one from before an update.
+            Ok(()) => match (running_version(base_url).await, &ours) {
+                (Some(Some(running)), Some(now)) if running < *now => {
+                    replace_older(base_url, ours).await
+                }
+                _ => AfterSetup::Started,
+            },
+            Err(_) => still_starting(),
+        };
+    }
+    match start_background().await {
+        Ok(Started::Pending { .. }) => still_starting(),
+        Ok(_) => AfterSetup::Started,
+        Err(_) if super::web::listens(base_url).await => still_starting(),
+        Err(error) => AfterSetup::NotRunning(Some(format!(
+            "Wenlan did not start. {error:#} Run `wenlan start` to try again."
+        ))),
+    }
+}
+
+/// Restart a Wenlan that runs a version from before an update.
+async fn replace_older(base_url: &str, ours: Option<wenlan_core::home_bin::Version>) -> AfterSetup {
+    if let Err(error) = restart_quietly().await {
+        eprintln!("wenlan: could not restart Wenlan: {error:#}");
+    }
+    // The service can run another copy, such as the desktop app's own.
+    match running_version(base_url).await {
+        Some(Some(running)) if Some(&running) < ours.as_ref() => {
+            AfterSetup::StillOlder(running.to_string())
+        }
+        Some(_) => AfterSetup::Updated,
+        None if super::web::listens(base_url).await => still_starting(),
+        None => AfterSetup::NotRunning(Some(
+            "Wenlan is not running after its update. Run `wenlan start`.".into(),
+        )),
+    }
+}
+
+fn still_starting() -> AfterSetup {
+    AfterSetup::NotRunning(Some(
+        "Wenlan is still starting; a first start downloads a 210 MB search model. `wenlan status` says when it is ready.".into(),
+    ))
+}
+
+/// The version of the Wenlan answering at `base_url`: `None` when none
+/// answers, `Some(None)` when it does not say one this command can read.
+async fn running_version(base_url: &str) -> Option<Option<wenlan_core::home_bin::Version>> {
+    let health = lifecycle_http_client(std::time::Duration::from_secs(5))
+        .ok()?
+        .get(format!("{base_url}/api/health"))
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?
+        .json::<wenlan_types::responses::HealthResponse>()
+        .await
+        .ok()?;
+    Some(wenlan_core::home_bin::Version::parse(&health.version).ok())
 }
 
 /// Start the already-registered Wenlan service without stopping or replacing it.
@@ -1808,6 +1985,82 @@ pub fn is_installed() -> bool {
     }
 }
 
+/// Whether Wenlan answers at `base_url`, and when it does not, why and the
+/// next command.
+async fn health_line(base_url: &str) -> String {
+    let url = format!("{base_url}/api/health");
+    let answer = reqwest::get(&url).await;
+    let why = match answer {
+        Ok(resp) if resp.status().is_success() => {
+            match resp.json::<wenlan_types::responses::HealthResponse>().await {
+                Ok(_) => return format!("Health: ok ({url})"),
+                Err(error) => format!("unreadable answer ({error})"),
+            }
+        }
+        Ok(resp) => format!("unhealthy (status {})", resp.status()),
+        Err(error) if error.is_connect() && is_service_url(base_url) => {
+            return if autostart_off_marker_exists() {
+                "Health: stopped with `wenlan stop`. `wenlan open` turns it back on.".into()
+            } else {
+                format!("Health: not running ({url}). `wenlan open` starts it.")
+            };
+        }
+        Err(error) => format!("not reachable ({error}). Next: `wenlan doctor`"),
+    };
+    match crate::client::recovery::another_program_at(base_url).await {
+        Some(another) => format!("Health: {another}"),
+        None => format!("Health: {why}"),
+    }
+}
+
+/// What works less well than it should and would otherwise go unsaid: a
+/// library this account may not write in, a damaged settings file, and search without its model.
+pub(super) async fn print_what_is_missing() {
+    let root = wenlan_core::config::data_root();
+    if wenlan_core::pages_folder::library_refuses(&root) {
+        println!("Library: {}", wenlan_core::pages_folder::locked_line(&root));
+    }
+    if let Some(problem) = wenlan_core::config::settings_problem() {
+        println!("Settings: {problem}");
+    }
+    if let Some(line) = missing_search_model().await {
+        println!("{line}");
+    }
+}
+
+/// Why search finds exact words only, when it does.
+pub(super) async fn missing_search_model() -> Option<String> {
+    let client = lifecycle_http_client(std::time::Duration::from_secs(5)).ok()?;
+    let url = format!("{}/api/status", origin_host_from_env());
+    let status = client
+        .get(url)
+        .send()
+        .await
+        .ok()?
+        .json::<wenlan_types::responses::StatusResponse>()
+        .await
+        .ok()?;
+    search_line(&status.embedding_model)
+}
+
+/// Search without its model finds the words typed and nothing by meaning.
+fn search_line(model: &wenlan_types::responses::EmbeddingModelStatus) -> Option<String> {
+    use wenlan_types::responses::EmbeddingModelStatus::{Ready, Unavailable};
+    match model {
+        Ready => None,
+        Unavailable { reason } if reason.is_empty() => {
+            Some("Search: by exact words for now; the search model is still loading.".into())
+        }
+        // Core gives this advice only when the download is what failed.
+        Unavailable { reason } if !reason.contains("The first start downloads it") => Some(
+            format!("Search: by exact words only, because the search model could not be loaded. {reason}"),
+        ),
+        Unavailable { .. } => Some(
+            "Search: by exact words only, because the 210 MB search model could not be downloaded from huggingface.co. Wenlan keeps trying; check that this computer can reach it.".into(),
+        ),
+    }
+}
+
 pub async fn print_status() -> Result<()> {
     #[cfg(target_os = "windows")]
     {
@@ -1834,18 +2087,8 @@ pub async fn print_status() -> Result<()> {
         Err(e) => println!("Service unit: unable to resolve ({})", e),
     }
 
-    let url = format!("{}/api/health", origin_host_from_env());
-    match reqwest::get(&url).await {
-        Ok(resp) if resp.status().is_success() => {
-            println!("Health: ok ({})", url);
-        }
-        Ok(resp) => {
-            println!("Health: unhealthy (status {})", resp.status());
-        }
-        Err(e) => {
-            println!("Health: not reachable ({e}). Next: `wenlan doctor`");
-        }
-    }
+    println!("{}", health_line(&origin_host_from_env()).await);
+    print_what_is_missing().await;
     println!("{}", icon::status_line(&wenlan_core::config::data_root()));
 
     Ok(())
@@ -1873,6 +2116,28 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn ux_cli_4_status_says_when_search_has_no_model() {
+        use wenlan_types::responses::EmbeddingModelStatus::{Ready, Unavailable};
+        assert_eq!(search_line(&Ready), None);
+        let line = |reason: &str| {
+            search_line(&Unavailable {
+                reason: reason.into(),
+            })
+            .unwrap()
+        };
+        assert!(line("").contains("still loading"));
+        assert!(
+            line("could not load it. The first start downloads it from huggingface.co; check")
+                .contains("could not be downloaded from huggingface.co")
+        );
+        let damaged = line("If the cached files are damaged, delete that cache directory");
+        assert!(
+            damaged.contains("delete that cache directory") && !damaged.contains("huggingface.co"),
+            "{damaged}"
+        );
+    }
 
     #[test]
     fn local_daemon_url_keeps_validated_loopback_origin_exact() {
@@ -2445,6 +2710,16 @@ mod tests {
         assert!(note.contains("210 MB embedding model"), "{note}");
         assert!(note.contains("`wenlan status`"), "{note}");
         assert!(note.contains("If it stays down"), "{note}");
+    }
+
+    #[test]
+    fn a_start_that_fails_repeats_the_daemons_last_words() {
+        let log = " INFO starting\nError: The library is newer. Upgrade Wenlan.\n";
+        assert_eq!(
+            last_words(log),
+            Some("The library is newer. Upgrade Wenlan")
+        );
+        assert_eq!(last_words(" INFO starting\n"), None);
     }
 
     #[test]

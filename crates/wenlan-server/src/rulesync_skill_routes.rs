@@ -25,11 +25,11 @@ use wenlan_types::personal_rules::WebSuggestionStatus;
 use wenlan_types::rulesync::RulesSetupCode as Code;
 use wenlan_types::rulesync::RulesSyncReport;
 use wenlan_types::rulesync_skill::{
-    SaveSkillRequest, SaveSkillResult, SavedSkillScope, SavedSkillTool, SkillDeliveryChange,
-    SkillDeliveryFile, SkillDeliveryPreview, SkillPermissionChange, SkillProposal,
-    SkillProposalChanges, SkillProposalOrigin, SkillProposalsResponse, SkillReviewAction,
-    SkillReviewRequest, WithdrawSkillsRequest, WithdrawSkillsResponse, PENDING_SKILLS_COMMAND,
-    SKILL_UNCHANGED,
+    SaveSkillQuery, SaveSkillRequest, SaveSkillResult, SavedSkillScope, SavedSkillTool,
+    SkillDeliveryChange, SkillDeliveryFile, SkillDeliveryPreview, SkillPermissionChange,
+    SkillProposal, SkillProposalChanges, SkillProposalOrigin, SkillProposalsResponse,
+    SkillReviewAction, SkillReviewRequest, SkillUndo, WithdrawSkillsRequest,
+    WithdrawSkillsResponse, PENDING_SKILLS_COMMAND, SKILL_CHANGED_SINCE_READ, SKILL_UNCHANGED,
 };
 use wenlan_types::skill_registry::{InstalledSkill, InstalledSkillRow, Scope, Verdict};
 
@@ -40,6 +40,9 @@ use crate::rulesync_routes::{
     require_local_person, Setup, SkillPackages, SkillReviewDelivery, UnsupportedRulesyncState,
 };
 use crate::state::SharedState;
+#[cfg(test)]
+pub(crate) use renders::all_renderers;
+use renders::CardRenders;
 
 const SKILL_STATE: &str = "skills.json";
 const SKILL_BLOBS: &str = "skills-blobs";
@@ -51,6 +54,8 @@ const MAX_QUIET_DRAFTS: usize = 200;
 
 #[path = "rulesync_skill_ai_tool.rs"]
 pub(crate) mod ai_tool;
+#[path = "rulesync_skill_renders.rs"]
+mod renders;
 #[path = "rulesync_skill_sent.rs"]
 mod sent;
 #[path = "rulesync_skill_twin.rs"]
@@ -59,8 +64,9 @@ mod twin;
 pub(crate) use sent::flow_agent_save_where;
 pub(crate) use sent::{
     flow_agent_save, is_sent_edit, may_send_edit, send_tool_edits, send_tool_edits_left_for,
-    sent_edit_lines, undo_sent_edit,
+    sent_edit_lines, undo_sent_edit, untold_skills,
 };
+pub(crate) use twin::TakenIn;
 
 pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<SharedState> {
     router
@@ -124,7 +130,10 @@ fn submitter(headers: &HeaderMap) -> Result<Submitter, ServerError> {
     crate::agent_presence::agent_name_header(headers)
         .map(str::trim)
         .filter(|name| {
-            !name.is_empty() && name.len() <= 128 && skill_registry::printable(name) == *name
+            !name.is_empty()
+                && name.len() <= 128
+                && skill_registry::printable(name) == *name
+                && *name != wenlan_types::rulesync_skill::FROM_LIBRARY
         })
         .map(|name| Submitter::Agent(name.into()))
         .ok_or_else(|| {
@@ -136,12 +145,20 @@ fn submitter(headers: &HeaderMap) -> Result<Submitter, ServerError> {
 
 async fn save_skill(
     headers: HeaderMap,
+    axum::extract::Query(query): axum::extract::Query<SaveSkillQuery>,
     Json(request): Json<SaveSkillRequest>,
 ) -> Result<Json<SaveSkillResult>, ServerError> {
     require_personal_scope(&headers)?;
     let caller = submitter(&headers)?;
-    work_on_disk(move || save_skill_on(&Setup::system().map_err(validation)?, caller, request))
-        .await
+    work_on_disk(move || {
+        save_skill_on(
+            &Setup::system().map_err(validation)?,
+            caller,
+            request,
+            query.read_version.as_deref(),
+        )
+    })
+    .await
 }
 
 /// The save behind `save_skill`, on any setup.
@@ -149,13 +166,13 @@ pub(crate) fn save_skill_on(
     setup: &Setup,
     caller: Submitter,
     request: SaveSkillRequest,
+    read_version: Option<&str>,
 ) -> Result<SaveSkillResult, ServerError> {
     let files = skills::uploaded_files(&request).map_err(validation)?;
-    let lock = setup.lock().map_err(failed_store)?;
-    let mut store = SkillStore::open(&setup.data).map_err(failed_store)?;
-    let outdated = matches!(&caller, Submitter::Agent(agent) if store.state.tell_outdated(agent, &request.name, false));
-    let result = match caller {
+    match caller {
         Submitter::Person => {
+            let lock = setup.lock().map_err(failed_store)?;
+            let mut store = SkillStore::open(&setup.data).map_err(failed_store)?;
             store.state.flowed.retain(|old| old.name != request.name);
             refuse_installed_name(&request.name).map_err(conflict)?;
             if store.state.review_holds.contains_key(&request.name) {
@@ -171,41 +188,92 @@ pub(crate) fn save_skill_on(
             // The person's own edit through Wenlan: a skill they share
             // with their team takes the team's copy along.
             crate::team_routes::skills::follow_person_edit(&request.name);
-            saved(request.name, unchanged)
+            Ok(saved(request.name, unchanged))
         }
-        Submitter::Agent(agent) => {
-            // The same skill under another name is the one already
-            // there: no second card for it (UX-SKILL-50).
-            if let Some(same) = store.state.same_skill_elsewhere(&request.name, &files) {
-                if outdated {
-                    store.save().map_err(failed_store)?;
-                }
-                return Ok(with_outdated(same, outdated));
-            }
-            let draft = Draft {
-                base: store.state.revision(&request.name).map_err(failed_store)?,
-                name: request.name,
-                scope: request.scope,
-                source: Candidate::Agent { agent, files },
-                web: None,
-                twin: None,
-                same: Vec::new(),
-            };
-            let proposal = store.state.propose_agent(draft).map_err(conflict)?;
+        Submitter::Agent(agent) => agent_saves(
+            setup,
+            agent,
+            request.name,
+            request.scope,
+            files,
+            read_version,
+        ),
+    }
+}
+
+/// A skill another computer of the person has, through the library: a plain
+/// one goes to the tools here with Undo, any other waits for the person, the
+/// same as an AI tool's save.
+pub(crate) fn offer_from_library(
+    setup: &Setup,
+    name: &str,
+    files: SkillFiles,
+) -> Result<SaveSkillResult, ServerError> {
+    wenlan_core::rulesync_skill::preview(name, &files).map_err(validation)?;
+    let (by, scope) = (
+        wenlan_types::rulesync_skill::FROM_LIBRARY.to_owned(),
+        SavedSkillScope::Shared,
+    );
+    agent_saves(setup, by, name.to_owned(), scope, files, None)
+}
+
+fn agent_saves(
+    setup: &Setup,
+    agent: String,
+    name: String,
+    scope: SavedSkillScope,
+    files: SkillFiles,
+    read_version: Option<&str>,
+) -> Result<SaveSkillResult, ServerError> {
+    let lock = setup.lock().map_err(failed_store)?;
+    let mut store = SkillStore::open(&setup.data).map_err(failed_store)?;
+    if let Some(read) = read_version.filter(|read| store.state.changed_since(read, &name, &files)) {
+        // Where the tools keep another text than the saved one, `read_skill`
+        // gives theirs: who read that one read today's.
+        let shown = crate::rulesync_routes::shown_version(setup, &name).map_err(failed_store)?;
+        if shown.as_deref() != Some(read) {
+            return Err(conflict(anyhow::anyhow!(SKILL_CHANGED_SINCE_READ)));
+        }
+    }
+    let outdated = store.state.tell_outdated(&agent, &name, false);
+    // The same skill under another name is the one already
+    // there: no second card for it (UX-SKILL-50).
+    if let Some(same) = store.state.same_skill_elsewhere(&name, &files) {
+        if outdated {
             store.save().map_err(failed_store)?;
-            drop(lock);
-            // A plain change to a skill the person holds goes on by
-            // itself and is listed with Undo (UX-SKILL-50).
-            let session = RenderSession::new(&setup.binary);
-            match sent::flow_agent_save(setup, &proposal.id, |target, skills| {
-                setup.render_skills(&session, target, skills)
-            }) {
-                Ok(written) => {
-                    let message = written.as_ref().map_or_else(
-                        || SKILL_UNCHANGED.to_owned(),
-                        |sent| sent.told(&proposal.name),
-                    );
-                    with_outdated(
+        }
+        return Ok(with_outdated(same, outdated));
+    }
+    let draft = Draft {
+        base: store.state.revision(&name).map_err(failed_store)?,
+        name,
+        scope,
+        source: Candidate::Agent { agent, files },
+        web: None,
+        twin: None,
+        same: Vec::new(),
+    };
+    let proposal = store.state.propose_agent(draft).map_err(conflict)?;
+    store.save().map_err(failed_store)?;
+    drop(lock);
+    // A plain change to a skill the person holds goes on by
+    // itself and is listed with Undo (UX-SKILL-50).
+    let session = RenderSession::new(&setup.binary);
+    let renders = CardRenders::new(|renderers: &[&str], skills: &SkillPackages| {
+        setup.render_skills_for(&session, renderers, skills)
+    });
+    Ok(
+        match sent::flow_agent_save(setup, &proposal.id, |target, skills| {
+            renders.render(target, skills)
+        }) {
+            Ok(written) => {
+                let undo = written.as_ref().map(|sent| sent.undo.clone());
+                let message = written.as_ref().map_or_else(
+                    || SKILL_UNCHANGED.to_owned(),
+                    |sent| sent.told(&proposal.name),
+                );
+                with_outdated(
+                    with_undo(
                         saved_with_delivery(
                             proposal.name,
                             RulesSyncReport {
@@ -220,46 +288,46 @@ pub(crate) fn save_skill_on(
                                 message,
                             },
                         ),
-                        outdated,
-                    )
+                        undo,
+                    ),
+                    outdated,
+                )
+            }
+            Err(error) => {
+                tracing::debug!(%error, "An AI tool's skill save stays a question");
+                // The question as the person sees it, with any other
+                // version waiting beside it.
+                let shown = SkillStore::open(&setup.data)
+                    .and_then(|store| {
+                        let enrolled = setup.enrolled_target_ids()?;
+                        let draft = store
+                            .state
+                            .proposals
+                            .get(&proposal.id)
+                            .context("this skill proposal is no longer current")?;
+                        store.state.show(
+                            setup,
+                            &proposal.id,
+                            draft,
+                            &enrolled,
+                            &HeldSkills::default(),
+                        )
+                    })
+                    .unwrap_or(proposal);
+                // Why it asks is for the person's list: the AI tool
+                // that saved is only told a question waits.
+                let mut shown = shown;
+                shown.hold = None;
+                for other in &mut shown.other_versions {
+                    other.hold = None;
                 }
-                Err(error) => {
-                    tracing::debug!(%error, "An AI tool's skill save stays a question");
-                    // The question as the person sees it, with any other
-                    // version waiting beside it.
-                    let shown = SkillStore::open(&setup.data)
-                        .and_then(|store| {
-                            let enrolled = setup.enrolled_target_ids()?;
-                            let draft = store
-                                .state
-                                .proposals
-                                .get(&proposal.id)
-                                .context("this skill proposal is no longer current")?;
-                            store.state.show(
-                                setup,
-                                &proposal.id,
-                                draft,
-                                &enrolled,
-                                &HeldSkills::default(),
-                            )
-                        })
-                        .unwrap_or(proposal);
-                    // Why it asks is for the person's list: the AI tool
-                    // that saved is only told a question waits.
-                    let mut shown = shown;
-                    shown.hold = None;
-                    for other in &mut shown.other_versions {
-                        other.hold = None;
-                    }
-                    SaveSkillResult::Proposed {
-                        outdated,
-                        proposal: shown,
-                    }
+                SaveSkillResult::Proposed {
+                    outdated,
+                    proposal: shown,
                 }
             }
-        }
-    };
-    Ok(result)
+        },
+    )
 }
 
 /// SKILL.md without its frontmatter or trailing blank space, when it has text.
@@ -635,8 +703,11 @@ async fn review_skill(
     work_on_disk(move || {
         let setup = Setup::system().map_err(validation)?;
         let session = RenderSession::new(&setup.binary);
+        let renders = CardRenders::new(|renderers: &[&str], skills: &SkillPackages| {
+            setup.render_skills_for(&session, renderers, skills)
+        });
         review_and_settle(&setup, request, refuse_installed_name, |target, skills| {
-            setup.render_skills(&session, target, skills)
+            renders.render(target, skills)
         })
     })
     .await
@@ -699,6 +770,11 @@ fn review_locked(
         return Ok(SaveSkillResult::Dismissed { name });
     }
     let answer = sent::capture_answer(&store.state, &request.id, false);
+    let told = (request.action == SkillReviewAction::Accept)
+        .then(|| sent::picked_text(setup, &store.state, &request.id, request.scope))
+        .transpose()
+        .map_err(conflict)?
+        .flatten();
     let approved = prepare_skill_review(
         setup,
         &mut store,
@@ -731,6 +807,9 @@ fn review_locked(
             approved.delivery.tools.iter().copied().collect(),
         )
         .map_err(failed_store)?;
+    }
+    if let Some(told) = told {
+        store.state.tell_sent(told);
     }
     accept_skill_review(setup, store, approved, request.token.as_deref())
 }
@@ -905,6 +984,9 @@ pub(crate) fn settle_new_tool_skill(data: &Path, folder: &Path) -> Result<()> {
 }
 
 pub(crate) struct PreparedSkillReview {
+    /// The question with the wording the person picked as its text, kept with
+    /// the hold so an interrupted answer finishes with that same text.
+    picked: Option<Draft>,
     proposal: SkillProposal,
     scope: SavedSkillScope,
     pub(crate) preview: SkillDeliveryPreview,
@@ -926,6 +1008,22 @@ pub(crate) fn prepare_skill_review(
         .proposals
         .get(id)
         .context("this skill proposal is no longer current")?;
+    let held = store
+        .state
+        .review_holds
+        .get(&draft.name)
+        .filter(|hold| hold.proposal == id)
+        .map(|hold| hold.scope);
+    let scope = scope.or(held);
+    // The person picked another tool's wording than the newest one.
+    let picked = match scope {
+        Some(SavedSkillScope::Tool { tool }) => twin::picked(&setup.home, draft, tool)?,
+        _ => None,
+    };
+    if let Some(picked) = &picked {
+        store.state.proposals.insert(id.to_owned(), picked.clone());
+    }
+    let draft = &store.state.proposals[id];
     let enrolled = setup.enrolled_target_ids()?;
     let mut proposal = store
         .state
@@ -942,16 +1040,7 @@ pub(crate) fn prepare_skill_review(
             holders.extend(draft.same.iter().map(|copy| copy.tool));
         }
     }
-    let scope = scope
-        .or_else(|| {
-            store
-                .state
-                .review_holds
-                .get(&proposal.name)
-                .filter(|hold| hold.proposal == id)
-                .map(|hold| hold.scope)
-        })
-        .unwrap_or(proposal.scope);
+    let scope = scope.unwrap_or(proposal.scope);
     proposal.scope = scope;
     let cleared_overrides = if scope == SavedSkillScope::Shared {
         store
@@ -1024,11 +1113,27 @@ pub(crate) fn prepare_skill_review(
         cleared_overrides,
     };
     Ok(PreparedSkillReview {
+        picked,
         proposal,
         scope,
         preview,
         delivery,
     })
+}
+
+/// Remember an answer that is about to write, in case it is cut off.
+fn hold_review(state: &mut SkillState, approved: &PreparedSkillReview) {
+    let id = &approved.proposal.id;
+    if let Some(picked) = &approved.picked {
+        state.proposals.insert(id.clone(), picked.clone());
+    }
+    state.review_holds.insert(
+        approved.proposal.name.clone(),
+        ReviewHold {
+            proposal: id.clone(),
+            scope: approved.scope,
+        },
+    );
 }
 
 pub(crate) fn accept_skill_review(
@@ -1047,7 +1152,7 @@ pub(crate) fn accept_skill_review(
             "Resolve the blocked paths and review this skill again."
         )));
     }
-    let name = approved.proposal.name;
+    let name = approved.proposal.name.clone();
     // Freeze the previous source across a partial apply, process exit, or
     // skill store save error. Keep the original draft for a fresh review.
     let mut checkpoint = SkillStore::open(&setup.data).map_err(failed_store)?;
@@ -1056,13 +1161,7 @@ pub(crate) fn accept_skill_review(
             "The saved skill state changed. Review this proposal again."
         )));
     }
-    checkpoint.state.review_holds.insert(
-        name.clone(),
-        ReviewHold {
-            proposal: approved.proposal.id,
-            scope: approved.scope,
-        },
-    );
+    hold_review(&mut checkpoint.state, &approved);
     store.seen = checkpoint.save().map_err(failed_store)?;
     // Publish the chosen source and remove its overrides only after the
     // complete reviewed batch succeeds.
@@ -1075,6 +1174,7 @@ pub(crate) fn accept_skill_review(
         outdated: false,
         name,
         delivery: Some(delivery),
+        undo: None,
     })
 }
 
@@ -1132,7 +1232,28 @@ fn saved_with_delivery(name: String, delivery: RulesSyncReport) -> SaveSkillResu
         outdated: false,
         name,
         delivery: Some(delivery),
+        undo: None,
     }
+}
+
+fn with_undo(mut result: SaveSkillResult, by_card: Option<SkillUndo>) -> SaveSkillResult {
+    if let SaveSkillResult::Saved { undo, .. } = &mut result {
+        *undo = by_card;
+    }
+    result
+}
+
+/// Take back the skill save `code` names, as Undo on the Skills page does.
+/// `None` when a later save of the skill joined it or it is gone.
+pub(crate) fn undo_saved_skill(
+    setup: &Setup,
+    code: &str,
+    render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+) -> Result<Option<()>> {
+    let Some(id) = sent::saved_as(&setup.data, code)? else {
+        return Ok(None);
+    };
+    undo_sent_edit(setup, &id, render).map(|_| Some(()))
 }
 
 fn with_outdated(mut result: SaveSkillResult, outdated: bool) -> SaveSkillResult {
@@ -1438,6 +1559,9 @@ struct Variants<Content = Vec<u8>> {
     /// The AI tool whose save this text is; `None` when it is the person's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     saved_by: Option<String>,
+    /// A restore took this copy back out of the tools.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    restored: bool,
     installed_at: i64,
     updated_at: i64,
 }
@@ -1453,6 +1577,7 @@ impl<Content> Default for Variants<Content> {
             reviewed_tools: BTreeSet::new(),
             written_in: None,
             saved_by: None,
+            restored: false,
             installed_at: 0,
             updated_at: 0,
         }
@@ -1527,6 +1652,9 @@ struct SkillState<Content = Vec<u8>> {
     /// AI tool saves Wenlan sent on by itself, kept for Undo (UX-SKILL-50).
     #[serde(default = "Vec::new", skip_serializing_if = "Vec::is_empty")]
     flowed: Vec<sent::FlowedSave<Content>>,
+    /// Changes of both lists that a newer one took the place of.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    replaced: Vec<sent::ReplacedEdit>,
     /// Texts the person undid or left out: a save of one asks instead of
     /// flowing. Each is a short fingerprint, so the list is not capped; a
     /// skill's texts are forgotten when the skill is removed.
@@ -1597,6 +1725,7 @@ impl<Content> Default for SkillState<Content> {
             outdated: Vec::new(),
             outdated_drafts: BTreeMap::new(),
             flowed: Vec::new(),
+            replaced: Vec::new(),
             declined: Vec::new(),
             kept_twins: BTreeSet::new(),
             removed_by_hand_at: BTreeMap::new(),
@@ -1748,6 +1877,7 @@ impl SkillState<Vec<u8>> {
                 ..Default::default()
             });
         variants.updated_at = now;
+        variants.restored = false;
         // The text every tool gets is the one the lists show; one tool's own
         // copy says nothing about who wrote that.
         if scope == SavedSkillScope::Shared || variants.shared.is_none() {
@@ -2288,6 +2418,25 @@ impl SkillState<Vec<u8>> {
             .count()
     }
 
+    /// Whether the saved skill is neither what the AI tool read (`read`) nor
+    /// what it sends, so its save would take out a change it never saw.
+    fn changed_since(&self, read: &str, name: &str, sent: &SkillFiles) -> bool {
+        use crate::rulesync_routes::files_version;
+        let Some(kept) = self.kept.get(name) else {
+            return false;
+        };
+        let now: Vec<String> = kept
+            .shared
+            .iter()
+            .chain(kept.tools.values())
+            .map(files_version)
+            .collect();
+        !now.is_empty()
+            && !now
+                .iter()
+                .any(|now| now == read || *now == files_version(sent))
+    }
+
     /// A card as the person sees it. A web app's card also shows what it
     /// changes against the saved skill and which tools accepting it reaches.
     fn show(
@@ -2300,6 +2449,13 @@ impl SkillState<Vec<u8>> {
     ) -> Result<SkillProposal> {
         let mut proposal = self.show_one(setup, id, draft, enrolled, held)?;
         twin::show(&setup.home, draft, &mut proposal);
+        // A cut-off answer can only be finished: there is no other text to pick.
+        if let (Some(twin), true) = (
+            &mut proposal.twin,
+            self.review_holds.contains_key(&draft.name),
+        ) {
+            twin.wordings.clear();
+        }
         // Another tool's different version waits beside the card: shown as a
         // change of its own, so the person can see it (UX-SKILL-50).
         for other in self.saved.get(id).map_or(&[][..], |note| &note.others) {
@@ -2467,7 +2623,14 @@ impl SkillState<Vec<u8>> {
                 folder, snapshot, ..
             } = &draft.source
             {
-                self.ignored.insert(folder.clone(), fingerprint(snapshot)?);
+                // Keeping each tool's own is remembered for the copies together.
+                if !draft
+                    .twin
+                    .as_ref()
+                    .is_some_and(|twin| twin.asks || twin.one_edit)
+                {
+                    self.ignored.insert(folder.clone(), fingerprint(snapshot)?);
+                }
             }
             // The same change in the other tools is left out with it.
             for copy in &draft.same {
@@ -2476,6 +2639,7 @@ impl SkillState<Vec<u8>> {
             // Keeping each tool's own: it asks again only if a copy changes.
             if let Some(twin) = &draft.twin {
                 self.kept_twins.insert(twin.key.clone());
+                self.kept_twins.insert(twin::keeps_own_key(&name)?);
             }
             if let (Candidate::Delivery, SavedSkillScope::Tool { tool }) =
                 (&draft.source, draft.scope)
@@ -2545,7 +2709,7 @@ impl SkillState<Vec<u8>> {
                 if draft.twin.is_some() {
                     ensure!(
                         scope == draft.scope,
-                        "This skill is in more than one AI tool with different text, so it is reviewed only for the tools that hold it. Run `wenlan skills review {id} accept` with no --shared or --tool to use the newer copy in each tool that has it, or `wenlan skills review {id} dismiss` to keep each tool's own."
+                        "This skill is in more than one AI tool with different text, so it is reviewed only for the tools that hold it. Run `wenlan skills review {id} accept` with no --shared or --tool to use the newer copy in each tool that has it, with --tool and a tool that has it to use that one's, or `wenlan skills review {id} dismiss` to keep each tool's own."
                     );
                 } else {
                     ensure!(
@@ -2564,7 +2728,17 @@ impl SkillState<Vec<u8>> {
                 }
                 if let (Some(twin), None) = (&draft.twin, interrupted) {
                     // The person chose to replace these copies with the newer one.
+                    self.kept_twins.remove(&twin::keeps_own_key(&name)?);
                     for (copy_folder, copy) in twin::unchanged_copies(home, twin)? {
+                        self.ignored.remove(&copy_folder);
+                        self.released.remove(&copy_folder);
+                        self.approved_local.insert(copy_folder, copy);
+                    }
+                }
+                if let (Some(twin), Some(_)) = (&draft.twin, interrupted) {
+                    // Finish what was cut off: a copy is still as the person
+                    // saw it, or already has the text they picked.
+                    for (copy_folder, copy) in twin::unfinished_copies(home, twin, snapshot)? {
                         self.ignored.remove(&copy_folder);
                         self.released.remove(&copy_folder);
                         self.approved_local.insert(copy_folder, copy);
@@ -2627,7 +2801,24 @@ impl SkillState<Vec<u8>> {
                 );
             }
         }
-        self.keep(&name, scope, files, modes);
+        // Two tools changed a skill every tool is given: the newer copy is
+        // the one text again, for the tools already asked about it.
+        let shared_again = self
+            .proposals
+            .get(&id)
+            .is_some_and(|draft| draft.twin.is_some())
+            .then(|| self.kept.get(&name))
+            .flatten()
+            .filter(|skill| skill.shared.is_some())
+            .map(|skill| skill.shared_reviewed.clone());
+        if let Some(asked) = shared_again {
+            self.keep(&name, SavedSkillScope::Shared, files, modes);
+            if let Some(skill) = self.kept.get_mut(&name) {
+                skill.shared_reviewed = asked;
+            }
+        } else {
+            self.keep(&name, scope, files, modes);
+        }
         if let (Some(folder), Some(skill)) = (written_in, self.kept.get_mut(&name)) {
             skill.written_in = Some(folder);
         }
@@ -2711,11 +2902,13 @@ impl SkillState<Vec<u8>> {
         self.approved_local.clear();
         self.sent.clear();
         self.flowed.clear();
+        self.replaced.clear();
         self.released.clear();
         self.proposals
             .retain(|_, draft| matches!(draft.source, Candidate::Agent { .. }));
         for skill in self.kept.values_mut() {
             skill.written_in = None;
+            skill.restored = true;
             skill.shared_reviewed.clear();
             skill.reviewed_tools.clear();
         }
@@ -2730,6 +2923,7 @@ impl SkillState<Vec<u8>> {
             return Ok(false);
         };
         self.flowed.retain(|old| old.name != name);
+        self.replaced.retain(|old| old.name != name);
         self.released.extend(removed.written_in);
         let origins: Vec<_> = self
             .approved_local
@@ -2846,6 +3040,7 @@ fn map_variants<From, To>(
         reviewed_tools: variants.reviewed_tools,
         written_in: variants.written_in,
         saved_by: variants.saved_by,
+        restored: variants.restored,
         installed_at: variants.installed_at,
         updated_at: variants.updated_at,
     })
@@ -2885,6 +3080,22 @@ fn map_skill_state<From, To>(
                 after_modes: sent.after_modes,
                 at: sent.at,
                 twin: sent.twin,
+                own: sent
+                    .own
+                    .into_iter()
+                    .map(|(tool, own)| {
+                        Ok((
+                            tool,
+                            sent::OwnText {
+                                folder: own.folder,
+                                files: map_skill_files(own.files, map)?,
+                                modes: own.modes,
+                            },
+                        ))
+                    })
+                    .collect::<Result<_>>()?,
+                left_out: sent.left_out,
+                picked: sent.picked,
             })
         })
         .collect::<Result<_>>()?;
@@ -2906,6 +3117,7 @@ fn map_skill_state<From, To>(
                 after_modes: flowed.after_modes,
                 texts: flowed.texts,
                 at: flowed.at,
+                joined: flowed.joined,
                 answer: flowed
                     .answer
                     .map(|answer| {
@@ -2939,6 +3151,7 @@ fn map_skill_state<From, To>(
         outdated: state.outdated,
         outdated_drafts,
         flowed,
+        replaced: state.replaced,
         declined: state.declined,
         kept_twins: state.kept_twins,
         removed_by_hand_at: state.removed_by_hand_at,
@@ -3262,6 +3475,19 @@ pub(crate) fn ignore_for_test(setup: &Setup, folder: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Leave this folder's copy out as it now is, the way "Leave it out" on a
+/// card of its own does, for tests.
+#[cfg(test)]
+pub(crate) fn leave_out_for_test(setup: &Setup, folder: &Path, tool: SavedSkillTool) -> Result<()> {
+    let _lock = setup.lock()?;
+    let current = SkillHome::open(&setup.home)?.package(folder, tool)?;
+    let mut store = SkillStore::open(&setup.data)?;
+    let read = fingerprint(&current.context("no copy there")?)?;
+    store.state.ignored.insert(folder.to_owned(), read);
+    store.save()?;
+    Ok(())
+}
+
 /// Store each tool copy folded into a card as a card of its own again, the
 /// way cards were stored before the fold, for tests.
 #[cfg(test)]
@@ -3363,6 +3589,30 @@ pub(crate) fn hold_for_test(setup: &Setup, card: &str) -> Result<()> {
     );
     store.save()?;
     Ok(())
+}
+
+/// Leave an answer cut off before it wrote anything.
+#[cfg(test)]
+pub(crate) fn cut_off_for_test(
+    setup: &Setup,
+    card: &str,
+    scope: SavedSkillScope,
+    render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+) -> Result<()> {
+    let _lock = setup.lock()?;
+    let mut store = SkillStore::open(&setup.data)?;
+    let approved = prepare_skill_review(
+        setup,
+        &mut store,
+        card,
+        Some(scope),
+        |_| Ok(()),
+        render,
+        None,
+    )?;
+    let mut checkpoint = SkillStore::open(&setup.data)?;
+    hold_review(&mut checkpoint.state, &approved);
+    checkpoint.save().map(|_| ())
 }
 
 /// Store AI tool saves as 0.23.0 did: one card for each save, kept apart.
@@ -3479,6 +3729,22 @@ pub(crate) fn kept_for_tools_only(data: &Path) -> Result<BTreeMap<String, Vec<Sa
         .into_iter()
         .filter(|(_, variants)| variants.shared.is_none() && !variants.tools.is_empty())
         .map(|(name, variants)| (name, variants.tools.into_keys().collect()))
+        .collect())
+}
+
+/// Saved skills a restore took out of the tools, and no tool got again since.
+pub(crate) fn restored_skills(data: &Path) -> Result<BTreeSet<String>> {
+    if !data.try_exists()? {
+        return Ok(BTreeSet::new());
+    }
+    Ok(SkillStore::open(data)?
+        .state
+        .kept
+        .into_iter()
+        .filter(|(_, kept)| {
+            kept.restored && kept.shared_reviewed.is_empty() && kept.reviewed_tools.is_empty()
+        })
+        .map(|(name, _)| name)
         .collect())
 }
 
@@ -3954,10 +4220,12 @@ pub(crate) fn collect_tool_proposals(
         enrolled,
         &BTreeSet::new(),
         Some(&BTreeMap::new()),
+        &TakenIn::default(),
     )
 }
 
 /// `held` is the skills Wenlan holds from an author or took in, by name.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn collect_tool_proposals_beside(
     home: &Path,
     data: &Path,
@@ -3967,6 +4235,7 @@ pub(crate) fn collect_tool_proposals_beside(
     // Tool folders no saved skill's delivery is asked for.
     no_delivery: &BTreeSet<PathBuf>,
     held: Option<&BTreeMap<String, SkillFiles>>,
+    taken_in: &TakenIn,
 ) -> Result<ToolProposals> {
     // What the registry holds, by name. `None` when it could not be read:
     // then no folder counts as taken in already, and none stays quiet.
@@ -4246,6 +4515,17 @@ pub(crate) fn collect_tool_proposals_beside(
         }
     }
     let held_names: BTreeSet<String> = held.keys().cloned().collect();
+    if registry_read {
+        twin::settle_taken_in(
+            &mut store.state,
+            &home_path,
+            managed,
+            taken_in,
+            &held_names,
+            &mut blocked,
+            &mut covered,
+        )?;
+    }
     store
         .state
         .fold_same_tool_changes(&held_names, &mut covered)?;
@@ -4554,6 +4834,35 @@ mod tests {
             .is_ok());
     }
 
+    /// Only a restore makes the saved copy the older one: a save the tools
+    /// have not got yet is still the newest text.
+    #[test]
+    fn ux_skill_35_only_a_restore_sets_the_saved_copy_aside() {
+        let scratch = tempfile::tempdir().unwrap();
+        let (data, _home) = make_test_dirs(&scratch);
+        let files = |body: &str| BTreeMap::from([("SKILL.md".into(), body.as_bytes().to_vec())]);
+        let save = |body: &str| {
+            let mut store = SkillStore::open(&data).unwrap();
+            let state = &mut store.state;
+            assert!(!state.keep_person_save("left", SavedSkillScope::Shared, files(body)));
+            store.save().unwrap();
+        };
+        save("Second.\n");
+        assert!(restored_skills(&data).unwrap().is_empty());
+        clear_delivery_state(&data).unwrap();
+        assert!(restored_skills(&data).unwrap().contains("left"));
+        save("Third.\n");
+        assert!(restored_skills(&data).unwrap().is_empty());
+        clear_delivery_state(&data).unwrap();
+        let mut store = SkillStore::open(&data).unwrap();
+        let tools = BTreeSet::from([SavedSkillTool::Codex]);
+        store
+            .state
+            .mark_reviewed("left", SavedSkillScope::Shared, tools);
+        store.save().unwrap();
+        assert!(restored_skills(&data).unwrap().is_empty());
+    }
+
     #[test]
     fn ux_skill_50_collapse_leaves_a_skill_under_an_interrupted_review_whole() {
         let scratch = tempfile::tempdir().unwrap();
@@ -4622,6 +4931,7 @@ mod tests {
                 &BTreeSet::new(),
                 &BTreeSet::new(),
                 held,
+                &TakenIn::default(),
             )
             .unwrap()
             .blocked

@@ -8,7 +8,7 @@ import type { TFunction } from "i18next";
 import {
   daemonErrorMessage, dismissRulesSkillUpdate, planRulesSkillUpdate, takeRulesSkillUpdate, undoRulesSkillUpdate,
   type RulesReviewItem, type RulesReviewList, type SkillUpdatePlan,
-  type HeldSkill, type LocalSkill,
+  type HeldSkill, type LocalSkill, type TextChanges, type ToolLeftOut,
 } from "../../../lib/tauri";
 import { Button } from "../settings/primitives";
 import { FitText } from "./FitText";
@@ -292,17 +292,17 @@ function UpdateFiles({ plan }: { readonly plan: SkillUpdatePlan }) {
 /** The skill versions Wenlan took by itself (UX-SKILL-43): one plain line
  *  each with Undo. They need nothing from the person, so they sit under the
  *  rows that do and are never counted with them. */
-export type DoneLine = { readonly id: string; readonly name: string; readonly at: number; readonly tool?: string; readonly from_ai_tool?: boolean; readonly added?: boolean; readonly answer?: "accepted" | "added" | "dismissed" };
+export type DoneLine = { readonly id: string; readonly name: string; readonly at: number; readonly tool?: string; readonly tools?: readonly string[]; readonly from_ai_tool?: boolean; readonly from_library?: boolean; readonly added?: boolean; readonly answer?: "accepted" | "added" | "dismissed"; readonly changes?: TextChanges; readonly all_changes?: readonly { old?: string; new?: string }[]; readonly other_files?: readonly string[]; readonly left_out?: readonly ToolLeftOut[]; readonly earlier?: boolean };
 
-function daysSince(at: number): number {
+export function daysSince(at: number): number {
   const now = new Date();
   const then = new Date(at * 1000);
   const day = (date: Date) => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
   return Math.max(0, Math.floor((day(now) - day(then)) / 86400000));
 }
 
-/** What Wenlan did by itself (UX-SKILL-43, UX-SKILL-44): one line each, with Undo, never counted with what needs the person. */
-export function TileUpdate({ line: raw, otherWaiting = false, onNote }: { readonly line: DoneLine; readonly otherWaiting?: boolean; readonly onNote: (note: ReviewNote) => void }) {
+/** Undo for one line of what Wenlan did by itself; the page's note says how it went. */
+export function useUndoLine(raw: DoneLine, onNote: (note: ReviewNote) => void) {
   const { t } = useTranslation();
   // An AI tool's save is named as its card names it ("Muse delegate"), never by its slug.
   const line = raw.from_ai_tool ? { ...raw, name: humanName(raw.name) } : raw;
@@ -312,7 +312,7 @@ export function TileUpdate({ line: raw, otherWaiting = false, onNote }: { readon
     setBusy(true);
     try {
       await undoRulesSkillUpdate(line.id);
-      onNote({ failed: false, waitingSkill: line.answer ? raw.name : undefined, message: line.answer ? t("rulesSetup.skillList.answerUndone", { name: line.name }) : line.from_ai_tool ? t(line.added ? "rulesSetup.need.undoneAiAdded" : "rulesSetup.need.undoneAiSave", { name: line.name }) : line.tool ? t("rulesSetup.need.undoneSent", { name: line.name, tool: line.tool }) : t("rulesSetup.need.undoneUpdate", { name: line.name }) });
+      onNote({ failed: false, waitingSkill: line.answer ? raw.name : undefined, message: line.answer ? t("rulesSetup.skillList.answerUndone", { name: line.name }) : line.from_library ? t(line.added ? "rulesSetup.need.undoneLibraryAdded" : "rulesSetup.need.undoneLibraryChange", { name: line.name }) : line.from_ai_tool ? t(line.added ? "rulesSetup.need.undoneAiAdded" : "rulesSetup.need.undoneAiSave", { name: line.name }) : line.tool ? t("rulesSetup.need.undoneSent", { name: line.name, tool: line.tool }) : t("rulesSetup.need.undoneUpdate", { name: line.name }) });
       await refreshRulesSetup(client, true);
     } catch (error) {
       onNote({ failed: true, message: t("rulesSetup.need.undoUpdateFailed", { name: line.name, message: isRulesBusy(error) ? t("rulesSetup.busyNothingChanged") : daemonErrorMessage(error) ?? t("rulesSetup.changeFailed") }) });
@@ -320,9 +320,16 @@ export function TileUpdate({ line: raw, otherWaiting = false, onNote }: { readon
       setBusy(false);
     }
   }
+  return { line, busy, undo };
+}
+
+/** What Wenlan did by itself (UX-SKILL-43, UX-SKILL-44): one line each, with Undo, never counted with what needs the person. */
+export function TileUpdate({ line: raw, otherWaiting = false, onNote }: { readonly line: DoneLine; readonly otherWaiting?: boolean; readonly onNote: (note: ReviewNote) => void }) {
+  const { t } = useTranslation();
+  const { line, busy, undo } = useUndoLine(raw, onNote);
   const days = daysSince(line.at);
   const answerText = line.answer === "dismissed" ? t(otherWaiting ? "rulesSetup.need.skillLeftOutNext" : "rulesSetup.need.skillLeftOutAgent", { name: line.name }) : line.answer === "added" ? t("rulesSetup.skillList.answer_added", { name: line.name }) : undefined;
-  const undoLabel = line.answer === "dismissed" ? "rulesSetup.skillList.undoDismissed" : line.answer === "added" ? "rulesSetup.skillList.undoAdded" : line.answer === "accepted" ? "rulesSetup.need.undoUpdateNamed" : line.from_ai_tool ? (line.added ? "rulesSetup.need.undoAiAddedNamed" : "rulesSetup.need.undoAiSaveNamed") : line.tool ? "rulesSetup.need.undoSentNamed" : "rulesSetup.need.undoUpdateNamed";
+  const undoLabel = line.answer === "dismissed" ? "rulesSetup.skillList.undoDismissed" : line.answer === "added" ? "rulesSetup.skillList.undoAdded" : line.answer === "accepted" || line.from_library ? "rulesSetup.need.undoUpdateNamed" : line.from_ai_tool ? (line.added ? "rulesSetup.need.undoAiAddedNamed" : "rulesSetup.need.undoAiSaveNamed") : line.tool ? "rulesSetup.need.undoSentNamed" : "rulesSetup.need.undoUpdateNamed";
   const separator = line.answer === "dismissed" ? " " : " · ";
   return <div className="skills-tile-state" data-updated={raw.name}>
       <span>{answerText ?? (line.from_ai_tool ? t(line.added ? "rulesSetup.skillList.answer_added" : "rulesSetup.skillList.aiUpdated", { name: line.name }) : days === 0 ? t("rulesSetup.skillList.updatedToday") : t("rulesSetup.skillList.updatedDays", { count: days }))}{separator}</span>

@@ -27,9 +27,10 @@ fn git(dir: &Path, args: &[&str]) {
 }
 
 /// A git repository in a folder called `name`, and an empty home folder
-/// beside it so no real `~/.wenlan/spaces.toml` or `~/.cursor` is read.
+/// beside it so no real `~/.wenlan/spaces.toml` or `~/.cursor` is read. Not in
+/// the temporary folder, where no project of a person lives (UX-CLI-5).
 fn repository(name: &str) -> (tempfile::TempDir, PathBuf, PathBuf) {
-    let dir = tempfile::tempdir().expect("temp dir");
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("temp dir");
     let repo = dir.path().join(name);
     let home = dir.path().join("home");
     std::fs::create_dir_all(&repo).expect("repo dir");
@@ -85,6 +86,11 @@ fn binding(space: &str, repo_root: &Path) -> String {
 /// none and answers "no such route".
 const STATUS_CALL: (&str, String) = ("(health or Steep)", String::new());
 
+fn health_call() -> (&'static str, String) {
+    let health = json!({"status": "ok", "db_initialized": true, "version": "9.9.9"});
+    ("GET /api/health", health.to_string())
+}
+
 /// The repository's top level as `wenlan` reads it.
 fn top(repo: &Path) -> PathBuf {
     std::fs::canonicalize(repo).expect("canonical repo path")
@@ -138,10 +144,6 @@ fn ux_cli_5_init_makes_the_space_ties_the_repository_and_says_what_comes_next() 
     // The daily pull request is turned on only by a yes on the terminal;
     // here nobody is there to ask.
     assert!(!tied.1.contains("daily"), "{}", tied.1);
-    assert!(
-        stdout.contains("No daily pull request. `wenlan repo bind --daily 9` turns it on."),
-        "{stdout}"
-    );
 }
 
 #[test]
@@ -311,6 +313,9 @@ fn ux_cli_4_init_outside_a_repository_names_the_command_that_fits() {
 fn ux_cli_5_status_shows_the_space_and_repository_of_this_folder() {
     let (_dir, repo, home) = repository("acme-api");
     let (host, _requests) = spawn_stub(vec![
+        health_call(),
+        STATUS_CALL,
+        STATUS_CALL,
         STATUS_CALL,
         STATUS_CALL,
         STATUS_CALL,
@@ -332,9 +337,12 @@ fn ux_cli_5_status_shows_the_space_and_repository_of_this_folder() {
 }
 
 #[test]
-fn status_in_a_repository_wenlan_does_not_know_names_init() {
+fn status_in_a_repository_with_no_space_says_how_it_gets_one() {
     let (_dir, repo, home) = repository("acme-api");
     let (host, _requests) = spawn_stub(vec![
+        health_call(),
+        STATUS_CALL,
+        STATUS_CALL,
         STATUS_CALL,
         STATUS_CALL,
         STATUS_CALL,
@@ -347,7 +355,7 @@ fn status_in_a_repository_wenlan_does_not_know_names_init() {
     let (_ok, stdout, _stderr) = run(&host, &repo, &home, &["status"]);
 
     assert!(
-        stdout.contains("  Not in Wenlan yet. `wenlan init` sets it up."),
+        stdout.contains("  No Space here. The first save in a repository of yours makes one, unless you removed it; `wenlan init` makes one now."),
         "{stdout}"
     );
 }
@@ -380,4 +388,66 @@ fn ux_cli_2_init_is_on_the_first_help_page_and_spaces_and_repo_on_the_second() {
     // Still there under their own names.
     help(&["spaces", "list", "--help"]);
     help(&["repo", "status", "--help"]);
+}
+
+fn stored(space: Option<&str>) -> String {
+    json!({
+        "source_id": "mem_1", "chunks_created": 1, "memory_type": "fact", "quality": null,
+        "warnings": [], "enrichment": "", "hint": "", "space": space,
+    })
+    .to_string()
+}
+
+#[test]
+fn ux_cli_5_a_first_capture_makes_the_space_and_says_so() {
+    let (_dir, repo, home) = repository("acme-api");
+    let mut made = space("acme-api");
+    made["made"] = json!(true);
+    made["joined"] = json!(2);
+    let (host, requests) = spawn_stub(vec![
+        ("GET /api/spaces", "[]".to_string()),
+        ("POST /api/spaces", made.to_string()),
+        ("POST /api/memory/store", stored(Some("acme-api"))),
+    ]);
+
+    let (ok, stdout, stderr) = run(&host, &repo, &home, &["capture", "We deploy on Fridays"]);
+
+    assert!(ok, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(
+        stdout.contains(
+            "First save from acme-api: it now has its own Space, 'acme-api'. 2 earlier saves from it came along. `wenlan spaces delete acme-api` takes the Space back; the saves stay."
+        ),
+        "{stdout}"
+    );
+    let asked = requests
+        .try_iter()
+        .find(|(route, _)| route == "POST /api/spaces")
+        .expect("the Space is asked for");
+    assert!(asked.1.contains("\"project\""), "{}", asked.1);
+}
+
+#[test]
+fn ux_cli_5_a_capture_in_someone_else_s_repository_makes_no_space() {
+    let (_dir, repo, home) = repository("their-api");
+    git(
+        &repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://git.example.invalid/them/their-api.git",
+        ],
+    );
+    let (host, requests) = spawn_stub(vec![
+        ("GET /api/spaces", "[]".to_string()),
+        ("POST /api/memory/store", stored(None)),
+    ]);
+
+    let (ok, stdout, stderr) = run(&host, &repo, &home, &["capture", "They deploy on Fridays"]);
+
+    assert!(ok, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(!stdout.contains("Space"), "{stdout}");
+    assert!(requests
+        .try_iter()
+        .all(|(route, _)| route != "POST /api/spaces"));
 }

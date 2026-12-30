@@ -57,6 +57,8 @@ function renderSidebar(extraProps: Partial<ComponentProps<typeof Sidebar>> = {})
   );
 }
 
+/** Stands for the list of Spaces, folders and pages (PageInventoryPanel.test.tsx). */
+const PAGES = <div data-testid="pages-section" />;
 const SYNCED_SETUP = { enabled: true, adopted: true, can_adopt: true, can_restore: true, in_sync: true, proposals: [], review_tools: {} };
 
 describe("Sidebar workspace", () => {
@@ -77,34 +79,26 @@ describe("Sidebar workspace", () => {
     expect(screen.queryByTestId("service-status")).toBeNull();
   });
 
-  it("opens all Spaces when none are confirmed", async () => {
-    const open = vi.fn();
-    vi.mocked(invoke).mockImplementation(async command => command === "list_spaces" ? [] : undefined);
-    renderSidebar({ newSidebar: true, onNavigateSpaces: open });
-    await userEvent.click(await screen.findByRole("button", { name: "All Spaces" }));
-    expect(open).toHaveBeenCalledWith(false);
-  });
-
   it("uses the passed experiment value without subscribing again", async () => {
     setExperiment("new-sidebar", false);
     vi.mocked(invoke).mockImplementation(async command => command === "list_spaces" ? [] : undefined);
-    renderSidebar({ newSidebar: true });
-    expect(await screen.findByRole("button", { name: "All Spaces" })).toBeVisible();
+    renderSidebar({ newSidebar: true, pagesSection: PAGES });
+    expect(await screen.findByTestId("pages-section")).toBeVisible();
   });
 
-  it("disables New page and uses the team-page error copy while personal scope is blocked", async () => {
+  it("uses the team-page error copy and lists nothing while personal scope is blocked", async () => {
     const retry = vi.fn();
     const scope = { teams: [], team: null, setScope: () => {}, teamSpaces: new Set<string>(), inScope: () => false, teamWritable: [], blocked: true, teamData: { ready: false, error: true, retry, shares: undefined } } as import("./team/scope").ScopeState;
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const { rerender } = render(<QueryClientProvider client={client}><ScopeProvider value={scope}><Sidebar newSidebar mode="labels" hidden={false} onEntityClick={vi.fn()} onCreatePage={vi.fn()} /></ScopeProvider></QueryClientProvider>);
+    const { rerender } = render(<QueryClientProvider client={client}><ScopeProvider value={scope}><Sidebar newSidebar mode="labels" hidden={false} onEntityClick={vi.fn()} pagesSection={PAGES} /></ScopeProvider></QueryClientProvider>);
 
-    expect(screen.getByRole("button", { name: "New page" })).toBeDisabled();
+    expect(screen.queryByTestId("pages-section")).toBeNull();
     expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load your pages.");
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(retry).toHaveBeenCalledOnce();
 
     // Said once: not again here when the screen beside it already says it.
-    rerender(<QueryClientProvider client={client}><ScopeProvider value={scope}><Sidebar newSidebar scopeNoticeShown mode="labels" hidden={false} onEntityClick={vi.fn()} onCreatePage={vi.fn()} /></ScopeProvider></QueryClientProvider>);
+    rerender(<QueryClientProvider client={client}><ScopeProvider value={scope}><Sidebar newSidebar scopeNoticeShown mode="labels" hidden={false} onEntityClick={vi.fn()} pagesSection={PAGES} /></ScopeProvider></QueryClientProvider>);
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -154,8 +148,8 @@ describe("Sidebar workspace", () => {
 
   it("with the new sidebar, shows no Activity row of its own while every source can be reached", async () => {
     vi.mocked(invoke).mockImplementation(async command => command === "list_registered_sources" || command === "list_spaces" ? [] : undefined);
-    renderSidebar({ newSidebar: true, onNavigateActivity: vi.fn(), onOpenSource: vi.fn() });
-    expect(await screen.findByRole("button", { name: "All Spaces" })).toBeVisible();
+    renderSidebar({ newSidebar: true, onNavigateActivity: vi.fn(), onOpenSource: vi.fn(), pagesSection: PAGES });
+    expect(await screen.findByTestId("pages-section")).toBeVisible();
     expect(screen.queryByTestId("activity-status")).toBeNull();
   });
 
@@ -173,16 +167,16 @@ describe("Sidebar workspace", () => {
     });
     function Shell() {
       const scope = useShownScope();
-      return <ScopeProvider value={scope}><Sidebar newSidebar mode="labels" hidden={false} onEntityClick={vi.fn()} /></ScopeProvider>;
+      return <ScopeProvider value={scope}><Sidebar newSidebar mode="labels" hidden={false} onEntityClick={vi.fn()} pagesSection={PAGES} /></ScopeProvider>;
     }
     render(<QueryClientProvider client={client}><Shell /></QueryClientProvider>);
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not load your Spaces.");
     fail = false;
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByRole("button", { name: "All Spaces" })).toBeVisible();
+    expect(await screen.findByTestId("pages-section")).toBeVisible();
     fail = true;
     await act(async () => { await client.refetchQueries({ queryKey: ["shares"] }); });
-    await waitFor(() => expect(screen.getByRole("button", { name: "All Spaces" })).toBeVisible());
+    await waitFor(() => expect(screen.getByTestId("pages-section")).toBeVisible());
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -289,49 +283,24 @@ describe("Sidebar workspace", () => {
     expect(revisions).toHaveBeenCalledTimes(2);
   });
 
-  it("shows confirmed Spaces with stars first, a remainder count, and Settings last", async ({ onTestFinished }) => {
-    setExperiment("new-sidebar", true);
-    const bounds = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      return new DOMRect(0, 0, 200, this.classList.contains("notes-new-sidebar-space-list") ? 88 : 44);
-    });
-    onTestFinished(() => bounds.mockRestore());
-    const openSpaces = vi.fn();
-    const spaces = ["Work", "Writing", "Shared", "Suggested"].map((name, index) => ({
-      name, id: name, sort_order: index, starred: name === "Shared", suggested: name === "Suggested",
-    }));
-    vi.mocked(invoke).mockImplementation(async command => {
-      if (command === "list_spaces") return spaces;
-      if (command === "rules_setup_status") return { enabled: false };
-      return undefined;
-    });
-    renderSidebar({ newSidebar: true, activeNavigation: "spaces", activeSpaceId: "Shared", onNavigateActivity: vi.fn(), onNavigateSpaces: openSpaces, onNavigateSettings: vi.fn() });
-    const more = await screen.findByRole("button", { name: "More (2)" });
-    expect(screen.getByTitle("Shared")).toBeVisible();
-    expect(screen.getByTitle("Shared")).toHaveAttribute("aria-current", "page");
-    expect(screen.getByTitle("Shared")).toHaveAttribute("data-active", "true");
-    expect(more).not.toHaveAttribute("aria-current");
-    expect(screen.getByRole("button", { name: "Pages" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Skills" })).toBeVisible();
+  it("ends with Settings, under the list of pages, and has no Pages row above it", async () => {
+    renderSidebar({ newSidebar: true, onNavigateActivity: vi.fn(), onNavigateSettings: vi.fn(), pagesSection: PAGES });
+    const section = await screen.findByTestId("pages-section");
+    expect(screen.queryByRole("button", { name: "Pages" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Skills" }).compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getAllByRole("button").pop()).toBe(screen.getByRole("button", { name: "Settings" }));
-    await userEvent.click(more);
-    expect(openSpaces).toHaveBeenCalledWith(false);
   });
 
-  it("uses the only available row for More and skips legacy Recent queries", async () => {
+  it("asks for none of what the old sidebar's Recent needed", async () => {
     setExperiment("new-sidebar", true);
-    const calls = vi.mocked(invoke).mockClear().mockImplementation(async command => {
-      if (command === "list_spaces") return [{ id: "1", name: "First" }, { id: "2", name: "Second" }];
-      return undefined;
-    });
-    // An open Space with no row of its own is marked on the last row.
-    renderSidebar({ newSidebar: true, activeNavigation: "spaces", activeSpaceId: "2" });
-    expect(await screen.findByRole("button", { name: "More (2)" })).toHaveAttribute("aria-current", "page");
-    expect(screen.queryByTitle("First")).toBeNull();
+    const calls = vi.mocked(invoke).mockClear();
+    renderSidebar({ newSidebar: true, onNavigateActivity: vi.fn(), pagesSection: PAGES });
+    await screen.findByTestId("pages-section");
     expect(calls.mock.calls.map(([command]) => command).filter(command =>
       ["rules_setup_status", "rules_setup_personal_overview", "rules_setup_held_skills"].includes(command))).toEqual([]);
   });
 
-  it("waits for memberships before showing cached Starred, Recent or Spaces", async () => {
+  it("waits for memberships before showing cached Starred, Recent or pages", async () => {
     setExperiment("new-sidebar", true);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     const pages = ["Star", "Visit"].map(id => ({ id, title: id, status: "active", storage_path: id + ".md" }));
@@ -349,15 +318,16 @@ describe("Sidebar workspace", () => {
     function Shell() {
       const scope = useShownScope();
       return <ScopeProvider value={scope}>
-        <Sidebar newSidebar mode="labels" hidden={false} onEntityClick={vi.fn()} onOpenPinnedPage={vi.fn()} />
+        <Sidebar newSidebar mode="labels" hidden={false} onEntityClick={vi.fn()} onOpenPinnedPage={vi.fn()} pagesSection={PAGES} />
       </ScopeProvider>;
     }
     render(<QueryClientProvider client={client}><Shell /></QueryClientProvider>);
-    expect(screen.queryByText(/^(Starred|Recent|Spaces)$/)).toBeNull();
+    expect(screen.queryByText(/^(Starred|Recent)$/)).toBeNull();
+    expect(screen.queryByTestId("pages-section")).toBeNull();
     finish([]);
     expect(await screen.findByTitle("Star")).toBeVisible();
     expect(screen.getByTitle("Visit")).toBeVisible();
-    expect(screen.getByRole("button", { name: "More (1)" })).toBeVisible();
+    expect(screen.getByTestId("pages-section")).toBeVisible();
   });
 
   it("UX-FIND-4: Recent merges pages, Spaces, skills and rules by when each was opened, leaving out what is gone", async () => {

@@ -20,6 +20,7 @@ does it.
    good, publishes or gives access.** Beyond that they only look. Every other step is the
    agent's or Wenlan's: collect, describe, sort, link, find, keep up to date. A small
    removal that can be undone goes ahead, and the person is told right after, with Undo.
+   What updates, shows or asks: [the UX spec](ux/spec.md#when-wenlan-updates-shows-or-asks).
 2. **Never ask for what a file, the chat or Wenlan already knows.** Read it, or work it
    out, and say what was assumed so it can be corrected. When nothing says, show "not
    known": never invent a fact, and never ask for it up front.
@@ -41,6 +42,11 @@ does it.
    pattern, such as picking side by side, can be supported. It is used when the person
    asks for it or it suits the task, never as the only way. Steps that need the person's
    own yes (`permission`) stay as they are, wherever they are shown.
+7. **Cut the person's work, not the value they see.** For each step, ask which it is: work
+   a person isn't needed for (cut it, or finish it for them), or a moment they see Wenlan
+   helped (keep it, or make it clearer). Where the UX spec shows what was done, show it
+   where they already are, in the fewest words. No boasts, and no notice when nothing
+   happened.
 
 | Step | The person | The agent, or Wenlan |
 |---|---|---|

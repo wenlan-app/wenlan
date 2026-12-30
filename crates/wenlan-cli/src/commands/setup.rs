@@ -178,9 +178,10 @@ pub async fn run_setup(client: &WenlanClient, args: SetupArgs) -> anyhow::Result
     if let Some(note) = super::home_bin::refresh_for_setup() {
         println!("{note}");
     }
-    if args.basic {
-        configure_basic_memory().await?;
-    } else if let Some(model_id) = args.model.as_deref() {
+    // The installer runs the settings on their own and quietly; what it uses is
+    // said once, at the end of whichever run the person sees.
+    let settings_only = args.config_only && !args.quiet;
+    if let Some(model_id) = args.model.as_deref() {
         install_model(model_id, args.yes).await?;
         mark_setup_completed()?;
         print_enrichment_opt_in("on-device");
@@ -191,22 +192,52 @@ pub async fn run_setup(client: &WenlanClient, args: SetupArgs) -> anyhow::Result
         mark_setup_completed()?;
         print_enrichment_opt_in("Anthropic");
     } else {
-        interactive_setup().await?;
+        // `--basic` says the same as nothing: a model or a key is asked for by
+        // its own flag, never by a menu (UX-CLI-6).
+        // In a terminal the questions come first, so this line would only be in
+        // the way.
+        let asks = !args.config_only && io::stdin().is_terminal() && io::stdout().is_terminal();
+        configure_basic_memory(args.quiet || asks).await?;
     }
-    print_browser_address();
     if !args.config_only {
         finish(client, &args).await?;
+    } else if settings_only {
+        print_kept_settings();
     }
     Ok(())
 }
 
 /// What follows the settings, so that one `wenlan setup` leaves nothing to do
-/// by hand but restarting the AI tools: connect every AI tool found on this
-/// computer, offer Codex's user hooks and one folder, and say what to try. The
-/// installer (`npx wenlan setup`) runs this as its own step, after Wenlan has started,
-/// because bringing a folder in needs it running.
+/// by hand but restarting the AI tools: the questions first (one folder, and
+/// Codex's hooks), then the work, then what the person got. The installer
+/// (`npx wenlan setup`) runs this as its own step, after Wenlan has started,
+/// because bringing a folder in needs it running. Wenlan is started here when it is
+/// not, and restarted when it still runs the version from before an update.
 async fn finish(client: &WenlanClient, args: &SetupArgs) -> anyhow::Result<()> {
-    println!();
+    use super::service::AfterSetup;
+    use super::setup_report::ToolContents;
+    match super::service::ready_after_setup(client.base_url()).await {
+        AfterSetup::Running | AfterSetup::Started | AfterSetup::NotRunning(None) => {}
+        AfterSetup::Updated => println!("Updated: Wenlan now runs {}.", env!("CARGO_PKG_VERSION")),
+        AfterSetup::StillOlder(version) => println!(
+            "Wenlan still runs {version}, not {}. `wenlan doctor` shows where it comes from.",
+            env!("CARGO_PKG_VERSION")
+        ),
+        AfterSetup::NotRunning(Some(why)) => println!("{why}"),
+    }
+    let terminal = io::stdin().is_terminal() && io::stdout().is_terminal();
+    let running = client.health().await.is_ok();
+    // Setup is also how Wenlan is updated: whoever connected a folder is not
+    // asked for one again.
+    let has_folder = running && client.list_sources().await.is_ok_and(|all| !all.is_empty());
+    let folder = if running && !has_folder && terminal {
+        ask_folder()?
+    } else {
+        None
+    };
+
+    let home = wenlan_core::rulesync_personal::system_home().ok();
+    let before = home.as_deref().map(ToolContents::read);
     let tools = super::init::connect_tools(
         client,
         super::init::Connect::All,
@@ -215,58 +246,123 @@ async fn finish(client: &WenlanClient, args: &SetupArgs) -> anyhow::Result<()> {
         args.explicit_session.as_deref(),
     )
     .await?;
-    tools.print();
-    if tools.new > 0 {
-        println!("Restart them to pick Wenlan up. `wenlan connect --help` lists more tools.");
-    }
-    if tools.has_codex() {
-        offer_codex_hooks(args.yes, args.details)?;
-    }
-
-    let running = client.health().await.is_ok();
+    let hooks = if tools.has_codex() {
+        offer_codex_hooks(args.yes, args.details, terminal).unwrap_or_else(|error| {
+            println!("Codex hooks were left as they are: {error:#}");
+            CodexHooks::Unchanged
+        })
+    } else {
+        CodexHooks::Unchanged
+    };
+    let (mut adoption, mut share, mut shares) = Default::default();
     if running {
-        let adopted = super::rulesync::adopt_during_setup(args.format).await;
-        if should_offer_setup_share(
-            adopted,
+        adoption = super::rulesync::adopt_during_setup(args.format).await;
+        shares = should_offer_setup_share(
+            adoption.adopted,
             args.person,
             io::stdin().is_terminal(),
             io::stdout().is_terminal(),
-        ) {
-            super::rulesync::share_during_setup(args.details, &args.keep_rule).await;
+        );
+        if shares {
+            share = super::rulesync::share_during_setup(args.details, &args.keep_rule).await;
         }
-    }
-    let asked = running && std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
-    if asked {
-        if let Some(folder) = ask_folder()? {
-            let added = super::ingest::run(
-                client,
-                crate::output::ResolvedFormat::Table,
-                false,
-                folder,
-                super::ingest::SourceKind::Directory,
-            )
-            .await;
-            if let Err(error) = added {
-                eprintln!(
-                    "wenlan: the folder was not brought in: {}",
-                    crate::client::recovery::display_error(&error)
-                );
-            }
-        }
-    } else {
-        println!("`wenlan sources add <folder>` brings a folder of notes or docs in.");
     }
 
-    if let Some(tool) = tools.first_label() {
-        println!("Try it: open a new session in {tool}.");
-        println!("Say \"remember this in Wenlan: …\" or ask \"what does Wenlan know?\"");
+    if terminal {
+        println!();
     }
-    let in_repository = std::env::current_dir()
-        .is_ok_and(|cwd| wenlan_core::repo_wiki::repository_top_level(&cwd).is_ok());
-    if in_repository {
-        println!("This folder is a git repository. `wenlan init` gives it its own Space.");
+    tools.print();
+    let mut got = String::new();
+    let mut gained_skills = false;
+    if let (Some(home), Some(before)) = (home.as_deref(), &before) {
+        let now = ToolContents::read(home);
+        gained_skills = before.gained_skills(&now);
+        let received = before.received(&now, &share.tools);
+        for line in &received {
+            got.push_str(line);
+            got.push('\n');
+        }
+        let kept: Vec<_> = [(adoption.rules, "rule"), (adoption.skills, "skill")]
+            .into_iter()
+            .filter(|(count, _)| *count > 0)
+            .map(|(count, word)| super::rulesync::plural(count, word))
+            .collect();
+        if received.is_empty() && !kept.is_empty() {
+            got.push_str(&format!(
+                "Wenlan keeps your {}. An AI tool you add later gets them.\n",
+                super::setup_report::listed(&kept)
+            ));
+        }
+        if let Some(line) = before.pointer_line(&now) {
+            got.push_str(line);
+            got.push('\n');
+        }
     }
+    if adoption.left_alone > 0 {
+        let one = adoption.left_alone == 1;
+        got.push_str(&format!(
+            "{} {} left as {}.\n",
+            super::rulesync::plural(adoption.left_alone, "item"),
+            if one { "was" } else { "were" },
+            if one { "it was" } else { "they were" }
+        ));
+    }
+    got.push_str(share.notes.trim_start());
+    // A run by an AI tool or a script brings skills in; whether they are copied
+    // too is up to the daemon.
+    if !shares && !gained_skills && adoption.skills > 0 && tools.connect_names().len() > 1 {
+        got.push_str(&format!(
+            "`wenlan rules share` gives your {} to your other tools.\n",
+            super::rulesync::plural(adoption.skills, "skill")
+        ));
+    }
+    if adoption.changed || share.changed {
+        got.push_str("Undo the sharing: wenlan rules restore\n");
+    }
+    print!("{}", super::rulesync::wrap_setup_text(&got).unwrap_or(got));
+    print_kept_settings();
+    if let Some(folder) = folder {
+        if let Err(error) = super::ingest::bring_in_during_setup(client, folder).await {
+            eprintln!(
+                "wenlan: the folder was not brought in: {}",
+                crate::client::recovery::display_error(&error)
+            );
+        }
+    } else if !has_folder && !terminal {
+        println!("`wenlan sources add <folder>` brings a folder of notes or docs in.");
+    }
+    if let Some(line) = last_step(&tools.new_labels(), hooks) {
+        if terminal {
+            println!();
+        }
+        println!("{line}");
+    }
+    println!("See it: wenlan open");
     Ok(())
+}
+
+/// The one thing left by hand.
+fn last_step(new: &[&str], hooks: CodexHooks) -> Option<String> {
+    let restart = match new {
+        [] => None,
+        [one] => Some(format!("Restart {one} to finish.")),
+        [_, _] => Some("Restart both to finish.".to_string()),
+        _ => Some("Restart them to finish.".to_string()),
+    };
+    let hooks = match hooks {
+        CodexHooks::Added => Some("In Codex, type /hooks once and trust Wenlan."),
+        CodexHooks::Declined => {
+            Some("Codex has no Wenlan hooks. `wenlan setup --finish --yes` adds them.")
+        }
+        CodexHooks::Outdated => Some(
+            "Wenlan's hooks in Codex are outdated. `wenlan setup --finish --yes` updates them.",
+        ),
+        CodexHooks::Unchanged => None,
+    };
+    match (restart, hooks) {
+        (Some(restart), Some(hooks)) => Some(format!("{restart} {hooks}")),
+        (restart, hooks) => restart.or(hooks.map(str::to_string)),
+    }
 }
 
 fn should_offer_setup_share(
@@ -278,40 +374,51 @@ fn should_offer_setup_share(
     adopted && person && stdin_tty && stdout_tty
 }
 
-fn offer_codex_hooks(yes: bool, details: bool) -> anyhow::Result<()> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CodexHooks {
+    Added,
+    Declined,
+    /// There, from an earlier version, and an update was declined.
+    Outdated,
+    /// They were there, or Codex has no settings folder.
+    Unchanged,
+}
+
+fn offer_codex_hooks(yes: bool, details: bool, terminal: bool) -> anyhow::Result<CodexHooks> {
     let Some(codex_home) = super::init::codex_home(dirs::home_dir().as_deref()) else {
-        return Ok(());
+        return Ok(CodexHooks::Unchanged);
     };
     let plan = super::codex_hooks::plan(&codex_home)?;
     if !plan.needs_install {
-        println!("Wenlan's Codex hooks are already configured.");
-        return Ok(());
+        return Ok(CodexHooks::Unchanged);
     }
-
-    println!();
-    println!("{}", codex_hooks_summary(&plan));
     if details {
+        println!("{}", codex_hooks_summary(&plan));
         println!("Codex hook preview — exact contents:");
         print!("{}", plan.merged_json);
     }
-    let interactive = io::stdin().is_terminal() && io::stdout().is_terminal();
-    let approved = yes
-        || (interactive
-            && matches!(
-                prompt_line("Add these Wenlan hooks to Codex? [y/N]: ")?
-                    .trim()
-                    .to_ascii_lowercase()
-                    .as_str(),
-                "y" | "yes"
-            ));
-    if super::codex_hooks::apply_if_approved(&plan, approved)? {
-        println!("Added Wenlan's Codex hooks.");
-        println!("Codex runs them once you trust each one: type /hooks in Codex to review them.");
+    let question = if plan.added_events.is_empty() {
+        "Update Wenlan's hooks in Codex? [Y/n]: "
     } else {
-        println!("Codex hooks were not changed.");
-        println!("Run `wenlan setup --finish --yes` to add them.");
-    }
-    Ok(())
+        "Add Wenlan's hooks to Codex? [Y/n]: "
+    };
+    let approved = yes || (terminal && enter_means_yes(&prompt_line(question)?));
+    Ok(if super::codex_hooks::apply_if_approved(&plan, approved)? {
+        CodexHooks::Added
+    } else if plan.added_events.is_empty() {
+        CodexHooks::Outdated
+    } else {
+        CodexHooks::Declined
+    })
+}
+
+/// Enter, `y` or `yes`. A closed input is no answer, so it is a no.
+fn enter_means_yes(answer: &str) -> bool {
+    answer.ends_with('\n')
+        && matches!(
+            answer.trim().to_ascii_lowercase().as_str(),
+            "" | "y" | "yes"
+        )
 }
 
 fn codex_hooks_summary(plan: &super::codex_hooks::HookPlan) -> String {
@@ -351,14 +458,6 @@ fn folder_answer(answer: &str, home: Option<&std::path::Path>) -> Option<std::pa
         (_, Some(rest), Some(home)) => home.join(rest),
         _ => std::path::PathBuf::from(typed),
     })
-}
-
-fn print_browser_address() {
-    println!(
-        "Open Wenlan in your browser: {}",
-        wenlan_core::browser_open::browser_url(&origin_host_from_env(), None)
-    );
-    println!("Or run `wenlan open`.");
 }
 
 pub async fn run_model(command: ModelCommand) -> anyhow::Result<()> {
@@ -507,6 +606,7 @@ pub async fn run_doctor(repair: bool) -> anyhow::Result<()> {
     println!();
     print_data_root();
     let daemon_version = print_daemon_health().await;
+    super::service::print_what_is_missing().await;
     super::home_bin::print_doctor_binaries(daemon_version, repair);
     #[cfg(target_os = "macos")]
     print_daemon_log_paths();
@@ -532,6 +632,20 @@ fn print_data_root() {
     let tmpdir = std::env::var_os("TMPDIR").map(PathBuf::from);
     if let Some(warning) = scratch_data_root_warning(&root, tmpdir.as_deref()) {
         println!("{warning}");
+    }
+    let pages = config::load_config().knowledge_path_or_default();
+    println!("Pages folder: {}", pages.display());
+    if matches!(pages.try_exists(), Ok(false)) {
+        println!(
+            "  Not there. A new library has none yet. If it was moved or deleted, Wenlan still has \
+             your pages: put it back, or run `wenlan restart` and Wenlan writes the files again."
+        );
+    }
+    if wenlan_core::pages_folder::refuses_new_files(&pages) {
+        println!(
+            "  This terminal may not write there. If Wenlan cannot either, pages are not \
+             saved: give your user account write access to that folder."
+        );
     }
 }
 
@@ -594,43 +708,6 @@ fn print_daemon_log_paths() {
         "Launchd stderr log: {}",
         super::service::launchd_stderr_log_path(&data_root).display()
     );
-}
-
-async fn interactive_setup() -> anyhow::Result<()> {
-    println!("Set up Wenlan");
-    println!();
-    println!("1) Local Memory");
-    println!("   Store, search, recall, and MCP memory. No local model or API key.");
-    println!("2) Local Model");
-    println!("   Download a model for writing pages on this computer.");
-    println!("3) Anthropic Key");
-    println!("   Write pages with your Anthropic key. Memory stays local.");
-    println!();
-
-    let choice = prompt_line("Choose 1, 2, or 3 [1]: ")?;
-    match choice.trim() {
-        "" | "1" => configure_basic_memory().await,
-        "2" => {
-            let default = on_device_models::get_default_model();
-            print_model_list();
-            let input = prompt_line(&format!("Model id [{}]: ", default.id))?;
-            let model_id = if input.trim().is_empty() {
-                default.id
-            } else {
-                input.trim()
-            };
-            install_model(model_id, false).await?;
-            print_enrichment_opt_in("on-device");
-            mark_setup_completed()
-        }
-        "3" => {
-            let key = prompt_secret("Anthropic API key: ")?;
-            set_anthropic_key(key).await?;
-            print_enrichment_opt_in("Anthropic");
-            mark_setup_completed()
-        }
-        other => Err(anyhow::anyhow!("unknown setup choice: {}", other)),
-    }
 }
 
 fn print_model_list() {
@@ -760,11 +837,44 @@ fn print_key_status() {
     );
 }
 
+const ANTHROPIC_MODELS: &str = "https://api.anthropic.com/v1/models";
+
+/// Ask Anthropic whether it knows `key`, by listing the models, which costs
+/// nothing. A key it refuses is an error. False when it gave no clear answer:
+/// no network, or an outage.
+async fn anthropic_takes_key(url: &str, key: &str) -> anyhow::Result<bool> {
+    let refused = || {
+        anyhow::anyhow!(
+            "Anthropic does not accept this key, so it was not saved. Run this again with \
+             the whole key (it starts with sk-ant-), or make a new one at \
+             https://platform.claude.com/settings/keys."
+        )
+    };
+    // A stray line or letter from a copy cannot be sent at all.
+    let mut secret = reqwest::header::HeaderValue::from_str(key).map_err(|_| refused())?;
+    secret.set_sensitive(true);
+    let answer = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?
+        .get(url)
+        .header("x-api-key", secret)
+        .header("anthropic-version", "2023-06-01")
+        .send()
+        .await;
+    match answer.map(|answer| answer.status()) {
+        Ok(reqwest::StatusCode::UNAUTHORIZED) => Err(refused()),
+        Ok(status) => Ok(status.is_success()),
+        Err(_) => Ok(false),
+    }
+}
+
 async fn set_anthropic_key(key: String) -> anyhow::Result<()> {
     let key = key.trim().to_string();
     if key.is_empty() {
         return Err(anyhow::anyhow!("API key cannot be empty"));
     }
+    let checked = anthropic_takes_key(ANTHROPIC_MODELS, &key).await?;
 
     let body = serde_json::json!({ "api_key": key });
     match put_json("/api/setup/anthropic-key", &body).await {
@@ -777,6 +887,11 @@ async fn set_anthropic_key(key: String) -> anyhow::Result<()> {
             config::save_config(&cfg)?;
             println!("Anthropic key saved. Start or restart the daemon to activate it.");
         }
+    }
+    if !checked {
+        println!(
+            "Wenlan could not check the key with Anthropic. If no pages get written, set it again."
+        );
     }
     Ok(())
 }
@@ -834,32 +949,36 @@ async fn ensure_daemon_does_not_refuse() -> anyhow::Result<()> {
 /// Setup runs again on a computer that already has Wenlan (an upgrade, a
 /// repair, a stopped daemon), so it only marks setup as done. A saved key,
 /// model or Steep choice goes only through the command that names it.
-async fn configure_basic_memory() -> anyhow::Result<()> {
+async fn configure_basic_memory(quiet: bool) -> anyhow::Result<()> {
     ensure_daemon_does_not_refuse().await?;
-    let cfg = config::update_config(|cfg| {
-        cfg.setup_completed = true;
-        Ok(cfg.clone())
-    })?;
-    println!("Wenlan is set up for local memory.");
-    println!("Storage, search, recall, and MCP memory work without a local model or API key.");
-    let saved = |value: &Option<String>| value.as_deref().is_some_and(|v| !v.trim().is_empty());
-    if saved(&cfg.anthropic_api_key) {
-        println!("Kept your Anthropic key. `wenlan keys clear anthropic` removes it.");
-    }
-    if saved(&cfg.on_device_model) {
-        println!("Kept your local model. `wenlan models clear` stops using it.");
-    }
-    if steep_is_set_up(&cfg) {
-        println!("Kept your Steep (background upkeep) choices. `wenlan steep status` shows them.");
-    } else {
-        println!("Steep (background upkeep) is off.");
+    mark_setup_completed()?;
+    if !quiet {
+        println!("Wenlan is set up for local memory.");
     }
     Ok(())
 }
 
+/// One line for the saved choices Wenlan runs with, from this setup or before.
+fn print_kept_settings() {
+    let cfg = config::load_config();
+    let saved = |value: &Option<String>| value.as_deref().is_some_and(|v| !v.trim().is_empty());
+    let kept: Vec<_> = [
+        (saved(&cfg.anthropic_api_key), "Anthropic key"),
+        (saved(&cfg.on_device_model), "local model"),
+        (steep_is_set_up(&cfg), "Steep (background upkeep) choices"),
+    ]
+    .into_iter()
+    .filter(|(saved, _)| *saved)
+    .map(|(_, name)| name.to_string())
+    .collect();
+    if !kept.is_empty() {
+        println!("Uses your {}.", super::setup_report::listed(&kept));
+    }
+}
+
 /// Allowed, with a source chosen. Whether it can run now is the daemon's to
 /// say (`wenlan steep status`).
-fn steep_is_set_up(cfg: &config::Config) -> bool {
+pub(super) fn steep_is_set_up(cfg: &config::Config) -> bool {
     cfg.background_ai_enabled() && (cfg.everyday_source.is_some() || cfg.synthesis_source.is_some())
 }
 
@@ -1140,6 +1259,9 @@ pub async fn print_enrichment_status() {
         Ok(_) => println!(
             "Steep: status unavailable (daemon does not expose the background consent preference)"
         ),
+        Err(err) if daemon_unreachable(&err) || crate::client::is_another_program(&err) => {
+            println!("Steep: unknown until Wenlan is running")
+        }
         Err(err) => println!("Steep: status unavailable ({err})"),
     }
 }
@@ -1180,6 +1302,9 @@ pub async fn print_steep_summary() {
                 .downcast_ref::<reqwest::Error>()
                 .is_some_and(reqwest::Error::is_connect) =>
         {
+            "unknown until Wenlan is running".to_string()
+        }
+        Err(err) if crate::client::is_another_program(&err) => {
             "unknown until Wenlan is running".to_string()
         }
         Err(err) => format!("status unavailable ({err})"),
@@ -1247,17 +1372,32 @@ async fn print_daemon_health() -> Option<wenlan_core::home_bin::Version> {
     let url = origin_url("/api/health");
     match run_http_client().get(&url).send().await {
         Ok(resp) if resp.status().is_success() => {
-            println!("Daemon: running on {url}");
             match resp.json::<wenlan_types::responses::HealthResponse>().await {
-                Ok(health) => wenlan_core::home_bin::Version::parse(&health.version).ok(),
-                Err(_) => None,
+                Ok(health) => {
+                    println!("Daemon: running on {url}");
+                    wenlan_core::home_bin::Version::parse(&health.version).ok()
+                }
+                Err(_) => {
+                    match crate::client::recovery::another_program_at(&origin_host_from_env()).await
+                    {
+                        Some(another) => println!("Daemon: {another}"),
+                        None => println!("Daemon: running on {url}"),
+                    }
+                    None
+                }
             }
         }
-        Ok(resp) => {
-            println!("Daemon: unhealthy ({})", resp.status());
-            None
-        }
-        Err(_) => {
+        answer => {
+            if let Some(another) =
+                crate::client::recovery::another_program_at(&origin_host_from_env()).await
+            {
+                println!("Daemon: {another}");
+                return None;
+            }
+            if let Ok(resp) = answer {
+                println!("Daemon: unhealthy ({})", resp.status());
+                return None;
+            }
             println!("Daemon: not reachable on {url}");
             if super::service::autostart_off_marker_exists() {
                 println!(
@@ -1413,11 +1553,12 @@ fn print_downgrade_barrier_hint() {
     println!("  Fix: upgrade Wenlan, or quit the newer copy. Restarting will not clear it.");
 }
 
-/// Fetch `/api/status` and print the per-path reranker summary (mode + deep + light).
+/// Fetch `/api/status` and print why the search model is missing, when it is,
+/// and the per-path reranker summary (mode + deep + light).
 /// Silent on network error — the daemon being down is already surfaced by the
 /// preceding health check.
 async fn print_reranker_status() {
-    use wenlan_types::responses::RerankerStatus;
+    use wenlan_types::responses::{EmbeddingModelStatus, RerankerStatus};
     let url = origin_url("/api/status");
     let Ok(resp) = run_http_client().get(&url).send().await else {
         return;
@@ -1425,6 +1566,14 @@ async fn print_reranker_status() {
     let Ok(status) = resp.json::<wenlan_types::responses::StatusResponse>().await else {
         return;
     };
+    if let Some(line) = status.embedding_model.missing_line() {
+        println!("{line}");
+        if let EmbeddingModelStatus::Unavailable { reason } = &status.embedding_model {
+            if !reason.is_empty() {
+                println!("  {reason}");
+            }
+        }
+    }
     let fmt = |s: &RerankerStatus| match s {
         RerankerStatus::Disabled => "disabled".to_string(),
         RerankerStatus::Active { model_id } => format!("active ({model_id})"),
@@ -1460,12 +1609,38 @@ fn origin_url(path: &str) -> String {
     format!("{}{}", origin_host_from_env(), path)
 }
 
-async fn get_json(path: &str) -> anyhow::Result<serde_json::Value> {
-    let resp = run_http_client().get(origin_url(path)).send().await?;
-    if !resp.status().is_success() {
-        return Err(anyhow::anyhow!("HTTP {}", resp.status()));
+/// The JSON Wenlan answered with, or why there is none: another program on its
+/// port, or the status it refused with.
+async fn json_answer(resp: reqwest::Response) -> anyhow::Result<serde_json::Value> {
+    let status = resp.status();
+    let refused = match resp.json().await {
+        Ok(answer) if status.is_success() => return Ok(answer),
+        // A refusal in JSON is Wenlan's own.
+        Ok(answer) if wenlan_types::responses::refused_as_wenlan(&answer) => {
+            anyhow::bail!("HTTP {status}")
+        }
+        Ok(_) => anyhow::anyhow!("HTTP {status}"),
+        Err(_) if !status.is_success() => anyhow::anyhow!("HTTP {status}"),
+        Err(error) => error.into(),
+    };
+    Err(another_program_or(refused).await)
+}
+
+/// `error`, unless another program answers at Wenlan's address: then that.
+async fn another_program_or(error: anyhow::Error) -> anyhow::Error {
+    match crate::client::recovery::another_program_at(&origin_host_from_env()).await {
+        Some(another) => another.into(),
+        None => error,
     }
-    Ok(resp.json().await?)
+}
+
+async fn get_json(path: &str) -> anyhow::Result<serde_json::Value> {
+    let resp = match run_http_client().get(origin_url(path)).send().await {
+        Ok(resp) => resp,
+        Err(error) if error.is_connect() => return Err(error.into()),
+        Err(error) => return Err(another_program_or(error.into()).await),
+    };
+    json_answer(resp).await
 }
 
 async fn post_json(path: &str, body: &serde_json::Value) -> anyhow::Result<serde_json::Value> {
@@ -1474,10 +1649,7 @@ async fn post_json(path: &str, body: &serde_json::Value) -> anyhow::Result<serde
         .json(body)
         .send()
         .await?;
-    if !resp.status().is_success() {
-        return Err(anyhow::anyhow!("HTTP {}", resp.status()));
-    }
-    Ok(resp.json().await?)
+    json_answer(resp).await
 }
 
 async fn put_json(path: &str, body: &serde_json::Value) -> anyhow::Result<serde_json::Value> {
@@ -1486,10 +1658,7 @@ async fn put_json(path: &str, body: &serde_json::Value) -> anyhow::Result<serde_
         .json(body)
         .send()
         .await?;
-    if !resp.status().is_success() {
-        return Err(anyhow::anyhow!("HTTP {}", resp.status()));
-    }
-    Ok(resp.json().await?)
+    json_answer(resp).await
 }
 
 async fn delete(path: &str) -> anyhow::Result<()> {
@@ -1849,5 +2018,40 @@ mod in_chat_tests {
         assert!(line.contains("(1 page to check)"), "{line}");
         assert!(line.contains("go to Anthropic or OpenAI"), "{line}");
         assert!(line.contains("`wenlan steep in-chat off`"), "{line}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn ux_cli_6_a_key_anthropic_refuses_is_not_saved() {
+        use std::io::Read as _;
+        let answers = |status: &'static str| {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/v1/models", listener.local_addr().unwrap());
+            std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                assert!(stream.read(&mut [0; 4096]).unwrap() > 0);
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+            });
+            url
+        };
+        let ask = |url: String| async move { anthropic_takes_key(&url, "sk-ant-x").await };
+
+        assert!(ask(answers("200 OK")).await.unwrap());
+        let refused = ask(answers("401 Unauthorized")).await.unwrap_err();
+        assert!(refused.to_string().contains("so it was not saved"));
+        // An outage, a limit or no network says nothing about the key.
+        assert!(!ask(answers("529 Overloaded")).await.unwrap());
+        assert!(!ask("http://127.0.0.1:9/v1/models".into()).await.unwrap());
+        // Two lines pasted at once cannot be a key.
+        assert!(anthropic_takes_key("http://127.0.0.1:9", "sk-ant\nx")
+            .await
+            .is_err());
     }
 }

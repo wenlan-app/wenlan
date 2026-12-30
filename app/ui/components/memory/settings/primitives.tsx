@@ -632,7 +632,7 @@ export function Input({ mono = false, invalid = false, className, style, ...rest
         "text-[var(--mem-text)] placeholder:text-[var(--mem-text-tertiary)]",
         "transition-[border-color] duration-[var(--mem-dur-fast)]",
         invalid ? "" : "focus-visible:border-[var(--mem-accent-indigo)]",
-        "focus-visible:outline-2 focus-visible:outline-[var(--mem-focus-ring)] focus-visible:outline-offset-0",
+        "focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-[var(--mem-focus-ring)] focus-visible:outline-offset-0",
         className ?? "",
       ]
         .filter(Boolean)
@@ -687,7 +687,7 @@ export function Select({
           "text-[var(--mem-text)]",
           "transition-[border-color] duration-[var(--mem-dur-fast)]",
           invalid ? "" : "focus-visible:border-[var(--mem-accent-indigo)]",
-          "focus-visible:outline-2 focus-visible:outline-[var(--mem-focus-ring)] focus-visible:outline-offset-0",
+          "focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-[var(--mem-focus-ring)] focus-visible:outline-offset-0",
           SELECT_SIZE_CLASS[size],
           "settings-control-select",
           className ?? "",

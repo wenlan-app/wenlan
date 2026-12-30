@@ -15,7 +15,7 @@ use wenlan_types::receipt::{UpdatedItem, UpdatedToolState, UpdatedToolTarget};
 use wenlan_types::rulesync_skill::{
     SaveSkillRequest, SaveSkillResult, SavedSkillFile, SavedSkillScope, SavedSkillTool,
     SkillDeliveryPreview, SkillHold, SkillProposal, SkillProposalChanges, SkillProposalOrigin,
-    SkillProposalsResponse, SkillReviewAction, SkillReviewRequest, VersionMaker,
+    SkillProposalsResponse, SkillReviewAction, SkillReviewRequest, SkillTwin, VersionMaker,
     MAX_SAVED_SKILL_BYTES, MAX_SAVED_SKILL_FILES, MAX_SAVED_SKILL_FILE_BYTES,
 };
 use wenlan_types::skill_registry::{
@@ -31,6 +31,7 @@ use wenlan_types::{
 use wenlan_core::rulesync_personal::{personal_target, PersonalTarget, PERSONAL_TARGETS};
 use wenlan_core::skill_registry::{printable, without_leading_bom};
 
+use super::page_tools::{in_an_ai_tools_shell, opened_by_an_ai_tool};
 use super::rulesync::{file_label, terminal_error, terminal_json, tool_names};
 use crate::client::WenlanClient;
 use crate::output::{print_json, ResolvedFormat};
@@ -162,6 +163,16 @@ impl From<SavedSkillToolArg> for SavedSkillScope {
             },
         }
     }
+}
+
+/// The value `--tool` takes for `tool`.
+fn tool_flag(tool: SavedSkillTool) -> String {
+    SavedSkillToolArg::value_variants()
+        .iter()
+        .find(|arg| SavedSkillScope::from(**arg) == SavedSkillScope::Tool { tool })
+        .and_then(|arg| arg.to_possible_value())
+        .map(|value| value.get_name().to_owned())
+        .unwrap_or_default()
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -311,7 +322,7 @@ pub async fn run_skills(
             action: None,
             ..
         } => {
-            let pending = personal_skill_client(client)?
+            let pending = personal_skill_reader(client)?
                 .pending_saved_skills()
                 .await
                 .map_err(terminal_error)?;
@@ -342,7 +353,18 @@ pub async fn run_skills(
     }
 }
 
+/// For what changes a skill or answers for the person.
 fn personal_skill_client(client: &WenlanClient) -> Result<WenlanClient> {
+    ensure!(
+        !in_an_ai_tools_shell(),
+        "Use your own terminal to share, save or review personal skills. AI tools can propose them with save_skill.{}",
+        opened_by_an_ai_tool()
+    );
+    personal_skill_reader(client)
+}
+
+/// For the list of what waits, which any terminal may read.
+fn personal_skill_reader(client: &WenlanClient) -> Result<WenlanClient> {
     ensure!(
         !client.names_an_agent() && client.session().is_none(),
         "Use your own terminal to share, save or review personal skills. AI tools can propose them with save_skill."
@@ -763,8 +785,11 @@ pub(super) async fn review_saved_skill(
     scope: Option<SavedSkillScope>,
 ) -> Result<()> {
     ensure!(
-        std::io::stdin().is_terminal() && std::io::stdout().is_terminal(),
-        "{NEEDS_A_TERMINAL}"
+        std::io::stdin().is_terminal()
+            && std::io::stdout().is_terminal()
+            && !in_an_ai_tools_shell(),
+        "{NEEDS_A_TERMINAL}{}",
+        opened_by_an_ai_tool()
     );
     let accept = matches!(action, SkillReviewChoice::Accept);
     ensure!(
@@ -806,8 +831,7 @@ pub(super) async fn review_saved_skill(
         || proposal.changes.is_some()
         || matches!(proposal.origin, SkillProposalOrigin::Delivery { .. });
     // What "Use the newer one everywhere" did, and how to undo it.
-    let twin_note = (accept && proposal.twin.is_some() && scope == Some(proposal.scope))
-        .then(|| twin_used_line(&proposal));
+    let twin_note = (accept && proposal.twin.is_some()).then(|| twin_used_line(&proposal));
     let question = if accept {
         ensure!(
             complete_skill_proposal(&proposal),
@@ -820,8 +844,10 @@ pub(super) async fn review_saved_skill(
             "Resolve the blocked paths and review this skill again."
         );
         if proposal.twin.is_some() {
+            let whose = proposal.twin.as_ref().map(|twin| twin.newer);
             format!(
-                "Use the newer {} in every tool that has it?",
+                "Use {}'s {} in every tool that has it?",
+                whose.map_or("this tool", |tool| tool.display_name()),
                 one_line(&proposal.name)
             )
         } else if is_held_change(&proposal)
@@ -889,7 +915,7 @@ pub(super) async fn review_saved_skill(
     })
 }
 
-/// "Now using the newer Eli5 in Claude Code and Codex. Restore brings back the older one."
+/// "Eli5 is now the same in Claude Code and Codex. Restore brings back the older one."
 fn twin_used_line(proposal: &SkillProposal) -> String {
     let mut tools: Vec<&str> = proposal
         .twin
@@ -906,7 +932,7 @@ fn twin_used_line(proposal: &SkillProposal) -> String {
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     };
     format!(
-        "Now using the newer {} in {list}. Restore brings back the older one.\n",
+        "{} is now the same in {list}. Restore brings back the older one.\n",
         human_name(&one_line(&proposal.name))
     )
 }
@@ -1144,8 +1170,20 @@ fn human_name(slug: &str) -> String {
 }
 
 /// "Eli5 differs between Codex and Claude Code", or "and 2 others".
-pub(super) fn twin_title(name: &str, twin: &wenlan_types::rulesync_skill::SkillTwin) -> String {
-    let second = match twin.older.as_slice() {
+pub(super) fn twin_title(name: &str, twin: &SkillTwin) -> String {
+    // The tools whose words differ; a copy nobody touched is not named.
+    let changed: Vec<SavedSkillTool> = twin
+        .wordings
+        .iter()
+        .skip(1)
+        .filter_map(|wording| wording.tools.first().copied())
+        .collect();
+    let others = if changed.is_empty() {
+        &twin.older
+    } else {
+        &changed
+    };
+    let second = match others.as_slice() {
         [only] => only.display_name().to_owned(),
         others => format!("{} others", others.len()),
     };
@@ -1155,6 +1193,48 @@ pub(super) fn twin_title(name: &str, twin: &wenlan_types::rulesync_skill::SkillT
     )
 }
 
+/// What each different text says that the other does not (UX-SKILL-53).
+fn wordings_for_a_person(twin: &SkillTwin) -> String {
+    let mut out = String::new();
+    for wording in &twin.wordings {
+        let tools: Vec<&str> = wording.tools.iter().map(|t| t.display_name()).collect();
+        out.push_str(&format!("  {}:\n", tools.join(", ")));
+        for says in &wording.says {
+            out.push_str(&format!("    {}\n", one_line(says)));
+        }
+        for lacks in &wording.lacks {
+            out.push_str(&format!("    Without: {}\n", one_line(lacks)));
+        }
+        match wording.more {
+            0 => {}
+            1 => out.push_str("    and 1 more change\n"),
+            more => out.push_str(&format!("    and {more} more changes\n")),
+        }
+        if !wording.other_files.is_empty() {
+            let files = one_line(&wording.other_files.join(", "));
+            out.push_str(&format!("    Also differs: {files}\n"));
+        }
+    }
+    out
+}
+
+/// How to use a text other than the newest one everywhere.
+fn other_wordings_step(twin: &SkillTwin, id: &str) -> String {
+    twin.wordings
+        .iter()
+        .skip(1)
+        .filter_map(|wording| wording.tools.first().copied())
+        .map(|tool| {
+            format!(
+                "  To use {}'s everywhere: `wenlan skills review {} accept --tool {}`.\n",
+                tool.display_name(),
+                one_line(id),
+                tool_flag(tool),
+            )
+        })
+        .collect()
+}
+
 /// One plain line for a waiting skill, with the start of its ID: what the
 /// lists show. The changes and the text come with the ID, on request.
 pub(super) fn skill_proposal_line(proposal: &SkillProposal) -> String {
@@ -1162,15 +1242,24 @@ pub(super) fn skill_proposal_line(proposal: &SkillProposal) -> String {
     let name = human_name(&one_line(&proposal.name));
     if let Some(twin) = &proposal.twin {
         return format!(
-            "{}  {}\n  {}'s copy is newer. `wenlan rules review {}` shows the changes: answer `newer` to use it in {}, or `keep` to leave each tool's own.\n",
+            "{}  {}\n{}  {}'s copy is newer. `wenlan rules review {}` shows the changes: answer `newer` to use it in {}, or `keep` to leave each tool's own.\n{}",
             one_line(&id),
             twin_title(&name, twin),
+            wordings_for_a_person(twin),
             twin.newer.display_name(),
             one_line(&id),
             if twin.older.len() == 1 { twin.older[0].display_name().to_owned() } else { "the other tools".to_owned() },
+            other_wordings_step(twin, &proposal.id),
         );
     }
     let what = match &proposal.origin {
+        SkillProposalOrigin::Agent { .. } if proposal.made_by() == VersionMaker::OtherComputer => {
+            if proposal.changes.is_some() {
+                "change from your other computer".to_owned()
+            } else {
+                "new skill from your other computer".to_owned()
+            }
+        }
         SkillProposalOrigin::Agent { .. } => {
             let (change, by) = (
                 proposal.changes.is_some(),
@@ -1231,6 +1320,7 @@ fn version_maker_words(version: &SkillProposal) -> String {
         VersionMaker::Tool(tool) => format!("Saved by {}", tool.display_name()),
         VersionMaker::AiTool => "Saved by an AI tool on this computer".into(),
         VersionMaker::WebApp => "Saved from a web AI app".into(),
+        VersionMaker::OtherComputer => "From your other computer".into(),
     }
 }
 
@@ -1479,6 +1569,11 @@ fn held_for_a_person(held: &HeldSkillsList, installed: Option<&InstalledSkillsRe
                     .map(|tool| tool_display_name(tool))
                     .collect();
                 format!("added by you in {}", and_list(&names))
+            }
+            SkillSetBy::Saved { by: Some(tool) }
+                if tool == wenlan_types::rulesync_skill::FROM_LIBRARY =>
+            {
+                "from your other computer".to_owned()
             }
             SkillSetBy::Saved { by: Some(tool) } => {
                 let name = wenlan_core::rulesync_personal::PERSONAL_TARGETS
@@ -1810,6 +1905,12 @@ fn local_for_a_person(found: &LocalSkillsResponse) -> String {
         if let Some(description) = skill.description.as_deref() {
             out.push_str(&format!("  {}\n", one_line(description)));
         }
+        if skill.too_large {
+            out.push_str("  It is too large for Wenlan to take in, so it stays in that tool.\n");
+        }
+    }
+    if found.skills.iter().all(|skill| skill.too_large) {
+        return out;
     }
     out.push_str(
         "\nTake them into Wenlan to use them in every AI tool: wenlan skills import\n\
@@ -1889,27 +1990,51 @@ fn import_result_for_a_person(result: &SkillImportResult, base: &str) -> String 
 }
 
 /// Installing, taking in and removing change every AI tool's folder, so only
-/// the person may ask (UX-SKILL-13): the command must be typed by them in a
+/// the person may ask (UX-SKILL-13).
+const THE_PERSONS: &str = "install, take in or remove a skill";
+
+/// [`only_the_person`] for a skill, and not in a terminal an AI tool opened.
+fn the_persons_own_yes(client: &WenlanClient, command: &str) -> Result<()> {
+    ensure!(
+        !in_an_ai_tools_shell(),
+        "only the person can {THE_PERSONS}. Ask them to run `{command}` in their own terminal.{}",
+        opened_by_an_ai_tool()
+    );
+    only_the_person(client, THE_PERSONS, command)
+}
+
+/// Only the person may `what`: the command must be typed by them in a
 /// terminal, where they can read what is shown and answer. A pipe, a script
-/// or an AI tool that named itself is refused before anything is asked of
+/// or an AI tool is refused before anything is asked of
 /// the daemon, and there is no flag that answers for the person. The refusal
 /// names `command`, the exact command to type, so it needs no app.
+pub(super) fn only_the_person(client: &WenlanClient, what: &str, command: &str) -> Result<()> {
+    require_the_person_at_a_terminal(
+        std::io::stdin().is_terminal(),
+        std::io::stdout().is_terminal(),
+        client.runs_for_an_ai_tool(),
+        what,
+        command,
+    )
+}
+
 fn require_the_person_at_a_terminal(
     stdin_is_terminal: bool,
     stdout_is_terminal: bool,
-    names_an_agent: bool,
+    runs_for_an_ai_tool: bool,
+    what: &str,
     command: &str,
 ) -> Result<()> {
-    if names_an_agent {
+    if runs_for_an_ai_tool {
         bail!(
-            "only the person can install, take in or remove a skill, and this command is running \
-             as an AI tool. Ask them to run `{command}` in their own terminal"
+            "only the person can {what}, and this command is running as an AI tool. Ask them to \
+             run `{command}` in their own terminal"
         );
     }
     if !stdin_is_terminal || !stdout_is_terminal {
         bail!(
-            "only the person can install, take in or remove a skill: run `{command}` in your own \
-             terminal and answer the question yourself (there is no flag to skip it)"
+            "only the person can {what}: run `{command}` yourself, in your own terminal (there \
+             is no flag to skip this)"
         );
     }
     Ok(())
@@ -1979,10 +2104,8 @@ async fn install(
     only_in: Option<String>,
 ) -> Result<()> {
     let (source, skill_id) = skill_address(skill)?;
-    require_the_person_at_a_terminal(
-        std::io::stdin().is_terminal(),
-        std::io::stdout().is_terminal(),
-        client.names_an_agent(),
+    the_persons_own_yes(
+        client,
         &format!("wenlan skills install {}", one_line(skill.trim())),
     )?;
     let scope = match only_in.map(|name| name.trim().to_string()) {
@@ -2024,6 +2147,22 @@ async fn install(
     })
 }
 
+/// Leaves out what the take-in would refuse for its size, so the person is
+/// never asked about it, and says so by name.
+fn leave_out_too_large(found: &mut LocalSkillsResponse) -> String {
+    let mut said = String::new();
+    found.skills.retain(|skill| {
+        if skill.too_large {
+            said.push_str(&format!(
+                "{} is too large for Wenlan to take in, so it stays in that tool.\n",
+                one_line(&skill.name)
+            ));
+        }
+        !skill.too_large
+    });
+    said
+}
+
 async fn import(
     client: &WenlanClient,
     format: ResolvedFormat,
@@ -2034,12 +2173,7 @@ async fn import(
         .chain(names.iter().map(|name| one_line(name)))
         .collect::<Vec<_>>()
         .join(" ");
-    require_the_person_at_a_terminal(
-        std::io::stdin().is_terminal(),
-        std::io::stdout().is_terminal(),
-        client.names_an_agent(),
-        &command,
-    )?;
+    the_persons_own_yes(client, &command)?;
     let mut found = client.scan_local_skills().await?;
     if !names.is_empty() {
         if let Some(missing) = names
@@ -2054,6 +2188,11 @@ async fn import(
     }
     if found.skills.is_empty() {
         print!("{}", local_for_a_person(&found));
+        return Ok(());
+    }
+    print!("{}", leave_out_too_large(&mut found));
+    if found.skills.is_empty() {
+        println!("Nothing was taken in.");
         return Ok(());
     }
     println!("Wenlan would take in:\n");
@@ -2276,12 +2415,7 @@ async fn remove(
         ),
         None => format!("wenlan skills remove {}", one_line(name)),
     };
-    require_the_person_at_a_terminal(
-        std::io::stdin().is_terminal(),
-        std::io::stdout().is_terminal(),
-        client.names_an_agent(),
-        &command,
-    )?;
+    the_persons_own_yes(client, &command)?;
     let tool = tool
         .map(|tool| {
             named_skill_tool(tool)
@@ -4077,6 +4211,34 @@ mod tests {
         );
     }
 
+    #[test]
+    fn ux_skill_53_the_terminal_shows_both_wordings_and_how_to_use_either() {
+        let wording = |tool, says: &str| wenlan_types::rulesync_skill::SkillWording {
+            tools: vec![tool],
+            says: vec![says.to_owned()],
+            lacks: Vec::new(),
+            more: 0,
+            other_files: Vec::new(),
+        };
+        let twin = SkillTwin {
+            newer: SavedSkillTool::ClaudeCode,
+            older: vec![SavedSkillTool::OpenCode],
+            wordings: vec![
+                wording(SavedSkillTool::ClaudeCode, "Four sentences."),
+                wording(SavedSkillTool::OpenCode, "Two drawings."),
+            ],
+            all_said: true,
+        };
+        assert_eq!(
+            wordings_for_a_person(&twin),
+            "  Claude Code:\n    Four sentences.\n  OpenCode:\n    Two drawings.\n"
+        );
+        assert_eq!(
+            other_wordings_step(&twin, "abc"),
+            "  To use OpenCode's everywhere: `wenlan skills review abc accept --tool opencode`.\n"
+        );
+    }
+
     fn local_skill(tool: Option<&str>) -> LocalSkill {
         LocalSkill {
             name: "forget".into(),
@@ -4314,6 +4476,31 @@ mod tests {
     }
 
     #[test]
+    fn ux_skill_42_a_too_large_skill_is_never_offered_by_scan_or_import() {
+        let skill = |name: &str, too_large| LocalSkill {
+            name: name.into(),
+            path: format!("/home/me/.claude/skills/{name}"),
+            description: None,
+            tool: Some("claudecode".into()),
+            too_large,
+        };
+        let mut found = LocalSkillsResponse {
+            skills: vec![skill("long", true)],
+        };
+        let said = local_for_a_person(&found);
+        assert!(said.contains("too large for Wenlan"), "{said}");
+        assert!(!said.contains("skills import"), "{said}");
+        found.skills.push(skill("short", false));
+        let said = local_for_a_person(&found);
+        assert!(said.contains("wenlan skills import"), "{said}");
+        assert_eq!(
+            leave_out_too_large(&mut found),
+            "long is too large for Wenlan to take in, so it stays in that tool.\n"
+        );
+        assert_eq!(found.skills, vec![skill("short", false)]);
+    }
+
+    #[test]
     fn scan_lists_what_the_tools_already_have() {
         let found = LocalSkillsResponse {
             skills: vec![LocalSkill {
@@ -4411,16 +4598,17 @@ mod tests {
     #[test]
     fn ux_skill_13_install_and_import_need_the_person_at_a_terminal() {
         let command = "wenlan skills install o/r/notes";
-        assert!(require_the_person_at_a_terminal(true, true, false, command).is_ok());
+        assert!(require_the_person_at_a_terminal(true, true, false, THE_PERSONS, command).is_ok());
         for (stdin, stdout, agent) in [
             (false, true, false),
             (true, false, false),
             (false, false, false),
             (true, true, true),
         ] {
-            let refusal = require_the_person_at_a_terminal(stdin, stdout, agent, command)
-                .unwrap_err()
-                .to_string();
+            let refusal =
+                require_the_person_at_a_terminal(stdin, stdout, agent, THE_PERSONS, command)
+                    .unwrap_err()
+                    .to_string();
             assert!(
                 refusal.starts_with("only the person can install"),
                 "{refusal}"
@@ -4568,6 +4756,7 @@ mod receipt_tests {
     fn ux_cli_18_terminal_receipts_match_the_ai_tool() {
         let base = "http://127.0.0.1:7878";
         let saved = SaveRuleResponse {
+            waiting_plan: None,
             status: wenlan_types::SavedRuleStatus::Saved,
             rule_id: Some("r1".into()),
             space_name: String::new(),
@@ -4587,11 +4776,13 @@ mod receipt_tests {
         assert_eq!(saved_for_a_person(&saved, "Ship on\nTuesdays", base),
             "Wenlan · rule created\n\"Ship on Tuesdays\" · every Space\n  sent to: ! Codex needs review\n  Open http://127.0.0.1:7878/#/page/page_1\nTo remove it: `wenlan rules remove r1`. Skipped Cursor. Review its file.\n");
         let removed = RemoveRuleResponse {
+            waiting_plan: None,
             status: wenlan_types::SavedRuleStatus::Removed,
             id: "r1".into(),
             text: Some("Ship on Tuesdays".into()),
             page_id: "page_1".into(),
             page_title: "Rules".into(),
+            was: None,
             revision_card_id: None,
             message: "Removed from Rules, whose history keeps it. Skipped Cursor. Review its file."
                 .into(),
@@ -4600,6 +4791,7 @@ mod receipt_tests {
         assert_eq!(removed_rule_for_a_person(&removed, base),
             "Wenlan · rule removed\n\"Ship on Tuesdays\" · from Rules\nSkipped Cursor. Review its file.\n");
         let skill = SaveSkillResult::Saved {
+            undo: None,
             outdated: false,
             name: "notes".into(),
             delivery: None,
@@ -4636,6 +4828,7 @@ mod receipt_tests {
     #[test]
     fn ux_chat_18_the_terminal_names_the_tools_a_rule_reached() {
         let saved = SaveRuleResponse {
+            waiting_plan: None,
             status: wenlan_types::SavedRuleStatus::Saved,
             rule_id: Some("r1".into()),
             space_name: String::new(),

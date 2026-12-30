@@ -191,6 +191,10 @@ pub async fn run_page_growth_slice(
     else {
         return Ok(PageGrowthSliceReport::default());
     };
+    // A model that may not judge what belongs on a page adds nothing to one.
+    if !llm.corrects_sentences() {
+        return terminal_no_match(db, &input.source_id, input.version).await;
+    }
 
     let mem_embedding = match db.generate_embeddings(std::slice::from_ref(&input.content)) {
         Ok(mut embeddings) => embeddings.pop(),
@@ -279,10 +283,12 @@ pub async fn run_page_growth_slice(
         return terminal_no_match(db, &input.source_id, input.version).await;
     }
 
+    if !crate::page_waits::may_grow(db, &page, &input.source_id).await? {
+        return terminal_no_match(db, &input.source_id, input.version).await;
+    }
+
     // A page that still says what a decision replaced is corrected first.
-    if crate::contradiction_fix::waits_for_an_ai_tool(db, &page, llm.as_ref()).await?
-        || crate::contradiction_fix::waits_for_this_memory(db, &page, &input.source_id).await?
-    {
+    if crate::contradiction_fix::waits_for_this_memory(db, &page, &input.source_id).await? {
         return terminal_no_match(db, &input.source_id, input.version).await;
     }
 
@@ -896,12 +902,12 @@ pub(crate) async fn enrich_title(
 /// How long one page-growth answer may take. The default on-device cap is
 /// 30 s including the prompt read, and a 9B model reading a full 8K prompt
 /// used most of it.
-const PAGE_GROWTH_TIMEOUT_SECS: u64 = 120;
+pub(crate) const PAGE_GROWTH_TIMEOUT_SECS: u64 = 120;
 
 /// The longest passage one new memory adds.
-const PAGE_GROWTH_MAX_TOKENS: u32 = 1024;
+pub(crate) const PAGE_GROWTH_MAX_TOKENS: u32 = 1024;
 
-fn growth_prompt(page: &crate::pages::Page, memory: &str) -> String {
+pub(crate) fn growth_prompt(page: &crate::pages::Page, memory: &str) -> String {
     format!(
         "## Page\n{}\n\n## New memory\n{memory}",
         crate::citations::strip_markers(&page.content),
@@ -1049,7 +1055,7 @@ pub(crate) async fn grow_page(
     growth_threshold: f64,
 ) -> Result<bool, WenlanError> {
     let llm = match llm {
-        Some(l) if l.is_available() => l,
+        Some(l) if l.is_available() && l.corrects_sentences() => l,
         _ => return Ok(false),
     };
 
@@ -1088,6 +1094,10 @@ pub(crate) async fn grow_page(
         .await?
         .is_none_or(|matched| matched.id != page.id)
     {
+        return Ok(false);
+    }
+
+    if !crate::page_waits::may_grow(db, &page, source_id).await? {
         return Ok(false);
     }
 
@@ -1201,6 +1211,7 @@ mod tests {
         )
         .await
         .unwrap();
+        crate::page_waits::open_all(&db).await;
         (db, dir)
     }
 
@@ -1885,6 +1896,9 @@ mod tests {
         fn backend(&self) -> crate::llm_provider::LlmBackend {
             crate::llm_provider::LlmBackend::OnDevice
         }
+        fn corrects_sentences(&self) -> bool {
+            true
+        }
     }
 
     enum GrowthMutation {
@@ -1953,6 +1967,9 @@ mod tests {
 
         fn backend(&self) -> crate::llm_provider::LlmBackend {
             crate::llm_provider::LlmBackend::OnDevice
+        }
+        fn corrects_sentences(&self) -> bool {
+            true
         }
     }
 
@@ -3539,6 +3556,30 @@ mod tests {
             content.contains("off by default after the ablation [2]."),
             "{content}"
         );
+    }
+
+    #[tokio::test]
+    async fn grow_page_adds_nothing_for_a_model_that_may_not_judge_the_page() {
+        let (db, _dir) = test_db().await;
+        let (page_id, body) = seed_growth_page(&db).await;
+        let llm: Arc<dyn LlmProvider> = Arc::new(crate::llm_provider::MockProvider::new(
+            "NEW\nIt keeps graph_stream off by default after the ablation.",
+        ));
+        let text = "Hybrid search keeps graph_stream off by default after the ablation";
+        let prompts = crate::prompts::PromptRegistry::default();
+        assert!(!grow_page(
+            &db,
+            "mem_shrink_new",
+            text,
+            None,
+            None,
+            Some(&llm),
+            &prompts,
+            0.0
+        )
+        .await
+        .unwrap());
+        assert_eq!(db.get_page(&page_id).await.unwrap().unwrap().content, body);
     }
 
     /// G2(b): same class of bug as G1's `run_page_growth_slice` seam, but for

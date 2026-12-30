@@ -4,9 +4,12 @@
 const childProcess = require("child_process");
 const crypto = require("crypto");
 const fs = require("fs");
+const http = require("http");
 const https = require("https");
+const net = require("net");
 const os = require("os");
 const path = require("path");
+const tls = require("tls");
 const { pipeline } = require("stream/promises");
 
 const REPO = "wenlan-app/wenlan";
@@ -93,6 +96,86 @@ const REQUEST_IDLE_MS = 30_000;
 const REQUEST_TOTAL_MS = 5 * 60_000;
 const MAX_REDIRECTS = 10;
 
+// The proxy npm itself would use for `host`, or null to go straight there.
+// Node's own requests ignore these settings, so behind a company proxy npm
+// fetched this package and then the download failed.
+function proxyFor(host, env = process.env) {
+  const first = (...names) => names.map((name) => env[name]).find(Boolean) || "";
+  const direct = first("npm_config_noproxy", "no_proxy", "NO_PROXY")
+    .split(",")
+    .map((name) => name.trim().replace(/^\*?\./, ""))
+    .some((name) => name && (name === "*" || host === name || host.endsWith(`.${name}`)));
+  const proxy = first(
+    // npm's own settings go before the environment, as npm has them.
+    "npm_config_https_proxy",
+    "npm_config_proxy",
+    "https_proxy",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "all_proxy"
+  );
+  if (direct || !proxy) return null;
+  let url;
+  try {
+    url = new URL(proxy.includes("://") ? proxy : `http://${proxy}`);
+    decodeURIComponent(url.username + url.password);
+  } catch {
+    // The value can hold a password, so it is not repeated.
+    throw new Error("The proxy set on this computer is not a valid address. Check HTTPS_PROXY and `npm config get proxy`.");
+  }
+  return ["http:", "https:"].includes(url.protocol) ? url : null;
+}
+
+// Opens a tunnel through the proxy. The TLS connection inside it is still
+// with the download host, checked as always.
+class TunnelAgent extends https.Agent {
+  constructor(proxy) {
+    super();
+    this.proxy = proxy;
+  }
+
+  createConnection(options, callback) {
+    const { protocol, hostname, port, username, password } = this.proxy;
+    const secure = protocol === "https:";
+    const target = `${options.host}:${options.port}`;
+    const headers = { Host: target };
+    if (username) {
+      const login = `${decodeURIComponent(username)}:${decodeURIComponent(password)}`;
+      headers["Proxy-Authorization"] = `Basic ${Buffer.from(login).toString("base64")}`;
+    }
+    const fail = (why) => callback(new Error(`The proxy ${this.proxy.host} ${why}`));
+    const host = hostname.replace(/^\[|\]$/g, "");
+    const req = (secure ? https : http).request({
+      host,
+      // Its own certificate, not the download host's in the Host header.
+      servername: net.isIP(host) ? "" : host,
+      ca: options.ca,
+      port: port || (secure ? 443 : 80),
+      method: "CONNECT",
+      path: target,
+      headers,
+      agent: false,
+    });
+    req.once("connect", (res, socket) => {
+      if (res.statusCode !== 200) {
+        socket.destroy();
+        fail(`refused the download (HTTP ${res.statusCode}).`);
+        return;
+      }
+      callback(null, tls.connect({ ...options, socket, servername: options.host }));
+    });
+    req.once("error", (error) => fail(`cannot be reached: ${error.message}.`));
+    req.end();
+    this.connecting = req;
+  }
+
+  // The download has no socket until the tunnel stands, so ending it does not
+  // end this.
+  stopConnecting() {
+    this.connecting?.destroy(new Error("no answer"));
+  }
+}
+
 function getResponse(url, headers, options) {
   const { get = https.get, idleMs = REQUEST_IDLE_MS, deadline } = options;
   return new Promise((resolve, reject) => {
@@ -100,6 +183,7 @@ function getResponse(url, headers, options) {
     let response;
     let headersTimer;
     let totalTimer;
+    let tunnel;
     const clearTimers = () => {
       clearTimeout(headersTimer);
       clearTimeout(totalTimer);
@@ -109,6 +193,7 @@ function getResponse(url, headers, options) {
       reject(error);
       response?.destroy(error);
       req?.destroy(error);
+      if (!response) tunnel?.stopConnecting();
     };
     const remaining = deadline - Date.now();
     if (remaining <= 0) {
@@ -119,7 +204,9 @@ function getResponse(url, headers, options) {
     headersTimer = setTimeout(timeout, Math.min(idleMs, remaining));
     totalTimer = setTimeout(timeout, remaining);
     try {
-      req = get(url, { headers: { "User-Agent": "wenlan", ...headers } }, (res) => {
+      const proxy = get === https.get ? proxyFor(new URL(url).hostname) : null;
+      if (proxy) tunnel = new TunnelAgent(proxy);
+      req = get(url, { agent: tunnel, headers: { "User-Agent": "wenlan", ...headers } }, (res) => {
         response = res;
         clearTimeout(headersTimer);
         res.once("end", clearTimers);
@@ -284,11 +371,12 @@ function extractBinaries(archivePath, dir, target = DEFAULT_TARGET) {
   if (result.status !== 0) throw new Error(`tar exited with status ${result.status}`);
 }
 
-function run(command, args) {
+function run(command, args, beforeFailing = () => {}) {
   const result = childProcess.spawnSync(command, args, { stdio: "inherit" });
   if (result.error) throw result.error;
   process.exitCode = result.status || 0;
   if (process.exitCode !== 0) {
+    beforeFailing();
     process.exit(process.exitCode);
   }
 }
@@ -565,15 +653,14 @@ function hasUserServiceManager(platform = process.platform, spawnSync = childPro
 
 const START_WAIT_MS = 30_000;
 
-// Starts the daemon as an ordinary process that outlives this command, and says
-// plainly that nothing will start it again after a restart.
+// Starts the daemon as an ordinary process that outlives this command, and
+// returns the command that starts it again after a restart, since nothing will.
 async function startForThisSession(dir, overrides = {}) {
   const opts = {
     spawn: childProcess.spawn,
     healthy: (wenlan) =>
       childProcess.spawnSync(wenlan, ["status", "--format", "json"], { stdio: "ignore" }).status === 0,
     waitMs: START_WAIT_MS,
-    log: (message) => process.stderr.write(message),
     ...overrides,
   };
   const server = path.join(dir, "wenlan-server");
@@ -600,11 +687,7 @@ async function startForThisSession(dir, overrides = {}) {
         `Try again with: ${startCommand}`
     );
   }
-  opts.log(
-    "\nThis system cannot keep Wenlan running in the background (no systemd user session),\n" +
-      "so Wenlan was started for now. After this computer restarts, start it again with:\n\n" +
-      `  ${startCommand}\n\n`
-  );
+  return startCommand;
 }
 
 const START_FOR_THIS_SESSION = "start-for-this-session";
@@ -612,16 +695,19 @@ const START_FOR_THIS_SESSION = "start-for-this-session";
 // What `npx wenlan setup` runs, in order. The settings are written first
 // (`--config-only`), then Wenlan is started, and only then does `setup
 // --finish` connect the AI tools and offer to bring a folder in: that last
-// part needs Wenlan running. A person who asked for `--config-only`
-// themselves gets no finish step.
+// part needs Wenlan running, and it says what the person got, so the steps before
+// it only speak up when something is wrong. A person who asked for
+// `--config-only` themselves gets no finish step.
 function setupSteps(setupArgs, hasServiceManager) {
   const chosen = setupArgs.length ? setupArgs : ["--basic"];
   const configOnly = chosen.includes("--config-only");
-  const steps = [["setup", ...chosen, ...(configOnly ? [] : ["--config-only"])]];
-  steps.push(hasServiceManager ? ["background", "on"] : START_FOR_THIS_SESSION);
-  steps.push(["status", "--format", "table"]);
-  if (!configOnly) steps.push(["setup", "--finish"]);
-  return steps;
+  const start = hasServiceManager ? ["background", "on"] : START_FOR_THIS_SESSION;
+  if (configOnly) return [["setup", ...chosen], start];
+  return [
+    ["--quiet", "setup", ...chosen, "--config-only"],
+    hasServiceManager ? ["--quiet", ...start] : start,
+    ["setup", "--finish"],
+  ];
 }
 
 async function main() {
@@ -630,13 +716,18 @@ async function main() {
   const wenlan = path.join(dir, targetFor(process.platform, process.arch).binaries[0]);
 
   if (args[0] === "setup") {
+    let startAgain = "";
+    const sayStartAgain = () => {
+      if (startAgain) process.stdout.write(`After this computer restarts: ${startAgain}\n`);
+    };
     for (const step of setupSteps(args.slice(1), hasUserServiceManager())) {
       if (step === START_FOR_THIS_SESSION) {
-        await startForThisSession(dir);
+        startAgain = await startForThisSession(dir);
       } else {
-        run(wenlan, step);
+        run(wenlan, step, sayStartAgain);
       }
     }
+    sayStartAgain();
     printPathHint(dir);
     return;
   }
@@ -666,6 +757,8 @@ module.exports = {
   extractBinaries,
   installBinaries,
   latestTag,
+  proxyFor,
+  TunnelAgent,
   hasUserServiceManager,
   setupSteps,
   START_FOR_THIS_SESSION,

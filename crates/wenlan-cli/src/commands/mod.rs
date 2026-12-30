@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Subcommand implementations for the origin CLI.
 
+pub mod about_you;
+pub mod account;
 pub mod activity;
 pub mod agents;
 pub mod ai_memory;
@@ -12,6 +14,7 @@ pub mod entities;
 pub mod export;
 pub mod fix;
 pub mod follow;
+pub mod github;
 pub mod handoff;
 pub mod held;
 pub mod home_bin;
@@ -30,6 +33,7 @@ mod receipt;
 pub mod rulesync;
 pub mod service;
 pub mod setup;
+mod setup_report;
 pub mod skills;
 pub mod space;
 pub mod status;

@@ -64,7 +64,7 @@ pub fn spawn_stub(routes: Vec<(&'static str, String)>) -> (String, Receiver<(Str
                 let success_payload = parts.next().unwrap_or_default();
                 if headers.get(&header).map(String::as_str) != Some(expected) {
                     status = "403 Forbidden";
-                    payload = "{\"error\":\"auth required\"}".to_string();
+                    payload = "{\"error\":\"the stub requires auth\"}".to_string();
                 } else {
                     payload = success_payload.to_string();
                 }
@@ -78,7 +78,7 @@ pub fn spawn_stub(routes: Vec<(&'static str, String)>) -> (String, Receiver<(Str
                 } else {
                     "400 Bad Request"
                 };
-                payload = "{\"error\":\"auth required\"}".to_string();
+                payload = "{\"error\":\"the stub requires auth\"}".to_string();
             }
             let response = format!(
                 "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
@@ -99,4 +99,54 @@ pub fn spawn_stub(routes: Vec<(&'static str, String)>) -> (String, Receiver<(Str
         }
     });
     (base, received)
+}
+
+/// What AI tools set in every command they run. The commands that take the
+/// person's yes refuse there, and an AI tool may be running these tests.
+#[allow(dead_code)]
+pub fn outside_ai_tools(command: &mut assert_cmd::Command) {
+    for name in [
+        "CLAUDECODE",
+        "CODEX_SANDBOX",
+        "CODEX_CI",
+        "CURSOR_AGENT",
+        "GEMINI_CLI",
+    ] {
+        command.env_remove(name);
+    }
+}
+
+/// What the person sees when they run `cmd` with `args` in a terminal of their
+/// own and type `typed`. Only Linux has `script -qec`.
+#[cfg(target_os = "linux")]
+#[allow(dead_code)]
+pub fn in_terminal(cmd: &assert_cmd::Command, args: &[&str], typed: &str) -> String {
+    use std::io::Write as _;
+    use std::process::Stdio;
+    let quote = |text: &std::ffi::OsStr| format!("'{}'", text.to_string_lossy());
+    let mut line = String::from(
+        "env -u WENLAN_SESSION -u CODEX_THREAD_ID -u WENLAN_SPACE -u WENLAN_AGENT_NAME \
+         -u CLAUDECODE -u CODEX_SANDBOX -u CODEX_CI -u CURSOR_AGENT -u GEMINI_CLI ",
+    );
+    for (key, value) in cmd.get_envs() {
+        if let Some(value) = value {
+            line.push_str(&format!("{}={} ", key.to_string_lossy(), quote(value)));
+        }
+    }
+    line.push_str(&quote(cmd.get_program()));
+    for arg in args {
+        line.push_str(&format!(" '{arg}'"));
+    }
+    let mut script = std::process::Command::new("script")
+        .args(["-qec", &line, "/dev/null"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut keys = script.stdin.take().unwrap();
+    keys.write_all(typed.as_bytes()).unwrap();
+    let output = script.wait_with_output().unwrap();
+    drop(keys);
+    String::from_utf8_lossy(&output.stdout).into_owned()
 }

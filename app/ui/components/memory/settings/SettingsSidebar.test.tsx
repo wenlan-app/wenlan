@@ -3,6 +3,7 @@ import { useState } from "react";
 import SettingsPage from "../SettingsPage";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import SettingsSidebar from "./SettingsSidebar";
 
@@ -22,6 +23,11 @@ vi.mock("../../../lib/tauri", async (importOriginal) => ({
 
 const ALL_GROUPS = ["General", "Appearance", "Intelligence", "Diagnostics", "Connections", "Sync", "Sources", "Memories", "Team", "Experiments"];
 
+function InClient({ children }: { readonly children: React.ReactNode }) {
+  const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+}
+
 function renderSettingsSidebar(extraProps: Partial<React.ComponentProps<typeof SettingsSidebar>> = {}) {
   return render(
     <SettingsSidebar
@@ -31,6 +37,7 @@ function renderSettingsSidebar(extraProps: Partial<React.ComponentProps<typeof S
       onSelect={() => {}}
       {...extraProps}
     />,
+    { wrapper: InClient },
   );
 }
 
@@ -57,7 +64,7 @@ describe("SettingsSidebar", () => {
         {section === "memories" && <SettingsPage section={section} onBack={() => {}} onImport={() => {}} memories={<div>Memory view content</div>} />}
       </>;
     }
-    render(<Settings />);
+    render(<Settings />, { wrapper: InClient });
     const nav = screen.getByRole("navigation", { name: "Settings" });
     const buttons = within(nav).getAllByRole("button");
     const sources = within(nav).getByRole("button", { name: "Sources" });

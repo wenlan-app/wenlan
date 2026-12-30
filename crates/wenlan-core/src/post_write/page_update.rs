@@ -254,6 +254,9 @@ pub fn machine_write_requires_review(
     }
     match writer {
         Writer::Agent(_) | Writer::Pipeline(PipelineStage::LinkRename) if version_checked => false,
+        // So does what a changed source adds to an outdated page: computed from
+        // the exact version, and every sentence it had stays.
+        Writer::Pipeline(PipelineStage::PageGrowth) if version_checked => false,
         // A page following a source that changed is not held back as a whole
         // because the person edited it: the AI's own sentences change in
         // place and the sentence gate keeps the person's, proposing on them
@@ -1993,13 +1996,16 @@ async fn update_page_db_impl(
             // it off. Human edits are never blocked. Placed AFTER current page
             // load (needs old body), BEFORE early-return. NOT inside the
             // skips_hallucination_guard block: that skips page_growth/re_distill.
+            // A sentence an update says why it leaves out ([`crate::steep`])
+            // is not lost.
             if writer.is_llm_rewrite() {
                 let threshold = merge_shrink_threshold().unwrap_or(REWRITE_MIN_KEPT);
-                if !crate::retrieval::integrity::body_shrink_ok(
-                    &current.content,
-                    landing_content,
-                    threshold,
-                ) {
+                let mut told = landing_content.to_string();
+                for one in &basis.left_out {
+                    told.push_str(&one.sentence);
+                }
+                if !crate::retrieval::integrity::body_shrink_ok(&current.content, &told, threshold)
+                {
                     log::warn!(
                         "[update_page] shrink-guard rejected {edited_by} on {page_id}: new body ({} chars) < {}% of old ({} chars)",
                         landing_content.chars().count(),
@@ -2234,6 +2240,9 @@ async fn update_page_db_impl(
             }
             if let Some(version) = basis.restored_from {
                 entry["restored_from"] = serde_json::Value::from(version);
+            }
+            if !basis.left_out.is_empty() {
+                entry["left_out"] = serde_json::json!(basis.left_out);
             }
             if let Some((_, ref stats_summary)) = citations {
                 if !stats_summary.is_empty() {

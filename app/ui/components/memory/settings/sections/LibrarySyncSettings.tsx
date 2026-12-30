@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Settings › General › Other computers: keep the whole library the same on
-// this person's other computers through a cloud folder.
-import { useEffect, useRef, useState } from "react";
+// Settings › Account › Your library: keep the whole library the same on this
+// person's other computers through a cloud folder.
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -10,7 +10,6 @@ import {
   listShares,
   lookInSharedFolder,
   revealSharedFolder,
-  setLibraryMainDevice,
   shareLibrary,
   stopSharingLibrary,
   suggestLibraryFolder,
@@ -20,10 +19,11 @@ import {
 import { ConfirmDialog } from "../../../ConfirmDialog";
 import { relativeMs } from "../../page/format";
 import { FolderIcon } from "../../sharing/ShareDialog";
-import { SHARES_KEY, cloudName, shortFolder, useShares } from "../../sharing/sharing";
+import { SHARES_KEY, cloudName, notRead, shortFolder, useShares } from "../../sharing/sharing";
 import { SettingsGroup } from "../SettingsView";
-import { Button, Select, SettingRow } from "../primitives";
+import { Button, SettingRow } from "../primitives";
 import { pickFolder } from "../../../../lib/pickFolder";
+import { useSyncSectionName } from "./accountQueries";
 import { isWebBuild } from "../../../../web/runtime";
 import "../../sharing/sharing.css";
 import "./librarySync.css";
@@ -49,19 +49,31 @@ function syncLine(share: SharedStatus, t: TFunction, locale: string): string {
   if (!last) return t("sharing.syncing");
   if (last.paused) return t("sharing.paused");
   if (last.counts.skipped > 0) return t("sharing.waiting", { count: last.counts.skipped });
+  if (last.counts.waiting) return `${cloudLabel} · ${t("sharing.syncing")}`;
   const when = relativeMs(Date.parse(last.at), locale);
   return `${cloudLabel} · ${t("librarySync.synced", { when })}`;
 }
 
-export default function LibrarySyncSettings() {
+export default function LibrarySyncSettings({ heading, first, orSignIn = false, unread }: {
+  readonly heading?: string;
+  /** Another place to keep the library, offered before this one. */
+  readonly first?: ReactNode;
+  /** Signing in, just above, is the other way to have the library everywhere. */
+  readonly orSignIn?: boolean;
+  /** Set while it is not known whether the library is on GitHub. */
+  readonly unread?: "loading" | "unavailable";
+}) {
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage ?? i18n.language;
   const queryClient = useQueryClient();
   const shares = useShares();
-  const share = libraryShare(shares.data);
+  // Not read is not the same as off: nothing is offered and nothing is said
+  // to be syncing until it is known.
+  const unknown = unread ?? notRead(shares);
+  const share = unknown ? undefined : libraryShare(shares.data);
+  const or = !share && !unknown && (Boolean(first) || orSignIn);
   const [dialog, setDialog] = useState(false);
   const [confirmingStop, setConfirmingStop] = useState(false);
-  const [pickingMain, setPickingMain] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: SHARES_KEY });
@@ -75,16 +87,6 @@ export default function LibrarySyncSettings() {
       setError(errorText(caught));
     }
   };
-  const chooseMain = async (deviceId: string) => {
-    setPickingMain(false);
-    if (!deviceId || deviceId === share?.main_device) return;
-    try {
-      await setLibraryMainDevice(deviceId);
-      await refresh();
-    } catch (caught) {
-      setError(errorText(caught));
-    }
-  };
 
   const last = share?.last;
   const problem = error ?? last?.error ?? null;
@@ -93,13 +95,14 @@ export default function LibrarySyncSettings() {
   // build still starts and moves syncing, choosing the folder by its path.
   const web = isWebBuild();
   return (
-    <SettingsGroup className="mem-fade-up" style={{ animationDelay: "0ms" }}>
+    <SettingsGroup heading={heading} className="mem-fade-up" style={{ animationDelay: "0ms" }}>
+      {!share && !unknown && first}
       <SettingRow
-        title={t("librarySync.title")}
-        description={share ? syncLine(share, t, locale) : t("librarySync.hint")}
+        title={t(or ? "librarySync.titleOr" : "librarySync.title")}
+        description={unknown === "unavailable" ? t("librarySync.unread") : share ? syncLine(share, t, locale) : t(or ? "librarySync.hintOr" : "librarySync.hint")}
         enabled={Boolean(share)}
-        valueUnknown={shares.data === undefined}
-        unknownState={shares.isPending ? "loading" : "unavailable"}
+        valueUnknown={unknown !== undefined}
+        unknownState={unknown}
         onToggle={() => {
           if (share) setConfirmingStop(true);
           else setDialog(true);
@@ -108,15 +111,6 @@ export default function LibrarySyncSettings() {
         error={problem ? t("librarySync.failed", { message: problem }) : null}
       />
       {share && <NextSteps share={share} t={t} />}
-      {share && (
-        <ComputersRow
-          share={share}
-          t={t}
-          pickingMain={pickingMain}
-          onPickMain={() => setPickingMain(true)}
-          onChooseMain={(id) => void chooseMain(id)}
-        />
-      )}
       {share && (
         <SettingRow
           title={t("librarySync.folder")}
@@ -166,6 +160,7 @@ function readNextDone(folder: string): boolean {
  *  the person closes the row). */
 function NextSteps({ share, t }: { readonly share: SharedStatus; readonly t: TFunction }) {
   const [doneFor, setDoneFor] = useState<string | null>(null);
+  const section = useSyncSectionName();
   const done = doneFor === share.folder || readNextDone(share.folder);
   const [howTo, setHowTo] = useState(false);
   if (done) return null;
@@ -189,7 +184,7 @@ function NextSteps({ share, t }: { readonly share: SharedStatus; readonly t: TFu
             <li>
               <span className="library-sync-dot" data-done={Boolean(other)} aria-hidden="true" />
               <span className="library-sync-who">{t("librarySync.nextOther")}</span>
-              <span>{other ? t("librarySync.nextOtherDone", { name: other.name }) : t("librarySync.nextOtherTodo")}</span>
+              <span>{other ? t("librarySync.nextOtherDone", { name: other.name }) : t("librarySync.nextOtherTodo", { section })}</span>
             </li>
             <li>
               <span className="library-sync-dot" aria-hidden="true" />
@@ -239,53 +234,6 @@ function PhoneHowTo({ folder, t, onClose }: { readonly folder: string; readonly 
         </div>
       </form>
     </dialog>
-  );
-}
-
-/** One row for the computers: which ones sync, which is this one, and the
- *  main one, with the way to choose another main computer. */
-function ComputersRow({ share, t, pickingMain, onPickMain, onChooseMain }: {
-  readonly share: SharedStatus;
-  readonly t: TFunction;
-  readonly pickingMain: boolean;
-  readonly onPickMain: () => void;
-  readonly onChooseMain: (deviceId: string) => void;
-}) {
-  const devices = share.devices ?? [];
-  if (devices.length === 0) return null;
-  const main = devices.find((device) => device.id === share.main_device);
-  const label = (device: (typeof devices)[number]) => {
-    const here = device.id === share.this_device;
-    const isMain = device.id === main?.id;
-    if (here && isMain) return t("librarySync.thisMain", { name: device.name });
-    if (here) return t("librarySync.thisOne", { name: device.name });
-    if (isMain) return t("librarySync.mainMark", { name: device.name });
-    return device.name;
-  };
-  const control = main && devices.length > 1 ? (
-    pickingMain ? (
-      <Select
-        size="sm"
-        aria-label={t("librarySync.chooseMain")}
-        value={main.id}
-        onChange={(event) => onChooseMain(event.currentTarget.value)}
-      >
-        {devices.map((device) => <option key={device.id} value={device.id}>{device.name}</option>)}
-      </Select>
-    ) : (
-      <Button variant="secondary" size="sm" className="whitespace-nowrap" onClick={onPickMain}>
-        {t("librarySync.changeMain")}
-      </Button>
-    )
-  ) : null;
-  return (
-    <SettingRow
-      title={t("librarySync.computers")}
-      description={devices.map(label).join(t("librarySync.listJoin"))}
-      details={main ? t("librarySync.mainHint") : undefined}
-      controlLayout="inline"
-      control={control}
-    />
   );
 }
 

@@ -320,8 +320,9 @@ fn pages_delete_without_a_terminal_refuses_unless_yes() {
         .assert()
         .failure()
         .stderr(
-            predicate::str::contains("Delete the page \"Install notes\"?")
-                .and(predicate::str::contains("--yes")),
+            predicate::str::contains("\"Install notes\" was not deleted")
+                .and(predicate::str::contains("--yes"))
+                .and(predicate::str::contains("in your own terminal")),
         );
     assert!(calls(dir.path())
         .iter()
@@ -335,6 +336,34 @@ fn pages_delete_without_a_terminal_refuses_unless_yes() {
         .success()
         .stdout(predicate::str::contains("archived"));
     assert_eq!(calls(dir.path())[1]["name"], "delete_page");
+}
+
+/// `--yes` or a Space goes as an AI tool does, which may not delete a page the
+/// person wrote: the refusal says which one to leave out.
+#[test]
+fn a_page_the_person_wrote_says_how_to_delete_it() {
+    let page = text(&json!({ "page": { "id": "page_a", "title": "Install notes", "version": 1 }, "sources": [] }).to_string());
+    let mut theirs = text("The page may hold the person's writing, so only they can remove it.");
+    theirs["isError"] = json!(true);
+    for (space, without) in [
+        (None, "Run it again without `--yes`, in your own terminal."),
+        (
+            Some("work"),
+            "without `--yes` and without a Space (`--space` or WENLAN_SPACE), in your own terminal.",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mcp = stand_in(dir.path(), &[page.clone(), theirs.clone()]);
+        let mut command = cli(&mcp);
+        if let Some(space) = space {
+            command.args(["--space", space]);
+        }
+        command
+            .args(["pages", "delete", "page_a", "--yes"])
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains(without));
+    }
 }
 
 #[test]

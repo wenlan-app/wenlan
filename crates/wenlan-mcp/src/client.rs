@@ -374,7 +374,9 @@ impl WenlanClient {
                 tokio::time::sleep(BACKOFF_BASE * attempt).await;
             }
             match build().send().await {
-                Ok(resp) => return Ok(resp),
+                Ok(resp) => {
+                    return self.unless_another_program(resp).await;
+                }
                 Err(e) if e.is_connect() => {
                     tracing::debug!(attempt, "daemon unreachable, retrying");
                     last_err = Some(e);
@@ -393,6 +395,78 @@ impl WenlanClient {
         // The address tried, not the transport's wording: it is what a person
         // compares with `wenlan status`.
         Err(WenlanError::Unreachable(self.base_url.clone()))
+    }
+
+    /// The answer, unless it came from another program that took Wenlan's port
+    /// on this computer. Only what Wenlan never sends is looked into: a web
+    /// page, a plain-text "no such path", or a refusal in JSON without
+    /// Wenlan's shape. The health check then says who answers.
+    async fn unless_another_program(
+        &self,
+        answer: reqwest::Response,
+    ) -> Result<reqwest::Response, WenlanError> {
+        let status = answer.status();
+        let kind = answer
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|kind| kind.to_str().ok())
+            .unwrap_or_default();
+        let foreign = kind.starts_with("text/html")
+            || (kind.starts_with("text/plain") && matches!(status.as_u16(), 404 | 405 | 501));
+        let refused_in_json = kind.starts_with("application/json")
+            && !status.is_success()
+            && answer
+                .content_length()
+                .is_some_and(|length| length <= MAX_ERROR_RESPONSE_BYTES as u64);
+        let local = reqwest::Url::parse(&self.base_url)
+            .is_ok_and(|url| matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")));
+        if !local || !(foreign || refused_in_json) {
+            return Ok(answer);
+        }
+        let mut whole = http::Response::new(());
+        *whole.status_mut() = status;
+        *whole.headers_mut() = answer.headers().clone();
+        let answer = if refused_in_json {
+            let body = answer.bytes().await.map_err(|_| WenlanError::Deserialize)?;
+            let wenlans = serde_json::from_slice(&body)
+                .is_ok_and(|refusal| wenlan_types::responses::refused_as_wenlan(&refusal));
+            let answer = reqwest::Response::from(whole.map(|()| body));
+            if wenlans {
+                return Ok(answer);
+            }
+            answer
+        } else {
+            answer
+        };
+        if self.another_program_has_the_port().await {
+            return Err(WenlanError::Api {
+                status: status.as_u16(),
+                reason: Some(ANOTHER_PROGRAM.to_owned()),
+            });
+        }
+        Ok(answer)
+    }
+
+    async fn another_program_has_the_port(&self) -> bool {
+        // A proxy's own answer says nothing about this computer.
+        let Ok(client) = Client::builder()
+            .timeout(std::time::Duration::from_secs(2))
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+        else {
+            return false;
+        };
+        let health = client
+            .get(format!("{}/api/health", self.base_url))
+            .send()
+            .await;
+        let Ok(health) = health else {
+            return false;
+        };
+        health.bytes().await.is_ok_and(|body| {
+            !body.is_empty() && !wenlan_types::responses::health_is_wenlans(&body)
+        })
     }
 
     /// Parse a successful response body as JSON.
@@ -794,8 +868,12 @@ pub enum WenlanError {
     NoAnswer,
 }
 
+/// The reason this client gives when the refusal is not Wenlan's: another
+/// program took its port. No daemon sends it.
+pub(crate) const ANOTHER_PROGRAM: &str = "another_program_has_the_port";
+
 /// The refusals of `/api/knowledge/folders/rename` and `/delete`.
-const FOLDER_REFUSALS: [&str; 14] = [
+const FOLDER_REFUSALS: [&str; 15] = [
     "folder_space_limited",
     "folder_is_space",
     "folder_is_team",
@@ -809,8 +887,12 @@ const FOLDER_REFUSALS: [&str; 14] = [
     "folder_has_files",
     "folder_has_pages",
     "folder_has_persons_pages",
+    "folder_changed",
     "folder_page_stays",
 ];
+
+/// The daemon's refusal of skill and tool steps while tool sync is off.
+pub(crate) const TOOL_SYNC_OFF: &str = "Tool sync is off. Turn it on with `wenlan rules on`.";
 
 pub(crate) fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
     #[derive(serde::Deserialize)]
@@ -843,7 +925,10 @@ pub(crate) fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
     if wenlan_types::personal_rules::refusal::is_fixed(&reason)
         || wenlan_types::team::team_choice::is_fixed(&reason)
         || wenlan_types::ai_memory_import::is_fixed_refusal(&reason)
+        || wenlan_types::about_you::refusal::is_fixed(&reason)
         || reason == wenlan_types::steep::SENTENCE_CHECK_OTHER_READER
+        || wenlan_types::responses::says_what_to_fix(&reason)
+        || reason == wenlan_types::rulesync_skill::SKILL_CHANGED_SINCE_READ
     {
         return Some(reason);
     }
@@ -852,6 +937,9 @@ pub(crate) fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
     if matches!(
         reason.as_str(),
         "This memory changed. Ask again to see the current versions."
+            | wenlan_types::requests::WAITING_MEMORY_CHANGED
+            | wenlan_types::requests::WAITING_MEMORY_REPLACED
+            | TOOL_SYNC_OFF
             | "A tool's rule file needs review first. Review it in Rules, then confirm this preference again."
             | "This link is already saved outside the Space this connection is limited to. Nothing was saved or changed. Tell the person"
     ) {
@@ -909,6 +997,7 @@ pub(crate) fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
             | "attachment_too_large"
             | "attachment_empty"
             | "page_is_the_persons"
+            | "page_changed"
             | "permanent_delete_needs_person"
             | "confirm_needs_person"
             | "personal_rule_credential"
@@ -1011,11 +1100,16 @@ pub(crate) fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
         || code == "web_suggestion_refused"
     {
         if let Some((_, detail)) = reason.split_once(':') {
+            let steep = code.starts_with("steep_");
             let detail: String = detail
                 .trim()
                 .chars()
-                .filter(|c| !c.is_control())
-                .take(DETAIL_MAX_CHARS)
+                .filter(|c| !c.is_control() || (steep && *c == '\n'))
+                .take(if steep {
+                    STEEP_MAX_CHARS
+                } else {
+                    DETAIL_MAX_CHARS
+                })
                 .collect();
             if !detail.is_empty() {
                 return Some(format!("{code}: {detail}"));
@@ -1050,6 +1144,10 @@ fn source_read_detail(detail: &str) -> Option<String> {
 /// `look_refused` explanation kept for the agent.
 const DETAIL_MAX_CHARS: usize = 500;
 
+/// A steep refusal lists the sentences of the page to put back or fix, one a
+/// line: cut short, the agent can't.
+const STEEP_MAX_CHARS: usize = 8000;
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -1064,6 +1162,76 @@ mod tests {
     }
 
     use super::*;
+
+    /// A tiny HTTP server that gives every request the same answer.
+    fn answering(kind: &'static str, body: &'static str) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming().take(2) {
+                let mut stream = stream.unwrap();
+                let _ = stream.read(&mut [0u8; 4096]);
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 404 Not Found\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        address
+    }
+
+    #[tokio::test]
+    async fn ux_cli_4_a_refusal_from_another_program_is_not_called_wenlans() {
+        for (kind, body, reason) in [
+            ("text/html", "<html>Not here</html>", Some(ANOTHER_PROGRAM)),
+            ("text/plain", "404 page not found", Some(ANOTHER_PROGRAM)),
+            (
+                "application/json",
+                r#"{"detail":"Not Found"}"#,
+                Some(ANOTHER_PROGRAM),
+            ),
+            (
+                "application/json",
+                r#"{"error":"Route not found"}"#,
+                Some(ANOTHER_PROGRAM),
+            ),
+            (
+                "text/html",
+                r#"{"status":"ok","db_initialized":true}"#,
+                None,
+            ),
+        ] {
+            let client = WenlanClient::new(answering(kind, body));
+            let refused = client.get::<serde_json::Value>("/api/spaces").await;
+            let Err(WenlanError::Api {
+                status: 404,
+                reason: said,
+            }) = refused
+            else {
+                panic!("{refused:?}");
+            };
+            assert_eq!(said.as_deref(), reason, "{body}");
+        }
+    }
+
+    /// A proxy that answers for everything is not a program on Wenlan's port.
+    #[tokio::test]
+    async fn ux_cli_4_a_proxys_page_is_not_called_another_program() {
+        let wenlan = answering("text/html", r#"{"status":"ok","db_initialized":true}"#);
+        let proxy = answering("text/html", "<html>Bad gateway</html>");
+        let through = Client::builder()
+            .proxy(reqwest::Proxy::http(&proxy).unwrap())
+            .build()
+            .unwrap();
+        let client = WenlanClient::with_http_client(wenlan, through);
+        let refused = client.get::<serde_json::Value>("/api/spaces").await;
+        assert!(
+            matches!(&refused, Err(WenlanError::Api { reason: None, .. })),
+            "{refused:?}"
+        );
+    }
 
     #[test]
     fn a_source_read_refusal_keeps_only_positions_and_target() {
@@ -1119,7 +1287,7 @@ mod tests {
             assert_eq!(parse_api_error_reason(body.as_bytes()), Some(reason));
         }
         for (reason, says) in [
-            (space_not_registered("nonsense"), "Space is not registered"),
+            (space_not_registered("nonsense"), "wenlan spaces add"),
             (link_saved_elsewhere(Some("nonsense")), "already saved"),
             (link_saved_elsewhere(None), "already saved"),
             (bad_type, "use one of: identity"),
@@ -1143,6 +1311,13 @@ mod tests {
         let citations = br#"{"error":"steep_citations: the rewrite was not saved: 1 citation(s) name a source number that is not in this claim (3 verified, 0 unverified, 1 stripped)"}"#;
         let reason = parse_api_error_reason(citations).expect("steep reason survives");
         assert!(reason.contains("1 stripped"), "{reason}");
+
+        // The list of sentences to fix arrives whole, one a line.
+        let line = format!("\n- {}", "word ".repeat(100).trim());
+        let whole = format!("steep_invalid: 7 sentence(s) are gone:{}", line.repeat(7));
+        let body = serde_json::json!({ "error": whole }).to_string();
+        let reason = parse_api_error_reason(body.as_bytes());
+        assert_eq!(reason.as_deref(), Some(whole.as_str()));
 
         // A steep code is no licence for an unprefixed message.
         assert_eq!(
@@ -1284,6 +1459,7 @@ mod open_item_tests {
             OpenItem::Memory("m-1"),
             OpenItem::Skill("write notes"),
             OpenItem::Rule("shared-h:你好, it's me"),
+            OpenItem::RuleChange("ab12"),
             OpenItem::Skills,
             OpenItem::Review,
         ] {

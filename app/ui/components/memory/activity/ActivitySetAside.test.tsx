@@ -49,16 +49,19 @@ describe("ActivitySetAside", () => {
 
   it("UX-HOME-7 lists each set-aside group by name with why it was set aside", async () => {
     vi.mocked(listSetAsideMaterial).mockResolvedValue({
-      groups: [group("Driftwood", ["a"]), group("Kyoto", ["b"], "sources_did_not_match"), group("Notes", ["c"], "something_new")],
+      groups: [group("Driftwood", ["a"]), group("Kyoto", ["b"], "sources_did_not_match"), group("Notes", ["c"], "something_new"), group("Oslo", ["d"], "page_exists")],
     });
     renderSection();
     const rows = await screen.findAllByTestId("activity-set-aside-row");
     expect(screen.getByTestId("activity-set-aside")).toHaveTextContent("Not written yet");
-    expect(rows.map((row) => row.querySelector("h4")?.textContent)).toEqual(["Driftwood", "Kyoto", "Notes"]);
+    expect(rows.map((row) => row.querySelector("h4")?.textContent)).toEqual(["Driftwood", "Kyoto", "Notes", "Oslo"]);
     const sections = screen.getAllByTestId("activity-set-aside-reason");
     expect(sections[0]).toHaveTextContent("Too little to write a page from");
     expect(sections[1]).toHaveTextContent("The page did not match its sources");
     expect(sections[2]).toHaveTextContent("Writing stopped before the page was done");
+    // Trying again cannot help, and nothing is asked of the person.
+    expect(sections[3]).toHaveTextContent("A page on this already exists. It waits here for now");
+    expect(within(sections[3]).queryByRole("button")).toBeNull();
   });
 
   it("UX-HOME-7 Try again gives back only that group's items and reads the list again", async () => {

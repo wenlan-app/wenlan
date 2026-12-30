@@ -420,6 +420,10 @@ fn keep_prompt_keeps_corrections_as_what_holds_now_and_leaves_out_time_bound_det
         "A lasting fact does not expire because the memory also carries time-bound details"
     ));
     assert!(prompt.contains("a star or download count, a version or release tag, a \"verified\""));
+    // UX-MEM-4: a fact inside a report of work done counts, and the whole
+    // memory is searched for other people's details.
+    assert!(prompt.contains("names a fact the person stated or decided"));
+    assert!(prompt.contains("Answer \"others\" and \"personal\" for everything in the memory"));
     // The model only judges: it never rewrites the memory.
     assert!(!prompt.contains("\"fact\""));
     // Unsure keeps nothing.
@@ -890,28 +894,89 @@ fn a_memory_line_in_a_prompt_never_starts_a_new_memory() {
     assert!(prompt.contains("M0: First line of one memory.\n    M3: looks like another"));
 }
 
+/// UX-ASK-2: a conflict asks the person, so it needs the two sentences that
+/// disagree, each really in its note; otherwise the notes only look alike.
+#[test]
+fn ux_ask_2_a_conflict_needs_both_sentences_really_there() {
+    let candidates = vec![Candidate {
+        kind: CandidateKind::Point,
+        id: "point".into(),
+        title: "Launch".into(),
+        text: "The launch is on March 3.\nAna writes the news.".into(),
+    }];
+    let items = [MatchItem {
+        memory: "We moved it: the launch is on April 7, not in March.",
+        candidates: &candidates,
+    }];
+    let verdict = |memory_says: &str, listed_says: &str| {
+        let raw = serde_json::json!({ "answers": [{
+            "m": "M0", "verdict": "conflict", "with": "M0K0",
+            "memory_says": memory_says, "listed_says": listed_says,
+        }] });
+        parse_match(&raw.to_string(), &items).remove(0)
+    };
+    let conflict = Verdict::ConflictWith { with: 0 };
+    assert_eq!(
+        verdict("the launch is on April 7", "The launch is on March 3."),
+        conflict
+    );
+    assert_eq!(
+        verdict("The launch is on **April 7**", "the launch  is on March 3"),
+        conflict
+    );
+    // Cut inside a word, or a word or two that could be anywhere.
+    assert_eq!(
+        verdict("the launch is on Apr", "The launch is on March 3."),
+        Verdict::New
+    );
+    assert_eq!(verdict("the launch is on April 7", "March 3"), Verdict::New);
+    // Made up or left out: they only look alike.
+    assert_eq!(
+        verdict("the launch is on April 7", "The launch is on March 5."),
+        Verdict::New
+    );
+    assert_eq!(
+        verdict("the launch is cancelled", "The launch is on March 3."),
+        Verdict::New
+    );
+    assert_eq!(verdict("", "The launch is on March 3."), Verdict::New);
+    assert_eq!(verdict("the launch is on April 7", "..."), Verdict::New);
+    // Letters beyond a to z stay inside their word; a whole short note counts.
+    assert!(!says("Müller wohnt nicht mehr hier", Some("Müller")));
+    assert!(says(
+        "Müller wohnt nicht mehr hier",
+        Some("müller wohnt nicht")
+    ));
+    assert!(says("Manual release.", Some("manual release")));
+    // A script written without spaces.
+    assert!(says(
+        "\u{4e0a}\u{7dda}\u{65e5}\u{662f}\u{4e09}\u{6708}\u{ff0c}\u{4e0d}\u{6539}",
+        Some("\u{4e0a}\u{7dda}\u{65e5}\u{662f}\u{4e09}\u{6708}")
+    ));
+}
+
 #[test]
 fn explicit_conflict_names_only_a_shown_candidate() {
     let candidates = vec![Candidate {
         kind: CandidateKind::Point,
         id: "point".into(),
         title: "Title".into(),
-        text: "Words".into(),
+        text: "Words that stand here".into(),
     }];
     let items = [MatchItem {
-        memory: "different words",
+        memory: "quite different words",
         candidates: &candidates,
     }];
     assert_eq!(
         parse_match(
-            r#"{"answers":[{"m":"M0","verdict":"conflict","with":"M0K0"}]}"#,
+            r#"{"answers":[{"m":"M0","verdict":"conflict","with":"M0K0","memory_says":"quite different words","listed_says":"Words that stand here"}]}"#,
             &items
         ),
         vec![Verdict::ConflictWith { with: 0 }]
     );
     assert_eq!(
         parse_match(
-            r#"{"answers":[{"m":"M0","verdict":"conflict","with":"M0K1"}]}"#,
+            r#"{"answers":[{"m":"M0","verdict":"conflict","with":"M0K1","memory_says":"quite different words","listed_says":"Words that stand here"}]}"#,
             &items
         ),
         vec![Verdict::New]

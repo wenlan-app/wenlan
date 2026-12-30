@@ -193,10 +193,16 @@ async fn pages_follow_their_space_and_their_folder_on_disk() {
     let shared = tempfile::tempdir().unwrap();
     let at = |name: &str| crate::shared_space::Scope::Space(name.into());
     crate::shared_space::join_at(&settings, &at("Wenlan"), shared.path(), "Me").unwrap();
+    // So does the person's order of the folders inside.
+    let order = serde_json::json!({ "inside": { "Wenlan": ["品牌"] } });
+    let order = serde_json::from_value(order).unwrap();
+    crate::sidebar_order::save(&db, &order).await.unwrap();
     std::fs::rename(root.join("Wenlan"), root.join("工作")).unwrap();
     crate::export::knowledge::follow_external_moves(root).unwrap();
     let stats = arrange(&db, root, &settings, &[]).await.unwrap();
     assert_eq!(stats.renamed, 1, "{stats:?}");
+    let order = crate::sidebar_order::load(&db).await.unwrap();
+    assert_eq!(order.inside["工作"], ["品牌"]);
     let share = |name| crate::shared_space::share_settings_at(&settings, &at(name)).unwrap();
     assert!(share("Wenlan").is_none() && share("工作").is_some());
     assert_eq!(page_space(&db, "p-b").await.as_deref(), Some("工作"));

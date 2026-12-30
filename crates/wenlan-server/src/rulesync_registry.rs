@@ -13,13 +13,15 @@ use wenlan_types::{rulesync::RulesSyncReport, skill_registry::LocalSkill};
 mod saved_skills;
 #[cfg(test)]
 pub(crate) use saved_skills::ai_tool as skill_ai_tool;
+#[cfg(test)]
+pub(crate) use saved_skills::all_renderers;
 pub(crate) use saved_skills::remove_saved_source_in;
 pub(crate) use saved_skills::require_personal_scope;
 #[cfg(test)]
 pub(crate) use saved_skills::{
-    accept_only_tool_proposal, flow_agent_save_where, hold_for_test, ignore_for_test,
-    keep_for_test, propose_for_test, review_and_settle, review_only_tool_proposal, send_for_test,
-    stack_for_test, unfold_same_for_test,
+    accept_only_tool_proposal, cut_off_for_test, flow_agent_save_where, hold_for_test,
+    ignore_for_test, keep_for_test, leave_out_for_test, propose_for_test, review_and_settle,
+    review_only_tool_proposal, send_for_test, stack_for_test, unfold_same_for_test,
 };
 pub(crate) use saved_skills::{
     accept_skill_review, authored_rows, check_skill_format, clear_delivery_state,
@@ -27,18 +29,18 @@ pub(crate) use saved_skills::{
     forget_removed_by_hand, has_pending_skill_reviews, ignored_skill_folders,
     kept_and_held_skill_names, kept_for_tools_only, kept_skill_key_names, kept_skill_names,
     kept_skill_savers, kept_skill_sources, leave_kept_copies, leave_out_removed_copies,
-    new_tool_skills, pending_skill_reviews, prepare_skill_review, propose_web_skill, register,
-    released_skill_folders, remove_saved_source, removed_by_hand_folders, removed_by_hand_times,
-    retained_new_skill_folders, saved_skill_deliveries, settle_new_tool_skill, share_tool_skills,
-    skill_proposal_ids, take_back_kept_copies, withdraw_ai_skills, ApprovedSkills, ManagedSkill,
-    NewToolSkill, SavedSkillDeliveries, SkillHome, SkillModes, SkillStore, WebSkillBase,
-    WebSkillCheck,
+    new_tool_skills, offer_from_library, pending_skill_reviews, prepare_skill_review,
+    propose_web_skill, register, released_skill_folders, remove_saved_source,
+    removed_by_hand_folders, removed_by_hand_times, restored_skills, retained_new_skill_folders,
+    saved_skill_deliveries, settle_new_tool_skill, share_tool_skills, skill_proposal_ids,
+    take_back_kept_copies, withdraw_ai_skills, ApprovedSkills, ManagedSkill, NewToolSkill,
+    SavedSkillDeliveries, SkillHome, SkillModes, SkillStore, TakenIn, WebSkillBase, WebSkillCheck,
 };
 #[cfg(test)]
 pub(crate) use saved_skills::{expire_outdated_for_test, forget_outdated_content_for_test};
 pub(crate) use saved_skills::{
     flow_agent_save, is_sent_edit, may_send_edit, send_tool_edits, send_tool_edits_left_for,
-    sent_edit_lines, undo_sent_edit,
+    sent_edit_lines, undo_saved_skill, undo_sent_edit, untold_skills,
 };
 pub(crate) use saved_skills::{outdated_skill_for, outdated_skill_lines, outdated_web_ids};
 #[cfg(test)]

@@ -109,6 +109,17 @@ fn daemon_step(probe: Probe, is_service: bool, autostart_allowed: bool) -> Daemo
 const COULD_NOT_START: &str =
     "Wenlan could not start. Run `wenlan start` to see why, or `wenlan doctor`.";
 
+/// Why the start behind `wenlan open` failed, when it is one the person can
+/// act on; else where to look.
+fn could_not_start(error: &anyhow::Error) -> anyhow::Error {
+    let root = wenlan_core::config::data_root();
+    if wenlan_core::pages_folder::library_refuses(&root) {
+        return anyhow::anyhow!(wenlan_core::pages_folder::locked_line(&root));
+    }
+    let known = crate::client::plain_line(error, &crate::client::origin_host_from_env());
+    known.map_or_else(|| anyhow::anyhow!(COULD_NOT_START), anyhow::Error::msg)
+}
+
 fn busy_line(base_url: &str) -> String {
     format!("Wenlan is starting or busy at {base_url}. Try again in a moment.")
 }
@@ -140,7 +151,7 @@ async fn probe(base_url: &str) -> Probe {
 }
 
 /// Whether anything accepts a TCP connection at `base_url`'s host and port.
-async fn listens(base_url: &str) -> bool {
+pub(super) async fn listens(base_url: &str) -> bool {
     let Ok(url) = reqwest::Url::parse(base_url) else {
         return false;
     };
@@ -176,6 +187,10 @@ async fn listens(base_url: &str) -> bool {
 async fn ensure_running(client: &WenlanClient) -> anyhow::Result<()> {
     let base_url = client.base_url();
     let health = format!("{base_url}/api/health");
+    // Waiting would not help: that program is not going to become Wenlan.
+    if let Some(another) = crate::client::recovery::another_program_at(base_url).await {
+        return Err(another.into());
+    }
     let step = daemon_step(
         probe(base_url).await,
         super::service::is_service_url(base_url),
@@ -218,13 +233,11 @@ where
             .map_err(|_| anyhow::anyhow!(busy_line(base_url))),
         DaemonStep::Start => {
             println!("Starting Wenlan…");
-            let running = start()
-                .await
-                .map_err(|_| anyhow::anyhow!(COULD_NOT_START))?;
+            let running = start().await.map_err(|error| could_not_start(&error))?;
             if !running {
                 wait_healthy(std::time::Duration::from_secs(30))
                     .await
-                    .map_err(|_| anyhow::anyhow!(COULD_NOT_START))?;
+                    .map_err(|error| could_not_start(&error))?;
             }
             Ok(())
         }

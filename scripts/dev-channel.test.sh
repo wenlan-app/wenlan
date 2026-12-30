@@ -11,6 +11,8 @@ TMP_ROOT=$(mktemp -d)
 # The product check refuses a home reached through a link, and macOS's temp folder is one.
 TMP_ROOT=$(cd "$TMP_ROOT" && pwd -P)
 trap 'chmod -R u+rwX "$TMP_ROOT" 2>/dev/null; rm -rf "$TMP_ROOT"' EXIT
+# Without this, a command that fails outside a check ends the run with no message.
+trap 'echo "STOPPED at line $LINENO: $BASH_COMMAND" >&2' ERR
 
 VERSION=0.22.10
 STABLE_EXE=/Applications/Wenlan.app/Contents/MacOS/wenlan-server
@@ -22,6 +24,8 @@ make_fixture() {
     "$root/home/Library/Application Support/wenlan" "$root/home/Library/LaunchAgents" "$st"
   echo "real db" >"$root/home/Library/Application Support/wenlan/memory.db"
   echo "real key" >"$root/home/Library/Application Support/wenlan/person.key"
+  echo "real sign-in" >"$root/home/Library/Application Support/wenlan/github-sign-in.json"
+  echo "real sign-in" >"$root/home/Library/Application Support/wenlan/account.json"
   echo '{"spaces":{"x":{"folder":"/real/Google Drive/x"}}}' >"$root/home/Library/Application Support/wenlan/shared-spaces.json"
   echo '{"repo_root":"/real/repo"}' >"$root/home/Library/Application Support/wenlan/repo-wiki.json"
   echo "real page" >"$root/home/.wenlan/pages/one.md"
@@ -126,10 +130,12 @@ args=("\$@"); n=\${#args[@]}
 last=\${args[\$((n - 1))]}
 case "\$1" in
   clone) mkdir -p "\$last/.git" ;;
-  fetch|clean) ;;
+  fetch) case "\$*" in *origin\ release*) [ -f "$st/release_sha" ] ;; esac ;;
+  clean) ;;
   rev-parse)
     case "\$2" in
       origin/main) cat "$st/main_sha" ;;
+      origin/release) cat "$st/release_sha" ;;
       HEAD) cat "\$dir/.git/HEAD" ;;
       --verify) echo "\${4%%^*}00000000" ;;
       --git-common-dir) if [ -f "\$dir/.foreign" ]; then echo /elsewhere/.git; else echo "$root/home/.wenlan-dev/src/.git"; fi ;;
@@ -248,6 +254,8 @@ run "$root" install >/dev/null 2>&1 || true
 check "first update serves main" '[ "$(served "$root")" = "$VERSION+gaaaaaaaa" ]'
 check "first update is served by the build" '[ "$(served_by "$root")" = "$(dev "$root")/builds/aaaaaaaa/wenlan-server" ]'
 check "first update keeps a backup of the real library" 'grep -q "real db" "$(dev "$root")"/backups/*/data/memory.db'
+check "no backup holds the GitHub sign-in" '[ -z "$(find "$(dev "$root")" -name "*github-sign-in*")" ] && grep -q "real sign-in" "$root/home/Library/Application Support/wenlan/github-sign-in.json"'
+check "no backup holds the account" '[ -z "$(find "$(dev "$root")" -name "account.json")" ] && grep -q "real sign-in" "$root/home/Library/Application Support/wenlan/account.json"'
 check "the pre-dev snapshot is kept" 'grep -q "real db" "$(dev "$root")/stable/snapshot/data/memory.db"'
 check "first update links the CLI at the build" \
   '[ "$(readlink "$root/home/.wenlan/bin/wenlan")" = "$(dev "$root")/builds/aaaaaaaa/wenlan" ]'
@@ -282,6 +290,8 @@ touch "$root/state/damage"
 rc=0; run "$root" update --force >/dev/null 2>&1 || rc=$?
 check "double failure exits non-zero" '[ "$rc" -ne 0 ]'
 check "double failure restores the data from before the swap" '[ "$(db "$root")" = "written by main" ]'
+check "double failure keeps the GitHub sign-in of now" 'grep -q "real sign-in" "$root/home/Library/Application Support/wenlan/github-sign-in.json"'
+check "double failure keeps the account of now" 'grep -q "real sign-in" "$root/home/Library/Application Support/wenlan/account.json"'
 check "double failure carries over writes queued while the daemon was down" \
   '[ -f "$root/home/Library/Application Support/wenlan/outbox/q1.json" ] && [ ! -e "$root/home/Library/Application Support/wenlan/outbox/r1.json" ]'
 check "double failure keeps the damaged data aside" 'grep -q damaged "$(dev "$root")"/broken-*/data/memory.db'
@@ -471,6 +481,8 @@ check "PR copy reads and watches no real folder" '! grep -q "$root/vault" "$copy
 check "PR copy does not get the real shared folders" '[ ! -e "$pr/home/Library/Application Support/wenlan/shared-spaces.json" ] && grep -q "Google Drive" "$root/home/Library/Application Support/wenlan/shared-spaces.json"'
 check "PR copy does not get the real repo wiki" '[ ! -e "$pr/home/Library/Application Support/wenlan/repo-wiki.json" ] && grep -q "/real/repo" "$root/home/Library/Application Support/wenlan/repo-wiki.json"'
 check "PR copy does not get the real person key" '! grep -q "real key" "$pr/home/Library/Application Support/wenlan/person.key" && grep -q "real key" "$root/home/Library/Application Support/wenlan/person.key"'
+check "PR copy does not get the real GitHub sign-in" '[ ! -e "$pr/home/Library/Application Support/wenlan/github-sign-in.json" ] && grep -q "real sign-in" "$root/home/Library/Application Support/wenlan/github-sign-in.json"'
+check "PR copy does not get the real account" '[ ! -e "$pr/home/Library/Application Support/wenlan/account.json" ] && grep -q "real sign-in" "$root/home/Library/Application Support/wenlan/account.json"'
 check "real config still points at real pages" \
   'grep -q "\"$root/home/.wenlan/pages\"" "$root/home/Library/Application Support/wenlan/config.json"'
 check "real service untouched by try" '[ "$(served_by "$root")" = "$STABLE_EXE" ]'
@@ -913,6 +925,33 @@ touch "$root/state/no-post"
 check "a release check whose result was not posted fails" '! run "$root" release-check >/dev/null 2>&1'
 rm "$log"; touch "$src/behind"
 check "a build behind main is not checked for a release" '! run "$root" release-check >/dev/null 2>&1 && [ ! -e "$log" ]'
+# A release branch: main's live build when it holds the same product, else a build of its own.
+rm -f "$root/state/no-post"
+check "without a release branch there is nothing to check" '! run "$root" release-check release >/dev/null 2>&1 && [ ! -e "$log" ]'
+check "no other branch is checked for a release" '! run "$root" release-check topic >/dev/null 2>&1 && [ ! -e "$log" ]'
+echo cccccccc99 >"$root/state/release_sha"
+live="$(readlink "$(dev "$root")/builds/current")"
+run "$root" release-check release >/dev/null 2>&1 || true
+check "a release branch ahead of main's build is built for its check, and main stays live" \
+  '[ "$(wc -l <"$log")" -eq 2 ] \
+   && tail -1 "$log" | grep -Eq -- "--bin $(dev "$root")/product-check/release\\.[^/ ]+/build .*--publish --sha cccccccc99 --since v0.0.9 " \
+   && [ "$(readlink "$(dev "$root")/builds/current")" = "$live" ] \
+   && grep -qx "$(cat "$root/state/main_sha")" "$src/.git/HEAD" \
+   && [ ! -e "$(dev "$root")/.lock" ] && ! ls -d "$(dev "$root")"/product-check/release.*/build >/dev/null 2>&1'
+mkdir "$(dev "$root")/.lock" && echo $$ >"$(dev "$root")/.lock/pid"
+rm -f "$log"
+check "while another run builds, the release branch is not checked on an older build" \
+  '! run "$root" release-check release >/dev/null 2>&1 && [ ! -e "$log" ]'
+rm -r "$(dev "$root")/.lock"
+cp "$root/fake-bin/pnpm" "$root/state/pnpm"
+printf '#!/usr/bin/env bash\nexit 1\n' >"$root/fake-bin/pnpm"
+check "a release branch whose web screens did not build is not checked" \
+  '! run "$root" release-check release >/dev/null 2>&1 && [ ! -e "$log" ] \
+   && grep -qx "$(cat "$root/state/main_sha")" "$src/.git/HEAD"'
+cp "$root/state/pnpm" "$root/fake-bin/pnpm"
+rm -f "$log" "$src/behind"; run "$root" release-check release >/dev/null 2>&1 || true
+check "a release branch cut from main's live build is checked on that build" \
+  'tail -1 "$log" | grep -Eq -- "--bin $(dev "$root")/builds/[0-9a-f]+ .*--publish --sha "'
 
 # 20. Low disk frees space first (incremental data, Wenlan's own crates, old
 # builds of main) and builds when that is

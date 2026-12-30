@@ -47,8 +47,8 @@ info npx-setup-command "$CMD"
 GAUNTLET_TIMEOUT=900 check npx-setup -- bash -c "$CMD"
 LOG="$GAUNTLET_OUT/checks/npx-setup.log"
 check_output npx-downloading-line "Downloading Wenlan $TAG..." -- grep -F "Downloading Wenlan $TAG..." "$LOG"
-check_output npx-binaries-installed-line "Wenlan binaries are installed in" -- grep -F "Wenlan binaries are installed in" "$LOG"
-check_output npx-background-on-line "Wenlan is running at http" -- grep -F "Wenlan is running at http" "$LOG"
+check_output npx-installed-line "Wenlan is installed in" -- grep -F "Wenlan is installed in" "$LOG"
+check_output npx-last-line "See it: wenlan open" -- grep -F "See it: wenlan open" "$LOG"
 for b in wenlan wenlan-server wenlan-mcp; do
     check "bin-$b-executable" -- test -x "$BIN_DIR/$b"
 done
@@ -65,7 +65,7 @@ if [ "$IS_LATEST" != true ]; then
 fi
 
 WENLAN_BIN="$W" bash "$HELPERS/cli-roundtrip.sh"
-MCP_BIN="$BIN_DIR/wenlan-mcp" MCP_ARGS='[]' EXPECT_TOOL_COUNT=79 MCP_TOOLS=capture,recall,brief \
+MCP_BIN="$BIN_DIR/wenlan-mcp" MCP_ARGS='[]' EXPECT_TOOL_COUNT=82 MCP_TOOLS=capture,recall,brief \
     python3 "$HELPERS/mcp-roundtrip.py"
 check_output doctor "Daemon: running on" -- "$W" doctor
 
