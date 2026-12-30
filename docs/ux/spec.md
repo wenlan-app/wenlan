@@ -1040,9 +1040,9 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   locked page still waits as a card.
   You can delete a page you wrote from its menu in Wenlan or by typing
   `wenlan pages delete` in your own terminal and answering yes; it goes to
-  Archived pages and can be undone. An AI tool, a pipe or `--yes` cannot, nor can
+  Archived pages and can be undone. A pipe or `--yes` cannot, nor can
   a command that Claude Code, Codex, Cursor's agent or Gemini CLI runs, also
-  when it opens a terminal of its own. Tests
+  when it opens a terminal of its own. An AI tool asks you first (UX-CHAT-35). Tests
   `ux_who_2_in_the_persons_terminal_their_own_page_can_be_deleted`,
   `ux_who_2_a_terminal_that_is_not_the_persons_own_yes_deletes_nothing_of_theirs`
   and `ux_who_2_a_terminal_an_ai_tool_opened_is_not_the_persons`.
@@ -1682,7 +1682,9 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   when it is one line, because the rules under it would mean something else, and so
   does any line taken out when Wenlan cannot tell (tabs, two headings that read
   the same); a line with hidden
-  characters, also at a line's edge, a change that would replace newer lines, a text
+  characters, also at a line's edge, a change that would replace newer lines (rules that
+  changed since the tool read them stay, and two rules added in one place are both kept; once one connection has read more than one
+  version of the text, an edit names the `version` it was made on, or nothing changes and the AI tool is told to send it; the same for a skill it saves), a text
   the person undid or declined before, a tool's file that needs review first,
   a restore, an edit to page rules, a team's copies, and a change that takes out one of
   the person's limits, UX-ASK-1, however few lines it is); a reworded line shows what it was
@@ -1750,6 +1752,7 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `ux_chat_19_an_odd_line_never_breaks_the_saved_rules`,
   `ux_chat_19_a_change_that_goes_on_by_itself_keeps_the_one_that_waits`,
   `ux_chat_19_an_undone_or_declined_change_asks_again_after_other_rules_changed`,
+  `ux_chat_19_a_change_made_on_older_rules_keeps_the_newer_ones`,
   `ux_chat_19_what_needs_the_person_waits_and_says_why`,
   `ux_chat_19_a_few_lines_taken_out_go_on_and_are_told_with_undo`,
   `ux_chat_19_a_change_that_keeps_none_of_the_lines_waits`,
@@ -1878,7 +1881,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   stops, and the AI tool says how many still wait, rule-file reviews included,
   with those the box can't show told apart from those it can ask about again.
   Only the first review is asked about; the rest are counted. A yes Wenlan
-  could not carry out for now says so and where to answer. A change the box can't show
+  could not carry out for now says so and where to answer. The AI tool never sees the
+  box, so it is told at the start to look here when the person asks what waits for them,
+  what a rule-file review it left waiting asked and what the person can pick, and that a
+  yes typed in the chat does not answer a waiting skill. A change the box can't show
   whole is counted, and the AI tool says it waits on the Rules or Skills screen and in
   `wenlan rules review`. A yes to a change that no longer fits today's rules
   changes nothing and says so. Who may answer is unchanged: only the person, in the
@@ -1891,8 +1897,10 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `ux_chat_23_a_change_that_no_longer_fits_says_so`,
   `ux_chat_23_what_could_not_be_checked_is_said`,
   `ux_chat_23_a_yes_that_failed_for_now_says_it_still_waits`,
+  `ux_chat_23_a_yes_without_an_answer_is_not_called_unchanged`,
   `ux_chat_23_a_waiting_review_is_never_left_out`,
   `ux_chat_23_a_review_answer_that_failed_for_now_says_so`,
+  `ux_chat_23_a_review_left_waiting_tells_the_tool_what_it_asked`,
   `ux_chat_23_a_proposed_change_is_not_counted_as_a_review_too`,
   `ux_chat_23_tool_sync_off_reads_as_no_skill_waiting`,
   `ux_chat_23_a_change_that_could_not_be_reached_still_counts`,
@@ -5916,7 +5924,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   versions, drafted on the skill as it was, are dropped, and the
   "updated · Undo" line's Undo puts back the text from before both
   (2026-12-12, product intent: copies that differ, the newest wins, told
-  after with Undo). For a new skill, when the newest is not plain, or when a
+  after with Undo). An AI tool on this computer that read the skill before
+  another tool changed it is refused and told to read it again, so its save
+  carries both changes instead of dropping one unseen. For a new skill, when the newest is not plain, or when a
   version is a tool's own copy rather than an AI tool's save, they are
   one question that says another AI tool saved a different version: the card
   shows the newest, keeps the other version on the card (See changes in the
@@ -6000,6 +6010,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   without answer buttons. Older records without saved text show the line alone.
   Tests named `ux_skill_50_*`, including
   `ux_skill_50_an_outdated_suggestion_is_set_aside_and_told_once` and
+  `ux_skill_50_a_save_on_an_older_copy_never_drops_a_newer_change`,
   `ux_skill_50_a_suggestion_still_accepted_with_base_changed_keeps_waiting`,
   `UX-SKILL-50: the opened skill shows dated set-aside suggestions and read-only changes`,
   and `UX-SKILL-50: an outdated suggestion set aside is told once`.

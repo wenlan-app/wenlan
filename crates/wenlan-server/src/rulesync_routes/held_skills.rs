@@ -756,7 +756,7 @@ fn listed_version(bytes: &BTreeMap<String, Vec<u8>>) -> String {
 }
 
 /// The version `read_skill` shows for these files.
-pub(super) fn files_version(files: &SkillFiles) -> String {
+pub(crate) fn files_version(files: &SkillFiles) -> String {
     let bytes: BTreeMap<String, Vec<u8>> = files
         .iter()
         .filter_map(|(path, bytes)| listed_path(path).map(|path| (path, bytes.clone())))
@@ -1500,6 +1500,14 @@ fn gather_with(with_disk: bool) -> anyhow::Result<(Vec<HeldSkill>, Vec<String>)>
     let setup = Setup::system_read_only()?;
     let registry = skill_registry::default_wenlan_root();
     gather_in(&setup, &registry, with_disk, false).map(|(held, tools, _)| (held, tools))
+}
+
+/// The version `read_skill` gives of the skill `name` now.
+pub(crate) fn shown_version(setup: &Setup, name: &str) -> anyhow::Result<Option<String>> {
+    let registry = skill_registry::default_wenlan_root();
+    let (held, ..) = gather_in(setup, &registry, false, false)?;
+    let skill = held.iter().find(|skill| skill.summary.name == name);
+    Ok(skill.map(|skill| listed_version(&skill.bytes)))
 }
 
 /// The person's own skills, for the library: the ones every tool gets go
