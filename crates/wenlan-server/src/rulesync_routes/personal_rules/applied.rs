@@ -1527,6 +1527,7 @@ impl Setup {
         let plan = build_plan_with_render(
             self,
             edits,
+            None,
             generated,
             None,
             Some(version),

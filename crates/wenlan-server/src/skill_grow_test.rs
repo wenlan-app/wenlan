@@ -5865,8 +5865,10 @@ async fn ux_skill_14_immediate_ai_saves_need_exact_person_words() {
     .await
     .unwrap_err();
     let refusal = refusal_text(paraphrased);
-    assert!(refusal.contains("included exactly"), "{refusal}");
-    assert!(refusal.contains("have the person confirm"), "{refusal}");
+    assert!(refusal.contains("one whole sentence"), "{refusal}");
+    // Space rules have no propose step, so the way on is in the words.
+    assert!(!refusal.contains("propose"), "{refusal}");
+    assert!(refusal.contains("ask them to say the rule"), "{refusal}");
     assert!(
         scratch.db.saved_rules_pages().await.unwrap().is_empty(),
         "a paraphrased AI proposal must not create a saved rule"
@@ -5879,7 +5881,7 @@ async fn ux_skill_14_immediate_ai_saves_need_exact_person_words() {
             .await
             .unwrap_err();
         assert!(
-            refusal_text(refused).contains("included exactly"),
+            refusal_text(refused).contains("one whole sentence"),
             "{asked}"
         );
     }
@@ -5904,7 +5906,7 @@ async fn ux_skill_14_immediate_ai_saves_need_exact_person_words() {
     )
     .await
     .unwrap_err();
-    assert!(refusal_text(refusal).contains("included exactly"));
+    assert!(refusal_text(refusal).contains("one whole sentence"));
 
     // A person session can immediately save the exact words it supplied.
     let dictated = saved_rules::save_rule_in(
@@ -5927,6 +5929,29 @@ async fn ux_skill_14_immediate_ai_saves_need_exact_person_words() {
     assert_eq!(ledger.len(), 1);
     assert_eq!(ledger[0].saves.len(), 1);
     assert_eq!(ledger[0].saves[0].text, "Keep responses short.");
+
+    // What a refused part of a sentence is told to do: send all of it.
+    let mut whole = save_request("Never deploy on Fridays", false);
+    whole.person_asked = "Never deploy on Fridays, ever. Thanks!".into();
+    let part = save_rule(
+        &scratch,
+        &caller(Some("codex"), Some("Project")),
+        whole.clone(),
+    )
+    .await
+    .unwrap_err();
+    let words = refusal_text(part);
+    assert!(
+        words.contains("says only the rule, send all of it"),
+        "{words}"
+    );
+    // "Please save this as a rule: X" must not become the rule itself.
+    assert!(words.contains("such as asking you to save it"), "{words}");
+    whole.text = "Never deploy on Fridays, ever.".into();
+    let saved = save_rule(&scratch, &caller(Some("codex"), Some("Project")), whole)
+        .await
+        .unwrap();
+    assert_eq!(saved.status, wenlan_types::SavedRuleStatus::Saved);
 }
 
 /// UX-SKILL-14: a tool that starts the person's sentence with a capital has
@@ -5981,7 +6006,7 @@ async fn ux_skill_14_a_capital_letter_does_not_refuse_the_persons_words() {
     )
     .await
     .unwrap_err();
-    assert!(refusal_text(reworded).contains("included exactly"));
+    assert!(refusal_text(reworded).contains("one whole sentence"));
     assert_eq!(
         scratch.db.saved_rules_pages().await.unwrap()[0].saves.len(),
         1
@@ -7348,7 +7373,13 @@ async fn a_rule_from_a_following_page_changes_the_night_after_that_page_catches_
     let unchanged = read(&scratch).await;
     assert_eq!(unchanged.lines[0].source_quote, FOLLOW_RULE_V1);
 
-    // The AI tool brings the following page in line through steep.
+    // The AI tool brings the following page in line through steep, once more
+    // than the simple cases is open (UX-ASK-10: until then the page waits).
+    scratch
+        .db
+        .set_app_metadata(wenlan_core::page_waits::MORE_PAGES_KEY, "on")
+        .await
+        .unwrap();
     let claim = wenlan_core::steep::claim(
         &scratch.db,
         &follower,

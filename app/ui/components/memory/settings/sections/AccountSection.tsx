@@ -17,7 +17,7 @@ import {
 } from "../../../../lib/tauri";
 import { ConfirmDialog } from "../../../ConfirmDialog";
 import { LINKED_VAULTS_QUERY_KEY } from "../../sources/LinkedVaultAsk";
-import { SHARES_KEY, useShares } from "../../sharing/sharing";
+import { notRead, SHARES_KEY, useShares } from "../../sharing/sharing";
 import { SettingsGroup } from "../SettingsView";
 import { Button, SettingRow } from "../primitives";
 import { AccountPicture } from "./AccountPicture";
@@ -174,6 +174,7 @@ export default function AccountSection() {
         <LibrarySyncSettings
           heading={t("account.library")}
           orSignIn={paused}
+          unread={notRead(library)}
           first={signedIn && library.data && !library.data.other_folder && (
             <SettingRow
               title={t("account.keepInGithub")}

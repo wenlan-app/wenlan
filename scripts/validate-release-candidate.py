@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Protocol
 
 from release_archive import MAX_ARCHIVE_BYTES, safe_extract_archive, safe_extract_zip
+from release_lines import is_release_pr, line_of, pr_branch
 from release_targets import release_assets, release_matrix
 
 import importlib.util
@@ -41,7 +42,6 @@ _MANIFEST_SPEC.loader.exec_module(MANIFEST)
 API_VERSION = "2026-03-10"
 CI_WORKFLOW_PATH = ".github/workflows/ci.yml"
 CI_WORKFLOW_NAME = "CI"
-RELEASE_BRANCH = "release-please--branches--main"
 RELEASE_AUTHOR = "7xuanlu"
 RELEASE_REPO_OWNER = "wenlan-app"
 OBSERVER_WORKFLOW_PATH = ".github/workflows/release-candidate-observer.yml"
@@ -748,9 +748,8 @@ def validate_trusted_release_candidate(
     event_base_sha = _sha(event_base.get("sha"), "event pull request base SHA")
     if (
         event_pr.get("draft") is not False
-        or event_base.get("ref") != "main"
+        or not is_release_pr(event_base.get("ref"), event_head.get("ref"))
         or event_base_repo.get("full_name") != repository
-        or event_head.get("ref") != RELEASE_BRANCH
         or event_head_repo.get("full_name") != repository
         or event_head_repo.get("fork") is not False
         or event_user.get("login") != RELEASE_AUTHOR
@@ -783,14 +782,17 @@ def validate_trusted_release_candidate(
     if state != "open":
         raise CandidateError("trusted release candidate is not open")
 
-    main_ref = _mapping(
-        api.get_json(f"/repos/{repository}/git/ref/heads/main"), "main Git ref"
+    line = event_base["ref"]
+    if _mapping(pr.get("base"), "candidate pull request base").get("ref") != line:
+        raise CandidateError("event and current pull request release lines differ")
+    line_ref = _mapping(
+        api.get_json(f"/repos/{repository}/git/ref/heads/{line}"), f"{line} Git ref"
     )
-    main_object = _mapping(main_ref.get("object"), "main Git ref object")
-    if main_object.get("type") != "commit" or _sha(
-        main_object.get("sha"), "main Git ref SHA"
+    line_object = _mapping(line_ref.get("object"), f"{line} Git ref object")
+    if line_object.get("type") != "commit" or _sha(
+        line_object.get("sha"), f"{line} Git ref SHA"
     ) != event_base_sha:
-        raise CandidateError("release candidate base is not the current main commit")
+        raise CandidateError(f"release candidate base is not the current {line} commit")
 
     version, base_sha, _ = validate_release_pr_content(api, repository, pr)
     if base_sha != event_base_sha:
@@ -825,10 +827,9 @@ def _candidate_pr_state(
     if (
         pr.get("number") != pr_number
         or pr.get("draft") is not False
-        or base.get("ref") != "main"
+        or not is_release_pr(base.get("ref"), head.get("ref"))
         or base_repo.get("id") != repository_id
         or base_repo.get("full_name") != repository
-        or head.get("ref") != RELEASE_BRANCH
         or head.get("sha") != head_sha
         or head_repo.get("id") != repository_id
         or head_repo.get("full_name") != repository
@@ -1073,6 +1074,7 @@ def _validate_artifact_record(
     expected_name: str,
     run_id: int,
     repository_id: int,
+    head_branch: str,
     head_sha: str,
 ) -> dict:
     artifact = _mapping(raw, "artifact")
@@ -1092,7 +1094,7 @@ def _validate_artifact_record(
         workflow_run.get("id") != run_id
         or workflow_run.get("repository_id") != repository_id
         or workflow_run.get("head_repository_id") != repository_id
-        or workflow_run.get("head_branch") != RELEASE_BRANCH
+        or workflow_run.get("head_branch") != head_branch
         or workflow_run.get("head_sha") != head_sha
     ):
         raise CandidateError("artifact control-plane workflow identity mismatch")
@@ -1108,6 +1110,7 @@ def _reconcile_manifest(
     run_attempt: int,
     pr_number: int,
     pr_author: str,
+    base_ref: str,
     head_sha: str,
     tree_sha: str,
     version: str,
@@ -1124,8 +1127,8 @@ def _reconcile_manifest(
         },
         "pull_request": {
             "author": pr_author,
-            "base_ref": "main",
-            "head_ref": RELEASE_BRANCH,
+            "base_ref": base_ref,
+            "head_ref": pr_branch(base_ref),
             "head_sha": head_sha,
             "number": pr_number,
         },
@@ -1231,7 +1234,8 @@ def validate_candidate(
 ) -> dict:
     payload = _mapping(event, "workflow_run event")
     event_run = _mapping(payload.get("workflow_run"), "workflow_run")
-    if event_run.get("head_branch") != RELEASE_BRANCH:
+    line = line_of(event_run.get("head_branch"))
+    if line is None:
         return {
             "status": "skipped",
             "reason": "completed CI run is not the anchored release-please branch",
@@ -1297,7 +1301,7 @@ def validate_candidate(
         or event_run.get("status") != "completed"
         or run.get("conclusion") != "success"
         or event_run.get("conclusion") != "success"
-        or run.get("head_branch") != RELEASE_BRANCH
+        or run.get("head_branch") != pr_branch(line)
         or run.get("head_sha") != head_sha
         or event_head_repository.get("id") != repository_id
         or run_head_repository.get("id") != repository_id
@@ -1344,6 +1348,8 @@ def validate_candidate(
         repository_id=repository_id,
         head_sha=head_sha,
     )
+    if _mapping(pr.get("base"), "candidate pull request base").get("ref") != line:
+        raise CandidateError("candidate pull request is not for the line its CI ran on")
     version, _base_sha, paths = validate_release_pr_content(api, repository, pr)
     tree_sha = _tree_sha(api, repository, head_sha)
 
@@ -1380,6 +1386,7 @@ def validate_candidate(
         "run_attempt": run_attempt,
         "pr_number": pr_number,
         "pr_author": RELEASE_AUTHOR,
+        "base_ref": line,
         "head_sha": head_sha,
         "tree_sha": tree_sha,
         "version": version,
@@ -1393,6 +1400,7 @@ def validate_candidate(
             expected_name=expected_name,
             run_id=run_id,
             repository_id=repository_id,
+            head_branch=pr_branch(line),
             head_sha=head_sha,
         )
         target_assets, _manifest = _download_and_validate(

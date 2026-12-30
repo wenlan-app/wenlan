@@ -24,6 +24,7 @@ fn person(host: &str, data: &std::path::Path) -> Command {
         .env_remove("CODEX_THREAD_ID")
         .env_remove("WENLAN_SPACE")
         .env_remove("WENLAN_AGENT_NAME");
+    common::outside_ai_tools(&mut command);
     command
 }
 
@@ -95,39 +96,6 @@ fn daemon(
     common::spawn_stub(routes)
 }
 
-/// What the person sees when they run `cmd` with `args` in a terminal of their
-/// own and type `typed`. Only Linux has `script -qec`.
-#[cfg(target_os = "linux")]
-fn in_terminal(cmd: &Command, args: &[&str], typed: &str) -> String {
-    use std::io::Write as _;
-    use std::process::Stdio;
-    let quote = |text: &std::ffi::OsStr| format!("'{}'", text.to_string_lossy());
-    let mut line = String::from(
-        "env -u WENLAN_SESSION -u CODEX_THREAD_ID -u WENLAN_SPACE -u WENLAN_AGENT_NAME ",
-    );
-    for (key, value) in cmd.get_envs() {
-        if let Some(value) = value {
-            line.push_str(&format!("{}={} ", key.to_string_lossy(), quote(value)));
-        }
-    }
-    line.push_str(&quote(cmd.get_program()));
-    for arg in args {
-        line.push_str(&format!(" '{arg}'"));
-    }
-    let mut script = std::process::Command::new("script")
-        .args(["-qec", &line, "/dev/null"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    let mut keys = script.stdin.take().unwrap();
-    keys.write_all(typed.as_bytes()).unwrap();
-    let output = script.wait_with_output().unwrap();
-    drop(keys);
-    String::from_utf8_lossy(&output.stdout).into_owned()
-}
-
 /// Deleting a page they wrote is the person's own act too: typed in their
 /// terminal and answered there, it goes with the person key and can be undone.
 #[cfg(target_os = "linux")]
@@ -152,7 +120,7 @@ fn ux_who_2_in_the_persons_terminal_their_own_page_can_be_deleted() {
             ),
         ]);
         let (host, requests) = common::spawn_stub(routes);
-        let text = in_terminal(
+        let text = common::in_terminal(
             &person(&host, data.path()),
             &["pages", "delete", "atlas"],
             typed,
@@ -184,6 +152,8 @@ fn ux_who_2_a_terminal_that_is_not_the_persons_own_yes_deletes_nothing_of_theirs
         (Some(("WENLAN_AGENT_NAME", "claude-code")), None),
         (Some(("WENLAN_SESSION", "claude-code:abc")), None),
         (Some(("CODEX_THREAD_ID", "019a-thread")), None),
+        (Some(("CLAUDECODE", "1")), None),
+        (Some(("CODEX_SANDBOX", "seatbelt")), None),
         (Some(("WENLAN_SPACE", "work")), None),
         (None, Some(vec!["--space", "work"])),
         (None, Some(vec!["--all-spaces"])),
@@ -210,9 +180,88 @@ fn ux_who_2_a_terminal_that_is_not_the_persons_own_yes_deletes_nothing_of_theirs
             .into_iter()
             .chain(extra.clone().unwrap_or_default())
             .collect();
-        let text = in_terminal(&command, &args, "y\n");
+        let text = common::in_terminal(&command, &args, "y\n");
         // The scripted daemon archives only for the person key.
         assert!(!text.contains("wenlan undo"), "{set:?} {extra:?}: {text}");
+    }
+}
+
+/// An AI tool that opens a terminal of its own and types yes is not the
+/// person. Someone typing in a terminal such a tool opened is told why.
+#[cfg(target_os = "linux")]
+#[test]
+fn ux_who_2_a_terminal_an_ai_tool_opened_is_not_the_persons() {
+    use wenlan_types::rulesync::{RulesReviewList, ToolChangeSentLine};
+    let review = RulesReviewList {
+        sent: vec![ToolChangeSentLine {
+            id: "sent:skill:save:standup".into(),
+            name: "standup".into(),
+            tool: String::new(),
+            tools: vec!["Codex".into()],
+            from_ai_tool: true,
+            from_library: false,
+            added: false,
+            answer: None,
+            changes: None,
+            all_changes: Vec::new(),
+            earlier: false,
+            other_files: Vec::new(),
+            left_out: None,
+            at: 4_000_000_000,
+        }],
+        ..RulesReviewList::default()
+    };
+    let code = wenlan_types::undo::undo_code("memory", "mem_1", 0);
+    for (args, tool, said, opened) in [
+        // The same list for the person, to show the skill is there.
+        (vec!["undo"], "", "standup", false),
+        (
+            vec!["undo", code.as_str()],
+            "1",
+            "Only you can undo this change",
+            true,
+        ),
+        (
+            vec!["fix", "Atlas", "--text", "Marhc", "--note", "Fix it."],
+            "1",
+            "Only you can ask for a fix",
+            true,
+        ),
+        // What only the person may undo is not listed as if this could.
+        (vec!["undo"], "1", "only you can undo those", true),
+    ] {
+        let data = tempfile::tempdir().unwrap();
+        let mut routes = vec![("GET /api/health", health(data.path())); 6];
+        routes.extend([
+            ("GET /api/pages/recent-changes?limit=100", "[]".to_string()),
+            (
+                "GET /api/activities?actions=forget,memory_restore",
+                json!({"activities": [{
+                    "id": 1, "timestamp": 1_800_000_000, "agent_name": "codex",
+                    "action": "forget", "memory_ids": "mem_1", "query": null,
+                    "detail": "forgot \"Atlas date\"", "memory_titles": []
+                }]})
+                .to_string(),
+            ),
+            (
+                "GET /api/rules/setup/review?with_also=true",
+                with_key(serde_json::to_string(&review).unwrap()),
+            ),
+        ]);
+        let (host, _requests) = common::spawn_stub(routes);
+        let mut command = person(&host, data.path());
+        command.env("CLAUDECODE", tool);
+        let text = common::in_terminal(&command, &args, "yes\n");
+        assert!(text.contains(said), "{args:?}: {text}");
+        assert_eq!(
+            text.contains("An AI tool opened this terminal (CLAUDECODE is set)"),
+            opened,
+            "{args:?}: {text}"
+        );
+        assert!(
+            tool.is_empty() || !text.contains("standup"),
+            "{args:?}: {text}"
+        );
     }
 }
 
@@ -229,7 +278,7 @@ fn in_the_persons_terminal_a_fix_prints_both_lines_and_the_undo() {
             json!({"version": 5, "replacement": "March"}).to_string(),
         )),
     );
-    let text = in_terminal(
+    let text = common::in_terminal(
         &person(&host, data.path()),
         &[
             "fix",
@@ -268,6 +317,13 @@ fn an_ai_tool_session_or_pipe_is_refused_and_nothing_is_sent() {
     for (name, value, said) in [
         ("WENLAN_AGENT_NAME", "claude-code", ai),
         ("WENLAN_SESSION", "claude-code:abc", ai),
+        ("CLAUDECODE", "1", ai),
+        ("CODEX_SANDBOX", "seatbelt", ai),
+        ("CODEX_CI", "1", ai),
+        ("CURSOR_AGENT", "1", ai),
+        ("GEMINI_CLI", "1", ai),
+        // Empty is as good as not set.
+        ("CLAUDECODE", "", pipe),
         ("WENLAN_NO_AUTOSTART", "1", pipe),
     ] {
         let data = tempfile::tempdir().unwrap();

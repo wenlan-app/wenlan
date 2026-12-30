@@ -507,6 +507,21 @@ pub trait Versioned {
     fn by_person(&self) -> bool;
 }
 
+/// Whether the version `sha`, which this computer wrote, is neither here nor
+/// what another version comes from: it was lost before anyone took it.
+pub(crate) fn is_lost<T: Versioned>(versions: &[T], sha: &str) -> bool {
+    !versions
+        .iter()
+        .any(|version| version.sha() == sha || version.parents().contains(&sha))
+}
+
+/// Whether a person edited it on another computer after it was deleted for
+/// good here (`deleted_at`): that edit wins, as [`head`] picks.
+pub(crate) fn is_edited_after<T: Versioned>(winner: &T, deleted_at: Option<i64>) -> bool {
+    let edited_at = ts_key(winner.ts()).map(|at| at.timestamp());
+    winner.by_person() && edited_at.is_some_and(|at| deleted_at.is_some_and(|gone| at > gone))
+}
+
 impl Versioned for PageVersion {
     fn sha(&self) -> &str {
         &self.sha

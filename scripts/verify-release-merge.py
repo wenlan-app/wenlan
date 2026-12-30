@@ -19,10 +19,11 @@ import urllib.request
 from pathlib import Path
 from typing import Protocol
 
+from release_lines import LINES, pr_branch
+
 
 API_VERSION = "2022-11-28"
-MAIN_REF = "refs/heads/main"
-RELEASE_BRANCH = "release-please--branches--main"
+RELEASE_REFS = tuple(f"refs/heads/{line}" for line in LINES)
 MAX_PR_FILES = 3000
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 RELEASE_MANAGED_PATHS = frozenset(
@@ -143,7 +144,7 @@ def _list(value: object, label: str) -> list:
     return value
 
 
-def _release_pr_candidates(pulls: object, sha: str) -> list[dict]:
+def _release_pr_candidates(pulls: object, line: str) -> list[dict]:
     candidates = []
     for raw_pr in _list(pulls, "associated pull requests"):
         pr = _mapping(raw_pr, "associated pull request")
@@ -152,8 +153,8 @@ def _release_pr_candidates(pulls: object, sha: str) -> list[dict]:
         if (
             pr.get("state") == "closed"
             and isinstance(pr.get("merged_at"), str)
-            and base.get("ref") == "main"
-            and head.get("ref") == RELEASE_BRANCH
+            and base.get("ref") == line
+            and head.get("ref") == pr_branch(line)
         ):
             candidates.append(pr)
     return candidates
@@ -256,8 +257,9 @@ def verify_release_merge(
     associated_pulls: object | None = None,
     pr_api: JsonApi | None = None,
 ) -> ReleaseProof:
-    if event_name != "push" or ref != MAIN_REF:
-        return ReleaseProof(False, "event is not a push to refs/heads/main")
+    if event_name != "push" or ref not in RELEASE_REFS:
+        return ReleaseProof(False, "event is not a push to a release line")
+    line = ref.removeprefix("refs/heads/")
     if not SHA_RE.fullmatch(sha):
         return ReleaseProof(False, "current commit SHA is invalid")
     if not re.fullmatch(r"[^/\s]+/[^/\s]+", repository):
@@ -270,7 +272,7 @@ def verify_release_merge(
                 f"/repos/{repository}/commits/{sha}/pulls",
                 params={"per_page": 100},
             )
-        candidates = _release_pr_candidates(pulls, sha)
+        candidates = _release_pr_candidates(pulls, line)
         if len(candidates) != 1:
             return ReleaseProof(
                 False,
@@ -291,8 +293,8 @@ def verify_release_merge(
             or pr.get("state") != "closed"
             or not isinstance(pr.get("merged_at"), str)
             or pr.get("merge_commit_sha") != sha
-            or base.get("ref") != "main"
-            or head.get("ref") != RELEASE_BRANCH
+            or base.get("ref") != line
+            or head.get("ref") != pr_branch(line)
         ):
             raise ApiError("full release PR no longer matches its commit association")
         changed_files = pr.get("changed_files")
@@ -315,7 +317,7 @@ def verify_release_merge(
         if current_tree != head_tree:
             return ReleaseProof(
                 False,
-                "release PR head tree does not match the main merge tree",
+                "release PR head tree does not match the merge tree",
                 pr_number=pr_number,
                 pr_head_sha=head_sha,
             )
@@ -356,8 +358,8 @@ def _main(argv: list[str]) -> int:
     parser.add_argument("--github-output", required=True)
     arguments = parser.parse_args(argv)
 
-    if arguments.event_name != "push" or arguments.ref != MAIN_REF:
-        proof = ReleaseProof(False, "event is not a push to refs/heads/main")
+    if arguments.event_name != "push" or arguments.ref not in RELEASE_REFS:
+        proof = ReleaseProof(False, "event is not a push to a release line")
     else:
         try:
             api = GitHubApi(os.environ.get("GITHUB_TOKEN", ""))

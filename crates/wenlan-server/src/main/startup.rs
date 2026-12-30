@@ -349,92 +349,18 @@ pub(super) async fn prepare_startup_state(
         }
     }
 
-    // One-time backfill: if the knowledge directory is empty but the DB has
-    // active pages, write them all to disk. Handles the case where pages were
-    // created before KnowledgeWriter was wired up, or via a code path that
-    // bypasses the writer.
-    //
-    // We gate on a `.origin/.backfill-attempted` marker file (created on
-    // first attempt regardless of outcome) so this block only runs once per
-    // daemon install. Without the marker, a persistent write_page
-    // failure — e.g. permission error on the destination directory — would
-    // re-trigger a full DB scan + write attempt on every single startup.
-    {
+    // Pages with neither a file nor a record of one get their file: the pages
+    // folder was deleted (all of it, or with one page saved into a new one
+    // since), or they came by a path that writes no file. A page whose
+    // recorded file is gone is the watcher's to judge.
+    if startup_projection_writes_allowed(repair_recovery_pending) {
         let knowledge_path = wenlan_core::config::load_config().knowledge_path_or_default();
-        let marker_path = knowledge_path.join(".wenlan").join(".backfill-attempted");
-
-        let already_attempted = marker_path.exists();
-        let has_md_files = !already_attempted
-            && knowledge_path.exists()
-            && std::fs::read_dir(&knowledge_path)
-                .map(|entries| {
-                    entries.filter_map(|e| e.ok()).any(|e| {
-                        e.path()
-                            .extension()
-                            .and_then(|s| s.to_str())
-                            .map(|ext| ext.eq_ignore_ascii_case("md"))
-                            .unwrap_or(false)
-                    })
-                })
-                .unwrap_or(false);
-
-        if startup_projection_writes_allowed(repair_recovery_pending)
-            && !already_attempted
-            && !has_md_files
+        match wenlan_core::export::knowledge::write_pages_without_a_file(&db_arc, &knowledge_path)
+            .await
         {
-            match db_arc.list_pages("active", 10_000, 0).await {
-                Ok(pages) if !pages.is_empty() => {
-                    tracing::info!(
-                        "[backfill] knowledge dir empty; writing {} pages to {}",
-                        pages.len(),
-                        knowledge_path.display()
-                    );
-                    let projection = wenlan_core::export::knowledge::KnowledgeProjectionWrite::new(
-                        knowledge_path.clone(),
-                        &db_arc,
-                    );
-                    let mut written = 0usize;
-                    let mut failed = 0usize;
-                    for page in &pages {
-                        match projection.write_page_gated(&db_arc, page).await {
-                            Ok(Some(_)) => written += 1,
-                            // gated: not projected, not a failure
-                            Ok(None) => {}
-                            Err(e) => {
-                                tracing::warn!(
-                                    "[backfill] write_page failed for {}: {}",
-                                    page.id,
-                                    e
-                                );
-                                failed += 1;
-                            }
-                        }
-                    }
-                    tracing::info!("[backfill] wrote {} pages, {} failed", written, failed);
-
-                    // Create the marker file so we don't re-run the
-                    // backfill on every subsequent startup — even if every
-                    // write_page above failed. The user can delete
-                    // `.origin/.backfill-attempted` to force a retry.
-                    if let Some(parent) = marker_path.parent() {
-                        let _ = std::fs::create_dir_all(parent);
-                    }
-                    if let Err(e) = std::fs::write(&marker_path, "") {
-                        tracing::warn!(
-                            "[backfill] failed to write marker {}: {}",
-                            marker_path.display(),
-                            e
-                        );
-                    }
-                }
-                Ok(_) => {
-                    // DB has no pages yet — nothing to backfill. Don't create
-                    // the marker; the next startup after pages exist should retry.
-                }
-                Err(e) => {
-                    tracing::warn!("[backfill] list_pages failed: {}", e);
-                }
-            }
+            Ok(0) => {}
+            Ok(written) => tracing::info!("[backfill] wrote {written} page file(s)"),
+            Err(e) => tracing::warn!("[backfill] could not write page files: {e}"),
         }
     }
 

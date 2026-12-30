@@ -17,6 +17,7 @@ use wenlan_types::repo_wiki::{
     RepoWikiDaily, RepoWikiPublishResult, RepoWikiPublishStatus, RepoWikiRunner,
 };
 
+use super::page_tools::{in_an_ai_tools_shell, opened_by_an_ai_tool};
 use super::rulesync::{file_label, terminal_error, terminal_json};
 use super::skills::{one_line, person_says_yes};
 use crate::client::WenlanClient;
@@ -181,6 +182,11 @@ impl WikiCommand {
                 Self::RulesReview { .. } | Self::SharedRulesReview { .. } | Self::RulesTeam { .. }
             ) || (io::stdin().is_terminal() && io::stdout().is_terminal()),
             "Run this command in your own terminal and type yes when asked."
+        );
+        ensure!(
+            !matches!(self, Self::RulesReview { .. }) || !in_an_ai_tools_shell(),
+            "Only you can review a repository rule proposal. Run this in your own terminal.{}",
+            opened_by_an_ai_tool()
         );
         Ok(())
     }

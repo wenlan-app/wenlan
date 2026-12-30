@@ -571,6 +571,11 @@ async fn deleting_a_folder_archives_its_pages_only_when_told_and_keeps_other_fil
     );
     assert!(!root.join("Work").exists());
     let archived = db.get_page(id).await.unwrap().unwrap();
+    // The one this archived, not the one that already was.
+    assert_eq!(
+        body["archived"],
+        serde_json::json!([[id, archived.version]])
+    );
     assert_eq!(
         (archived.status.as_str(), archived.content.trim()),
         ("archived", "Body")

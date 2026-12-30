@@ -22,7 +22,11 @@ type Host = {
   /** How many of them the card's Undo takes back. */
   undo?: number;
   stay?: string[];
+  /** What changed outside this chat, with an Undo of its own. */
+  earlier?: { line: string; items: Record<string, unknown>[]; undo?: number };
+  apart?: Record<string, unknown>[];
 };
+const EARLIER_KEY = "b".repeat(32);
 
 const pageItem = (title: string, more: Record<string, unknown> = {}) =>
   ({ kind: "page", title, said: "Page updated", open_url: LINK, from: "Claude Code chat", sent_to: [], ...more });
@@ -47,7 +51,9 @@ async function show(page: Page, host: Host) {
             method: "ui/notifications/tool-result",
             params: {
               _meta: {
-                "wenlan/updated": { count: host.items!.length, headline: host.headline, items: host.items },
+                "wenlan/updated": { count: host.items!.length, headline: host.headline, items: host.items, earlier: host.earlier, apart: host.apart },
+                ...(host.earlier?.undo ? { "wenlan/card-undo-earlier": { key: "b".repeat(32), count: host.earlier.undo, stay: [] } } : {}),
+                ...Object.fromEntries((host.apart ?? []).map((_, i) => [`wenlan/card-undo-apart-${i}`, { key: String(i).repeat(32), count: 1, stay: [] }])),
                 ...(host.undo ? { "wenlan/card-undo": { key: host.key, count: host.undo, stay: host.stay } } : {}),
                 ...(host.key ? { "wenlan/card-keys": { [link]: host.key } } : {}),
               },
@@ -186,6 +192,46 @@ test("ux_chat_30 many pages make one short card, and the rest come on a press", 
   await expect(card.getByRole("link")).toHaveCount(30);
   // All of them scroll inside the card instead of filling the chat.
   expect(await height(page)).toBeLessThan(400);
+});
+
+test("ux_ask_6 what changed outside the chat is one line, with a list and an Undo of its own", async ({ page }) => {
+  await show(page, { ...APP, undo: 1 });
+  const alone = await height(page);
+  const items = Array.from({ length: 6 }, (_, i) =>
+    pageItem(`Page ${i + 1}`, { action: "updated", from: "Codex", text: { count: 1, brief: "March → April" } }));
+  const card = await show(page, { ...APP, undo: 1, earlier: { line: "Meanwhile: 6 pages updated", items, undo: 6 } });
+  await expect(card.getByText("Meanwhile: 6 pages updated")).toBeVisible();
+  await expect(card.getByRole("link")).toHaveCount(1);
+  expect(await height(page)).toBeLessThan(alone + 36);
+
+  await card.getByRole("button", { name: "Show", exact: true }).click();
+  await expect(card.getByRole("link", { name: "Page 1" })).toBeVisible();
+  await expect(card.getByRole("button", { name: "Hide" })).toBeVisible();
+
+  await card.getByRole("button", { name: "Undo all 6" }).click();
+  await expect(card.getByText("Undone.")).toBeVisible();
+  // This chat's own change keeps its Undo.
+  await expect(card.getByRole("button", { name: "Undo", exact: true })).toBeVisible();
+  expect(await asked(page)).toEqual([
+    { method: "tools/call", params: { name: "card_undo", arguments: { key: EARLIER_KEY } } },
+  ]);
+});
+
+test("ux_ask_5 a skill changed outside the chat shows its old and new words and has its own Undo", async ({ page }) => {
+  const skill = (title: string) => ({ kind: "skill", title, action: "updated", said: "Skill updated meanwhile", from: "Claude Code", sent_to: [], open_url: LINK,
+    text: { count: 1, shown: [{ old: "Say it in 80 words.", new: "Say it in 120 words." }] }, note: "Now the same in all your tools." });
+  const card = await show(page, { ...APP, undo: 1, apart: [skill("eli5"), skill("fp")] });
+  await expect(card.getByText("Say it in 80 words.").first()).toBeVisible();
+  await expect(card.getByText("Say it in 120 words.").first()).toBeVisible();
+  await expect(card.getByText("Now the same in all your tools.").first()).toBeVisible();
+  // This chat's own, eli5's, fp's.
+  await expect(card.getByRole("button", { name: "Undo", exact: true })).toHaveCount(3);
+  await card.getByRole("button", { name: "Undo", exact: true }).last().click();
+  await expect(card.getByText("Undone.")).toBeVisible();
+  await expect(card.getByRole("button", { name: "Undo", exact: true })).toHaveCount(2);
+  expect(await asked(page)).toEqual([
+    { method: "tools/call", params: { name: "card_undo", arguments: { key: "1".repeat(32) } } },
+  ]);
 });
 
 test("ux_chat_31 what did not happen comes with its reason, and nothing is never an empty card", async ({ page }) => {

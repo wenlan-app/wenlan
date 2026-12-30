@@ -320,8 +320,9 @@ fn pages_delete_without_a_terminal_refuses_unless_yes() {
         .assert()
         .failure()
         .stderr(
-            predicate::str::contains("Delete the page \"Install notes\"?")
-                .and(predicate::str::contains("--yes")),
+            predicate::str::contains("\"Install notes\" was not deleted")
+                .and(predicate::str::contains("--yes"))
+                .and(predicate::str::contains("in your own terminal")),
         );
     assert!(calls(dir.path())
         .iter()

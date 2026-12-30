@@ -323,6 +323,21 @@ fn ux_you_2_undo_is_not_spent_on_a_plan_that_ended() {
 }
 
 #[test]
+fn ux_you_2_a_plan_already_over_is_refused_and_not_told_as_added() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open_at(dir.path(), 1);
+    let until = |last: &str| AboutYouFact {
+        until: Some(last.into()),
+        ..fact("At a fair in Berlin")
+    };
+    let refused = store.change(&[until("2027-01-09")], &[], "codex").err();
+    assert!(refused.unwrap().to_string().contains(refusal::OVER));
+    assert!(store.page().lines.is_empty());
+    store.change(&[until("2027-01-10")], &[], "codex").unwrap();
+    assert_eq!(store.page().lines, ["At a fair in Berlin"]);
+}
+
+#[test]
 fn ux_you_4_a_save_sent_twice_is_one_save() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = open_at(dir.path(), 1);

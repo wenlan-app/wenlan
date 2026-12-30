@@ -96,6 +96,7 @@ mod member_import;
 mod memories;
 pub mod merge;
 pub mod order;
+pub(crate) mod pictures;
 mod received_rules;
 pub mod remote;
 pub mod rules;
@@ -184,6 +185,12 @@ impl Scope {
             Scope::Library => LIBRARY_KEY.to_string(),
         }
     }
+}
+
+/// Whether this writer's version came from another computer, whoever wrote it.
+pub(crate) fn came_by_sync(edited_by: &str) -> bool {
+    let own = [OWN_DEVICE_PERSON, OWN_DEVICE_AI, OWN_DEVICE_UNKNOWN];
+    own.contains(&edited_by) || shared_writer(edited_by).is_some()
 }
 
 /// Who wrote a version that came from another member, from its
@@ -296,6 +303,9 @@ struct SettingsStore {
     /// The whole library, shared between this person's own computers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     library: Option<ShareSettings>,
+    /// Where the library was kept on GitHub when the person signed out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    library_before: Option<LibraryBefore>,
     /// Team Spaces this person stopped syncing here ([`left_key`]): they
     /// are not followed again until joined by hand.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -312,6 +322,16 @@ struct SettingsStore {
     /// The last approved Rules version pulled for each Space on each server.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     team_rules: BTreeMap<String, BTreeMap<String, TeamRuleLayer>>,
+}
+
+/// Where the library was kept on GitHub when the person signed out here, so
+/// that it is kept there again once the same person signs in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibraryBefore {
+    /// Who signed out, as GitHub names them.
+    pub login: String,
+    /// `owner/name` on GitHub.
+    pub repository: String,
 }
 
 /// This person on one team server ([`SettingsStore::memberships`]).
@@ -924,6 +944,23 @@ fn read_settings(path: &Path) -> Result<SettingsStore, WenlanError> {
 /// This Wenlan's settings for `scope`, if it shares it.
 pub fn share_settings_at(path: &Path, scope: &Scope) -> Result<Option<ShareSettings>, WenlanError> {
     Ok(read_settings(path)?.remove(scope))
+}
+
+/// Where the library was kept on GitHub before the person signed out here.
+pub fn library_before_at(path: &Path) -> Result<Option<LibraryBefore>, WenlanError> {
+    Ok(read_settings(path)?.library_before)
+}
+
+/// Remembers that, or forgets it with `None`.
+pub fn set_library_before_at(
+    path: &Path,
+    before: Option<LibraryBefore>,
+) -> Result<(), WenlanError> {
+    change_settings(path, |store| {
+        let changed = store.library_before != before;
+        store.library_before = before;
+        (changed, ())
+    })
 }
 
 /// Everything this Wenlan shares, Spaces first.
@@ -3034,6 +3071,18 @@ async fn pass(
     if unsaved {
         save_held(db, &key, &held).await?;
     }
+    if let (true, Some(root)) = (ctx.library && !settings.read_only, knowledge_path) {
+        let texts = local.values().map(|page| page.content.as_str());
+        let arrived = read.pages.values().filter_map(|held| version::head(held));
+        let texts = texts.chain(arrived.map(|head| head.winner.page.body.as_str()));
+        let names = texts
+            .flat_map(crate::attachments::referenced_attachments)
+            .collect();
+        let (folder, root) = (ctx.folder.clone(), root.to_path_buf());
+        tokio::task::spawn_blocking(move || pictures::exchange(&folder, &root, &names))
+            .await
+            .map_err(|error| WenlanError::Generic(format!("shared folder task: {error}")))?;
+    }
     let heads: HashMap<String, String> = held
         .iter()
         .filter(|(_, held)| held.version.is_some())
@@ -3718,12 +3767,29 @@ impl Pass<'_> {
                     && !winner.meta.archived
                     && versions.iter().any(|version| &version.sha == sha)
         );
+        // The marker went missing with the library's copy of the repository
+        // before it was sent: it is written again, or the page came back.
+        let mut marker_lost = self.library
+            && self.deleted_for_good.contains(id)
+            && !winner.is_delete_marker()
+            && matches!(
+                held,
+                Some(Held { sha, version: None, .. }) if version::is_lost(versions, sha)
+            );
+        if marker_lost && self.unread > 0 {
+            // It may be the file that cannot be read: wait until the folder
+            // is whole.
+            counts.skipped += 1;
+            return Ok(None);
+        }
+        if marker_lost {
+            let deleted_at = self.db.permanently_deleted_at("page", id).await?;
+            marker_lost = !version::is_edited_after(winner, deleted_at);
+        }
         match held {
             // The person deleted it here. It is not made again: the others
             // get a version that archives it, which a restore undoes.
-            Some(Held {
-                version: Some(_), ..
-            }) if !edited_since => {
+            Some(before) if marker_lost || (before.version.is_some() && !edited_since) => {
                 // Archived first and then deleted for good: that version still
                 // holds the text, so the marker takes its place too.
                 let holds_deleted_text = self.deleted_for_good.contains(id)

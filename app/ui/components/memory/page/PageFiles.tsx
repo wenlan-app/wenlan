@@ -12,38 +12,42 @@ import {
   type Page,
   type PageFile,
 } from "../../../lib/tauri";
-import { coverOf, hasMaterialCards, isFullPath, typedPath, withNewPath } from "../../../lib/materialCards";
+import { coverOf, headingOf, isFullPath, namesFiles, typedPath, withNewPath } from "../../../lib/materialCards";
 import { MarkdownImage } from "../ContentRenderer";
 import type { MaterialGrids } from "../editor/materialCardsEditing";
 import { Button } from "../settings/primitives";
-import { isShowable, needsALook, PageFileMedia, PageFilesContext, type PageFilesValue } from "./MaterialCard";
+import { isShowable, needsALook, PageFileMedia, PageFilesContext, TextFileState, type PageFilesValue } from "./MaterialCard";
 import "./NoteReviewNotice.css";
 import "./BasisDiffDialog.css";
 
 /**
- * Follows the original files a page's material cards name while it is read:
- * the cards inside show each file's state, one line above says how many need a
- * look, and the dialog settles them one after another. A page without cards
- * asks for nothing.
+ * Follows the original files a page names while it is read: its cards and its
+ * text show each file's state, one line above says how many need a look, and
+ * the dialog settles them one after another. A page that names none asks for
+ * nothing.
  */
-export function PageFiles({ page, onEdit, beforeChange, grids, renderCards, children }: {
+export function PageFiles({ page, onEdit, beforeChange, onOpenCard, grids, textFiles, renderCards, children }: {
   page: Page;
-  /** Edit the card that names this path; absent when the reader cannot change this page. */
+  /** Edit what names this path; absent when the reader cannot change this page. */
   onEdit?: (path: string) => void;
   /** Save what is still being typed, before a card gets its file's new place; false when that failed. */
   beforeChange?: () => Promise<boolean>;
+  /** Open another page at one of its cards. */
+  onOpenCard?: PageFilesValue["onOpenCard"];
   /** The cards the open editor shows, drawn here so they share this page's files. */
   grids?: MaterialGridStore;
   renderCards?: (markdown: string) => React.ReactNode;
+  /** The files the open editor's text names, whose state is drawn after each. */
+  textFiles?: MaterialGridStore;
   children: React.ReactNode;
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const hasCards = hasMaterialCards(page.content);
+  const hasFiles = namesFiles(page.content);
   const { data } = useQuery({
     queryKey: ["page-files", page.id, page.version],
     queryFn: () => listPageFiles(page.id),
-    enabled: hasCards,
+    enabled: hasFiles,
     // The person may have just changed a file in another window.
     staleTime: 0,
     refetchOnWindowFocus: true,
@@ -51,7 +55,7 @@ export function PageFiles({ page, onEdit, beforeChange, grids, renderCards, chil
     placeholderData: (before, query) => (query?.queryKey[1] === page.id ? before : undefined),
     retry: false,
   });
-  const files = hasCards ? data : undefined;
+  const files = hasFiles ? data : undefined;
   // The files as they stood when the dialog opened, so settling one does not move the step.
   const [queue, setQueue] = useState<PageFile[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -61,6 +65,7 @@ export function PageFiles({ page, onEdit, beforeChange, grids, renderCards, chil
   const value = useMemo<PageFilesValue>(() => ({
     pageId: page.id,
     files: new Map((files ?? []).map((file) => [file.path, file])),
+    onOpenCard,
     ...(canSettle ? {
       onOpen: setQueue,
       onTrackAgain: (stopped) => {
@@ -70,7 +75,7 @@ export function PageFiles({ page, onEdit, beforeChange, grids, renderCards, chil
           .finally(() => { void queryClient.invalidateQueries({ queryKey: ["page-files", page.id] }); });
       },
     } : {}),
-  }), [files, page.id, canSettle, queryClient]);
+  }), [files, page.id, canSettle, queryClient, onOpenCard]);
   const toSettle = (files ?? []).filter(needsALook);
 
   return <PageFilesContext.Provider value={value}>
@@ -83,6 +88,7 @@ export function PageFiles({ page, onEdit, beforeChange, grids, renderCards, chil
     {failed && <p className="note-review-notice__message" role="alert">{t("pageFiles.failed")}</p>}
     {children}
     {grids && renderCards && <EditorCards grids={grids} renderCards={renderCards} />}
+    {textFiles && <EditorCards grids={textFiles} renderCards={(path) => <TextFileState path={path} />} />}
     {queue && onEdit && <PageFilesDialog page={page} queue={queue} onChanged={refresh} beforeChange={beforeChange} onEdit={onEdit} onClose={() => setQueue(null)} />}
   </PageFilesContext.Provider>;
 }
@@ -203,6 +209,7 @@ function PageFilesDialog({ page, queue, onChanged, beforeChange, onEdit, onClose
   });
 
   const cover = coverOf(page.content, file.path);
+  const onCard = headingOf(page.content, file.path) !== null;
   const names = file.changed_files ?? [];
   const shownName = names.find(isShowable);
   return createPortal(
@@ -289,7 +296,7 @@ function PageFilesDialog({ page, queue, onChanged, beforeChange, onEdit, onClose
             {t("pageFiles.stop")}
           </Button>
           {!missing && <Button variant="secondary" disabled={doing !== null} onClick={() => { onClose(); onEdit(file.path); }}>
-            {t("pageFiles.edit")}
+            {t(onCard ? "pageFiles.edit" : "pageFiles.editText")}
           </Button>}
           {missing
             ? <Button
