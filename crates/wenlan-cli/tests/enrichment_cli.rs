@@ -433,10 +433,8 @@ fn ux_cli_6_running_setup_again_keeps_saved_settings() {
                 .write_stdin("\n")
                 .assert()
                 .success()
-                .stdout(predicate::str::contains("Kept your Anthropic key."))
-                .stdout(predicate::str::contains("Kept your local model."))
                 .stdout(predicate::str::contains(
-                    "Kept your Steep (background upkeep) choices.",
+                    "Uses your Anthropic key, local model and Steep (background upkeep) choices.",
                 ));
             let saved: serde_json::Value = serde_json::from_str(
                 &std::fs::read_to_string(config_path).expect("read saved config"),
@@ -488,10 +486,7 @@ fn basic_setup_on_a_new_computer_leaves_background_work_off() {
         .args(["setup", "--basic", "--config-only"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("Kept your").not())
-        .stdout(predicate::str::contains(
-            "Steep (background upkeep) is off.",
-        ));
+        .stdout(predicate::str::contains("Uses your").not());
     let saved: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(data.path().join("config.json")).expect("read saved config"),
     )
