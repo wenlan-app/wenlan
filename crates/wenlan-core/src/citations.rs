@@ -2490,7 +2490,9 @@ pub(crate) fn summarize_citations(records: &[PageCitation], note: &str) -> Strin
 pub const CARRIED_NOTE: &str = "The changed lines keep their sources and are not checked yet.";
 
 /// The records for an earlier version's text that is put back: every number
-/// keeps the source it had then and waits to be checked again. `recorded` is
+/// keeps the source it had then and waits to be checked again, unless the
+/// source still says what was checked: `digests` holds each readable source's
+/// text as it is now. `recorded` is
 /// what was kept for that version, empty when its text had no citations. A
 /// version nothing was kept for reads `[n]` as the n-th of `linked`.
 /// A source no longer among `source_ids` is kept as a past reference, so the
@@ -2501,6 +2503,7 @@ pub(crate) fn restored_citations(
     linked: &[String],
     kinds: &std::collections::HashMap<String, String>,
     source_ids: &[String],
+    digests: &std::collections::HashMap<String, String>,
 ) -> Option<Vec<PageCitation>> {
     let mut records = match recorded {
         Some(records) if citations_line_up(body, &records) => records,
@@ -2533,11 +2536,15 @@ pub(crate) fn restored_citations(
             .collect::<Option<Vec<_>>>()?,
     };
     for record in &mut records {
-        record.status = "unevaluated".into();
-        record.checked_by = None;
-        record.words = None;
-        record.score = 0.0;
-        record.disproven = false;
+        let as_checked = record.cited_digest.is_some()
+            && record.cited_digest.as_ref() == digests.get(&record.locator);
+        if !as_checked {
+            record.status = "unevaluated".into();
+            record.checked_by = None;
+            record.words = None;
+            record.score = 0.0;
+            record.disproven = false;
+        }
         if source_ids.contains(&record.locator) {
             record.historical = false;
         } else if linked.contains(&record.locator) {
@@ -2549,12 +2556,85 @@ pub(crate) fn restored_citations(
 
 /// The citation line for a version put back by [`restored_citations`].
 pub fn restored_citation_summary(records: &[PageCitation]) -> String {
-    plain_citation_summary(
-        0,
-        0,
-        records.len(),
-        "These lines point to the sources they had in that version.",
-    )
+    let note = "These lines point to the sources they had in that version.";
+    summarize_citations(records, note)
+}
+
+/// What [`keep_source_numbers`] did to an AI tool's text.
+pub struct KeptNumbers {
+    pub content: String,
+    /// Sentences that got back the numbers the tool left out.
+    pub kept: usize,
+    /// Sentences that stand as they were and lost their numbers all the same.
+    pub lost: usize,
+}
+
+/// A sentence an AI tool sends back word for word, only without its `[n]`,
+/// still rests on the source it had: put the numbers back where the page keeps
+/// that source under the same number. One that is on either side twice is left
+/// as sent, because nobody can tell which one is meant.
+pub fn keep_source_numbers(
+    content: &str,
+    source_ids: &[String],
+    page: &PageAsItStands<'_>,
+) -> KeptNumbers {
+    let mut result = KeptNumbers {
+        content: content.to_string(),
+        kept: 0,
+        lost: 0,
+    };
+    if page.citations.is_empty() || !citations_line_up(page.body, page.citations) {
+        return result;
+    }
+    let old_markers = marker_spans(page.body);
+    let of_occurrence: std::collections::HashMap<u32, &PageCitation> =
+        page.citations.iter().map(|c| (c.occurrence, c)).collect();
+    let old = crate::authorship::sentence_units(page.body);
+    let new = crate::authorship::sentence_units(content);
+    let bare = |text: &str| strip_member_citation_markers(text).trim().to_owned();
+    let once = |units: &[crate::authorship::SentenceUnit]| {
+        let mut at: std::collections::HashMap<String, Option<usize>> = Default::default();
+        for (i, unit) in units.iter().enumerate() {
+            at.entry(bare(&unit.text))
+                .and_modify(|i| *i = None)
+                .or_insert(Some(i));
+        }
+        at
+    };
+    let in_new = once(&new);
+    let mut back: Vec<(usize, usize, &str)> = Vec::new();
+    for (text, at) in once(&old) {
+        let (Some(at), Some(Some(to))) = (at, in_new.get(&text)) else {
+            continue;
+        };
+        let (was, now) = (&old[at], &new[*to]);
+        let cites: Vec<_> = old_markers
+            .iter()
+            .zip(1..)
+            .filter(|((start, end), _)| was.start <= *start && *end <= was.end)
+            .filter_map(|(_, occurrence)| of_occurrence.get(&occurrence))
+            .collect();
+        if text.is_empty() || cites.is_empty() || !marker_spans(&now.text).is_empty() {
+            continue;
+        }
+        let same_number = cites.iter().all(|cite| {
+            (cite.marker as usize)
+                .checked_sub(1)
+                .and_then(|index| source_ids.get(index))
+                == Some(&cite.locator)
+        });
+        if same_number {
+            back.push((now.start, now.end, &page.body[was.start..was.end]));
+            result.kept += 1;
+        } else {
+            result.lost += 1;
+        }
+    }
+    back.sort_unstable();
+    for (start, end, text) in back.into_iter().rev() {
+        result.content.replace_range(start..end, text);
+    }
+    result
 }
 
 /// Whether `new` has the same `[n]` numbers as `old`, in the same order.
@@ -2768,7 +2848,9 @@ mod tests {
         let ids = ["a".to_string(), "b".to_string()];
         let kinds = std::collections::HashMap::new();
         let read = |kept| {
-            super::restored_citations("Water boils at sea level [2].", kept, &ids, &kinds, &ids)
+            let none = Default::default();
+            let text = "Water boils at sea level [2].";
+            super::restored_citations(text, kept, &ids, &kinds, &ids, &none)
         };
         assert!(read(Some(Vec::new())).is_none());
         assert_eq!(read(None).unwrap()[0].locator, "b");

@@ -3480,6 +3480,7 @@ async fn handle_refresh_page_inner(
     } else {
         Vec::new()
     };
+    let mut numbers_note = None;
     let (checked_citations, citation_snapshots) = match carried {
         _ if no_records => (None, Vec::new()),
         _ if restored.is_some() => {
@@ -3499,15 +3500,10 @@ async fn handle_refresh_page_inner(
             (Some((req.content.clone(), json, summary)), Vec::new())
         }
         None => {
-            check_write_citations(
-                &db,
-                &req.content,
-                &req.source_memory_ids,
-                &citation_scope,
-                &req.citation_targets,
-                // A write that says which version it read may leave
-                // sentences citing sources this Space can no longer read, as
-                // long as it does not change them.
+            // A write that says which version it read may leave sentences
+            // citing sources this Space can no longer read, as long as it
+            // does not change them.
+            let as_it_stands = || {
                 req.expected_version
                     .is_some()
                     .then(|| wenlan_core::citations::PageAsItStands {
@@ -3521,10 +3517,48 @@ async fn handle_refresh_page_inner(
                                 space: existing.space.as_deref(),
                             }
                         }),
-                    }),
-                restored_from.is_some(),
-            )
-            .await?
+                    })
+            };
+            let check = |content: String| {
+                let (db, req, scope) = (&db, &req, &citation_scope);
+                let page = as_it_stands();
+                async move {
+                    check_write_citations(
+                        db,
+                        &content,
+                        &req.source_memory_ids,
+                        scope,
+                        &req.citation_targets,
+                        page,
+                        restored_from.is_some(),
+                    )
+                    .await
+                }
+            };
+            // A write the person asked for may take the numbers off.
+            let numbers = as_it_stands()
+                .filter(|_| person_asked.is_none() && restored_from.is_none())
+                .map(|page| {
+                    wenlan_core::citations::keep_source_numbers(
+                        &req.content,
+                        &req.source_memory_ids,
+                        &page,
+                    )
+                });
+            let (mut kept, mut lost) = numbers.as_ref().map_or((0, 0), |n| (n.kept, n.lost));
+            let with_numbers = match numbers {
+                Some(numbers) if kept > 0 => check(numbers.content).await.ok(),
+                _ => None,
+            };
+            let checked = match with_numbers {
+                Some(checked) => checked,
+                None => {
+                    lost += std::mem::take(&mut kept);
+                    check(req.content.clone()).await?
+                }
+            };
+            numbers_note = source_numbers_note(kept, lost);
+            checked
         }
     };
     // A source the page's Space holds nothing for stays on the page when the
@@ -3644,6 +3678,7 @@ async fn handle_refresh_page_inner(
                     .into_iter()
                     .chain(left_out_note.map(|note| format!("Once the person accepts: {note}")))
                     .chain(uncited_note)
+                    .chain(numbers_note)
                     .collect(),
                 citations: citations_summary.clone(),
                 link_targets: Vec::new(),
@@ -3875,6 +3910,7 @@ async fn handle_refresh_page_inner(
             .into_iter()
             .chain(left_out_note)
             .chain(uncited_note)
+            .chain(numbers_note)
             .chain(not_applied)
             .chain(wenlan_core::diagrams::diagram_warnings(&diagram_content))
             .collect(),
@@ -4204,6 +4240,24 @@ fn left_out_links_note(count: usize, taken_off: bool) -> Option<String> {
             )
         }
     })
+}
+
+/// What a write that left `[n]` off sentences it did not change is told.
+fn source_numbers_note(kept: usize, lost: usize) -> Option<String> {
+    let mut said = Vec::new();
+    if kept > 0 {
+        said.push(format!(
+            "{kept} sentence(s) came back without the source number they had. Nothing else in \
+             them changed, so Wenlan kept the number."
+        ));
+    }
+    if lost > 0 {
+        said.push(format!(
+            "{lost} sentence(s) this write did not change lost their source number. Read the \
+             page and write it again with a [n] for each, counted in source_memory_ids."
+        ));
+    }
+    (!said.is_empty()).then(|| format!("{} Keep every [n] you read.", said.join(" ")))
 }
 
 /// Names the saved sources the page links to in its text but does not list as

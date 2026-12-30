@@ -4,14 +4,15 @@
 //! the page's own Space, exactly as for a link the page never lost.
 use super::{page_export, MemoryDB, UNFILED_SPACE_ID};
 use crate::{read_scope::ReadScope, WenlanError};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use wenlan_types::pages::PageCitation;
 
 /// The source links a page gets when one of its earlier versions is put back.
 pub struct RestoredLinks {
     /// That version's sources in its order, then the ones the page has now.
     pub source_ids: Vec<String>,
-    /// What each `[n]` of that version's text points to, not checked again.
+    /// What each `[n]` of that version's text points to, with its check where
+    /// the source still says the same.
     /// `None` when the text's numbers cannot be told apart from plain text.
     pub citations: Option<Vec<PageCitation>>,
 }
@@ -306,12 +307,26 @@ impl MemoryDB {
             page_export::saved_citations_on(&conn, page_id, version, &earlier.content).await?
         };
         let kinds = self.resolve_source_kinds(&linked).await?;
+        // A source that still says what was checked keeps the check, so a
+        // weak one comes back marked. One a newer memory replaced backs
+        // nothing any more, whatever it says.
+        let replaced = self
+            .replaced_sources(&source_ids, &ReadScope::Global)
+            .await?;
+        let mut digests = HashMap::new();
+        for id in source_ids.iter().filter(|id| !replaced.contains(*id)) {
+            if let Some((_, text)) = self.cited_source_state(id).await? {
+                let digest = super::sentence_history::cited_text_digest(&text);
+                digests.insert(id.clone(), digest);
+            }
+        }
         let citations = crate::citations::restored_citations(
             &earlier.content,
             recorded,
             &linked,
             &kinds,
             &source_ids,
+            &digests,
         );
         Ok(Some(RestoredLinks {
             source_ids,

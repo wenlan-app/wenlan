@@ -1610,3 +1610,106 @@ async fn a_write_names_the_saved_links_its_source_list_leaves_out() {
     let found = found[0].as_str().unwrap();
     assert!(found.contains("wait until the person accepts"), "{found}");
 }
+
+#[tokio::test]
+async fn ux_who_8_a_sentence_sent_back_without_its_source_number_keeps_it() {
+    let _guard = data_dir_lock().lock().await;
+    let _vault = ScratchVault::new();
+    let page = SpreadPage::new().await;
+    let ids = NOTES.map(|(id, _)| id);
+    let bare = NOTES.map(|(_, text)| text).join("\n\n");
+    let with_news = format!("{bare}\n\nIt also says bread rolls sell out.");
+
+    let (status, body) = page.write(&with_news, &ids, None, Caller::Agent).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let now = page.now().await;
+    assert_eq!(
+        now.content,
+        format!("{}\n\nIt also says bread rolls sell out.", page.full)
+    );
+    assert_eq!(
+        numbers(&now),
+        [(1, "mem_b"), (2, "mem_a"), (3, "mem_c"), (4, "mem_d")]
+    );
+    let warnings = body["warnings"].to_string();
+    assert!(
+        warnings.contains("4 sentence(s) came back without"),
+        "{warnings}"
+    );
+
+    // A changed sentence and one the tool numbered itself are left as sent.
+    let changed = page.full.replace("on a work-stealing", "on one");
+    let changed = changed.replace(" [2]", "");
+    let (status, body) = page.write(&changed, &ids, None, Caller::Agent).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(page.now().await.content, changed);
+    assert!(!body["warnings"].to_string().contains("source number"));
+
+    // Under another number the text would point elsewhere: said, not guessed.
+    let last = NOTES[3].1;
+    let (status, body) = page.write(last, &["mem_d"], None, Caller::Agent).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(page.now().await.content, last);
+    let warnings = body["warnings"].to_string();
+    assert!(
+        warnings.contains("1 sentence(s) this write did not change lost"),
+        "{warnings}"
+    );
+}
+
+#[tokio::test]
+async fn ux_who_8_the_person_can_have_source_numbers_taken_off() {
+    let _guard = data_dir_lock().lock().await;
+    let _vault = ScratchVault::new();
+    let page = SpreadPage::new().await;
+    let ids = NOTES.map(|(id, _)| id);
+    let bare = NOTES.map(|(_, text)| text).join("\n\n");
+    let (status, body) = page.write(&bare, &ids, Some(QUOTE), Caller::Agent).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(page.now().await.content, bare);
+}
+
+#[tokio::test]
+async fn ux_who_8_a_version_put_back_keeps_the_mark_on_a_weak_source() {
+    let _guard = data_dir_lock().lock().await;
+    let _vault = ScratchVault::new();
+    let page = SpreadPage::new().await;
+    let right = "Tokio runs async tasks on a work-stealing runtime scheduler [1].";
+    let weak = format!("{right}\n\nMarta owns this bakery and closes for all of August [1].");
+    let marks = |page: &wenlan_types::pages::Page| -> Vec<(String, bool)> {
+        let mark = |c: &wenlan_types::pages::PageCitation| (c.status.clone(), c.shares_words());
+        page.citations.iter().map(mark).collect()
+    };
+    // Whether the source still says what it said when the version was written.
+    for same in [true, false] {
+        let (status, body) = page
+            .write(&weak, &["mem_a"], Some(QUOTE), Caller::Agent)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let before = page.now().await;
+        assert_eq!(before.citations[1].status, "unverified");
+        let (status, body) = page
+            .write(right, &["mem_a"], Some(QUOTE), Caller::Agent)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        if !same {
+            let news = "Tokio runs async tasks on one thread.";
+            page.db.update_memory("mem_a", news).await.unwrap();
+        }
+        let request = json!({
+            "version": before.version,
+            "expected_version": page.now().await.version,
+            "person_asked": QUOTE,
+        });
+        let (status, body) = restore(&page.router, &page.id, request, Caller::Agent).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let after = page.now().await;
+        assert_eq!(after.content, weak);
+        if same {
+            assert_eq!(marks(&after), marks(&before));
+        } else {
+            let unread = ("unevaluated".to_string(), false);
+            assert_eq!(marks(&after), [unread.clone(), unread]);
+        }
+    }
+}
