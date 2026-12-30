@@ -2132,7 +2132,7 @@ export default function Main({
   // The example has nothing to start: it opens on its pages, in the main area.
   const pagesInSidebar = newSidebarOn && sidebarLayout === "labels" && !exampleWiki;
   // Only the person's own library has "About you", never a team's or the example.
-  const ownLibrary = !exampleWiki && !teamAccess.member && !scope.team;
+  const ownLibrary = !exampleWiki && !teamAccess.member && !scope.team && !scope.teamPending;
   const wikiDirectory = (
     <WikiDirectory
       sidebar={newSidebarOn ? {
