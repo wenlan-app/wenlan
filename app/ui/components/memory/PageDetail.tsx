@@ -2159,8 +2159,12 @@ export default function PageDetail({
       }
       // With the caret in the text the change goes in around it: an editor
       // drawn anew would drop the keys, and what is typed next.
+      // A version Fix now just made is drawn anew, for its strip: nothing could
+      // be typed meanwhile.
       const focused = document.activeElement;
-      const writing = Boolean(focused?.closest(".cm-content") && pageDetailRootRef.current?.contains(focused));
+      const fix = canonicalPage && fixNowEntry(canonicalPage.id);
+      const fixed = Boolean(fix && (fix.phase !== "idle" || fix.done?.version === canonicalPage.version));
+      const writing = !fixed && Boolean(focused?.closest(".cm-content") && pageDetailRootRef.current?.contains(focused));
       if (canonicalPage && autosave.mergeOnto(canonicalPage, writing)) return;
       // Changed in Obsidian or another editor with nothing typed here: show it.
       if (autosave.observeCanonical(canonicalPage) === "adopt" && canonicalPage) {
