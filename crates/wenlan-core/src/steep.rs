@@ -94,8 +94,8 @@ pub enum SteepHolder {
     Automatic,
     OnDemand,
     /// An AI tool or model was asked which sentences no longer hold. It may
-    /// never answer, so a claim goes ahead of it; what it still changes later
-    /// is only written over the version it read.
+    /// never answer, so a claim to rewrite the page goes ahead of it, and the
+    /// check then leaves the page alone ([`SteepLeases::claims_of`]).
     Check,
 }
 
@@ -206,6 +206,8 @@ pub struct SteepLeases {
     /// from (see `automatic`). The same note and code would fail the same
     /// way, so the automatic run waits for either to change.
     failed: Mutex<HashSet<String>>,
+    /// How often an AI tool claimed each note.
+    claims: Mutex<HashMap<String, u64>>,
 }
 
 impl SteepLeases {
@@ -235,7 +237,11 @@ impl SteepLeases {
         let now = Instant::now();
         let mut leases = self.lock();
         if let Some(current) = leases.get(page_id) {
-            let ahead = holder == SteepHolder::OnDemand && current.holder == SteepHolder::Check;
+            let rewrites = snapshot
+                .as_ref()
+                .is_some_and(|snapshot| !is_judging(&snapshot.stale_reason));
+            let ahead =
+                rewrites && holder == SteepHolder::OnDemand && current.holder == SteepHolder::Check;
             if current.expires_at > now && !ahead {
                 return Err(current.holder);
             }
@@ -252,7 +258,20 @@ impl SteepLeases {
                 asked: false,
             },
         );
+        if holder == SteepHolder::OnDemand {
+            *self.claims().entry(page_id.to_string()).or_default() += 1;
+        }
         Ok(token)
+    }
+
+    fn claims(&self) -> std::sync::MutexGuard<'_, HashMap<String, u64>> {
+        self.claims.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// How often an AI tool claimed the note. More than when a check began:
+    /// the note is being rewritten or was, and the check has no say over it.
+    pub(crate) fn claims_of(&self, page_id: &str) -> u64 {
+        self.claims().get(page_id).copied().unwrap_or_default()
     }
 
     /// Who holds the note now, if anyone.

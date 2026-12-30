@@ -486,6 +486,7 @@ async fn settle(
     all_changes: bool,
     asked: bool,
 ) -> Result<Option<FixReport>, WenlanError> {
+    let claims = db.steep_leases().claims_of(page_id);
     let Some(mut fence) = db.try_get_page_fence(page_id).await? else {
         return Ok(None);
     };
@@ -595,7 +596,19 @@ async fn settle(
     // check starts another.
     let mut revision = fence.source_revision;
     let so_far = unfinished.so_far.clone();
-    let checked = check_page(db, &page, &points, so_far, model, knowledge_path).await;
+    let checked = check_page(db, &page, &points, so_far, model, knowledge_path, claims).await;
+    if db.steep_leases().claims_of(page_id) != claims {
+        // An AI tool rewrites it, or did: nothing here says how the page is
+        // now. It is checked against the points in a while.
+        let again = Unfinished {
+            revision,
+            points: ids,
+            tries: unfinished.tries,
+            ..Unfinished::default()
+        };
+        try_again(db, page_id, again).await?;
+        return Ok(Some(checked.unwrap_or_default()));
+    }
     let report = match checked {
         Ok(mut report) => {
             report.left += known;
@@ -1983,10 +1996,12 @@ pub async fn fix_page(
     if !model.corrects_sentences() {
         return Ok(FixReport::default());
     }
-    check_page(db, page, points, None, model, knowledge_path).await
+    let claims = db.steep_leases().claims_of(&page.id);
+    check_page(db, page, points, None, model, knowledge_path, claims).await
 }
 
-/// [`fix_page`], going on from where an earlier check of this page stopped.
+/// [`fix_page`], going on from where an earlier check of this page stopped. It
+/// writes nothing once an AI tool claimed the page more than `claims` times.
 async fn check_page(
     db: &MemoryDB,
     page: &Page,
@@ -1994,7 +2009,9 @@ async fn check_page(
     so_far: Option<SoFar>,
     model: &dyn LlmProvider,
     knowledge_path: Option<&std::path::Path>,
+    claims: u64,
 ) -> Result<FixReport, WenlanError> {
+    let taken = || db.steep_leases().claims_of(&page.id) != claims;
     let sentences = crate::sentences::page_sentences(db, &page.id).await?;
     // Every line, headings too: what is left out may still say the old thing,
     // and the page would count as up to date.
@@ -2095,6 +2112,9 @@ async fn check_page(
                     break 'points;
                 }
             };
+            if taken() {
+                return Ok(FixReport::default());
+            }
             asked = true;
             held.extend(answer.held);
             so_far.silent.extend(answer.silent);
@@ -2300,6 +2320,9 @@ async fn check_page(
     let mut own = Vec::new();
     let mut failed = None;
     'writes: for (group, said) in in_place {
+        if taken() {
+            break;
+        }
         // Shared while the model answered: it waits, and is a suggestion then.
         if said.is_some() && !only_theirs(page).await.unwrap_or(false) {
             continue;
@@ -2466,7 +2489,7 @@ async fn check_page(
     if let Some(error) = failed {
         return Err(error);
     }
-    if report.changed > 0 {
+    if report.changed > 0 && !taken() {
         // A sentence changed is not the page brought up to date: one that
         // waited for a source, or waits now, still does.
         let now = db
@@ -2854,16 +2877,10 @@ async fn change_in_place(
     }
     .map_err(|e| e.to_string())?;
     if result.wrote {
-        let now = db
-            .get_page(page_id)
-            .await
-            .map_err(|e| e.to_string())?
-            .map_or(expected_version + 1, |page| page.version);
+        // Its own version, not one somebody wrote right after it.
+        let now = expected_version + 1;
         // The change stands either way; only its history says less.
-        if let Err(error) = db
-            .note_page_decision(page_id, expected_version + 1, memory_id)
-            .await
-        {
+        if let Err(error) = db.note_page_decision(page_id, now, memory_id).await {
             log::warn!("[contradiction-fix] page {page_id}: {error}");
         }
         return Ok(InPlace::Wrote(now));
