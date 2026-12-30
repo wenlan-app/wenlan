@@ -2,7 +2,10 @@
 //! Read and propose edits to the one personal-rules store. Applying a plan is
 //! deliberately left to the person in the terminal.
 
-use super::{last_reads::SHARED_RULES, query_success, WenlanMcpServer};
+use super::{
+    last_reads::{SHARED_RULES, WAITING_RULES},
+    query_success, WenlanMcpServer,
+};
 use crate::client::WenlanError;
 use rmcp::{
     model::{CallToolResult, Extensions},
@@ -326,6 +329,7 @@ impl WenlanMcpServer {
     /// The change went on, so the tool now knows the shared rules as it sent them.
     pub(super) fn knows_shared_rules(&self, sent: Option<String>) {
         if let Some(text) = sent {
+            self.last_reads.forget(WAITING_RULES);
             self.last_reads.saw(SHARED_RULES, "", &text);
         }
     }
@@ -531,6 +535,19 @@ impl WenlanMcpServer {
                 None,
             ));
         }
+        if sent.is_some() && self.last_reads.waiting().is_some() {
+            let layer = PersonalRuleLayer::Shared;
+            let shown = self
+                .client
+                .post::<_, PersonalRuleShow>(
+                    "/api/rules/personal/show",
+                    &PersonalRuleShowRequest { layer },
+                )
+                .await;
+            if let Ok(today) = shown {
+                self.last_reads.waiting_went_on(&today.text);
+            }
+        }
         let shared_read = match &sent {
             Some(_) => self
                 .last_reads
@@ -557,6 +574,8 @@ impl WenlanMcpServer {
             Ok(plan) => {
                 if plan.applied {
                     self.knows_shared_rules(sent);
+                } else if let Some(sent) = &sent {
+                    self.last_reads.waits(sent);
                 }
                 let warning = removed_lines_warning(&plan);
                 query_success(ProposedPlan {

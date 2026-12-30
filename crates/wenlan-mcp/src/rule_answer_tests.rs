@@ -1199,6 +1199,20 @@ async fn ux_chat_23_a_yes_without_an_answer_is_not_called_unchanged() {
     daemon.verify().await;
 }
 
+/// The same yes right where the change was proposed: neither the text nor the
+/// card says it was made, or that it still waits.
+#[tokio::test]
+async fn ux_chat_23_a_proposed_change_without_an_answer_is_not_told_as_made() {
+    let daemon = daemon_with_proposed_change_replying(1, json!("cut off")).await;
+    let (reply, _) = propose_answering(&daemon, Some("accept")).await;
+    let said = text_of(&reply);
+    assert!(said.contains("may or may not be in place"), "{said}");
+    assert!(!said.contains("Wenlan · rule"), "{said}");
+    assert!(!card_waits(&reply), "{reply}");
+    let card = reply["result"]["_meta"]["wenlan/updated"].to_string();
+    assert!(card.contains("It may or may not have happened"), "{card}");
+}
+
 /// Wenlan refuses with 409 for a passing reason too: when the same change
 /// still waits, the reply does not call it another one.
 #[tokio::test]

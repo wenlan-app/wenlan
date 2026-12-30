@@ -143,6 +143,18 @@ fn share_receipt_notice(receipt: &wenlan_types::held_skills::HeldSkillsAutoShare
     }
 }
 
+/// Wenlan answered that it does not show this skill here, as when it is too
+/// long now: "read it again" would lead nowhere, so no version is held to.
+fn not_shown(error: &WenlanError) -> bool {
+    matches!(
+        error,
+        WenlanError::Api {
+            status: 400 | 422,
+            ..
+        }
+    )
+}
+
 impl WenlanMcpServer {
     pub async fn read_skill_impl(
         &self,
@@ -239,9 +251,14 @@ impl WenlanMcpServer {
                 }
                 query_success(read)
             }
-            Err(error) => Ok(CallToolResult::error(vec![
-                rmcp::model::ContentBlock::text(refusal_text(error)),
-            ])),
+            Err(error) => {
+                if !web && request.file.is_none() && not_shown(&error) {
+                    self.last_reads.not_shown(&request.name);
+                }
+                Ok(CallToolResult::error(vec![
+                    rmcp::model::ContentBlock::text(refusal_text(error)),
+                ]))
+            }
         }
     }
 
@@ -269,10 +286,12 @@ impl WenlanMcpServer {
             .client
             .post::<_, HeldSkillRead>("/api/rules/personal/skills/read", &request)
             .await;
-        // Unread, the save stays on the version known before it, which the
-        // daemon refuses rather than dropping lines.
-        if let Ok(read) = read {
-            self.last_reads.saw(name, &read.version, &read.text);
+        match read {
+            Ok(read) => self.last_reads.saw(name, &read.version, &read.text),
+            Err(error) if not_shown(&error) => self.last_reads.not_shown(name),
+            // Unread, the save stays on the version known before it, which the
+            // daemon refuses rather than dropping lines.
+            Err(_) => {}
         }
     }
 }

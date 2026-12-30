@@ -107,7 +107,7 @@ const NOT_TURNED_ON: &str =
      Wenlan app, or in a terminal with `wenlan rules review`.";
 const NOT_REACHED: &str = "Wenlan could not be reached, so nothing changed.";
 /// The yes was sent, and nothing says whether it went through.
-const MAY_HAVE_CHANGED: &str =
+pub(crate) const MAY_HAVE_CHANGED: &str =
     "Wenlan stopped answering after the person said yes, so the change may or may not be in \
      place. Check with read_personal_rules or read_skill before you say which, and before you \
      propose it again.";
@@ -722,7 +722,10 @@ impl Asked {
     fn told(self) -> Told {
         let refused = matches!(self, Asked::Refused(_) | Asked::NotReached);
         let stops = matches!(self, Asked::Closed | Asked::NoAnswer);
-        let waits = !matches!(self, Asked::Done(..) | Asked::Refused(GONE | OUT_OF_DATE));
+        let waits = !matches!(
+            self,
+            Asked::Done(..) | Asked::Refused(GONE | OUT_OF_DATE | MAY_HAVE_CHANGED)
+        );
         let (words, made) = match self.said() {
             Ok(said) => said,
             Err(words) => (words, None),
@@ -1270,7 +1273,9 @@ impl WenlanMcpServer {
             Err(_) => (LEFT_WAITING_HERE.to_string(), false),
         };
         Some(Told {
-            waits: words != GONE && (refused || answer != Some(HostAnswer::Accept)),
+            waits: words != GONE
+                && words != MAY_HAVE_CHANGED
+                && (refused || answer != Some(HostAnswer::Accept)),
             words,
             refused,
             stops: matches!(answer, None | Some(HostAnswer::Cancel)),

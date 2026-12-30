@@ -10385,6 +10385,7 @@ impl WenlanMcpServer {
         let mut skill_action = "saved";
         let mut undo = None;
         let mut waits_as = None;
+        let mut unsure = false;
         match typed_structured::<wenlan_types::rulesync_skill::SaveSkillResult>(&result) {
             Some(wenlan_types::rulesync_skill::SaveSkillResult::Proposed {
                 proposal,
@@ -10407,6 +10408,7 @@ impl WenlanMcpServer {
                         words
                     });
                     saved = answer == Ok(rule_answer_tool::SKILL_SAVED);
+                    unsure = answer == Err(rule_answer_tool::MAY_HAVE_CHANGED);
                     if saved {
                         self.knows_saved_skill(&skill_name).await;
                     }
@@ -10507,6 +10509,9 @@ impl WenlanMcpServer {
                 self.updated_from(&peer),
                 &self.client.opener(),
             );
+            if unsure {
+                change_card::may_have_happened(&mut item);
+            }
             item.waits_as = waits_as.filter(|_| item.waiting);
             let mut texts = None;
             if let (true, "updated", Some(before)) = (saved, skill_action, before) {
@@ -10932,6 +10937,7 @@ impl WenlanMcpServer {
             if applied {
                 self.knows_shared_rules(sent);
             }
+            let unsure = matches!(answer, Some(Err(rule_answer_tool::MAY_HAVE_CHANGED)));
             if let Some(answer) = answer {
                 let (Ok(words) | Err(words)) = answer;
                 tell_the_answer(&mut result, words, applied);
@@ -10947,7 +10953,11 @@ impl WenlanMcpServer {
             let kept = crate::updated::kept_tools_sentence(&plan.kept_tools);
             let mut items = self.rule_items(plan.changes, applied, undo, &self.updated_from(&peer));
             for item in items.iter_mut().filter(|item| item.waiting) {
-                item.waits_as = Some(plan.id.clone());
+                if unsure {
+                    change_card::may_have_happened(item);
+                } else {
+                    item.waits_as = Some(plan.id.clone());
+                }
             }
             // One undo takes back the whole plan, so it is said once, last.
             if let (Some(item), Some(code)) = (items.last_mut(), plan.undo_code) {
