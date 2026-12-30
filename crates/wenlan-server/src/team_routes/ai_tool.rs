@@ -65,9 +65,18 @@ pub(super) async fn question(
         Err(ServerError::ValidationError(message)) if message == team::NO_INVITE_ADDRESS => {
             // Set by hand, it wins over the team's own address.
             let fix = if env_value(TEAM_URL_ENV).is_some() {
-                "Correct the WENLAN_TEAM_URL setting and restart Wenlan."
+                "Correct the WENLAN_TEAM_URL setting and restart Wenlan.".to_owned()
             } else {
-                "Restart the team in your own terminal with wenlan team start \"<current team name>\" --url \"<address members use>\" --port <current port>"
+                // Left out, a new address would move the team to the default port.
+                let file = blocking(|| team::read_team(&team::team_path())).await?;
+                let running = file
+                    .listen
+                    .as_deref()
+                    .and_then(|at| at.rsplit_once(':')?.1.parse::<u16>().ok());
+                let port = running
+                    .or(file.last_port)
+                    .map_or_else(String::new, |port| format!(" --port {port}"));
+                format!("Restart the team in your own terminal with wenlan team start \"<current team name>\" --url \"<address members use>\"{port}")
             };
             return Ok(Json(TeamQuestion::Refused(format!("{message} {fix}"))));
         }

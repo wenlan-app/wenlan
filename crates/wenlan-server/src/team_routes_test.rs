@@ -3889,7 +3889,7 @@ async fn a_stopped_team_starts_again_where_it_was() {
     let Json(wenlan_types::team::TeamQuestion::Refused(reason)) = ask().await.unwrap() else {
         panic!("there is no team here");
     };
-    assert!(reason.contains("no named team here"), "{reason}");
+    assert!(reason.contains("No team runs on this computer"), "{reason}");
     let _ = start(Some(here), Some(18055)).await.unwrap();
     let first = kept();
     assert_eq!(first, ("127.0.0.1:18055".into(), here.into()));
@@ -3902,7 +3902,7 @@ async fn a_stopped_team_starts_again_where_it_was() {
     assert!(
         reason.contains("wenlan team start")
             && reason.contains("--url")
-            && reason.contains("--port")
+            && reason.contains("--port 18055")
     );
     // This test runs in a process of its own.
     std::env::set_var(TEAM_URL_ENV, "not an address");

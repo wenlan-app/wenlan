@@ -82,7 +82,7 @@ impl TeamChangePlan {
         let team = file
             .name
             .as_deref()
-            .ok_or_else(|| refuse("There's no named team here."))?;
+            .ok_or_else(|| WenlanError::Validation("No team runs on this computer. To start one, open Settings, then Team, in Wenlan. For a team on another server, use wenlan team invite <NAME> --access \"<SPACE>:read\" in your own terminal.".into()))?;
         if !file
             .members
             .iter()
@@ -137,6 +137,11 @@ impl TeamChangePlan {
         let mut grants = BTreeMap::new();
         for entry in spaces {
             let name = entry.space.trim();
+            if name.is_empty() {
+                return Err(WenlanError::Validation(
+                    "A Space name is empty. Ask for the exact name of a shared Space.".into(),
+                ));
+            }
             if !available.contains_key(name) {
                 return Err(WenlanError::Validation(format!(
                     "No Space shared with the team is called “{}”. Ask for the exact name of a shared Space.",

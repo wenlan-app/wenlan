@@ -345,7 +345,7 @@ mod tests {
         )
         .await;
         let args = json!({"action":"invite","person":"Amy","spaces":[{"space":"Design"}]});
-        let missing = "No usable invite address is set. Restart the team in your own terminal with wenlan team start \"<current team name>\" --url \"<address members use>\" --port <current port>";
+        let missing = "No usable invite address is set. Restart the team in your own terminal with wenlan team start \"<current team name>\" --url \"<address members use>\" --port 7879";
         Mock::given(method("POST"))
             .and(path("/api/team/ai-tool/question"))
             .and(body_json(
