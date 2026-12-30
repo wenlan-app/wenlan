@@ -11230,7 +11230,7 @@ impl WenlanMcpServer {
         self.offer_team_skill_change_impl(params).await
     }
     #[tool(
-        description = "Only if owner asks here. Invite, set Spaces or remove. Asks them first.",
+        description = "Only if owner asks here. Invite, set Spaces, remove. Asks first.",
         annotations(
             title = "Ask about changing the team",
             read_only_hint = false,
@@ -11247,7 +11247,7 @@ impl WenlanMcpServer {
         Ok(self.ask_to_change_team_impl(&peer, params).await)
     }
     #[tool(
-        description = "When the person asks what waits for them: asks here about each waiting rule change or skill (or only `id`), and says what waits elsewhere. Only the person answers.",
+        description = "When the person asks what waits for them: asks about each waiting rule change or skill (or only `id`), and says what waits elsewhere. Only the person answers.",
         annotations(
             title = "Ask about waiting rules and skills",
             read_only_hint = false,

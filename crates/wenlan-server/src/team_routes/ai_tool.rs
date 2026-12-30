@@ -50,32 +50,32 @@ pub(super) async fn question(
     let address = if matches!(change, TeamChange::Invite { .. }) {
         match invite_address().await {
             Ok(address) => Some(address),
-            Err(ServerError::Conflict(_)) => {
-                // Set by hand, it wins over the team's own address.
-                let fix = if env_value(TEAM_URL_ENV).is_some() {
-                    "Correct the WENLAN_TEAM_URL setting and restart Wenlan."
-                } else {
-                    "Restart the team in your own terminal with wenlan team start \"<current team name>\" --url \"<address members use>\" --port <current port>"
-                };
-                return Ok(Json(TeamQuestion::Refused(format!(
-                    "No usable invite address is set. {fix}"
-                ))));
-            }
+            Err(ServerError::Conflict(_)) => None,
             Err(error) => return Err(error),
         }
     } else {
         None
     };
-    let plan =
-        match blocking(move || team::TeamChangePlan::prepare(&team::team_path(), change, address))
-            .await
-        {
-            Ok(plan) => plan,
-            Err(ServerError::ValidationError(message)) => {
-                return Ok(Json(TeamQuestion::Refused(message)))
-            }
-            Err(error) => return Err(error),
-        };
+    let plan = match blocking(move || {
+        team::TeamChangePlan::prepare(&team::team_path(), change, address)
+    })
+    .await
+    {
+        Ok(plan) => plan,
+        Err(ServerError::ValidationError(message)) if message == team::NO_INVITE_ADDRESS => {
+            // Set by hand, it wins over the team's own address.
+            let fix = if env_value(TEAM_URL_ENV).is_some() {
+                "Correct the WENLAN_TEAM_URL setting and restart Wenlan."
+            } else {
+                "Restart the team in your own terminal with wenlan team start \"<current team name>\" --url \"<address members use>\" --port <current port>"
+            };
+            return Ok(Json(TeamQuestion::Refused(format!("{message} {fix}"))));
+        }
+        Err(ServerError::ValidationError(message)) => {
+            return Ok(Json(TeamQuestion::Refused(message)))
+        }
+        Err(error) => return Err(error),
+    };
     let questions = state.read().await.team_questions.clone();
     let mut pending = questions.0.lock().await;
     let now = Instant::now();

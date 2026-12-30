@@ -395,7 +395,7 @@ pub struct TeamFile {
 }
 
 mod change;
-pub use change::TeamChangePlan;
+pub use change::{TeamChangePlan, NO_INVITE_ADDRESS};
 
 fn format_one() -> u32 {
     FORMAT

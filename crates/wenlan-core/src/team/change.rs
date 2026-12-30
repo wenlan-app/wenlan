@@ -14,6 +14,9 @@ pub struct TeamChangePlan {
     member_id: String,
 }
 
+/// Said once the team and the person are known to be fine.
+pub const NO_INVITE_ADDRESS: &str = "No usable invite address is set.";
+
 fn refuse(message: &str) -> WenlanError {
     WenlanError::Validation(format!("{message} Use Wenlan's People screen."))
 }
@@ -135,13 +138,13 @@ impl TeamChangePlan {
         for entry in spaces {
             let name = entry.space.trim();
             if !available.contains_key(name) {
-                return Err(refuse(&format!(
-                    "No Space shared with the team is called “{}”.",
+                return Err(WenlanError::Validation(format!(
+                    "No Space shared with the team is called “{}”. Ask for the exact name of a shared Space.",
                     visible(name)?
                 )));
             }
             if entry.id.is_some() || grants.insert(name, entry.access).is_some() {
-                return Err(refuse("Use each Space's exact name once."));
+                return Err(WenlanError::Validation("Name each Space once.".into()));
             }
         }
         let address = address
@@ -154,7 +157,7 @@ impl TeamChangePlan {
         if invite {
             let base = address
                 .as_deref()
-                .ok_or_else(|| refuse("Set the team's invite address first."))?;
+                .ok_or_else(|| WenlanError::Validation(NO_INVITE_ADDRESS.into()))?;
             lines.push(format!("Link for {}.", visible(base)?));
             if grants.is_empty() {
                 lines.push("Whole team, including future shared Spaces: can read.".into());

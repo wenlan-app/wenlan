@@ -74,7 +74,7 @@ fn ux_team_1_questions_use_visible_names_and_show_the_end_of_inherited_access() 
     };
     let result = TeamChangePlan::prepare(&path, unshared, Some("https://team.example.com".into()));
     assert!(
-        matches!(result, Err(WenlanError::Validation(message)) if message.contains("called “Diary”"))
+        matches!(result, Err(WenlanError::Validation(message)) if message.contains("called “Diary”") && !message.contains("People"))
     );
     let remove = |person: &str| {
         TeamChangePlan::prepare(

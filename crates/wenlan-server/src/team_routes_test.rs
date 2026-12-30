@@ -3866,12 +3866,6 @@ async fn a_stopped_team_starts_again_where_it_was() {
         (file.listen.unwrap(), file.url.unwrap())
     };
     let here = "http://127.0.0.1:18055";
-    let _ = start(Some(here), Some(18055)).await.unwrap();
-    let first = kept();
-    assert_eq!(first, ("127.0.0.1:18055".into(), here.into()));
-    // A running team without a saved address can use start again with its
-    // current name and port. Exercise the same question before and after.
-    team::set_url(&team::team_path(), None).unwrap();
     let ask = || {
         let mut headers = HeaderMap::new();
         headers.insert(
@@ -3891,6 +3885,17 @@ async fn a_stopped_team_starts_again_where_it_was() {
             }),
         )
     };
+    // With no team here, nobody is told to start one for its address.
+    let Json(wenlan_types::team::TeamQuestion::Refused(reason)) = ask().await.unwrap() else {
+        panic!("there is no team here");
+    };
+    assert!(reason.contains("no named team here"), "{reason}");
+    let _ = start(Some(here), Some(18055)).await.unwrap();
+    let first = kept();
+    assert_eq!(first, ("127.0.0.1:18055".into(), here.into()));
+    // A running team without a saved address can use start again with its
+    // current name and port. Exercise the same question before and after.
+    team::set_url(&team::team_path(), None).unwrap();
     let Json(wenlan_types::team::TeamQuestion::Refused(reason)) = ask().await.unwrap() else {
         panic!("the team has no address");
     };
