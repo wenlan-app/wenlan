@@ -850,7 +850,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   nothing else of a sentence; a line of code with the old value changes too, with every
   number and bracket of it left, or not at all where one reads as a citation. When a page
   stays as it was, the answer says so once, as one that waits for a later run, and the same
-  question about the same text is not asked again. Where one of the sentences is the
+  question about the same text is not asked again. A check no chat answers keeps nobody
+  from rewriting the page when the person asks for it. Where one of the sentences is the
   person's own, they are asked about that one as before, and one they said no to keeps
   the page as it is, still marked. A decision in no Space goes with the pages in no Space, and a
   decision that replaces one is saved in the earlier one's Space unless another was
@@ -864,6 +865,7 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   `ux_hand_17_a_correction_in_code_leaves_every_other_character`,
   `ux_hand_17_what_the_first_answer_found_is_not_lost_when_asked_again`,
   `ux_hand_17_the_same_question_is_not_asked_twice`,
+  `ux_hand_17_a_check_nobody_answers_blocks_no_rewrite`,
   `ux_hand_17_a_decision_in_no_space_reaches_the_pages_in_no_space`,
   `ux_hand_17_a_replacement_lands_in_the_space_of_the_old_one`,
   `ux_hand_17_all_that_rests_on_the_old_decision_changes_or_nothing_does`,
