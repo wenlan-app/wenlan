@@ -29,6 +29,13 @@ assert_targets ordinary-pr "$linux_only" \
 assert_targets release-sensitive-main "x86_64-pc-windows-msvc" \
   --event-name push \
   --ref refs/heads/main
+assert_targets push-to-release "x86_64-pc-windows-msvc" \
+  --event-name push \
+  --ref refs/heads/release
+if targets --event-name push --ref refs/heads/topic 2>/dev/null; then
+  echo "a push outside the release lines got a matrix" >&2
+  exit 1
+fi
 assert_targets release-please "$all_targets" \
   --event-name pull_request \
   --ref refs/pull/430/merge \
@@ -36,6 +43,10 @@ assert_targets release-please "$all_targets" \
 assert_targets merge-queue "$linux_only" \
   --event-name merge_group \
   --ref refs/heads/gh-readonly-queue/main/pr-847-a8108f257f70016a74ede72a829bb6e9dcc5035f \
+  --head-ref ""
+assert_targets merge-queue-of-release "$linux_only" \
+  --event-name merge_group \
+  --ref refs/heads/gh-readonly-queue/release/pr-847-a8108f257f70016a74ede72a829bb6e9dcc5035f \
   --head-ref ""
 # The flag changes nothing in the queue: darwin is never there.
 assert_targets merge-queue-no-macos "$linux_only" \

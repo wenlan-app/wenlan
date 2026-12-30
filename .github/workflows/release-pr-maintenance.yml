@@ -2,7 +2,8 @@ name: Release PR Maintenance
 
 # Sync the Release PR once a day and on demand (before a release:
 # `gh workflow run "Release PR Maintenance" --ref main`), not after every merge,
-# so its heavy checks do not rerun on each main push.
+# so its heavy checks do not rerun on each main push. A release made from the
+# short-lived `release` branch syncs its own Release PR: `--ref release`.
 on:
   schedule:
     - cron: '0 13 * * *'
@@ -22,7 +23,7 @@ permissions:
 jobs:
   maintain-release-pr:
     name: Maintain release PR only
-    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -37,7 +38,7 @@ jobs:
           skip-github-release: true
           manifest-file: .release-please-manifest.json
           config-file: release-please-config.json
-          target-branch: main
+          target-branch: ${{ github.ref_name }}
           token: ${{ secrets.RELEASE_TOKEN }}
       - name: Checkout trusted release PR synchronizer
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -53,6 +54,7 @@ jobs:
           cp scripts/bump-version.sh "$RUNNER_TEMP/bump-version.sh"
           python3 "$RUNNER_TEMP/sync-release-pr.py" resolve \
             --repository "$GITHUB_REPOSITORY" \
+            --line "$GITHUB_REF_NAME" \
             --github-output "$GITHUB_OUTPUT"
       - name: Checkout exact release PR head
         if: steps.release_pr.outputs.release_pr_state == 'present'
@@ -62,9 +64,10 @@ jobs:
           token: ${{ secrets.RELEASE_TOKEN }}
           fetch-depth: 0
           persist-credentials: true
-      - name: Merge main and sync release PR branch
+      - name: Merge its base and sync release PR branch
         if: steps.release_pr.outputs.release_pr_state == 'present'
         run: |
           python3 "$RUNNER_TEMP/sync-release-pr.py" sync \
+            --line "$GITHUB_REF_NAME" \
             --expected-head-sha "${{ steps.release_pr.outputs.release_pr_head_sha }}" \
             --bump-script "$RUNNER_TEMP/bump-version.sh"

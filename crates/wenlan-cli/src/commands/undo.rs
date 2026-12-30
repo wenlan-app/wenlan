@@ -195,6 +195,7 @@ pub async fn run(
                 name: &candidate.name,
             })?
         );
+        eprint!("{}", super::page_tools::warnings_in(&said));
         return Ok(());
     }
     if let Some(item) = item {
@@ -644,7 +645,7 @@ async fn undo(
             ensure!(said.starts_with("Restored version "), "{said}");
             let mut item = receipt(UpdatedKind::Page, name, put_back, Some(OpenItem::Page(id)));
             item.scope = Some(format!("version {earlier}"));
-            (Some(item), String::new())
+            (Some(item), super::page_tools::warnings_in(&said))
         }
         Change::ArchivedPage { id, version } => {
             let restored = client.restore_archived_page(id, *version).await?;
