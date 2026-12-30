@@ -5298,23 +5298,25 @@ impl WenlanMcpServer {
         Some(found.results)
     }
 
-    /// The person's Space names, sorted. Empty for a locked or team
+    /// The person's Space names, the one worked in last first. Empty for a locked or team
     /// connection, which may not see every Space, and when the read fails.
     async fn names_of_spaces(&self) -> Vec<String> {
+        let spaces = self.spaces_to_name().await;
+        spaces.into_iter().map(|space| space.name).collect()
+    }
+
+    /// The Spaces behind [`Self::names_of_spaces`], the one worked in last first.
+    async fn spaces_to_name(&self) -> Vec<wenlan_types::Space> {
         if self.transport != TransportMode::Stdio
             || crate::lock_state::is_locked()
             || self.agent_identity.team_member().is_some()
         {
             return Vec::new();
         }
-        self.client
-            .spaces_by_last_work()
-            .await
-            .into_iter()
-            .flatten()
-            .map(|space| space.name)
-            .filter(|name| !name.contains(char::is_control))
-            .collect()
+        let spaces = self.client.spaces_by_last_work().await;
+        let mut spaces = spaces.unwrap_or_default();
+        spaces.retain(|space| !space.name.contains(char::is_control));
+        spaces
     }
 
     async fn space_read_error(
@@ -5384,12 +5386,17 @@ impl WenlanMcpServer {
             wenlan_types::BriefReadState::SpaceNotResolved => {
                 // A new install has no Space yet: say that nothing is wrong
                 // and what makes one, so the tool does not report a failure.
-                let names = self.names_of_spaces().await;
+                let spaces = self.spaces_to_name().await;
+                let last = spaces.first().filter(|space| space.worked_at.is_some());
+                let last = last.map_or_else(String::new, |space| {
+                    format!(" The one worked in last is {}.", space.name)
+                });
+                let names: Vec<_> = spaces.iter().map(|space| space.name.as_str()).collect();
                 let next = if names.is_empty() {
                     "The first save from a repository of theirs makes one; pass `space` to read another Space's Brief.".to_string()
                 } else {
                     format!(
-                        "The user's Spaces, the one worked in last first: {}. If this chat is about one of them, call brief again with `space` set to it, and pass the same `space` when you save.",
+                        "The user's Spaces: {}.{last} If this chat is about one of them, call brief again with `space` set to it, and pass the same `space` when you save.",
                         names.join(", ")
                     )
                 };

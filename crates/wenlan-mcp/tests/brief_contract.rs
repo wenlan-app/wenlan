@@ -524,7 +524,10 @@ async fn brief_without_a_space_names_the_spaces_to_ask_for() {
         .await
         .unwrap();
     let text = text_of(&result);
-    assert!(text.contains("worked in last first: Home, Klei."), "{text}");
+    assert!(
+        text.contains("The user's Spaces: Home, Klei. If this"),
+        "{text}"
+    );
     assert!(text.contains("call brief again with `space`"), "{text}");
 
     // An empty Space name alone looked like a Space with no rules.
@@ -543,4 +546,23 @@ async fn brief_without_a_space_names_the_spaces_to_ask_for() {
         .unwrap();
     let next = rules["next_step"].as_str().unwrap_or_default();
     assert!(next.contains("The user's Spaces: Home, Klei."), "{rules}");
+
+    // Only a Space where work was written down is named as the last one.
+    let mut klei = space("Klei");
+    klei["worked_at"] = 1_800_000_000.into();
+    Mock::given(method("GET"))
+        .and(path("/api/spaces"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(serde_json::json!([space("Home"), klei])),
+        )
+        .with_priority(1)
+        .mount(&mock)
+        .await;
+    let params = serde_json::from_value(serde_json::json!({})).unwrap();
+    let result = make_server(&mock).brief_impl(params).await.unwrap();
+    let text = text_of(&result);
+    assert!(
+        text.contains("Klei, Home. The one worked in last is Klei."),
+        "{text}"
+    );
 }

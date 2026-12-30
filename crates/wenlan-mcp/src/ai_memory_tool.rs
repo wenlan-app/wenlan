@@ -49,6 +49,19 @@ pub struct DecideHeldMemoryParams {
     pub memory_id: Option<String>,
 }
 
+/// The question got no answer: the memories still wait, and "nothing changed"
+/// alone was read as "nothing waits".
+fn still_on_hold(waiting: usize) -> String {
+    let memories = match waiting {
+        1 => "1 memory on hold still waits".to_string(),
+        n => format!("{n} memories on hold still wait"),
+    };
+    format!(
+        "{memories} for the person's answer: the question was closed or not shown. They can \
+         answer when you ask again, or run `wenlan memories decide` in their own terminal."
+    )
+}
+
 fn result(s: impl Into<String>) -> CallToolResult {
     CallToolResult::success(vec![ContentBlock::text(s.into())])
 }
@@ -155,20 +168,6 @@ pub(super) fn status_text(status: &AiMemoryImportStatus, can_prompt: bool) -> St
     lines.join("\n")
 }
 /// "1 memory was not asked about here: ..."
-/// The question got no answer: the memories still wait, and "nothing changed"
-/// alone was read as "nothing waits".
-fn still_on_hold(waiting: usize) -> String {
-    let memories = match waiting {
-        1 => "1 memory on hold still waits".to_string(),
-        n => format!("{n} memories on hold still wait"),
-    };
-    format!(
-        "{memories} for the person's answer: the question was closed or not shown, so nothing \
-         changed. They can answer when you ask again, or run `wenlan memories decide` in their \
-         own terminal."
-    )
-}
-
 fn not_asked_here(too_long: usize) -> Option<String> {
     let memories = match too_long {
         0 => return None,
@@ -514,9 +513,9 @@ impl WenlanMcpServer {
                 )
                 .await;
             let Ok(response) = response else {
-                return Ok(result(
-                    "Only you can answer. Run `wenlan memories decide` to continue.",
-                ));
+                refused.push(still_on_hold(total - decided - too_long));
+                refused.extend(not_asked_here(too_long));
+                return Ok(result(refused.join("\n")));
             };
             let host = match response.action {
                 ElicitationAction::Accept => HostAnswer::Accept,
