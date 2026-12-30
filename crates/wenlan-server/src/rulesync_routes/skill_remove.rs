@@ -4633,6 +4633,7 @@ mod tests {
                 &tools,
                 &BTreeSet::new(),
                 None,
+                &rulesync_registry::TakenIn::default(),
             )
             .unwrap();
             rulesync_registry::pending_skill_reviews(

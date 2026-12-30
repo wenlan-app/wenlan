@@ -164,8 +164,8 @@ pub(super) enum Connect {
 pub(super) struct Tools {
     /// Connected now: just connected, connected before, or through a plugin.
     connected: Vec<Tool>,
-    /// Among `connected`, how many this run added to the tool's settings.
-    pub(super) new: usize,
+    /// Among `connected`, those this run added to the tool's settings.
+    new: Vec<Tool>,
     /// Installed and not connected.
     waiting: Vec<Tool>,
 }
@@ -186,15 +186,15 @@ impl Tools {
         self.waiting.iter().map(|tool| tool.connect_as).collect()
     }
 
-    /// The label of the first connected tool, for "open … and ask".
-    pub(super) fn first_label(&self) -> Option<&'static str> {
-        self.connected.first().map(|tool| tool.label)
+    /// The tools to restart.
+    pub(super) fn new_labels(&self) -> Vec<&'static str> {
+        self.new.iter().map(|tool| tool.label).collect()
     }
 
     /// What `init` and `setup` print about the tools.
     pub(super) fn print(&self) {
         if !self.connected.is_empty() {
-            println!("Connected AI tools: {}.", labels(&self.connected));
+            println!("Connected: {}.", labels(&self.connected));
         }
         for tool in &self.waiting {
             println!(
@@ -229,7 +229,7 @@ pub(super) async fn connect_tools(
     let installed = installed_tools(|binary| which::which(binary).is_ok(), home.as_deref());
     let mut tools = Tools {
         connected: Vec::new(),
-        new: 0,
+        new: Vec::new(),
         waiting: Vec::new(),
     };
     for tool in installed {
@@ -256,7 +256,7 @@ pub(super) async fn connect_tools(
         {
             Ok(changed) => {
                 tools.connected.push(tool);
-                tools.new += usize::from(changed);
+                tools.new.extend(changed.then_some(tool));
             }
             Err(error) => {
                 eprintln!(

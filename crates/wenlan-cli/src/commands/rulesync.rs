@@ -1363,6 +1363,7 @@ async fn run_inner(
             ..
         } => match share_with_person(&client, *details, keep_rule, confirmed.as_deref(), false)
             .await?
+            .0
         {
             ShareResult::Applied(report) => *report,
             ShareResult::Cancelled | ShareResult::Nothing => return Ok(()),
@@ -2610,15 +2611,18 @@ enum ShareResult {
 }
 
 /// Both setup and `rules share` use the same preview, approval and write path.
+/// Setup asks only about hooks, which run commands: for the rest, running it is
+/// the person's yes, and `wenlan rules restore` takes it all back.
 async fn share_with_person(
     client: &WenlanClient,
     details: bool,
     keep_rule: &[usize],
     confirmed: Option<&str>,
     setup: bool,
-) -> Result<ShareResult> {
+) -> Result<(ShareResult, SharingPlan)> {
     let expected = share_request(keep_rule)?;
     let plan = client.preview_share_as_person(&expected).await?;
+    let ask = !setup || plan.tools.iter().any(|tool| !tool.hooks.is_empty());
     if let Some(id) = confirmed {
         ensure!(
             plan.plan_id == id && !id.is_empty(),
@@ -2627,25 +2631,25 @@ async fn share_with_person(
     } else {
         // The person must see the plan even with --quiet or --format json.
         let preview = sharing_for_a_person(&plan, details, setup);
-        if setup {
-            print!("{}", wrap_setup_text(&preview)?);
-        } else {
+        if !setup {
             print!("{preview}");
+        } else if details || (ask && has_share(&plan)) {
+            print!("{}", wrap_setup_text(&preview)?);
         }
         if !has_share(&plan) {
-            return Ok(ShareResult::Nothing);
+            return Ok((ShareResult::Nothing, plan));
         }
-        if !share_confirmation(&plan, &mut io::stdin().lock(), &mut io::stdout())? {
+        if ask && !share_confirmation(&plan, &mut io::stdin().lock(), &mut io::stdout())? {
             if !setup {
                 println!("Cancelled.");
             }
-            return Ok(ShareResult::Cancelled);
+            return Ok((ShareResult::Cancelled, plan));
         }
     }
     let mut report = client
         .share_rules_as_person(&ShareRequest {
             approval: AdoptRequest {
-                token: plan.token,
+                token: plan.token.clone(),
                 confirmed_plan_id: confirmed.map(str::to_owned),
                 home: Some(expected.home),
             },
@@ -2667,7 +2671,7 @@ async fn share_with_person(
             .collect::<Vec<_>>()
             .join("\n");
     }
-    Ok(ShareResult::Applied(Box::new(report)))
+    Ok((ShareResult::Applied(Box::new(report)), plan))
 }
 
 fn has_share(plan: &SharingPlan) -> bool {
@@ -3058,34 +3062,8 @@ fn kept_rule_args(plan: &SharingPlan) -> String {
     }
 }
 
-fn plural(count: usize, word: &str) -> String {
+pub(super) fn plural(count: usize, word: &str) -> String {
     format!("{count} {word}{}", if count == 1 { "" } else { "s" })
-}
-
-fn setup_sync_line(sync: &SetupSync) -> String {
-    let tools = match sync.tools.as_slice() {
-        [] => "your AI tools".to_string(),
-        [one] => one.clone(),
-        [init @ .., last] => format!("{} and {last}", init.join(", ")),
-    };
-    let rules = sync.rules.map_or_else(
-        || "rule count unavailable".to_string(),
-        |count| plural(count, "rule"),
-    );
-    let mut line = format!(
-        "Rules written for {tools}: {rules}, {}.",
-        plural(sync.skills, "skill")
-    );
-    if sync.left_alone > 0 {
-        line.push_str(&format!(
-            " {} {} left as {} {}.",
-            plural(sync.left_alone, "item"),
-            if sync.left_alone == 1 { "was" } else { "were" },
-            if sync.left_alone == 1 { "it" } else { "they" },
-            if sync.left_alone == 1 { "was" } else { "were" }
-        ));
-    }
-    line
 }
 
 /// The one line setup prints when bringing the tool setup in failed.
@@ -3110,41 +3088,93 @@ fn setup_share_error_text(error: &anyhow::Error, base_url: &str) -> String {
     )
 }
 
+/// What bringing the tool setup in did during `wenlan setup`.
+#[derive(Default)]
+pub(super) struct SetupAdoption {
+    /// Tool sync has a setup to work with: brought in now or before.
+    pub(super) adopted: bool,
+    /// Something was brought in now, so there is something to undo.
+    pub(super) changed: bool,
+    /// What was brought in now, as the JSON report counts it.
+    pub(super) rules: usize,
+    pub(super) skills: usize,
+    /// Items left as they were.
+    pub(super) left_alone: usize,
+}
+
 /// Running setup is the person's consent: turn tool sync on, bring the setup
 /// in and sync once, with no question and no terminal needed. A plan that
 /// cannot be adopted safely is left alone with one line saying so; setup
 /// itself still succeeds.
-pub(super) async fn adopt_during_setup(format: ResolvedFormat) -> bool {
+pub(super) async fn adopt_during_setup(format: ResolvedFormat) -> SetupAdoption {
     match try_adopt_during_setup(format).await {
-        Ok(adopted) => adopted,
+        Ok(adoption) => adoption,
         Err(error) => {
-            let message = setup_adopt_error_text(&error, &crate::client::origin_host_from_env());
-            print!("{}", wrap_setup_text(&message).unwrap_or_else(|_| {
-            "Your tool setup could not be fully set up.\nSee `wenlan rules adopt --dry-run`.\n".to_string()
-        }));
-            false
+            print_setup_adopt_error(&error);
+            SetupAdoption::default()
         }
     }
 }
 
-pub(super) async fn share_during_setup(details: bool, keep_rule: &[usize]) {
+fn print_setup_adopt_error(error: &anyhow::Error) {
+    let message = setup_adopt_error_text(error, &crate::client::origin_host_from_env());
+    print!(
+        "{}",
+        wrap_setup_text(&message).unwrap_or_else(|_| {
+            "Your tool setup could not be fully set up.\nSee `wenlan rules adopt --dry-run`.\n"
+                .to_string()
+        })
+    );
+}
+
+/// What sharing did during `wenlan setup`.
+#[derive(Default)]
+pub(super) struct SetupShare {
+    /// What each tool got.
+    pub(super) tools: Vec<wenlan_types::rulesync::SharingTool>,
+    pub(super) changed: bool,
+    /// What the person should still know, in full lines.
+    pub(super) notes: String,
+}
+
+pub(super) async fn share_during_setup(details: bool, keep_rule: &[usize]) -> SetupShare {
     let client = WenlanClient::for_local_rules_with_identity(None, None);
     let result = match &client {
         Ok(client) => share_with_person(client, details, keep_rule, None, true).await,
         Err(error) => Err(anyhow::anyhow!("{error:#}")),
     };
-    match result {
-        Ok(ShareResult::Cancelled) => {
-            println!("\nRun wenlan rules share to copy skills to your other tools.");
+    let (result, plan) = match result {
+        Ok(result) => result,
+        Err(error) => {
+            return SetupShare {
+                notes: setup_share_error_text(&error, &crate::client::origin_host_from_env()),
+                ..SetupShare::default()
+            };
         }
-        Ok(ShareResult::Nothing) => {}
-        Ok(ShareResult::Applied(report)) => {
-            let mut text = format!("\n{}\n", one_line(&report.message));
+    };
+    let mut share = SetupShare::default();
+    // One line for each server that keeps its key (UX-SKILL-27).
+    for stay in plan.stays.iter().filter(|stay| stay.is_key_refusal()) {
+        writeln!(&mut share.notes, "{}", one_line(&stay.reason)).unwrap();
+    }
+    for note in &plan.rule_notes {
+        writeln!(&mut share.notes, "{}", one_line(note)).unwrap();
+    }
+    match result {
+        ShareResult::Nothing => {}
+        ShareResult::Cancelled => share
+            .notes
+            .push_str("`wenlan rules share` copies the rest to your other tools.\n"),
+        ShareResult::Applied(report) => {
+            share.changed = true;
+            share.tools = plan.tools;
             if !report.blocked.is_empty() {
-                text.push_str(&format!(
-                    "{} could not be copied.\n",
+                writeln!(
+                    &mut share.notes,
+                    "{} could not be copied.",
                     plural(report.blocked.len(), "item")
-                ));
+                )
+                .unwrap();
             }
             // The count is what `wenlan rules review` lists, which also holds
             // skills, settings and page rules, not only the edits in this report.
@@ -3158,38 +3188,30 @@ pub(super) async fn share_during_setup(details: bool, keep_rule: &[usize]) {
                 Err(_) => None,
             };
             if let Some(count) = waiting.filter(|count| *count > 0) {
-                text.push_str(&format!(
-                    "{} {} review. Run `wenlan rules review`.\n",
+                writeln!(
+                    &mut share.notes,
+                    "{} {} review. Run `wenlan rules review`.",
                     plural(count, "item"),
                     if count == 1 { "needs" } else { "need" }
-                ));
+                )
+                .unwrap();
             }
-            append_kept_in_place_summary(&mut text, &report.kept_in_place);
-            match wrap_setup_text(&text) {
-                Ok(text) => print!("{text}"),
-                Err(_) => println!("Sharing finished. Run `wenlan rules status` for details."),
-            }
-        }
-        Err(error) => {
-            let message = setup_share_error_text(&error, &crate::client::origin_host_from_env());
-            print!(
-                "{}",
-                wrap_setup_text(&message).unwrap_or_else(|_| {
-                    "\nCould not share. Run `wenlan rules share` to try again.\n".to_string()
-                })
-            );
         }
     }
+    share
 }
 
-async fn try_adopt_during_setup(format: ResolvedFormat) -> Result<bool> {
+async fn try_adopt_during_setup(format: ResolvedFormat) -> Result<SetupAdoption> {
     rulesync_personal::set_enabled(true)?;
     // An AI tool running setup says who it is; the daemon then adopts only
     // the plan it just previewed (the same check as `rules adopt --confirm`).
     let session = wenlan_types::session_context::resolve_session_from_env(None);
     let client = WenlanClient::for_local_rules_with_identity(None, session.session.as_ref())?;
     if client.rules_setup_status().await?.adopted {
-        return Ok(true);
+        return Ok(SetupAdoption {
+            adopted: true,
+            ..SetupAdoption::default()
+        });
     }
     let home = rulesync_personal::system_home()?.canonicalize()?;
     let plan = client
@@ -3200,7 +3222,7 @@ async fn try_adopt_during_setup(format: ResolvedFormat) -> Result<bool> {
         && plan.skills.is_empty()
         && plan.tools.is_empty()
     {
-        return Ok(false);
+        return Ok(SetupAdoption::default());
     }
     ensure!(
         !plan.note_codes.iter().any(|note| matches!(
@@ -3220,14 +3242,30 @@ async fn try_adopt_during_setup(format: ResolvedFormat) -> Result<bool> {
     // note: the background check updates the tool files later.
     let pending = report.adopted_sync_pending().map(str::to_owned);
     let review = report.blocked.len() - usize::from(pending.is_some());
-    ensure!(review == 0, "{} need your review", plural(review, "item"));
-    if pending.is_none() {
-        let synced = client.sync_rules_as_person().await?;
-        ensure!(
-            synced.blocked.is_empty(),
-            "{} could not be synced",
-            plural(synced.blocked.len(), "item")
-        );
+    let problem = if review > 0 {
+        Some(anyhow::anyhow!(
+            "{} need your review",
+            plural(review, "item")
+        ))
+    } else if pending.is_some() {
+        None
+    } else {
+        match client.sync_rules_as_person().await {
+            Ok(synced) if synced.blocked.is_empty() => None,
+            Ok(synced) => Some(anyhow::anyhow!(
+                "{} could not be synced",
+                plural(synced.blocked.len(), "item")
+            )),
+            Err(error) => Some(error),
+        }
+    };
+    if let Some(problem) = problem {
+        // The setup is in Wenlan by now, so its undo is still named.
+        print_setup_adopt_error(&problem);
+        return Ok(SetupAdoption {
+            changed: true,
+            ..SetupAdoption::default()
+        });
     }
     // Name only the tools that ended up managed, not everything the plan listed.
     let managed = client.rules_setup_status().await.ok().map(|status| {
@@ -3264,25 +3302,19 @@ async fn try_adopt_during_setup(format: ResolvedFormat) -> Result<bool> {
         copied,
         left_alone: count(|outcome| matches!(outcome, AdoptionSkillOutcome::Skipped { .. })),
     };
-    match format {
-        ResolvedFormat::Json => println!("{}", terminal_json(&sync)?),
-        ResolvedFormat::Table if sync.changed_nothing() => {
-            println!("No rules or skills in your AI tools to bring in yet.");
-        }
-        ResolvedFormat::Table => {
-            print!("{}", wrap_setup_text(&printable(&setup_sync_line(&sync)))?);
-            println!("To undo: wenlan rules restore");
-        }
-    }
-    if matches!(format, ResolvedFormat::Table) {
-        if let Some(line) = bring_in_undo_line(report.bring_in_undo_id.as_deref()) {
-            println!("{line}");
-        }
+    if matches!(format, ResolvedFormat::Json) {
+        println!("{}", terminal_json(&sync)?);
     }
     if let Some(note) = pending {
         eprint!("{}", adopt_note_text(&note));
     }
-    Ok(true)
+    Ok(SetupAdoption {
+        adopted: true,
+        changed: !sync.changed_nothing(),
+        rules: sync.rules.unwrap_or(0),
+        skills: sync.skills,
+        left_alone: sync.left_alone,
+    })
 }
 
 fn bring_in_undo_line(id: Option<&str>) -> Option<String> {
@@ -3575,17 +3607,80 @@ fn sent_for_a_person(review: &RulesReviewList) -> String {
                 one_line(&line.id)
             )
             .unwrap();
+            out.push_str(&sent_words(line));
             continue;
         }
+        let (made, reached) = if line.earlier {
+            ("an earlier change from", "still in")
+        } else {
+            ("changed in", "now also in")
+        };
         writeln!(
             out,
-            "  {}, changed in {}, now also in {}.  Undo: {TO_REVIEW_COMMAND} {}",
+            "  {}, {made} {}, {reached} {}.  Undo: {TO_REVIEW_COMMAND} {}",
             one_line(&line.name),
             one_line(&line.tool),
             tool_names(&line.tools),
             one_line(&line.id)
         )
         .unwrap();
+        out.push_str(&sent_words(line));
+    }
+    out
+}
+
+/// The old and the new words of a sent skill edit (UX-ASK-5), and the tools
+/// that keep their own version of it.
+fn sent_words(line: &wenlan_types::rulesync::ToolChangeSentLine) -> String {
+    use wenlan_types::rulesync::LeftOutReason;
+    let mut out = String::new();
+    if let Some(changes) = &line.changes {
+        // Every old wording is named here: the terminal has no See what changed.
+        let whole = !line.all_changes.is_empty();
+        let shown = if whole {
+            &line.all_changes
+        } else {
+            &changes.shown
+        };
+        for change in shown {
+            for (sign, words) in [("-", &change.old), ("+", &change.new)] {
+                if let Some(words) = words {
+                    writeln!(out, "    {sign} {}", one_line(words)).unwrap();
+                }
+            }
+        }
+        if let Some(counts) = changes.counts.as_ref().filter(|_| !whole) {
+            writeln!(out, "    {}", one_line(counts)).unwrap();
+        } else {
+            match changes.count.saturating_sub(shown.len()) {
+                0 => {}
+                1 => out.push_str("    and 1 more change\n"),
+                more => writeln!(out, "    and {more} more changes").unwrap(),
+            }
+        }
+    }
+    if !line.other_files.is_empty() {
+        writeln!(
+            out,
+            "    Also changed: {}",
+            one_line(&line.other_files.join(", "))
+        )
+        .unwrap();
+    }
+    let own: Vec<String> = line
+        .left_out
+        .iter()
+        .flatten()
+        .filter(|left| left.why == LeftOutReason::OwnVersion)
+        .map(|left| left.tool.clone())
+        .collect();
+    if !own.is_empty() {
+        let keeps = if own.len() == 1 {
+            "keeps its own version"
+        } else {
+            "keep their own versions"
+        };
+        writeln!(out, "    {} {keeps}.", tool_names(&own)).unwrap();
     }
     out
 }
@@ -5451,6 +5546,8 @@ mod tests {
             twin: Some(SkillTwin {
                 newer: SavedSkillTool::ClaudeCode,
                 older: vec![SavedSkillTool::Codex],
+                wordings: Vec::new(),
+                all_said: false,
             }),
             hold: None,
             same_in: Vec::new(),
@@ -5995,35 +6092,16 @@ mod tests {
     }
 
     #[test]
-    fn ux_cli_8_setup_report_counts_and_preview_wrap_without_splitting_words() {
-        let sync = SetupSync {
-            tools: [
-                "Claude Code",
-                "Codex",
-                "Gemini CLI",
-                "GitHub Copilot CLI",
-                "Cursor",
-                "OpenCode",
-            ]
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-            rules: Some(3),
-            skills: 1,
-            following: 0,
-            copied: 1,
-            left_alone: 1,
-        };
-        let shown = wrap_setup_text(&setup_sync_line(&sync)).unwrap();
-        assert!(shown.contains("3 rules, 1 skill."), "{shown}");
-        assert!(shown.contains("1 item was left as it was."), "{shown}");
+    fn ux_cli_8_setup_text_wraps_without_splitting_words() {
+        let line = "Codex follows your 2 Claude Code rules and has your release-notes skill, 2 of your commands and 1 of your MCP servers.";
+        let shown = wrap_setup_text(line).unwrap();
+        assert_eq!(shown.split_whitespace().collect::<Vec<_>>().join(" "), line);
         assert!(
             shown
                 .lines()
                 .all(|line| console::measure_text_width(line) < 80),
             "{shown}"
         );
-        assert!(!shown.contains("follow their source"), "{shown}");
         assert!(wrap_setup_text(&"x".repeat(80)).is_err());
     }
 
@@ -6591,6 +6669,11 @@ mod tests {
                 from_library: false,
                 added: false,
                 answer: None,
+                changes: None,
+                all_changes: Vec::new(),
+                earlier: false,
+                other_files: Vec::new(),
+                left_out: None,
                 at: 0,
             }],
             ..RulesReviewList::default()
@@ -6631,6 +6714,67 @@ mod tests {
         assert!(updated_line(&review, "other").is_none());
     }
 
+    /// UX-ASK-5: a sent skill edit shows its old and new words, and names a
+    /// tool that keeps its own version.
+    #[test]
+    fn ux_ask_5_a_sent_skill_edit_shows_the_old_and_new_words() {
+        use wenlan_types::rulesync::{LeftOutReason, ToolChangeSentLine, ToolLeftOut};
+        let left = |tool: &str, why| ToolLeftOut {
+            tool: tool.into(),
+            why,
+        };
+        let line = ToolChangeSentLine {
+            id: "sent:skill:abc".into(),
+            name: "eli5".into(),
+            tool: "Claude Code".into(),
+            tools: vec!["Codex".into()],
+            from_ai_tool: false,
+            from_library: false,
+            added: false,
+            answer: None,
+            changes: wenlan_types::text_change::text_changes(
+                "Use one drawing. Keep it short.",
+                "Use two drawings. Keep it short.",
+            ),
+            all_changes: Vec::new(),
+            earlier: false,
+            other_files: vec!["notes.md".into()],
+            left_out: Some(vec![
+                left("Cursor", LeftOutReason::OwnVersion),
+                left("Gemini CLI", LeftOutReason::NotThere),
+            ]),
+            at: 0,
+        };
+        assert_eq!(
+            sent_words(&line),
+            "    - Use one drawing.\n    + Use two drawings.\n    Also changed: notes.md\n    Cursor keeps its own version.\n"
+        );
+        // Three tools' old wordings of one line are all named.
+        let befores = ["Say 80 words.", "Say 90 words.", "Say 100 words."].map(String::from);
+        let (changes, all_changes) =
+            wenlan_types::text_change::changes_from_each(&befores, "Say 120 words.", 30);
+        let many = ToolChangeSentLine {
+            changes,
+            all_changes,
+            other_files: Vec::new(),
+            left_out: None,
+            earlier: true,
+            ..line
+        };
+        let said = sent_words(&many);
+        for old in befores {
+            assert!(said.contains(&format!("    - {old}\n")), "{said}");
+        }
+        assert_eq!(said.matches("+ Say 120 words.").count(), 1, "{said}");
+        assert!(!said.contains("more change"), "{said}");
+        let review = RulesReviewList {
+            sent: vec![many],
+            ..RulesReviewList::default()
+        };
+        assert!(review_for_a_person(&review)
+            .contains("eli5, an earlier change from Claude Code, still in Codex.  Undo:"));
+    }
+
     /// UX-SKILL-44: an edit Wenlan sent to the other tools is a line with
     /// its undo, and its ID finds it.
     #[test]
@@ -6645,6 +6789,11 @@ mod tests {
                 from_library: false,
                 added: false,
                 answer: None,
+                changes: None,
+                all_changes: Vec::new(),
+                earlier: false,
+                other_files: Vec::new(),
+                left_out: None,
                 at: 0,
             }],
             ..RulesReviewList::default()

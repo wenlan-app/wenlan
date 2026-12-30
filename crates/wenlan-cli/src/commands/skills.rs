@@ -15,7 +15,7 @@ use wenlan_types::receipt::{UpdatedItem, UpdatedToolState, UpdatedToolTarget};
 use wenlan_types::rulesync_skill::{
     SaveSkillRequest, SaveSkillResult, SavedSkillFile, SavedSkillScope, SavedSkillTool,
     SkillDeliveryPreview, SkillHold, SkillProposal, SkillProposalChanges, SkillProposalOrigin,
-    SkillProposalsResponse, SkillReviewAction, SkillReviewRequest, VersionMaker,
+    SkillProposalsResponse, SkillReviewAction, SkillReviewRequest, SkillTwin, VersionMaker,
     MAX_SAVED_SKILL_BYTES, MAX_SAVED_SKILL_FILES, MAX_SAVED_SKILL_FILE_BYTES,
 };
 use wenlan_types::skill_registry::{
@@ -162,6 +162,16 @@ impl From<SavedSkillToolArg> for SavedSkillScope {
             },
         }
     }
+}
+
+/// The value `--tool` takes for `tool`.
+fn tool_flag(tool: SavedSkillTool) -> String {
+    SavedSkillToolArg::value_variants()
+        .iter()
+        .find(|arg| SavedSkillScope::from(**arg) == SavedSkillScope::Tool { tool })
+        .and_then(|arg| arg.to_possible_value())
+        .map(|value| value.get_name().to_owned())
+        .unwrap_or_default()
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -806,8 +816,7 @@ pub(super) async fn review_saved_skill(
         || proposal.changes.is_some()
         || matches!(proposal.origin, SkillProposalOrigin::Delivery { .. });
     // What "Use the newer one everywhere" did, and how to undo it.
-    let twin_note = (accept && proposal.twin.is_some() && scope == Some(proposal.scope))
-        .then(|| twin_used_line(&proposal));
+    let twin_note = (accept && proposal.twin.is_some()).then(|| twin_used_line(&proposal));
     let question = if accept {
         ensure!(
             complete_skill_proposal(&proposal),
@@ -820,8 +829,10 @@ pub(super) async fn review_saved_skill(
             "Resolve the blocked paths and review this skill again."
         );
         if proposal.twin.is_some() {
+            let whose = proposal.twin.as_ref().map(|twin| twin.newer);
             format!(
-                "Use the newer {} in every tool that has it?",
+                "Use {}'s {} in every tool that has it?",
+                whose.map_or("this tool", |tool| tool.display_name()),
                 one_line(&proposal.name)
             )
         } else if is_held_change(&proposal)
@@ -889,7 +900,7 @@ pub(super) async fn review_saved_skill(
     })
 }
 
-/// "Now using the newer Eli5 in Claude Code and Codex. Restore brings back the older one."
+/// "Eli5 is now the same in Claude Code and Codex. Restore brings back the older one."
 fn twin_used_line(proposal: &SkillProposal) -> String {
     let mut tools: Vec<&str> = proposal
         .twin
@@ -906,7 +917,7 @@ fn twin_used_line(proposal: &SkillProposal) -> String {
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     };
     format!(
-        "Now using the newer {} in {list}. Restore brings back the older one.\n",
+        "{} is now the same in {list}. Restore brings back the older one.\n",
         human_name(&one_line(&proposal.name))
     )
 }
@@ -1144,8 +1155,20 @@ fn human_name(slug: &str) -> String {
 }
 
 /// "Eli5 differs between Codex and Claude Code", or "and 2 others".
-pub(super) fn twin_title(name: &str, twin: &wenlan_types::rulesync_skill::SkillTwin) -> String {
-    let second = match twin.older.as_slice() {
+pub(super) fn twin_title(name: &str, twin: &SkillTwin) -> String {
+    // The tools whose words differ; a copy nobody touched is not named.
+    let changed: Vec<SavedSkillTool> = twin
+        .wordings
+        .iter()
+        .skip(1)
+        .filter_map(|wording| wording.tools.first().copied())
+        .collect();
+    let others = if changed.is_empty() {
+        &twin.older
+    } else {
+        &changed
+    };
+    let second = match others.as_slice() {
         [only] => only.display_name().to_owned(),
         others => format!("{} others", others.len()),
     };
@@ -1155,6 +1178,48 @@ pub(super) fn twin_title(name: &str, twin: &wenlan_types::rulesync_skill::SkillT
     )
 }
 
+/// What each different text says that the other does not (UX-SKILL-53).
+fn wordings_for_a_person(twin: &SkillTwin) -> String {
+    let mut out = String::new();
+    for wording in &twin.wordings {
+        let tools: Vec<&str> = wording.tools.iter().map(|t| t.display_name()).collect();
+        out.push_str(&format!("  {}:\n", tools.join(", ")));
+        for says in &wording.says {
+            out.push_str(&format!("    {}\n", one_line(says)));
+        }
+        for lacks in &wording.lacks {
+            out.push_str(&format!("    Without: {}\n", one_line(lacks)));
+        }
+        match wording.more {
+            0 => {}
+            1 => out.push_str("    and 1 more change\n"),
+            more => out.push_str(&format!("    and {more} more changes\n")),
+        }
+        if !wording.other_files.is_empty() {
+            let files = one_line(&wording.other_files.join(", "));
+            out.push_str(&format!("    Also differs: {files}\n"));
+        }
+    }
+    out
+}
+
+/// How to use a text other than the newest one everywhere.
+fn other_wordings_step(twin: &SkillTwin, id: &str) -> String {
+    twin.wordings
+        .iter()
+        .skip(1)
+        .filter_map(|wording| wording.tools.first().copied())
+        .map(|tool| {
+            format!(
+                "  To use {}'s everywhere: `wenlan skills review {} accept --tool {}`.\n",
+                tool.display_name(),
+                one_line(id),
+                tool_flag(tool),
+            )
+        })
+        .collect()
+}
+
 /// One plain line for a waiting skill, with the start of its ID: what the
 /// lists show. The changes and the text come with the ID, on request.
 pub(super) fn skill_proposal_line(proposal: &SkillProposal) -> String {
@@ -1162,12 +1227,14 @@ pub(super) fn skill_proposal_line(proposal: &SkillProposal) -> String {
     let name = human_name(&one_line(&proposal.name));
     if let Some(twin) = &proposal.twin {
         return format!(
-            "{}  {}\n  {}'s copy is newer. `wenlan rules review {}` shows the changes: answer `newer` to use it in {}, or `keep` to leave each tool's own.\n",
+            "{}  {}\n{}  {}'s copy is newer. `wenlan rules review {}` shows the changes: answer `newer` to use it in {}, or `keep` to leave each tool's own.\n{}",
             one_line(&id),
             twin_title(&name, twin),
+            wordings_for_a_person(twin),
             twin.newer.display_name(),
             one_line(&id),
             if twin.older.len() == 1 { twin.older[0].display_name().to_owned() } else { "the other tools".to_owned() },
+            other_wordings_step(twin, &proposal.id),
         );
     }
     let what = match &proposal.origin {
@@ -4090,6 +4157,34 @@ mod tests {
         assert!(
             sent.ends_with(r#"{"name":"forget","tool":"codexcli","shared":true,"expectedFolders":["/home/me/.agents/skills/forget","/home/me/.codex/skills/forget"]}"#),
             "{sent}"
+        );
+    }
+
+    #[test]
+    fn ux_skill_53_the_terminal_shows_both_wordings_and_how_to_use_either() {
+        let wording = |tool, says: &str| wenlan_types::rulesync_skill::SkillWording {
+            tools: vec![tool],
+            says: vec![says.to_owned()],
+            lacks: Vec::new(),
+            more: 0,
+            other_files: Vec::new(),
+        };
+        let twin = SkillTwin {
+            newer: SavedSkillTool::ClaudeCode,
+            older: vec![SavedSkillTool::OpenCode],
+            wordings: vec![
+                wording(SavedSkillTool::ClaudeCode, "Four sentences."),
+                wording(SavedSkillTool::OpenCode, "Two drawings."),
+            ],
+            all_said: true,
+        };
+        assert_eq!(
+            wordings_for_a_person(&twin),
+            "  Claude Code:\n    Four sentences.\n  OpenCode:\n    Two drawings.\n"
+        );
+        assert_eq!(
+            other_wordings_step(&twin, "abc"),
+            "  To use OpenCode's everywhere: `wenlan skills review abc accept --tool opencode`.\n"
         );
     }
 
