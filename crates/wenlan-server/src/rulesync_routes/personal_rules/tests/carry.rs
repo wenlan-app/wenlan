@@ -90,7 +90,14 @@ fn ux_skill_36_a_change_to_one_tool_still_applies_after_a_shared_one() {
         };
         let two = propose_with_origin(&f, vec![edit], Some("codex".into()), None);
         apply(&f, &one).unwrap();
-        assert_eq!(apply(&f, &two).is_ok(), applies, "{text}");
+        let answer = apply(&f, &two);
+        assert_eq!(answer.is_ok(), applies, "{text}");
+        if let Err(error) = answer {
+            // It waits as shown: nothing says the AI tools changed.
+            let said = wenlan_types::personal_rules::refusal::RULES_CHANGED;
+            assert_eq!(error.to_string(), said);
+            assert_eq!(find_plan(&f.setup, &two.id, false).unwrap().response, two);
+        }
         let master = f.setup.load().unwrap().unwrap().master;
         let own = master.overlays.get("claudecode").map(|own| own.trim());
         assert_eq!(own == Some(text.trim()), applies, "{own:?}");
@@ -396,9 +403,18 @@ fn ux_skill_36_a_tool_added_since_is_shown_before_a_yes_counts() {
     let aside = f.setup.home.join("codex-aside");
     std::fs::rename(&codex, &aside).unwrap();
     let new = ACPX.replace("- Use step 0.", "- Use the checked step 0.");
-    let plan = propose(&f, vec![read_when_needed_edit("acpx", &new)]);
+    // The shared rules came along unchanged, so they were not shown.
+    let same = PersonalRuleEdit {
+        layer: PersonalRuleLayer::Shared,
+        text: shared(&f),
+        remove: false,
+    };
+    let plan = propose(&f, vec![read_when_needed_edit("acpx", &new), same]);
     assert!(!plan.skipped_tools.is_empty(), "{plan:?}");
+    assert_eq!(plan.changes.len(), 1, "{plan:?}");
     std::fs::rename(&aside, &codex).unwrap();
+    let more = format!("{}- Added since.\n", shared(&f));
+    apply(&f, &wait(&f, "setup", &more)).unwrap();
     let error = yes(&f, &plan).unwrap_err().to_string();
     assert!(error.contains("AI tools changed"), "{error}");
     let again = find_plan(&f.setup, &plan.id, false).unwrap().response;
@@ -415,7 +431,9 @@ fn ux_skill_36_a_tool_added_since_is_shown_before_a_yes_counts() {
         );
         assert!(error.unwrap_err().to_string().contains("Review it again"));
     }
+    assert_eq!(again.changes.len(), 1, "{again:?}");
     yes(&f, &again).unwrap();
+    assert_eq!(shared(&f), more);
 }
 
 /// The person's yes to `plan` as it was shown to them.

@@ -181,10 +181,28 @@ impl Setup {
                 .all(|change| today(&change.layer) == change.before),
             RULES_CHANGED
         );
+        // A tool's own rules read on from the shared ones in its file, and
+        // what those said when this was shown is not kept.
+        let reads_on = |change: &PersonalRulePlanChange| {
+            matches!(change.layer, PersonalRuleLayer::Tool { .. })
+                && !change.after.trim_start().starts_with("# ")
+        };
+        let shared_shown = shown
+            .iter()
+            .any(|change| change.layer == PersonalRuleLayer::Shared);
+        ensure!(shared_shown || !shown.iter().any(reads_on), RULES_CHANGED);
+        // Only what was shown: an edit that changed nothing then would now
+        // undo what changed since.
+        let edits: Vec<_> = held
+            .edits
+            .iter()
+            .filter(|edit| shown.iter().any(|change| change.layer == edit.layer))
+            .cloned()
+            .collect();
         let mut prepared = self.prepare_plan(
             &manifest,
             PlanEdits {
-                edits: &held.edits,
+                edits: &edits,
                 pages: None,
                 restore: None,
                 skip_also: false,
@@ -199,8 +217,11 @@ impl Setup {
         prepared.plan.told = held.response.told.clone();
         prepared.plan.base_changed = held.response.base_changed;
         prepared.plan.base_conflict = held.response.base_conflict;
+        // It reads as it did, so it is not the AI tools that changed.
+        ensure!(prepared.plan != held.response, RULES_CHANGED);
         Ok(Some(HeldPlan {
             response: prepared.plan,
+            edits,
             signature: prepared.signature,
             renewed: true,
             ..held
