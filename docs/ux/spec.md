@@ -2532,7 +2532,9 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   done it says so and makes no page elsewhere. A page picked from a list
   opens in the group of pages that has focus. Recent (最近) lists the last three
   pages opened on this computer that are neither starred nor open in a tab; the
-  one just clicked keeps its row until the person opens something else. It looks
+  one just clicked keeps its row until the person opens something else. On a team's side it also
+  lists the pages published to the team that were opened here, and Search lists them under Recently
+  opened; one the team took back leaves both. It looks
   like the list below it, folds, and is left out when empty. "Changed by" and a name
   shows under one only when someone else changed it since it was last read.
   There is no Library (檔案) or Wiki layer.

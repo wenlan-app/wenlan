@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { useEffect, useMemo, useState } from "react";
 import type { Page } from "./tauri";
 import { exampleWikiActive } from "./exampleWiki/mode";
 
@@ -9,6 +10,7 @@ export const RECENT_PAGES_CHANGED_EVENT = "wenlan:recent-pages-changed";
 const HISTORY_VERSION = 1 as const;
 const HISTORY_LIMIT = 50;
 const RANKED_LIMIT = 4;
+const TEAM_PAGE = "team-page:";
 const VISIT_TTL_MS = 30 * 86_400_000;
 
 export type RecentPageEntry = {
@@ -159,6 +161,18 @@ export function readRecentPageHistory(
   }
 }
 
+/** The visits, newest first, kept current as any editor records one. */
+export function useRecentPageVisits(): readonly RecentPageEntry[] {
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    const redraw = () => setTick((value) => value + 1);
+    window.addEventListener(RECENT_PAGES_CHANGED_EVENT, redraw);
+    return () => window.removeEventListener(RECENT_PAGES_CHANGED_EVENT, redraw);
+  }, []);
+  // `tick` stands for the stored history, which has no identity of its own.
+  return useMemo(() => readRecentPageHistory().entries, [tick]);
+}
+
 export function recordRecentPageVisit(
   page: Pick<Page, "id" | "status" | "title">,
   runtime?: RecentPagesRuntime,
@@ -169,6 +183,16 @@ export function recordRecentPageVisit(
   const existing = readRecentPageHistory(runtime).entries
     .filter(({ id }) => id !== page.id);
   writeHistory([{ id: page.id, title: page.title, visitedAt: now }, ...existing], runtime);
+}
+
+/** The name a page on a team's server has in the history: its own id there may
+ *  be one of this library's pages too. */
+export function recentTeamPageId(teamId: string, pageId: string): string {
+  return `${TEAM_PAGE}${teamId}:${pageId}`;
+}
+
+export function isRecentTeamPageId(id: string): boolean {
+  return id.startsWith(TEAM_PAGE);
 }
 
 /** Drop a page from the history: it was deleted, or the person removed it from the list. */
