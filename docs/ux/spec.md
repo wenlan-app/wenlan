@@ -6778,6 +6778,18 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
   it, and says to connect again from the same tool afterwards. Proposed by the
   agents, not yet confirmed by Qi-Xuan.
   Test: `relay/tests/pairing-page.test.ts` ("UX-CLOUD-6").
+- **UX-CLOUD-10** `planned` A person who has Claude through their company gets
+  Wenlan too, or is told plainly who has to allow what. In a Claude organization
+  only an Owner can add Wenlan to Claude on the web, once for everyone; each
+  person then connects their own library from their own computer. Where Wenlan
+  shows how to connect Claude, a small "Using Claude at work?" gives the steps and
+  copies a message for the Owner. An AI tool and the terminal give the same steps
+  and the same message when the person asks, or when setup sees that the company
+  blocks Wenlan. Nobody else is shown any of it. Wenlan never works around what a
+  company set.
+  Test to write:
+  `ux_cloud_10_a_setup_the_company_blocks_names_who_can_allow_it`.
+  原文：「What we need to do is support the organization access to the Claude. Otherwise, we only have individual to use it, which isn't sufficient for the team's use case.」（2026-12-31 01:43Z）；「They're not only running on the desktop but also claude.ai」（2026-12-31 01:55Z）；「Should this document in our uiux for both AI chat and the web?」（2026-12-31 01:59Z）
 
 ## Your library from anywhere
 
