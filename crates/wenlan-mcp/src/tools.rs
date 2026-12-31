@@ -3951,7 +3951,7 @@ struct RecallHit<'a> {
     entity_name: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     supersedes: Option<&'a str>,
-    /// Left out for a memory or page that never changed.
+    /// Left out for a memory or page that never changed and was not merged.
     #[serde(skip_serializing_if = "Option::is_none")]
     version: Option<i64>,
     /// Shown only when low, as a warning.
@@ -3985,9 +3985,11 @@ const LOW_CONFIDENCE: f32 = 0.5;
 fn title_beyond<'a>(title: &'a str, content: &str) -> &'a str {
     let start = title.trim_end_matches(['.', '\u{2026}']).trim_end();
     let cut = title.ends_with("...") || title.ends_with('\u{2026}');
-    let repeated = content
-        .strip_prefix(start)
-        .is_some_and(|rest| cut || !rest.starts_with(|next: char| next.is_alphanumeric()));
+    let repeated = content.strip_prefix(start).is_some_and(|rest| {
+        // "We can" is not how "We can't" starts.
+        let rest = rest.trim_start_matches(['\'', '\u{2019}']);
+        cut || !rest.starts_with(|next: char| next.is_alphanumeric())
+    });
     if repeated && !start.is_empty() {
         ""
     } else {
@@ -15495,6 +15497,7 @@ mod tests {
         let release = "Release 10 is out.";
         assert!(shown("memory", "Release 1.", release, 1).contains(r#""title":"Release 1.""#));
         assert!(!shown("memory", "Release 1...", release, 1).contains("title"));
+        assert!(shown("memory", "We can", "We can't ship.", 1).contains(r#""title":"We can""#));
         assert!(shown("memory", "...", release, 1).contains(r#""title":"...""#));
         // A page is cited by its title, so it always has one.
         assert!(shown("page", "The pump", text, 1).contains(r#""title":"The pump""#));
