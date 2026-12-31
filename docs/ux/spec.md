@@ -6790,6 +6790,17 @@ Wenlan's side already does; on 2026-12-29 no real web tool had shown it both way
   Test to write:
   `ux_cloud_10_a_setup_the_company_blocks_names_who_can_allow_it`.
   原文：「What we need to do is support the organization access to the Claude. Otherwise, we only have individual to use it, which isn't sufficient for the team's use case.」（2026-12-31 01:43Z）；「They're not only running on the desktop but also claude.ai」（2026-12-31 01:55Z）；「Should this document in our uiux for both AI chat and the web?」（2026-12-31 01:59Z）
+- **UX-CLOUD-11** `planned` The screen where a person connects AI apps on the web
+  and phone reads at a glance: a name that says what it is for, no "Experimental"
+  tag, and one card per app that shows whether it is connected. Every app gets the
+  same short numbered steps, "Using Claude at work?" among them: one action a step,
+  the button to press shown as a button, and the copy or open button inside the step
+  that needs it. Claude can be added both ways, as the plugin from Claude's directory
+  or as the connector. Proposed by the agents, not yet confirmed by Qi-Xuan: the name
+  "Web and phone", the cards, and the plugin offered first.
+  Test to write:
+  `ux_cloud_11_every_app_gets_the_same_short_steps`.
+  原文：「Things like step by step, should be more ux readable」（2026-12-31 03:00Z）；「not only under at work, but also add to claude, add to chatgpt...」（2026-12-31 03:00Z）；「Make sure the web access's uiux is more sleek and modern. and also claude's on plugin directory besides the current add to claude flow.」（2026-12-31 03:02Z）；「Maybe better name and remove experimental tag」（2026-12-31 03:04Z）
 
 ## Your library from anywhere
 
