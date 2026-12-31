@@ -59,6 +59,7 @@ pub(super) async fn published(client: &WenlanClient, since: i64) -> (Vec<Entry>,
 
 fn entries(library: &JoinedTeamLibraries, me: &Me, since: i64) -> (Vec<Entry>, Vec<String>) {
     let (mut found, mut not_read) = (Vec::new(), Vec::new());
+    let mut seen = HashSet::new();
     for joined in &library.teams {
         let team = joined.team.as_ref();
         let name = team
@@ -94,6 +95,9 @@ fn entries(library: &JoinedTeamLibraries, me: &Me, since: i64) -> (Vec<Entry>, V
             pages.map(move |page| (page, Some(space.space.name.as_str())))
         });
         for (page, space) in everyone.chain(in_spaces) {
+            if !seen.insert(&page.id) {
+                continue;
+            }
             let Some(at) = published_at(page).filter(|at| *at >= since) else {
                 continue;
             };
@@ -127,6 +131,33 @@ mod tests {
 
     fn page(title: &str, by: serde_json::Value, at: &str) -> serde_json::Value {
         json!({"id": title, "title": title, "space": null, "published_by": by, "published_at": at})
+    }
+
+    #[test]
+    fn a_page_joined_through_two_addresses_is_listed_once() {
+        let tide = page("Tide times", json!(null), "2026-12-30T10:00:00Z");
+        let library: JoinedTeamLibraries = serde_json::from_value(json!({"teams": [
+            {"team": {"id": "crew", "name": "Harbour crew"}, "library": {
+                "state": "ready", "team_pages": [tide], "spaces": [], "truncated": false
+            }},
+            {"team": {"id": "crew", "name": "Crew"}, "library": {
+                "state": "ready", "team_pages": [tide], "spaces": [], "truncated": false
+            }},
+            {"team": {"id": "off", "name": "Night shift"}, "library": {"state": "unreachable", "reason": "timed out"}},
+            {"team": {"id": "ex", "name": "Old crew"}, "library": {"state": "unreachable", "reason": LINK_ENDED}},
+        ]}))
+        .unwrap();
+        let (found, not_read) = entries(&library, &Me::default(), 0);
+        assert_eq!(
+            not_read,
+            [
+                "the pages published to Night shift (its server can't be reached)",
+                "the pages published to Old crew (your link to it has ended)",
+            ]
+        );
+        let rows = serde_json::to_value(found).unwrap();
+        assert_eq!(rows[0]["published_to"], "Harbour crew");
+        assert_eq!(rows.as_array().unwrap().len(), 1, "{rows}");
     }
 
     #[test]
