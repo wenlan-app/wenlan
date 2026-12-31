@@ -7093,8 +7093,11 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   Without signing in, web access stays as it is: a web AI tool reaches the library
   while that computer is on. Signed in, a computer that is on answers first, since it
   finds by meaning and has the newest change; the person's storage answers when none
-  is on. The person never chooses between them. Their pages, memories, rules and skills
-  are the same in both places; the search index, keys and settings stay on the computer.
+  is on, also in the middle of a chat. The person never chooses between them. The app
+  and AI tools on a computer always use that computer's own library. Pages, memories,
+  rules and skills are the same in both places. Keys never leave the computer; which
+  tool may see what is kept by the service; the search index stays on the computer
+  until an encrypted copy with Wenlan is wanted; settings about one computer stay on it.
   Tests to write:
   `ux_anywhere_9_another_computer_answers_when_the_first_is_off`,
   `ux_anywhere_9_a_computer_taken_out_of_the_account_stops_answering`.
