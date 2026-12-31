@@ -13,7 +13,6 @@ Call `capture` with:
   person's language. Keep names as they wrote them.
 - `memory_type`: `decision`, `preference`, `lesson`, `gotcha`, `fact` or `identity`.
 - `entity` and `entity_type`: the main person, project or tool, when there is one.
-- `said`: the one to three lines of this conversation it comes from, word for word.
 - `space`: only when the person named a project.
 
 If two Wenlan connections offer the tool, use the one that is not `wenlan-web`.
