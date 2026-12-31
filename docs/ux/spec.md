@@ -1045,7 +1045,8 @@ that question; two counts were corrected afterwards (14 to 13, about 11 to about
   closed) it goes to Docs, never reopening a page you just left. A refresh
   keeps exactly what the browser tab showed: whatever screen it was (a list,
   a page, a new page being written, a skill or rule tab, a Space, Settings,
-  Review, a topic) and the tabs open beside it, with the same one active, not
+  Review, a topic, a project open in Memories), the tabs open beside it, with the same one active,
+  and the screens Back goes to, not
   Docs or the page read last ("refresh, taking me back to docs page, which is
   wrong", 2026-12-09; reported again 2026-12-12). The sidebar
   has no Home row; while a library still has a home, it opens from the button
@@ -2979,7 +2980,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   memories came from each tool, how many were kept once and how many are on hold,
   with Manage for everything else. Manage shows the same number for each tool.
   Filters cover all memories; each memory
-  shows where it comes from. What was left out is shown in counts, never text or names.
+  shows where it comes from, also one an AI tool saved itself. What was left out is shown in counts, never text or names.
   It is its own page in Settings, right after Sources; that is the only way in.
   原文：選擇卡「Yes, build it as sketched」（2026-12-15 22:51Z，問「Build the Memories view as in the sketch?」）。「memories can be one tab/page of the setting there」（2026-12-16 04:44Z）。選擇卡「Yes, one summary line」（2026-12-16 05:09Z，問「Shrink the three boxes on top of Memories to one summary line?」）。
 
@@ -3017,7 +3018,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   one now, and only the person can. Opening a sorted project shows one tile per topic, most memories first and
   "Not filed yet" last, each with its count and the first line of its two newest
   memories; a tile opens that topic's list, with one way back to the project. The
-  tool filters work in both, and typing searches the whole project. Later memories
+  tool filters work in both, and typing searches the whole project. Back at the top of the window
+  goes up the same way, one step at a time. Later memories
   join the topics already there. "Sort again" asks first, then rebuilds them. When
   no AI is ready or it fails, the page says what to do and nothing changes. The memories
   are never rewritten, and one on hold or with personal details is never shown to

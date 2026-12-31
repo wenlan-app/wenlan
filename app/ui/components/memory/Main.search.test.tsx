@@ -891,6 +891,11 @@ describe("Main search", () => {
     // Its newest 200; all of them once something is typed.
     await waitFor(() => expect(listMemoriesRich).toHaveBeenCalledWith(undefined, undefined, undefined, 200, false, undefined, { named: "shop" }));
     expect(screen.getByLabelText("Memory search")).toHaveValue("");
+    // Back goes up to the projects, not out of Memories, and Forward into the project again.
+    fireEvent.click(screen.getByRole("button", { name: i18n.t("main.back") }));
+    expect(screen.getByRole("button", { name: /^garden/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: i18n.t("main.forward") }));
+    expect(await screen.findByRole("heading", { name: "shop" })).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Memory search"), { target: { value: "old" } });
     await waitFor(() => expect(listMemoriesRich).toHaveBeenCalledWith(undefined, undefined, undefined, 302, false, undefined, { named: "shop" }));
     fireEvent.click(screen.getByRole("button", { name: "From more than one tool (2)" }));
@@ -1232,6 +1237,20 @@ describe("Main search", () => {
     expect(screen.getByRole("button", { name: "Search" })).toHaveAttribute("aria-expanded", "false");
     expect(screen.getByRole("button", { name: i18n.t("main.back") })).toBeDisabled();
     expect(screen.getByRole("button", { name: i18n.t("main.forward") })).toBeDisabled();
+  });
+
+  it("UX-HOME-8: a refresh keeps the project open in Memories, and Back still goes up to the projects", async () => {
+    const project = (named: string) => ({ project: { named }, count: 4, held: 0, both: 0, only: {}, tools: [], newest: [] });
+    vi.mocked(getAiMemorySources).mockResolvedValue({ tools: [], memories: {}, both: 0, held: 0, left_out: [], projects: [project("shop"), project("garden")] });
+    const first = renderMain({ initialView: { kind: "settings", section: "memories" } });
+    fireEvent.click(await screen.findByRole("button", { name: "By project" }));
+    fireEvent.click(screen.getByRole("button", { name: /^shop/ }));
+    expect(await screen.findByRole("heading", { name: "shop" })).toBeInTheDocument();
+    first.unmount();
+    renderMain();
+    expect(await screen.findByRole("heading", { name: "shop" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: i18n.t("main.back") }));
+    expect(await screen.findByRole("button", { name: /^garden/ })).toBeInTheDocument();
   });
 
   it("UX-HOME-8: a link to a page wins over the screen a refresh would reopen", () => {
