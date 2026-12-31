@@ -7280,6 +7280,7 @@ The goal is in [Product goal](#product-goal), 2026-12-29. Where it stands:
   `going_back_keeps_which_tools_are_on_and_can_be_undone`,
   `going_back_keeps_what_the_person_stopped_wenlan_from_reading`,
   `ux_cli_22_skills_gone_since_the_backup_go_back_to_the_tools`,
+  `team_skills_test_an_installed_skill_gone_since_the_backup_goes_back`,
   `a_restore_that_stopped_part_way_is_finished_by_running_it_again`,
   `a_backup_that_cannot_be_restored_changes_nothing`,
   `a_week_is_kept_and_a_shrunken_library_pushes_nothing_out`,

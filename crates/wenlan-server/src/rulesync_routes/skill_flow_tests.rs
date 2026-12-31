@@ -1587,6 +1587,18 @@ fn ux_cli_22_skills_gone_since_the_backup_go_back_to_the_tools() {
         assert!(f.setup.removed_by_hand_lines().unwrap().is_empty());
         // Only that first sync: one deleted later is the person's choice.
         assert!(!mark.exists());
+        // A tool with no skills folder yet gets its copy once it has one.
+        let skills = copies[1].parent().unwrap();
+        fs::remove_dir_all(skills).unwrap();
+        fs::remove_dir_all(&copies[0]).unwrap();
+        fs::write(&mark, "").unwrap();
+        f.sync_with("");
+        assert!(copies[0].exists() && !copies[1].exists());
+        assert!(mark.exists());
+        fs::create_dir(skills).unwrap();
+        f.sync_with("");
+        assert!(copies[1].join("SKILL.md").is_file());
+        assert!(!mark.exists());
         if saved {
             fs::remove_dir_all(&copies[0]).unwrap();
             f.sync_with("");

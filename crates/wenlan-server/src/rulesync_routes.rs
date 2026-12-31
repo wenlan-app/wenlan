@@ -7027,10 +7027,7 @@ impl Setup {
         // see the installed one only where it really is.
         self.sync_registry(root, manifest, blocked, result, &saved, render_skills)?;
         self.sync_team_skills(root, manifest, blocked, result, &saved)?;
-        if self.skills_go_back() {
-            fs::remove_file(self.data.join(SKILLS_GO_BACK))?;
-        }
-        Ok(())
+        self.skills_went_back(manifest)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -8377,16 +8374,53 @@ impl Setup {
             .delivered
             .get(&folder.join("SKILL.md"))
             .is_some_and(|delivery| matches!(delivery.delivered, Snapshot::File { .. }));
-        if !wenlan_working && delivered_here && held_elsewhere && !self.skills_go_back() {
+        if !wenlan_working && delivered_here && held_elsewhere && !self.goes_back(folder) {
             GoneCopy::LeftOut
         } else {
             GoneCopy::PutBack
         }
     }
 
-    /// Whether this is the first sync since `wenlan backup restore`.
-    fn skills_go_back(&self) -> bool {
-        self.data.join(SKILLS_GO_BACK).is_file()
+    /// Whether a copy gone from this folder goes back since `wenlan backup
+    /// restore`: any copy at first, then the ones the mark still names.
+    fn goes_back(&self, folder: &Path) -> bool {
+        fs::read_to_string(self.data.join(SKILLS_GO_BACK)).is_ok_and(|named| {
+            named.is_empty() || named.lines().any(|line| Path::new(line) == folder)
+        })
+    }
+
+    /// After a sync the mark names only the copies it could not put back, so
+    /// one deleted later is the person's choice.
+    fn skills_went_back(&self, manifest: &Manifest) -> Result<()> {
+        let mark = self.data.join(SKILLS_GO_BACK);
+        if !mark.is_file() {
+            return Ok(());
+        }
+        let Some(known) = self.gone_known() else {
+            return Ok(());
+        };
+        let still_gone: BTreeSet<String> = manifest
+            .active_deliveries()
+            .filter(|(path, record)| {
+                path.ends_with("SKILL.md")
+                    && matches!(record.kind, Kind::Skill | Kind::RegistrySkill { .. })
+                    && matches!(record.delivered, Snapshot::File { .. })
+            })
+            .filter_map(|(path, _)| path.parent())
+            .filter(|folder| {
+                self.goes_back(folder)
+                    && !known.left_out.contains(*folder)
+                    && !self.home.join(folder).join("SKILL.md").exists()
+            })
+            .filter_map(|folder| folder.to_str().map(str::to_owned))
+            .collect();
+        if still_gone.is_empty() {
+            fs::remove_file(mark)?;
+        } else {
+            let named: Vec<_> = still_gone.into_iter().collect();
+            fs::write(mark, named.join("\n"))?;
+        }
+        Ok(())
     }
 
     /// What `gone_copy` weighs; `None` when it can't be read.
@@ -8418,7 +8452,6 @@ impl Setup {
         result: &mut RulesSyncReport,
         saved: &SavedSkillDeliveries,
     ) -> Result<()> {
-        let go_back = self.skills_go_back();
         let mut back = BTreeSet::new();
         let folders = saved_skill_folders(manifest);
         let mut known = None;
@@ -8431,7 +8464,13 @@ impl Setup {
                 fs::symlink_metadata(self.home.join(folder)),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound
             );
-            if !gone || !saved.names[&target.tool].contains(name) || path_blocked(blocked, folder) {
+            // An installed skill's gone copy is the plan's to judge, except the
+            // one a restore puts back.
+            let go_back = self.goes_back(folder);
+            if !gone
+                || !(go_back || saved.names[&target.tool].contains(name))
+                || path_blocked(blocked, folder)
+            {
                 continue;
             }
             // The last copy too: what it says is saved in Wenlan.
