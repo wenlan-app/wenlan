@@ -6747,6 +6747,7 @@ mod search_agent_attribution_tests {
         .await
         .unwrap();
         let app = crate::router::build_router(state);
+        let before = crate::agent_presence::test_tasks::alive_tasks();
 
         let resp = app
             .clone()
@@ -6795,7 +6796,7 @@ mod search_agent_attribution_tests {
         );
 
         // The milestone write runs on a spawned task when one is due.
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        crate::agent_presence::test_tasks::background_tasks_done(before).await;
         assert!(
             db.list_milestones()
                 .await
