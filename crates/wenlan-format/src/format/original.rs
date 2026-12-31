@@ -31,7 +31,7 @@
 //! it, so the message's own text, line ends included, is kept as written.
 
 use super::{render_exact, require_frontmatter, required, Keys};
-use crate::error::WenlanError;
+use crate::error::FormatError;
 
 pub const MESSAGE_MARKER: &str = "<!-- wenlan:message -->";
 
@@ -55,14 +55,14 @@ pub struct OriginalFile {
     pub messages: Vec<Message>,
 }
 
-pub fn parse(text: &str) -> Result<OriginalFile, WenlanError> {
+pub fn parse(text: &str) -> Result<OriginalFile, FormatError> {
     let (mut fields, body) = require_frontmatter(text, "original")?;
     let id = required(fields.text("id"), "original", "id")?;
     fields.expect_type("original")?;
     match fields.text("author").as_deref() {
         Some("original") => {}
         author => {
-            return Err(WenlanError::Validation(format!(
+            return Err(FormatError::Validation(format!(
                 "an original has author {author:?}, not \"original\""
             )))
         }
@@ -79,7 +79,7 @@ pub fn parse(text: &str) -> Result<OriginalFile, WenlanError> {
     let mut chunks = body.split(marker.as_str());
     if let Some(before) = chunks.next() {
         if !before.trim().is_empty() {
-            return Err(WenlanError::Validation(
+            return Err(FormatError::Validation(
                 "an original has text before its first message".to_string(),
             ));
         }
@@ -88,7 +88,7 @@ pub fn parse(text: &str) -> Result<OriginalFile, WenlanError> {
         let (heading, rest) = chunk.split_once('\n').unwrap_or((chunk, ""));
         let heading = heading
             .strip_prefix("## ")
-            .ok_or_else(|| WenlanError::Validation(format!("a message heading is {heading:?}")))?;
+            .ok_or_else(|| FormatError::Validation(format!("a message heading is {heading:?}")))?;
         let (role, at) = match heading.split_once(" · ") {
             Some((role, at)) => (role.to_string(), Some(at.to_string())),
             None => (heading.to_string(), None),

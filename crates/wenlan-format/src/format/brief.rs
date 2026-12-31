@@ -25,7 +25,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{render_file, require_frontmatter, required, Keys};
-use crate::error::WenlanError;
+use crate::error::FormatError;
 
 const ACTIVE: &str = "## Active";
 const BACKLOG: &str = "## Backlog";
@@ -66,14 +66,14 @@ pub struct BriefFile {
     pub backlog: Vec<BriefItem>,
 }
 
-pub fn parse(text: &str) -> Result<BriefFile, WenlanError> {
+pub fn parse(text: &str) -> Result<BriefFile, FormatError> {
     let (mut fields, body) = require_frontmatter(text, "brief")?;
     let id = required(fields.text("id"), "brief", "id")?;
     fields.expect_type("brief")?;
     let space = required(fields.text("space"), "brief", "space")?;
     let version = fields
         .int("version")
-        .ok_or_else(|| WenlanError::Validation("a brief file has no version".to_string()))?;
+        .ok_or_else(|| FormatError::Validation("a brief file has no version".to_string()))?;
     let other = fields.rest();
 
     let mut summary = Vec::new();
@@ -163,8 +163,8 @@ fn render_item(item: &BriefItem) -> String {
     format!("{ITEM_PREFIX}{visible}{META_START}{json}{META_END}")
 }
 
-fn parse_item(line: &str) -> Result<BriefItem, WenlanError> {
-    let bad = || WenlanError::Validation(format!("not a Brief item: {line:?}"));
+fn parse_item(line: &str) -> Result<BriefItem, FormatError> {
+    let bad = || FormatError::Validation(format!("not a Brief item: {line:?}"));
     let rest = line.strip_prefix(ITEM_PREFIX).ok_or_else(bad)?;
     let rest = rest.strip_suffix(META_END).ok_or_else(bad)?;
     let (visible, json) = rest.rsplit_once(META_START).ok_or_else(bad)?;

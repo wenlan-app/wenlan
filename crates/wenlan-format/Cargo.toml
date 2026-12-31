@@ -1,0 +1,18 @@
+[package]
+name = "wenlan-format"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Wenlan library file formats and shared page versions"
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+log = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+serde_yaml = { workspace = true }
+sha2 = { workspace = true }
+tempfile = { workspace = true }
+thiserror = { workspace = true }
+unicode-normalization = "0.1"
