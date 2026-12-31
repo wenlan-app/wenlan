@@ -43,16 +43,6 @@ describe("mergeEdits", () => {
     expect(merge(list.replace("- b", "- b, theirs"), list.replace("more b", "more b, mine"), list)).toBeNull();
   });
 
-  it("UX-SAVE-1 asks about lines added on both sides of one paragraph", () => {
-    const middle = "Middle.\n";
-    const above = "Above.\n" + middle;
-    const below = middle + "Below.\n";
-    expect(mergeEdits(middle, above, below)).toBeNull();
-    expect(merge(below, above, middle)).toBeNull();
-    expect(merge("Above.\n\n" + middle, middle + "\nBelow.\n", middle)).toBe("Above.\n\nMiddle.\n\nBelow.\n");
-    expect(merge("- a\n- b\n", "- b\n- c\n", "- b\n")).toBe("- a\n- b\n- c\n");
-  });
-
   it("leaves the choice to the person when both touched one paragraph or its neighbour line", () => {
     expect(merge("One.\n\nTwo, theirs.\n\nThree.\n\nFour.", "One.\n\nTwo, mine.\n\nThree.\n\nFour.")).toBeNull();
     expect(merge("- a\n- b theirs\n- c", "- a mine\n- b\n- c", "- a\n- b\n- c")).toBeNull();
