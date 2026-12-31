@@ -545,7 +545,7 @@ const RECALL_DEFAULT_LIMIT: usize = 10;
 
 /// The settings [`FACT_FLOOR`] was measured with that search has since changed:
 /// place constant 60, and settled memories aging 1% a day. With place constant 10
-/// the same hits score lower, and no bar kept as many useful facts (2026-12-24,
+/// every hit below the first place scores lower, and no bar kept as many useful facts (2026-12-24,
 /// the same 400 prompts). Any other change to search still moves these scores.
 fn reminder_scoring() -> SearchScoringConfig {
     SearchScoringConfig {

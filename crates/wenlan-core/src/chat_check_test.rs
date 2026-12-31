@@ -441,12 +441,22 @@ fn ux_mem_8_fact_floor_by_score_and_only_current_memories() {
 }
 
 async fn store_fact(db: &MemoryDB, source_id: &str, content: &str, space: Option<&str>) {
+    store_fact_at(db, source_id, content, space, 1_760_000_000).await;
+}
+
+async fn store_fact_at(
+    db: &MemoryDB,
+    source_id: &str,
+    content: &str,
+    space: Option<&str>,
+    last_modified: i64,
+) {
     db.upsert_documents(vec![wenlan_types::sources::RawDocument {
         source: "memory".to_string(),
         source_id: source_id.to_string(),
         title: content.chars().take(40).collect(),
         content: content.to_string(),
-        last_modified: 1_760_000_000,
+        last_modified,
         memory_type: Some("fact".to_string()),
         space: space.map(str::to_string),
         confirmed: Some(true),
@@ -471,7 +481,9 @@ async fn ux_mem_8_the_bar_keeps_the_scoring_it_was_measured_on() {
         ),
         ("second", "Windows runners keep the sidecar build cache."),
     ] {
-        store_fact(&db, id, text, Some("work")).await;
+        // Saved now, so that only the place constant sets the scores apart.
+        let now = chrono::Utc::now().timestamp();
+        store_fact_at(&db, id, text, Some("work"), now).await;
     }
     let prompt = "Why does the sidecar build on Windows runners need the SDK?";
     let scoring = reminder_scoring();

@@ -3039,8 +3039,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `ux_mem_15_a_note_a_newer_one_replaced_does_not_wait_for_a_yes`.
 - **UX-MEM-16** `shipped` A decision, fact, lesson or gotcha loses only a little
   of its place in search as it gets older: one 100 days old that answers the
-  question comes before a new one that only touches on it. Age still counts, so
-  a very old one can fall behind a newer one that fits almost as well. Proposed
+  question usually comes before a new one that only touches on it. Age still
+  counts, so an old one can fall behind a newer one that fits almost as well. Proposed
   by the agents, not yet confirmed by Qi-Xuan. Test
   `ux_mem_16_an_old_decision_that_answers_comes_before_a_new_one_that_does_not`.
 
