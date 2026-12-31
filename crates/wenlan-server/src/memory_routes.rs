@@ -1707,7 +1707,7 @@ pub async fn handle_search_memory(
         let s = state.read().await;
         (s.telemetry.clone(), s.db.clone())
     };
-    let agent = extract_agent_name(&headers, req.source_agent.as_deref());
+    let agent = extract_agent_name(&headers, None);
     let result = handle_search_memory_inner(
         State(state),
         headers,
@@ -1823,12 +1823,8 @@ async fn handle_search_memory_inner(
     }
 
     {
-        // Resolve attribution from x-agent-name header, falling back to the
-        // deprecated body `source_agent` field. Previously this passed `None`
-        // for the body fallback, so requests that sent only body `source_agent`
-        // (no header) were logged to `agent_activity` as "unknown", producing
-        // the `agent_name="unknown"` rows visible in `/api/retrievals/recent`.
-        let agent = extract_agent_name(&headers, req.source_agent.as_deref());
+        // `source_agent` filters results; only the header names the searcher.
+        let agent = extract_agent_name(&headers, None);
         let detail = format!("found {} results", results.len());
         if let Err(e) = db
             .log_agent_activity(
@@ -6495,12 +6491,8 @@ mod recent_memory_endpoint_tests {
 
 /// Agent attribution regression tests for `/api/memory/search`.
 ///
-/// Locks in that both the `x-agent-name` header path and the deprecated body
-/// `source_agent` fallback correctly write the resolved agent name into
-/// `agent_activity.agent_name`. Previously the search handler passed `None`
-/// for the body fallback, so requests that sent only body `source_agent` (no
-/// header) were logged as `agent_name="unknown"` — producing the "unknown"
-/// rows surfaced by `/api/retrievals/recent` in the home-v2 delta feed.
+/// The header names the searcher in `agent_activity`; the body `source_agent`
+/// filters memories and cannot name the searcher.
 #[cfg(test)]
 mod search_agent_attribution_tests {
     use axum::body::Body;
@@ -6508,6 +6500,7 @@ mod search_agent_attribution_tests {
     use std::sync::Arc;
     use tokio::sync::RwLock;
     use tower::ServiceExt;
+    use wenlan_types::sources::RawDocument;
 
     use crate::{router::AppRouter, state::ServerState};
 
@@ -6558,7 +6551,9 @@ mod search_agent_attribution_tests {
                     .uri("/api/memory/search")
                     .header("x-agent-name", "test-agent")
                     .header("content-type", "application/json")
-                    .body(Body::from(r#"{"query":"hello"}"#))
+                    .body(Body::from(
+                        r#"{"query":"hello","source_agent":"other-agent"}"#,
+                    ))
                     .unwrap(),
             )
             .await
@@ -6583,14 +6578,22 @@ mod search_agent_attribution_tests {
     }
 
     #[tokio::test]
-    async fn search_with_body_source_agent_persists_attribution() {
-        // Regression: before the fix, the search handler resolved attribution
-        // via `extract_agent_name(&headers, None)` — discarding
-        // the body `source_agent` field entirely. Result: requests that sent
-        // body `source_agent` but no `x-agent-name` header were attributed to
-        // "unknown" in `agent_activity`, masking real callers in
-        // `/api/retrievals/recent`.
+    async fn search_with_body_source_agent_filters_without_attributing() {
         let (state, _tmp) = build_state_with_db().await;
+        let db = state.read().await.db.clone().unwrap();
+        let documents = ["body-agent", "other-agent"]
+            .into_iter()
+            .map(|agent| RawDocument {
+                source: "memory".into(),
+                source_id: format!("filtered-from-{agent}"),
+                title: "Search filter test".into(),
+                content: "Zorblax search filter test memory".into(),
+                memory_type: Some("fact".into()),
+                source_agent: Some(agent.into()),
+                ..Default::default()
+            })
+            .collect();
+        db.upsert_documents(documents).await.unwrap();
         let app = crate::router::build_router(state);
 
         let resp = app
@@ -6601,7 +6604,7 @@ mod search_agent_attribution_tests {
                     .uri("/api/memory/search")
                     .header("content-type", "application/json")
                     .body(Body::from(
-                        r#"{"query":"hello","source_agent":"body-agent"}"#,
+                        r#"{"query":"Zorblax","source_agent":"body-agent"}"#,
                     ))
                     .unwrap(),
             )
@@ -6612,19 +6615,27 @@ mod search_agent_attribution_tests {
             "search request should succeed, got {}",
             resp.status()
         );
+        let bytes = axum::body::to_bytes(resp.into_body(), 1_048_576)
+            .await
+            .unwrap();
+        let response: wenlan_types::responses::SearchMemoryResponse =
+            serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            response
+                .results
+                .iter()
+                .map(|hit| hit.source_id.as_str())
+                .collect::<Vec<_>>(),
+            ["filtered-from-body-agent"]
+        );
 
         let activities = fetch_activities(app).await;
-        assert!(
-            activities
-                .iter()
-                .any(|a| a.action == "search" && a.agent_name == "body-agent"),
-            "expected a search activity attributed to body-agent (from body `source_agent`), \
-             got: {:?}",
-            activities
-                .iter()
-                .map(|a| (a.action.clone(), a.agent_name.clone()))
-                .collect::<Vec<_>>()
-        );
+        let searchers: Vec<_> = activities
+            .iter()
+            .filter(|activity| activity.action == "search")
+            .map(|activity| activity.agent_name.as_str())
+            .collect();
+        assert_eq!(searchers, ["unknown"]);
     }
 }
 

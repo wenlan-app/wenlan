@@ -638,7 +638,7 @@ mod route_tests {
     }
 
     #[tokio::test]
-    async fn memory_search_with_a_body_source_agent_marks_it_seen() {
+    async fn memory_search_with_a_body_source_agent_does_not_mark_it_seen() {
         let (app, db, _dir) = app_with_db().await;
 
         let status = post(
@@ -650,7 +650,7 @@ mod route_tests {
         .await;
 
         assert!(status.is_success(), "search should succeed, got {status}");
-        assert!(wait_for_agent(&db, "body-reader").await.is_some());
+        assert!(wait_for_agent(&db, "body-reader").await.is_none());
     }
 
     #[tokio::test]
