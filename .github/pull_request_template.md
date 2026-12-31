@@ -25,6 +25,11 @@ For an AI tool or skill also: "Agent: what it gets in one call, and what it reco
 <!-- How you know it works, as a person would use it: the journey or screen you ran and what it showed
 (`scripts/product-check.sh --fresh` covers rules, skills, sync and keys). "None" is a fine answer; say why. -->
 
+## Independent review
+<!-- Before you enqueue. The merge queue turns the PR away without it, or when it names an older commit than the one landing:
+  - Reviewed by: Astra through Codex, at <commit>: nothing open
+A review with findings gets its own line; the last look goes below it. -->
+
 ## Real use
 <!-- Filled in AFTER the merge; leave it empty until then. docs/how-we-check.md, "After the merge". Work is not done
 while `python3 scripts/real_use.py <this PR>` says it isn't. One line for each place the change reaches:

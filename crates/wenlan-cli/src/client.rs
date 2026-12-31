@@ -45,7 +45,9 @@ pub(crate) const RECENT_PAGES: usize = 100;
 mod lint;
 pub(crate) mod recovery;
 pub use lint::origin_host_from_env;
-pub use recovery::{connect_failure_line, is_another_program, is_connect_failure, plain_line};
+pub use recovery::{
+    connect_failure_line, for_a_person, is_another_program, is_connect_failure, plain_line,
+};
 
 pub(crate) const DEFAULT_HOST: &str = "http://127.0.0.1:7878";
 
