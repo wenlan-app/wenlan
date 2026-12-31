@@ -126,3 +126,28 @@ if [ "$fast_gate_line" -ge "$guard_line" ]; then
 fi
 
 echo 'git hook routing contracts: PASS'
+
+# A pushed commit must not carry an address that is not a no-reply one.
+ADDR_TMP=$(mktemp -d "${TMPDIR:-/tmp}/wenlan-prepush-addr.XXXXXX")
+mkdir -p "$ADDR_TMP/.githooks"
+cp .githooks/pre-push "$ADDR_TMP/.githooks/pre-push"
+git -C "$ADDR_TMP" init -q
+git -C "$ADDR_TMP" config user.name hooks-test
+git -C "$ADDR_TMP" config user.email 1+hooks@users.noreply.github.com
+git -C "$ADDR_TMP" commit -q --allow-empty -m root
+git -C "$ADDR_TMP" commit -q --allow-empty -m fine
+fine_sha=$(git -C "$ADDR_TMP" rev-parse HEAD)
+git -C "$ADDR_TMP" config user.email someone@example.test
+git -C "$ADDR_TMP" commit -q --allow-empty -m private
+private_sha=$(git -C "$ADDR_TMP" rev-parse HEAD)
+addr_push() {
+  (cd "$ADDR_TMP" && printf 'refs/heads/x %s refs/heads/x %s\n' "$1" "0000000000000000000000000000000000000000" \
+    | bash .githooks/pre-push)
+}
+addr_push "$fine_sha" >/dev/null
+if addr_push "$private_sha" >/dev/null 2>&1; then
+  echo 'pre-push must refuse a commit whose address is not a no-reply one' >&2
+  exit 1
+fi
+WENLAN_ALLOW_COMMIT_EMAIL=1 addr_push "$private_sha" >/dev/null
+rm -rf -- "$ADDR_TMP"

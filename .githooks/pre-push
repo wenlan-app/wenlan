@@ -24,6 +24,17 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     else
         base=$(git merge-base "$local_sha" origin/main 2>/dev/null || echo "$remote_sha")
     fi
+    # A commit's author and committer address is public for good once pushed.
+    # WENLAN_ALLOW_COMMIT_EMAIL=1 is for a contributor who chose a public one.
+    if [ "${WENLAN_ALLOW_COMMIT_EMAIL:-}" != "1" ]; then
+        private=$(git log --format='%h %ae %ce' "$base..$local_sha" \
+            | awk '$2 !~ /noreply/ || $3 !~ /noreply/ { print $1 }')
+        if [ -n "$private" ]; then
+            echo "FAIL: these commits carry an address that is not a no-reply one:" $private >&2
+            echo "Set a no-reply address (git config user.email) and recommit them." >&2
+            exit 1
+        fi
+    fi
     changed=$(git diff --name-only --diff-filter=ACMRD "$base" "$local_sha")
     [ -n "$changed" ] && all_changed=$(printf '%s\n%s' "$all_changed" "$changed")
 done
