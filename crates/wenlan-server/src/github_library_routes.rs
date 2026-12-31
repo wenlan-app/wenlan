@@ -105,11 +105,12 @@ fn starting() -> bool {
 
 /// Whether it is under way, or is tried again by itself.
 fn on_its_way() -> bool {
+    // A cloud folder ends a planned retry. A try that is running still counts,
+    // so its Stop works as before.
     if library_folder().is_some() {
         if let Some(first) = first_time().as_mut() {
             first.again = None;
         }
-        return false;
     }
     first_time()
         .as_ref()
