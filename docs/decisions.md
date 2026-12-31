@@ -84,9 +84,12 @@ through our own relay" (2026-09-23).
   repository with its own GitHub connection. It would have to be added to every chat
   in Claude, and rules and limits per Space would not come along.
 - **Decided 2026-12-31:** saving while the computer is off is planned with reading. The
-  service still never changes the library itself. How a save behaves for the person is
-  not settled yet. The other open points are in the spec.
-- **Source:** [UX spec](ux/spec.md#your-library-from-anywhere), UX-ANYWHERE-1 to 4.
+  service still never changes the library itself. Settled the same day: such a save
+  can be read by the person's AI tools at once, and end-to-end encryption is a setting
+  for people who want it, with its limit said. Where a save waits, what the tool
+  answers and how a computer takes it in are not settled yet. The other open points
+  are in the spec.
+- **Source:** [UX spec](ux/spec.md#your-library-from-anywhere), UX-ANYWHERE-1 to 6.
 
 ## 2026-12-28: About you is one file, not a page of the library
 
