@@ -2,7 +2,7 @@
 mod common;
 
 use axum::body::Body;
-use axum::http::{Method, Request, StatusCode};
+use axum::http::{Method, StatusCode};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use std::sync::Arc;
