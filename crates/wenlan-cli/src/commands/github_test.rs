@@ -212,6 +212,7 @@ async fn ux_sign_6_an_ai_tool_cannot_connect_a_folder() {
         (GithubCommand::SignIn, true),
         (GithubCommand::SignOut, false),
     ] {
+        let stops = matches!(command, GithubCommand::Library { stop: true, .. });
         let refusal = run(&client, Some(command), ResolvedFormat::Table, false)
             .await
             .unwrap_err()
@@ -223,6 +224,8 @@ async fn ux_sign_6_an_ai_tool_cannot_connect_a_folder() {
             "only the person can sign in"
         };
         assert!(refusal.starts_with(said), "{refusal}");
+        // What the person is asked to run does what was asked for.
+        assert_eq!(stops, refusal.contains("`wenlan github library --stop`"));
     }
 }
 
