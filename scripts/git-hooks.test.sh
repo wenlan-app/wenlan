@@ -130,8 +130,9 @@ echo 'git hook routing contracts: PASS'
 # A pushed commit must not carry an address that is not a no-reply one.
 ADDR_TMP=$(mktemp -d "${TMPDIR:-/tmp}/wenlan-prepush-addr.XXXXXX")
 trap 'rm -rf -- "$PRECOMMIT_TMP" "$ADDR_TMP"' EXIT
-mkdir -p "$ADDR_TMP/.githooks"
+mkdir -p "$ADDR_TMP/.githooks" "$ADDR_TMP/scripts"
 cp .githooks/pre-push "$ADDR_TMP/.githooks/pre-push"
+cp scripts/commit-address-check.sh "$ADDR_TMP/scripts/"
 git -C "$ADDR_TMP" init -q
 git -C "$ADDR_TMP" config user.name hooks-test
 OK_ADDR=1+hooks@users.noreply.github.com
@@ -166,3 +167,8 @@ committer_sha=$(addr_commit "$OK_ADDR" someone@example.test)
 addr_refused "$committer_sha" "$next_sha"
 lookalike_sha=$(addr_commit someone.noreply@example.test "$OK_ADDR")
 addr_refused "$lookalike_sha" "$committer_sha"
+
+# The refusal names the commit and never the address.
+said=$(printf 'abc1234 someone@example.test 1+x@users.noreply.github.com\n' | bash scripts/commit-address-check.sh 2>&1 || true)
+case "$said" in *abc1234*) ;; *) echo 'the address check must name the commit' >&2; exit 1 ;; esac
+case "$said" in *example.test*) echo 'the address check must not print the address' >&2; exit 1 ;; esac

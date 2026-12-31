@@ -102,6 +102,7 @@ DETECT_CONTRACT_INPUTS = {
     ".githooks/pre-commit",
     ".githooks/pre-push",
     "scripts/git-hooks.test.sh",
+    "scripts/commit-address-check.sh",
     # Out-of-band runner-shortage retry; its tests run in detect-changes.
     ".github/workflows/ci-runner-retry.yml",
     "scripts/ci_runner_retry.py",

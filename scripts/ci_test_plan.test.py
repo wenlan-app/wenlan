@@ -1486,6 +1486,7 @@ class NonRustOwnerTests(unittest.TestCase):
             ".githooks/pre-commit",
             ".githooks/pre-push",
             "scripts/git-hooks.test.sh",
+            "scripts/commit-address-check.sh",
         ):
             with self.subTest(path=path):
                 self.assert_non_rust_owner(path)

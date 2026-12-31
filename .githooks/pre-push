@@ -29,15 +29,8 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     # cannot be made private again. WENLAN_ALLOW_COMMIT_EMAIL=1 is for a
     # contributor who chose a public address.
     if [ "${WENLAN_ALLOW_COMMIT_EMAIL:-}" != "1" ]; then
-        private=$(git log --format='%h %ae %ce' "$local_sha" --not --remotes="${1:-origin}" \
-            | awk '
-                function ok(a) { return a ~ /@users\.noreply\.github\.com$/ || a == "noreply@github.com" || a == "noreply@anthropic.com" }
-                !ok($2) || !ok($3) { print $1 }')
-        if [ -n "$private" ]; then
-            echo "FAIL: these commits carry an address that is not a no-reply one:" $private >&2
-            echo "Set a no-reply address (git config user.email) and recommit them." >&2
-            exit 1
-        fi
+        git log --format='%h %ae %ce' "$local_sha" --not --remotes="${1:-origin}" \
+            | bash scripts/commit-address-check.sh
     fi
     changed=$(git diff --name-only --diff-filter=ACMRD "$base" "$local_sha")
     [ -n "$changed" ] && all_changed=$(printf '%s\n%s' "$all_changed" "$changed")
