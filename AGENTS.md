@@ -144,6 +144,7 @@ through: `.github/ci-time-budget.txt` waits for the maintainer's yes. The rest i
     tools fail in known ways, and every line or dependency we add is ours to maintain.
   - One home for every fact or rule; other places link to it. Two copies drift, and a
     reader cannot tell which one is right.
+- A code comment says why, never restates the code.
 - Put setup that tests repeat (a fake home, tool folders, a scratch daemon) in a shared
   helper. Reuse or extend the helper instead of copying setup into a new test.
 
