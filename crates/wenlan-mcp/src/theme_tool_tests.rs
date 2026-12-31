@@ -224,3 +224,64 @@ async fn an_empty_list_says_the_built_in_look_is_in_use_and_how_to_make_one() {
         "{text}"
     );
 }
+
+/// A saved, checked, refused or reset theme comes back as one line.
+#[tokio::test]
+async fn every_other_theme_reply_ends_in_one_line_of_json() {
+    for (action, theme, ok, starts) in [
+        (
+            ThemeAction::Save,
+            Some(purple()),
+            true,
+            r#"{"id":"purple","#,
+        ),
+        (ThemeAction::Check, None, true, r#"{"id":"purple","#),
+        (ThemeAction::Apply, None, false, r#"{"id":"purple","#),
+        (ThemeAction::Reset, None, true, "{"),
+    ] {
+        let mock = MockServer::start().await;
+        let problems = if ok {
+            serde_json::json!([])
+        } else {
+            serde_json::json!([{"field": "colors.text", "message": "too faint"}])
+        };
+        Mock::given(path("/api/themes/check"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                serde_json::json!({"id": "purple", "ok": ok, "problems": problems, "tokens": {}}),
+            ))
+            .mount(&mock)
+            .await;
+        let mut kept = purple();
+        kept.as_object_mut().unwrap().remove("description");
+        kept["schema"] = serde_json::json!(1);
+        kept["base"] = serde_json::json!("dark");
+        Mock::given(path("/api/themes/purple"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(
+                    serde_json::json!({"id": "purple", "theme": kept, "problems": []}),
+                ),
+            )
+            .mount(&mock)
+            .await;
+        Mock::given(path("/api/themes/active"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": null, "name": "Wenlan", "base": "dark", "revision": "r1",
+                "tokens": {}, "problems": []
+            })))
+            .mount(&mock)
+            .await;
+        let result = server(mock.uri())
+            .theme_impl(ThemeParams {
+                action,
+                id: Some("purple".into()),
+                theme,
+            })
+            .await
+            .unwrap();
+        let text = text_of(&result);
+        assert_eq!(result.is_error == Some(true), !ok, "{text}");
+        let last = text.lines().last().unwrap();
+        assert!(last.starts_with(starts) && last.ends_with('}'), "{text}");
+        serde_json::from_str::<serde_json::Value>(last).expect("one whole object");
+    }
+}

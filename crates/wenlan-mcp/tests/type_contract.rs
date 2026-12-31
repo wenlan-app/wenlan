@@ -1208,6 +1208,8 @@ async fn list_pending_imports_http_returns_progress_without_local_path() {
             "total_conversations": 20,
         }])
     );
+    // One import on each line here too, without indenting its fields.
+    assert_eq!(text.lines().count(), 4, "got: {text}");
     assert!(!text.contains("source_path"), "got: {text}");
     assert!(!text.contains("/tmp/import.zip"), "got: {text}");
 }
@@ -1590,7 +1592,8 @@ async fn dismiss_revision_happy_path() {
         .and(path("/api/memory/revision/mem_target/dismiss"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "target_source_id": "mem_target",
-            "wrote": true,
+            "wrote": false,
+            "dismissed": true,
         })))
         .mount(&mock)
         .await;
@@ -1605,7 +1608,7 @@ async fn dismiss_revision_happy_path() {
     // A single object, without indenting its fields.
     assert_eq!(
         text,
-        r#"{"target_source_id":"mem_target","wrote":true,"dismissed":false}"#
+        r#"{"target_source_id":"mem_target","wrote":false,"dismissed":true}"#
     );
 }
 

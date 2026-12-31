@@ -21642,9 +21642,10 @@ mod tests {
             let result = crate::lock_state::with_session_pin(lock.map(String::from), call)
                 .await
                 .unwrap();
-            let text = serde_json::to_string(&result).unwrap();
+            let text = text_of(&result);
             assert!(text.contains("imp_1"), "{text}");
             assert_eq!(text.contains("clinic-export"), path_shown, "{text}");
+            assert_eq!(text.lines().count(), 4, "{text}");
         }
     }
 
