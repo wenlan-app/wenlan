@@ -63,24 +63,22 @@ class PrBodyCheck(unittest.TestCase):
         head = "abcdef1234567890abcdef1234567890abcdef12"
         for text, ok in [
             ("- Reviewed by: Astra, at abcdef1: nothing open", True),
-            ("- Reviewed by: Astra (Codex), at `abcdef123`: nothing open.", True),
+            ("- Reviewed by: Astra (Codex, high), at abcdef123: nothing open.", True),
             ("- Reviewed by: Sol, at 1234567: two faults\n- Reviewed by: Sol, at abcdef1: nothing open", True),
             ("", False), ("<!-- Reviewed by: Astra, at abcdef1: nothing open -->", False),
             ("I looked at it and it is fine", False),
             ("- Reviewed by: , at abcdef1: nothing open", False),
             ("- Reviewed by: &nbsp;, at abcdef1: nothing open", False),
-            ("- Reviewed by: Astra, at [abcdef1][commit]: nothing open", True),
+            ("- Reviewed by: <span>&nbsp;</span>, at abcdef1: nothing open", False),
             ("- Reviewed by: Astra, at abcdef1^: nothing open", False),
             ("- Reviewed by: Astra, at abcdef1~1: nothing open", False),
             ("- Reviewed by: Astra, at `abcdef1`^: nothing open", False),
             ("- Reviewed by: Astra, at abcdef1..1234567: nothing open", False),
-            ("- **Reviewed by:** Astra, at `abcdef1`: nothing open", True),
-            ("- Reviewed by: Astra, at [abcdef1](https://github.com/o/r/commit/abcdef1): nothing open", True),
+            ("- **Reviewed by:** Astra, at `abcdef1`: nothing open", False),
             ("- Reviewed by: Astra, at abcdef1: nothing open\n<!--\n## Independent review\n-->", True),
             ("- Reviewed by: Astra, at abcdef1: nothing open\n## Other\n ## Independent review\ndata loss", False),
             ("- Reviewed by: Astra, at 1234567: nothing open", False),
             ("- Reviewed by: Astra, at abcdef1: one small thing", False),
-            ("- Reviewed by: Astra, at abcdef1: **nothing open**", True),
             ("- Reviewed by: Astra, at abcdef1: nothing open except data loss", False),
             ("- Reviewed by: Astra, at abcdef1: nothing open\n- Reviewed by: Sol, at abcdef1: data loss", False),
             ("- Reviewed by: Astra, at abcdef1: nothing open\nBut Sol found data loss", False),
@@ -92,7 +90,7 @@ class PrBodyCheck(unittest.TestCase):
                 problem = check.review_problem(TEMPLATE.replace("## Independent review", "## Independent review\n" + text), head)
                 self.assertEqual(problem is None, ok, problem)
         self.assertIsNotNone(check.review_problem(TEMPLATE, head))
-        self.assertIn("newer commits", check.review_problem("## Independent review\nReviewed by: Astra, at 1234567: nothing open", head))
+        self.assertIn("newer commits", check.review_problem("## Independent review\r\n- Reviewed by: Astra, at 1234567: nothing open\r\n", head))
 
 
 if __name__ == "__main__":

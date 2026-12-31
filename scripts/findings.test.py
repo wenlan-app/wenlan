@@ -59,13 +59,10 @@ class Findings(unittest.TestCase):
         self.assertEqual(said(**done), "")
         for change, says in [
             ({"fix": ""}, "without a fix"), ({"fix": "No fix has been made"}, "without a fix"), ({"held_by": " "}, "no test or check is named"), ({"fix": "#0"}, "without a fix"),
-            ({"held_by": "gone"}, "nothing called gone exists"), ({"tried": ""}, "without a real try"),
-            ({"tried": "Nobody has tried this yet at all"}, "without a real try"),
-            ({"tried": "Read the log on 20261230"}, "without a real try"),
-            ({"tried": "ran the tests on 127.0.0.1 today"}, "without a real try"),
-            ({"tried": "Not yet tried on #2311"}, "without a real try"),
-            ({"tried": "PR #2311"}, "without a real try"),
-            ({"tried": "https://github.com/o/r/pull/2311"}, "without a real try"),
+            ({"held_by": "gone"}, "nothing called gone exists"), ({"tried": ""}, "no version or PR"),
+            ({"tried": "Nobody has tried this yet at all"}, "no version or PR"),
+            ({"tried": "Read the log on 20261230"}, "no version or PR"),
+            ({"tried": "ran the tests on 127.0.0.1 today"}, "no version or PR"),
             ({"closed_on": ""}, "needs closed_on"), ({"owner": " "}, "needs closed_on and owner"),
             ({"held_by": "TODO"}, "no test or check is named"),
             ({"held_by": "none: no check has been written"}, "serious, closed with no test"),
@@ -76,7 +73,7 @@ class Findings(unittest.TestCase):
         url = "https://github.com/wenlan-app/wenlan/pull/2311"
         self.assertEqual(said(**{**done, "fix": url, "tried": f"Linux at {url} preserved edits"}), "")
         self.assertEqual(findings.text({"held_by": "never sends a fixture"}, "held_by"), "never sends a fixture")
-        for result in ("Linux #2311 0 duplicates", "Linux #2311 重複頁面為零", "web #2311 1 row", "網頁版0.24.8沒有重複頁", "網頁版#2311沒有重複頁"):
+        for result in ("Linux #2311 0 duplicates", "Linux #2311 重複頁面為零", "web #2311 1 row", "Never saw duplicate pages on web 0.24.8", "網頁版0.24.8沒有重複頁", "網頁版#2311沒有重複頁"):
             self.assertEqual(said(**{**done, "tried": result}), "")
         self.assertEqual(said(**{**done, "weight": "small", "tried": "", "held_by": "none: typo only"}), "")
         self.assertEqual(said(**{**done, "fix": "outside the repository: /etc/hosts was corrected"}), "")

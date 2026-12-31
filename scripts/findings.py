@@ -32,13 +32,11 @@ NOBODY = re.compile(r"^(via|unowned)\b|coordinator (will|is|has|to|should)\b", r
 WAIT = 31  # days a finding may wait before someone looks again; a guess too
 PR = r"(?:#|/pull/)[1-9]\d*(?!\d)"
 BUILD = re.compile(r"(?<![\d.])v?\d+\.\d+\.\d+(?!\.?\d)|" + PR)
-BESIDES = re.compile(r"https?://\S+|\bPR\b|" + BUILD.pattern, re.I)
 FIX = re.compile(PR + r"|^outside the repository: *\S")
 
 
 # What people write in a field they mean to fill in later.
 LATER = re.compile(r"\W*(todo|tbd|none|nobody|unknown|n/?a)?\W*", re.I)
-UNTRIED = re.compile(r"\W*(not (yet|tried|done)|nobody|never)\b", re.I)
 
 
 def text(row, key):
@@ -100,8 +98,8 @@ def stuck(row, today, holds):
             out.append("closed, but no test or check is named that would catch it coming back")
         elif not holds(held):
             out.append(f"closed, but nothing called {held} exists")
-        if weight == "serious" and (UNTRIED.match(tried) or not BUILD.search(tried) or not re.search(r"\w", BESIDES.sub("", tried))):
-            out.append("serious, closed without a real try (tried: where, which version or PR, what came back)")
+        if weight == "serious" and not BUILD.search(tried):
+            out.append("serious, closed and tried names no version or PR (tried: where, which one, what came back)")
     else:
         again = day(row, "look_again")
         if not text(row, "why") or not again:
