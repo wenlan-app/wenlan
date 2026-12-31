@@ -711,8 +711,6 @@ mod tests {
         }
     }
 
-    /// Shared with app/ui/components/memory/space-detail/briefText.test.ts: both
-    /// sides must give the same text for every line.
     /// UX-SPACE-1: where the work stands is a sentence or two.
     #[test]
     fn ux_space_1_a_summary_keeps_its_first_two_sentences() {
@@ -732,6 +730,8 @@ mod tests {
         }
     }
 
+    /// Shared with app/ui/components/memory/space-detail/briefText.test.ts: both
+    /// sides must give the same text for every line.
     #[test]
     fn shared_fixture_lines_read_the_same_as_the_web_copy() {
         let cases: Vec<(String, String)> = serde_json::from_str(include_str!(
