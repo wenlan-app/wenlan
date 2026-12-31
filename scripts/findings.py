@@ -99,7 +99,7 @@ def stuck(row, today, holds):
             out.append("closed, but no test or check is named that would catch it coming back")
         elif not holds(held):
             out.append(f"closed, but nothing called {held} exists")
-        if weight == "serious" and (UNTRIED.match(tried) or not BUILD.search(tried) or len(re.findall(r"\w", re.sub(r"https?://\S+", "", BUILD.sub("", tried)))) < 8):
+        if weight == "serious" and (UNTRIED.match(tried) or not BUILD.search(tried) or len(re.findall(r"\w+", re.sub(r"https?://\S+", "", BUILD.sub("", tried)))) < 2):
             out.append("serious, closed without a real try (tried: where, which version or PR, what came back)")
     else:
         again = day(row, "look_again")
