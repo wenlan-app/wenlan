@@ -1768,6 +1768,30 @@ async fn read_long_sources_in_parts(
     }
 }
 
+/// Make the sources of a new page fit its writer's prompt, as a page update
+/// does: the longest are read in parts and replaced with notes of their facts.
+/// `fixed_bytes` is every prompt byte that is not source text. `Err` says why
+/// they could not be read in full.
+pub(crate) async fn read_sources_to_fit(
+    llm: &dyn LlmProvider,
+    topic: &str,
+    sources: &mut [crate::citations::NumberedSource],
+    fixed_bytes: usize,
+) -> Result<(), String> {
+    let input_budget = refresh_input_budget(llm);
+    match read_long_sources_in_parts(llm, topic, sources, fixed_bytes, input_budget).await {
+        Ok(SourcesRead::Fit(notes, _)) => {
+            notes_so_far().retain(|part, _| !notes.contains_key(part));
+            Ok(())
+        }
+        Ok(SourcesRead::Reading) => {
+            Err("no model call was left to read the long sources in full".to_string())
+        }
+        Ok(SourcesRead::TooLong(why)) => Err(why),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
 /// Words that mark a statement as changing an earlier one.
 const AMENDMENT_CUES: &[&str] = &[
     "amend",

@@ -12,7 +12,8 @@
 //! group, one to read the sources and leave out the ones about something else
 //! ([`keep_on_subject`]), then one to write and one to fix a refused text; or,
 //! when a page of that name exists, one for each item to read it against that
-//! page ([`put_on`]).
+//! page ([`put_on`]). Sources too long for one prompt are read in parts first,
+//! one call each ([`read_in_full`]).
 //!
 //! A group that does not become a note (too little to say, a citation
 //! refusal, a model error) is set aside: remembered in app metadata with its
@@ -34,8 +35,9 @@ use std::time::Duration;
 use super::{
     attach_some, claim_unattended, commit_new, new_material, only_a_new_page, release_new,
     NewMaterial, NewPageClaim, SteepExistingPage, MAX_CLAIM_ITEMS, MAX_PAGE_TITLES,
-    MAX_TITLE_CHARS, MIN_SINGLE_SOURCE_CHARS,
+    MAX_TITLE_CHARS, MIN_SINGLE_SOURCE_CHARS, SOURCE_CHAR_CAP,
 };
+use crate::citations::NumberedSource;
 use crate::db::MemoryDB;
 use crate::error::WenlanError;
 use crate::llm_provider::{LlmProvider, LlmRequest};
@@ -43,6 +45,7 @@ use crate::page_fit::{self, Fit};
 use crate::prompts::PromptRegistry;
 use crate::read_scope::ReadScope;
 use crate::steep::SteepError;
+use crate::synthesis::distill::{read_sources_to_fit, REFRESH_SOURCE_PART_CALL_CAP};
 use wenlan_types::activity::ActivityPagesStalled;
 use wenlan_types::{SteepSetAsideGroup, SteepSetAsideItem, SteepSetAsideReason};
 
@@ -93,11 +96,12 @@ SOURCES: <the numbers of the sources that belong, separated by commas, or none>"
 /// [`GROUP_SYSTEM`] lets a group have.
 const MAX_FIT_CHECKS: usize = 12;
 
-/// Model calls one [`write_one_new_page`] turn may make: group the items,
-/// settle the subject, then write, and write once more after a refusal, or
-/// read each item against an existing page. A caller that allows fewer stops
-/// short of the page, and its notes are set aside.
-pub const NEW_PAGE_MODEL_CALLS: usize = 2 + MAX_FIT_CHECKS;
+/// Model calls one [`write_one_new_page`] turn may make: group the items, read
+/// long sources in parts, settle the subject, then write, and write once more
+/// after a refusal. Reading each item against an existing page takes fewer. A
+/// caller that allows fewer stops short of the page, and its notes are set
+/// aside.
+pub const NEW_PAGE_MODEL_CALLS: usize = 4 + REFRESH_SOURCE_PART_CALL_CAP;
 
 /// New pages a paid page writer (the Anthropic or external API route) may
 /// write per local calendar day, across every automatic round and import
@@ -719,11 +723,11 @@ pub async fn write_one_new_page(
     let (claim, group) = if claim.existing_page.is_some() {
         (claim, group)
     } else {
-        match keep_on_subject(db, llm, &scope, claim, &topic, &group).await {
+        match keep_on_subject(db, llm, prompts, &scope, claim, &topic, &group).await {
             Ok(picked) => picked,
             Err((SteepError::Db(error), _)) => return Err(error),
             Err((error, belongs)) => {
-                log::info!("[steep-new-auto] '{topic}' has too little on one subject: {error}");
+                log::info!("[steep-new-auto] '{topic}' not written: {error}");
                 let reason = match error {
                     SteepError::Invalid(_) => SteepSetAsideReason::TooShort,
                     _ => SteepSetAsideReason::Other,
@@ -791,17 +795,53 @@ fn to_set_aside<'a>(
     }
 }
 
+/// Make the claim's sources fit the writer's prompt without leaving any text
+/// unread: the longest are read in parts, and their facts stand in for them.
+/// The held claim keeps the whole texts, which the citation check reads.
+async fn read_in_full(
+    llm: &Arc<dyn LlmProvider>,
+    prompts: &PromptRegistry,
+    topic: &str,
+    claim: &mut NewPageClaim,
+) -> Result<(), SteepError> {
+    let mut sources: Vec<NumberedSource> = claim
+        .sources
+        .iter()
+        .map(|source| NumberedSource {
+            index: source.n,
+            source_kind: "memory".to_string(),
+            locator: source.memory_id.clone(),
+            text: source.text.clone(),
+        })
+        .collect();
+    let source_bytes: usize = sources.iter().map(|source| source.text.len()).sum();
+    let prompt_bytes = prompts.distill_page.len() + write_prompt(claim, topic).len();
+    let fixed_bytes = prompt_bytes - source_bytes;
+    read_sources_to_fit(llm.as_ref(), topic, &mut sources, fixed_bytes)
+        .await
+        .map_err(SteepError::Changed)?;
+    for (source, read) in claim.sources.iter_mut().zip(sources) {
+        source.text = read.text;
+    }
+    Ok(())
+}
+
 /// The claim narrowed to the sources that are about its title: the writer
 /// reads them in full and leaves out the ones about something else, which keep
 /// waiting. A reply that cannot be read changes nothing.
 async fn keep_on_subject<'a>(
     db: &MemoryDB,
     llm: &Arc<dyn LlmProvider>,
+    prompts: &PromptRegistry,
     scope: &ReadScope,
-    claim: NewPageClaim,
+    mut claim: NewPageClaim,
     topic: &str,
     group: &[&'a NewMaterial],
 ) -> Result<(NewPageClaim, Vec<&'a NewMaterial>), (SteepError, Vec<&'a NewMaterial>)> {
+    if let Err(error) = read_in_full(llm, prompts, topic, &mut claim).await {
+        let _ = release_new(&claim.token);
+        return Err((error, group.to_vec()));
+    }
     let reply = ask(
         llm,
         Some(SUBJECT_SYSTEM),
@@ -837,10 +877,25 @@ async fn keep_on_subject<'a>(
         return Err((error, group.to_vec()));
     }
     let ids: Vec<String> = belongs.iter().map(|m| m.item.item_id.clone()).collect();
-    match claim_unattended(db, scope, &ids, Some(topic)).await {
-        Ok(claim) => Ok((claim, belongs)),
-        Err(error) => Err((error, belongs)),
+    let mut narrowed = match claim_unattended(db, scope, &ids, Some(topic)).await {
+        Ok(narrowed) => narrowed,
+        Err(error) => return Err((error, belongs)),
+    };
+    // What was read in parts is not read again.
+    for source in &mut narrowed.sources {
+        let read = claim
+            .sources
+            .iter()
+            .find(|s| s.memory_id == source.memory_id);
+        if let Some(read) = read {
+            source.text = read.text.clone();
+        }
     }
+    if let Err(error) = read_in_full(llm, prompts, topic, &mut narrowed).await {
+        let _ = release_new(&narrowed.token);
+        return Err((error, belongs));
+    }
+    Ok((narrowed, belongs))
 }
 
 /// Put on `page` the items that belong there, and return them. The page was
@@ -899,7 +954,12 @@ async fn that_belong<'a>(
             .sources
             .iter()
             .filter(|s| item.source_ids.contains(&s.memory_id))
-            .map(|s| (s.memory_id.clone(), s.text.as_str()))
+            .map(|s| {
+                // The start of a long one is enough to tell where it belongs.
+                let start = s.text.char_indices().nth(SOURCE_CHAR_CAP);
+                let end = start.map_or(s.text.len(), |(end, _)| end);
+                (s.memory_id.clone(), &s.text[..end])
+            })
             .unzip();
         // The claim was full before this one.
         if ids.is_empty() {

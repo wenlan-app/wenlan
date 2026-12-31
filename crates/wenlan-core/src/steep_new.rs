@@ -61,11 +61,18 @@ pub const SNIPPET_CHARS: usize = 120;
 /// first items; the rest stay on the list for the next note.
 pub const MAX_CLAIM_ITEMS: usize = 12;
 
-/// Most numbered sources one claim hands out, and most characters of each.
-/// Together they keep one claim inside a main model's comfortable context.
+/// Most numbered sources one claim hands out, the characters of each an AI
+/// tool gets when there are many (few share [`CLAIM_CHAR_CAP`]), and the most
+/// of all of them. Together they keep one claim inside a main model's
+/// comfortable context.
 pub const MAX_CLAIM_SOURCES: usize = 24;
 pub const SOURCE_CHAR_CAP: usize = 3_000;
 pub const CLAIM_CHAR_CAP: usize = 40_000;
+
+/// Ends a source an AI tool got only the start of: the writer reads its
+/// sources in full (UX-MEM-13).
+const SOURCE_GOES_ON: &str =
+    " [This source goes on. Read the rest with read_memory before you write.]";
 
 /// A note from fewer sources than this needs one source of at least
 /// [`MIN_SINGLE_SOURCE_CHARS`] characters.
@@ -92,7 +99,8 @@ const TITLE_MATCH_NOTES: usize = 2_000;
 #[derive(Debug, Clone)]
 struct NewClaim {
     item_ids: Vec<String>,
-    /// `(memory source id, text)` in citation order: `[n]` is `sources[n - 1]`.
+    /// `(memory source id, whole text)` in citation order: `[n]` is
+    /// `sources[n - 1]`.
     sources: Vec<(String, String)>,
     /// Scoped claims pin sources for creation and both attachment paths.
     snapshots: Vec<crate::db::CitationSourceSnapshot>,
@@ -722,7 +730,7 @@ async fn scoped_source_snapshots(
                 "A source is no longer available in the page's Space.".into(),
             ));
         };
-        // Claiming trims the ends of each chunk and caps the excerpt.
+        // Claiming trims the ends of each chunk.
         let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
         if &current.snapshot.source_id != id || !words(&current.full_text).starts_with(&words(text))
         {
@@ -877,9 +885,14 @@ async fn claim_items(
                 }
                 break 'items;
             }
-            let capped: String = text.chars().take(SOURCE_CHAR_CAP).collect();
-            total_chars += capped.chars().count();
-            sources.push((source_id.clone(), capped));
+            // Automatic's writer gets all of it, an AI tool may get the start.
+            let chars = text.chars().count();
+            total_chars += if attended {
+                chars.min(SOURCE_CHAR_CAP)
+            } else {
+                chars
+            };
+            sources.push((source_id.clone(), text.clone()));
             used_any = true;
         }
         if used_any {
@@ -1048,16 +1061,28 @@ async fn claim_items(
         planned,
         started.elapsed()
     );
+    let shown = if attended {
+        SOURCE_CHAR_CAP.max(CLAIM_CHAR_CAP / sources.len())
+    } else {
+        usize::MAX
+    };
     Ok(NewPageClaim {
         token,
         held_until,
         sources: sources
             .into_iter()
             .enumerate()
-            .map(|(i, (memory_id, text))| SteepSource {
-                n: u32::try_from(i + 1).unwrap_or(u32::MAX),
-                memory_id,
-                text,
+            .map(|(i, (memory_id, mut text))| {
+                let end = text.char_indices().nth(shown).map(|(end, _)| end);
+                if let Some(end) = end {
+                    text.truncate(end);
+                    text.push_str(SOURCE_GOES_ON);
+                }
+                SteepSource {
+                    n: u32::try_from(i + 1).unwrap_or(u32::MAX),
+                    memory_id,
+                    text,
+                }
             })
             .collect(),
         skipped,
@@ -2005,10 +2030,7 @@ async fn sources_as_claimed(
         slot.push_str(text.trim());
     }
     for (id, text) in &claim.sources {
-        let now: Option<String> = now_texts
-            .get(id)
-            .map(|t| t.chars().take(SOURCE_CHAR_CAP).collect());
-        if now.as_deref() != Some(text.as_str()) {
+        if now_texts.get(id) != Some(text) {
             holds().drop_token(token);
             return Err(SteepError::Changed(
                 "a source changed, was removed, or went into another note since the claim. \

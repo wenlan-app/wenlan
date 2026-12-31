@@ -751,6 +751,11 @@ async fn ux_hand_12_only_what_belongs_on_a_page_of_that_name_is_put_on_it() {
     let (on_page, done) = put_on_a_page_by_name("fits_one", [BREAD_1, news]).await;
     assert_eq!(on_page, ["fits_one_1"]);
     assert!(matches!(done, NewPageOutcome::Attached { .. }), "{done:?}");
+    // A text too long for one prompt is told by its start.
+    let long = format!("{BREAD_1}\n{}", "The log is steady.\n".repeat(2_000));
+    let (on_page, done) = put_on_a_page_by_name("fits_long", [&long, news]).await;
+    assert_eq!(on_page, ["fits_long_1"]);
+    assert!(matches!(done, NewPageOutcome::Attached { .. }), "{done:?}");
     let old = "The Starter newsletter had two readers.";
     let (on_page, done) = put_on_a_page_by_name("fits_none", [old, news]).await;
     assert!(on_page.is_empty(), "{on_page:?}");
@@ -917,6 +922,36 @@ async fn ux_mem_13_a_padded_text_is_sent_back_once_and_the_fixed_one_is_saved() 
         !prompts[3].contains("lasting confidence"),
         "a model copies it"
     );
+}
+
+/// UX-MEM-13: a source too long for one prompt is read to its end, in parts.
+#[tokio::test]
+async fn ux_mem_13_a_long_source_is_read_to_its_end() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    let start = "The oven log shows a steady reading for the whole shift.\n".repeat(600);
+    let end = "The rye bake moved to Thursday because the mill closes early";
+    row(&db, "le_1", &format!("{start}{end}."), "claude-code", now).await;
+    let model = Scripted::new("TOPIC: Rye bake\nITEMS: le_1", &format!("{end} [1]."));
+
+    let done = turn(&db, &model).await.expect("material waits");
+    assert!(
+        matches!(done.outcome, NewPageOutcome::Written { .. }),
+        "{done:?}"
+    );
+    let labels = model.labels.lock().unwrap();
+    let prompts = model.prompts.lock().unwrap();
+    let parts: Vec<&String> = labels
+        .iter()
+        .zip(prompts.iter())
+        .filter(|(label, _)| *label == "refresh_source_notes")
+        .map(|(_, prompt)| prompt)
+        .collect();
+    assert!(parts.len() > 1, "{labels:?}");
+    assert!(parts.last().unwrap().contains(end), "the end is read");
+    let write = prompts.last().unwrap();
+    assert!(write.contains(end), "the writer sees it");
+    assert!(!write.contains(&start), "in place of the whole text");
 }
 
 #[tokio::test]

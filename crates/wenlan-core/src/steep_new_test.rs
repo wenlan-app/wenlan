@@ -480,6 +480,36 @@ async fn one_short_item_is_too_little_for_a_note_but_one_long_one_is_enough() {
         .is_ok());
 }
 
+/// UX-MEM-13: an AI tool gets a long source whole when the claim has room for
+/// it, and is told to read the rest of one that is longer still.
+#[tokio::test]
+async fn ux_mem_13_a_long_source_is_whole_or_says_that_it_goes_on() {
+    let (db, _dir) = test_db().await;
+    let filler = "The oven log shows a steady reading for the whole shift.\n";
+    let long = format!("{}{BREAD_1}", filler.repeat(200));
+    let longer = format!("{}{BREAD_1}", filler.repeat(800));
+    capture(&db, "go_long", &long).await;
+    capture(&db, "go_longer", &longer).await;
+
+    let whole = claim_new(&db, &ReadScope::Global, &["go_long".into()], None)
+        .await
+        .unwrap();
+    assert_eq!(whole.sources[0].text, long);
+
+    let cut = claim_new(&db, &ReadScope::Global, &["go_longer".into()], None)
+        .await
+        .unwrap();
+    let text = &cut.sources[0].text;
+    assert!(text.ends_with(SOURCE_GOES_ON), "the writer is told");
+    assert!(longer.starts_with(text.trim_end_matches(SOURCE_GOES_ON)));
+    // What the tool read of the rest can be cited.
+    let body = BREAD_1.replace("feeding.", "feeding [1].");
+    commit_new(&db, &cut.token, "Starter timing", &body, "test", None)
+        .await
+        .unwrap();
+    release_new(&whole.token).unwrap();
+}
+
 async fn page(db: &MemoryDB, id: &str, title: &str) {
     let now = chrono::Utc::now().to_rfc3339();
     db.insert_page(id, title, None, "A page.", None, None, &[], &now)
